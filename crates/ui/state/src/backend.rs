@@ -1183,7 +1183,10 @@ async fn realtime_loop(
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
                 let liveness = realtime.liveness();
-                let mut probe_task: Option<tokio::task::JoinHandle<()>> = None;
+                let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+                let mut wake_open = true;
+                // Ignore wake events queued while this fresh connection was starting.
+                while wake_rx.try_recv().is_ok() {}
                 // Signed in again: sync now, so the app shows itself online without waiting.
                 if live_refused.swap(false, Ordering::SeqCst) {
                     let _ = nudge.send(Resync::Full);
@@ -1199,7 +1202,11 @@ async fn realtime_loop(
                             realtime.resend_activity();
                             continue;
                         }
-                        Some(wake_event) = crate::wake::next(&mut wake_rx) => {
+                        wake = crate::wake::next(&mut wake_rx), if wake_open => {
+                            let Some(wake_event) = wake else {
+                                wake_open = false;
+                                continue;
+                            };
                             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
                                 crate::diagnostics::record("wake: work chat probe skipped (already in flight)");
                                 continue;
@@ -1208,8 +1215,9 @@ async fn realtime_loop(
                             let engine = engine.clone();
                             let nudge = nudge.clone();
                             let resend = resend.clone();
+                            let live_retry = live_retry.clone();
                             let first_read_started = first_read_started.clone();
-                            probe_task = Some(tokio::spawn(async move {
+                            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let probe_started = Instant::now();
                                 let outcome =
                                     liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
@@ -1219,6 +1227,9 @@ async fn realtime_loop(
                                     wake_event.source
                                 ));
                                 let action = connected_wake_action(&outcome);
+                                if outcome == Confirmed::Unsupported {
+                                    live_retry.notify_one();
+                                }
                                 if action.resend_activity {
                                     resend.notify_one();
                                 }
@@ -1232,7 +1243,7 @@ async fn realtime_loop(
                                 if action.resync && first_read_started.load(Ordering::SeqCst) {
                                     let _ = nudge.send(Resync::Full);
                                 }
-                            }));
+                            })));
                             continue;
                         }
                     };
@@ -1319,9 +1330,7 @@ async fn realtime_loop(
                         }
                     }
                 }
-                if let Some(task) = probe_task.take() {
-                    task.abort();
-                }
+                drop(probe_task);
                 live.store(false, Ordering::SeqCst);
                 gap.lost();
                 let _ = events.send(BackendEvent::Live(LiveState::Reconnecting));
@@ -1467,6 +1476,7 @@ async fn wait_for_realtime_retry(
         }
     };
     tokio::pin!(sleep);
+    let mut wake_open = true;
     loop {
         tokio::select! {
             resumed = &mut sleep => {
@@ -1474,7 +1484,11 @@ async fn wait_for_realtime_retry(
             }
             _ = live_retry.notified() => return RetryOutcome::Signaled,
             _ = network_back.notified() => return RetryOutcome::Signaled,
-            Some(event) = crate::wake::next(wake_rx) => {
+            wake = crate::wake::next(wake_rx), if wake_open => {
+                let Some(event) = wake else {
+                    wake_open = false;
+                    continue;
+                };
                 if skip_wake {
                     crate::diagnostics::record(format!(
                         "wake: work chat retry skipped (awaiting sign-in, source={})",
@@ -2539,5 +2553,33 @@ mod tests {
             .await,
             RetryOutcome::Signaled
         );
+        network_back.notify_one();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(60),
+                true,
+                &live_retry,
+                &network_back,
+                &mut wake_rx,
+            )
+            .await,
+            RetryOutcome::Signaled
+        );
+        // Dropped wake sender disables the wake arm without spinning.
+        drop(wake_tx);
+        let (_, mut closed_rx) = tokio::sync::broadcast::channel::<crate::wake::WakeEvent>(1);
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(5),
+                false,
+                &live_retry,
+                &network_back,
+                &mut closed_rx,
+            )
+            .await,
+            RetryOutcome::Elapsed
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
     }
 }

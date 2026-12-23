@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -216,7 +216,7 @@ pub(crate) struct Inner {
     runtime: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<EngineEvent>,
     recovery: broadcast::Sender<&'static str>,
-    stopped: AtomicBool,
+    stopped: watch::Sender<bool>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -492,7 +492,7 @@ impl CallEngine {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(64),
-            stopped: AtomicBool::new(false),
+            stopped: watch::channel(false).0,
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
@@ -609,7 +609,7 @@ impl CallEngine {
 
     /// Stop the realtime transport. Call and ring tasks release their own routes.
     pub async fn stop(&self) {
-        self.inner.stopped.store(true, Ordering::SeqCst);
+        self.inner.stopped.send_replace(true);
         let stop = self.inner.stop.lock().expect("stop lock").take();
         if let Some(stop) = stop {
             let _ = stop.send(());
@@ -622,7 +622,11 @@ impl CallEngine {
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.inner.stopped.load(Ordering::SeqCst)
+        *self.inner.stopped.borrow()
+    }
+
+    pub fn stopped(&self) -> watch::Receiver<bool> {
+        self.inner.stopped.subscribe()
     }
 
     pub fn has_active_call(&self) -> bool {
@@ -643,9 +647,16 @@ impl CallEngine {
     where
         F: std::future::Future<Output = Confirmed>,
     {
+        if self.is_stopped() {
+            return Confirmed::Unconfirmed;
+        }
         let active_call = self.has_active_call();
         let mut endpoints = self.inner.endpoint.announced.subscribe();
-        let outcome = confirm().await;
+        let mut stopped = self.stopped();
+        let outcome = tokio::select! {
+            outcome = confirm() => outcome,
+            _ = stopped.wait_for(|stopped| *stopped) => return Confirmed::Unconfirmed,
+        };
         if outcome == Confirmed::Reconnected {
             let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
             self.inner.record_recovery(if active_call {
@@ -1057,7 +1068,7 @@ mod tests {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(1),
-            stopped: AtomicBool::new(false),
+            stopped: watch::channel(false).0,
             stop: Mutex::new(None),
             tasks: Mutex::default(),
         });
@@ -1159,10 +1170,43 @@ mod tests {
             callbacks.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
+
+        // Reconnect during an active call records the call label and preserves the route.
+        let engine_for_announce = engine.clone();
+        let probe = tokio::spawn(async move {
+            engine_for_announce
+                .probe_after_wake_with(|| async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Confirmed::Reconnected
+                })
+                .await
+        });
+        let mut newer_endpoint = engine.inner.endpoint();
+        newer_endpoint.trouter_uri = "https://example.test/newer/unifiedPresenceService".into();
+        engine.inner.announce_endpoint(newer_endpoint);
+        assert_eq!(probe.await.unwrap(), Confirmed::Reconnected);
+        assert_eq!(
+            recovery.try_recv().unwrap(),
+            "wake probe reconnected during call"
+        );
+        assert!(engine.has_active_call());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
         engine.inner.unregister_route(links.call_id());
         assert!(!engine.has_active_call());
+        let mut stopped = engine.stopped();
         engine.stop().await;
         assert!(engine.is_stopped());
+        assert!(*stopped.borrow_and_update());
+        assert_eq!(
+            engine
+                .probe_after_wake_with(|| async { Confirmed::Alive })
+                .await,
+            Confirmed::Unconfirmed
+        );
     }
 
     #[tokio::test]

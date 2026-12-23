@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_base::orgs::Org;
-use chatsvc::{ChatListing, Conversations, EventKind, Realtime, RealtimeConfig, RealtimeEvent};
+use chatsvc::{
+    ChatListing, Confirmed, Conversations, EventKind, Realtime, RealtimeConfig, RealtimeEvent,
+};
 use serde_json::Value;
 use session::Session;
 use tokio::sync::{Notify, broadcast, mpsc};
@@ -119,17 +121,31 @@ async fn watch_with_wake(
                     ));
                 }
                 let liveness = realtime.liveness();
-                let mut probe_task: Option<tokio::task::JoinHandle<()>> = None;
+                let resend = Arc::new(Notify::new());
+                let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+                let mut wake_open = true;
+                // Ignore wake events queued while this fresh connection was starting.
+                while wake_rx.try_recv().is_ok() {}
                 loop {
                     let event = tokio::select! {
                         event = realtime.recv() => event,
-                        Some(wake_event) = crate::wake::next(&mut wake_rx) => {
+                        _ = resend.notified() => {
+                            realtime.resend_activity();
+                            continue;
+                        }
+                        wake = crate::wake::next(&mut wake_rx), if wake_open => {
+                            let Some(wake_event) = wake else {
+                                wake_open = false;
+                                continue;
+                            };
                             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
                                 crate::diagnostics::record("wake: guest org probe skipped (already in flight)");
                                 continue;
                             }
                             let liveness = liveness.clone();
-                            probe_task = Some(tokio::spawn(async move {
+                            let retry = retry.clone();
+                            let resend = resend.clone();
+                            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let started = Instant::now();
                                 let outcome =
                                     liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
@@ -138,7 +154,11 @@ async fn watch_with_wake(
                                     started.elapsed().as_millis(),
                                     wake_event.source
                                 ));
-                            }));
+                                if outcome == Confirmed::Unsupported {
+                                    retry.notify_one();
+                                    resend.notify_one();
+                                }
+                            })));
                             continue;
                         }
                     };
@@ -177,15 +197,11 @@ async fn watch_with_wake(
                     if let Some(parsed) = parsed
                         && events.send(BackendEvent::OrgMessage(parsed)).is_err()
                     {
-                        if let Some(task) = probe_task.take() {
-                            task.abort();
-                        }
+                        drop(probe_task);
                         return;
                     }
                 }
-                if let Some(task) = probe_task.take() {
-                    task.abort();
-                }
+                drop(probe_task);
             }
             Err(error) => {
                 if matches!(&error, chatsvc::Error::Session(inner) if inner.account_removed()) {
@@ -261,10 +277,15 @@ async fn wait_for_org_retry(
         }
     };
     tokio::pin!(sleep);
+    let mut wake_open = true;
     loop {
         tokio::select! {
             resumed = &mut sleep => return resumed,
-            Some(event) = crate::wake::next(wake_rx) => {
+            wake = crate::wake::next(wake_rx), if wake_open => {
+                let Some(event) = wake else {
+                    wake_open = false;
+                    continue;
+                };
                 if let Some(reason) = skip_reason {
                     crate::diagnostics::record(format!(
                         "wake: guest org retry skipped ({reason}, source={})",
@@ -587,5 +608,12 @@ mod tests {
             .await
         );
         assert_eq!(started.elapsed(), Duration::from_secs(60));
+
+        // Dropped wake sender disables the wake arm without spinning.
+        drop(wake_tx);
+        let (_, mut closed_rx) = broadcast::channel::<crate::wake::WakeEvent>(1);
+        let started = Instant::now();
+        assert!(!wait_for_org_retry(Duration::from_secs(5), None, &mut closed_rx).await);
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
     }
 }

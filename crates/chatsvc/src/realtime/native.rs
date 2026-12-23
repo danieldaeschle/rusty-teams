@@ -592,7 +592,7 @@ impl NativeTrouter {
                     if connection.ready {
                         if !force && connection.last_frame.elapsed() < FRESH_FRAME {
                             self.liveness.prove(false);
-                        } else if connection.proof_due.is_none() {
+                        } else if force || connection.proof_due.is_none() {
                             if let Err(reason) = self.transmit_activity(&mut connection, true).await {
                                 return Ended::Lost { was_ready: connection.ready, reason };
                             }

@@ -64,7 +64,23 @@ pub struct WakeEvent {
 
 /// Returns the estimated sleep duration when `wall` runs more than `RESUME_GAP` ahead of `slept`.
 pub fn estimated_sleep_gap(slept: Duration, wall: Duration) -> Option<Duration> {
-    (wall > slept + RESUME_GAP).then(|| wall.saturating_sub(slept))
+    let gap = wall.saturating_sub(slept);
+    (gap > RESUME_GAP).then_some(gap)
+}
+
+/// Aborts the wrapped task when dropped, preventing detached probes after loop cancellation.
+pub struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
+
+impl AbortOnDrop {
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 #[derive(Debug, Default)]
@@ -146,19 +162,15 @@ pub fn subscribe() -> broadcast::Receiver<WakeEvent> {
 }
 
 /// Waits for the next wake event. Lagged receivers collapse missed events into one clock wake;
-/// returns `None` only when the sender is dropped so callers never spin.
+/// returns `None` only when the sender is dropped so callers can disable the branch without spinning.
 pub async fn next(receiver: &mut broadcast::Receiver<WakeEvent>) -> Option<WakeEvent> {
-    loop {
-        match receiver.recv().await {
-            Ok(event) => return Some(event),
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                return Some(WakeEvent {
-                    source: WakeSource::Clock,
-                    gap: None,
-                });
-            }
-            Err(broadcast::error::RecvError::Closed) => return None,
-        }
+    match receiver.recv().await {
+        Ok(event) => Some(event),
+        Err(broadcast::error::RecvError::Lagged(_)) => Some(WakeEvent {
+            source: WakeSource::Clock,
+            gap: None,
+        }),
+        Err(broadcast::error::RecvError::Closed) => None,
     }
 }
 
@@ -209,24 +221,42 @@ async fn watch_clock_by(
 #[cfg(target_os = "linux")]
 async fn watch_logind(emit: impl Fn(WakeEvent) + Send + 'static) {
     use futures_util::StreamExt;
-    let Ok(connection) = zbus::Connection::system().await else {
-        return;
+    let connection = match zbus::Connection::system().await {
+        Ok(connection) => connection,
+        Err(error) => {
+            crate::diagnostics::record(format!("wake: logind system bus unavailable: {error}"));
+            return;
+        }
     };
-    let Ok(rule) = zbus::MatchRule::builder()
+    let rule = match zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.login1")
         .and_then(|builder| builder.interface("org.freedesktop.login1.Manager"))
         .and_then(|builder| builder.member("PrepareForSleep"))
         .and_then(|builder| builder.path("/org/freedesktop/login1"))
         .map(|builder| builder.build())
-    else {
-        return;
+    {
+        Ok(rule) => rule,
+        Err(error) => {
+            crate::diagnostics::record(format!("wake: logind match rule failed: {error}"));
+            return;
+        }
     };
-    let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, &connection, Some(4)).await
-    else {
-        return;
+    let mut stream = match zbus::MessageStream::for_match_rule(rule, &connection, Some(4)).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            crate::diagnostics::record(format!("wake: logind stream failed: {error}"));
+            return;
+        }
     };
-    while let Some(Ok(message)) = stream.next().await {
+    while let Some(item) = stream.next().await {
+        let message = match item {
+            Ok(message) => message,
+            Err(error) => {
+                crate::diagnostics::record(format!("wake: logind signal error: {error}"));
+                continue;
+            }
+        };
         // `PrepareForSleep(false)` marks resume; `true` marks entry to sleep.
         if let Ok(going_to_sleep) = message.body().deserialize::<bool>()
             && !going_to_sleep
@@ -285,6 +315,9 @@ fn start_win32_power_watch(handle: &tokio::runtime::Handle) {
         )
     };
     if status.0 != 0 {
+        unsafe {
+            drop(Box::from_raw(parameters));
+        }
         crate::diagnostics::record(format!(
             "wake: win32 power notify registration failed (error={})",
             status.0
@@ -306,7 +339,7 @@ fn start_win32_power_watch(handle: &tokio::runtime::Handle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn forward_jump_over_threshold_reports_gap_and_small_or_backward_jumps_do_not() {
@@ -389,7 +422,6 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn clock_watcher_emits_once_for_forward_jump_and_ignores_ntp_and_backward_steps() {
-        let jumped = AtomicBool::new(false);
         let offset_secs = std::sync::atomic::AtomicI64::new(0);
         let emitted = AtomicUsize::new(0);
         let started = Instant::now();
@@ -426,9 +458,7 @@ mod tests {
         assert_eq!(emitted.load(Ordering::Relaxed), 0);
 
         // Forward sleep jump (+600 s): emits once.
-        if !jumped.swap(true, Ordering::Relaxed) {
-            offset_secs.store(600, Ordering::Relaxed);
-        }
+        offset_secs.store(600, Ordering::Relaxed);
         let _ = tokio::time::timeout(WATCH_SLICE, &mut watcher).await;
         assert_eq!(emitted.load(Ordering::Relaxed), 1);
 

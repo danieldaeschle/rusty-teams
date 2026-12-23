@@ -1760,6 +1760,9 @@ impl AppState {
             let mut wake_rx = crate::wake::subscribe();
             let bridge = app_base::runtime::spawn(async move {
                 let liveness = realtime.liveness();
+                let resend = Arc::new(tokio::sync::Notify::new());
+                let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+                let mut wake_open = true;
                 loop {
                     tokio::select! {
                         event = realtime.recv() => {
@@ -1768,22 +1771,40 @@ impl AppState {
                                 break;
                             }
                         }
-                        Some(wake_event) = crate::wake::next(&mut wake_rx) => {
-                            let outcome =
-                                liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
-                            crate::diagnostics::record(format!(
-                                "wake: personal realtime probe {outcome:?} (source={})",
-                                wake_event.source
-                            ));
-                            if handle_personal_wake(&outcome, &retry, || realtime.resend_activity())
-                                && forward_tx.send(PersonalLoopEvent::Wake).is_err()
-                            {
-                                break;
+                        _ = resend.notified() => {
+                            realtime.resend_activity();
+                        }
+                        wake = crate::wake::next(&mut wake_rx), if wake_open => {
+                            let Some(wake_event) = wake else {
+                                wake_open = false;
+                                continue;
+                            };
+                            if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                                crate::diagnostics::record("wake: personal realtime probe skipped (already in flight)");
+                                continue;
                             }
+                            let liveness = liveness.clone();
+                            let retry = retry.clone();
+                            let resend = resend.clone();
+                            let forward_tx = forward_tx.clone();
+                            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
+                                let started = Instant::now();
+                                let outcome =
+                                    liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
+                                crate::diagnostics::record(format!(
+                                    "wake: personal realtime probe {outcome:?} in {}ms (source={})",
+                                    started.elapsed().as_millis(),
+                                    wake_event.source
+                                ));
+                                if handle_personal_wake(&outcome, &retry, || resend.notify_one()) {
+                                    let _ = forward_tx.send(PersonalLoopEvent::Wake);
+                                }
+                            })));
                         }
                         _ = forward_tx.closed() => break,
                     }
                 }
+                drop(probe_task);
                 realtime.stop().await;
             });
             while let Some(item) = forward_rx.recv().await {
@@ -1831,7 +1852,9 @@ impl AppState {
         if self.personal_realtime_generation != generation || self.personal_session.is_none() {
             return;
         }
-        self.refresh_requested_presence(cx);
+        // Force a fresh read: monotonic time may pause during sleep, making cached presence
+        // timestamps look newer than they are.
+        self.refresh_requested_presence_inner(true, cx);
     }
 
     fn finish_personal_realtime(&mut self, generation: u64) {
@@ -1852,9 +1875,28 @@ impl AppState {
     }
 
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.request_presence_inner(user_ids, false, cx);
+    }
+
+    fn request_presence_inner(
+        &mut self,
+        user_ids: Vec<String>,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
-        let wanted = self.directory.stale_presence(user_ids, now, pushed);
+        let wanted = if force {
+            let mut seen = HashSet::new();
+            user_ids
+                .into_iter()
+                .filter(|user_id| {
+                    !self.directory.presence_pending(user_id) && seen.insert(user_id.clone())
+                })
+                .collect()
+        } else {
+            self.directory.stale_presence(user_ids, now, pushed)
+        };
         if wanted.is_empty() {
             return;
         }
@@ -1957,6 +1999,10 @@ impl AppState {
     /// Refreshes presence for contacts already shown in the app (including while minimized
     /// or closed to tray, when GPUI stops rendering frames that would trigger `request_presence`).
     pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
+        self.refresh_requested_presence_inner(false, cx);
+    }
+
+    fn refresh_requested_presence_inner(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.engine.is_none()
             && !self
                 .personal_session
@@ -1977,9 +2023,14 @@ impl AppState {
                 ids.push(person.user_id.clone());
             }
         }
-        let stale =
+        let stale: Vec<String> = if force {
+            ids.into_iter()
+                .filter(|user_id| !self.directory.presence_pending(user_id))
+                .collect()
+        } else {
             self.directory
-                .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
+                .stale_presence(ids, Instant::now(), self.live == LiveState::Live)
+        };
         if stale.is_empty() {
             return;
         }
@@ -2009,7 +2060,7 @@ impl AppState {
                             return;
                         }
                         for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
-                            state.request_presence(batch.to_vec(), cx);
+                            state.request_presence_inner(batch.to_vec(), force, cx);
                         }
                     });
                 })
@@ -2017,12 +2068,12 @@ impl AppState {
                 return;
             }
             for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
-                self.request_presence(batch.to_vec(), cx);
+                self.request_presence_inner(batch.to_vec(), force, cx);
             }
             return;
         }
         for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS) {
-            self.request_presence(batch.to_vec(), cx);
+            self.request_presence_inner(batch.to_vec(), force, cx);
         }
     }
 
@@ -4274,11 +4325,25 @@ mod tests {
             state.personal_session = Some(session);
             state.personal_realtime_started = true;
             state.personal_realtime_generation = 2;
+            let alice = vec!["alice".to_owned()];
+            // Record a brand-new timestamp (simulating paused monotonic clock on wake).
+            state
+                .directory
+                .mark_presence_requested(&alice, Instant::now());
+            state
+                .directory
+                .set_presence("alice", crate::data::PresenceKind::Available);
+            state.directory.settle_presence(&alice);
 
-            // Stale generation wake/exit must not disturb active generation.
+            // Stale generation wake/exit must not disturb active generation or trigger refresh.
             state.handle_personal_realtime_wake(1, cx);
             state.finish_personal_realtime(1);
             assert!(state.personal_realtime_started);
+            assert!(!state.directory.presence_pending("alice"));
+
+            // Current generation wake forces refresh even when timestamp is fresh.
+            state.handle_personal_realtime_wake(2, cx);
+            assert!(state.directory.presence_pending("alice"));
 
             // Current generation exit clears started flag so recovery can restart.
             state.finish_personal_realtime(2);
