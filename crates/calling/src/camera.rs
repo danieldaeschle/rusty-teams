@@ -134,7 +134,7 @@ impl CameraCaptureStats {
         Arc::new(Self::default())
     }
 
-    fn set_format(&self, label: impl Into<String>) {
+    pub(crate) fn set_format(&self, label: impl Into<String>) {
         if let Ok(mut slot) = self.format.lock() {
             *slot = label.into();
         }

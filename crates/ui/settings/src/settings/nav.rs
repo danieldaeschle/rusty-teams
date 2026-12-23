@@ -62,6 +62,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
             tr("settings.general.ask_where_to_save"),
+            tr("settings.general.away_after"),
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
@@ -435,6 +436,7 @@ mod tests {
         assert!(matches(SettingsSection::Chats, "read receipts"));
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
+        assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
         for query in [
@@ -479,6 +481,7 @@ mod tests {
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
                 "settings.general.ask_where_to_save",
+                "settings.general.away_after",
                 "settings.general.sign_in_browser",
                 "settings.general.up_arrow",
                 "settings.general.translation_title",

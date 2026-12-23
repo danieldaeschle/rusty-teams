@@ -12,9 +12,10 @@ use store::{
 };
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
-    CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, Gif, Language, LanguageSettings,
-    LinkPreview, MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage,
-    SavedMessage, TaskDialog, TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
+    CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
+    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource,
+    PinnedMessage, SavedMessage, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
+    TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -1305,6 +1306,7 @@ pub fn seed_directory(state: &mut AppState) {
             name: String::new(),
             kind: FolderKind::Favorites,
             expanded: None,
+            sort: FolderSort::Custom,
             // Teams keeps a favorite channel in Favorites next to the chats.
             conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
         },
@@ -1313,6 +1315,7 @@ pub fn seed_directory(state: &mut AppState) {
             name: "Customers".to_owned(),
             kind: FolderKind::UserCreated,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids(&[
                 "demo-chat-customer-1",
                 "demo-chat-customer-2",
@@ -1325,13 +1328,16 @@ pub fn seed_directory(state: &mut AppState) {
             name: "Project Atlas".to_owned(),
             kind: FolderKind::UserCreated,
             expanded: None,
-            conversation_ids: ids(&["demo-chat-atlas", "demo-chat-jonas"]),
+            // Sorted by recency; switching to Custom shows the saved order.
+            sort: FolderSort::MostRecent,
+            conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
         },
         FolderInfo {
             id: TODO_FOLDER.to_owned(),
             name: "To do".to_owned(),
             kind: FolderKind::UserCreated,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: Vec::new(),
         },
     ];
@@ -2088,6 +2094,16 @@ fn standup_messages() -> Vec<MessageRecord> {
             link_preview("https://example.com/checklist")
                 .map(|preview| preview.links_json())
                 .unwrap_or_default(),
+        ),
+        message(
+            "demo-chat-meeting-standup",
+            "su3a",
+            None,
+            priya,
+            at(0, 9, 51),
+            "<p>Slides: <a href=\"https://contoso.sharepoint.com/sites/demo/Standup-slides.pptx\">Standup slides</a></p>",
+            "[]",
+            false,
         ),
         message(
             "demo-chat-meeting-standup",

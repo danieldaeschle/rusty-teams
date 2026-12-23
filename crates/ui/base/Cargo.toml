@@ -10,6 +10,7 @@ doctest = false
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -22,6 +23,7 @@ futures-util = { workspace = true, features = ["io"] }
 gpui-kit.workspace = true
 log = "0.4"
 memmap2 = "0.9"
+percent-encoding.workspace = true
 ring = "0.17"
 rust-i18n = "4.2"
 rust-i18n-support = { version = "4.2", features = ["codegen"] }
@@ -63,9 +65,11 @@ windows = { version = "0.62", features = [
     "Win32_System_Kernel",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }

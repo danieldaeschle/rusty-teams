@@ -33,6 +33,7 @@ common:
   copied: تم النسخ
   open_link: فتح الرابط
   copy_link: نسخ الرابط
+  open_in_app: "فتح في تطبيق سطح المكتب"
   preview: "معاينة"
   search: "بحث"
   unknown: "غير معروف"
@@ -245,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "يسأل قبل أن يُنهي ⌘Q أو «إنهاء» في شريط القائمة أو إغلاق النافذة مكالمةً جارية"
     ask_where_to_save: اسأل دائماً عن مكان حفظ الملفات
     ask_where_to_save_detail: يعرض مربع حوار حفظ لكل ملف تنزّله. عند التعطيل يحفظ في مجلد التنزيلات
+    away_after: "إظهاري بحالة \"بالخارج\" بعد"
+    away_after_detail: "المدة دون استخدام لوحة المفاتيح أو الماوس قبل أن تتغير حالتك إلى \"بالخارج\". يُبقيك خيار \"أبدًا\" متاحًا ما دام التطبيق يعمل، حتى عند قفل الشاشة"
+    away_after_never: "أبدًا"
     sign_in_browser: متصفح جلسة Teams
     sign_in_browser_detail: "يعمل Teams في ملف خاص به في هذا المتصفح، مخفي بعد تسجيل الدخول. التلقائي يأخذ متصفحك الافتراضي إذا كان مبنيًا على Chromium أو Firefox. تغييره يعيد تشغيل التطبيق."
     sign_in_browser_port_note: "يحافظ هذا المتصفح على منفذ تصحيح محلي مفتوح، يمكن لبرامج أخرى على هذا الحاسوب استخدامه للتحكم في جلسة Teams الخاصة بك. متصفح مبني على Chromium يتجنب ذلك."
@@ -925,16 +929,23 @@ calls:
     show_more_people: "إظهار المزيد من الأشخاص"
     show_speaker_only: "إظهار المتحدث النشط فقط"
   health:
+    bitrate: "معدل البت المُرسَل"
     cpu_banner: "حاسوبك محمّل بشكل زائد. قد يساعد إيقاف تأثيرات الفيديو."
     encryption: "التشفير"
+    frame_rate: "معدل الإطارات المُرسَل"
+    limited_bandwidth: "النطاق الترددي"
+    limited_by: "محدود بسبب"
     measuring: "جارٍ القياس..."
     network: "الشبكة"
     network_banner: "شبكة غير مستقرة. قد يساعد إيقاف الفيديو الوارد."
     quality: "الجودة"
+    resolution: "الدقة المُرسَلة"
+    screen_sharing: "مشاركة الشاشة"
     secured: "مؤمّن بتشفير Teams"
     title: "صحة المكالمة"
     turn_off_effects: "إيقاف التأثيرات"
     turn_off_incoming: "إيقاف الفيديو الوارد"
+    video: "الفيديو"
   hold:
     local_detail: "%{name} لا يستطيع سماعك وأنت لا تستطيع سماعه."
     remote_detail: "%{name} وضع المكالمة في وضع الانتظار."
@@ -947,6 +958,7 @@ calls:
     without_video: "%{count} بدون فيديو"
   mini:
     back_to_call: "العودة إلى المكالمة"
+    hide: "إخفاء"
   options:
     attendee_camera: "السماح بالكاميرا للحضور"
     attendee_mic: "السماح بالميكروفون للحضور"
@@ -1231,6 +1243,11 @@ agents:
     no_cli_found: "لا يوجد Claude أو Copilot أو Codex أو Cursor أو Antigravity CLI في انتظار الإضافة."
     agents_header: الوكلاء
     actions_header: الإجراءات - بهذا الترتيب في القائمة
+    session_folders_header: "مجلدات الجلسات"
+    add_folder: "+ إضافة مجلد"
+    session_folders_hint: "تُقرأ جلسات الوكلاء قيد التشغيل من ~/.claude ومن هذه المجلدات. حاليًا يسجّل Claude Code وحده جلساته بهذه الطريقة: أضف مجلد الإعداد لكل ملف تعريف Claude تبدؤه باستخدام CLAUDE_CONFIG_DIR."
+    session_folder: "مجلد جلسات"
+    session_folder_hint: "مجلد إعداد الوكيل، مثل ~/.claude-work لملف تعريف Claude يبدأ باستخدام CLAUDE_CONFIG_DIR. تبدأ المسارات النسبية والمسارات التي أولها ~ من المجلد الرئيسي للوكيل."
     write_with: الكتابة باستخدام
     rewrite_hint: أعد الكتابة في محرر الرسائل وجزيرة مساعد الدردشة. يتطلب Microsoft Copilot ترخيصًا.
     answer_with: "الإجابة باستخدام %{name}"
@@ -1408,6 +1425,9 @@ sidebar:
   rename_section: إعادة تسمية القسم
   move_up: تحريك لأعلى
   move_down: تحريك لأسفل
+  sort: "فرز"
+  sort_custom: "مخصص"
+  sort_most_recent: "الأحدث"
   delete_section: حذف القسم
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
