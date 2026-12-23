@@ -33,6 +33,9 @@ common:
   copied: Copié
   open_link: Ouvrir le lien
   copy_link: Copier le lien
+  open_in: "Ouvrir dans"
+  open_in_app: "Ouvrir dans l'application de bureau"
+  open_in_browser: "Ouvrir dans le navigateur"
   preview: "Aperçu"
   search: "Rechercher"
   unknown: "Inconnu"
@@ -800,7 +803,16 @@ calls:
     room_unavailable: "Non disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
-    teams_link_added: Le lien de réunion Teams est ajouté
+    optional_people: "Participants facultatifs"
+    add_optional: "Ajouter un participant facultatif"
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    reminder_at_start: "Au moment de l'événement"
+    week_before: "%{count} semaine avant"
+    category: "Catégorie"
+    category_none: "Aucune catégorie"
+    private: "Privé"
+    err_calendars: "La réunion n'a pas pu être enregistrée dans %{calendars}."
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
     err_title: "Ajoutez un titre."
     err_date: "Choisissez une date."
@@ -1207,6 +1219,20 @@ calendar:
     m12: Décembre
   dialog:
     request_cancelled: "La demande a été annulée."
+  actions:
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    propose_time: "Proposer un nouvel horaire"
+    categorize: "Classer"
+    clear_categories: "Effacer toutes les catégories"
+    tentative_and_propose: "Provisoire et proposer un nouvel horaire"
+    decline_and_propose: "Refuser et proposer un nouvel horaire"
+    delete_title: "Supprimer \"%{title}\" ?"
+    duplicate: "Dupliquer"
+    err_read_only: "Mode lecture seule : réunion non modifiée"
+    err_failed: "Impossible de modifier la réunion"
+    note: "Répondre avec une note"
+    week_before: "1 semaine avant"
   forward:
     title: Transférer la réunion
     series_title: Transférer la série
@@ -1526,6 +1552,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
+    go_back: "Revenir en arrière"
+    go_forward: "Avancer"
     go_to_a_specific_chat_or_channel: "Aller à une conversation ou un canal précis"
     go_to_compose_box: "Aller à la zone de rédaction"
     go_to_next_unread_conversation: "Aller à la prochaine conversation non lue"
@@ -1789,12 +1817,15 @@ proposal:
   minutes_ago: "il y a %{count} min"
   hours_ago: "il y a %{count} h"
   days_ago: "il y a %{count} j"
+  return_to_posts: "Revenez aux publications du canal pour modifier ce brouillon."
+  composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
   proposes_reply: "%{agent} propose une réponse"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"
   not_connected: "pas encore connecté"
+  needs_review: "votre vérification est maintenant nécessaire"
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
@@ -2701,7 +2732,9 @@ team_page:
   owners: "Propriétaires"
   search_placeholder: "Rechercher des membres"
 title_bar:
+  back: "Précédent"
   demo: "Démo"
+  forward: "Suivant"
   read_only: "Lecture seule"
 transfer:
   consult_first: "Consulter d'abord"

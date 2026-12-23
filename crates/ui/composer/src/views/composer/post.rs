@@ -153,6 +153,12 @@ impl Composer {
         }
     }
 
+    pub fn has_headline(&self, cx: &App) -> bool {
+        self.announcement
+            .as_ref()
+            .is_some_and(|draft| !draft.headline.read(cx).value().trim().is_empty())
+    }
+
     pub(super) fn announcement_banner(&self, cx: &App) -> Option<AnnouncementBanner> {
         let draft = self.announcement.as_ref().filter(|_| self.post_layout())?;
         let title = draft.headline.read(cx).value().trim().to_owned();

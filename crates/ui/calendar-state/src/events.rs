@@ -12,13 +12,20 @@ const AGENDA_KEYS: [&str; 4] = ["body", "bodyContent", "bodyContentType", "bodyP
 
 impl CalendarState {
     /// Applies details Outlook returned for `event_key`: only Outlook copies take them, as
-    /// another provider's event can carry the same raw id.
+    /// another provider's event can carry the same raw id. `asked_after` is the number of changes
+    /// to the event that had ended when the details were asked for.
     fn apply_calendar_event_details(
         &mut self,
         event_key: &str,
         details: &serde_json::Value,
+        asked_after: u64,
         cx: &mut Context<Self>,
     ) {
+        // A change on its way to Outlook, or saved since they were asked for, is newer than these
+        // details.
+        let changed = self.calendar_changes_in_flight.contains(event_key)
+            || self.calendar_changes_ended(event_key) != asked_after;
+        let own = changed.then(|| self.event(event_key, cx)).flatten();
         let week = &mut self.calendar_week;
         for event in week
             .events
@@ -34,6 +41,17 @@ impl CalendarState {
         self.update_app(cx, |state, cx| {
             state.apply_agenda_details(event_key, details, cx)
         });
+        if let Some(own) = own {
+            self.edit_calendar_event(
+                event_key,
+                |event| {
+                    event.show_as = own.show_as;
+                    event.reminder = own.reminder;
+                    event.categories = own.categories.clone();
+                },
+                cx,
+            );
+        }
         self.report_grid(cx);
         cx.notify();
     }
@@ -328,6 +346,7 @@ impl CalendarState {
             return;
         };
         let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
+        let asked_after = self.calendar_changes_ended(&event_id);
         let fetched = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -373,7 +392,7 @@ impl CalendarState {
                 "calendar peek: details ok for {event_id}, preview_chars={preview_chars}"
             ));
             this.update(cx, |state, cx| {
-                state.apply_calendar_event_details(&event_id, &details, cx);
+                state.apply_calendar_event_details(&event_id, &details, asked_after, cx);
             })
             .ok();
             // Series occurrences often ship empty body/bodyPreview; pull the master agenda.
@@ -416,7 +435,7 @@ impl CalendarState {
                 .collect::<serde_json::Map<_, _>>()
                 .into();
             this.update(cx, |state, cx| {
-                state.apply_calendar_event_details(&event_id, &master_agenda, cx);
+                state.apply_calendar_event_details(&event_id, &master_agenda, asked_after, cx);
             })
             .ok();
         })
@@ -1509,6 +1528,42 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn details_asked_for_before_a_saved_change_do_not_undo_it(cx: &mut TestAppContext) {
+        let meeting = CalendarEvent {
+            source: CalendarSource::Outlook,
+            account_id: None,
+            calendar_id: None,
+            ..event("meeting", "account-a")
+        };
+        let list = [meeting.clone()];
+        let (_app, calendar) = in_agenda_and_grid(&list, &list, cx);
+        let categories = |calendar: &gpui_kit::Entity<CalendarState>, cx: &mut TestAppContext| {
+            calendar.read_with(cx, |state, cx| {
+                state.event("meeting", cx).unwrap().categories.clone()
+            })
+        };
+        let old =
+            serde_json::json!({ "categories": ["Blue"], "location": {"displayName": "Room"} });
+        calendar.update(cx, |state, cx| {
+            state.mode.demo = true;
+            let asked_after = state.calendar_changes_ended("meeting");
+            let change = chatsvc::EventChange::Categories(vec!["Blue".into(), "Green".into()]);
+            state.change_calendar_event(&meeting, change, cx);
+            state.apply_calendar_event_details("meeting", &old, asked_after, cx);
+            assert_eq!(
+                state.event("meeting", cx).unwrap().location.as_deref(),
+                Some("Room")
+            );
+        });
+        assert_eq!(categories(&calendar, cx), ["Blue", "Green"]);
+        calendar.update(cx, |state, cx| {
+            let asked_after = state.calendar_changes_ended("meeting");
+            state.apply_calendar_event_details("meeting", &old, asked_after, cx);
+        });
+        assert_eq!(categories(&calendar, cx), ["Blue"], "asked for afterwards");
+    }
+
+    #[gpui_kit::test]
     fn outlook_details_reach_only_outlook_copies(cx: &mut TestAppContext) {
         let google = event("same-id", "account-a");
         let outlook = CalendarEvent {
@@ -1521,7 +1576,7 @@ mod tests {
         let (app, calendar) = in_agenda_and_grid(&both, &both, cx);
         let details = serde_json::json!({ "seriesMasterId": "outlook-master" });
         calendar.update(cx, |state, cx| {
-            state.apply_calendar_event_details("same-id", &details, cx)
+            state.apply_calendar_event_details("same-id", &details, 0, cx)
         });
         let masters = |list: &[CalendarEvent]| -> Vec<(CalendarSource, Option<String>)> {
             list.iter()

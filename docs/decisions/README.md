@@ -77,13 +77,16 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0061](0061-room-suggestions-for-a-new-meeting.md) | Which rooms a new meeting suggests, and how all of them are listed |
 | [0062](0062-partial-meeting-join-answer.md) | A meeting join answer that lists only the joiner is partial |
 | [0063](0063-search-shows-local-results-first.md) | Search shows local results first, then takes Teams' order |
+| [0065](0065-windows-call-follows-the-headset-mute-button.md) | On Windows a call follows the mute button of a USB headset |
 | [0066](0066-away-after-is-a-local-choice.md) | The time before Away is a local choice, Never included |
 | [0070](0070-merged-view-of-peoples-calendars.md) | People's calendars can share one grid |
+| [0071](0071-mcp-file-attachments.md) | MCP drafts keep a snapshot of each attached file |
 | [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
 | [0076](0076-turn-off-all-notifications.md) | A switch to turn off all notifications |
 | [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |
 | [0078](0078-windows-converts-call-audio-for-other-output-formats.md) | Windows converts the call audio for output formats WebRTC does not open |
 | [0079](0079-gpu-compositor-recovery.md) | GPU camera compositor recovery, overlap serialization and observability |
-| [0080](0080-mcp-calendar-details-permission.md) | MCP calendar details have their own permission |
+| [0081](0081-new-meeting-options.md) | What the new meeting form sends when an option is left alone |
+| [0083](0083-mcp-calendar-details-permission.md) | MCP calendar details have their own permission |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

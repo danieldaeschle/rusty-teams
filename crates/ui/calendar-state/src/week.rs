@@ -1075,6 +1075,12 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.reminders.is_empty() {
             event.reminders = old.reminders.clone();
         }
+        if event.reminder.is_none() {
+            event.reminder = old.reminder;
+        }
+        if event.allow_time_proposals.is_none() {
+            event.allow_time_proposals = old.allow_time_proposals;
+        }
         if event.source_link.is_none() {
             event.source_link = old.source_link.clone();
         }
@@ -1229,6 +1235,8 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
                 dial_in: None,
                 response: *response,
                 categories: demo_categories(subject),
+                reminder: Some(chatsvc::EventReminder::MinutesBefore(15)),
+                allow_time_proposals: Some(true),
                 ..Default::default()
             }
         })
@@ -1250,6 +1258,19 @@ fn demo_categories(subject: &str) -> Vec<String> {
         _ => return Vec::new(),
     };
     vec![name.to_owned()]
+}
+
+/// The demo's categories as the mailbox would list them.
+pub(crate) fn demo_outlook_categories() -> Vec<graph::OutlookCategory> {
+    let mut categories: Vec<_> = demo_category_presets()
+        .into_iter()
+        .map(|(name, preset)| graph::OutlookCategory {
+            name,
+            preset: Some(preset),
+        })
+        .collect();
+    categories.sort_by(|one, other| one.name.cmp(&other.name));
+    categories
 }
 
 /// The demo's categories with their Outlook color presets.

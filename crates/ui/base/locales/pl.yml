@@ -33,6 +33,9 @@ common:
   copied: Skopiowano
   open_link: Otwórz link
   copy_link: Kopiuj link
+  open_in: "Otwórz w"
+  open_in_app: "Otwórz w aplikacji klasycznej"
+  open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
@@ -800,7 +803,16 @@ calls:
     room_unavailable: "Niedostępna"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
-    teams_link_added: Dodano link do spotkania w Teams
+    optional_people: "Uczestnicy opcjonalni"
+    add_optional: "Dodaj uczestnika opcjonalnego"
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    reminder_at_start: "W momencie wydarzenia"
+    week_before: "%{count} tydzień przed"
+    category: "Kategoria"
+    category_none: "Brak kategorii"
+    private: "Prywatne"
+    err_calendars: "Nie udało się zapisać spotkania w: %{calendars}."
     show_as: Pokaż jako
     show_as_free: Wolny
     show_as_working_elsewhere: Pracuję w innym miejscu
@@ -1207,6 +1219,20 @@ calendar:
     m12: Grudzień
   dialog:
     request_cancelled: "Żądanie zostało anulowane."
+  actions:
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    propose_time: "Zaproponuj nowy czas"
+    categorize: "Kategoryzuj"
+    clear_categories: "Wyczyść wszystkie kategorie"
+    tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
+    decline_and_propose: "Odrzuć i zaproponuj nowy czas"
+    delete_title: "Usunąć \"%{title}\"?"
+    duplicate: "Duplikuj"
+    err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
+    err_failed: "Nie można zmienić spotkania"
+    note: "Odpowiedz z notatką"
+    week_before: "1 tydzień wcześniej"
   forward:
     title: Prześlij dalej spotkanie
     series_title: Prześlij dalej serię
@@ -1526,6 +1552,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtruj listę czatów: tylko nieprzeczytane"
     find_in_chat: "Znajdź w czacie"
     full_screen: "Pełny ekran"
+    go_back: "Przejdź wstecz"
+    go_forward: "Przejdź dalej"
     go_to_a_specific_chat_or_channel: "Przejdź do wybranego czatu lub kanału"
     go_to_compose_box: "Przejdź do pola tworzenia wiadomości"
     go_to_next_unread_conversation: "Przejdź do następnej nieprzeczytanej rozmowy"
@@ -1789,12 +1817,15 @@ proposal:
   minutes_ago: "%{count} min temu"
   hours_ago: "%{count} godz. temu"
   days_ago: "%{count} d temu"
+  return_to_posts: "Wróć do wpisów kanału, aby edytować tę wersję roboczą."
+  composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
   proposes_reply: "%{agent} proponuje odpowiedź"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"
   not_connected: "jeszcze brak połączenia"
+  needs_review: "teraz wymaga Twojego sprawdzenia"
   mentions: "Wzmianki: %{names}"
   edit: Edytuj
   discard: Odrzuć
@@ -2701,7 +2732,9 @@ team_page:
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
 title_bar:
+  back: "Wstecz"
   demo: "Demo"
+  forward: "Dalej"
   read_only: "Tylko do odczytu"
 transfer:
   consult_first: "Najpierw skonsultuj"

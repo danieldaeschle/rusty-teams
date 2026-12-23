@@ -66,10 +66,7 @@ mod tests {
         let _guard = locale_test_lock();
         apply_locale("de");
         assert_eq!(tr("calls.meeting.new_title"), "Neue Besprechung");
-        assert_eq!(
-            tr("calls.meeting.teams_link_added"),
-            "Teams-Besprechungslink wird hinzugefügt"
-        );
+        assert_eq!(tr("calls.meeting.optional_people"), "Optionale Teilnehmer");
     }
 
     #[test]
