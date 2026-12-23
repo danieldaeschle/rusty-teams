@@ -75,10 +75,12 @@ impl SignInBrowserForm {
         }
     }
 
-    /// Reads the saved choice again after it changed, before the next redraw shows it.
+    /// Reads the saved choice again after it changed, before the next redraw shows it. A check
+    /// still running for the previous choice must not answer for this one.
     fn refresh_saved(&mut self) {
         self.saved = SignInBrowser::load();
         self.saved_usable = self.saved.is_usable();
+        self.availability_generation += 1;
     }
 
     /// Checks whether the saved browser can still run, off the UI thread: on Flatpak the host
@@ -89,6 +91,7 @@ impl SignInBrowserForm {
             // Automatic never depends on a host check.
             self.saved = saved;
             self.saved_usable = true;
+            self.availability_generation += 1;
             return;
         }
         self.saved = saved.clone();
