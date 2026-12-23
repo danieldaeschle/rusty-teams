@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: Ordine dei post nel feed Post di un canale
     density: Densità dei messaggi
     read_receipts: Conferme di lettura
+    status_icons: "Icone di stato dei messaggi"
+    status_icons_detail: "Come i tuoi messaggi mostrano che sono stati inviati e visualizzati"
+    status_icons_teams: "Teams (cerchio e occhio)"
+    status_icons_ticks: "Segni di spunta"
     message_actions: Mostra le azioni sui messaggi con il clic destro
     muted_section: Mostra gli elementi disattivati in una sezione separata
     enter_to: "Quando scrivi un messaggio, premi INVIO per"

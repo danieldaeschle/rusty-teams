@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: "Ordre des publications dans le fil Publications d'un canal"
     density: Densité des messages
     read_receipts: Accusés de lecture
+    status_icons: "Icônes d'état des messages"
+    status_icons_detail: "Comment vos propres messages indiquent qu'ils ont été envoyés et vus"
+    status_icons_teams: "Teams (cercle et œil)"
+    status_icons_ticks: "Coches"
     message_actions: Afficher les actions du message au clic droit
     muted_section: Afficher les éléments en sourdine dans leur propre section
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour

@@ -31,6 +31,7 @@ pub mod demo_profiles;
 pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
+mod folder_login;
 pub mod forward_selection;
 pub mod google_calendar_sync;
 pub mod google_oauth_client;
