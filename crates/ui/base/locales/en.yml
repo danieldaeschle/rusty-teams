@@ -1250,6 +1250,9 @@ agents:
     session_folder_hint: "The agent's config folder, such as ~/.claude-work for a Claude profile started with CLAUDE_CONFIG_DIR. ~ and relative paths start from the agent's home folder."
     write_with: Write with
     rewrite_hint: Rewrite in the composer and the chat assistant island. Microsoft Copilot needs the licence.
+    rewrite_hint_composer: Rewrite in the composer only. Microsoft Copilot needs the licence.
+    show_agents: Show Agents instead of Copilot in chats
+    show_agents_detail: "Open an Agents panel from the chat header. Write with then only changes the composer button."
     answer_with: "Answer with %{name}"
     new_action: New action
     custom_agent: Custom agent
@@ -1711,6 +1714,24 @@ conversation:
     suggest_open: "What are open items?"
     suggest_summary: "Summarize this chat"
     unavailable: "%{name} needs a signed-in account."
+  agents:
+    close: "Close Agents"
+    choose_agent: "Choose an agent"
+    failed: "%{name} could not answer:"
+    greeting: "Ask an agent about this chat"
+    mcp_unavailable: "Teams tools are not available, so this answer uses only the chat messages: %{error}"
+    message_to: "Ask %{name} about this chat"
+    no_agents: "No agents are set up yet. Add one in Settings > Agents."
+    read_only_cli: "This agent cannot be limited to read-only Teams tools, so the Agents panel does not run it. Choose Claude Code, Copilot CLI or an API agent."
+    note: "Answers stay in this panel. Nothing is sent to the chat."
+    open: "Open Agents"
+    reading: "%{name} is reading the chat ..."
+    stopped: "The agent stopped."
+    suggest_decisions: "What decisions were made?"
+    suggest_open: "What are open items?"
+    suggest_summary: "Summarize this chat"
+    timed_out: "The agent took too long and was stopped."
+    title: "Agents"
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
     title: "This is your space"

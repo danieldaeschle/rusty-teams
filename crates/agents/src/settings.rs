@@ -36,6 +36,10 @@ pub struct AgentSettings {
     /// Config folders besides `~/.claude` whose `sessions` folder lists running sessions, such
     /// as the `CLAUDE_CONFIG_DIR` of a second Claude Code profile.
     pub session_folders: Vec<String>,
+    /// Show the Agents panel in the chat header instead of Copilot.
+    pub show_agents_instead_of_copilot: bool,
+    /// Agent selected in the chat Agents panel. Empty picks the first configured agent.
+    pub chat_agent_id: String,
 }
 
 impl Default for AgentSettings {
@@ -57,6 +61,8 @@ impl Default for AgentSettings {
             recent_working_dirs: HashMap::new(),
             write_with: String::new(),
             session_folders: Vec::new(),
+            show_agents_instead_of_copilot: false,
+            chat_agent_id: String::new(),
         }
     }
 }
@@ -106,6 +112,14 @@ impl AgentSettings {
             .find(|agent| agent.id == self.write_with && agent.is_chat())
     }
 
+    /// Agent selected for the chat Agents panel, falling back to the first configured agent.
+    pub fn chat_agent_profile(&self) -> Option<&AgentProfile> {
+        self.agents
+            .iter()
+            .find(|agent| agent.id == self.chat_agent_id)
+            .or_else(|| self.agents.first())
+    }
+
     /// True when the agent exists and has a command to open its sessions.
     pub fn can_open_session(&self, agent_id: &str) -> bool {
         // `find`, like the click, so a duplicate id cannot show a button the click cannot use.
@@ -120,7 +134,11 @@ impl AgentSettings {
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let mut settings: Self = serde_json::from_str(json)?;
+        let raw: serde_json::Value = serde_json::from_str(json)?;
+        // Installs that already picked an API chat profile for «Write with» get the Agents
+        // panel with that profile. A missing field marks settings saved before the switch existed.
+        let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
+        let mut settings: Self = serde_json::from_value(raw)?;
         for agent in &mut settings.agents {
             agent.migrate_open_session_command();
             if agent.command == crate::profile::CODEX_COMMAND && agent.mcp_config_flag.is_empty() {
@@ -139,6 +157,13 @@ impl AgentSettings {
         }
         for action in &mut settings.actions {
             action.migrate_defaults();
+        }
+        let migrated = settings
+            .write_with_profile()
+            .map(|profile| profile.id.clone());
+        if !had_switch && let Some(agent_id) = migrated {
+            settings.show_agents_instead_of_copilot = true;
+            settings.chat_agent_id = agent_id;
         }
         Ok(settings)
     }
@@ -485,5 +510,94 @@ mod tests {
         );
         settings.write_with = "claude".to_owned();
         assert!(settings.write_with_profile().is_none());
+    }
+
+    fn with_ollama() -> AgentSettings {
+        let mut settings = AgentSettings::default();
+        settings.agents.push(AgentProfile::ollama());
+        settings.agents.last_mut().unwrap().backend = AgentBackend::OpenAi {
+            base_url: "http://127.0.0.1:11434/v1".to_owned(),
+            model: "qwen3.5:9b".to_owned(),
+            api_key: String::new(),
+        };
+        settings
+    }
+
+    #[test]
+    fn agents_in_chat_switch_defaults_off_and_round_trips() {
+        let settings = AgentSettings::from_json("{}").unwrap();
+        assert!(!settings.show_agents_instead_of_copilot);
+        assert!(settings.chat_agent_id.is_empty());
+
+        let mut chosen = with_ollama();
+        chosen.show_agents_instead_of_copilot = true;
+        chosen.chat_agent_id = "ollama".to_owned();
+        let loaded = AgentSettings::from_json(&chosen.to_json()).unwrap();
+        assert_eq!(loaded, chosen);
+        assert!(loaded.show_agents_instead_of_copilot);
+        assert_eq!(loaded.chat_agent_id, "ollama");
+    }
+
+    #[test]
+    fn old_write_with_profile_turns_the_agents_switch_on_once() {
+        let old = r#"{"agents":[{"id":"ollama","name":"Ollama","backend":{"type":"open_ai","base_url":"http://127.0.0.1:11434/v1","model":"qwen3.5:9b","api_key":""}}],"write_with":"ollama"}"#;
+        let loaded = AgentSettings::from_json(old).unwrap();
+        assert!(loaded.show_agents_instead_of_copilot);
+        assert_eq!(loaded.chat_agent_id, "ollama");
+
+        // Once saved, an explicit off stays off.
+        let mut switched_off = loaded.clone();
+        switched_off.show_agents_instead_of_copilot = false;
+        let reloaded = AgentSettings::from_json(&switched_off.to_json()).unwrap();
+        assert!(!reloaded.show_agents_instead_of_copilot);
+        assert_eq!(reloaded.chat_agent_id, "ollama");
+    }
+
+    #[test]
+    fn fresh_default_and_cli_write_with_stay_off() {
+        assert!(
+            !AgentSettings::from_json("{}")
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+        let cli = r#"{"agents":[{"id":"claude","command":"claude -p"}],"write_with":"claude"}"#;
+        assert!(
+            !AgentSettings::from_json(cli)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+        let missing = r#"{"agents":[{"id":"claude","command":"claude -p"}],"write_with":"gone"}"#;
+        assert!(
+            !AgentSettings::from_json(missing)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+    }
+
+    #[test]
+    fn chat_agent_profile_falls_back_to_the_first_agent() {
+        let mut settings = with_ollama();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("claude")
+        );
+        settings.chat_agent_id = "ollama".to_owned();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("ollama")
+        );
+        settings.chat_agent_id = "gone".to_owned();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("claude")
+        );
+        settings.agents.clear();
+        assert!(settings.chat_agent_profile().is_none());
     }
 }

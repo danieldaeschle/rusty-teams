@@ -26,10 +26,13 @@ pub const ANSWER_WORKING_DIR: &str = "~/.rusty-teams/answer";
 pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
+/// The chat Agents panel is read-only: never offer the write, reaction, meeting or wakeup tools.
+const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__edit_message,mcp__teams__delete_message,mcp__teams__remove_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
 const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
+const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(edit_message) --deny-tool=teams(delete_message) --deny-tool=teams(remove_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -46,6 +49,14 @@ fn rejects_claude_flags(command: &str) -> bool {
         program_name(command).as_str(),
         "codex" | "cursor-agent" | "agent" | "agy" | "dsh" | "hermes"
     )
+}
+
+/// True when the CLI can be limited to read-only Teams tools for a chat panel question. Codex's
+/// sandbox and Cursor's saved servers leave the write tools reachable, so a panel run there
+/// cannot keep the read-only promise.
+pub fn panel_can_be_read_only(command: &str) -> bool {
+    let name = program_name(command);
+    name.contains("claude") || name == "copilot"
 }
 
 /// Cursor, Antigravity, DeepSeek Harness and Hermes have no flag that limits "Answer this" to the `teams` MCP server.
@@ -103,6 +114,19 @@ impl AgentAction {
         }
     }
 
+    /// Read-only action for the chat Agents panel: its MCP access never includes write tools.
+    pub fn ask_chat(agent_id: &str) -> Self {
+        Self {
+            id: "ask-chat".to_string(),
+            label: "Ask about this chat".to_string(),
+            agent_id: agent_id.to_string(),
+            working_dir: ANSWER_WORKING_DIR.to_string(),
+            prompt_template: String::new(),
+            ask_extra_instructions: false,
+            extra_args: PANEL_ANSWER_ARGS.to_string(),
+        }
+    }
+
     pub fn build_this(agent_id: &str) -> Self {
         Self {
             id: "build-this".to_string(),
@@ -121,18 +145,19 @@ impl AgentAction {
     /// them. Args the user changed, and the defaults for any other program, are
     /// passed as they are.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
-        let (answer, build) = if profile.output == OutputFormat::CopilotJsonl {
-            (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS)
+        let (answer, build, panel) = if profile.output == OutputFormat::CopilotJsonl {
+            (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS, COPILOT_PANEL_ARGS)
         } else if program_name(&profile.command) == "codex" {
-            (CODEX_ANSWER_ARGS, "")
+            (CODEX_ANSWER_ARGS, "", CODEX_ANSWER_ARGS)
         } else if rejects_claude_flags(&profile.command) {
-            ("", "")
+            ("", "", "")
         } else {
             return &self.extra_args;
         };
         match self.extra_args.as_str() {
             ANSWER_ARGS => answer,
             BUILD_ARGS => build,
+            PANEL_ANSWER_ARGS => panel,
             other => other,
         }
     }
@@ -232,6 +257,82 @@ mod tests {
             ..AgentAction::build_this("copilot")
         };
         assert_eq!(edited.extra_args_for(&copilot), "--allow-all-tools");
+    }
+
+    #[test]
+    fn the_chat_panel_action_denies_every_write_tool() {
+        let claude_action = AgentAction::ask_chat("claude");
+        let claude = claude_action.extra_args_for(&AgentProfile::claude_host());
+        assert!(claude.contains("--disallowedTools"));
+        for built_in in [
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash",
+            "BashOutput",
+            "KillShell",
+            "WebFetch",
+            "WebSearch",
+            "Task",
+        ] {
+            assert!(claude.contains(built_in), "{built_in}");
+        }
+        for tool in [
+            "list_chats",
+            "list_channels",
+            "read_messages",
+            "recent_messages",
+            "get_image",
+            "search_messages",
+            "find_availability",
+            "list_meetings",
+            "get_transcript",
+        ] {
+            assert!(claude.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(claude.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
+        let copilot_action = AgentAction::ask_chat("copilot");
+        let copilot = copilot_action.extra_args_for(&AgentProfile::copilot_host());
+        for rule in ["--deny-tool=write", "--deny-tool=shell", "--deny-tool=url"] {
+            assert!(copilot.contains(rule), "{rule}");
+        }
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(
+                copilot.contains(&format!("--deny-tool=teams({tool})")),
+                "{tool}"
+            );
+        }
+        // Codex's sandbox leaves the Teams server's write tools reachable, so panel questions are
+        // only run where the CLI can be limited to read tools.
+        assert!(!panel_can_be_read_only(&AgentProfile::codex_host().command));
+        assert!(!panel_can_be_read_only(
+            &AgentProfile::cursor_host().command
+        ));
+        assert!(panel_can_be_read_only(&AgentProfile::claude_host().command));
+        assert!(panel_can_be_read_only(
+            &AgentProfile::copilot_host().command
+        ));
     }
 
     #[test]

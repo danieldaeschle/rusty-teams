@@ -1250,6 +1250,9 @@ agents:
     session_folder_hint: "智能体的配置文件夹，例如通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件对应的 ~/.claude-work。~ 和相对路径都从智能体的主文件夹开始。"
     write_with: 写作工具
     rewrite_hint: 在撰写框和聊天助手面板中改写内容。使用 Microsoft Copilot 需要许可证。
+    rewrite_hint_composer: 仅在撰写框中改写内容。使用 Microsoft Copilot 需要许可证。
+    show_agents: 在聊天中显示智能体而不是 Copilot
+    show_agents_detail: 从聊天标题栏打开智能体面板。“写作工具”届时只更改撰写框按钮。
     answer_with: "使用 %{name} 回复"
     new_action: 新操作
     custom_agent: 自定义智能体
@@ -1711,6 +1714,24 @@ conversation:
     suggest_open: "还有哪些待办事项？"
     suggest_summary: "总结此聊天"
     unavailable: "需要登录帐户才能使用 %{name}。"
+  agents:
+    close: "关闭智能体"
+    choose_agent: "选择智能体"
+    failed: "智能体 %{name} 无法回答："
+    greeting: "向智能体询问此聊天"
+    mcp_unavailable: "Teams 工具不可用，因此此回答仅使用聊天消息：%{error}"
+    message_to: "向 %{name} 询问此聊天"
+    no_agents: "尚未设置智能体。请在“设置”>“智能体”中添加。"
+    read_only_cli: "无法将此智能体限制为只读 Teams 工具，因此智能体面板不会运行它。请选择 Claude Code、Copilot CLI 或 API 智能体。"
+    note: "回答仅保留在此面板中，不会发送到聊天。"
+    open: "打开智能体"
+    reading: "%{name} 正在阅读聊天记录…"
+    stopped: "智能体已停止。"
+    suggest_decisions: "做出了哪些决定？"
+    suggest_open: "还有哪些待办事项？"
+    suggest_summary: "总结此聊天"
+    timed_out: "智能体耗时过长，已停止。"
+    title: "智能体"
   notes:
     text: "这是你和自己的聊天。你可以在这里打草稿、给自己发送文件，或熟悉一下聊天功能。"
     title: "这是你的专属空间"

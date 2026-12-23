@@ -1190,4 +1190,51 @@ mod tests {
             Err(InvocationError::CannotResume)
         );
     }
+    #[test]
+    fn the_chat_panel_invocation_denies_write_tools() {
+        let action = AgentAction::ask_chat("claude-host");
+        let plan = build_invocation(
+            &AgentProfile::claude_host(),
+            &action,
+            "question",
+            "sid",
+            None,
+            None,
+        )
+        .unwrap();
+        let args = plan.run.args.join(" ");
+        assert!(args.contains("--disallowedTools"));
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(args.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
+        let copilot_action = AgentAction::ask_chat("copilot-host");
+        let plan = build_invocation(
+            &AgentProfile::copilot_host(),
+            &copilot_action,
+            "question",
+            "sid",
+            None,
+            None,
+        )
+        .unwrap();
+        let args = plan.run.args.join(" ");
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(
+                args.contains(&format!("--deny-tool=teams({tool})")),
+                "{tool}"
+            );
+        }
+    }
 }

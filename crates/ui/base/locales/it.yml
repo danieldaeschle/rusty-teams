@@ -1250,6 +1250,9 @@ agents:
     session_folder_hint: "La cartella di configurazione dell'agente, ad esempio ~/.claude-work per un profilo Claude avviato con CLAUDE_CONFIG_DIR. ~ e i percorsi relativi partono dalla cartella home dell'agente."
     write_with: Scrivi con
     rewrite_hint: "Riscrivi nella casella di composizione e nell'isola dell'assistente della chat. Microsoft Copilot richiede la licenza."
+    rewrite_hint_composer: "Riscrivi solo nella casella di composizione. Microsoft Copilot richiede la licenza."
+    show_agents: "Mostra Agenti invece di Copilot nelle chat"
+    show_agents_detail: "Apri un pannello Agenti dall'intestazione della chat. Scrivi con modifica poi solo il pulsante della casella di composizione."
     answer_with: "Rispondi con %{name}"
     new_action: Nuova azione
     custom_agent: Agente personalizzato
@@ -1711,6 +1714,24 @@ conversation:
     suggest_open: "Quali sono i punti in sospeso?"
     suggest_summary: Riepiloga questa chat
     unavailable: "Per usare %{name} devi accedere con un account."
+  agents:
+    close: "Chiudi Agenti"
+    choose_agent: "Scegli un agente"
+    failed: "%{name} non ha potuto rispondere:"
+    greeting: "Chiedi a un agente di questa chat"
+    mcp_unavailable: "Gli strumenti di Teams non sono disponibili, quindi questa risposta usa solo i messaggi della chat: %{error}"
+    message_to: "Chiedi a %{name} di questa chat"
+    no_agents: "Nessun agente configurato. Aggiungine uno in Impostazioni > Agenti."
+    read_only_cli: "Questo agente non può essere limitato agli strumenti Teams di sola lettura, quindi il pannello Agenti non lo esegue. Scegli Claude Code, Copilot CLI o un agente API."
+    note: "Le risposte restano in questo pannello. Nulla viene inviato alla chat."
+    open: "Apri Agenti"
+    reading: "%{name} sta leggendo la chat ..."
+    stopped: "L'agente si è fermato."
+    suggest_decisions: "Quali decisioni sono state prese?"
+    suggest_open: "Quali sono i punti in sospeso?"
+    suggest_summary: "Riepiloga questa chat"
+    timed_out: "L'agente ha impiegato troppo tempo ed è stato fermato."
+    title: "Agenti"
   notes:
     text: "Questa chat è solo per te... con te. Usala per le bozze, per inviarti file o per scoprire meglio le funzionalità della chat."
     title: Questo è il tuo spazio

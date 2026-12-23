@@ -1250,6 +1250,9 @@ agents:
     session_folder_hint: "Folder konfiguracji agenta, na przykład ~/.claude-work dla profilu Claude uruchamianego z CLAUDE_CONFIG_DIR. ~ i ścieżki względne zaczynają się w folderze domowym agenta."
     write_with: Pisz za pomocą
     rewrite_hint: Przepisuje w polu tworzenia wiadomości i na wyspie asystenta czatu. Microsoft Copilot wymaga licencji.
+    rewrite_hint_composer: "Przepisuje tylko w polu tworzenia wiadomości. Microsoft Copilot wymaga licencji."
+    show_agents: "Pokazuj agentów zamiast Copilota w czatach"
+    show_agents_detail: "Otwiera panel agentów w nagłówku czatu. Pisz za pomocą zmienia wtedy tylko przycisk pola tworzenia wiadomości."
     answer_with: "Odpowiedz za pomocą: %{name}"
     new_action: Nowa akcja
     custom_agent: Własny agent
@@ -1711,6 +1714,24 @@ conversation:
     suggest_open: "Jakie sprawy są otwarte?"
     suggest_summary: "Podsumuj ten czat"
     unavailable: "%{name} wymaga zalogowanego konta."
+  agents:
+    close: "Zamknij agentów"
+    choose_agent: "Wybierz agenta"
+    failed: "%{name} nie może odpowiedzieć:"
+    greeting: "Zapytaj agenta o ten czat"
+    mcp_unavailable: "Narzędzia Teams są niedostępne, więc ta odpowiedź korzysta tylko z wiadomości czatu: %{error}"
+    message_to: "Zapytaj %{name} o ten czat"
+    no_agents: "Nie skonfigurowano jeszcze agentów. Dodaj jednego w Ustawieniach > Agenci."
+    read_only_cli: "Tego agenta nie można ograniczyć do narzędzi Teams tylko do odczytu, więc panel Agentów go nie uruchamia. Wybierz Claude Code, Copilot CLI lub agenta API."
+    note: "Odpowiedzi zostają w tym panelu. Nic nie jest wysyłane na czat."
+    open: "Otwórz agentów"
+    reading: "%{name} czyta czat ..."
+    stopped: "Agent został zatrzymany."
+    suggest_decisions: "Jakie decyzje zostały podjęte?"
+    suggest_open: "Jakie sprawy są otwarte?"
+    suggest_summary: "Podsumuj ten czat"
+    timed_out: "Agent zbyt długo czekał i został zatrzymany."
+    title: "Agenci"
   notes:
     text: "Ten czat jest tylko dla Ciebie... z Tobą. Używaj go na wersje robocze, wysyłaj sobie pliki albo lepiej poznaj funkcje czatu."
     title: "To jest Twoje miejsce"
