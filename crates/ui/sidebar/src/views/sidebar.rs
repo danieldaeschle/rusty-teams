@@ -2853,6 +2853,7 @@ mod tests {
             expanded: None,
             sort,
             conversation_ids: Vec::new(),
+            emoji: None,
         };
         let pending = format!("{PENDING_FOLDER_PREFIX}1");
         let mut directory = Directory::default();

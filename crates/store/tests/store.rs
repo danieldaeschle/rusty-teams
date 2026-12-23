@@ -1504,6 +1504,7 @@ fn preserving_folders_keeps_the_section_icon() {
         name: "Work".into(),
         kind: "UserCreated".into(),
         expanded: true,
+        sort_type: None,
         conversation_ids: Vec::new(),
         emoji: Some("rocket".into()),
     };
