@@ -2042,7 +2042,24 @@ impl AppState {
                     return;
                 }
                 match handle {
-                    Some(handle) => state.begin_call(handle, model, conversation_id, cx),
+                    Some(handle) => {
+                        if let Some(mut old_call) = state
+                            .call
+                            .take_if(|call| Some(call.id) == previous_call_id)
+                        {
+                            old_call.pictures.clear(cx);
+                            if let Some(thread) = old_call.chat_thread() {
+                                cx.emit(AppEvent::CaptionsEnded {
+                                    thread: thread.to_owned(),
+                                    call_id: old_call.id,
+                                });
+                            }
+                            state.save_call_side_panel_width();
+                            state.transcript_panel = None;
+                            state.stop_system_mic();
+                        }
+                        state.begin_call(handle, model, conversation_id, cx);
+                    }
                     None => state.raise_notice(
                         app_base::ui_locale::tr("calls.notice.answer_failed"),
                         None,
