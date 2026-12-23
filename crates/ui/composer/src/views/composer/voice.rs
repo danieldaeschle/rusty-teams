@@ -348,7 +348,11 @@ impl Composer {
                         call_event_json: None,
                         importance: store::MessageImportance::Normal,
                     };
-                    let _ = store.upsert_messages(&[record]);
+                    store.upsert_messages(&[record]).map_err(|error| {
+                        err_send
+                            .replace("%{path}", &path.display().to_string())
+                            .replace("%{detail}", &error.to_string())
+                    })?;
                     let _ = tokio::fs::remove_file(&path).await;
                     if let Some(parent) = path.parent() {
                         let _ = tokio::fs::remove_dir(parent).await;

@@ -1647,9 +1647,9 @@ impl Composer {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.voice_recording.is_some() || self.editing.is_some() {
-            return;
+            return false;
         }
         // Do not overwrite newer text, attachments, replies, or post fields typed while recording.
         if !self.is_draft_blank(cx)
@@ -1658,7 +1658,7 @@ impl Composer {
             || self.post_subject_text(cx).is_some()
             || self.announcement.is_some()
         {
-            return;
+            return false;
         }
         let key = self.conversation_id.clone();
         let Some((_, pending)) = self
@@ -1666,7 +1666,7 @@ impl Composer {
             .get_mut(&key)
             .and_then(|queue| queue.pop_front())
         else {
-            return;
+            return false;
         };
         if self
             .pending_restores
@@ -1682,6 +1682,7 @@ impl Composer {
         if pending.edit.as_ref().is_some_and(|edit| edit.post) {
             self.begin_post_edit(pending.subject.as_deref(), window, cx);
         }
+        true
     }
 
     /// Text and mentions replace the draft; images join the tray, where oversized ones upload as files.

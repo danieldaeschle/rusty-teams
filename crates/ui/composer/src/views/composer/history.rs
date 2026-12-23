@@ -205,6 +205,16 @@ impl Composer {
         self.sync_tables(window, cx);
         self.update_emoji(cx);
         self.update_mention(cx);
+        if self.is_draft_blank(cx) {
+            let saved_history = std::mem::take(&mut self.history);
+            let saved_index = self.history_index;
+            let flushed = self.flush_pending_restore(window, cx);
+            self.history = saved_history;
+            self.history_index = saved_index;
+            if flushed {
+                self.record(StepKind::Other, cx);
+            }
+        }
         self.schedule_draft_save(cx);
         cx.notify();
     }
