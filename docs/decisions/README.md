@@ -77,6 +77,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0061](0061-room-suggestions-for-a-new-meeting.md) | Which rooms a new meeting suggests, and how all of them are listed |
 | [0062](0062-partial-meeting-join-answer.md) | A meeting join answer that lists only the joiner is partial |
 | [0063](0063-search-shows-local-results-first.md) | Search shows local results first, then takes Teams' order |
+| [0065](0065-windows-call-follows-the-headset-mute-button.md) | On Windows a call follows the mute button of a USB headset |
 | [0066](0066-away-after-is-a-local-choice.md) | The time before Away is a local choice, Never included |
 | [0070](0070-merged-view-of-peoples-calendars.md) | People's calendars can share one grid |
 | [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
