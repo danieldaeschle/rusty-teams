@@ -2,12 +2,12 @@ use serde_json::Value;
 use session::{App, is_login_url};
 
 /// Coarse state of the app tab for error reports, never the URL itself.
-pub(crate) fn tab_state(app: App, url: &str) -> &'static str {
+pub(crate) fn tab_state(app: App, url: &str, sign_in_pending: bool) -> &'static str {
     if url.is_empty() {
         "no document"
     } else if app.is_park_url(url) {
         "parked"
-    } else if is_login_url(url) {
+    } else if sign_in_pending || is_login_url(url) {
         "login"
     } else if app.is_app_url(url) {
         "app"
@@ -90,21 +90,37 @@ mod tests {
     #[test]
     fn the_tab_state_never_carries_the_url() {
         assert_eq!(
-            tab_state(App::Teams, "https://teams.cloud.microsoft/robots.txt"),
+            tab_state(
+                App::Teams,
+                "https://teams.cloud.microsoft/robots.txt",
+                false
+            ),
             "parked"
         );
         assert_eq!(
-            tab_state(App::Teams, "https://teams.cloud.microsoft/v2/?ctx=chat"),
+            tab_state(
+                App::Teams,
+                "https://teams.cloud.microsoft/v2/?ctx=chat",
+                false
+            ),
             "app"
         );
-        assert_eq!(tab_state(App::Teams, "about:blank"), "about");
+        assert_eq!(tab_state(App::Teams, "about:blank", false), "about");
         assert_eq!(
-            tab_state(App::Teams, "chrome-error://chromewebdata/"),
+            tab_state(App::Teams, "chrome-error://chromewebdata/", false),
             "error page"
         );
-        assert_eq!(tab_state(App::Teams, ""), "no document");
+        assert_eq!(tab_state(App::Teams, "", false), "no document");
         assert_eq!(
-            tab_state(App::Teams, "https://example.com/private/path"),
+            tab_state(App::Teams, "https://example.com/private/path", false),
+            "other"
+        );
+        assert_eq!(
+            tab_state(App::Teams, "https://idp.example.org/adfs/ls/", true),
+            "login"
+        );
+        assert_eq!(
+            tab_state(App::Teams, "https://idp.example.org/adfs/ls/", false),
             "other"
         );
     }
