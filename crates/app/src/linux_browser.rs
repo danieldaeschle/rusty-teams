@@ -1118,11 +1118,7 @@ fn login_hint<E>(
 
 /// Personal path: the handoff name, else the cold-start mail. Work passes `None`.
 fn personal_login_hint_account(context: &AccountContext) -> Option<String> {
-    context
-        .personal_account
-        .as_deref()
-        .and_then(|account| saved_login_hint(Some(account)))
-        .or_else(|| context.typed_email().map(str::to_owned))
+    context.personal_login_hint().map(str::to_owned)
 }
 
 fn saved_login_hint(account: Option<&str>) -> Option<String> {

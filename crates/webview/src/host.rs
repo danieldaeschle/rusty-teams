@@ -49,6 +49,8 @@ pub struct HostConfig {
     /// OS single sign-on for the sign-in webview. Off once a consumer token was refused, so the
     /// account picker shows instead of the Windows account signing in again.
     pub os_sso: bool,
+    /// The account that the first page signs in, when one is known.
+    pub login_hint: Option<String>,
     pub window_title: String,
     pub log: fn(&str),
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
@@ -212,7 +214,8 @@ fn create_windows(title: &str, apps: &[App]) -> windows::core::Result<HashMap<Ap
 }
 
 fn load(shared: &Rc<Shared>) {
-    match create_views(shared, |app| app.start_url(false)) {
+    let login_hint = shared.config.login_hint.as_deref();
+    match create_views(shared, |app| app.start_url_for(login_hint)) {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
@@ -228,12 +231,12 @@ fn load(shared: &Rc<Shared>) {
 
 fn create_views(
     shared: &Rc<Shared>,
-    first_url: impl Fn(App) -> &'static str,
+    first_url: impl Fn(App) -> String,
 ) -> std::result::Result<(), String> {
     let environment = create_environment(&shared.config.user_data_folder, shared.config.os_sso)?;
     *shared.environment.borrow_mut() = Some(environment.clone());
     for app in shared.config.apps.iter().copied() {
-        let view = create_view(shared, &environment, app, first_url(app))
+        let view = create_view(shared, &environment, app, &first_url(app))
             .map_err(|error| format!("{app} webview: {error}"))?;
         shared.views.borrow_mut().insert(app, view);
     }
@@ -821,9 +824,9 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
     shared.waking.set(true);
     let outcome = create_views(shared, |app| {
         if Some(app) == full {
-            app.start_url(false)
+            app.start_url_for(shared.config.login_hint.as_deref())
         } else {
-            app.park_url(false)
+            app.park_url(false).to_owned()
         }
     });
     shared.waking.set(false);

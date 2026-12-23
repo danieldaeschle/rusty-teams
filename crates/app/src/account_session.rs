@@ -39,6 +39,8 @@ pub struct AccountSession {
     database: Option<PathBuf>,
     #[cfg(windows)]
     os_sso: bool,
+    #[cfg(windows)]
+    login_hint: Option<String>,
     presence: presence_link::Unregister,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     browser: Option<crate::linux_browser::BrowserHost>,
@@ -172,6 +174,10 @@ impl AccountSession {
             database: arguments.database.clone(),
             #[cfg(windows)]
             os_sso,
+            #[cfg(windows)]
+            login_hint: (context == TeamsContext::Personal)
+                .then(|| account_context.personal_login_hint().map(str::to_owned))
+                .flatten(),
             presence: presence_link::Unregister::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
@@ -257,6 +263,7 @@ impl AccountSession {
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
+                login_hint: self.login_hint.clone(),
                 window_title: sign_in_title,
                 log: |line| app_base::diagnostics::record(line),
                 apps: match self.context {
