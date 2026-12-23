@@ -166,8 +166,8 @@ impl Attached {
         let script_identifier = self.script_identifier.clone();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            let _ = tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression))
-                .await;
+            let _ =
+                tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression)).await;
             let _ = tokio::time::timeout(
                 STOP_STEP_TIMEOUT,
                 control.remove_injected_script(&script_identifier),

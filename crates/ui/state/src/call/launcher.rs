@@ -160,10 +160,7 @@ impl CallLauncher {
             if let Some(engine) = previous {
                 engine.stop().await;
             }
-            let rejected = rejected_engine
-                .lock()
-                .expect("rejected engine lock")
-                .take();
+            let rejected = rejected_engine.lock().expect("rejected engine lock").take();
             if let Some(engine) = rejected {
                 engine.stop().await;
             }
@@ -386,6 +383,8 @@ impl CallLauncher {
     }
 
     pub fn set_default_camera(&self, camera: DeviceChoice) {
+        // Not while a started engine takes over the saved choice: it would keep the old one.
+        let _publishing = self.starts.attempt.lock().expect("attempt lock");
         *self.default_camera.lock().expect("camera lock") = camera.clone();
         if let Some(engine) = self.engine() {
             engine.set_default_camera(camera);
@@ -393,6 +392,7 @@ impl CallLauncher {
     }
 
     pub fn set_default_mic(&self, mic: MicSettings) {
+        let _publishing = self.starts.attempt.lock().expect("attempt lock");
         *self.default_mic.lock().expect("mic lock") = mic;
         if let Some(engine) = self.engine() {
             engine.set_default_mic(mic);

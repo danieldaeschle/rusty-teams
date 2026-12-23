@@ -1738,7 +1738,7 @@ impl AppState {
     }
 
     fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
-        if self.call_launcher.is_some() {
+        if self.call_launcher.is_some() || self.mode.read_only {
             return;
         }
         let Some(session) = self.personal_session.clone() else {

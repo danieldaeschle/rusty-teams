@@ -2053,9 +2053,8 @@ impl AppState {
                 }
                 match handle {
                     Some(handle) => {
-                        if let Some(mut old_call) = state
-                            .call
-                            .take_if(|call| Some(call.id) == previous_call_id)
+                        if let Some(mut old_call) =
+                            state.call.take_if(|call| Some(call.id) == previous_call_id)
                         {
                             old_call.pictures.clear(cx);
                             if let Some(thread) = old_call.chat_thread() {
