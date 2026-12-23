@@ -1610,9 +1610,22 @@ pub(crate) mod frames {
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
         collect(&mut visual, Some(REWRITE_BUTTON_TAG));
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+
         let input = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
         visual.simulate_click(input.center(), Default::default());
+        visual.simulate_input("   ");
+        collect(&mut visual, None);
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+        visual.simulate_click(input.center(), Default::default());
         visual.simulate_keystrokes("h e l l o");
+        collect(&mut visual, None);
         let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
         visual.simulate_click(button.center(), Default::default());
         collect(&mut visual, Some(REWRITE_PANEL_TAG));
@@ -1632,6 +1645,56 @@ pub(crate) mod frames {
         visual.simulate_click(close.center(), Default::default());
         collect(&mut visual, None);
         assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn copilot_prompt_submit_tracks_nonblank_input(cx: &mut TestAppContext) {
+        use crate::views::composer::{REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG};
+
+        const ENABLED: &str = "composer/copilot/submit";
+        const DISABLED: &str = "composer/copilot/submit-disabled";
+        const REPLACE: &str = "composer/copilot/replace";
+
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(REWRITE_BUTTON_TAG));
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(input.center(), Default::default());
+        visual.simulate_input("hello");
+        collect(&mut visual, None);
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(REWRITE_PANEL_TAG));
+
+        let submit = visual.debug_bounds(DISABLED).unwrap();
+        visual.simulate_keystrokes("enter");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REPLACE).is_none());
+        assert!(visual.debug_bounds(DISABLED).is_some());
+        visual.simulate_click(submit.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REPLACE).is_none());
+        let prompt = visual.debug_bounds("composer/copilot/prompt").unwrap();
+        visual.simulate_click(prompt.center(), Default::default());
+
+        visual.simulate_input("   ");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DISABLED).is_some());
+        assert!(visual.debug_bounds(ENABLED).is_none());
+
+        visual.simulate_input("formal");
+        collect(&mut visual, Some(ENABLED));
+        visual.simulate_keystrokes("secondary-a backspace");
+        collect(&mut visual, Some(DISABLED));
+        assert!(visual.debug_bounds(ENABLED).is_none());
+
+        visual.simulate_input("formal");
+        collect(&mut visual, Some(ENABLED));
+        let submit = visual.debug_bounds(ENABLED).unwrap();
+        visual.simulate_click(submit.center(), Default::default());
+        collect(&mut visual, Some(REPLACE));
+        assert!(visual.debug_bounds(REPLACE).is_some());
     }
 
     #[gpui_kit::test]

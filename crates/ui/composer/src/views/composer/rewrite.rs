@@ -95,6 +95,7 @@ impl Composer {
             return None;
         }
         let open = self.rewrite.open;
+        let disabled = !open && self.is_draft_blank(cx);
         let writer = local_writer(cx);
         let local = writer.is_some();
         let tooltip = writer
@@ -111,9 +112,13 @@ impl Composer {
                 .items_center()
                 .justify_center()
                 .rounded(px(8.))
-                .cursor_pointer()
                 .when(open, |button| button.bg(theme::popup_hover()))
-                .hover(|button| button.bg(theme::popup_hover()))
+                .when(disabled, |button| button.opacity(0.5))
+                .when(!disabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|button| button.bg(theme::popup_hover()))
+                })
                 .popup_trigger_tooltip_text(open, tooltip)
                 .child(symbol(
                     if local {
@@ -132,14 +137,16 @@ impl Composer {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if this.close_rewrite() {
-                        this.focus(window, cx);
-                    } else {
-                        this.open_rewrite(window, cx);
-                    }
-                    cx.notify();
-                })),
+                .when(!disabled, |button| {
+                    button.on_click(cx.listener(|this, _, window, cx| {
+                        if this.close_rewrite() {
+                            this.focus(window, cx);
+                        } else {
+                            this.open_rewrite(window, cx);
+                        }
+                        cx.notify();
+                    }))
+                }),
         )
     }
 
@@ -270,12 +277,17 @@ impl Composer {
     }
 
     fn open_rewrite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_draft_blank(cx) {
+            return;
+        }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(CUSTOM_PLACEHOLDER)));
         self.rewrite.custom_events =
             Some(
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
                         this.submit_rewrite_prompt(cx);
+                    } else if matches!(event, InputEvent::Change) {
+                        cx.notify();
                     }
                 }),
             );
@@ -310,6 +322,7 @@ impl Composer {
         }
         let input = self.rewrite.custom_input.as_ref()?;
         let busy = self.rewrite_busy();
+        let submit_disabled = busy || input.read(cx).value().trim().is_empty();
         let row = h_flex()
             .w_full()
             .min_w_0()
@@ -321,6 +334,7 @@ impl Composer {
             .bg(theme::surface())
             .child(
                 div()
+                    .debug_selector(|| "composer/copilot/prompt".into())
                     .flex_1()
                     .min_w_0()
                     .child(Input::new(input).appearance(false).bordered(false)),
@@ -338,9 +352,16 @@ impl Composer {
                     "composer-copilot-submit",
                     "arrow_upward",
                     tr(CUSTOM_PLACEHOLDER),
-                    busy,
+                    submit_disabled,
                 )
-                .when(!busy, |button| {
+                .debug_selector(move || {
+                    if submit_disabled {
+                        "composer/copilot/submit-disabled".into()
+                    } else {
+                        "composer/copilot/submit".into()
+                    }
+                })
+                .when(!submit_disabled, |button| {
                     button.on_click(cx.listener(|this, _, _, cx| {
                         this.submit_rewrite_prompt(cx);
                     }))
