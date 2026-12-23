@@ -772,6 +772,16 @@ impl LocalVideo {
         }
     }
 
+    /// Permanently stops the current sharing transceiver so the next offer
+    /// rejects that m-line (`m=video 0`), matching how Teams ends direct 1:1 shares.
+    pub fn stop_share_line(&mut self) -> Option<String> {
+        let share = self.share_line()?;
+        let mid = share.mid();
+        let _ = share.stop();
+        self.forget_stopped_share_line();
+        mid
+    }
+
     pub fn share_sending(&self) -> bool {
         self.lines
             .as_ref()
@@ -2117,9 +2127,8 @@ mod tests {
                 libwebrtc::media_stream_track::MediaStreamTrack::Video(video.camera_track()),
             ))
             .expect("attach");
-        // Do not call sender.track() afterwards: the FFI track() wrapper crashes on a null
-        // webrtc track (get_or_create_media_stream_track).
         sender.set_track(None).expect("detach must accept nullptr");
+        assert!(sender.track().is_none());
         peer.close();
     }
 
@@ -2341,7 +2350,8 @@ mod tests {
 
         drop(video);
 
-        // Do not call sender.track() after set_track(None): the FFI wrapper crashes on nullptr.
+        assert!(camera.sender().track().is_none());
+        assert!(share.sender().track().is_none());
         assert!(!camera.sender().parameters().encodings[0].active);
         assert!(!share.sender().parameters().encodings[0].active);
         peer.close();

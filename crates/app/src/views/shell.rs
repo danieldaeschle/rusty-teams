@@ -6,7 +6,7 @@ mod team_keys;
 use crate::i18n::{tr, tr_with};
 use std::sync::Arc;
 
-use gpui_kit::component::{elevation, h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, elevation, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::actions::{NewChat, OpenSwitcher, ReplyToHovered, ToggleCallMute};
@@ -30,13 +30,13 @@ use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
 use super::shortcuts::{
-    ClearChatFilters, DeclineCall, FilterMeetingChats, FilterMutedChats, FilterNonMeetingChats,
-    FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest,
-    NextConversation, OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab,
-    OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat,
-    PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall,
-    ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
-    push_to_talk_modifier_held,
+    ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
+    FilterNonMeetingChats, FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast,
+    JumpToLastReadOrNewest, MarkAllRead, NextConversation, OpenActivity, OpenAgents, OpenCalendar,
+    OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved,
+    OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts,
+    StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn,
+    ZoomOut, ZoomReset, push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -85,6 +85,7 @@ pub fn bind_keys(cx: &mut App) {
             Scope::OutsideComposer,
             Scope::GlobalOverTextFields,
             Scope::OutsideTextFields,
+            Scope::OutsideMacTextFields,
         ],
     );
 }
@@ -640,8 +641,10 @@ impl AppShell {
         });
         let activation_observation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                this.state
-                    .update(cx, |state, cx| state.refresh_calendar(cx));
+                this.state.update(cx, |state, cx| {
+                    state.refresh_calendar(cx);
+                    state.refresh_requested_presence(cx);
+                });
                 this.restore_waiting_view(window, cx);
                 this.enter_restored_tab(window, cx);
             } else {
@@ -649,6 +652,9 @@ impl AppShell {
                     .update(cx, |state, cx| state.release_push_to_talk(cx));
             }
         });
+        // Start one background presence timer owned by AppState so polling continues while
+        // minimized or closed to the tray on Linux/macOS without accumulating timers on reopen.
+        state.update(cx, |state, cx| state.ensure_presence_refresh_timer(cx));
         let shell_for_close = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             shell_for_close
@@ -1390,6 +1396,55 @@ impl AppShell {
         !quit_instead_of_close(cx)
     }
 
+    fn open_dialogs(&self, cx: &App) -> usize {
+        [
+            self.state.read(cx).task_dialog.is_some(),
+            self.forward_dialog.is_some(),
+            self.status_dialog.is_some(),
+            self.shortcuts_dialog.is_some(),
+            self.agent_dialog.is_some(),
+            self.settings_dialog.is_some(),
+        ]
+        .into_iter()
+        .filter(|open| *open)
+        .count()
+    }
+
+    /// A quick view or a team page hides the conversation and a file picker left open in it.
+    fn shows_cloud_picker(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let hides_conversation = state.quick_view.is_some() || state.manage_team.is_some();
+        !hides_conversation && self.conversation.read(cx).picks_cloud_files(cx)
+    }
+
+    fn covers_list(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.open_dialogs(cx) > 0
+            || in_open_menu(window)
+            || self.rail_flyout
+            || self.splash.covers_window()
+            || self.email_prompt.is_some()
+            || self.lightbox.is_some()
+            || self.switcher.is_some()
+            || self.profile_card.is_some()
+            || self.calendar_event_peek.is_some()
+            || self.shows_cloud_picker(cx)
+            || window.has_active_dialog(cx)
+    }
+
+    /// Runs a shortcut of the chat list, or passes the key on while the list is covered or closed.
+    fn act_on_list(
+        &mut self,
+        action: fn(&mut SidebarView, &mut Context<SidebarView>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.covers_list(window, cx) || !self.sidebar.read(cx).shows_list() {
+            cx.propagate();
+            return;
+        }
+        self.sidebar.update(cx, action);
+    }
+
     fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.take().is_some() {
             window.focus(&self.focus_handle, cx);
@@ -1594,19 +1649,16 @@ impl AppShell {
     }
 }
 
+fn in_open_menu(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("PopupMenu"))
+}
+
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open_dialogs = [
-            self.state.read(cx).task_dialog.is_some(),
-            self.forward_dialog.is_some(),
-            self.status_dialog.is_some(),
-            self.shortcuts_dialog.is_some(),
-            self.agent_dialog.is_some(),
-            self.settings_dialog.is_some(),
-        ]
-        .into_iter()
-        .filter(|open| *open)
-        .count();
+        let open_dialogs = self.open_dialogs(cx);
         elevation::set_app_modal_layers(window, open_dialogs, cx);
         if open_dialogs > 0 {
             crate::inline_video::stop(cx);
@@ -1881,6 +1933,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &ClearChatFilters, window, cx| {
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.clear_filters(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
+                this.act_on_list(SidebarView::mark_list_read, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CollapseAllSections, window, cx| {
+                this.act_on_list(SidebarView::collapse_list, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenChannelsTab, window, cx| {
                 this.close_lightbox(window, cx);

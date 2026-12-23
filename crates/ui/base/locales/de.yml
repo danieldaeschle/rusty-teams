@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Behält die Echounterdrückung bei, schaltet den Rest ab"
     report: "Nach jedem Anruf einen Testbericht speichern"
     report_detail: "Pseudonymisiert, bleibt auf diesem Computer"
+    no_second_ringer: "Keiner"
+    second_ringer: "Sekundärer Rufton"
+    second_ringer_detail: "Klingelt bei eingehenden Anrufen zusätzlich hier"
+    second_ringer_missing: "%{device} (nicht verbunden)"
     soft_focus_high: "Hoch"
     soft_focus_low: "Niedrig"
     soft_focus_medium: "Mittel"
@@ -494,6 +498,7 @@ sign_out:
   title: "Abmelden?"
   body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."
   in_call: "Du bist noch in einem Anruf. Beim Abmelden legst du auf."
+  other_account: "Wenn du dich als %{typed} anmeldest, wird %{signed_in} zuerst von diesem Gerät abgemeldet."
   demo: "Abmelden ist im Demomodus nicht verfügbar."
   custom_session: "Abmelden ist nicht verfügbar, wenn die App mit --database oder --endpoint läuft."
   incomplete: "Die Abmeldung wurde nicht abgeschlossen. Starte die App neu, um es erneut zu versuchen."
@@ -572,6 +577,7 @@ install:
   open_release: Release öffnen
   up_to_date: Rusty Teams ist aktuell
   update_failed: "Update-Prüfung fehlgeschlagen: %{detail}"
+  download_failed: "Update-Download fehlgeschlagen: %{detail}"
 calls:
   notice:
     not_connected: Noch nicht mit Teams verbunden
@@ -771,6 +777,18 @@ calls:
     repeat: Wiederholen
     details: Details
     details_placeholder: Details hinzufügen
+    location: "Ort"
+    location_placeholder: "Raum oder Ort hinzufügen"
+    rooms: "Räume"
+    rooms_suggested: "Vorschläge"
+    rooms_browse: "Alle Räume durchsuchen"
+    rooms_loading: "Räume werden geladen …"
+    rooms_failed: "Räume konnten nicht geladen werden. Sie können trotzdem einen Ort eingeben."
+    rooms_none: "Keine Räume gefunden. Sie können trotzdem einen Ort eingeben."
+    room_available: "Verfügbar"
+    room_unavailable: "Nicht verfügbar"
+    rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
+    rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
     show_as: Anzeigen als
     show_as_free: Frei
@@ -808,12 +826,11 @@ calls:
     layout_speaker: "Sprecher"
     layout_content: "Auf Inhalt fokussieren"
     in_this_call: "In diesem Anruf"
+    in_this_meeting: "In dieser Besprechung"
     group_organizers: "Organisatoren"
     group_presenters: "Präsentatoren"
     group_attendees: "Teilnehmer"
     role_organizer: "Organisator"
-    role_presenter: "Präsentator"
-    role_attendee: "Teilnehmer"
     level_good: "Gut"
     level_poor: "Schwach"
     level_bad: "Schlecht"
@@ -1451,6 +1468,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Chatliste nur nach Chats filtern"
     filter_chat_list_by_meeting_chats_only: "Chatliste nur nach Besprechungschats filtern"
     filter_chat_list_by_muted_chats_only: "Chatliste nur nach stummgeschalteten Chats filtern"
+    mark_all_as_read: Alle als gelesen markieren
+    collapse_all_sections: Alle Abschnitte einklappen
     filter_chat_list_by_unread_chats_only: "Chatliste nur nach ungelesenen Chats filtern"
     find_in_chat: "Im Chat suchen"
     full_screen: "Vollbild"
@@ -1846,6 +1865,7 @@ composer:
     add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
     everyone: "Alle im Chat benachrichtigen"
+    not_in_chat: "Nicht in diesem Chat"
     suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"

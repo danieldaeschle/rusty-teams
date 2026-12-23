@@ -110,6 +110,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.chats.channel_posts"),
             tr("settings.chats.read_receipts"),
             tr("settings.chats.message_actions"),
+            tr("sidebar.show_message_previews"),
             tr("settings.chats.muted_section"),
             tr("settings.chats.enter_to"),
             tr("settings.chats.markdown"),
@@ -122,6 +123,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Devices => vec![
             tr("calls.prejoin.speaker"),
             tr("calls.prejoin.microphone"),
+            tr("settings.devices.second_ringer"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
             tr("calls.chrome.music_mode"),
@@ -512,6 +514,7 @@ mod tests {
                 "settings.chats.channel_posts",
                 "settings.chats.read_receipts",
                 "settings.chats.message_actions",
+                "sidebar.show_message_previews",
                 "settings.chats.muted_section",
                 "settings.chats.enter_to",
                 "settings.chats.markdown",

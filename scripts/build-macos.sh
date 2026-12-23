@@ -87,6 +87,25 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repoRoot/Cargo.toml" | head -1)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$output" "$app/Contents/MacOS/$binary"
+# Before signing: the signature seals Contents/Resources.
+cp "$repoRoot/LICENSE" "$app/Contents/Resources/"
+python3 "$repoRoot/.github/scripts/third_party_licenses.py" "$app/Contents/Resources/THIRD_PARTY_LICENSES"
+
+onnxruntimeDylib="${CALLING_ONNXRUNTIME_DYLIB:-}"
+if [ -z "$onnxruntimeDylib" ] && [ "$target" = "aarch64-apple-darwin" ]; then
+  onnxruntimeDylib="$("$repoRoot/scripts/fetch-onnxruntime.sh" osx-arm64)"
+fi
+if [ -n "$onnxruntimeDylib" ]; then
+  if [ ! -f "$onnxruntimeDylib" ]; then
+    echo "error: ONNX Runtime library not found at $onnxruntimeDylib" >&2
+    exit 1
+  fi
+  mkdir -p "$app/Contents/Frameworks"
+  cp "$onnxruntimeDylib" "$app/Contents/Frameworks/libonnxruntime.dylib"
+  install_name_tool -id @rpath/libonnxruntime.dylib "$app/Contents/Frameworks/libonnxruntime.dylib"
+elif [ "$target" = "x86_64-apple-darwin" ]; then
+  echo "note: skipping bundled ONNX Runtime for x86_64-apple-darwin (set CALLING_ONNXRUNTIME_DYLIB to include one)" >&2
+fi
 
 # Generate icon using sips and iconutil (native macOS tools)
 temporaryDirectory="$(mktemp -d)"
@@ -113,6 +132,11 @@ bash "$repoRoot/scripts/macos/generate-app-plist.sh" \
 # breaks TCC matching on Apple Silicon).
 if [ -n "${MACOS_CODESIGN_IDENTITY:-}" ]; then
   echo "codesign with $MACOS_CODESIGN_IDENTITY"
+  if [ -f "$app/Contents/Frameworks/libonnxruntime.dylib" ]; then
+    codesign --force --options runtime --timestamp \
+      --sign "$MACOS_CODESIGN_IDENTITY" \
+      "$app/Contents/Frameworks/libonnxruntime.dylib"
+  fi
   codesign --force --options runtime --timestamp \
     --entitlements "$entitlements" \
     --sign "$MACOS_CODESIGN_IDENTITY" \
@@ -124,6 +148,9 @@ if [ -n "${MACOS_CODESIGN_IDENTITY:-}" ]; then
   codesign --verify --deep --strict --verbose=2 "$app"
 else
   echo "codesign ad-hoc (-)"
+  if [ -f "$app/Contents/Frameworks/libonnxruntime.dylib" ]; then
+    codesign --force --sign - "$app/Contents/Frameworks/libonnxruntime.dylib"
+  fi
   codesign --force --sign - "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
 fi

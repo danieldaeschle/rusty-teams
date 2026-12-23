@@ -15,6 +15,7 @@
 //! and Tailwind-like styling that you can use to build your own custom elements. Div is
 //! constructed by combining these two systems into an all-in-one element.
 
+use crate::wheel_glide::{GlideStep, ScrollArea};
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, Bounds, ClickEvent, DispatchPhase,
     Display, Element, ElementId, Entity, EntityId, ExternalDragPayload, ExternalDragPayloadSource,
@@ -1736,6 +1737,31 @@ pub(crate) type MouseExitListener =
 pub(crate) type FileDropExitListener =
     Box<dyn Fn(&FileDropEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
 
+/// Keeps the offset inside the range of the last layout (never further out than
+/// it already is). Unclamped, a delta past an edge moved the offset and
+/// re-rendered the view until the next prepaint clamped it back, and apps that
+/// guarded against that had to swallow the event, which starved nested scroll areas.
+fn scroll_within(
+    scroll_offset: &RefCell<Point<Pixels>>,
+    delta: Point<Pixels>,
+    scroll_max: Point<Pixels>,
+    view: EntityId,
+    cx: &mut App,
+) {
+    let clamp = |offset: Pixels, delta: Pixels, max: Pixels| {
+        (offset + delta).clamp(offset.min(-max), offset.max(Pixels::ZERO))
+    };
+    let mut offset = scroll_offset.borrow_mut();
+    let moved = point(
+        clamp(offset.x, delta.x, scroll_max.x),
+        clamp(offset.y, delta.y, scroll_max.y),
+    );
+    if *offset != moved {
+        *offset = moved;
+        cx.notify(view);
+    }
+}
+
 pub(crate) type ScrollWheelListener =
     Box<dyn Fn(&ScrollWheelEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
 
@@ -3365,10 +3391,14 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            let area_id = Rc::as_ptr(&scroll_offset) as usize;
+            let area: ScrollArea = Rc::new(move |delta, _, cx| {
+                scroll_within(&scroll_offset, delta, scroll_max, current_view, cx);
+                GlideStep::Scrolled
+            });
+            window.wheel_glides.repaint_area(area_id, &area);
             window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                    let mut scroll_offset = scroll_offset.borrow_mut();
-                    let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);
 
                     if restrict_scroll_to_axis
@@ -3405,18 +3435,9 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    // Keep the offset inside the range of the last layout (never
-                    // further out than it already is). Unclamped, a delta past an
-                    // edge moved the offset and re-rendered the view until the next
-                    // prepaint clamped it back, and apps that guarded against that
-                    // had to swallow the event, which starved nested scroll areas.
-                    let clamp = |offset: Pixels, delta: Pixels, max: Pixels| {
-                        (offset + delta).clamp(offset.min(-max), offset.max(Pixels::ZERO))
-                    };
-                    scroll_offset.y = clamp(scroll_offset.y, delta_y, scroll_max.y);
-                    scroll_offset.x = clamp(scroll_offset.x, delta_x, scroll_max.x);
-                    if *scroll_offset != old_scroll_offset {
-                        cx.notify(current_view);
+                    let delta = point(delta_x, delta_y);
+                    if !window.glide_wheel_step(event, delta, area_id, area.clone(), cx) {
+                        area(delta, window, cx);
                     }
                 }
             });

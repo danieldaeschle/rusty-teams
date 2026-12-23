@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use chrono::{DateTime, Utc};
 use scraper::{ElementRef, Html};
@@ -989,6 +990,24 @@ pub fn translated_spans(
     linked_message_spans_with(&translated, &|_| None, forward_header)
 }
 
+/// A reply carries its own copy of the quoted sender's name, which can be wrong for a bot. Each quote with a name shows `sender_name(message_id)` when known instead.
+pub fn rename_quoted_senders<'a>(
+    spans: &mut [Span],
+    sender_name: impl Fn(&str) -> Option<&'a str>,
+) {
+    for span in spans {
+        if let Span::Quote {
+            message_id: Some(message_id),
+            children,
+        } = span
+            && let Some(Span::Bold(shown)) = children.first_mut()
+            && let Some(name) = sender_name(message_id)
+        {
+            *shown = vec![Span::Text(name.to_owned())];
+        }
+    }
+}
+
 fn link_user_mentions(spans: &mut [Span], infos: &[MentionInfo]) {
     for span in spans {
         match span {
@@ -1072,8 +1091,8 @@ pub fn quote_html(quote: &QuoteInfo) -> String {
         .as_deref()
         .map(|name| format!("<strong itemprop=\"mri\">{}</strong>", escape_html(name)))
         .unwrap_or_default();
-    let time = quote_time(&quote.message_id)
-        .map(|time| format!(" <span itemprop=\"time\">{time}</span>"))
+    let time = quote_millis(&quote.message_id)
+        .map(|millis| format!(" <span itemprop=\"time\" itemid=\"{millis}\"></span>"))
         .unwrap_or_default();
     let preview = escape_html(quote.preview.trim()).replace('\n', "<br>");
     format!(
@@ -1082,14 +1101,32 @@ pub fn quote_html(quote: &QuoteInfo) -> String {
     )
 }
 
-pub(crate) fn quote_time(message_id: &str) -> Option<String> {
+/// Lets the UI format quoted-message timestamps in the user's regional format.
+pub fn set_quote_time_formatter(formatter: fn(DateTime<Utc>) -> String) {
+    let _ = QUOTE_TIME_FORMATTER.set(formatter);
+}
+
+static QUOTE_TIME_FORMATTER: OnceLock<fn(DateTime<Utc>) -> String> = OnceLock::new();
+
+fn quote_millis(message_id: &str) -> Option<i64> {
     let millis = message_id.parse::<i64>().ok()?;
-    let time = chrono::DateTime::from_timestamp_millis(millis)?;
-    Some(
-        time.with_timezone(&chrono::Local)
-            .format("%d/%m/%Y %H:%M")
-            .to_string(),
-    )
+    DateTime::from_timestamp_millis(millis)?;
+    Some(millis)
+}
+
+pub(crate) fn quote_time(message_id: &str) -> Option<String> {
+    let time = quote_millis(message_id).and_then(DateTime::from_timestamp_millis)?;
+    let formatter = QUOTE_TIME_FORMATTER
+        .get()
+        .copied()
+        .unwrap_or(fallback_quote_time);
+    Some(formatter(time))
+}
+
+fn fallback_quote_time(time: DateTime<Utc>) -> String {
+    time.with_timezone(&chrono::Local)
+        .format("%d/%m/%Y %H:%M")
+        .to_string()
 }
 
 /// The mentions of people and bots, to send back with an edit.
@@ -1433,7 +1470,10 @@ mod tests {
             sender_name: Some("Ada".to_owned()),
         });
         assert!(html.contains("first link<br>second link"), "{html}");
-        assert!(html.contains("/2025 "), "{html}");
+        assert!(
+            html.contains(r#"<span itemprop="time" itemid="1760517360000"></span>"#),
+            "{html}"
+        );
         let without_time = quote_html(&QuoteInfo {
             message_id: "Q9".to_owned(),
             preview: "text".to_owned(),

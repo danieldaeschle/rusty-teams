@@ -63,7 +63,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0046](0046-capture-hook-runs-gain-and-noise-suppression.md) | The capture hook runs gain control and noise suppression |
 | [0047](0047-meeting-media-recovery.md) | Recover meeting media within the existing call |
 | [0048](0048-switching-meetings.md) | Wait for local media hold before switching meetings |
-| [0062](0062-turn-off-all-notifications.md) | A switch to turn off all notifications |
 | [0050](0050-firefox-profile-exempts-teams-from-tracking-protection.md) | The Firefox profile exempts the Teams sites from tracking protection |
 | [0051](0051-downloads-dialog-and-history.md) | Downloads dialog and saved-file history |
 | [0052](0052-linux-ui-font-follows-the-desktop.md) | The Linux UI font follows the desktop |
@@ -74,5 +73,10 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0057](0057-personal-handoff-carries-the-live-session.md) | The personal handoff carries the Teams Free session |
 | [0058](0058-snap-profile-and-leftover-sign-out.md) | Snap Firefox keeps its profile under ~/snap; leftover holders defer only that profile |
 | [0059](0059-linux-macos-sleep-the-idle-browser.md) | Linux and macOS stop the idle managed browser |
+| [0060](0060-calendar-days-across-a-daylight-saving-switch.md) | Calendar days across a daylight saving switch |
+| [0061](0061-room-suggestions-for-a-new-meeting.md) | Which rooms a new meeting suggests, and how all of them are listed |
+| [0062](0062-partial-meeting-join-answer.md) | A meeting join answer that lists only the joiner is partial |
+| [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
+| [0076](0076-turn-off-all-notifications.md) | A switch to turn off all notifications |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

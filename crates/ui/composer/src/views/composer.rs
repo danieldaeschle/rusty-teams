@@ -156,6 +156,10 @@ struct MentionPopup {
     add_someone: bool,
     /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
     highlighted: Option<usize>,
+    /// The user moved the highlight, so an answer for the same text keeps it.
+    moved: bool,
+    /// The highlighted row went away with an answer: Enter waits for a new pick.
+    displaced: bool,
     scroll: ScrollHandle,
 }
 
@@ -205,6 +209,8 @@ struct HistoryStep {
     draft: Draft,
     tokens: Vec<(Range<usize>, InlineToken)>,
     selection: Range<usize>,
+    /// The table cell last used when the step was made.
+    cell: Option<(String, teams_core::Cell)>,
     kind: StepKind,
 }
 
@@ -224,10 +230,14 @@ pub struct Composer {
     app: Entity<AppState>,
     input: Entity<TextareaState>,
     conversation_id: Option<String>,
+    #[cfg(test)]
+    prefetched_channel: Option<String>,
     draft_thread: Option<String>,
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
+    /// The text the edit started from.
+    edited_text: Option<String>,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -376,10 +386,13 @@ impl Composer {
             app,
             input,
             conversation_id: None,
+            #[cfg(test)]
+            prefetched_channel: None,
             draft_thread: None,
             inline: false,
             reply: None,
             editing: None,
+            edited_text: None,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -403,6 +416,7 @@ impl Composer {
                 draft: Draft::default(),
                 tokens: Vec::new(),
                 selection: 0..0,
+                cell: None,
                 kind: StepKind::Other,
             }],
             history_index: 0,
@@ -473,6 +487,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
+        if matches!(event, InputEvent::Focus) {
+            self.prefetch_mentions(cx);
+        }
         if matches!(event, InputEvent::Focus | InputEvent::Change) {
             self.table_selection = None;
         }
@@ -563,11 +580,15 @@ impl Composer {
             return;
         }
         let typed = emoji::typed_char(&previous, self.draft.text(), cursor);
-        if typed.is_some()
-            && !self.app.read(cx).markdown_mode
-            && self.convert_markdown(cursor, window, cx)
-        {
-            return;
+        if typed.is_some() {
+            let converted = if self.app.read(cx).markdown_mode {
+                self.close_code_block(cursor, window, cx)
+            } else {
+                self.convert_markdown(cursor, window, cx)
+            };
+            if converted {
+                return;
+            }
         }
         if matches!(typed, Some(' ' | '\n')) && self.convert_link(cursor, window, cx) {
             return;
@@ -597,6 +618,22 @@ impl Composer {
         };
         self.finish_conversion(before, cursor, window, cx);
         self.pending_style = (!style.is_empty()).then_some(style);
+        true
+    }
+
+    /// Enter after a ``` opens a code block in Markdown mode too, so a typed ``` closes it.
+    fn close_code_block(
+        &mut self,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let before = self.draft.clone();
+        let Some(cursor) = self.draft.close_typed_fence(cursor) else {
+            self.draft.take_edits();
+            return false;
+        };
+        self.finish_conversion(before, cursor, window, cx);
         true
     }
 
@@ -1087,13 +1124,14 @@ impl Composer {
 
     /// No row is picked yet, but the lookup for the typed name is still running.
     fn mention_is_pending(&self) -> bool {
-        self.popup
-            .as_ref()
-            .is_some_and(|popup| popup.highlighted.is_none())
-            && self
-                .lookup
-                .as_ref()
-                .is_some_and(|lookup| !lookup.is_ready())
+        self.popup.as_ref().is_some_and(|popup| {
+            popup.highlighted.is_none()
+                && (popup.displaced
+                    || self
+                        .lookup
+                        .as_ref()
+                        .is_some_and(|lookup| !lookup.is_ready()))
+        })
     }
 
     fn popup_takes_enter(&self) -> bool {
@@ -1146,6 +1184,8 @@ impl Composer {
                     .highlighted
                     .map_or(0, |row| row.saturating_add_signed(delta).min(last)),
             );
+            popup.moved = true;
+            popup.displaced = false;
             popup.scroll_to_highlighted();
             cx.notify();
         }
@@ -1325,16 +1365,36 @@ impl Composer {
             draft.replace(range.clone(), "");
         }
         draft.take_edits();
-        let mentions: Vec<MentionInput> = state
+        let placed_mentions: Vec<(MentionInput, Range<usize>)> = state
             .tokens()
             .iter()
             .filter_map(|span| {
                 let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
                 input.text = span.token().text().strip_prefix('@')?.to_owned();
-                input.at_offset(&draft, map_offset(&removed_images, span.range().start))
+                let start = map_offset(&removed_images, span.range().start);
+                Some((input, start..start + span.range().len()))
             })
             .collect();
-        let mut draft = draft.trimmed();
+        let mut mentions: Vec<MentionInput> = placed_mentions
+            .iter()
+            .filter_map(|(input, range)| input.clone().at_offset(&draft, range.start))
+            .collect();
+        let untrimmed = draft;
+        let mut draft = untrimmed.trimmed();
+        // Only blank text is trimmed off, so the first match is the draft itself.
+        let trimmed_start = untrimmed.text().find(draft.text());
+        let typed = match self
+            .edited_text
+            .as_deref()
+            .filter(|_| self.editing.is_some())
+        {
+            Some(sent) if sent == untrimmed.text() => None,
+            Some(sent) => {
+                let (start, _, end) = changed_span(sent, untrimmed.text());
+                Some(start..end)
+            }
+            None => Some(0..untrimmed.text().len()),
+        };
         let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
@@ -1343,15 +1403,34 @@ impl Composer {
             draft.replace(range, glyph);
             draft.take_edits();
         }
-        if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
-            draft = draft.into_markdown();
+        if self.app.read(cx).markdown_mode
+            && let Some(cut) = trimmed_start
+            && let Some(placed) = placed_mentions
+                .into_iter()
+                .map(|(input, range)| {
+                    Some((
+                        input,
+                        range.start.checked_sub(cut)?..range.end.checked_sub(cut)?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+            && let Some(converted) = draft.markdown_with_mentions(
+                &placed,
+                typed.map(|typed| typed.start.saturating_sub(cut)..typed.end.saturating_sub(cut)),
+            )
+        {
+            (draft, mentions) = converted;
         }
         Outgoing {
             draft,
             subject: self.post_subject_text(cx),
             mentions,
             reply: self.reply.clone(),
-            edit: self.editing.clone(),
+            // Without the subject field, as in a thread, the edit must leave the post's title alone.
+            edit: self.editing.clone().map(|edit| EditPreview {
+                post: edit.post && self.post_layout(),
+                ..edit
+            }),
             link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),
             images: if attachments_apply {
                 self.tray.images_in(&image_ids)
@@ -1407,6 +1486,12 @@ impl Composer {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn is_editing_message(&self, message_id: &str) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|edit| edit.scheduled.is_none() && edit.message_id == message_id)
     }
 
     pub fn is_editing_post(&self) -> bool {
@@ -1528,6 +1613,7 @@ impl Composer {
         self.load_draft(outgoing.draft.clone(), content, window, cx);
         self.reply = outgoing.reply.clone();
         self.editing = outgoing.edit.clone();
+        self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);

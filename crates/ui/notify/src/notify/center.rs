@@ -32,7 +32,7 @@ use super::ring_view::RingView;
 use super::rules::{
     ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
     decide_proposal, in_call, meeting_start_sound, ringtone_for, should_flash, should_ringback,
-    shows_preview,
+    shows_preview, unread_mention,
 };
 use super::settings;
 use super::sound_cache::{self, SoundHandle};
@@ -55,6 +55,7 @@ use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
+use crate::call::second_ringer::load_second_ringer;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
@@ -645,9 +646,13 @@ impl NotificationCenter {
                 // The quiet call banner warns while a call is in progress.
                 cx.notify();
             }
+            AppEvent::Sidebar if *source != self.app => self.on_listed_chats(source, cx),
             _ if *source != self.app => {}
             AppEvent::Selection => self.on_selection(cx),
-            AppEvent::Sidebar => self.refresh_badge(cx),
+            AppEvent::Sidebar => {
+                self.on_listed_chats(source, cx);
+                self.refresh_badge(cx);
+            }
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
@@ -693,19 +698,23 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
+    /// My user ids in the other loaded orgs, read again on every look: an org can load meanwhile.
+    fn own_elsewhere(&self, source: &Entity<AppState>, cx: &App) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|known| known.state != *source)
+            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
+            .map(|me| me.user_id.clone())
+            .collect()
+    }
+
     fn on_messages(
         &mut self,
         source: &Entity<AppState>,
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let own_elsewhere = self
-            .sources
-            .iter()
-            .filter(|known| known.state != *source)
-            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
-            .map(|me| me.user_id.clone())
-            .collect();
+        let own_elsewhere = self.own_elsewhere(source, cx);
         let Some(tracker) = self
             .sources
             .iter_mut()
@@ -724,6 +733,37 @@ impl NotificationCenter {
             &state.late_arrivals,
             conversation_id,
         );
+        for incoming in found {
+            self.handle_incoming_from(source, incoming, cx);
+        }
+        self.refresh_badge(cx);
+    }
+
+    /// Messages that came before their chat was in the chat list, the first messages of a new
+    /// chat, count once the reloaded list has it.
+    fn on_listed_chats(&mut self, source: &Entity<AppState>, cx: &mut Context<Self>) {
+        let own_elsewhere = self.own_elsewhere(source, cx);
+        let Some(tracker) = self
+            .sources
+            .iter_mut()
+            .find(|known| known.state == *source)
+            .map(|known| &mut known.tracker)
+            .filter(|tracker| tracker.has_unlisted())
+        else {
+            return;
+        };
+        tracker.set_own_elsewhere(own_elsewhere);
+        let state = source.read(cx);
+        let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
+        let found = tracker.collect_unlisted(
+            &state.store,
+            &state.sidebar,
+            my_user_id.as_deref(),
+            &state.late_arrivals,
+        );
+        if found.is_empty() {
+            return;
+        }
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
@@ -771,6 +811,7 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
+        let unread_mention = unread_mention(&self.settings.account, &incoming);
         let bubble_text = match incoming.preview.text() {
             Some(text) => text.replace('\n', " "),
             None => tr("notify.sent_picture"),
@@ -786,7 +827,7 @@ impl NotificationCenter {
             )
         });
         let environment = self.environment(&incoming.conversation_id, cx);
-        if !environment.chat_in_foreground && incoming.mentions_me {
+        if !environment.chat_in_foreground && unread_mention {
             self.unread_mentions
                 .insert(incoming.conversation_id.clone());
         }
@@ -1475,7 +1516,12 @@ impl NotificationCenter {
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
         if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
-            self.ring_tone = Some(sound_cache::start(ringtone.file_name(), true, cx));
+            let second_ringer = load_second_ringer(&self.home.read(cx).store);
+            self.ring_tone = Some(sound_cache::start_ring(
+                ringtone.file_name(),
+                second_ringer,
+                cx,
+            ));
         }
     }
 
@@ -2658,6 +2704,8 @@ impl NotificationCenter {
             sender_name: "Mara Lindqvist".to_owned(),
             preview: Preview::Text(tr("notify.test_message")),
             mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: Default::default(),
             chat: Default::default(),
@@ -2987,6 +3035,8 @@ fn demo_incoming() -> Vec<Incoming> {
         sender_name: sender.to_owned(),
         preview: teams_core::preview_with_emoji(text).map_or(Preview::Image, Preview::EmojiText),
         mentions_me: mention,
+        everyone_only: false,
+        mentions_everyone: false,
         muted: false,
         signals: Default::default(),
         chat: Default::default(),

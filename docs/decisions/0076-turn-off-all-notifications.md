@@ -4,7 +4,7 @@ date: 2026-12-17
 superseded-by:
 ---
 
-# ADR 0062: A switch to turn off all notifications
+# ADR 0076: A switch to turn off all notifications
 
 ## Context
 

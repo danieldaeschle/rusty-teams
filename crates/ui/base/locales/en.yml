@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Keeps echo cancellation, turns off the rest"
     report: "Save a test report after each call"
     report_detail: "Pseudonymized, stays on this computer"
+    no_second_ringer: "None"
+    second_ringer: "Secondary ringer"
+    second_ringer_detail: "Also rings here when someone calls you"
+    second_ringer_missing: "%{device} (not connected)"
     soft_focus_high: "High"
     soft_focus_low: "Low"
     soft_focus_medium: "Medium"
@@ -494,6 +498,7 @@ sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
   in_call: "You are still in a call. Signing out hangs up."
+  other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
   custom_session: "Signing out is not available when the app runs with --database or --endpoint."
   incomplete: "Signing out did not finish. Restart the app to try again."
@@ -572,6 +577,7 @@ install:
   open_release: Open release
   up_to_date: Rusty Teams is up to date
   update_failed: "Update check failed: %{detail}"
+  download_failed: "Update download failed: %{detail}"
 calls:
   notice:
     not_connected: Not connected to Teams yet
@@ -771,6 +777,18 @@ calls:
     repeat: Repeat
     details: Details
     details_placeholder: Add details
+    location: "Location"
+    location_placeholder: "Add a room or location"
+    rooms: "Rooms"
+    rooms_suggested: "Suggestions"
+    rooms_browse: "Browse all rooms"
+    rooms_loading: "Loading rooms…"
+    rooms_failed: "Rooms could not be loaded. You can still type a location."
+    rooms_none: "No rooms found. You can still type a location."
+    room_available: "Available"
+    room_unavailable: "Unavailable"
+    rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
+    rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
     teams_link_added: Teams meeting link is added
     show_as: Show as
     show_as_free: Free
@@ -808,12 +826,11 @@ calls:
     layout_speaker: "Speaker"
     layout_content: "Focus on content"
     in_this_call: "In this call"
+    in_this_meeting: "In this meeting"
     group_organizers: "Organizers"
     group_presenters: "Presenters"
     group_attendees: "Attendees"
     role_organizer: "Organizer"
-    role_presenter: "Presenter"
-    role_attendee: "Attendee"
     level_good: "Good"
     level_poor: "Poor"
     level_bad: "Bad"
@@ -1451,6 +1468,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filter chat list by chats only"
     filter_chat_list_by_meeting_chats_only: "Filter chat list by meeting chats only"
     filter_chat_list_by_muted_chats_only: "Filter chat list by muted chats only"
+    mark_all_as_read: Mark all as read
+    collapse_all_sections: Collapse all sections
     filter_chat_list_by_unread_chats_only: "Filter chat list by unread chats only"
     find_in_chat: "Find in chat"
     full_screen: "Full screen"
@@ -1846,6 +1865,7 @@ composer:
     add_someone: "Add someone to the chat"
     channel: "Channel"
     everyone: "Notify everyone in the chat"
+    not_in_chat: "Not in this chat"
     suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"

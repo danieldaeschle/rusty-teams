@@ -40,6 +40,10 @@ pub const MICROSOFT_HOSTS: [HostRule; 17] = [
     HostRule::Domain("mcas.ms"),
 ];
 
+pub(crate) fn is_microsoft_host(host: &str) -> bool {
+    MICROSOFT_HOSTS.iter().any(|rule| rule.allows(host))
+}
+
 /// The parsed URL when `raw` is plain HTTPS to a host one of `rules` allows: no user info, no explicit port.
 /// Callers send the returned URL, never `raw`, so the host that was checked is the host that is contacted.
 pub fn trusted_https_url(raw: &str, rules: &[HostRule]) -> Option<Url> {

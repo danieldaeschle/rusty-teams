@@ -132,6 +132,9 @@ pub const TRAY_GLYPH_NAME: &str = "rusty-teams-tray-symbolic";
 /// presence dot; it is deleted so no name the app no longer serves is left behind.
 pub const STALE_TRAY_GLYPH_NAMES: [&str; 1] = ["rusty-teams-tray-unread-symbolic"];
 
+/// License texts `site/install.sh` puts next to the binary.
+const INSTALLER_NOTICES: [&str; 2] = ["teams-LICENSE", "teams-THIRD_PARTY_LICENSES"];
+
 /// Removes the menu entry and the installed binary (with a staged update). Sign-in
 /// and cache stay. A running installed copy keeps running.
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
@@ -140,6 +143,9 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     let install_dir = layout.install_dir();
     remove(layout.installed_binary())?;
     remove(install_dir.join(format!("{BINARY_FILE_NAME}.old")))?;
+    for name in INSTALLER_NOTICES {
+        remove(install_dir.join(name))?;
+    }
     if install_dir.join("update").is_dir() {
         fs::remove_dir_all(install_dir.join("update"))?;
     }
@@ -512,6 +518,9 @@ mod tests {
         install_binary(&downloads.join("teams"), &layout).unwrap();
         fs::create_dir_all(layout.install_dir().join("update")).unwrap();
         fs::write(layout.install_dir().join("update").join("teams"), b"v2").unwrap();
+        for notice in INSTALLER_NOTICES {
+            fs::write(layout.install_dir().join(notice), b"MIT").unwrap();
+        }
 
         uninstall(&layout).unwrap();
 

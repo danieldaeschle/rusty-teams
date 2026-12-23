@@ -83,6 +83,7 @@ impl ConversationView {
             missing_thread: false,
             more_cached: false,
             loading_older: false,
+            older_request_id: 0,
             older_failures: 0,
             older_retry_at: None,
             older_empty_rounds: 0,
@@ -911,7 +912,8 @@ impl ConversationView {
                 )
             }),
             syncing_messages,
-            can_load_older: self.app.read(cx).engine.is_some(),
+            can_load_older: self.app.read(cx).engine.is_some()
+                || self.app.read(cx).personal_session.is_some(),
             missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
@@ -1631,7 +1633,14 @@ impl ConversationView {
         if self.is_detached() {
             return self.request_window_page(WindowDirection::Backward, cx);
         }
-        let engine = self.app.read(cx).engine.clone();
+        let (engine, personal_session, store) = {
+            let state = self.app.read(cx);
+            (
+                state.engine.clone(),
+                state.personal_session.clone(),
+                state.store.clone(),
+            )
+        };
         let Some(current) = self.current.as_mut() else {
             return;
         };
@@ -1650,17 +1659,28 @@ impl ConversationView {
         {
             return;
         }
-        let Some(engine) = engine else {
+        if engine.is_none() && personal_session.is_none() {
             return;
-        };
+        }
         current.loading_older = true;
+        static NEXT_OLDER_REQUEST: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let request_id = NEXT_OLDER_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        current.older_request_id = request_id;
         let conversation_id = current.selection.conversation_id().to_owned();
         let task_id = conversation_id.clone();
-        let receiver = runtime::spawn(async move { engine.load_older(&task_id).await });
+        let receiver = if let Some(engine) = engine {
+            runtime::spawn(async move { engine.load_older(&task_id).await })
+        } else {
+            let session = personal_session.unwrap();
+            runtime::spawn(async move {
+                state::personal_sync::load_older_personal(session, store, task_id).await
+            })
+        };
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |this, cx| {
-                this.finish_older(&conversation_id, result, cx)
+                this.finish_older(&conversation_id, request_id, result, cx)
             })
             .ok();
         })
@@ -1669,6 +1689,7 @@ impl ConversationView {
     pub(super) fn finish_older(
         &mut self,
         conversation_id: &str,
+        request_id: u64,
         result: Result<
             teams_core::Result<Vec<MessageRecord>>,
             tokio::sync::oneshot::error::RecvError,
@@ -1678,7 +1699,9 @@ impl ConversationView {
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        if current.selection.conversation_id() != conversation_id {
+        if current.selection.conversation_id() != conversation_id
+            || current.older_request_id != request_id
+        {
             return;
         }
         current.loading_older = false;

@@ -1,7 +1,8 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod embedded;
 pub mod model;
 pub mod runtime;
+pub mod vision;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -12,7 +13,7 @@ use libwebrtc::video_frame::I420Buffer;
 use crate::blur::MaskInference;
 use crate::error::{Error, Result};
 use crate::mask::Mask;
-use model::{MEDIAPIPE, MODNET_LARGE, MODNET_SMALL, ModelSpec};
+use model::{MEDIAPIPE, ModelSpec, PP_HUMANSEG};
 use runtime::{Device, Runner};
 
 const BUDGET: Duration = Duration::from_millis(35);
@@ -22,7 +23,7 @@ const PROBE_RUNS: usize = 5;
 const SELECTION_WAIT: Duration = Duration::from_secs(1);
 const SELECTION_STEP: Duration = Duration::from_millis(20);
 const TIMING_WINDOW: usize = 20;
-const MODNET_CPU_THREADS: usize = 4;
+const PP_HUMANSEG_CPU_THREADS: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rung {
@@ -30,31 +31,22 @@ pub struct Rung {
     pub device: Device,
 }
 
-pub fn rungs(onnx_runtime: bool, gpu: bool, on_battery: bool) -> Vec<Rung> {
+/// One model for every computer that can run it. MediaPipe covers the start of a call
+/// and computers without ONNX Runtime or too slow for more.
+pub fn rungs(onnx_runtime: bool, gpu: bool) -> Vec<Rung> {
     let mut rungs = vec![Rung {
         spec: MEDIAPIPE,
         device: Device::Cpu { threads: 1 },
     }];
-    if !onnx_runtime {
-        return rungs;
-    }
-    if gpu {
-        // DirectML iGPU runs MODNET_SMALL efficiently even on battery; only skip MODNET_LARGE on battery.
+    if onnx_runtime {
         rungs.push(Rung {
-            spec: MODNET_SMALL,
-            device: Device::Gpu,
-        });
-        if !on_battery {
-            rungs.push(Rung {
-                spec: MODNET_LARGE,
-                device: Device::Gpu,
-            });
-        }
-    } else if !on_battery {
-        rungs.push(Rung {
-            spec: MODNET_SMALL,
-            device: Device::Cpu {
-                threads: MODNET_CPU_THREADS,
+            spec: PP_HUMANSEG,
+            device: if gpu {
+                Device::Gpu
+            } else {
+                Device::Cpu {
+                    threads: PP_HUMANSEG_CPU_THREADS,
+                }
             },
         });
     }
@@ -131,7 +123,6 @@ impl LadderSegmenter {
         Self::with_rungs(rungs(
             runtime::environment().is_some(),
             runtime::gpu_available(),
-            on_battery(),
         ))
     }
 
@@ -279,39 +270,66 @@ impl MaskInference for LadderSegmenter {
     }
 }
 
-#[cfg(windows)]
-fn on_battery() -> bool {
-    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-    let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
+/// The best mask this computer can compute: Apple Vision on macOS while it
+/// keeps up, the ONNX ladder everywhere and after that.
+pub enum PreferredSegmenter {
+    #[cfg(target_os = "macos")]
+    Vision(vision::VisionSegmenter),
+    Ladder(LadderSegmenter),
 }
 
-#[cfg(not(windows))]
-fn on_battery() -> bool {
-    on_battery_in(std::path::Path::new("/sys/class/power_supply"))
+impl PreferredSegmenter {
+    pub fn new(ladder: LadderSegmenter) -> PreferredSegmenter {
+        #[cfg(target_os = "macos")]
+        {
+            PreferredSegmenter::Vision(vision::VisionSegmenter::new(ladder))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            PreferredSegmenter::Ladder(ladder)
+        }
+    }
 }
 
-#[cfg(not(windows))]
-fn on_battery_in(supplies: &std::path::Path) -> bool {
-    std::fs::read_dir(supplies)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|supply| {
-            let read =
-                |name: &str| std::fs::read_to_string(supply.path().join(name)).unwrap_or_default();
-            // Wireless peripherals also report discharging batteries. Some laptop
-            // batteries have no scope attribute, so only exclude explicit devices.
-            read("type").trim() == "Battery"
-                && read("scope").trim() != "Device"
-                && read("status").trim() == "Discharging"
-        })
+impl MaskInference for PreferredSegmenter {
+    fn infer(&mut self, frame: I420Buffer) -> Result<Mask> {
+        match self {
+            #[cfg(target_os = "macos")]
+            PreferredSegmenter::Vision(vision) => vision.infer(frame),
+            PreferredSegmenter::Ladder(ladder) => ladder.infer(frame),
+        }
+    }
+
+    fn accelerated(&self) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            PreferredSegmenter::Vision(vision) => vision.accelerated(),
+            PreferredSegmenter::Ladder(ladder) => ladder.accelerated(),
+        }
+    }
+
+    fn model(&self) -> &'static str {
+        match self {
+            #[cfg(target_os = "macos")]
+            PreferredSegmenter::Vision(vision) => vision.model(),
+            PreferredSegmenter::Ladder(ladder) => ladder.model(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::model::Network;
     use super::*;
     use crate::camera::i420_from_rgba;
+
+    const MIDDLE: ModelSpec = PP_HUMANSEG;
+    const LARGE: ModelSpec = ModelSpec {
+        name: "large",
+        width: 512,
+        height: 288,
+        ..PP_HUMANSEG
+    };
 
     struct Fixed(Duration, usize);
 
@@ -323,7 +341,12 @@ mod tests {
     }
 
     fn mock_runner(delay: Duration, spec: ModelSpec) -> Box<dyn Runner> {
-        Box::new(Fixed(delay, spec.width * spec.height))
+        let planes = if spec.network == Network::PpHumanSeg {
+            2
+        } else {
+            1
+        };
+        Box::new(Fixed(delay, planes * spec.width * spec.height))
     }
 
     fn frame() -> I420Buffer {
@@ -331,7 +354,13 @@ mod tests {
     }
 
     fn three_rungs() -> Vec<Rung> {
-        rungs(true, true, false)
+        [
+            (MEDIAPIPE, Device::Cpu { threads: 1 }),
+            (MIDDLE, Device::Gpu),
+            (LARGE, Device::Gpu),
+        ]
+        .map(|(spec, device)| Rung { spec, device })
+        .to_vec()
     }
 
     #[test]
@@ -341,7 +370,7 @@ mod tests {
                 three_rungs(),
                 |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
                 move |rung, _| {
-                    Some(if rung.spec == MODNET_LARGE {
+                    Some(if rung.spec == LARGE {
                         typical
                     } else {
                         GPU_BUDGET
@@ -352,10 +381,10 @@ mod tests {
             ladder.adopt_selection(Duration::from_secs(10));
             ladder
         };
-        assert_eq!(choose(GPU_BUDGET).active(), MODNET_LARGE);
+        assert_eq!(choose(GPU_BUDGET).active(), LARGE);
         let mut small = choose(GPU_BUDGET * 2);
         for _ in 0..25 {
-            assert_eq!(small.infer(frame()).unwrap().width, MODNET_SMALL.width);
+            assert_eq!(small.infer(frame()).unwrap().width, MIDDLE.width);
         }
         assert!(small.accelerated());
     }
@@ -366,7 +395,7 @@ mod tests {
         let mut candidates = three_rungs();
         candidates.truncate(1);
         candidates.push(Rung {
-            spec: MODNET_SMALL,
+            spec: MIDDLE,
             device,
         });
         let mut ladder = LadderSegmenter::select_rung(
@@ -402,7 +431,7 @@ mod tests {
         assert_eq!(ladder.infer(frame()).unwrap().width, MEDIAPIPE.width);
         release.send(()).unwrap();
         ladder.adopt_selection(Duration::from_secs(10));
-        assert_eq!(ladder.infer(frame()).unwrap().width, MODNET_LARGE.width);
+        assert_eq!(ladder.infer(frame()).unwrap().width, LARGE.width);
         assert!(ladder.selection.is_none(), "it changes up only once");
     }
 
@@ -412,15 +441,15 @@ mod tests {
             rungs: three_rungs(),
             runners: vec![
                 Some(mock_runner(Duration::ZERO, MEDIAPIPE)),
-                Some(mock_runner(Duration::ZERO, MODNET_SMALL)),
-                Some(mock_runner(Duration::ZERO, MODNET_LARGE)),
+                Some(mock_runner(Duration::ZERO, MIDDLE)),
+                Some(mock_runner(Duration::ZERO, LARGE)),
             ],
             active: 2,
             selection: None,
             timings: VecDeque::new(),
         };
         let slow = BEHIND + Duration::from_millis(5);
-        for expected in [MODNET_SMALL, MEDIAPIPE, MEDIAPIPE] {
+        for expected in [MIDDLE, MEDIAPIPE, MEDIAPIPE] {
             for _ in 0..TIMING_WINDOW {
                 ladder.record(slow);
             }
@@ -436,7 +465,7 @@ mod tests {
             runners: vec![
                 Some(mock_runner(Duration::ZERO, MEDIAPIPE)),
                 None,
-                Some(mock_runner(Duration::ZERO, MODNET_LARGE)),
+                Some(mock_runner(Duration::ZERO, LARGE)),
             ],
             active: 2,
             selection: None,
@@ -447,68 +476,45 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
-    fn a_wireless_peripheral_does_not_put_the_camera_in_battery_mode() {
-        let supplies = tempfile::tempdir().unwrap();
-        let battery = |name: &str| {
-            let path = supplies.path().join(name);
-            std::fs::create_dir(&path).unwrap();
-            std::fs::write(path.join("type"), "Battery\n").unwrap();
-            std::fs::write(path.join("status"), "Discharging\n").unwrap();
-            path
+    fn one_model_serves_every_computer_with_onnx_runtime() {
+        let devices = |onnx_runtime, gpu| {
+            rungs(onnx_runtime, gpu)
+                .iter()
+                .map(|rung| (rung.spec, rung.device))
+                .collect::<Vec<_>>()
         };
-        std::fs::write(battery("mouse").join("scope"), "Device\n").unwrap();
-        assert!(!on_battery_in(supplies.path()));
-
-        let laptop = battery("BAT0");
-        assert!(on_battery_in(supplies.path()));
-        std::fs::write(laptop.join("scope"), "System\n").unwrap();
-        assert!(on_battery_in(supplies.path()));
-        std::fs::write(laptop.join("status"), "Charging\n").unwrap();
-        assert!(!on_battery_in(supplies.path()));
+        let start = (MEDIAPIPE, Device::Cpu { threads: 1 });
+        assert_eq!(devices(false, true), [start]);
+        assert_eq!(devices(true, true), [start, (PP_HUMANSEG, Device::Gpu)]);
+        assert_eq!(
+            devices(true, false),
+            [start, (PP_HUMANSEG, Device::Cpu { threads: 2 })]
+        );
     }
 
     #[test]
-    fn battery_missing_gpu_and_missing_onnx_runtime_shorten_the_ladder() {
-        assert_eq!(
-            rungs(true, true, true),
-            vec![
-                Rung {
-                    spec: MEDIAPIPE,
-                    device: Device::Cpu { threads: 1 },
-                },
-                Rung {
-                    spec: MODNET_SMALL,
-                    device: Device::Gpu,
-                },
-            ]
+    #[cfg(embedded_onnxruntime)]
+    fn the_embedded_onnx_runtime_loads_and_offers_the_portrait_model() {
+        let path = embedded::onnxruntime_path().expect("embedded onnxruntime extracts");
+        assert!(
+            ort::util::probe(&path).is_some_and(|version| version >= ort::MINOR_VERSION),
+            "{} is too old for API {}",
+            path.display(),
+            ort::MINOR_VERSION
         );
-        assert_eq!(rungs(true, false, true).len(), 1);
-        assert_eq!(
-            rungs(false, false, false).len(),
-            1,
-            "no matting model on tract"
-        );
-        assert_eq!(
-            rungs(true, false, false)
-                .iter()
-                .map(|rung| rung.spec)
-                .collect::<Vec<_>>(),
-            vec![MEDIAPIPE, MODNET_SMALL]
-        );
-        assert_eq!(
-            rungs(true, true, false).last().unwrap(),
-            &Rung {
-                spec: MODNET_LARGE,
-                device: Device::Gpu
-            }
-        );
+        let available = rungs(runtime::environment().is_some(), false);
+        let portrait = available
+            .iter()
+            .find(|rung| rung.spec == model::PP_HUMANSEG)
+            .expect("the portrait model is offered");
+        let loaded = runtime::runner(&portrait.spec, portrait.device);
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
     }
 
     #[test]
     fn every_ladder_model_runs_and_answers_one_value_per_cell() {
         let onnx_specs = if runtime::environment().is_some() {
-            vec![MEDIAPIPE, MODNET_SMALL]
+            vec![MEDIAPIPE, PP_HUMANSEG]
         } else {
             Vec::new()
         };
@@ -528,12 +534,12 @@ mod tests {
     }
 
     #[test]
-    fn gpu_accelerator_runs_modnet_rungs_when_available() {
+    fn gpu_accelerator_runs_the_models_when_available() {
         if !runtime::gpu_available() {
             return;
         }
         let mut src = frame();
-        for spec in [MEDIAPIPE, MODNET_SMALL, MODNET_LARGE] {
+        for spec in [MEDIAPIPE, PP_HUMANSEG] {
             let input = spec.input(&mut src);
             // Headless CI runners (e.g. Windows VMs with embedded DirectML DLL
             // but no GPU adapter) can report `gpu_available() == true` while
