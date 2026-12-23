@@ -55,6 +55,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>Rusty Teams uses your camera for video calls.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Rusty Teams shares your screen in meetings.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Rusty Teams shares your computer sound in meetings when you turn that on.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Rusty Teams' sign-in browser uses Bluetooth to reach your phone when you sign in with a passkey.</string>
 </dict>

@@ -11,12 +11,14 @@ use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, space
 use crate::error::{Error, Result};
 
 mod availability;
+mod event_change;
 mod merge;
 mod other_calendars;
 mod reminders;
 mod schedule;
 
-pub use availability::{BusyTime, PersonSchedule, parse_schedules};
+pub use availability::{BusyTime, PersonSchedule, ScheduleItem, parse_schedules};
+pub use event_change::{EventChange, EventReminder, ProposedTime};
 pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url, same_meeting};
 pub use other_calendars::{
     OtherCalendar, missing_permission, parse_graph_events, parse_group_calendars,
@@ -148,6 +150,11 @@ pub struct CalendarEvent {
     pub calendar_name: Option<String>,
     /// Outlook category names, first one colors the event.
     pub categories: Vec<String>,
+    /// The user's own Outlook reminder. `None` until the event's details are read.
+    pub reminder: Option<EventReminder>,
+    /// Whether the organizer lets invited people propose another time. `None` until the details
+    /// are read.
+    pub allow_time_proposals: Option<bool>,
 }
 
 impl CalendarEvent {
@@ -201,6 +208,8 @@ impl Default for CalendarEvent {
             web_link: None,
             calendar_name: None,
             categories: Vec::new(),
+            reminder: None,
+            allow_time_proposals: None,
         }
     }
 }
@@ -481,13 +490,29 @@ fn categories(entry: &Value) -> Vec<String> {
 }
 
 fn show_as(entry: &Value) -> ShowAs {
-    match text(entry, "showAs").as_deref() {
-        Some("Free") => ShowAs::Free,
-        Some("Tentative") => ShowAs::Tentative,
-        Some("Oof") => ShowAs::OutOfOffice,
-        Some("WorkingElsewhere") => ShowAs::WorkingElsewhere,
+    // Teams writes "Oof", Graph "oof".
+    match text(entry, "showAs")
+        .map(|value| value.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("free") => ShowAs::Free,
+        Some("tentative") => ShowAs::Tentative,
+        Some("oof") => ShowAs::OutOfOffice,
+        Some("workingelsewhere") => ShowAs::WorkingElsewhere,
         _ => ShowAs::Busy,
     }
+}
+
+fn reminder(entry: &Value) -> Option<EventReminder> {
+    if !entry.get("isReminderOn")?.as_bool()? {
+        return Some(EventReminder::Off);
+    }
+    let minutes = entry.get("reminderMinutesBeforeStart")?.as_u64()?;
+    Some(EventReminder::MinutesBefore(u32::try_from(minutes).ok()?))
+}
+
+fn allow_time_proposals(entry: &Value) -> Option<bool> {
+    entry.get("allowNewTimeProposals")?.as_bool()
 }
 
 fn location_text(entry: &Value) -> Option<String> {
@@ -705,6 +730,14 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     if let Some(html) = body_html_text(entry) {
         event.body_html = Some(html);
     }
+    if entry.get("showAs").is_some_and(Value::is_string) {
+        event.show_as = show_as(entry);
+    }
+    if entry.get("categories").is_some_and(Value::is_array) {
+        event.categories = categories(entry);
+    }
+    event.reminder = reminder(entry).or(event.reminder);
+    event.allow_time_proposals = allow_time_proposals(entry).or(event.allow_time_proposals);
     if series_flag(entry) {
         event.series = true;
     }
@@ -781,6 +814,8 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         web_link: None,
         calendar_name: None,
         categories: categories(entry),
+        reminder: reminder(entry),
+        allow_time_proposals: allow_time_proposals(entry),
     })
 }
 
@@ -805,6 +840,33 @@ mod tests {
             join_info_text("https://x", None),
             "Microsoft Teams meeting\nJoin: https://x"
         );
+    }
+
+    #[test]
+    fn details_bring_the_users_own_settings_and_keep_what_they_leave_out() {
+        let mut event = CalendarEvent::default();
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "showAs": "oof",
+                "isReminderOn": true,
+                "reminderMinutesBeforeStart": 15,
+                "categories": ["Blue category"],
+                "allowNewTimeProposals": false,
+            }),
+        );
+        let read = event.clone();
+        assert_eq!(read.show_as, ShowAs::OutOfOffice);
+        assert_eq!(read.reminder, Some(EventReminder::MinutesBefore(15)));
+        assert_eq!(read.categories, ["Blue category"]);
+        assert_eq!(read.allow_time_proposals, Some(false));
+        apply_event_details(&mut event, &serde_json::json!({"bodyPreview": ""}));
+        assert_eq!(event, read);
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({"isReminderOn": false, "reminderMinutesBeforeStart": 15}),
+        );
+        assert_eq!(event.reminder, Some(EventReminder::Off));
     }
 
     #[test]

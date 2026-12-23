@@ -448,6 +448,7 @@ impl RenderEnv {
             reaction_proposal,
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
             compact: self.show_own_sender(cx),
+            status_icons: self.app.read(cx).status_icons,
             appear: self.appearing.get(&message.key).copied(),
         }
     }

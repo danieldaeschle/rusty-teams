@@ -1,6 +1,7 @@
 use chatsvc::{Attendee, CalendarEvent, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
+use graph::MeetingRoom;
 use tokio::sync::oneshot;
 
 use super::agenda::demo_join_url;
@@ -32,6 +33,9 @@ pub struct MeetingDraft {
     pub details: String,
     pub show_as: ShowAs,
     pub people: Vec<Invitee>,
+    pub rooms: Vec<MeetingRoom>,
+    /// Typed place that is not a room of the organization.
+    pub location: Option<String>,
 }
 
 pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTime, NaiveDateTime) {
@@ -46,7 +50,7 @@ pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTim
     (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
 }
 
-fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
+pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
     zone.from_local_datetime(&date.and_time(time))
         .earliest()
         .map(|moment| moment.with_timezone(&Utc))
@@ -62,6 +66,20 @@ pub struct FormValues {
     pub details: String,
     pub show_as: ShowAs,
     pub people: Vec<Invitee>,
+    pub rooms: Vec<MeetingRoom>,
+    /// Typed place that is not a room of the organization.
+    pub location: Option<String>,
+}
+
+/// The moment a date and wall-clock time of the form stand for.
+pub fn form_window(
+    date: NaiveDate,
+    start: NaiveTime,
+    end: NaiveTime,
+    zone: &impl TimeZone,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let window = (utc_of(zone, date, start)?, utc_of(zone, date, end)?);
+    (window.1 > window.0).then_some(window)
 }
 
 pub fn draft_from_form(
@@ -110,6 +128,11 @@ pub fn draft_from_form(
         details: values.details.trim().to_owned(),
         show_as: values.show_as,
         people: values.people,
+        rooms: values.rooms,
+        location: values
+            .location
+            .map(|place| place.trim().to_owned())
+            .filter(|place| !place.is_empty()),
     })
 }
 
@@ -163,6 +186,12 @@ fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
         organizer_address: None,
         ical_uid: None,
         show_as: draft.show_as,
+        location: draft
+            .rooms
+            .iter()
+            .map(|room| room.name.clone())
+            .chain(draft.location.clone())
+            .reduce(|line, place| format!("{line}; {place}")),
         dial_in: None,
         response: ResponseType::Organizer,
         ..Default::default()
@@ -344,6 +373,8 @@ mod tests {
                 details: "  Agenda  ".into(),
                 show_as: ShowAs::OutOfOffice,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             },
             &plus_two(),
             Some("W. Europe Standard Time".into()),
@@ -371,6 +402,45 @@ mod tests {
     }
 
     #[test]
+    fn the_form_carries_rooms_and_a_trimmed_location() {
+        let build = |location: &str| {
+            let values = FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+                rooms: vec![MeetingRoom {
+                    name: "Room 1".into(),
+                    address: "room1@example.invalid".into(),
+                    ..Default::default()
+                }],
+                location: Some(location.into()),
+            };
+            draft_from_form(values, &plus_two(), None).unwrap()
+        };
+        let draft = build(" Lobby ");
+        assert_eq!(draft.rooms[0].address, "room1@example.invalid");
+        assert_eq!(draft.location.as_deref(), Some("Lobby"));
+        assert_eq!(
+            demo_event(&draft, 1).location.as_deref(),
+            Some("Room 1; Lobby")
+        );
+        assert_eq!(build("  ").location, None);
+    }
+
+    #[test]
+    fn a_window_that_ends_before_it_starts_is_none() {
+        let date = day().unwrap();
+        assert!(form_window(date, time(11, 0), time(11, 0), &plus_two()).is_none());
+        let (start, _) = form_window(date, time(11, 0), time(12, 0), &plus_two()).unwrap();
+        assert_eq!(start, Utc.with_ymd_and_hms(2026, 10, 14, 9, 0, 0).unwrap());
+    }
+
+    #[test]
     fn a_computer_in_another_zone_than_the_mailbox_keeps_the_typed_moment() {
         let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
         let draft = draft_from_form(
@@ -383,6 +453,8 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             },
             &pacific,
             Some("W. Europe Standard Time".into()),
@@ -410,6 +482,8 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             },
             &pacific,
             Some("W. Europe Standard Time".into()),
@@ -427,6 +501,8 @@ mod tests {
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
+            rooms: Vec::new(),
+            location: None,
         });
         // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
         assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
@@ -451,6 +527,8 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             },
             &pacific,
             Some("W. Europe Standard Time".into()),
@@ -469,6 +547,8 @@ mod tests {
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
+            rooms: Vec::new(),
+            location: None,
         });
         // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
         // are Tuesday to Saturday in Berlin.
@@ -492,6 +572,8 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             },
             &pacific,
             Some("Europe/Berlin".into()),
@@ -513,6 +595,8 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             },
             &plus_two(),
             Some("Somewhere Standard Time".into()),
@@ -533,6 +617,8 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
             };
             draft_from_form(values, &plus_two(), None)
         };

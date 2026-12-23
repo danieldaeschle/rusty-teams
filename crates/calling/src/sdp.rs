@@ -586,12 +586,18 @@ fn signal_rtp_line(
             _ => "* x-message app send:src recv:src,vc",
         },
     ));
-    let browser_ssrcs: Vec<u32> = source
-        .values("ssrc")
-        .filter_map(|value| value.split(' ').next()?.parse().ok())
-        .collect();
     let simulcast = source.has("simulcast");
     let receive_only = source.direction() == Some("recvonly");
+    // libwebrtc keeps the sender's SSRCs and msid when a sendrecv line is rewritten
+    // to recvonly afterwards (e.g. a share line after our share stops). Signaling
+    // them tells Teams we still present, causing it to withdraw its own share.
+    let stale_send =
+        receive_only && role != LineRole::MainAudio && multi_stream.is_none() && !simulcast;
+    let browser_ssrcs: Vec<u32> = source
+        .values("ssrc")
+        .filter(|_| !stale_send)
+        .filter_map(|value| value.split(' ').next()?.parse().ok())
+        .collect();
     let (range, ssrc_lines, copy_ssrc_groups) = if multi_stream.is_some() {
         // Teams rejects x-ssrc-range / ssrc-group on x-multi-stream lines with SdpParsingFailure (301000).
         (
@@ -639,6 +645,7 @@ fn signal_rtp_line(
         match attribute.name.as_str() {
             "ssrc" | "ssrc-group" | "rid" | "simulcast" | "rtcp-xr" | "rtcp-fb" | "candidate"
             | "end-of-candidates" => {}
+            "msid" if stale_send => {}
             "rtpmap" => attributes.push(Attribute::new("rtpmap", signal_rtpmap(value))),
             "fmtp" => {
                 let payload = value.split(' ').next().unwrap_or_default();

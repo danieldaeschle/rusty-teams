@@ -475,6 +475,7 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
 
 async fn ring_until_answered(control: &mut CallControl, script: &DemoCall) -> bool {
     let steps: Vec<(Option<Progress>, Duration)> = match script {
+        DemoCall::People(callees) if callees.is_empty() => vec![(None, CONNECT_DELAY)],
         DemoCall::People(_) => vec![
             (Some(Progress::Calling), RING_START),
             (Some(Progress::Ringing), ANSWER_DELAY - RING_START),
@@ -574,6 +575,10 @@ fn poor_network_health() -> CallHealth {
             jitter_ms: 38.,
             sent_kbps: 420.,
             received_kbps: 1180.,
+            video_sent_kbps: 380.,
+            video_fps: 15.,
+            video_width: 640,
+            video_height: 360,
             limitation: Limitation::Bandwidth,
         },
         transport: TransportDetails {

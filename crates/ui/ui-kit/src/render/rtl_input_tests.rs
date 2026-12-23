@@ -142,10 +142,48 @@ impl Typed {
         });
     }
 
+    /// How far a text of one row stands from the left. A text of several rows is measured from
+    /// the left of the box.
+    fn inset(&mut self) -> f32 {
+        let units = self.text.encode_utf16().count();
+        let state = self.state.clone();
+        self.with_window(|window, cx| {
+            state.update(cx, |state, cx| {
+                let places: Vec<_> = (0..=units)
+                    .filter_map(|unit| {
+                        state.bounds_for_range(unit..unit, Bounds::default(), window, cx)
+                    })
+                    .map(|bounds| (bounds.left().as_f32(), bounds.top()))
+                    .collect();
+                let is_one_row = places.iter().all(|(_, top)| *top == places[0].1);
+                let left = places
+                    .iter()
+                    .map(|(left, _)| *left)
+                    .fold(f32::MAX, f32::min);
+                if is_one_row { left } else { 0. }
+            })
+        })
+    }
+
+    /// The distance of a caret place from the left of the box.
+    fn caret_left(&mut self, character: usize) -> f32 {
+        let state = self.state.clone();
+        self.with_window(|window, cx| {
+            state.update(cx, |state, cx| {
+                state
+                    .bounds_for_range(character..character, Bounds::default(), window, cx)
+                    .expect("in the text")
+                    .left()
+                    .as_f32()
+            })
+        })
+    }
+
     /// The stretches a highlight takes from the left of the text, as left and right edge and the top of its row.
     fn highlight(&mut self, characters: Range<usize>) -> Vec<(f32, f32, f32)> {
         let color: Hsla = hsla(0.1, 1., 0.5, 1.);
         let range = self.offset(characters.start)..self.offset(characters.end);
+        let text_left = TEXT_LEFT + self.inset();
         let state = self.state.clone();
         self.with_window(|window, cx| {
             let pills = state.update(cx, |state, cx| {
@@ -165,8 +203,8 @@ impl Typed {
                     let right = left + quad.bounds.size.width.as_f32() / scale;
                     let top = quad.bounds.origin.y.as_f32() / scale;
                     (
-                        left + PILL_PADDING - TEXT_LEFT,
-                        right - PILL_PADDING - TEXT_LEFT,
+                        left + PILL_PADDING - text_left,
+                        right - PILL_PADDING - text_left,
                         top,
                     )
                 })
@@ -185,17 +223,7 @@ impl Typed {
 
     fn caret_column(&mut self, character: usize) -> f32 {
         // Columns count characters, and all of them take one UTF-16 unit here.
-        let state = self.state.clone();
-        self.with_window(|window, cx| {
-            state.update(cx, |state, cx| {
-                state
-                    .bounds_for_range(character..character, Bounds::default(), window, cx)
-                    .expect("in the text")
-                    .left()
-                    .as_f32()
-                    / ADVANCE
-            })
-        })
+        (self.caret_left(character) - self.inset()) / ADVANCE
     }
 
     fn click(&mut self, x: f32, y: f32) -> usize {
@@ -203,9 +231,10 @@ impl Typed {
     }
 
     fn drag(&mut self, from: f32, to: f32, y: f32) -> Range<usize> {
+        let text_left = TEXT_LEFT + self.inset();
         let state = self.state.clone();
         let selected = self.with_window(|window, cx| {
-            let at = |x: f32| point(px(TEXT_LEFT + x), px(y));
+            let at = |x: f32| point(px(text_left + x), px(y));
             window.drag(at(from), at(to), cx);
             state.read(cx).selected_range()
         });
@@ -245,7 +274,7 @@ fn a_click_puts_the_caret_beside_the_persian_letter_under_the_pointer() {
             assert_eq!(typed.click(right_edge - 2., 10.), letter);
             assert_eq!(typed.click(right_edge - 8., 10.), letter + 1);
         }
-        assert_eq!(typed.click(300., 10.), 0, "right of the text is its start");
+        assert_eq!(typed.click(95., 10.), 0, "right of the text is its start");
     }
 }
 
@@ -412,7 +441,8 @@ fn the_bounds_of_persian_letters_start_on_their_left() {
             let bounds = typed
                 .with_window(|_, cx| state.read(cx).range_to_bounds(&range))
                 .expect("in the text");
-            let column = |x: Pixels| (x.as_f32() - TEXT_LEFT) / ADVANCE;
+            let text_left = TEXT_LEFT + typed.inset();
+            let column = |x: Pixels| (x.as_f32() - text_left) / ADVANCE;
             assert_eq!(
                 (column(bounds.left()), column(bounds.right())),
                 (left, right)
@@ -429,7 +459,8 @@ fn a_click_beside_a_mixed_line_finds_its_start_or_end() {
         {
             let mut typed = Typed::new(text, 400., order);
             assert_eq!(typed.click(-5., 10.), left, "left of {text}");
-            assert_eq!(typed.click(300., 10.), right, "right of {text}");
+            let beside = text.chars().count() as f32 * ADVANCE + 5.;
+            assert_eq!(typed.click(beside, 10.), right, "right of {text}");
         }
     }
 }
@@ -445,8 +476,10 @@ fn the_rows_of_a_persian_list_item_stay_in_the_box() {
         });
         let rows = typed.highlight(0..21);
         assert!(rows.len() > 1, "the item wraps: {rows:?}");
-        for (left, right, _) in rows {
-            assert!(left == 0. && right <= 120., "from {left} to {right}");
+        for (row, (left, right, _)) in rows.into_iter().enumerate() {
+            let hanging = if row == 0 { 0. } else { 2. * ADVANCE };
+            assert_eq!(right, 90. - hanging, "beside the bullet");
+            assert!(left >= 0., "from {left} to {right}");
         }
     }
 }
@@ -538,8 +571,10 @@ fn the_caret_after_a_mention_stands_at_the_end_of_the_persian_text() {
         assert_eq!(typed.caret_column(6), first_letter - 1.);
         assert_eq!(end, first_letter - 4., "left of the last letter");
         assert_eq!(typed.click(end * ADVANCE + 2., 10.), 9);
+        typed.place_caret(0);
+        let beside = RIGHT_EDGE - typed.inset() + 5.;
         assert_eq!(
-            typed.click(300., 10.),
+            typed.click(beside, 10.),
             9,
             "the line starts with a Latin name"
         );
@@ -547,5 +582,95 @@ fn the_caret_after_a_mention_stands_at_the_end_of_the_persian_text() {
         assert_eq!(typed.press("left"), 0..0, "over the mention");
         assert_eq!(typed.press("right"), 9..9);
         assert_eq!(typed.press("right"), 8..8, "over the last letter");
+    }
+}
+
+/// Where text starts that is read from the right, in a box of 400 pixels.
+const RIGHT_EDGE: f32 = 370.;
+
+#[test]
+fn a_line_that_starts_with_a_persian_letter_starts_at_the_right_edge() {
+    for order in ORDERS {
+        let mut typed = Typed::new(PERSIAN, 400., order);
+        assert_eq!(typed.caret_left(0), RIGHT_EDGE);
+        assert_eq!(typed.caret_left(9), RIGHT_EDGE - 9. * ADVANCE);
+        for text in ["hello", "hello سلام", "123"] {
+            let mut typed = Typed::new(text, 400., order);
+            assert_eq!(typed.caret_left(0), 0., "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_line_without_letters_starts_on_the_side_of_the_line_above() {
+    for order in ORDERS {
+        let mut typed = Typed::new("سلام\n\nhello\n", 400., order);
+        assert_eq!(typed.caret_left(5), RIGHT_EDGE, "a new line after Persian");
+        assert_eq!(typed.caret_left(6), 0.);
+        assert_eq!(typed.caret_left(12), 0., "a new line after English");
+        let mut numbered = Typed::new("سلام\n12", 400., order);
+        assert_eq!(numbered.caret_left(7), RIGHT_EDGE);
+    }
+}
+
+#[test]
+fn each_row_of_a_wrapped_persian_text_ends_at_the_right_edge() {
+    for order in ORDERS {
+        let mut typed = Typed::new("سلام دنیا سلام دنیا", 120., order);
+        let rows = typed.highlight(0..19);
+        assert!(rows.len() > 1, "the text wraps: {rows:?}");
+        for (_, right, _) in rows {
+            assert_eq!(right, 90.);
+        }
+    }
+}
+
+#[test]
+fn a_code_block_after_a_persian_line_stays_on_the_left() {
+    for order in ORDERS {
+        let mut typed = Typed::new("سلام\n{\n}", 400., order);
+        let state = typed.state.clone();
+        let code = typed.offset(5)..typed.offset(8);
+        let _block = typed.with_window(|_, cx| {
+            state.update(cx, |state, cx| {
+                let block = RangeDecoration::new(code).with_style(RangeDecorationStyle::Block);
+                state.create_range_decorations_collection(vec![block], cx)
+            })
+        });
+        assert_eq!(typed.caret_left(0), RIGHT_EDGE);
+        assert_eq!((typed.caret_left(5), typed.caret_left(7)), (0., 0.));
+    }
+}
+
+#[test]
+fn a_nested_persian_line_in_a_quote_keeps_its_indent_on_the_right() {
+    for order in ORDERS {
+        let mut typed = Typed::new("سلام\nسلام", 400., order);
+        let state = typed.state.clone();
+        let (nested, end) = (typed.offset(5), typed.offset(9));
+        let _quote = typed.with_window(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_line_indents(vec![(0, px(12.)), (nested, px(30.))], cx);
+                let bar = RangeDecoration::new(0..end)
+                    .with_style(RangeDecorationStyle::Bar)
+                    .with_gap(px(12.));
+                state.create_range_decorations_collection(vec![bar], cx)
+            })
+        });
+        assert_eq!(typed.caret_left(0), RIGHT_EDGE, "the gap is on the left");
+        assert_eq!(typed.caret_left(5), RIGHT_EDGE - 18.);
+    }
+}
+
+#[test]
+fn a_selected_line_without_letters_stays_inside_the_right_edge() {
+    for order in ORDERS {
+        let mut typed = Typed::new("سلام\n\n12\nسلام", 400., order);
+        let rows = typed.highlight(0..13);
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for (left, right, _) in rows {
+            assert!(left < right);
+            assert_eq!(right, RIGHT_EDGE);
+        }
     }
 }

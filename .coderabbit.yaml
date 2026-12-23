@@ -34,9 +34,6 @@ reviews:
   suggested_reviewers: false
   in_progress_fortune: false
   poem: false
-  path_filters:
-    # Throwaway experiments, not shipped.
-    - "!spikes/**"
   path_instructions:
     - path: "**/*"
       instructions: |

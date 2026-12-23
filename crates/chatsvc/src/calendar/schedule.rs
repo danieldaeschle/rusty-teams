@@ -8,11 +8,11 @@ use crate::error::{Error, Result};
 use crate::messages::encode;
 
 pub(super) const CALENDARS_SCOPE: &str = "Calendars.ReadWrite";
-const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+pub(super) const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const GRAPH_DATE_FORMAT: &str = "%Y-%m-%d";
-const TIME_ZONE: &str = "UTC";
+pub(super) const TIME_ZONE: &str = "UTC";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
-const NOT_FOUND: u16 = 404;
+pub(super) const NOT_FOUND: u16 = 404;
 const WORK_WEEK: [Weekday; 5] = [
     Weekday::Mon,
     Weekday::Tue,
@@ -91,6 +91,23 @@ pub struct NewEvent {
     pub repeat: Repeat,
     pub details: String,
     pub show_as: ShowAs,
+    /// Rooms to book: each gets the invitation as a resource.
+    pub rooms: Vec<Attendee>,
+    /// Typed place that is not a room of the organization.
+    pub location: Option<String>,
+}
+
+impl NewEvent {
+    /// The rooms and the typed place as one line, as Outlook shows them.
+    pub fn location_line(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .rooms
+            .iter()
+            .map(|room| room.name.as_str())
+            .chain(self.location.as_deref())
+            .collect();
+        (!names.is_empty()).then(|| names.join("; "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +170,41 @@ fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Val
     }
 }
 
+fn attendees(event: &NewEvent) -> Value {
+    let entry = |attendee: &Attendee, kind: &str| {
+        json!({
+            "type": kind,
+            "emailAddress": {"address": attendee.address, "name": attendee.name},
+        })
+    };
+    event
+        .attendees
+        .iter()
+        .map(|attendee| entry(attendee, "required"))
+        .chain(event.rooms.iter().map(|room| entry(room, "resource")))
+        .collect()
+}
+
+/// Graph keeps `location` and `locations` in step, so only one of them is sent.
+fn set_locations(body: &mut Value, event: &NewEvent) {
+    let mut locations: Vec<Value> = event
+        .rooms
+        .iter()
+        .map(|room| json!({"displayName": room.name, "locationEmailAddress": room.address}))
+        .chain(
+            event
+                .location
+                .iter()
+                .map(|place| json!({"displayName": place})),
+        )
+        .collect();
+    match locations.len() {
+        0 => {}
+        1 => body["location"] = locations.remove(0),
+        _ => body["locations"] = Value::Array(locations),
+    }
+}
+
 fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Value> {
     let (pattern_type, days): (&str, Vec<Weekday>) = match repeat {
         Repeat::Never => return None,
@@ -185,14 +237,12 @@ pub fn new_event_body(event: &NewEvent) -> Value {
         "subject": event.subject,
         "start": graph_time(event, event.local_start, event.start),
         "end": graph_time(event, event.local_end, event.end),
-        "attendees": event.attendees.iter().map(|attendee| json!({
-            "type": "required",
-            "emailAddress": {"address": attendee.address, "name": attendee.name},
-        })).collect::<Vec<_>>(),
+        "attendees": attendees(event),
         "isOnlineMeeting": true,
         "onlineMeetingProvider": ONLINE_PROVIDER,
         "showAs": event.show_as.graph_value(),
     });
+    set_locations(&mut body, event);
     if !event.details.trim().is_empty() {
         body["body"] = json!({"contentType": "text", "content": event.details});
     }
@@ -213,15 +263,15 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
         "subject": event.subject,
         "start": graph_time(event, event.local_start, event.start),
         "end": graph_time(event, event.local_end, event.end),
-        "attendees": event.attendees.iter().map(|attendee| json!({
-            "type": "required",
-            "emailAddress": {"address": attendee.address, "name": attendee.name},
-        })).collect::<Vec<_>>(),
-        "location": {"displayName": join_url},
+        "attendees": attendees(event),
         "body": {"contentType": "text", "content": details},
         "isOnlineMeeting": false,
         "showAs": event.show_as.graph_value(),
     });
+    set_locations(&mut body, event);
+    if event.location_line().is_none() {
+        body["location"] = json!({"displayName": join_url});
+    }
     if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
     }
@@ -242,13 +292,13 @@ fn events_url() -> String {
     format!("{GRAPH}/v1.0/me/events")
 }
 
-fn event_item_url(event_id: &str) -> String {
+pub(super) fn event_item_url(event_id: &str) -> String {
     format!("{}/{}", events_url(), encode(event_id))
 }
 
 // Include `body` — series occurrences often have an empty bodyPreview while the
 // full HTML agenda lives in body.content (body_preview_text already falls back).
-const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled";
+const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals";
 
 fn event_details_url(event_id: &str) -> String {
     format!(
@@ -258,7 +308,7 @@ fn event_details_url(event_id: &str) -> String {
     )
 }
 
-fn reply_url(event_id: &str, reply: Reply) -> String {
+pub(super) fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
 }
 
@@ -274,7 +324,7 @@ fn lookup_url(ical_uid: &str) -> String {
     )
 }
 
-fn api_error(answer: session::ApiResponse, url: &str) -> Error {
+pub(super) fn api_error(answer: session::ApiResponse, url: &str) -> Error {
     Error::Session(session::Error::api(answer.status, url, answer.body))
 }
 
@@ -511,7 +561,7 @@ impl<T: CardTransport> Calendar<T> {
             .await
     }
 
-    async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
+    pub(super) async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
         let url = lookup_url(ical_uid);
         let answer = self
             .transport
@@ -608,7 +658,57 @@ mod tests {
             repeat,
             details: String::new(),
             show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
         }
+    }
+
+    fn room(number: u32) -> Attendee {
+        Attendee {
+            name: format!("Room {number}"),
+            address: format!("room{number}@example.invalid"),
+        }
+    }
+
+    #[test]
+    fn a_room_is_invited_as_a_resource_and_is_the_location() {
+        let event = NewEvent {
+            rooms: vec![room(1)],
+            ..event(Repeat::Never)
+        };
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(body["attendees"][0]["type"], "required");
+            assert_eq!(
+                body["attendees"][1],
+                json!({"type": "resource", "emailAddress": {"address": "room1@example.invalid", "name": "Room 1"}})
+            );
+            assert_eq!(
+                body["location"],
+                json!({"displayName": "Room 1", "locationEmailAddress": "room1@example.invalid"})
+            );
+            assert!(body.get("locations").is_none());
+        }
+    }
+
+    #[test]
+    fn several_places_go_out_as_locations_and_a_typed_one_invites_nobody() {
+        let event = NewEvent {
+            rooms: vec![room(1), room(2)],
+            location: Some("Lobby".into()),
+            ..event(Repeat::Never)
+        };
+        let body = new_event_body(&event);
+        assert_eq!(body["attendees"].as_array().unwrap().len(), 3);
+        assert_eq!(body["locations"].as_array().unwrap().len(), 3);
+        assert_eq!(body["locations"][2], json!({"displayName": "Lobby"}));
+        assert!(body.get("location").is_none());
+        assert_eq!(
+            event.location_line().as_deref(),
+            Some("Room 1; Room 2; Lobby")
+        );
     }
 
     #[test]
@@ -682,6 +782,7 @@ mod tests {
         );
         assert!(body.get("recurrence").is_none());
         assert!(body.get("body").is_none());
+        assert!(body.get("location").is_none());
     }
 
     #[test]

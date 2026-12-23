@@ -33,6 +33,9 @@ common:
   copied: Kopiert
   open_link: Link öffnen
   copy_link: Link kopieren
+  open_in: "Öffnen in"
+  open_in_app: "In Desktop-App öffnen"
+  open_in_browser: "Im Browser öffnen"
   preview: "Vorschau"
   search: "Suchen"
   unknown: "Unbekannt"
@@ -72,6 +75,10 @@ settings:
     music_mode_detail: "Behält die Echounterdrückung bei, schaltet den Rest ab"
     report: "Nach jedem Anruf einen Testbericht speichern"
     report_detail: "Pseudonymisiert, bleibt auf diesem Computer"
+    no_second_ringer: "Keiner"
+    second_ringer: "Sekundärer Rufton"
+    second_ringer_detail: "Klingelt bei eingehenden Anrufen zusätzlich hier"
+    second_ringer_missing: "%{device} (nicht verbunden)"
     soft_focus_high: "Hoch"
     soft_focus_low: "Niedrig"
     soft_focus_medium: "Mittel"
@@ -134,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSE"
     install: "INSTALLATION"
     meetings_and_calls: "BESPRECHUNGEN UND ANRUFE"
+    out_of_office: "NICHT IM BÜRO"
     people: "PERSONEN"
     ringtones: "KLINGELTÖNE"
     server: "SERVER"
@@ -241,10 +249,24 @@ settings:
     confirm_quit_in_call_detail_macos: "Fragt nach, bevor ⌘Q, «Beenden» in der Menüleiste oder das Schliessen des Fensters einen laufenden Anruf beendet"
     ask_where_to_save: Immer nachfragen, wo Dateien gespeichert werden
     ask_where_to_save_detail: Zeigt für jede heruntergeladene Datei einen Speichern-Dialog. Aus speichert im Ordner Downloads
+    away_after: Als «Abwesend» anzeigen nach
+    away_after_detail: "Wie lange ohne Tastatur- oder Mauseingabe, bis Ihr Status zu «Abwesend» wechselt. Nie lässt Sie «Verfügbar», solange die App läuft, auch bei gesperrtem Bildschirm"
+    away_after_never: Nie
     sign_in_browser: Browser der Teams-Sitzung
     sign_in_browser_detail: "Teams läuft in einem eigenen Profil dieses Browsers, nach der Anmeldung verborgen. Automatisch nimmt Ihren Standardbrowser, wenn er auf Chromium oder Firefox basiert. Eine Änderung startet die App neu."
     sign_in_browser_port_note: "Dieser Browser hält einen lokalen Debugging-Port offen, über den andere Programme auf diesem Computer deine Teams-Sitzung steuern können. Ein Chromium-basierter Browser vermeidet das."
     sign_in_browser_automatic: Automatisch
+    sign_in_browser_other: Anderer Browser…
+    sign_in_browser_path: Browser-Pfad
+    sign_in_browser_path_detail: "Pfad zu einer ausführbaren Datei eines Firefox- oder Chromium-Browsers oder zu einem macOS-App-Bundle. Für einen Browser auf einem anderen Laufwerk oder ausserhalb der durchsuchten Ordner."
+    sign_in_browser_path_placeholder: Pfad zum Browser oder .app-Bundle
+    sign_in_browser_path_use: Diesen Browser verwenden
+    sign_in_browser_path_empty: Geben Sie einen Browser-Pfad ein.
+    sign_in_browser_path_not_found: Unter diesem Pfad wurde kein Browser gefunden.
+    sign_in_browser_path_not_executable: Die Datei unter diesem Pfad kann nicht ausgeführt werden.
+    sign_in_browser_path_unsupported: Das ist kein unterstützter Chromium- oder Firefox-Browser.
+    sign_in_browser_path_save_failed: Die Browser-Auswahl konnte nicht gespeichert werden.
+    sign_in_browser_restart_failed: Die App konnte für den neuen Browser nicht neu gestartet werden.
     external_browser: Links und Google-Anmeldung öffnen mit
     external_browser_detail: Ändert nicht den Browser der Teams-Sitzung.
     external_browser_system: Systemstandard
@@ -258,6 +280,11 @@ settings:
     behavior_auto: Alle Nachrichten automatisch übersetzen
     behavior_never: Nie übersetzen
     never_translate: Nachrichten in diesen Sprachen nie übersetzen
+    out_of_office: Nicht im Büro
+    out_of_office_detail: Automatische Antworten und Abwesenheitsmeldung festlegen
+    out_of_office_on: Automatische Antworten sind aktiviert
+    out_of_office_scheduled: "Geplant: %{start} – %{end}"
+    schedule: Planen
     spellcheck: Rechtschreibprüfung
     spellcheck_detail: Falsch geschriebene Wörter im Eingabefeld unterstreichen
     spellcheck_languages: Sprachen
@@ -274,6 +301,10 @@ settings:
     scheduled_now: "Nach Zeitplan pausiert"
     end_manual: "Manuelle Pause beenden"
     schedule_error: "Die wöchentliche Pause konnte nicht gespeichert werden."
+    turn_off_all: Alle Benachrichtigungen ausschalten
+    turn_off_all_detail: "Keine Toasts, Desktop-Benachrichtigungen, Töne, Klingeln, Besprechungserinnerungen oder blinkende Taskleiste. Ungelesen-Markierungen bleiben"
+    in_app_only: Benachrichtigungen nur in Rusty Teams anzeigen
+    in_app_only_detail: "Karten erscheinen in der Ecke des Hauptfensters, ohne eigene Fenster und ohne Desktop-Benachrichtigungen. Nur sichtbar, solange das Fenster zu sehen ist"
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
@@ -345,6 +376,10 @@ settings:
     channel_posts_detail: "Reihenfolge der Beiträge im Beitragsfeed eines Kanals"
     density: Nachrichtendichte
     read_receipts: Lesebestätigungen
+    status_icons: "Symbole für den Nachrichtenstatus"
+    status_icons_detail: "So zeigen Ihre eigenen Nachrichten, dass sie gesendet und gesehen wurden"
+    status_icons_teams: "Teams (Kreis und Auge)"
+    status_icons_ticks: "Häkchen"
     message_actions: Nachrichtenaktionen per Rechtsklick anzeigen
     muted_section: Stummgeschaltete Einträge in eigenem Abschnitt anzeigen
     enter_to: Beim Schreiben einer Nachricht führt Eingabetaste zu
@@ -492,6 +527,7 @@ sign_out:
   title: "Abmelden?"
   body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."
   in_call: "Du bist noch in einem Anruf. Beim Abmelden legst du auf."
+  other_account: "Wenn du dich als %{typed} anmeldest, wird %{signed_in} zuerst von diesem Gerät abgemeldet."
   demo: "Abmelden ist im Demomodus nicht verfügbar."
   custom_session: "Abmelden ist nicht verfügbar, wenn die App mit --database oder --endpoint läuft."
   incomplete: "Die Abmeldung wurde nicht abgeschlossen. Starte die App neu, um es erneut zu versuchen."
@@ -558,6 +594,9 @@ install:
   update_checking: Suche nach Updates...
   auto_updates: Updates
   auto_updates_detail: "Nach neuen Releases suchen. Eine Installation aktualisiert sich, sonst öffnet sich die Release-Seite"
+  nightly_updates: "Nightly-Builds erhalten"
+  nightly_updates_detail: "Auch Nightly- und Vorabversionen anbieten"
+  nightly_updates_stay_detail: "Bleibt auf dieser Version, bis ein neueres stabiles Release erscheint"
   update_available_title: Update verfügbar
   update_available_body: "Rusty Teams %{version} ist verfügbar. Installiert ist %{current}."
   update_now: Aktualisieren
@@ -570,9 +609,11 @@ install:
   open_release: Release öffnen
   up_to_date: Rusty Teams ist aktuell
   update_failed: "Update-Prüfung fehlgeschlagen: %{detail}"
+  download_failed: "Update-Download fehlgeschlagen: %{detail}"
 calls:
   notice:
     not_connected: Noch nicht mit Teams verbunden
+    already_in_call: "Du bist schon in einem Anruf"
     call_elsewhere: "Du bist schon in einem Anruf in einer anderen Organisation"
     read_only: Anrufe sind im Nur-Lesen-Modus deaktiviert
     not_callable: Dieser Chat kann nicht angerufen werden
@@ -769,6 +810,18 @@ calls:
     repeat: Wiederholen
     details: Details
     details_placeholder: Details hinzufügen
+    location: "Ort"
+    location_placeholder: "Raum oder Ort hinzufügen"
+    rooms: "Räume"
+    rooms_suggested: "Vorschläge"
+    rooms_browse: "Alle Räume durchsuchen"
+    rooms_loading: "Räume werden geladen …"
+    rooms_failed: "Räume konnten nicht geladen werden. Sie können trotzdem einen Ort eingeben."
+    rooms_none: "Keine Räume gefunden. Sie können trotzdem einen Ort eingeben."
+    room_available: "Verfügbar"
+    room_unavailable: "Nicht verfügbar"
+    rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
+    rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
     show_as: Anzeigen als
     show_as_free: Frei
@@ -806,12 +859,11 @@ calls:
     layout_speaker: "Sprecher"
     layout_content: "Auf Inhalt fokussieren"
     in_this_call: "In diesem Anruf"
+    in_this_meeting: "In dieser Besprechung"
     group_organizers: "Organisatoren"
     group_presenters: "Präsentatoren"
     group_attendees: "Teilnehmer"
     role_organizer: "Organisator"
-    role_presenter: "Präsentator"
-    role_attendee: "Teilnehmer"
     level_good: "Gut"
     level_poor: "Schwach"
     level_bad: "Schlecht"
@@ -901,16 +953,23 @@ calls:
     show_more_people: "Mehr Personen anzeigen"
     show_speaker_only: "Nur aktive sprechende Person anzeigen"
   health:
+    bitrate: "Gesendete Bitrate"
     cpu_banner: "Ihr Computer ist überlastet. Das Ausschalten der Videoeffekte kann helfen."
     encryption: "Verschlüsselung"
+    frame_rate: "Gesendete Bildrate"
+    limited_bandwidth: "Bandbreite"
+    limited_by: "Begrenzt durch"
     measuring: "Messung läuft..."
     network: "Netzwerk"
     network_banner: "Ihr Netzwerk ist instabil. Das Ausschalten des eingehenden Videos kann helfen."
     quality: "Qualität"
+    resolution: "Gesendete Auflösung"
+    screen_sharing: "Bildschirmfreigabe"
     secured: "Durch Teams-Verschlüsselung geschützt"
     title: "Anrufqualität"
     turn_off_effects: "Effekte ausschalten"
     turn_off_incoming: "Eingehendes Video ausschalten"
+    video: "Video"
   hold:
     local_detail: "%{name} und Sie können sich gegenseitig nicht hören."
     remote_detail: "%{name} hat den Anruf gehalten."
@@ -923,6 +982,7 @@ calls:
     without_video: "%{count} ohne Video"
   mini:
     back_to_call: "Zurück zum Anruf"
+    hide: "Ausblenden"
   options:
     attendee_camera: "Kamera für Teilnehmende zulassen"
     attendee_mic: "Mikrofon für Teilnehmende zulassen"
@@ -1108,6 +1168,32 @@ calendar:
     add_calendar: Kalender hinzufügen
     my_calendars: Meine Kalender
     outlook_groups: Gruppen
+    people_calendars: "Kalender von Personen"
+    show_this_only: "Nur diesen anzeigen"
+    hide_calendar: "Diesen Kalender ausblenden"
+    people_not_saved: "Die Änderung wurde nicht in Ihrem Konto gespeichert."
+    person_not_loaded: "Dieser Kalender konnte nicht geladen werden."
+    color: "Farbe"
+    color_automatic: "Automatisch"
+    color_custom: "Benutzerdefiniert"
+    color_hue: "Farbton"
+    color_saturation: "Sättigung"
+    color_brightness: "Helligkeit"
+    move_up: "Nach oben"
+    move_down: "Nach unten"
+    move_to: "Verschieben nach"
+    rename_group: "Umbenennen"
+    delete_group: "Löschen"
+    delete_group_text: "Die Gruppe %{name} wird gelöscht."
+    new_group: "Neue Kalendergruppe"
+    group_name: "Gruppenname"
+    arrange_by_name: "Nach Name anordnen"
+    add_from_directory: "Aus Verzeichnis hinzufügen"
+    add_from_directory_hint: "Wählen Sie Personen aus Ihrer Organisation aus, um deren Kalender zu sehen."
+    add_other_calendar: "Andere Kalender"
+    merge: "Zusammenführen"
+    merge_tip: "Alle ausgewählten Kalender in einer Ansicht zeigen"
+    split_tip: "Kalender nebeneinander zeigen"
     outlook_no_access: Kein Zugriff
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
@@ -1143,6 +1229,20 @@ calendar:
     m12: Dezember
   dialog:
     request_cancelled: "Die Anfrage wurde abgebrochen."
+  actions:
+    reminder: "Erinnerung"
+    reminder_off: "Nicht erinnern"
+    propose_time: "Neue Zeit vorschlagen"
+    categorize: "Kategorisieren"
+    clear_categories: "Alle Kategorien löschen"
+    tentative_and_propose: "Mit Vorbehalt und andere Zeit vorschlagen"
+    decline_and_propose: "Ablehnen und andere Zeit vorschlagen"
+    delete_title: "\"%{title}\" löschen?"
+    duplicate: "Duplizieren"
+    err_read_only: "Schreibgeschützter Modus: Besprechung nicht geändert"
+    err_failed: "Besprechung konnte nicht geändert werden"
+    note: "Mit einer Notiz antworten"
+    week_before: "1 Woche vorher"
   forward:
     title: Besprechung weiterleiten
     series_title: Serie weiterleiten
@@ -1178,9 +1278,14 @@ agents:
     note: "Agents erhalten die Nachricht, den Absender und bis zu 20 frühere Nachrichten. Ohne Sie wird nichts an Teams gesendet."
     on_this_computer: AUF DIESEM COMPUTER
     scan_again: Erneut suchen
-    no_cli_found: "Keine Claude-, Copilot-, Codex-, Cursor- oder Antigravity-CLI wartet auf Hinzufügen."
+    no_cli_found: "Keine Claude-, Copilot-, Codex-, Cursor-, Antigravity-, DeepSeek Harness- oder Hermes Agent-CLI wartet auf Hinzufügen."
     agents_header: AGENTS
     actions_header: AKTIONEN – IN DIESER REIHENFOLGE IM MENÜ
+    session_folders_header: "SITZUNGSORDNER"
+    add_folder: "+ Ordner hinzufügen"
+    session_folders_hint: "Laufende Agent-Sitzungen werden aus ~/.claude und aus diesen Ordnern gelesen. Bisher meldet nur Claude Code seine Sitzungen so: Fügen Sie den Konfigurationsordner jedes Claude-Profils hinzu, das Sie mit CLAUDE_CONFIG_DIR starten."
+    session_folder: "Sitzungsordner"
+    session_folder_hint: "Der Konfigurationsordner des Agenten, zum Beispiel ~/.claude-work für ein mit CLAUDE_CONFIG_DIR gestartetes Claude-Profil. ~ und relative Pfade beginnen im Home-Ordner des Agenten."
     write_with: Schreiben mit
     rewrite_hint: Umschreiben im Editor und im Chat-Assistenten-Insel. Microsoft Copilot benötigt die Lizenz.
     answer_with: "Antworten mit %{name}"
@@ -1308,6 +1413,7 @@ status:
   clear_after: Statusnachricht löschen nach
   show_when_messaged: Anzeigen, wenn mir jemand schreibt
   clear_message: Nachricht löschen
+  schedule_out_of_office: Nicht im Büro planen
 downloads:
   title: "Downloads"
   empty: "Dateien aus Chats und Kanälen, die Sie herunterladen, werden hier angezeigt."
@@ -1358,6 +1464,9 @@ sidebar:
   rename_section: Abschnitt umbenennen
   move_up: Nach oben
   move_down: Nach unten
+  sort: Sortieren
+  sort_custom: Benutzerdefiniert
+  sort_most_recent: Neueste
   delete_section: Abschnitt löschen
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
@@ -1449,9 +1558,13 @@ shortcuts:
     filter_chat_list_by_chats_only: "Chatliste nur nach Chats filtern"
     filter_chat_list_by_meeting_chats_only: "Chatliste nur nach Besprechungschats filtern"
     filter_chat_list_by_muted_chats_only: "Chatliste nur nach stummgeschalteten Chats filtern"
+    mark_all_as_read: Alle als gelesen markieren
+    collapse_all_sections: Alle Abschnitte einklappen
     filter_chat_list_by_unread_chats_only: "Chatliste nur nach ungelesenen Chats filtern"
     find_in_chat: "Im Chat suchen"
     full_screen: "Vollbild"
+    go_back: "Zurück"
+    go_forward: "Vorwärts"
     go_to_a_specific_chat_or_channel: "Zu einem bestimmten Chat oder Kanal wechseln"
     go_to_compose_box: "Zum Eingabefeld wechseln"
     go_to_next_unread_conversation: "Zum nächsten ungelesenen Chat wechseln"
@@ -1715,12 +1828,15 @@ proposal:
   minutes_ago: "vor %{count} Min."
   hours_ago: "vor %{count} Std."
   days_ago: "vor %{count} Tg."
+  return_to_posts: "Kehren Sie zu den Kanalbeiträgen zurück, um diesen Entwurf zu bearbeiten."
+  composer_busy: "Schliessen Sie den aktuellen Entwurf ab oder leeren Sie ihn, bevor Sie diesen bearbeiten."
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   read_only: "schreibgeschützter Modus"
   not_connected: "noch nicht verbunden"
+  needs_review: "jetzt ist Ihre Prüfung nötig"
   mentions: "Erwähnungen: %{names}"
   edit: Bearbeiten
   discard: Verwerfen
@@ -1844,6 +1960,7 @@ composer:
     add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
     everyone: "Alle im Chat benachrichtigen"
+    not_in_chat: "Nicht in diesem Chat"
     suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
@@ -2606,6 +2723,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: "Kanäle"
   group_chat_subtitle: "Gruppenchat, %{count} Teilnehmende"
+  group_chat_with_member: "Gruppenchat mit %{name}, %{count} Teilnehmende"
   group_chats: "Chats"
   group_messages: "Nachrichten"
   group_people: "Personen"
@@ -2625,7 +2743,9 @@ team_page:
   owners: "Besitzer"
   search_placeholder: "Mitglieder suchen"
 title_bar:
+  back: "Zurück"
   demo: "Demo"
+  forward: "Vorwärts"
   read_only: "Schreibgeschützt"
 transfer:
   consult_first: "Zuerst Rücksprache halten"
@@ -2799,3 +2919,27 @@ errors:
     devtools: "DevTools: %{error}"
     parse: "unerwartete Antwort: %{error}"
     launch: "Start fehlgeschlagen: %{error}"
+
+out_of_office:
+  title: Nicht im Büro
+  turn_on: Automatische Antworten einschalten
+  intro: "Richten Sie eine Nachricht ein, damit andere wissen, dass Sie im Urlaub sind oder nicht antworten können. Ihr Abwesenheitsstatus wird auch mit Ihrem Outlook-Kalender synchronisiert."
+  message_label: "Abwesenheitsnachricht"
+  message_info: "Ihre Nachricht wird angezeigt, wenn andere Sie in Teams kontaktieren oder Ihr Profil öffnen. Sie wird auch als automatische Antwort in Outlook gesendet."
+  message_placeholder: Geben Sie hier Ihre Abwesenheitsnachricht ein
+  outside_org: Antworten ausserhalb meiner Organisation senden
+  contacts_only: "Nur an meine Kontakte"
+  all_outside: "Alle externen Absender"
+  external_placeholder: Geben Sie hier Ihre Abwesenheitsnachricht für Personen ausserhalb Ihrer Organisation ein
+  time_period: Antworten nur während eines Zeitraums senden
+  start: Start
+  end: Ende
+  err_empty_message: Geben Sie eine Nachricht für automatische Antworten ein
+  err_order: "Die Endzeit sollte nach der Startzeit liegen"
+  err_date: Wählen Sie ein Start- und Enddatum aus
+  err_time: Geben Sie eine gültige Start- und Endzeit ein
+  loading: "Abwesenheitseinstellungen werden geladen..."
+  load_failed: "Abwesenheitseinstellungen konnten nicht geladen werden"
+  saving: "Wird gespeichert..."
+  save_failed: "Abwesenheitseinstellungen konnten nicht gespeichert werden"
+  conflict: "Die Abwesenheitseinstellungen wurden in Outlook geändert. Die aktuellen Einstellungen wurden neu geladen."

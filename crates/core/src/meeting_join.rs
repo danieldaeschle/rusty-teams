@@ -369,10 +369,8 @@ mod tests {
         let web = teams_web_link(&app_link).unwrap();
         assert!(web.starts_with("https://teams.microsoft.com/l/meetup-join/"));
         assert_eq!(thread(parse_meeting_link(&web)).thread_id, THREAD);
-        let with_host = JOIN_LINK.replace(
-            "https://teams.cloud.microsoft",
-            "msteams://teams.cloud.microsoft",
-        );
+        let with_host = JOIN_LINK.replace("https://", "msteams://");
+        assert_ne!(with_host, JOIN_LINK);
         assert_eq!(
             thread(parse_meeting_link(&teams_web_link(&with_host).unwrap())).thread_id,
             THREAD
