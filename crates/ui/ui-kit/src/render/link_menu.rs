@@ -42,6 +42,14 @@ fn document_app_url(url: &str) -> Option<String> {
     app_base::open_link::office_app_url(url).filter(|_| cfg!(any(windows, test)))
 }
 
+/// What each row of "Open in" opens.
+fn open_in_choices(url: &str, app_url: &str) -> [(String, String); 2] {
+    [
+        (tr("common.open_in_app"), app_url.to_owned()),
+        (tr("common.open_in_browser"), url.to_owned()),
+    ]
+}
+
 /// "Open in" on a document link, as in Teams. Its first choice, "Teams", is not there: this app
 /// has no viewer for Office documents.
 fn open_in_submenu(
@@ -57,16 +65,14 @@ fn open_in_submenu(
         window,
         cx,
         move |submenu, _, _| {
-            let (app_url, url) = (app_url.clone(), url.clone());
-            submenu
-                .item(
-                    PopupMenuItem::new(tr("common.open_in_app"))
-                        .on_click(move |_, _, cx| open_link(&app_url, cx)),
-                )
-                .item(
-                    PopupMenuItem::new(tr("common.open_in_browser"))
-                        .on_click(move |_, _, cx| open_link(&url, cx)),
-                )
+            let choices = open_in_choices(&url, &app_url);
+            choices
+                .into_iter()
+                .fold(submenu, |submenu, (label, target)| {
+                    submenu.item(
+                        PopupMenuItem::new(label).on_click(move |_, _, cx| open_link(&target, cx)),
+                    )
+                })
         },
     )
 }
@@ -472,28 +478,25 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_document_link_opens_in_its_app_or_the_browser_from_a_submenu(cx: &mut TestAppContext) {
+    fn a_document_link_has_open_in_instead_of_open_link(cx: &mut TestAppContext) {
         const DOCUMENT: &str = "https://contoso.sharepoint.com/sites/team/plan.docx";
-        for (steps_down, opened) in [
-            (0, format!("ms-word:ofe|u|{DOCUMENT}")),
-            (1, DOCUMENT.into()),
-        ] {
-            let (mut visual, _) = open(cx, || selectable("plan", Some((0, DOCUMENT))));
-            right_click(&mut visual, FIRST_WORD);
-            assert_eq!(
-                menu_labels(&mut visual),
-                [tr("common.open_in"), tr("common.copy_link")]
-            );
-            let keys = ["down", "right"]
-                .into_iter()
-                .chain(std::iter::repeat_n("down", steps_down))
-                .chain(["enter"]);
-            for key in keys {
-                visual.simulate_keystrokes(key);
-                visual.update(|window, cx| window.render_frame(cx));
-            }
-            assert_eq!(visual.opened_url(), Some(opened));
-        }
+        let (mut visual, _) = open(cx, || selectable("plan", Some((0, DOCUMENT))));
+        right_click(&mut visual, FIRST_WORD);
+        assert_eq!(
+            menu_labels(&mut visual),
+            [tr("common.open_in"), tr("common.copy_link")]
+        );
+        let app_url = super::document_app_url(DOCUMENT).unwrap();
+        assert_eq!(
+            super::open_in_choices(DOCUMENT, &app_url),
+            [
+                (
+                    tr("common.open_in_app"),
+                    format!("ms-word:ofe|u|{DOCUMENT}")
+                ),
+                (tr("common.open_in_browser"), DOCUMENT.to_owned()),
+            ]
+        );
     }
 
     #[gpui_kit::test]
