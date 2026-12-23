@@ -4866,6 +4866,43 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_cloud_pick_blocks_the_draft_and_finishes_in_it_during_an_edit(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("Here is the plan", window, cx);
+                let mut edit = composer.compose(cx);
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "message".into(),
+                    ..Default::default()
+                });
+                let id = composer
+                    .tray
+                    .begin_cloud_file("plan.pdf".into(), 12)
+                    .unwrap();
+                assert!(composer.outgoing(cx).is_none(), "Send waits for the file");
+
+                composer.begin_edit(edit, window, cx);
+                let reference = teams_core::FileReference {
+                    attachment_id: "a1".into(),
+                    content_url: "https://example.test/plan.pdf".into(),
+                    name: "plan.pdf".into(),
+                };
+                composer
+                    .upload_tray(id)
+                    .finish_cloud_file(id, Ok(reference.clone()));
+                assert!(composer.compose(cx).files.is_empty());
+
+                composer.cancel_edit(window, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                assert_eq!(outgoing.text(), "Here is the plan");
+                assert_eq!(outgoing.files[0].reference, reference);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_cloud_file_that_arrives_after_the_chat_turns_external_is_refused(cx: &mut TestAppContext) {
         let (_, composer) = demo_composer(cx);
         cx.update(|cx| {

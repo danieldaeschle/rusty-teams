@@ -199,6 +199,7 @@ impl UploadState {
 #[allow(clippy::large_enum_variant)]
 pub enum ItemKind {
     Reading,
+    AttachingCloudFile,
     Image {
         image: Arc<Image>,
         dimensions: Option<(u32, u32)>,
@@ -229,7 +230,7 @@ impl ItemKind {
 impl TrayItem {
     fn blocks_send(&self) -> bool {
         match &self.kind {
-            ItemKind::Reading => true,
+            ItemKind::Reading | ItemKind::AttachingCloudFile => true,
             ItemKind::Image { .. } | ItemKind::Remote(_) => false,
             ItemKind::File { upload, .. } => !matches!(upload, UploadState::Done(_)),
         }
@@ -369,24 +370,49 @@ impl AttachmentTray {
         size: u64,
         reference: FileReference,
     ) -> Option<u64> {
+        self.push_cloud_file(name, size, Self::cloud_file(reference))
+    }
+
+    pub fn begin_cloud_file(&mut self, name: String, size: u64) -> Option<u64> {
+        self.push_cloud_file(name, size, ItemKind::AttachingCloudFile)
+    }
+
+    fn push_cloud_file(&mut self, name: String, size: u64, kind: ItemKind) -> Option<u64> {
         self.notice = None;
         if self.items.len() >= MAX_ATTACHMENTS {
             self.notice = Some(limit_notice(1));
             return None;
         }
-        Some(self.push(
-            name,
-            size,
-            ItemKind::File {
-                bytes: Arc::new(Vec::new()),
-                upload: UploadState::Done(DoneFile {
-                    reference,
-                    uploaded: None,
-                    share_on_send: None,
-                }),
-                sent_as_file: false,
-            },
-        ))
+        Some(self.push(name, size, kind))
+    }
+
+    fn cloud_file(reference: FileReference) -> ItemKind {
+        ItemKind::File {
+            bytes: Arc::new(Vec::new()),
+            upload: UploadState::Done(DoneFile {
+                reference,
+                uploaded: None,
+                share_on_send: None,
+            }),
+            sent_as_file: false,
+        }
+    }
+
+    pub fn finish_cloud_file(&mut self, id: u64, result: Result<FileReference, String>) {
+        let Some(position) = self
+            .items
+            .iter()
+            .position(|item| item.id == id && matches!(item.kind, ItemKind::AttachingCloudFile))
+        else {
+            return;
+        };
+        match result {
+            Ok(reference) => self.items[position].kind = Self::cloud_file(reference),
+            Err(message) => {
+                self.items.remove(position);
+                self.notice = Some(message);
+            }
+        }
     }
 
     pub fn set_notice(&mut self, notice: String) {
@@ -547,7 +573,10 @@ impl AttachmentTray {
     /// Returns the uploaded file of the removed item, which was never sent.
     pub fn remove(&mut self, id: u64) -> Option<UploadedFile> {
         self.notice = None;
-        let position = self.items.iter().position(|item| item.id == id)?;
+        let position = self
+            .items
+            .iter()
+            .position(|item| item.id == id && !matches!(item.kind, ItemKind::AttachingCloudFile))?;
         match self.items.remove(position).kind {
             ItemKind::File { upload, .. } => upload.uploaded(),
             _ => None,
@@ -582,10 +611,12 @@ impl AttachmentTray {
 
     /// Takes the file chips out, keeping images; returns their ids and what already uploaded.
     pub fn take_files(&mut self) -> (Vec<u64>, Vec<UploadedFile>) {
-        let (files, kept): (Vec<_>, Vec<_>) = self
-            .items
-            .drain(..)
-            .partition(|item| matches!(item.kind, ItemKind::File { .. }));
+        let (files, kept): (Vec<_>, Vec<_>) = self.items.drain(..).partition(|item| {
+            matches!(
+                item.kind,
+                ItemKind::File { .. } | ItemKind::AttachingCloudFile
+            )
+        });
         self.items = kept;
         let ids = files.iter().map(|item| item.id).collect();
         let uploaded = files
@@ -972,7 +1003,7 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
         failed: false,
     };
     match &item.kind {
-        ItemKind::Reading => muted(tr("attachments.reading")),
+        ItemKind::Reading | ItemKind::AttachingCloudFile => muted(tr("attachments.reading")),
         ItemKind::Image { .. } | ItemKind::Remote(_) => muted(size),
         ItemKind::File {
             upload,
@@ -1183,7 +1214,10 @@ fn chip<T: 'static>(
                     .on_click(cx.listener(move |this, _, window, cx| retry(this, id, window, cx))),
             )
         })
-        .child(remove_button(id, remove, cx))
+        // The drive may already be processing the access grant.
+        .when(!matches!(item.kind, ItemKind::AttachingCloudFile), |chip| {
+            chip.child(remove_button(id, remove, cx))
+        })
         .when_some(state.progress, |chip, percent| {
             chip.child(
                 div()
@@ -1464,17 +1498,32 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_cloud_file_queues_only_its_reference() {
+    fn a_picked_cloud_file_blocks_send_until_its_reference_is_ready() {
         let mut tray = AttachmentTray::default();
         let reference = reference("plan.pdf");
-        let id = tray
-            .add_cloud_file("plan.pdf".into(), 12, reference.clone())
-            .unwrap();
+        let id = tray.begin_cloud_file("plan.pdf".into(), 12).unwrap();
+        assert!(tray.blocks_send());
+        assert!(tray.outgoing_files().is_empty());
+        assert_eq!(tray.remove(id), None);
+        assert!(tray.blocks_send());
+
+        tray.finish_cloud_file(id, Ok(reference.clone()));
+        assert!(!tray.blocks_send());
         let files = tray.outgoing_files();
         assert_eq!(files[0].reference, reference);
         assert!(files[0].share_on_send.is_none());
         assert_eq!(tray.remove(id), None);
         assert!(tray.outgoing_files().is_empty());
+    }
+
+    #[test]
+    fn a_cloud_file_that_finishes_after_a_draft_is_cleared_stays_out_of_the_next_draft() {
+        let mut tray = AttachmentTray::default();
+        let id = tray.begin_cloud_file("plan.pdf".into(), 12).unwrap();
+        assert_eq!(tray.take_files().0, vec![id]);
+        tray.finish_cloud_file(id, Ok(reference("plan.pdf")));
+        assert!(tray.items().is_empty());
+        assert!(!tray.blocks_send());
     }
 
     #[test]

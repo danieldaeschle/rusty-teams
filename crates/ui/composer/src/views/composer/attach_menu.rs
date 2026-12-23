@@ -14,7 +14,7 @@ use teams_core::substrate_search::SearchSession;
 use teams_core::{CloudFile, FileKind, FileReference};
 
 use super::cloud_picker::{CloudPicker, CloudPickerEvent};
-use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
+use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer, UploadHandle};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -348,38 +348,30 @@ impl Composer {
         else {
             return;
         };
-        let task_file = file.clone();
-        let chat = conversation_id.clone();
-        let scope = self.attachment_scope;
-        let receiver =
-            runtime::spawn(
-                async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
-            );
+        let pending = self.tray.begin_cloud_file(file.name.clone(), file.size);
+        cx.notify();
+        let Some(id) = pending else { return };
+        let name = file.name.clone();
+        let (receiver, handle) = runtime::spawn_abortable(async move {
+            engine.attach_cloud_file(&conversation_id, &file).await
+        });
+        self.uploads.insert(id, UploadHandle::Network(handle));
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
-                if this.conversation_id.as_deref() != Some(chat.as_str()) {
+                if this.uploads.remove(&id).is_none() {
                     return;
                 }
-                if this.attachment_scope == scope {
-                    match attached {
-                        Ok(Ok(reference)) => {
-                            this.accept_cloud_file(Some(&chat), file, reference, cx)
-                        }
-                        _ => this.tray.set_notice(tr_with(
-                            "composer.attach.attach_failed",
-                            &[("name", file.name.as_str())],
-                        )),
-                    }
-                } else if this.attachment_scope == scope + 1 && !this.files_refused(cx) {
-                    // Opening an edit leaves the draft's attachment tray parked.
-                    if let (Some(tray), Ok(Ok(reference))) = (&mut this.tray_before_edit, attached)
-                    {
-                        tray.resume_after(&this.tray);
-                        tray.add_cloud_file(file.name, file.size, reference);
-                        this.tray.resume_after(tray);
-                    }
-                }
+                let result = match attached {
+                    Ok(Ok(reference)) if !this.files_refused(cx) => Ok(reference),
+                    Ok(Ok(_)) => Err(tr(FILES_EXTERNAL)),
+                    _ => Err(tr_with(
+                        "composer.attach.attach_failed",
+                        &[("name", name.as_str())],
+                    )),
+                };
+                this.upload_tray(id).finish_cloud_file(id, result);
+                this.schedule_draft_save(cx);
                 cx.notify();
             })
             .ok();
