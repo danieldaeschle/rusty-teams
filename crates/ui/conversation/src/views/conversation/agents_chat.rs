@@ -6955,6 +6955,53 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_edited_agent_can_take_its_session_back_after_the_transcript_was_evicted(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, runs, store) = agent_mode_view(cx);
+        cx.update(|cx| {
+            let chat_id = view.read(cx).copilot_chat_id().unwrap();
+            let edit = |revision: u64, cx: &mut gpui_kit::App| {
+                runs.update(cx, |runs, cx| {
+                    runs.update_settings(
+                        |settings| settings.agents[0].destination_revision = revision,
+                        cx,
+                    )
+                });
+            };
+            edit(1, cx);
+            let write = PanelSessionWrite {
+                conversation_id: chat_id,
+                agent_id: "mine".to_owned(),
+                generation: 0,
+                session_id: SessionIdWrite::Detach {
+                    expected: "sid-1".to_owned(),
+                },
+                context_sent: false,
+                handoff: HandoffWrite::Set("sid-1".to_owned()),
+                destination: Some("cli#1".to_owned()),
+                destination_version: 0,
+                turns: Vec::new(),
+            };
+            super::commit_panel_handoff(&store, write, "sid-1").unwrap();
+            store.set_meta("agents.panel_sessions", "[]").unwrap();
+            let reopened = |cx: &mut gpui_kit::App| {
+                view.update(cx, |this, cx| {
+                    this.agents_chat.loaded_key = None;
+                    this.restore_agents_chat_if_needed(cx);
+                    this.handed_off_session(cx)
+                })
+            };
+            assert_eq!(reopened(cx).as_deref(), Some("sid-1"));
+            // Edited again since: the session belongs to the agent before the edit.
+            edit(2, cx);
+            assert_eq!(reopened(cx), None);
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_pane_that_shows_an_earlier_handoff_does_not_take_back_a_later_one(
         cx: &mut TestAppContext,
     ) {

@@ -221,6 +221,12 @@ struct PanelGeneration {
     /// The record's `handoff_number`, kept with the marker.
     #[serde(default)]
     handoff_number: u64,
+    /// The record's `destination` and `destination_version`: without them a session handed off by
+    /// an edited agent would look like one of the agent before the edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination: Option<String>,
+    #[serde(default)]
+    destination_version: u64,
     updated_at: DateTime<Utc>,
 }
 
@@ -230,6 +236,8 @@ struct PanelFence {
     generation: u64,
     handoff_session_id: Option<String>,
     handoff_number: u64,
+    destination: Option<String>,
+    destination_version: u64,
 }
 
 impl PanelGeneration {
@@ -238,6 +246,8 @@ impl PanelGeneration {
             generation: self.generation,
             handoff_session_id: self.handoff_session_id.clone(),
             handoff_number: self.handoff_number,
+            destination: self.destination.clone(),
+            destination_version: self.destination_version,
         }
     }
 
@@ -293,6 +303,8 @@ fn panel_generations_json(
         generation: fence.generation,
         handoff_session_id: fence.handoff_session_id,
         handoff_number: fence.handoff_number,
+        destination: fence.destination,
+        destination_version: fence.destination_version,
         updated_at: Utc::now(),
     });
     // The fence just recorded is kept first, even when the clock went back and others look newer.
@@ -335,6 +347,8 @@ fn save_panel_sessions_with_fence(
         generation: committed.generation,
         handoff_session_id: committed.handoff_session_id.clone(),
         handoff_number: committed.handoff_number,
+        destination: committed.destination.clone(),
+        destination_version: committed.destination_version,
     };
     let needs_fence = match &stored {
         Some(stored) => stored != &wanted,
@@ -399,8 +413,8 @@ fn fence_record(conversation_id: &str, agent_id: &str, fence: PanelFence) -> Sav
         generation: fence.generation,
         handoff_session_id: fence.handoff_session_id,
         handoff_number: fence.handoff_number,
-        destination: None,
-        destination_version: 0,
+        destination: fence.destination,
+        destination_version: fence.destination_version,
         turns: Vec::new(),
         updated_at: Utc::now(),
     }
@@ -648,6 +662,8 @@ fn rollback_handoff(
             generation,
             handoff_session_id: previous_handoff_session_id.map(str::to_owned),
             handoff_number,
+            destination: stored.destination,
+            destination_version: stored.destination_version,
         };
         if restore_session {
             // With only the fence cleared, nothing would name the session after a restart.
@@ -655,6 +671,13 @@ fn rollback_handoff(
             write.session_id = SessionIdWrite::Set(session_id.to_owned());
             write.context_sent = write.context_sent || restore_context_sent;
             write.handoff = HandoffWrite::Keep;
+            // The session belongs to the destination it was handed off with, not to the one the
+            // view has by now. Turns of another destination stay out of it.
+            if write.destination != fence.destination {
+                write.turns.clear();
+            }
+            write.destination = fence.destination.clone();
+            write.destination_version = fence.destination_version;
             let committed = merge_panel_write(None, Some(fence), write);
             sessions.push(committed.clone());
             save_panel_sessions_with_fence(store, &sessions, &committed)?;
@@ -698,16 +721,28 @@ fn merge_panel_write(
         // ran since this view loaded (its generation differs from the fence), only the turns that
         // outlived it are kept, without the old native session. Otherwise the view's whole
         // transcript and session are its own and are stored again.
+        let fence = fence.unwrap_or_else(|| PanelFence {
+            generation: write.generation,
+            handoff_session_id: None,
+            handoff_number: 0,
+            destination: write.destination.clone(),
+            destination_version: write.destination_version,
+        });
+        let stale = fence.generation != write.generation;
+        let destination_changed = fence.destination != write.destination;
+        if write.destination_version < fence.destination_version || (stale && destination_changed) {
+            // A write for a destination the key has left, as for a stored record below.
+            return fence_record(&write.conversation_id, &write.agent_id, fence);
+        }
         let PanelFence {
             generation,
             handoff_session_id: fenced_handoff,
             handoff_number: fenced_number,
-        } = fence.unwrap_or(PanelFence {
-            generation: write.generation,
-            handoff_session_id: None,
-            handoff_number: 0,
-        });
-        let stale = generation != write.generation;
+            destination_version: fenced_version,
+            ..
+        } = fence;
+        // The session handed off belongs to the destination before the change.
+        let fenced_handoff = fenced_handoff.filter(|_| !destination_changed);
         let handoff_number =
             fenced_number + u64::from(!stale && matches!(write.handoff, HandoffWrite::Set(_)));
         let mut turns: Vec<SavedPanelTurn> = write
@@ -754,7 +789,9 @@ fn merge_panel_write(
             handoff_session_id,
             handoff_number,
             destination: write.destination,
-            destination_version: write.destination_version,
+            destination_version: write
+                .destination_version
+                .max(fenced_version + u64::from(destination_changed)),
             turns,
             updated_at: Utc::now(),
         };
@@ -944,6 +981,11 @@ pub fn reset_panel_session(
             session.conversation_id == conversation_id && session.agent_id == agent_id
         })
         .map(|index| sessions.remove(index));
+    let generations = try_load_panel_generations(store)?;
+    let existing = existing.or_else(|| {
+        panel_fence(&generations, conversation_id, agent_id)
+            .map(|fence| fence_record(conversation_id, agent_id, fence))
+    });
     let (revision, destination, destination_version) = match existing {
         Some(session)
             if session.destination != destination
@@ -971,7 +1013,7 @@ pub fn reset_panel_session(
         generation,
         handoff_session_id: None,
         handoff_number: 0,
-        destination,
+        destination: destination.clone(),
         destination_version,
         turns: Vec::new(),
         updated_at: Utc::now(),
@@ -986,13 +1028,15 @@ pub fn reset_panel_session(
     // once the record is evicted.
     let sessions_json = panel_sessions_json(&sessions, Some((conversation_id, agent_id)))?;
     let generations_json = panel_generations_json(
-        try_load_panel_generations(store)?,
+        generations,
         conversation_id,
         agent_id,
         PanelFence {
             generation,
             handoff_session_id: None,
             handoff_number: 0,
+            destination,
+            destination_version,
         },
     )?;
     store
@@ -1717,6 +1761,8 @@ mod tests {
             .map(|index| PanelGeneration {
                 handoff_session_id: None,
                 handoff_number: 0,
+                destination: None,
+                destination_version: 0,
                 conversation_id: format!("other-{index}"),
                 agent_id: "claude".to_owned(),
                 generation: 1,
@@ -2184,6 +2230,52 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_agent_keeps_its_own_handoff_after_eviction_and_not_one_from_before_the_edit() {
+        let at = |destination: &str, version: u64, session: SessionIdWrite| {
+            let mut save = write(0, session, &[], &[turn("t1", "Q1", "A1")]);
+            save.destination = Some(destination.to_owned());
+            save.destination_version = version;
+            save
+        };
+        let handed_off = || {
+            let store = Store::open_in_memory().unwrap();
+            let set = SessionIdWrite::Set("sid-1".to_owned());
+            upsert_panel_session(&store, at("cli#1", 1, set)).unwrap();
+            let mut handoff = detach("sid-1");
+            handoff.destination = Some("cli#1".to_owned());
+            handoff.destination_version = 1;
+            commit_panel_handoff(&store, handoff, "sid-1").unwrap();
+            evict_all(&store);
+            store
+        };
+
+        // The agent as it was: the view reads its destination and takes the session back.
+        let store = handed_off();
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.destination.as_deref(), Some("cli#1"));
+        assert_eq!(found.destination_version, 1);
+        assert_eq!(found.handoff_session_id.as_deref(), Some("sid-1"));
+        let keep = || at("cli#1", 1, SessionIdWrite::Keep);
+        let taken = take_back_panel_session(&store, keep(), "sid-1", found.handoff_number)
+            .unwrap()
+            .unwrap();
+        assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+        assert_eq!(taken.destination.as_deref(), Some("cli#1"));
+        assert_eq!(prompts(&taken), ["Q1"]);
+
+        // Edited since: a save of the new agent does not get the session of the old one, and a
+        // late save for the old one does not come back.
+        let store = handed_off();
+        let new = upsert_panel_session(&store, at("cli#2", 2, SessionIdWrite::Keep)).unwrap();
+        assert_eq!(new.handoff_session_id, None);
+        assert_eq!(new.destination_version, 2);
+        evict_all(&store);
+        let late = upsert_panel_session(&store, keep()).unwrap();
+        assert_eq!(late.destination.as_deref(), Some("cli#2"));
+        assert!(late.turns.is_empty());
+    }
+
+    #[test]
     fn new_chat_elsewhere_does_not_push_out_a_handoff_only_the_fence_names() {
         let store = Store::open_in_memory().unwrap();
         let first = turn("t1", "Q1", "A1");
@@ -2211,6 +2303,8 @@ mod tests {
             generation: 1,
             handoff_session_id,
             handoff_number: 1,
+            destination: None,
+            destination_version: 0,
             updated_at: later,
         };
         let mut fences = try_load_panel_generations(&store).unwrap();
@@ -2271,6 +2365,8 @@ mod tests {
             generation: 1,
             handoff_session_id,
             handoff_number: 1,
+            destination: None,
+            destination_version: 0,
             updated_at: later,
         };
         let mut fences = try_load_panel_generations(&store).unwrap();
