@@ -8,7 +8,8 @@ use crate::agents::store::{
     HandoffWrite, PanelProcesses, PanelSessionWrite, PanelTurnWrite, SavedPanelSession,
     SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session, load_panel_processes,
     load_unconfirmed_panel_sessions, reset_panel_session, rollback_panel_handoff,
-    save_panel_processes, save_unconfirmed_panel_sessions, upsert_panel_session,
+    save_panel_processes, save_unconfirmed_panel_sessions, take_back_panel_session,
+    upsert_panel_session,
 };
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -718,6 +719,9 @@ pub(super) struct AgentsChatPane {
     retire_after_turn: Option<String>,
     /// The queued write whose snapshot this pane restored, so its result still reaches the pane.
     loaded_snapshot_seq: Option<u64>,
+    /// The last write queued before a question read the store, and the revision it read. A
+    /// result of such a write with an older revision lacks what that read brought in.
+    refreshed_revision: Option<(u64, u64)>,
     live_session: Option<LivePanelSession>,
     /// Sessions shut down but maybe still tearing down, with the native session each one ran.
     /// Shut-down actors still tearing down: the session each ran, its agent, and its handle.
@@ -1106,19 +1110,32 @@ impl ConversationView {
         let store = self.app.read(cx).store.clone();
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         let (chat_id, agent_id) = key.clone();
+        let pane = &self.agents_chat;
+        // Stored again with the session if newer records evicted the transcript.
+        let transcript = PanelSessionWrite {
+            conversation_id: chat_id,
+            agent_id,
+            generation: store_generation,
+            session_id: SessionIdWrite::Set(session_id.clone()),
+            context_sent: true,
+            handoff: HandoffWrite::Keep,
+            destination: pane.loaded_destination.clone(),
+            destination_version: pane.destination_version,
+            turns: pane
+                .turns
+                .iter()
+                .filter_map(|turn| {
+                    Some(PanelTurnWrite {
+                        turn: turn.saved()?,
+                        committed: turn.committed,
+                    })
+                })
+                .collect(),
+        };
         let taken = session_id.clone();
         self.enqueue_panel_persist(
             Box::new(move || {
-                let _ = result_tx.send(rollback_panel_handoff(
-                    &store,
-                    &chat_id,
-                    &agent_id,
-                    store_generation,
-                    &taken,
-                    true,
-                    true,
-                    None,
-                ));
+                let _ = result_tx.send(take_back_panel_session(&store, transcript, &taken));
             }),
             cx,
         );
@@ -2661,6 +2678,7 @@ impl ConversationView {
         pane.detached_session = None;
         pane.retire_after_turn = None;
         pane.loaded_snapshot_seq = None;
+        pane.refreshed_revision = None;
         pane.seen_message_ids.clear();
         match saved {
             Some(saved) => {
@@ -2795,6 +2813,15 @@ impl ConversationView {
         {
             return;
         }
+        // A question read a newer record after this write was queued: reconciling this older
+        // result would drop the answers other views saved in between.
+        if self
+            .agents_chat
+            .refreshed_revision
+            .is_some_and(|(queued, revision)| seq <= queued && committed.revision < revision)
+        {
+            return;
+        }
         self.reconcile_with_commit(committed);
         cx.notify();
     }
@@ -2815,6 +2842,8 @@ impl ConversationView {
         {
             return;
         }
+        self.agents_chat.refreshed_revision =
+            Some((self.agents_chat.next_persist_seq, saved.revision));
         self.reconcile_with_commit(saved);
     }
 
@@ -5415,6 +5444,73 @@ mod tests {
                     this.agents_chat.handoff_session_id.as_deref(),
                     Some("sid-2")
                 );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_older_save_result_keeps_the_answers_a_question_read_since(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        let key = (chat_id.clone(), "mine".to_owned());
+        let save = |committed: &[&str], started: &[&str]| {
+            let turns = committed
+                .iter()
+                .map(|id| (id, true))
+                .chain(started.iter().map(|id| (id, false)))
+                .map(|(id, committed)| PanelTurnWrite {
+                    turn: saved_turn(id, id),
+                    committed,
+                })
+                .collect();
+            upsert_panel_session(
+                &store,
+                PanelSessionWrite {
+                    conversation_id: chat_id.clone(),
+                    agent_id: "mine".to_owned(),
+                    generation: 0,
+                    session_id: SessionIdWrite::Keep,
+                    context_sent: false,
+                    handoff: HandoffWrite::Keep,
+                    destination: None,
+                    destination_version: 0,
+                    turns,
+                },
+            )
+            .unwrap()
+        };
+        // This pane's save of its answer is stored first, another window's answer after it.
+        let own = save(&[], &["a"]);
+        save(&["a"], &["x"]);
+        let ids = |this: &ConversationView| {
+            this.agents_chat
+                .turns
+                .iter()
+                .map(|turn| turn.id.clone())
+                .collect::<Vec<_>>()
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(key.clone());
+                this.agents_chat.turns = vec![turn("a", AgentsAnswer::ready("a".to_owned()))];
+                // The save is write 1, and its result has not arrived when a question reads the
+                // store.
+                this.agents_chat.next_persist_seq = 1;
+                let epoch = this.agents_chat.generation;
+                this.refresh_agents_chat_from_store(cx);
+                assert_eq!(ids(this), ["a", "x"]);
+
+                // The result lacks the other window's answer, which stays.
+                this.apply_panel_commit(&key, 1, epoch, Ok(own), cx);
+                assert_eq!(ids(this), ["a", "x"]);
+
+                // The result of a write queued after the read is reconciled.
+                this.agents_chat.next_persist_seq = 2;
+                let later = save(&["a", "x"], &["b"]);
+                this.apply_panel_commit(&key, 2, epoch, Ok(later), cx);
+                assert_eq!(ids(this), ["a", "x", "b"]);
             })
         });
     }

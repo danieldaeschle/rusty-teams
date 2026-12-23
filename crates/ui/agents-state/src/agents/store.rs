@@ -492,35 +492,93 @@ pub fn rollback_panel_handoff(
     restore_context_sent: bool,
     previous_handoff_session_id: Option<&str>,
 ) -> Result<Option<SavedPanelSession>, String> {
+    rollback_handoff(
+        store,
+        conversation_id,
+        agent_id,
+        generation,
+        session_id,
+        restore_session,
+        restore_context_sent,
+        previous_handoff_session_id,
+        None,
+    )
+}
+
+/// Continue here: makes `session_id`, handed to a terminal, the panel's session again, as
+/// [`rollback_panel_handoff`] does when it restores the session. When newer records evicted the
+/// transcript and only the fence names the session, `transcript` (the view's turns and
+/// destination) is stored again with the session, so the panel still resumes it after a restart.
+pub fn take_back_panel_session(
+    store: &Store,
+    transcript: PanelSessionWrite,
+    session_id: &str,
+) -> Result<Option<SavedPanelSession>, String> {
+    let conversation_id = transcript.conversation_id.clone();
+    let agent_id = transcript.agent_id.clone();
+    let generation = transcript.generation;
+    rollback_handoff(
+        store,
+        &conversation_id,
+        &agent_id,
+        generation,
+        session_id,
+        true,
+        true,
+        None,
+        Some(transcript),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rollback_handoff(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+    generation: u64,
+    session_id: &str,
+    restore_session: bool,
+    restore_context_sent: bool,
+    previous_handoff_session_id: Option<&str>,
+    transcript: Option<PanelSessionWrite>,
+) -> Result<Option<SavedPanelSession>, String> {
     let _guard = PANEL_SESSIONS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut sessions = try_load_panel_sessions(store)?;
-    let Some(record) = sessions
-        .iter_mut()
-        .find(|session| session.conversation_id == conversation_id && session.agent_id == agent_id)
-    else {
+    let Some(index) = sessions.iter().position(|session| {
+        session.conversation_id == conversation_id && session.agent_id == agent_id
+    }) else {
         // The record was evicted since the commit: only the fence still holds the marker.
         let generations = try_load_panel_generations(store)?;
-        if panel_fence(&generations, conversation_id, agent_id).is_some_and(|fence| {
+        let fenced = panel_fence(&generations, conversation_id, agent_id).is_some_and(|fence| {
             fence.generation == generation
                 && fence.handoff_session_id.as_deref() == Some(session_id)
-        }) {
-            let json = panel_generations_json(
-                generations,
-                conversation_id,
-                agent_id,
-                PanelFence {
-                    generation,
-                    handoff_session_id: previous_handoff_session_id.map(str::to_owned),
-                },
-            )?;
-            store
-                .set_meta(PANEL_GENERATIONS_KEY, &json)
-                .map_err(|error| error.to_string())?;
+        });
+        if !fenced {
+            return Ok(None);
         }
+        let fence = PanelFence {
+            generation,
+            handoff_session_id: previous_handoff_session_id.map(str::to_owned),
+        };
+        if restore_session && let Some(mut write) = transcript {
+            // With only the fence cleared, nothing would name the session after a restart.
+            write.session_id = SessionIdWrite::Set(session_id.to_owned());
+            write.context_sent = write.context_sent || restore_context_sent;
+            write.handoff = HandoffWrite::Keep;
+            let committed = merge_panel_write(None, Some(fence), write);
+            sessions.push(committed.clone());
+            save_panel_sessions_with_fence(store, &sessions, &committed)?;
+            return Ok(Some(committed));
+        }
+        let json = panel_generations_json(generations, conversation_id, agent_id, fence)?;
+        store
+            .set_meta(PANEL_GENERATIONS_KEY, &json)
+            .map_err(|error| error.to_string())?;
         return Ok(None);
     };
+    let record = &mut sessions[index];
     if record.generation != generation || record.handoff_session_id.as_deref() != Some(session_id) {
         return Ok(Some(record.clone()));
     }
@@ -1654,6 +1712,60 @@ mod tests {
         assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
         assert!(taken.context_sent);
         assert_eq!(taken.handoff_session_id, None);
+    }
+
+    #[test]
+    fn a_session_taken_back_after_its_record_was_evicted_is_stored_again() {
+        let store = Store::open_in_memory().unwrap();
+        let first = turn("t1", "Q1", "A1");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+        commit_panel_handoff(&store, detach("sid-1"), "sid-1").unwrap();
+        evict_all(&store);
+
+        // Only the fence names the session. Continue here stores it again, with the pane's turns.
+        let taken = take_back_panel_session(
+            &store,
+            write(0, SessionIdWrite::Keep, &[first], &[]),
+            "sid-1",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+        assert!(taken.context_sent);
+        assert_eq!(taken.handoff_session_id, None);
+
+        // A restart still resumes it, and the fence no longer holds it.
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.session_id.as_deref(), Some("sid-1"));
+        assert_eq!(found.handoff_session_id, None);
+        assert_eq!(prompts(&found), ["Q1"]);
+        let generations = try_load_panel_generations(&store).unwrap();
+        assert_eq!(
+            panel_fence(&generations, "chat-1", "claude").map(|fence| fence.handoff_session_id),
+            Some(None)
+        );
+
+        // A session the fence does not name is not stored.
+        evict_all(&store);
+        let other = take_back_panel_session(
+            &store,
+            write(0, SessionIdWrite::Keep, &[], &[]),
+            "sid-other",
+        )
+        .unwrap();
+        assert_eq!(other, None);
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.session_id, None);
+        assert_eq!(found.revision, 0);
     }
 
     #[test]

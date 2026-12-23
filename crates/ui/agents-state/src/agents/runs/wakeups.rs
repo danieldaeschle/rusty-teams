@@ -52,6 +52,11 @@ fn save(store: &store::Store, wakeups: &[PendingWakeup]) {
 
 impl AgentRuns {
     pub fn schedule_wakeup(&mut self, wakeup: mcp::Wakeup, cx: &mut Context<Self>) {
+        // A wakeup is applied after the request. A run that ended may have asked for it before
+        // its session went to a terminal.
+        if self.is_in_terminal(&wakeup.session_id) {
+            return;
+        }
         let pending = PendingWakeup {
             session_id: wakeup.session_id,
             due_at: wakeup.due_at,
@@ -101,6 +106,23 @@ impl AgentRuns {
         for wakeup in self.wakeups.clone() {
             self.arm(wakeup, cx);
         }
+    }
+
+    /// The session is the user's now: a wakeup would start the agent beside them, also one that
+    /// comes in later.
+    pub(super) fn hand_to_terminal(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if let Some(run_id) = self.latest_run_of(session_id) {
+            self.in_terminal.insert(session_id.to_owned(), run_id);
+        }
+        self.cancel_wakeup(session_id, cx);
+    }
+
+    /// The session went to a terminal, and the app has started nothing in it since.
+    fn is_in_terminal(&self, session_id: &str) -> bool {
+        self.in_terminal.get(session_id).is_some_and(|&last| {
+            self.latest_run_of(session_id)
+                .is_none_or(|run_id| run_id <= last)
+        })
     }
 
     pub(super) fn cancel_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
@@ -245,6 +267,7 @@ impl AgentRuns {
             launched_as: None,
             native_session_id: self.native_session_of(session_id),
             unconfirmed_stop: false,
+            failed_by_stop: false,
             ..origin
         };
         run.push_step(step);

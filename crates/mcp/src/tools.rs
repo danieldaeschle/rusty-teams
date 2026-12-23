@@ -1238,7 +1238,8 @@ impl TeamsTools {
         if self.hub.policy().review {
             let session_id = self.session_id(params.session_id);
             let agent = self.agent(session_id.as_deref(), &client);
-            let proposal = self.hub.propose_meeting(draft, agent, session_id)?;
+            let writer = Some(self.writer(session_id.as_deref()));
+            let proposal = self.hub.propose_meeting(draft, agent, session_id, writer)?;
             return Ok(render(
                 json!({ "state": "pending", "proposal_id": proposal.id }),
             ));
@@ -1476,16 +1477,23 @@ impl TeamsTools {
         writer
     }
 
-    /// Every identity this connection wrote under, its own connection included.
+    /// Every identity this connection wrote under, its own connection included, and the session
+    /// its token is for: what an earlier run of that session proposed is this run's too.
     fn writers(&self) -> Vec<String> {
         let mut writers = self
             .writers
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        let connection = format!("connection:{}", self.connection_id);
-        if !writers.contains(&connection) {
-            writers.push(connection);
+        let own = [
+            format!("connection:{}", self.connection_id),
+            self.hub
+                .writer_identity(self.session.as_deref(), &self.connection_id),
+        ];
+        for writer in own {
+            if !writers.contains(&writer) {
+                writers.push(writer);
+            }
         }
         writers
     }

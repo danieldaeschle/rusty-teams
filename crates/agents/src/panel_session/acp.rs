@@ -655,14 +655,15 @@ enum DefaultModel {
     NoChoice,
 }
 
-/// The default model of each ACP command, learned from the fresh sessions this app run created. A
-/// resumed session may restore the model it last used, so when the user picks Default the actor
-/// sets this one again.
+/// The default model of each ACP command in each folder, learned from the fresh sessions this app
+/// run created. A resumed session may restore the model it last used, so when the user picks
+/// Default the actor sets this one again. The folder counts: an agent may read its default from
+/// the project's settings.
 static DEFAULT_MODELS: LazyLock<Mutex<HashMap<String, DefaultModel>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn default_model_key(profile: &AgentProfile) -> String {
-    format!("{:?}\n{}", profile.environment, profile.command)
+fn default_model_key(profile: &AgentProfile, cwd: &str) -> String {
+    format!("{:?}\n{}\n{cwd}", profile.environment, profile.command)
 }
 
 /// True when a session's setup answer names a model or a way to choose one.
@@ -672,31 +673,32 @@ fn has_models(session_result: &Value) -> bool {
         || !parse_acp_models(session_result).is_empty()
 }
 
-fn remember_default_model(profile: &AgentProfile, fresh_session_result: &Value) {
+fn remember_default_model(profile: &AgentProfile, cwd: &str, fresh_session_result: &Value) {
     let default = match current_session_model(fresh_session_result) {
         Some(model) => DefaultModel::Named(model.to_owned()),
         None if has_models(fresh_session_result) => DefaultModel::Unstated,
         None => DefaultModel::NoChoice,
     };
     if let Ok(mut models) = DEFAULT_MODELS.lock() {
-        models.insert(default_model_key(profile), default);
+        models.insert(default_model_key(profile, cwd), default);
     }
 }
 
-/// `None` while this app run has not seen a fresh session of the command.
-fn known_default_model(profile: &AgentProfile) -> Option<DefaultModel> {
+/// `None` while this app run has not seen a fresh session of the command in `cwd`.
+fn known_default_model(profile: &AgentProfile, cwd: &str) -> Option<DefaultModel> {
     DEFAULT_MODELS
         .lock()
         .ok()?
-        .get(&default_model_key(profile))
+        .get(&default_model_key(profile, cwd))
         .cloned()
 }
 
 /// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
 pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+    // The panel's folder: the default model learned here is remembered for the sessions it opens.
     let config = PanelSessionConfig {
         profile: profile.clone(),
-        working_dir: "~".to_owned(),
+        working_dir: crate::ANSWER_WORKING_DIR.to_owned(),
         system_prompt: String::new(),
         resume_session_id: None,
         model_override: None,
@@ -732,7 +734,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
             None,
         )
         .await?;
-        remember_default_model(profile, &session_result);
+        remember_default_model(profile, &cwd, &session_result);
         Ok::<_, String>((parse_acp_models(&session_result), session_id, init_result))
     })
     .await
@@ -951,12 +953,12 @@ async fn spawn_and_initialize(
             let reopen_id = resume_session_id.filter(|_| supports_load);
 
             // A session is about to be reopened, and this app run has not learned yet what a
-            // fresh session of the command says about its models. A throwaway one tells: with
-            // Default picked the reopened session can be set back to that model, and with a
-            // model picked it is known whether the agent offers any (a reopened session may not
-            // repeat them). It gets no Teams tools. An agent that refuses it (one session for
-            // each process, say) is not failed for that: nothing is known then, as before.
-            if reopen_id.is_some() && known_default_model(&config.profile).is_none() {
+            // fresh session of the command in this folder says about its models. A throwaway one
+            // tells: with Default picked the reopened session can be set back to that model, and
+            // with a model picked it is known whether the agent offers any (a reopened session
+            // may not repeat them). It gets no Teams tools. An agent that refuses it (one session
+            // for each process, say) is not failed for that: nothing is known then, as before.
+            if reopen_id.is_some() && known_default_model(&config.profile, &cwd).is_none() {
                 let probe = create_new_session(
                     &mut writer,
                     &mut stdout_reader,
@@ -970,7 +972,7 @@ async fn spawn_and_initialize(
                 .await;
                 match probe {
                     Ok((probe_id, probe_result)) => {
-                        remember_default_model(&config.profile, &probe_result);
+                        remember_default_model(&config.profile, &cwd, &probe_result);
                         if close_supported {
                             // Not waited for: its answer, when it comes, is skipped like any
                             // other.
@@ -1038,7 +1040,7 @@ async fn spawn_and_initialize(
             if let Some((loaded_id, loaded_result)) = &loaded
                 && model_override.is_none()
             {
-                match known_default_model(&config.profile) {
+                match known_default_model(&config.profile, &cwd) {
                     Some(DefaultModel::Named(default)) => match maybe_select_model(
                         &mut writer,
                         &mut stdout_reader,
@@ -1089,7 +1091,7 @@ async fn spawn_and_initialize(
             // Default is what a fresh session starts on, before a mode moves it: the same as
             // what the throwaway session says before a session is reopened.
             if started_fresh && model_override.is_none() {
-                remember_default_model(&config.profile, &session_result);
+                remember_default_model(&config.profile, &cwd, &session_result);
             }
 
             let mode_answer = maybe_select_read_only_mode(
@@ -1132,7 +1134,7 @@ async fn spawn_and_initialize(
                 let offers_none = !has_models(&session_result)
                     && (started_fresh
                         || matches!(
-                            known_default_model(&config.profile),
+                            known_default_model(&config.profile, &cwd),
                             Some(DefaultModel::NoChoice)
                         ));
                 if offers_none {
@@ -1153,7 +1155,8 @@ async fn spawn_and_initialize(
                 )
                 .await?;
             } else if mode_changed_options
-                && let Some(DefaultModel::Named(default)) = known_default_model(&config.profile)
+                && let Some(DefaultModel::Named(default)) =
+                    known_default_model(&config.profile, &cwd)
             {
                 // The mode switch may have moved the session off the default, a fresh one and a
                 // reopened one that was set back to it before. Nothing is sent when it is still

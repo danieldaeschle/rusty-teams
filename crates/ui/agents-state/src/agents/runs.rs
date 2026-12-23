@@ -429,6 +429,9 @@ pub struct AgentRuns {
     progress_saved_at: Option<Instant>,
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
+    /// Each session opened in a terminal, with its last run then. It is the user's until the app
+    /// starts another run in it.
+    in_terminal: HashMap<String, u64>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token of each ACP run in progress, taken back when it ends.
     run_tokens: HashMap<u64, String>,
@@ -501,6 +504,7 @@ impl AgentRuns {
             progress_saved_at: None,
             progress_unsaved: false,
             wakeups,
+            in_terminal: HashMap::new(),
             held_revisions: HashMap::new(),
             run_tokens: HashMap::new(),
             resuming_revisions: HashMap::new(),
@@ -1138,8 +1142,7 @@ impl AgentRuns {
         }
         self.open_when_stopped(run, cx, |runs, run, cx| {
             if runs.open_terminal(run, cx) {
-                // The session is the user's now: a wakeup would start the agent beside them.
-                runs.cancel_wakeup(&run.session_id, cx);
+                runs.hand_to_terminal(&run.session_id, cx);
             }
         });
     }
@@ -1172,7 +1175,7 @@ impl AgentRuns {
         if !self.open_terminal(run, cx) {
             return;
         }
-        self.cancel_wakeup(&run.session_id, cx);
+        self.hand_to_terminal(&run.session_id, cx);
         let waiting = self.lanes.drain_waiting(&run.session_id);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
@@ -2385,6 +2388,77 @@ pub(super) mod tests {
                 assert!(!runs.get(3).unwrap().is_queued());
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_wakeup_that_comes_in_after_the_session_went_to_a_terminal_is_dropped(
+        cx: &mut TestAppContext,
+    ) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let finished = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    ..finished_run(1)
+                };
+                let session_id = finished.session_id.clone();
+                let wakeup = mcp::Wakeup {
+                    session_id: session_id.clone(),
+                    due_at: Utc::now() + chrono::Duration::seconds(3600),
+                    prompt: "check CI".to_owned(),
+                    reason: "PR 31".to_owned(),
+                };
+                runs.runs.push(finished.clone());
+                runs.next_id = 2;
+                runs.open_finished(&finished, cx);
+                // Asked for by the run before it ended, and applied only now.
+                runs.schedule_wakeup(wakeup.clone(), cx);
+                assert!(runs.wakeup_of(&session_id).is_none());
+                // The app continues the session: it is the app's again.
+                runs.runs.push(AgentRun {
+                    session_id: session_id.clone(),
+                    ..finished_run(2)
+                });
+                runs.schedule_wakeup(wakeup, cx);
+                assert!(runs.wakeup_of(&session_id).is_some());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_continued_session_does_not_take_over_a_failure_by_stop(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let mut origin = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    action_id: "ask".to_owned(),
+                    ..finished_run(1)
+                };
+                origin.mark_stop_unconfirmed();
+                let session_id = origin.session_id.clone();
+                runs.runs.push(origin);
+                runs.next_id = 2;
+                runs.resume_session(
+                    &session_id,
+                    "go on".to_owned(),
+                    String::new(),
+                    Vec::new(),
+                    cx,
+                );
+                let resumed = runs.run_mut(2).unwrap();
+                assert!(!resumed.failed_by_stop);
+                // Interrupted by the next exit, and its stop confirmed at the start after it.
+                resumed.mark_interrupted();
+                resumed.unconfirmed_stop = true;
+                runs.note_stop(2, true, cx);
+                assert!(matches!(
+                    runs.get(2).unwrap().state,
+                    RunState::Failed { ref message, .. } if *message == tr("agent_run.interrupted")
+                ));
+            })
+        });
+        cx.run_until_parked();
     }
 
     #[gpui_kit::test]

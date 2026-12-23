@@ -2286,6 +2286,62 @@ async fn meetings_need_the_permission_and_go_through_review() {
 }
 
 #[tokio::test]
+async fn a_meeting_result_reaches_only_the_run_that_proposed_it() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([
+            ("mine".to_owned(), None),
+            ("other".to_owned(), None),
+        ]));
+    let mut policy = harness.hub.policy();
+    policy.meetings = true;
+    harness.hub.set_policy(policy);
+    let mine = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .await;
+    let other = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "other"))
+        .await;
+    let global = harness.client().await;
+    let (is_error, body) = call(
+        &mine,
+        "create_meeting",
+        json!({
+            "subject": "Release review",
+            "start": "2099-11-20T09:00:00Z",
+            "end": "2099-11-20T09:30:00Z",
+            "attendees": ["mara@example.com"],
+            "description": "Agenda",
+        }),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let proposal_id = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    harness.hub.resolve_meeting(
+        &proposal_id,
+        MeetingOutcome::Created,
+        Some("https://teams.example/new".to_owned()),
+    );
+    let wait = json!({"timeout_seconds": 1, "since": 0});
+    for client in [&other, &global] {
+        let (_, events) = call(client, "wait_for_event", wait.clone()).await;
+        assert!(!events.contains("teams.example/new"), "{events}");
+    }
+    let (_, events) = call(&mine, "wait_for_event", wait.clone()).await;
+    assert!(
+        events.contains("meeting_resolved") && events.contains("teams.example/new"),
+        "{events}"
+    );
+    // A later run of the same session asks on a new connection, before it calls any other tool.
+    let continued = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .await;
+    let (_, events) = call(&continued, "wait_for_event", wait).await;
+    assert!(events.contains("teams.example/new"), "{events}");
+}
+
+#[tokio::test]
 async fn the_read_only_endpoint_serves_no_skills() {
     let harness = Harness::start(false).await;
     let token = harness.hub.tokens().read_only("panel");

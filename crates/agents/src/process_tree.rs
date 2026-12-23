@@ -58,7 +58,10 @@ impl ProcessTree {
         }
         #[cfg(windows)]
         {
-            self.job.as_ref().is_none_or(job::Job::end)
+            match &self.job {
+                Some(job) => job.end().await,
+                None => true,
+            }
         }
     }
 }
@@ -107,14 +110,21 @@ exit 0"#;
 #[cfg(windows)]
 mod job {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::time::Duration;
 
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
     use windows::core::PCWSTR;
+
+    /// How often and how many times [`Job::end`] looks whether the job is empty: five seconds,
+    /// like `END_GROUP` on Linux and macOS.
+    const END_POLL: Duration = Duration::from_millis(100);
+    const END_POLLS: u32 = 50;
 
     /// A job object that holds a process and everything it starts.
     pub(super) struct Job(OwnedHandle);
@@ -146,9 +156,38 @@ mod job {
             Some(job)
         }
 
-        pub(super) fn end(&self) -> bool {
+        /// Ends every process of the job and waits until none is left. The call only starts
+        /// their end: a process may still run when it returns.
+        pub(super) async fn end(&self) -> bool {
             // SAFETY: the job handle is open for as long as `self` lives.
-            unsafe { TerminateJobObject(self.handle(), 1) }.is_ok()
+            if unsafe { TerminateJobObject(self.handle(), 1) }.is_err() {
+                return false;
+            }
+            for _ in 0..END_POLLS {
+                match self.active_processes() {
+                    Some(0) => return true,
+                    Some(_) => tokio::time::sleep(END_POLL).await,
+                    None => return false,
+                }
+            }
+            false
+        }
+
+        fn active_processes(&self) -> Option<u32> {
+            let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: the job handle is open, and `accounting` lives for the call and is as long
+            // as the size passed.
+            unsafe {
+                QueryInformationJobObject(
+                    Some(self.handle()),
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut accounting).cast(),
+                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+            }
+            .ok()?;
+            Some(accounting.ActiveProcesses)
         }
 
         fn handle(&self) -> HANDLE {

@@ -205,9 +205,12 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
             api.end_free_writing_at(conversation_id, grant.until, cx);
         }
         if demo && api.hub.pending_meetings().is_empty() {
-            let _ = api
-                .hub
-                .propose_meeting(demo::meeting_draft(), Some("claude".to_owned()), None);
+            let _ = api.hub.propose_meeting(
+                demo::meeting_draft(),
+                Some("claude".to_owned()),
+                None,
+                None,
+            );
         }
         api.reconcile(cx);
     });

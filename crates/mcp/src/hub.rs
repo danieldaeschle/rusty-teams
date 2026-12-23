@@ -310,6 +310,9 @@ pub enum EventKind {
         outcome: MeetingOutcome,
         #[serde(skip_serializing_if = "Option::is_none")]
         join_url: Option<String>,
+        /// Who proposed the meeting: only they hear how it ended.
+        #[serde(skip)]
+        writer: Option<String>,
     },
 }
 
@@ -399,6 +402,8 @@ struct HubState {
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
+    /// Who proposed each meeting that waits for review, by proposal id.
+    meeting_writers: HashMap<String, String>,
     app_sessions: HashMap<String, Option<String>>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
@@ -740,6 +745,15 @@ impl AgentHub {
         self.restore_revisions(&mut state);
         self.restore_outcomes(&mut state);
         state.pending_meetings = meetings.into_iter().map(meeting_from_record).collect();
+        // A connection does not outlive a restart; a session rusty-teams started does.
+        state.meeting_writers = state
+            .pending_meetings
+            .iter()
+            .filter_map(|meeting| {
+                let session_id = meeting.session_id.as_ref()?;
+                Some((meeting.id.clone(), format!("session:{session_id}")))
+            })
+            .collect();
         if !state.pending_meetings.is_empty() {
             let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
         }
@@ -1458,6 +1472,7 @@ impl AgentHub {
         draft: MeetingDraft,
         agent: Option<String>,
         session_id: Option<String>,
+        writer: Option<String>,
     ) -> Result<MeetingProposal, String> {
         let mut state = self.lock();
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
@@ -1476,6 +1491,9 @@ impl AgentHub {
             .insert_agent_meeting(&meeting_record(&proposal))
             .map_err(|error| error.to_string())?;
         state.pending_meetings.push(proposal.clone());
+        if let Some(writer) = writer {
+            state.meeting_writers.insert(proposal.id.clone(), writer);
+        }
         drop(state);
         let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
         Ok(proposal)
@@ -1506,12 +1524,14 @@ impl AgentHub {
                 .pending_meetings
                 .retain(|proposal| proposal.id != proposal_id);
             let _ = self.store.delete_agent_meeting(proposal_id);
+            let writer = state.meeting_writers.remove(proposal_id);
             push_event(
                 &mut state,
                 EventKind::MeetingResolved {
                     proposal_id: proposal_id.to_owned(),
                     outcome,
                     join_url,
+                    writer,
                 },
             );
         }
@@ -1546,6 +1566,10 @@ impl AgentHub {
                                 .as_ref()
                                 .is_some_and(|writer| writers.contains(writer))
                     }),
+                // The join link of one caller's meeting is not for the others.
+                (EventKind::MeetingResolved { writer, .. }, Some(writers)) => writer
+                    .as_ref()
+                    .is_some_and(|writer| writers.contains(writer)),
                 _ => true,
             })
             .cloned()
@@ -1975,13 +1999,19 @@ mod tests {
             attendees: vec!["a@example.com".to_owned()],
             description: String::new(),
         };
-        let first = hub.propose_meeting(draft.clone(), None, None).unwrap();
+        let first = hub
+            .propose_meeting(draft.clone(), None, None, None)
+            .unwrap();
         for _ in 0..4 {
-            hub.propose_meeting(draft.clone(), None, None).unwrap();
+            hub.propose_meeting(draft.clone(), None, None, None)
+                .unwrap();
         }
-        assert!(hub.propose_meeting(draft.clone(), None, None).is_err());
+        assert!(
+            hub.propose_meeting(draft.clone(), None, None, None)
+                .is_err()
+        );
         hub.resolve_meeting(&first.id, MeetingOutcome::Discarded, None);
-        assert!(hub.propose_meeting(draft, None, None).is_ok());
+        assert!(hub.propose_meeting(draft, None, None, None).is_ok());
     }
 
     #[test]
@@ -1995,9 +2025,9 @@ mod tests {
             description: "Agenda".to_owned(),
         };
         let kept = hub
-            .propose_meeting(draft.clone(), Some("claude".to_owned()), None)
+            .propose_meeting(draft.clone(), Some("claude".to_owned()), None, None)
             .unwrap();
-        let resolved = hub.propose_meeting(draft, None, None).unwrap();
+        let resolved = hub.propose_meeting(draft, None, None, None).unwrap();
         hub.resolve_meeting(&resolved.id, MeetingOutcome::Created, None);
         let (sender, _restarted_receiver) = unbounded_channel();
         let restarted = AgentHub::new(store, open_policy(), sender);
