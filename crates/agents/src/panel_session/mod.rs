@@ -1933,7 +1933,7 @@ mod tests {
         // In the panel Kimi is asked over ACP, whatever its command says.
         let kimi = commanded("uvx --from kimi-cli kimi --print --yolo -p {prompt}");
         assert_eq!(detect_panel_protocol(&kimi.profile), PanelProtocol::Acp);
-        let inv = acp::build_acp_invocation(&kimi).unwrap();
+        let inv = acp::build_acp_invocation(&kimi, "/work").unwrap();
         assert_eq!(
             format!("{} {}", inv.program, inv.args.join(" ")),
             "uvx --from kimi-cli kimi acp"

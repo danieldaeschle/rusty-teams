@@ -8,7 +8,9 @@ use tokio::io::BufReader;
 use tokio::process::ChildStdout;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::invocation::{Invocation, McpEndpoint, RunPlan};
+use crate::invocation::{
+    Invocation, McpEndpoint, RunPlan, without_protocol_values, working_directory,
+};
 use crate::panel_session::jsonrpc::{
     IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt, interrupt_write_limit,
     parse_incoming,
@@ -30,7 +32,7 @@ use crate::panel_session::{
 use crate::parse::RunEvent;
 use crate::profile::{AgentProfile, Environment};
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, announce_start, command_for};
-use crate::template::split_command;
+use crate::template::{placeholders_in, render_some, split_command};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -146,8 +148,32 @@ async fn close_session(
     .unwrap_or(Ok::<(), String>(()));
 }
 
-pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invocation, String> {
-    let raw_tokens = split_command(&config.profile.command);
+/// The command's tokens as the panel starts them. The prompt and the session go over JSON-RPC
+/// only: a `{session_id}` token and every token that names `{prompt}` (also inside one, such as
+/// `--msg={prompt}`) are dropped, with the option they are the value of, as an action drops them.
+/// `{cwd}` becomes `cwd`, the folder the session is opened in, and `{agent}` the agent's id. The
+/// panel has no value for the other placeholders and leaves them as they were written.
+fn panel_command_tokens(config: &PanelSessionConfig, cwd: &str) -> Vec<String> {
+    let names_prompt = |token: &String| placeholders_in(token).iter().any(|name| name == "prompt");
+    let value = |name: &str| match name {
+        "cwd" => Some(cwd),
+        "agent" => Some(config.profile.id.as_str()),
+        _ => None,
+    };
+    without_protocol_values(split_command(&config.profile.command), |token| {
+        token == "{session_id}" || names_prompt(token)
+    })
+    .iter()
+    .map(|token| render_some(token, value))
+    .collect()
+}
+
+/// `cwd` is what `{cwd}` in the command becomes: the folder the session is opened in.
+pub(crate) fn build_acp_invocation(
+    config: &PanelSessionConfig,
+    cwd: &str,
+) -> Result<Invocation, String> {
+    let raw_tokens = panel_command_tokens(config, cwd);
     let Some(program) = raw_tokens
         .first()
         .cloned()
@@ -161,21 +187,13 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
     let tail = raw_tokens.get(program_idx + 1..).unwrap_or(&[]);
     let agent_args = if program_name == "copilot" {
         build_copilot_acp_args(tail, config.model_override.as_deref())
+    } else if program_name == "agy" {
+        build_agy_acp_args(tail)
+    } else if program_name == "kimi" {
+        // Also for a one-shot `kimi --print` command: none of its options is for the server.
+        vec!["acp".to_owned()]
     } else {
-        let placeholder = |token: &String| token != "{prompt}" && token != "{session_id}";
-        let filtered: Vec<String> = tail
-            .iter()
-            .filter(|token| placeholder(token))
-            .cloned()
-            .collect();
-        if program_name == "agy" {
-            build_agy_acp_args(&filtered)
-        } else if program_name == "kimi" {
-            // Also for a one-shot `kimi --print` command: none of its options is for the server.
-            vec!["acp".to_owned()]
-        } else {
-            without_unattended_flags(&program_name, filtered)
-        }
+        without_unattended_flags(&program_name, tail.to_vec())
     };
     args.extend(agent_args);
 
@@ -686,7 +704,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         mcp_config_directory: None,
     };
     let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await?;
-    let invocation = build_acp_invocation(&config)?;
+    let invocation = build_acp_invocation(&config, &cwd)?;
     let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
@@ -744,7 +762,9 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
         mcp: None,
         mcp_config_directory: None,
     };
-    let invocation = build_acp_invocation(&config)?;
+    // Only `initialize` is asked: no session is opened, so the folder is not worked out.
+    let cwd = working_directory(profile, &config.working_dir);
+    let invocation = build_acp_invocation(&config, &cwd)?;
     let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
@@ -894,7 +914,7 @@ async fn spawn_and_initialize(
         Ok(cwd) => cwd,
         Err(error) => return Startup::failed(error),
     };
-    let invocation = match build_acp_invocation(config) {
+    let invocation = match build_acp_invocation(config, &cwd) {
         Ok(invocation) => invocation,
         Err(error) => return Startup::failed(error),
     };
@@ -2250,9 +2270,48 @@ mod tests {
             mcp: None,
             mcp_config_directory: None,
         };
-        let invocation = build_acp_invocation(&config).unwrap();
+        let invocation = build_acp_invocation(&config, "/work").unwrap();
         assert_eq!(invocation.program, "agy");
         assert_eq!(invocation.args, vec!["acp"]);
+    }
+
+    #[test]
+    fn a_custom_acp_command_gets_its_placeholders_without_the_prompt_and_session() {
+        let invocation_of = |command: &str| {
+            build_acp_invocation(
+                &PanelSessionConfig {
+                    profile: AgentProfile {
+                        id: "custom".to_owned(),
+                        command: command.to_owned(),
+                        ..AgentProfile::agy_host()
+                    },
+                    working_dir: "~/project".to_owned(),
+                    system_prompt: String::new(),
+                    resume_session_id: None,
+                    model_override: None,
+                    mcp: None,
+                    mcp_config_directory: None,
+                },
+                "/home/me/project",
+            )
+            .unwrap()
+        };
+        let args_of = |command: &str| invocation_of(command).args.join(" ");
+        // The option a dropped value belonged to goes too: `--prompt` would take `--model`.
+        assert_eq!(args_of("my-acp --prompt {prompt} --model m"), "--model m");
+        // `{cwd}` is the folder the session is opened in, not the one the settings name.
+        assert_eq!(
+            args_of("my-acp --acp --cwd {cwd} --name={agent} --msg={prompt} --resume {session_id}"),
+            "--acp --cwd /home/me/project --name=custom"
+        );
+        // What the panel has no value for stays as it was written, and its option keeps it.
+        assert_eq!(
+            args_of("my-acp --log-file /tmp/{session_id}.log --flag {nope}"),
+            "--log-file /tmp/{session_id}.log --flag {nope}"
+        );
+        // Kimi takes none of its options in the panel: one it would not understand is no error.
+        let kimi = invocation_of("kimi --print --config {model} -p {prompt}");
+        assert_eq!(kimi.args, ["acp"]);
     }
 
     #[test]
@@ -2270,7 +2329,10 @@ mod tests {
                 mcp: None,
                 mcp_config_directory: None,
             };
-            build_acp_invocation(&config).unwrap().args.join(" ")
+            build_acp_invocation(&config, "/work")
+                .unwrap()
+                .args
+                .join(" ")
         };
         for (command, expected) in [
             ("agy --dangerously-skip-permissions -p {prompt}", "acp"),
@@ -2657,7 +2719,7 @@ mod tests {
             mcp: None,
             mcp_config_directory: None,
         };
-        let invocation = build_acp_invocation(&config).unwrap();
+        let invocation = build_acp_invocation(&config, "/work").unwrap();
         assert_eq!(invocation.program, "copilot");
         assert!(invocation.args.starts_with(&[
             "--acp".to_owned(),

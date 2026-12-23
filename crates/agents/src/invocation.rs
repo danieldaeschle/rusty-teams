@@ -251,7 +251,7 @@ pub(crate) fn wsl_launch_of(invocation: &Invocation) -> Option<(Environment, Str
     Some((environment, marker.to_owned()))
 }
 
-fn working_directory(profile: &AgentProfile, directory: &str) -> String {
+pub(crate) fn working_directory(profile: &AgentProfile, directory: &str) -> String {
     match profile.environment {
         Environment::Host => expand_home(directory),
         Environment::Wsl { .. } => directory.to_owned(),
@@ -282,7 +282,10 @@ const PROTOCOL_VALUE_OPTIONS: [&str; 8] = [
 /// `tokens` without those `dropped` picks (what would put the prompt or the session into the
 /// arguments of an ACP agent), and without the option such a token was the value of: left alone,
 /// `--prompt` would take the next argument for its value, or keep the adapter from starting.
-fn without_protocol_values(tokens: Vec<String>, dropped: impl Fn(&String) -> bool) -> Vec<String> {
+pub(crate) fn without_protocol_values(
+    tokens: Vec<String>,
+    dropped: impl Fn(&String) -> bool,
+) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for token in tokens {
         if !dropped(&token) {

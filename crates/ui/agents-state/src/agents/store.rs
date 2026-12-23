@@ -747,6 +747,10 @@ fn merge_panel_write(
 /// kept apart from the transcripts, so a view that still shows the old transcript cannot save it
 /// back, even after the record is evicted.
 ///
+/// `destination` is where the agent the view keeps sends its prompts: the empty record names it,
+/// so the first saves after New chat count as the same destination, not as a new one that drops
+/// the answers still being saved.
+///
 /// Also returns the reset's place in the order resets were stored in this run of the app: the
 /// results can reach the views in another order, and only the latest stored one counts.
 pub fn reset_panel_session(
@@ -754,6 +758,7 @@ pub fn reset_panel_session(
     conversation_id: &str,
     agent_id: &str,
     generation: u64,
+    destination: Option<String>,
 ) -> Result<(SavedPanelSession, u64), String> {
     let _guard = PANEL_SESSIONS_LOCK
         .lock()
@@ -776,7 +781,7 @@ pub fn reset_panel_session(
         revision,
         generation,
         handoff_session_id: None,
-        destination: None,
+        destination,
         destination_version,
         turns: Vec::new(),
         updated_at: Utc::now(),
@@ -1035,7 +1040,7 @@ mod tests {
         assert_eq!(committed.revision, 2);
         assert_eq!(prompts(&committed), ["Summarize", "Follow up"]);
 
-        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
         assert_eq!(cleared.generation, 7);
         let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert!(stored.turns.is_empty());
@@ -1195,7 +1200,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
         assert_eq!(cleared.generation, 7);
 
         // The pop-out still shows the old turn and asked one more question before it learned of
@@ -1229,7 +1234,7 @@ mod tests {
             write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
         )
         .unwrap();
-        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
         evict_all(&store);
         // A fresh view learns the generation even without a record.
         assert_eq!(
@@ -1270,7 +1275,7 @@ mod tests {
             write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
         )
         .unwrap();
-        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
         evict_all(&store);
 
         // The stale pop-out had handed one session to a terminal and still runs another.
@@ -1296,14 +1301,45 @@ mod tests {
     #[test]
     fn new_chat_stores_its_record_and_fence_and_numbers_the_resets() {
         let store = Store::open_in_memory().unwrap();
-        let (_, first) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
-        let (_, second) = reset_panel_session(&store, "chat-1", "claude", 9).unwrap();
+        let (_, first) = reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
+        let (_, second) = reset_panel_session(&store, "chat-1", "claude", 9, None).unwrap();
         // A later stored reset has a later place, whichever result reaches the views first.
         assert!(second > first);
         let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(stored.generation, 9);
         let fences = try_load_panel_generations(&store).unwrap();
         assert_eq!(panel_generation(&fences, "chat-1", "claude"), Some(9));
+    }
+
+    #[test]
+    fn saves_after_new_chat_with_the_same_api_agent_keep_its_answers() {
+        let store = Store::open_in_memory().unwrap();
+        let api = || Some("openai:https://api.example/v1".to_owned());
+        let mut before = write(
+            0,
+            SessionIdWrite::Keep,
+            &[turn("t0", "Old", "Old answer")],
+            &[],
+        );
+        before.destination = api();
+        upsert_panel_session(&store, before).unwrap();
+
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7, api()).unwrap();
+        assert_eq!(cleared.destination, api());
+        assert_eq!(cleared.destination_version, 0);
+
+        // The prompt is saved, then its answer: both were queued before the first result came
+        // back, so both name the version the view had.
+        let started = turn("t1", "Q1", "");
+        let mut prompt = write(7, SessionIdWrite::Keep, &[], &[started]);
+        prompt.destination = api();
+        let saved = upsert_panel_session(&store, prompt).unwrap();
+        assert_eq!(saved.destination_version, 0);
+        let mut answer = write(7, SessionIdWrite::Keep, &[], &[turn("t1", "Q1", "A1")]);
+        answer.destination = api();
+        let saved = upsert_panel_session(&store, answer).unwrap();
+        assert_eq!(prompts(&saved), ["Q1"]);
+        assert_eq!(saved.turns[0].answer, "A1");
     }
 
     #[test]
@@ -1343,7 +1379,7 @@ mod tests {
             )
             .unwrap();
 
-        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
         let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(stored.generation, 7);
         let fences = try_load_panel_generations(&store).unwrap();
@@ -1539,7 +1575,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(reset_panel_session(&store, "chat-1", "claude", 7).is_err());
+        assert!(reset_panel_session(&store, "chat-1", "claude", 7, None).is_err());
         assert_eq!(
             store.meta(PANEL_SESSIONS_KEY).unwrap().as_deref(),
             Some("{not json")
@@ -1763,7 +1799,7 @@ mod tests {
     fn stale_generation_write_cannot_replace_a_newer_destination_record() {
         let store = Store::open_in_memory().unwrap();
         // Pane B runs New chat (generation 7) and saves an API answer for the new destination.
-        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7, None).unwrap();
         let mut api_write = write(
             7,
             SessionIdWrite::Keep,
@@ -1937,7 +1973,7 @@ mod tests {
         assert_eq!(kept_u.handoff_session_id, None);
 
         // Case 4: New chat advances generation: rollback is a complete no-op.
-        reset_panel_session(&store, "chat-1", "claude", 9).unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 9, None).unwrap();
         let kept_reset =
             rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T2", true, true, None)
                 .unwrap()

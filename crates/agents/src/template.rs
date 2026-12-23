@@ -99,6 +99,23 @@ pub fn render(template: &str, values: &Values) -> Result<String, UnknownPlacehol
     Ok(output)
 }
 
+/// `template` with the placeholders `value` has a value for filled in. Any other `{name}` is left
+/// as it was written.
+pub(crate) fn render_some<'a>(template: &str, value: impl Fn(&str) -> Option<&'a str>) -> String {
+    let mut output = String::with_capacity(template.len());
+    let mut remaining = template;
+    while let Some((start, end, name)) = next_placeholder(remaining) {
+        output.push_str(&remaining[..start]);
+        match value(name) {
+            Some(value) => output.push_str(value),
+            None => output.push_str(&remaining[start..end]),
+        }
+        remaining = &remaining[end..];
+    }
+    output.push_str(remaining);
+    output
+}
+
 pub fn split_command(command: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();

@@ -2422,6 +2422,7 @@ impl ConversationView {
                 .session_snapshots
                 .insert(key.clone(), PanelSnapshot::committed(seq, cleared));
             let store = self.app.read(cx).store.clone();
+            let destination = self.agents_chat.loaded_destination.clone();
             let (result_tx, result_rx) = tokio::sync::oneshot::channel();
             self.enqueue_panel_persist(
                 Box::new(move || {
@@ -2430,6 +2431,7 @@ impl ConversationView {
                         &chat_id,
                         &agent_id,
                         generation_token,
+                        destination,
                     ));
                 }),
                 cx,
