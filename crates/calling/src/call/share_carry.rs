@@ -112,7 +112,7 @@ pub(super) async fn carry_share_to_own_line(
     s: &mut DriveState,
     options: &CallOptions,
     live: &mut Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) {
     let negotiating = s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
@@ -163,7 +163,7 @@ pub(super) fn stop_carried_share(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) {
     s.share_carry = ShareCarry::Idle;
@@ -185,7 +185,7 @@ pub(super) fn share_carry_failed(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) -> bool {
     if !matches!(s.share_carry, ShareCarry::Offered { .. }) {

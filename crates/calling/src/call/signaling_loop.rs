@@ -5,35 +5,287 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-pub(super) fn report_stopped_share(
+fn share_software_muted(
+    muted: bool,
+    local_hold: bool,
+    hold_asked: bool,
+    silence_waits: bool,
+) -> bool {
+    muted || local_hold || hold_asked || silence_waits
+}
+
+fn share_software_wanted_for(
+    audio_disabled: bool,
+    mic_settings: MicSettings,
+    sharing_sound: bool,
+    uses_devices: bool,
+) -> Option<SoftwareAudioPlan> {
+    (!audio_disabled)
+        .then(|| SoftwareAudioPlan::wanted(mic_settings, sharing_sound, uses_devices))
+        .flatten()
+}
+
+pub(super) fn sync_share_software_audio(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
-    notice: String,
 ) {
+    if s.audio_disabled {
+        if s.software_audio.take().is_some() {
+            control.send(CallUpdate::ShareSound(false));
+            if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
+                timeline.record("microphone track not swapped", error.to_string());
+            }
+        }
+        return;
+    }
+    let muted = share_software_muted(
+        s.muted,
+        s.local_hold,
+        s.hold_asked(),
+        control.silence_waits(s.muted),
+    );
     sync_software_audio(
         &s.factory,
         options,
         &s.input,
-        s.muted || s.local_hold,
+        muted,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,
-        software_wanted(
+        share_software_wanted_for(
+            s.audio_disabled,
             s.mic_settings,
-            s.share_sound_wanted,
-            &s.local_video,
-            live.audio.as_ref(),
+            s.share_sound_wanted && s.local_video.share_live(),
+            live.audio.as_ref().is_some_and(AudioSetup::uses_devices),
         ),
         false,
         &mut s.software_audio,
         control,
         timeline,
     );
+}
+
+fn peer_receives_on(peer: &PeerConnection, mid: &str) -> bool {
+    peer_transceiver(peer, mid).is_some_and(|line| {
+        line.direction() != RtpTransceiverDirection::Stopped
+            && matches!(
+                line.current_direction(),
+                Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::SendRecv)
+            )
+    })
+}
+
+fn reconciled_remote_direct_share(
+    current: Option<&str>,
+    answered: Option<&str>,
+    answer_sent: bool,
+) -> Option<String> {
+    if answer_sent {
+        answered.map(str::to_owned)
+    } else {
+        answered
+            .filter(|mid| current == Some(*mid))
+            .map(str::to_owned)
+    }
+}
+
+fn sync_remote_direct_share(
+    remote_direct_share: &mut Option<String>,
+    answered_receiving_share_mid: Option<&str>,
+    answer_sent: bool,
+    peer_mri: Option<&str>,
+    router: &VideoRouter,
+    control: &CallControl,
+) {
+    let next = reconciled_remote_direct_share(
+        remote_direct_share.as_deref(),
+        answered_receiving_share_mid,
+        answer_sent,
+    );
+    if next != *remote_direct_share {
+        if let Some(mid) = remote_direct_share.as_deref() {
+            router.set(mid, None);
+            control.video.forget(&VideoKey::Screen);
+        }
+        if let Some(mid) = next.as_deref() {
+            router.set(mid, Some(VideoKey::Screen));
+        }
+        *remote_direct_share = next;
+        control.send(CallUpdate::ScreenShare(
+            remote_direct_share
+                .as_ref()
+                .and_then(|_| peer_mri.map(str::to_owned)),
+        ));
+    }
+}
+
+fn finish_direct_answer_share<T>(
+    session: &mut PeerSession,
+    remote_direct_share: &mut Option<String>,
+    answered_receiving_share_mid: Option<&str>,
+    sent: &Result<T>,
+    peer_mri: Option<&str>,
+    router: &VideoRouter,
+    control: &CallControl,
+) {
+    match sent {
+        Ok(_) => session.pending_direct_share = None,
+        Err(error) if error.delivery_uncertain() => {
+            session.pending_direct_share = session
+                .answer_ack
+                .as_ref()
+                .and_then(|_| answered_receiving_share_mid.map(str::to_owned));
+        }
+        Err(_) => session.pending_direct_share = None,
+    }
+    sync_remote_direct_share(
+        remote_direct_share,
+        answered_receiving_share_mid,
+        sent.is_ok(),
+        peer_mri,
+        router,
+        control,
+    );
+}
+
+fn reconcile_same_peer_direct_share(
+    session: &mut PeerSession,
+    layout: Layout,
+    remote_direct_share: &mut Option<String>,
+    router: &VideoRouter,
+    control: &CallControl,
+) {
+    if layout != Layout::OneToOne {
+        session.pending_direct_share = None;
+        return;
+    }
+    let _ = session.pending_direct_share.take_if(|mid| {
+        remote_direct_share.as_deref() == Some(mid.as_str())
+            || !peer_receives_on(&session.peer, mid)
+    });
+    if let Some(mid) = remote_direct_share.take_if(|mid| !peer_receives_on(&session.peer, mid)) {
+        router.set(&mid, None);
+        control.video.forget(&VideoKey::Screen);
+        control.send(CallUpdate::ScreenShare(None));
+    }
+}
+
+fn apply_acked_direct_share(
+    session: &mut PeerSession,
+    layout: Layout,
+    remote_direct_share: &mut Option<String>,
+    peer_mri: Option<&str>,
+    router: &VideoRouter,
+    control: &CallControl,
+) {
+    if let Some(mid) = session.pending_direct_share.take()
+        && layout == Layout::OneToOne
+        && remote_direct_share.as_deref() != Some(mid.as_str())
+        && peer_receives_on(&session.peer, &mid)
+    {
+        sync_remote_direct_share(
+            remote_direct_share,
+            Some(&mid),
+            true,
+            peer_mri,
+            router,
+            control,
+        );
+    }
+}
+
+pub(super) fn finish_stopped_share(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    notice: Option<String>,
+) {
+    sync_share_software_audio(s, options, live, control, timeline);
     clear_share(control);
-    control.send(CallUpdate::Notice(notice));
+    if let Some(notice) = notice {
+        control.send(CallUpdate::Notice(notice));
+    }
+}
+
+pub(super) fn report_stopped_share(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    notice: String,
+) {
+    finish_stopped_share(s, options, live, control, timeline, Some(notice));
+}
+
+pub(super) fn undo_deferred_drive_changes(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    let was_sharing = s.local_video.share_live();
+    undo_deferred_changes(&mut s.deferred_changes, &mut s.local_video, control);
+    if was_sharing && !s.local_video.share_live() {
+        sync_share_software_audio(s, options, live, control, timeline);
+    }
+}
+
+pub(super) fn settle_failed_drive_escalation(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    server: bool,
+) {
+    let was_sharing = s.local_video.share_live();
+    settle_failed_escalation(
+        server,
+        s.layout,
+        &mut s.negotiator,
+        &mut s.deferred_changes,
+        &mut s.local_video,
+        control,
+    );
+    if was_sharing && !s.local_video.share_live() {
+        sync_share_software_audio(s, options, live, control, timeline);
+    }
+}
+
+pub(super) fn drop_drive_local_media(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    let was_sharing = s.local_video.share_live();
+    drop_local_media(&mut s.local_video, control);
+    if was_sharing && !s.local_video.share_live() {
+        sync_share_software_audio(s, options, live, control, timeline);
+    }
+}
+
+pub(super) fn undo_drive_change(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    change: Change,
+) {
+    let was_share = change == Change::Share(true);
+    undo_change(change, &mut s.local_video, control);
+    if was_share {
+        sync_share_software_audio(s, options, live, control, timeline);
+    }
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
@@ -340,7 +592,7 @@ pub(super) async fn promote_escalation(
             .await;
             if pending.is_none() {
                 s.start_camera_pending = false;
-                drop_local_media(&mut s.local_video, control);
+                drop_drive_local_media(s, options, live, control, timeline);
             }
             s.next = pending.or(s.next.take());
         }
@@ -644,6 +896,13 @@ pub(super) async fn on_callback(
                         if let Some(notice) = share_error {
                             report_stopped_share(s, options, live, control, timeline, notice);
                         }
+                        reconcile_same_peer_direct_share(
+                            &mut s.current,
+                            s.layout,
+                            &mut s.remote_direct_share,
+                            s.video.router(),
+                            control,
+                        );
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
                                 .remote
@@ -719,7 +978,7 @@ pub(super) async fn on_callback(
                                 .await;
                                 if pending.is_none() {
                                     s.start_camera_pending = false;
-                                    drop_local_media(&mut s.local_video, control);
+                                    drop_drive_local_media(s, options, live, control, timeline);
                                 }
                                 s.next = pending.or(s.next.take());
                             }
@@ -729,7 +988,7 @@ pub(super) async fn on_callback(
                         timeline.record("same-peer answer rejected", error.to_string());
                         rollback_offer(&s.current.peer).await;
                         if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
-                            undo_change(pending.change, &mut s.local_video, control);
+                            undo_drive_change(s, options, live, control, timeline, pending.change);
                         }
                     }
                 }
@@ -803,7 +1062,7 @@ pub(super) async fn on_callback(
                         if s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Direct
                         {
                             s.start_camera_pending = false;
-                            drop_local_media(&mut s.local_video, control);
+                            drop_drive_local_media(s, options, live, control, timeline);
                             // Its capture is gone: starting it later would capture
                             // without the picker.
                             s.share_pending = None;
@@ -934,10 +1193,8 @@ pub(super) async fn on_callback(
                                     close_pending_peer(&session.peer);
                                     if s.next.is_none() {
                                         s.negotiator.server_escalation_failed();
-                                        undo_deferred_changes(
-                                            &mut s.deferred_changes,
-                                            &mut s.local_video,
-                                            control,
+                                        undo_deferred_drive_changes(
+                                            s, options, live, control, timeline,
                                         );
                                     }
                                     // The server may have applied the answer: tell it this peer
@@ -961,11 +1218,7 @@ pub(super) async fn on_callback(
                         Err(error) => {
                             if s.next.is_none() {
                                 s.negotiator.server_escalation_failed();
-                                undo_deferred_changes(
-                                    &mut s.deferred_changes,
-                                    &mut s.local_video,
-                                    control,
-                                );
+                                undo_deferred_drive_changes(s, options, live, control, timeline);
                             }
                             if let Some(url) = &rejection_link {
                                 let _ = s
@@ -1012,6 +1265,9 @@ pub(super) async fn on_callback(
                         .as_ref()
                         .and_then(|pending| pending.answered.as_ref())
                         .map(|answered| answered.remote.plan());
+                    let was_sending_share = !on_pending
+                        && s.layout == Layout::OneToOne
+                        && s.local_video.share_sending();
                     match answer_offer_with(
                         peer,
                         None,
@@ -1033,6 +1289,31 @@ pub(super) async fn on_callback(
                     {
                         Ok(answered) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
+                            let held = is_hold(&renegotiation.sdp).unwrap_or(false);
+                            if !on_pending
+                                && s.layout == Layout::OneToOne
+                                && let Some(stopped) = stop_direct_share_after_offer(
+                                    &mut s.local_video,
+                                    was_sending_share,
+                                    answered.receiving_share_mid.is_some(),
+                                    held,
+                                )
+                            {
+                                if s.glare_resend
+                                    .as_ref()
+                                    .is_some_and(|retry| retry.change == Change::Share(true))
+                                {
+                                    s.glare_resend = None;
+                                }
+                                finish_stopped_share(
+                                    s,
+                                    options,
+                                    live,
+                                    control,
+                                    timeline,
+                                    stopped.into_notice(),
+                                );
+                            }
                             let (session, leg_links) =
                                 if let Some(pending) = s.next.as_mut().filter(|_| on_pending) {
                                     (&mut pending.session, &mut pending.leg_links)
@@ -1040,6 +1321,13 @@ pub(super) async fn on_callback(
                                     (&mut s.current, &mut s.media_links)
                                 };
                             leg_links.extend(renegotiation.links.clone());
+                            let answer_sharing = if !on_pending && s.layout == Layout::OneToOne {
+                                s.local_video.share_live()
+                                    && s.local_video.share_sending()
+                                    && !s.local_hold
+                            } else {
+                                s.local_video.share_live() && !s.local_hold
+                            };
                             let sent = send_media_answer(
                                 session,
                                 &s.remote,
@@ -1047,7 +1335,7 @@ pub(super) async fn on_callback(
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
-                                s.local_video.share_live() && !s.local_hold,
+                                answer_sharing,
                             )
                             .await;
                             if let Ok((extra, keys)) = &sent {
@@ -1073,7 +1361,6 @@ pub(super) async fn on_callback(
                                     &s.roster,
                                 );
                             } else if s.layout == Layout::OneToOne {
-                                let mut stopped = stop_removed_share(&mut s.local_video);
                                 s.local_video.forget_stopped_share_line();
                                 if s.glare_resend
                                     .as_ref()
@@ -1092,20 +1379,20 @@ pub(super) async fn on_callback(
                                     timeline.record("sharing line not attached", error.to_string());
                                     if s.local_video.share_live() {
                                         stop_unanswered_share(&mut s.local_video);
-                                        stopped =
-                                            Some(notice_with_detail(SHARING_START_NOTICE, error));
+                                        if s.glare_resend.as_ref().is_some_and(|retry| {
+                                            retry.change == Change::Share(true)
+                                        }) {
+                                            s.glare_resend = None;
+                                        }
+                                        report_stopped_share(
+                                            s,
+                                            options,
+                                            live,
+                                            control,
+                                            timeline,
+                                            notice_with_detail(SHARING_START_NOTICE, error),
+                                        );
                                     }
-                                }
-                                if let Some(notice) = stopped {
-                                    if s.glare_resend
-                                        .as_ref()
-                                        .is_some_and(|retry| retry.change == Change::Share(true))
-                                    {
-                                        s.glare_resend = None;
-                                    }
-                                    report_stopped_share(
-                                        s, options, live, control, timeline, notice,
-                                    );
                                 }
                                 if let Some((mid, camera)) = moved_camera_line(
                                     &s.current.peer,
@@ -1132,18 +1419,15 @@ pub(super) async fn on_callback(
                                         s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                                     );
                                 }
-                                if answered.receiving_share_mid != s.remote_direct_share {
-                                    if let Some(mid) = &s.remote_direct_share {
-                                        s.video.router().set(mid, None);
-                                    }
-                                    if let Some(mid) = &answered.receiving_share_mid {
-                                        s.video.router().set(mid, Some(VideoKey::Screen));
-                                    }
-                                    s.remote_direct_share = answered.receiving_share_mid.clone();
-                                    control.send(CallUpdate::ScreenShare(
-                                        s.remote_direct_share.as_ref().and(s.peer_mri.clone()),
-                                    ));
-                                }
+                                finish_direct_answer_share(
+                                    &mut s.current,
+                                    &mut s.remote_direct_share,
+                                    answered.receiving_share_mid.as_deref(),
+                                    &sent,
+                                    s.peer_mri.as_deref(),
+                                    s.video.router(),
+                                    control,
+                                );
                                 if !offer_sends_video(&renegotiation.sdp)
                                     && let Some(key) = main_video_mid(&answered.remote)
                                         .and_then(|mid| s.video.router().key_for(&mid))
@@ -1152,7 +1436,6 @@ pub(super) async fn on_callback(
                                     control.send(CallUpdate::VideoStopped(key));
                                 }
                             }
-                            let held = is_hold(&renegotiation.sdp).unwrap_or(false);
                             if !s.is_meeting && held != s.remote_hold {
                                 s.remote_hold = held;
                                 control.send(CallUpdate::Hold(HoldState::from_flags(
@@ -1492,7 +1775,7 @@ pub(super) async fn on_callback(
                         timeline.record("glare", "our offer met theirs, it goes out again");
                     } else {
                         rollback_offer(&s.current.peer).await;
-                        undo_change(pending.change, &mut s.local_video, control);
+                        undo_drive_change(s, options, live, control, timeline, pending.change);
                     }
                 }
             }
@@ -1507,7 +1790,7 @@ pub(super) async fn on_callback(
                 share_carry_failed(s, options, live, control, timeline);
                 if s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Direct {
                     s.start_camera_pending = false;
-                    drop_local_media(&mut s.local_video, control);
+                    drop_drive_local_media(s, options, live, control, timeline);
                     // Its capture is gone: starting it later would capture
                     // without the picker.
                     s.share_pending = None;
@@ -1529,60 +1812,70 @@ pub(super) async fn on_callback(
             {
                 pending.leg_links.extend(ack.links);
                 pending.retargeted = true;
-            } else if s.current.acknowledge(&tag) && !ack.links.is_empty() {
-                let old_request = s
-                    .media_links
-                    .get("applyChannelParameters")
-                    .or_else(|| s.media_links.get("controlVideoStreaming"))
-                    .cloned();
-                let old_update = s.media_links.get("updateMediaDescriptions").cloned();
-                replace_leg_media_links(&mut s.media_links, &ack.links);
-                if let Some(url) = s.media_links.get("callLeg").cloned()
-                    && s.keep_alive_link.as_deref() != Some(url.as_str())
-                {
-                    s.keep_alive_link = Some(url.clone());
-                    remember_call_leg(live, Some(&url));
-                }
-                let new_request = s
-                    .media_links
-                    .get("applyChannelParameters")
-                    .or_else(|| s.media_links.get("controlVideoStreaming"))
-                    .cloned();
-                if s.layout == Layout::Conference
-                    && new_request != old_request
-                    && let Some(url) = new_request
-                {
-                    s.video.replace_requester(SourceRequester::start(
-                        s.signaling.clone(),
-                        url,
-                        s.video.router().clone(),
-                        control.video.clone(),
-                        timeline.clone(),
-                    ));
-                    send_receive_change(control, s.video.reselect(&s.roster));
-                }
-                if s.layout == Layout::Conference
-                    && s.media_links.get("updateMediaDescriptions") != old_update.as_ref()
-                    && s.local_video.has_lines()
-                {
-                    s.send_capabilities = SendCapabilityReporter::default();
-                    if s.local_video.camera_on() {
-                        tell_bound_camera(
-                            &s.remote,
-                            &s.media_links,
-                            &s.local_video,
-                            &mut s.media_description_request,
-                            timeline,
-                        );
+            } else if s.current.acknowledge(&tag) {
+                apply_acked_direct_share(
+                    &mut s.current,
+                    s.layout,
+                    &mut s.remote_direct_share,
+                    s.peer_mri.as_deref(),
+                    s.video.router(),
+                    control,
+                );
+                if !ack.links.is_empty() {
+                    let old_request = s
+                        .media_links
+                        .get("applyChannelParameters")
+                        .or_else(|| s.media_links.get("controlVideoStreaming"))
+                        .cloned();
+                    let old_update = s.media_links.get("updateMediaDescriptions").cloned();
+                    replace_leg_media_links(&mut s.media_links, &ack.links);
+                    if let Some(url) = s.media_links.get("callLeg").cloned()
+                        && s.keep_alive_link.as_deref() != Some(url.as_str())
+                    {
+                        s.keep_alive_link = Some(url.clone());
+                        remember_call_leg(live, Some(&url));
                     }
-                    if s.local_video.share_live() {
-                        tell_bound_share(
-                            &s.remote,
-                            &s.media_links,
-                            &s.local_video,
-                            &mut s.media_description_request,
-                            timeline,
-                        );
+                    let new_request = s
+                        .media_links
+                        .get("applyChannelParameters")
+                        .or_else(|| s.media_links.get("controlVideoStreaming"))
+                        .cloned();
+                    if s.layout == Layout::Conference
+                        && new_request != old_request
+                        && let Some(url) = new_request
+                    {
+                        s.video.replace_requester(SourceRequester::start(
+                            s.signaling.clone(),
+                            url,
+                            s.video.router().clone(),
+                            control.video.clone(),
+                            timeline.clone(),
+                        ));
+                        send_receive_change(control, s.video.reselect(&s.roster));
+                    }
+                    if s.layout == Layout::Conference
+                        && s.media_links.get("updateMediaDescriptions") != old_update.as_ref()
+                        && s.local_video.has_lines()
+                    {
+                        s.send_capabilities = SendCapabilityReporter::default();
+                        if s.local_video.camera_on() {
+                            tell_bound_camera(
+                                &s.remote,
+                                &s.media_links,
+                                &s.local_video,
+                                &mut s.media_description_request,
+                                timeline,
+                            );
+                        }
+                        if s.local_video.share_live() {
+                            tell_bound_share(
+                                &s.remote,
+                                &s.media_links,
+                                &s.local_video,
+                                &mut s.media_description_request,
+                                timeline,
+                            );
+                        }
                     }
                 }
             }
@@ -1611,33 +1904,15 @@ pub(super) async fn on_callback(
                     return Ok(DriveStep::Next);
                 }
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
-                    sync_software_audio(
-                        &s.factory,
-                        options,
-                        &s.input,
-                        s.muted || s.local_hold,
-                        s.remote_audio.clone(),
-                        &s.current.peer,
-                        &s.track,
-                        software_wanted(
-                            s.mic_settings,
-                            s.share_sound_wanted,
-                            &s.local_video,
-                            live.audio.as_ref(),
-                        ),
-                        false,
-                        &mut s.software_audio,
-                        control,
-                        timeline,
-                    );
+                    sync_share_software_audio(s, options, live, control, timeline);
                 }
-                settle_failed_escalation(
-                    pending.offered.is_none(),
-                    s.layout,
-                    &mut s.negotiator,
-                    &mut s.deferred_changes,
-                    &mut s.local_video,
+                settle_failed_drive_escalation(
+                    s,
+                    options,
+                    live,
                     control,
+                    timeline,
+                    pending.offered.is_none(),
                 );
                 share_carry_failed(s, options, live, control, timeline);
                 timeline.record(
@@ -2082,33 +2357,15 @@ pub(super) async fn on_next_peer(
                     return Ok(DriveStep::Next);
                 }
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
-                    sync_software_audio(
-                        &s.factory,
-                        options,
-                        &s.input,
-                        s.muted || s.local_hold,
-                        s.remote_audio.clone(),
-                        &s.current.peer,
-                        &s.track,
-                        software_wanted(
-                            s.mic_settings,
-                            s.share_sound_wanted,
-                            &s.local_video,
-                            live.audio.as_ref(),
-                        ),
-                        false,
-                        &mut s.software_audio,
-                        control,
-                        timeline,
-                    );
+                    sync_share_software_audio(s, options, live, control, timeline);
                 }
-                settle_failed_escalation(
-                    pending.offered.is_none(),
-                    s.layout,
-                    &mut s.negotiator,
-                    &mut s.deferred_changes,
-                    &mut s.local_video,
+                settle_failed_drive_escalation(
+                    s,
+                    options,
+                    live,
                     control,
+                    timeline,
+                    pending.offered.is_none(),
                 );
                 share_carry_failed(s, options, live, control, timeline);
             }
@@ -2130,4 +2387,534 @@ fn cancel_replacement(pending: NextPeer, negotiator: &mut MediaNegotiator, timel
         "ICE restart",
         "original peer recovered, replacement cancelled",
     );
+}
+
+#[cfg(test)]
+mod share_sync_tests {
+    use super::*;
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+    const OFFER: &str = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
+    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
+
+    async fn answered_direct_share_session() -> (PeerSession, String) {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let microphone = factory.create_audio_track("microphone", source);
+        let offer = format!(
+            "{}\r\n{REMOTE_SHARE}",
+            OFFER
+                .replace(
+                    "a=group:BUNDLE audio_0 video_1",
+                    "a=group:BUNDLE audio_0 video_1 video_2",
+                )
+                .trim_end()
+        );
+        let answered = answer_offer_with(
+            &peer,
+            Some(&microphone),
+            &offer,
+            None,
+            AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        let share_mid = answered
+            .receiving_share_mid
+            .expect("answered direct offer must report receiving_share_mid");
+        let (_sender, events) = mpsc::unbounded_channel();
+        let session = PeerSession {
+            peer,
+            answer_ack: None,
+            pending_direct_share: None,
+            scripted_state: None,
+            held_camera_mid: None,
+            events,
+            data_channel: None,
+            gathered: Gathered::default(),
+        };
+        (session, share_mid)
+    }
+
+    #[test]
+    fn share_software_muted_preserves_pending_hold_and_queued_silence() {
+        assert!(!share_software_muted(false, false, false, false));
+        assert!(share_software_muted(true, false, false, false));
+        assert!(share_software_muted(false, true, false, false));
+        assert!(share_software_muted(false, false, true, false));
+        assert!(share_software_muted(false, false, false, true));
+
+        let (handle, mut control) = crate::control::call_channel();
+        assert!(!control.silence_waits(false));
+        handle
+            .commands
+            .send(CallCommand::Mute(MuteCommand::Mute))
+            .unwrap();
+        assert!(share_software_muted(
+            false,
+            false,
+            false,
+            control.silence_waits(false),
+        ));
+    }
+
+    #[test]
+    fn share_software_wanted_stays_none_when_audio_is_disabled() {
+        let music_mode = MicSettings {
+            music_mode: true,
+            ..Default::default()
+        };
+        assert!(
+            share_software_wanted_for(false, music_mode, false, true).is_some(),
+            "music mode with devices normally requests software audio"
+        );
+        assert!(
+            share_software_wanted_for(true, music_mode, false, true).is_none(),
+            "listen-only calls must never restart music-mode microphone capture"
+        );
+        assert!(
+            share_software_wanted_for(true, music_mode, true, true).is_none(),
+            "listen-only calls must keep software audio disabled"
+        );
+    }
+
+    #[test]
+    fn failed_media_answer_does_not_publish_new_remote_share_but_clears_stale_one() {
+        let (mut handle, control) = crate::control::call_channel();
+        let router = VideoRouter::default();
+        let peer_mri = Some("8:orgid:peer");
+
+        // Failed answer to a takeover re-offer must not install or announce a new remote share.
+        let mut remote_direct_share = None;
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            Some("0"),
+            false,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for("0"), None);
+        assert!(handle.updates.try_recv().is_err());
+
+        // Successful answer installs the route and announces the presenter.
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            Some("0"),
+            true,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share.as_deref(), Some("0"));
+        assert_eq!(router.key_for("0"), Some(VideoKey::Screen));
+        assert!(matches!(
+            handle.updates.try_recv().ok(),
+            Some(CallUpdate::ScreenShare(Some(mri))) if mri == "8:orgid:peer"
+        ));
+
+        // Failed answer to an unrelated re-offer keeping the same share mid leaves it alone.
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            Some("0"),
+            false,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share.as_deref(), Some("0"));
+        assert_eq!(router.key_for("0"), Some(VideoKey::Screen));
+        assert!(handle.updates.try_recv().is_err());
+
+        // Failed answer when the old incoming share is replaced by a different mid clears the stale
+        // route without publishing the unacknowledged replacement.
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            Some("2"),
+            false,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for("0"), None);
+        assert_eq!(router.key_for("2"), None);
+        assert!(matches!(
+            handle.updates.try_recv().ok(),
+            Some(CallUpdate::ScreenShare(None))
+        ));
+
+        // Re-install and verify failed answer when peer stops sharing still clears stale route.
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            Some("2"),
+            true,
+            peer_mri,
+            &router,
+            &control,
+        );
+        let _ = handle.updates.try_recv();
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            None,
+            false,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for("2"), None);
+        assert!(matches!(
+            handle.updates.try_recv().ok(),
+            Some(CallUpdate::ScreenShare(None))
+        ));
+    }
+
+    #[tokio::test]
+    async fn uncertain_media_answer_failure_installs_pending_direct_share_on_empty_links_ack() {
+        let cases: [(&str, fn() -> Error); 4] = [
+            ("HTTP 0", || {
+                crate::signaling::signaling_response_error("POST mediaAnswer", 0, "")
+            }),
+            ("HTTP 408", || {
+                crate::signaling::signaling_response_error("POST mediaAnswer", 408, "timeout")
+            }),
+            ("HTTP 503", || {
+                crate::signaling::signaling_response_error("POST mediaAnswer", 503, "unavailable")
+            }),
+            ("WriteInterrupted", || {
+                Error::Session(session::Error::WriteInterrupted("connection lost".into()))
+            }),
+        ];
+        for (label, make_error) in cases {
+            let (mut session, share_mid) = answered_direct_share_session().await;
+            let (mut handle, control) = crate::control::call_channel();
+            let router = VideoRouter::default();
+            let peer_mri = Some("8:orgid:peer");
+            let mut remote_direct_share = None;
+
+            let lost_response: Result<serde_json::Value> = Err(make_error());
+            session.note_answer(Some("ack1".into()), &lost_response);
+            let sent: Result<()> = Err(make_error());
+            finish_direct_answer_share(
+                &mut session,
+                &mut remote_direct_share,
+                Some(&share_mid),
+                &sent,
+                peer_mri,
+                &router,
+                &control,
+            );
+            assert_eq!(remote_direct_share, None, "{label}");
+            assert_eq!(router.key_for(&share_mid), None, "{label}");
+            assert!(handle.updates.try_recv().is_err(), "{label}");
+            assert_eq!(
+                session.pending_direct_share.as_deref(),
+                Some(share_mid.as_str()),
+                "{label}: pending_direct_share must be retained"
+            );
+
+            // Direct 1:1 MediaAcknowledgement carries empty links, yet acknowledging the retained
+            // tag must still install the pending direct share route.
+            assert!(session.acknowledge("ack1"), "{label}: answer_ack retained");
+            apply_acked_direct_share(
+                &mut session,
+                Layout::OneToOne,
+                &mut remote_direct_share,
+                peer_mri,
+                &router,
+                &control,
+            );
+            assert_eq!(session.pending_direct_share, None, "{label}");
+            assert_eq!(
+                remote_direct_share.as_deref(),
+                Some(share_mid.as_str()),
+                "{label}"
+            );
+            assert_eq!(
+                router.key_for(&share_mid),
+                Some(VideoKey::Screen),
+                "{label}"
+            );
+            assert!(
+                matches!(
+                    handle.updates.try_recv().ok(),
+                    Some(CallUpdate::ScreenShare(Some(mri))) if mri == "8:orgid:peer"
+                ),
+                "{label}: ScreenShare(Some) announced on ack"
+            );
+            session.peer.close();
+        }
+    }
+
+    #[tokio::test]
+    async fn definite_signaling_rejection_clears_pending_direct_share_and_never_installs() {
+        let cases: [(&str, fn() -> Error); 4] = [
+            ("HTTP 400", || {
+                crate::signaling::signaling_response_error("POST mediaAnswer", 400, "bad request")
+            }),
+            ("HTTP 403", || {
+                crate::signaling::signaling_response_error("POST mediaAnswer", 403, "forbidden")
+            }),
+            ("HTTP 415", || {
+                crate::signaling::signaling_response_error(
+                    "POST mediaAnswer",
+                    415,
+                    "NotAcceptableLocally",
+                )
+            }),
+            ("pre-dispatch Cdp", || {
+                Error::Session(session::Error::Cdp("websocket connect failed".into()))
+            }),
+        ];
+        for (label, make_error) in cases {
+            let (mut session, share_mid) = answered_direct_share_session().await;
+            let (mut handle, control) = crate::control::call_channel();
+            let router = VideoRouter::default();
+            let peer_mri = Some("8:orgid:peer");
+            let mut remote_direct_share = None;
+
+            // Seed an earlier live answer ack with a pending direct share, then reject a new
+            // answer with a definite 4xx or pre-dispatch error.
+            let lost: Result<serde_json::Value> = Err(crate::signaling::signaling_response_error(
+                "POST mediaAnswer",
+                503,
+                "",
+            ));
+            session.note_answer(Some("earlier".into()), &lost);
+            session.pending_direct_share = Some(share_mid.clone());
+
+            let rejected: Result<serde_json::Value> = Err(make_error());
+            session.note_answer(Some("rejected".into()), &rejected);
+            let sent: Result<()> = Err(make_error());
+            finish_direct_answer_share(
+                &mut session,
+                &mut remote_direct_share,
+                Some(&share_mid),
+                &sent,
+                peer_mri,
+                &router,
+                &control,
+            );
+            assert_eq!(session.pending_direct_share, None, "{label}");
+            assert_eq!(remote_direct_share, None, "{label}");
+            assert!(!session.acknowledge("rejected"), "{label}");
+
+            // Even if the earlier answer's ack arrives, no pending share is installed.
+            assert!(session.acknowledge("earlier"), "{label}");
+            apply_acked_direct_share(
+                &mut session,
+                Layout::OneToOne,
+                &mut remote_direct_share,
+                peer_mri,
+                &router,
+                &control,
+            );
+            assert_eq!(remote_direct_share, None, "{label}");
+            assert_eq!(router.key_for(&share_mid), None, "{label}");
+            assert!(handle.updates.try_recv().is_err(), "{label}");
+            session.peer.close();
+        }
+    }
+
+    #[tokio::test]
+    async fn subsequent_answer_or_offer_clears_stale_pending_direct_share() {
+        let (mut session, share_mid) = answered_direct_share_session().await;
+        let (mut handle, control) = crate::control::call_channel();
+        let router = VideoRouter::default();
+        let peer_mri = Some("8:orgid:peer");
+        let mut remote_direct_share = None;
+
+        let lost: Result<serde_json::Value> = Err(crate::signaling::signaling_response_error(
+            "POST mediaAnswer",
+            503,
+            "",
+        ));
+        session.note_answer(Some("stale".into()), &lost);
+        let sent: Result<()> = Err(crate::signaling::signaling_response_error(
+            "POST mediaAnswer",
+            503,
+            "",
+        ));
+        finish_direct_answer_share(
+            &mut session,
+            &mut remote_direct_share,
+            Some(&share_mid),
+            &sent,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(
+            session.pending_direct_share.as_deref(),
+            Some(share_mid.as_str())
+        );
+
+        // A subsequent successful answer with no remote share replaces answer_ack and clears the
+        // stale pending_direct_share.
+        session.note_answer(Some("newer".into()), &Ok(serde_json::json!({})));
+        finish_direct_answer_share::<()>(
+            &mut session,
+            &mut remote_direct_share,
+            None,
+            &Ok(()),
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(session.pending_direct_share, None);
+        assert!(!session.acknowledge("stale"));
+        assert!(session.acknowledge("newer"));
+        apply_acked_direct_share(
+            &mut session,
+            Layout::OneToOne,
+            &mut remote_direct_share,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for(&share_mid), None);
+        assert!(handle.updates.try_recv().is_err());
+        session.peer.close();
+    }
+
+    #[tokio::test]
+    async fn same_peer_answer_keeps_pending_direct_share_while_line_receives_and_clears_on_takeover()
+     {
+        let (mut session, share_mid) = answered_direct_share_session().await;
+        let (mut handle, control) = crate::control::call_channel();
+        let router = VideoRouter::default();
+        let peer_mri = Some("8:orgid:peer");
+        let mut remote_direct_share = None;
+
+        let lost: Result<serde_json::Value> = Err(crate::signaling::signaling_response_error(
+            "POST mediaAnswer",
+            408,
+            "",
+        ));
+        session.note_answer(Some("share-ack".into()), &lost);
+        let sent: Result<()> = Err(crate::signaling::signaling_response_error(
+            "POST mediaAnswer",
+            408,
+            "",
+        ));
+        finish_direct_answer_share(
+            &mut session,
+            &mut remote_direct_share,
+            Some(&share_mid),
+            &sent,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(
+            session.pending_direct_share.as_deref(),
+            Some(share_mid.as_str())
+        );
+
+        // An unrelated same-peer answer (e.g. camera toggle) that leaves the share line RecvOnly
+        // must preserve pending_direct_share so a delayed MediaAcknowledgement still installs it.
+        reconcile_same_peer_direct_share(
+            &mut session,
+            Layout::OneToOne,
+            &mut remote_direct_share,
+            &router,
+            &control,
+        );
+        assert_eq!(
+            session.pending_direct_share.as_deref(),
+            Some(share_mid.as_str())
+        );
+        assert!(session.acknowledge("share-ack"));
+        apply_acked_direct_share(
+            &mut session,
+            Layout::OneToOne,
+            &mut remote_direct_share,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share.as_deref(), Some(share_mid.as_str()));
+        assert_eq!(router.key_for(&share_mid), Some(VideoKey::Screen));
+        assert!(matches!(
+            handle.updates.try_recv().ok(),
+            Some(CallUpdate::ScreenShare(Some(mri))) if mri == "8:orgid:peer"
+        ));
+
+        // If the share line is no longer receiving (e.g. a same-peer takeover offer flipped it to
+        // SendOnly), reconcile_same_peer_direct_share clears both pending and active state.
+        session.pending_direct_share = Some(share_mid.clone());
+        let line = peer_transceiver(&session.peer, &share_mid).unwrap();
+        line.set_direction(RtpTransceiverDirection::SendOnly)
+            .unwrap();
+        let mut plan = OfferPlan::default();
+        plan.screen_share_mids.push(share_mid.clone());
+        let (browser_offer, signaled) = build_same_peer_offer(
+            &session.peer,
+            &plan,
+            Layout::OneToOne,
+            false,
+            false,
+            true,
+            "video_1",
+            None,
+            Some(share_mid.clone()),
+            None,
+        )
+        .await
+        .unwrap();
+        let mut answer = crate::sdp::parse(&signaled.sdp).unwrap();
+        for media in &mut answer.media {
+            for attribute in &mut media.attributes {
+                match attribute.name.as_str() {
+                    "setup" => attribute.value = Some("passive".into()),
+                    "recvonly" => attribute.name = "sendonly".into(),
+                    "sendonly" => attribute.name = "recvonly".into(),
+                    _ => {}
+                }
+            }
+        }
+        apply_answer(
+            &session.peer,
+            &crate::sdp::write(&answer),
+            &signaled,
+            &browser_offer,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            peer_transceiver(&session.peer, &share_mid)
+                .unwrap()
+                .current_direction(),
+            Some(RtpTransceiverDirection::SendOnly)
+        );
+        reconcile_same_peer_direct_share(
+            &mut session,
+            Layout::OneToOne,
+            &mut remote_direct_share,
+            &router,
+            &control,
+        );
+        assert_eq!(session.pending_direct_share, None);
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for(&share_mid), None);
+        assert!(matches!(
+            handle.updates.try_recv().ok(),
+            Some(CallUpdate::ScreenShare(None))
+        ));
+        session.peer.close();
+    }
 }

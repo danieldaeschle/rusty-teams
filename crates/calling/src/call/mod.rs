@@ -2125,6 +2125,24 @@ mod tests {
             )),
             vec!["sendrecv", "recvonly", "sendonly"]
         );
+        // Taking over an active remote screen share offers sendonly on the
+        // share line (matching Teams desktop) while keeping the remote camera.
+        assert_eq!(
+            directions(&directions_for(
+                Layout::OneToOne,
+                false,
+                false,
+                true,
+                CAMERA_MID,
+                Some(ONE_TO_ONE_SHARE_MID),
+                RemoteSends {
+                    camera: true,
+                    share: true,
+                },
+                BROWSER_OFFER
+            )),
+            vec!["sendrecv", "recvonly", "sendonly"]
+        );
     }
 
     #[test]

@@ -229,12 +229,15 @@ fn success_line(status: u16, traced: bool) -> Option<String> {
     (!traced).then(|| format!("HTTP {status}"))
 }
 
+fn status_delivery_uncertain(status: u16) -> bool {
+    matches!(status, 0 | 408 | 500..=599)
+}
+
 fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
     match response {
         // Native HTTP reports a transport failure as status zero.
-        Ok(response) => matches!(response.status, 0 | 408 | 500..=599),
-        Err(Error::Session(session::Error::WriteInterrupted(_))) => true,
-        Err(_) => false,
+        Ok(response) => status_delivery_uncertain(response.status),
+        Err(error) => error.delivery_uncertain(),
     }
 }
 
@@ -242,6 +245,16 @@ fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
     format!("HTTP {status} {reason}")
+}
+
+pub(crate) fn signaling_response_error(label: &str, status: u16, body: &str) -> Error {
+    let detail = signaling_failure_detail(status, body);
+    let message = format!("{label} answered {detail}");
+    if status_delivery_uncertain(status) {
+        Error::SignalingUncertain(message)
+    } else {
+        Error::Signaling(message)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,9 +430,10 @@ impl Signaling {
             }
             return Ok(response);
         }
-        let detail = signaling_failure_detail(response.status, &response.body.to_string());
-        self.timeline.record(label, detail.clone());
-        Err(Error::Signaling(format!("{label} answered {detail}")))
+        let body = response.body.to_string();
+        let detail = signaling_failure_detail(response.status, &body);
+        self.timeline.record(label, detail);
+        Err(signaling_response_error(label, response.status, &body))
     }
 
     /// A lost HTTP response does not cancel the offer. Its tagged answer
@@ -1853,6 +1867,34 @@ mod tests {
         assert!(!delivery_uncertain(&Err(Error::Session(
             session::Error::NoAppTab
         ))));
+    }
+
+    #[test]
+    fn signaling_response_error_preserves_delivery_uncertainty_and_display() {
+        for status in [0, 408, 500, 502, 503, 504] {
+            let err = signaling_response_error("POST mediaAnswer", status, "{}");
+            assert!(
+                matches!(err, Error::SignalingUncertain(_)),
+                "status {status}: {err:?}"
+            );
+            assert!(err.delivery_uncertain(), "status {status}");
+            assert_eq!(
+                err.to_string(),
+                format!("signaling: POST mediaAnswer answered HTTP {status} {{}}")
+            );
+        }
+        for status in [400, 403, 404, 406, 409, 415] {
+            let err = signaling_response_error("POST mediaAnswer", status, "{}");
+            assert!(
+                matches!(err, Error::Signaling(_)),
+                "status {status}: {err:?}"
+            );
+            assert!(!err.delivery_uncertain(), "status {status}");
+            assert_eq!(
+                err.to_string(),
+                format!("signaling: POST mediaAnswer answered HTTP {status} {{}}")
+            );
+        }
     }
 
     #[test]

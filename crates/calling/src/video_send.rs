@@ -796,6 +796,31 @@ impl LocalVideo {
         mid
     }
 
+    /// When a negotiated share line is no longer sending (`RecvOnly` or
+    /// `Inactive`), detach our screen track and align its desired direction to
+    /// `RecvOnly` so follow-up `recvonly` offers answer `inactive` (preventing
+    /// ping-pong) while future `sendonly` offers from the peer still answer
+    /// `recvonly` (e.g. after a remote hold).
+    pub fn align_non_sending_share_line(&mut self) {
+        if self.share_live() {
+            return;
+        }
+        let Some(share) = self.share_line() else {
+            return;
+        };
+        if !matches!(
+            share.current_direction(),
+            Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::Inactive)
+        ) {
+            return;
+        }
+        let _ = share.sender().set_track(None);
+        if share.direction() != RtpTransceiverDirection::RecvOnly {
+            let _ = share.set_direction(RtpTransceiverDirection::RecvOnly);
+        }
+        self.share_parameters_pending = false;
+    }
+
     pub fn share_sending(&self) -> bool {
         self.lines
             .as_ref()
