@@ -133,7 +133,7 @@ pub(super) struct CallbackPipes {
 
 pub(super) struct Attached {
     control: TabControl,
-    events: TabEvents,
+    events: Option<TabEvents>,
     script_identifier: String,
     stop_expression: String,
     cleaned: bool,
@@ -150,7 +150,7 @@ pub(super) async fn attach(
     let script_identifier = control.inject_script(&script.worker_source).await?;
     Ok(Attached {
         control,
-        events,
+        events: Some(events),
         script_identifier,
         stop_expression: script.stop_expression(),
         cleaned: false,
@@ -161,6 +161,7 @@ impl Attached {
     pub(super) async fn shutdown(mut self) {
         self.cleaned = true;
         let control = self.control.clone();
+        let events = self.events.take();
         let stop_expression = self.stop_expression.clone();
         let script_identifier = self.script_identifier.clone();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
@@ -172,6 +173,7 @@ impl Attached {
                 control.remove_injected_script(&script_identifier),
             )
             .await;
+            drop(events);
             let _ = done_tx.send(());
         });
         track_pending_cleanup(task);
@@ -211,6 +213,7 @@ impl Drop for Attached {
             return;
         };
         let control = self.control.clone();
+        let events = self.events.take();
         let stop_expression = self.stop_expression.clone();
         let script_identifier = self.script_identifier.clone();
         let cleanup = handle.spawn(async move {
@@ -221,6 +224,7 @@ impl Drop for Attached {
                 control.remove_injected_script(&script_identifier),
             )
             .await;
+            drop(events);
         });
         track_pending_cleanup(cleanup);
     }
@@ -368,7 +372,7 @@ impl Runner {
         self.ensure_and_report().await;
         loop {
             tokio::select! {
-                event = attached.events.recv() => {
+                event = attached.events.as_mut().expect("events present while driving").recv() => {
                     let Some(event) = event else { return DriveEnd::TabLost };
                     if let Some(payload) = event.binding_payload(&self.script.binding_name) {
                         self.forward_payload(payload);
