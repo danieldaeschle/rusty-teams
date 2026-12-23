@@ -32,6 +32,7 @@ use super::call_organizer::{
     spotlight_chip, with_tile_menu,
 };
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
+use super::call_share_prompt::{ShareStart, start_share};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, on_tool_click,
@@ -894,19 +895,27 @@ fn share_items(
         return popup
             .item(
                 PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
-                    move |_, _, cx| {
-                        screen_app.update(cx, |state, cx| {
-                            state.start_portal_share(ShareKind::Screen, cx)
-                        })
+                    move |_, window, cx| {
+                        start_share(
+                            &screen_app,
+                            ShareStart::Portal(ShareKind::Screen),
+                            window,
+                            cx,
+                        )
                     },
                 ),
             )
             .item(
-                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(move |_, _, cx| {
-                    window_app.update(cx, |state, cx| {
-                        state.start_portal_share(ShareKind::Window, cx)
-                    })
-                }),
+                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(
+                    move |_, window, cx| {
+                        start_share(
+                            &window_app,
+                            ShareStart::Portal(ShareKind::Window),
+                            window,
+                            cx,
+                        )
+                    },
+                ),
             );
     }
     let screens = model.screens();
@@ -923,8 +932,8 @@ fn share_items(
         let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        popup = popup.item(item.on_click(move |_, window, cx| {
+            start_share(&app, ShareStart::Source(source.clone()), window, cx)
         }));
     }
     popup = popup.separator().item(PopupMenuItem::label(tr(
@@ -939,8 +948,8 @@ fn share_items(
         let item = share_source_item(label, app, source, IconName::AppWindow, WINDOW_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        popup = popup.item(item.on_click(move |_, window, cx| {
+            start_share(&app, ShareStart::Source(source.clone()), window, cx)
         }));
     }
     popup

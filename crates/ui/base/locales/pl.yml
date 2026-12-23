@@ -718,6 +718,9 @@ calls:
     no_camera: Nie znaleziono kamery
     sharing_when_connected: Udostępnianie rozpocznie się po nawiązaniu połączenia
     no_share_sources: Brak ekranów lub okien do udostępnienia
+    present_instead_title: "Prezentować zamiast tej osoby?"
+    present_instead_detail: "%{name} teraz prezentuje. Jeśli zaczniesz udostępniać, ta prezentacja się zakończy."
+    present_instead_confirm: "Prezentuj"
     no_windows: Nie znaleziono okien
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: Uwzględnij dźwięk komputera

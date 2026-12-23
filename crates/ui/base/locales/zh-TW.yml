@@ -718,6 +718,9 @@ calls:
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
     no_share_sources: 沒有可分享的螢幕或視窗
+    present_instead_title: "改由您簡報？"
+    present_instead_detail: "%{name} 正在簡報。如果您現在分享，該簡報將結束。"
+    present_instead_confirm: "簡報"
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效

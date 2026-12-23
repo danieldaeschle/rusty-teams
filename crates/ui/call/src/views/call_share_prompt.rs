@@ -1,0 +1,87 @@
+use calling::{ShareKind, ShareSource};
+use gpui_kit::component::{
+    WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    dialog::DialogFooter,
+};
+use gpui_kit::*;
+
+use crate::app_state::AppState;
+use crate::i18n::{tr, tr_with};
+
+pub const PRESENT_INSTEAD_TAG: &str = "call-share/present-instead";
+pub const PRESENT_CANCEL_TAG: &str = "call-share/present-cancel";
+
+/// What the user picked in the Share menu.
+#[derive(Clone)]
+pub enum ShareStart {
+    Source(ShareSource),
+    /// The system's own picker asks for the screen or window.
+    Portal(ShareKind),
+}
+
+impl ShareStart {
+    fn run(self, app: &Entity<AppState>, cx: &mut App) {
+        app.update(cx, |state, cx| match self {
+            ShareStart::Source(source) => state.start_call_share(source, cx),
+            ShareStart::Portal(kind) => state.start_portal_share(kind, cx),
+        });
+    }
+}
+
+/// Starts the share, after a question if it takes the presentation from somebody else.
+pub fn start_share(app: &Entity<AppState>, start: ShareStart, window: &mut Window, cx: &mut App) {
+    let replaced = app
+        .read(cx)
+        .call
+        .as_ref()
+        .and_then(|call| Some((call.id, call.model.presenter_to_replace()?)));
+    let Some((call_id, presenter)) = replaced else {
+        start.run(app, cx);
+        return;
+    };
+    let detail = tr_with(
+        "calls.chrome.present_instead_detail",
+        &[("name", presenter.as_str())],
+    );
+    let app = app.clone();
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let app = app.clone();
+        let start = start.clone();
+        let cancel = Button::new("present-cancel")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let present = Button::new("present-instead")
+            .label(tr("calls.chrome.present_instead_confirm"))
+            .primary()
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                // Another call may be in front by now, and the user did not mean that one.
+                let same_call = app
+                    .read(cx)
+                    .call
+                    .as_ref()
+                    .is_some_and(|call| call.id == call_id);
+                if same_call {
+                    start.clone().run(&app, cx);
+                }
+            });
+        alert
+            .title(tr("calls.chrome.present_instead_title"))
+            .description(detail.clone())
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        div()
+                            .debug_selector(|| PRESENT_CANCEL_TAG.into())
+                            .child(cancel),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| PRESENT_INSTEAD_TAG.into())
+                            .child(present),
+                    ),
+            )
+            .on_ok(|_, _, _| false)
+    });
+}

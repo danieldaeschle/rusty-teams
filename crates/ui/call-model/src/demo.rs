@@ -635,7 +635,7 @@ async fn speak_until_hangup(
     people: Vec<Person>,
     mut roster: Vec<RosterEntry>,
     video: bool,
-    sharer: Option<String>,
+    mut sharer: Option<String>,
     scene: DemoScene,
 ) {
     let started = Instant::now();
@@ -723,6 +723,9 @@ async fn speak_until_hangup(
                 Some(CallCommand::SelectCamera(_)) => control.video.finish_camera_pick(),
                 Some(CallCommand::SetMicSettings(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
+                    if sharer.take().is_some() && std::mem::take(&mut sharing) {
+                        control.send(CallUpdate::ScreenShare(None));
+                    }
                     control.send(CallUpdate::LocalShare(Some(source)));
                     if share_sound {
                         control.send(CallUpdate::ShareSound(true));

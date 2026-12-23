@@ -718,6 +718,9 @@ calls:
     no_camera: Nenašla sa žiadna kamera
     sharing_when_connected: Zdieľanie sa začne po pripojení hovoru
     no_share_sources: Nie sú k dispozícii žiadne obrazovky ani okná na zdieľanie
+    present_instead_title: "Prezentovať namiesto toho?"
+    present_instead_detail: "Práve prezentuje %{name}. Ak začnete zdieľať, táto prezentácia sa skončí."
+    present_instead_confirm: "Prezentovať"
     no_windows: Nenašli sa žiadne okná
     lobby_waiting: Čaká sa v čakárni...
     include_computer_sound: Zahrnúť zvuk počítača

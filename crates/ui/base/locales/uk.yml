@@ -718,6 +718,9 @@ calls:
     no_camera: Камеру не знайдено
     sharing_when_connected: Демонстрація почнеться, щойно виклик з’єднається
     no_share_sources: Немає доступних екранів або вікон для демонстрації
+    present_instead_title: "Презентувати натомість?"
+    present_instead_detail: "Зараз презентує %{name}. Якщо ви почнете демонстрацію, ця презентація завершиться."
+    present_instead_confirm: "Презентувати"
     no_windows: Вікон не знайдено
     lobby_waiting: Ви у фойє...
     include_computer_sound: Передавати звук комп’ютера

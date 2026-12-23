@@ -718,6 +718,9 @@ calls:
     no_camera: 未找到摄像头
     sharing_when_connected: 通话接通后将开始共享
     no_share_sources: 没有可共享的屏幕或窗口
+    present_instead_title: "改为由你演示？"
+    present_instead_detail: "%{name} 正在演示。如果你现在共享，该演示将结束。"
+    present_instead_confirm: "演示"
     no_windows: 未找到窗口
     lobby_waiting: 正在大厅中等待…
     include_computer_sound: 包括计算机声音

@@ -718,6 +718,9 @@ calls:
     no_camera: Aucune caméra trouvée
     sharing_when_connected: "Le partage commence une fois l'appel connecté"
     no_share_sources: Aucun écran ni aucune fenêtre disponible pour le partage
+    present_instead_title: "Présenter à la place ?"
+    present_instead_detail: "%{name} présente actuellement. Si vous partagez maintenant, cette présentation prendra fin."
+    present_instead_confirm: "Présenter"
     no_windows: Aucune fenêtre trouvée
     lobby_waiting: En attente dans la salle d'attente…
     include_computer_sound: "Inclure le son de l'ordinateur"
