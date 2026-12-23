@@ -654,6 +654,32 @@ calendar:
     add_calendar: Adicionar calendário
     my_calendars: Meus calendários
     outlook_groups: Grupos
+    people_calendars: "Calendários das pessoas"
+    show_this_only: "Mostrar somente este"
+    hide_calendar: "Ocultar este calendário"
+    people_not_saved: "A alteração não foi salva na sua conta."
+    person_not_loaded: "Não foi possível carregar este calendário."
+    color: "Cor"
+    color_automatic: "Automática"
+    color_custom: "Personalizada"
+    color_hue: "Matiz"
+    color_saturation: "Saturação"
+    color_brightness: "Brilho"
+    move_up: "Mover para cima"
+    move_down: "Mover para baixo"
+    move_to: "Mover para"
+    rename_group: "Renomear"
+    delete_group: "Excluir"
+    delete_group_text: "O grupo %{name} será excluído."
+    new_group: "Novo grupo de calendários"
+    group_name: "Nome do grupo"
+    arrange_by_name: "Organizar por nome"
+    add_from_directory: "Adicionar do diretório"
+    add_from_directory_hint: "Selecione pessoas da sua organização para ver os calendários delas."
+    add_other_calendar: "Outros calendários"
+    merge: "Mesclar"
+    merge_tip: "Mostrar todos os calendários selecionados em uma única exibição"
+    split_tip: "Mostrar calendários lado a lado"
     outlook_no_access: Sem acesso
     show_all: Mostrar todos
     show_fewer: Mostrar menos

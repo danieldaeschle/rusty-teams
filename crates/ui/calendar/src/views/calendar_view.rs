@@ -5,9 +5,9 @@ use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -33,6 +33,7 @@ use crate::call::week_grid::{
     calendar_index, event_look, hour_label, month_shown, week_days,
 };
 use crate::i18n::tr;
+use crate::people_calendars::PeopleCalendars;
 use crate::theme;
 use crate::views::widgets::icon;
 use crate::week::CalendarLoadFailure;
@@ -52,6 +53,10 @@ pub const CALENDAR_HEADER_TAG: &str = "shell/islands/calendar/header";
 pub const CALENDAR_DAY_HEADERS_TAG: &str = "shell/islands/calendar/day-headers";
 pub const CALENDAR_NEW_MEETING_TAG: &str = "shell/islands/calendar/header/new-meeting";
 pub const CALENDAR_SPAN_BUTTON_TAG: &str = "shell/islands/calendar/header/span";
+pub const CALENDAR_MERGE_TAG: &str = "shell/islands/calendar/header/merge";
+pub const PEOPLE_LOADING_TAG: &str = "shell/islands/calendar/people-loading";
+pub const PEOPLE_NOTICE_TAG: &str = "shell/islands/calendar/people-notice";
+pub const CALENDAR_PANELS_TAG: &str = "shell/islands/calendar/panels";
 pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 /// Header widths below which button labels give way to icons (German labels are longest).
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
@@ -80,6 +85,12 @@ const HATCH_GAP: f32 = 2.5;
 const SMALL_TITLE_HEIGHT: f32 = 20.;
 const TODAY_MARK_HEIGHT: f32 = 3.;
 const NOW_DOT_SIZE: f32 = 8.;
+/// Space between two calendars shown side by side.
+const PANEL_GAP: f32 = 12.;
+const PANEL_TITLE_HEIGHT: f32 = 40.;
+/// Narrowest day column with calendars side by side; the grid scrolls sideways below it.
+const PANEL_DAY_WIDTH: f32 = 100.;
+const PANEL_SINGLE_DAY_WIDTH: f32 = 240.;
 const CLOCK_TICK: Duration = Duration::from_secs(30);
 const CHROME_HEIGHT: f32 = HEADER_HEIGHT + DAY_HEADER_HEIGHT + ALL_DAY_HEIGHT;
 const SELECTION_FILL_OPACITY: f32 = 0.24;
@@ -93,10 +104,36 @@ struct SlotDrag {
     anchor: i64,
 }
 
+/// One calendar of the hour grid: the user's own calendars together, or one colleague's.
+struct Panel {
+    /// `None` for the user's own calendars.
+    person: Option<String>,
+    title: String,
+    /// The entries of the shown days are not there yet.
+    loading: bool,
+    color: Hsla,
+    days: Vec<WeekDay>,
+    events: Vec<CalendarEvent>,
+    colors: Vec<Hsla>,
+}
+
+/// Narrowest width of the side by side calendars, hour labels included.
+fn panels_min_width(panels: usize, days: usize, gutter: f32) -> f32 {
+    let day = if days == 1 {
+        PANEL_SINGLE_DAY_WIDTH
+    } else {
+        PANEL_DAY_WIDTH
+    };
+    let gaps = panels.saturating_sub(1) as f32 * PANEL_GAP;
+    gutter + panels as f32 * days as f32 * day + gaps
+}
+
 pub struct CalendarView {
     state: Entity<AppState>,
     calendar: Entity<CalendarState>,
     scroll: ScrollHandle,
+    /// Sideways scroll of the calendars shown side by side.
+    panel_scroll: ScrollHandle,
     follow_now: FollowNow,
     seen_scroll_to_now: u64,
     last_programmatic_offset: f32,
@@ -143,6 +180,7 @@ impl CalendarView {
             state,
             calendar,
             scroll: ScrollHandle::new(),
+            panel_scroll: ScrollHandle::new(),
             follow_now: FollowNow { active: true },
             seen_scroll_to_now: 0,
             last_programmatic_offset: 0.,
@@ -281,11 +319,15 @@ impl CalendarView {
 
     fn on_grid_scroll_wheel(
         &mut self,
-        _event: &ScrollWheelEvent,
+        event: &ScrollWheelEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.follow_now.note_manual_scroll();
+        // Scrolling sideways to another person keeps the grid at the current time.
+        let delta = event.delta.pixel_delta(window.line_height());
+        if scrolls_time(delta) {
+            self.follow_now.note_manual_scroll();
+        }
         if self.slot_drag.is_some() {
             // A wheel turn moves the grid under a still pointer; follow it once the
             // new offset is in.
@@ -508,6 +550,8 @@ impl CalendarView {
             )
     }
 
+    /// `merged` is `None` while there is nothing to merge.
+    #[allow(clippy::too_many_arguments)]
     fn header(
         &self,
         start: NaiveDate,
@@ -516,8 +560,9 @@ impl CalendarView {
         layout: &WeekLayout,
         compact: bool,
         labels: HeaderLabels,
+        merged: Option<bool>,
     ) -> impl IntoElement {
-        let span_state = self.calendar.clone();
+        let (span_state, merge_state) = (self.calendar.clone(), self.calendar.clone());
         let label = |key: &'static str| labels.primary.then(|| tr(key));
         let secondary = |key: &'static str| labels.secondary.then(|| tr(key));
         let (today, back, forward) = (
@@ -601,6 +646,28 @@ impl CalendarView {
                     start
                 },
             )))
+            .children(merged.map(|merged| {
+                Button::new("calendar-merge")
+                    .debug_selector(|| CALENDAR_MERGE_TAG.into())
+                    .small()
+                    .ghost()
+                    .icon(IconName::Layers)
+                    .selected(merged)
+                    .when_some(secondary("calendar.view.merge"), |button, text| {
+                        button.label(text)
+                    })
+                    .tooltip(tr(if merged {
+                        "calendar.view.split_tip"
+                    } else {
+                        "calendar.view.merge_tip"
+                    }))
+                    .on_click(move |_, _, cx| {
+                        merge_state.update(cx, |state, cx| {
+                            state
+                                .update_calendar_behaviour(|prefs| prefs.merge_people = !merged, cx)
+                        })
+                    })
+            }))
             .child(
                 Button::new("calendar-span")
                     .debug_selector(|| CALENDAR_SPAN_BUTTON_TAG.into())
@@ -673,158 +740,270 @@ impl CalendarView {
     }
 
     /// Day number above the full weekday name; today in the accent colour with its bar.
-    fn day_headers(&self, days: &[WeekDay], today: NaiveDate) -> impl IntoElement {
+    fn day_headers(&self, panels: &[Panel], today: NaiveDate) -> impl IntoElement {
         h_flex()
+            .relative()
             .debug_selector(|| CALENDAR_DAY_HEADERS_TAG.into())
             .h(px(DAY_HEADER_HEIGHT))
             .flex_none()
             .border_b_1()
             .border_color(theme::border())
             .child(div().w(px(gutter_width())).flex_none())
-            .children(days.iter().map(|day| {
-                let is_today = day.date == today;
-                let (number_color, name_color) = if is_today {
-                    (theme::accent_text(), theme::accent_text())
-                } else {
-                    (theme::text(), theme::text_soft())
-                };
-                v_flex()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
+            .children(panels.iter().enumerate().map(|(index, panel)| {
+                panel_box(index)
                     .h_full()
-                    .justify_center()
-                    .px(px(12.))
-                    .border_l_1()
-                    .border_color(theme::border())
-                    .when(is_today, |header| {
-                        header.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(TODAY_MARK_HEIGHT))
-                                .bg(theme::accent()),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(px(20.))
-                            .line_height(px(24.))
-                            .text_color(number_color)
-                            .when(is_today, |number| number.font_weight(FontWeight::SEMIBOLD))
-                            .child(format::calendar_day_number(day.date)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(name_color)
-                            .truncate()
-                            .child(weekday_name(day.date.weekday(), WeekdayWidth::Full)),
-                    )
+                    .children(panel.days.iter().map(|day| {
+                        let is_today = day.date == today;
+                        let (number_color, name_color) = if is_today {
+                            (theme::accent_text(), theme::accent_text())
+                        } else {
+                            (theme::text(), theme::text_soft())
+                        };
+                        v_flex()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .justify_center()
+                            .px(px(12.))
+                            .border_l_1()
+                            .border_color(theme::border())
+                            .when(is_today, |header| {
+                                header.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(TODAY_MARK_HEIGHT))
+                                        .bg(theme::accent()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(20.))
+                                    .line_height(px(24.))
+                                    .text_color(number_color)
+                                    .when(is_today, |number| {
+                                        number.font_weight(FontWeight::SEMIBOLD)
+                                    })
+                                    .child(format::calendar_day_number(day.date)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(name_color)
+                                    .truncate()
+                                    .child(weekday_name(day.date.weekday(), WeekdayWidth::Full)),
+                            )
+                    }))
             }))
+            .child(self.pinned_gutter())
     }
 
-    fn all_day_row(
-        &self,
-        days: &[WeekDay],
-        events: &[CalendarEvent],
-        colors: &[Hsla],
-        send_response: bool,
-    ) -> Option<Div> {
+    /// Name of each calendar in its colour, with the X that hides it. A narrow window has no
+    /// calendar list to bring one back, so no X either.
+    fn panel_titles(&self, panels: &[Panel], compact: bool) -> impl IntoElement {
+        h_flex()
+            .relative()
+            .h(px(PANEL_TITLE_HEIGHT))
+            .flex_none()
+            .border_b_1()
+            .border_color(theme::border())
+            .child(div().w(px(gutter_width())).flex_none())
+            .children(panels.iter().enumerate().map(|(index, panel)| {
+                let (state, person) = (self.calendar.clone(), panel.person.clone());
+                panel_box(index)
+                    .h_full()
+                    .items_center()
+                    .border_l_1()
+                    .border_color(theme::border())
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(panel.color)
+                            .child(panel.title.clone()),
+                    )
+                    .when(panel.loading, |title| {
+                        title.child(
+                            div()
+                                .debug_selector(|| PEOPLE_LOADING_TAG.into())
+                                .flex_none()
+                                .px(px(6.))
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(tr("calendar.view.loading")),
+                        )
+                    })
+                    .when(!compact, |title| {
+                        title.child(
+                            Button::new(SharedString::from(format!(
+                                "calendar-panel-close-{}",
+                                panel.person.as_deref().unwrap_or("own")
+                            )))
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Close)
+                            .tooltip(tr("calendar.view.hide_calendar"))
+                            .on_click(move |_, _, cx| {
+                                state.update(cx, |state, cx| match &person {
+                                    Some(id) => state.toggle_person_calendar(id, cx),
+                                    None => state.hide_own_calendars(cx),
+                                })
+                            }),
+                        )
+                    })
+            }))
+            .child(self.pinned_gutter())
+    }
+
+    /// Covers the space over the hour labels while the calendars scroll sideways under it.
+    fn pinned_gutter(&self) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .left(px(self.panel_offset()))
+            .w(px(gutter_width()))
+            .h_full()
+            .bg(theme::surface())
+            .block_mouse_except_scroll()
+    }
+
+    /// How far the calendars are scrolled sideways.
+    fn panel_offset(&self) -> f32 {
+        -f32::from(scroll_offset(&self.panel_scroll).x)
+    }
+
+    fn all_day_row(&self, panels: &[Panel], send_response: bool) -> Option<Div> {
         // Each all-day event, and each timed one of a day or longer, is one bar over the days it
         // covers. As in Teams, the bar shows no start time here; the month view's bar does.
-        let bars = all_day_bars(days);
-        let lanes = all_day_lanes(&bars);
+        let bars: Vec<_> = panels
+            .iter()
+            .map(|panel| all_day_bars(&panel.days))
+            .collect();
+        let lanes = bars
+            .iter()
+            .map(|bars| all_day_lanes(bars))
+            .max()
+            .unwrap_or(0);
         if lanes == 0 {
             return None;
         }
         let chip_height = ALL_DAY_HEIGHT - 2. * BLOCK_GAP;
         let pitch = chip_height + BLOCK_GAP;
-        let columns = days.len() as f32;
         let height = BLOCK_GAP + lanes as f32 * pitch;
         Some(
             h_flex()
+                .relative()
                 .flex_none()
                 .border_b_1()
                 .border_color(theme::border())
                 .child(div().w(px(gutter_width())).flex_none())
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(height))
-                        .child(h_flex().size_full().children(days.iter().map(|_| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .border_l_1()
-                                .border_color(theme::border())
-                        })))
-                        .children(bars.iter().filter_map(|bar| {
-                            let event = events.get(bar.event_index)?.clone();
-                            let color = *colors.get(bar.event_index)?;
-                            let look = event_look(&event);
-                            let open_state = self.calendar.clone();
-                            let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
-                            // Day-qualified id: a multi-day event has one bar per week.
-                            let id = SharedString::from(format!(
-                                "calendar-all-day-{}-{}",
-                                event.object_id,
-                                days.get(bar.first)?.date
-                            ));
-                            Some(
+                .children(
+                    panels
+                        .iter()
+                        .zip(&bars)
+                        .enumerate()
+                        .map(|(index, (panel, bars))| {
+                            let Panel {
+                                days,
+                                events,
+                                colors,
+                                ..
+                            } = panel;
+                            let columns = days.len() as f32;
+                            panel_box(index).child(
                                 div()
-                                    .absolute()
-                                    .top(px(BLOCK_GAP + bar.lane as f32 * pitch))
-                                    .left(relative(bar.first as f32 / columns))
-                                    .w(relative((bar.last - bar.first + 1) as f32 / columns))
-                                    .px(px(BLOCK_GAP))
-                                    .child(
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(height))
+                                    .child(h_flex().size_full().children(days.iter().map(|_| {
                                         div()
-                                            .id(id)
-                                            .h(px(chip_height))
-                                            .flex()
-                                            .items_center()
-                                            .overflow_hidden()
-                                            .rounded(px(6.))
-                                            .bg(event_fill(look, color))
-                                            .cursor_pointer()
-                                            .when(look == EventLook::OutOfOffice, |chip| {
-                                                chip.child(hatched_bar(theme::out_of_office()))
-                                            })
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .px(px(6.))
-                                                    .text_size(px(12.))
-                                                    .truncate()
-                                                    .child(event_title(&event)),
-                                            )
-                                            .on_click(move |_, window, cx| {
-                                                open_calendar_event(
-                                                    open_state.clone(),
-                                                    event.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })
-                                            .context_menu(move |menu, _, _| {
-                                                event_menu(
-                                                    menu,
-                                                    &menu_state,
-                                                    &menu_event,
-                                                    send_response,
-                                                )
-                                            }),
-                                    ),
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .border_l_1()
+                                            .border_color(theme::border())
+                                    })))
+                                    .children(bars.iter().filter_map(|bar| {
+                                        let event = events.get(bar.event_index)?.clone();
+                                        let color = *colors.get(bar.event_index)?;
+                                        let look = event_look(&event);
+                                        let open_state = self.calendar.clone();
+                                        let (menu_state, menu_event) =
+                                            (self.calendar.clone(), event.clone());
+                                        // Day-qualified id: a multi-day event has one bar per week.
+                                        let id = SharedString::from(format!(
+                                            "calendar-all-day-{}-{}",
+                                            event.object_id,
+                                            days.get(bar.first)?.date
+                                        ));
+                                        Some(
+                                            div()
+                                                .absolute()
+                                                .top(px(BLOCK_GAP + bar.lane as f32 * pitch))
+                                                .left(relative(bar.first as f32 / columns))
+                                                .w(relative(
+                                                    (bar.last - bar.first + 1) as f32 / columns,
+                                                ))
+                                                .px(px(BLOCK_GAP))
+                                                .child(
+                                                    div()
+                                                        .id(id)
+                                                        .h(px(chip_height))
+                                                        .flex()
+                                                        .items_center()
+                                                        .overflow_hidden()
+                                                        .rounded(px(6.))
+                                                        .bg(event_fill(look, color))
+                                                        .cursor_pointer()
+                                                        .when(
+                                                            look == EventLook::OutOfOffice,
+                                                            |chip| {
+                                                                chip.child(hatched_bar(
+                                                                    theme::out_of_office(),
+                                                                ))
+                                                            },
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .px(px(6.))
+                                                                .text_size(px(12.))
+                                                                .truncate()
+                                                                .child(event_title(&event)),
+                                                        )
+                                                        .on_click(move |_, window, cx| {
+                                                            open_calendar_event(
+                                                                open_state.clone(),
+                                                                event.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        })
+                                                        .context_menu(move |menu, _, _| {
+                                                            event_menu(
+                                                                menu,
+                                                                &menu_state,
+                                                                &menu_event,
+                                                                send_response,
+                                                            )
+                                                        }),
+                                                ),
+                                        )
+                                    })),
                             )
-                        })),
-                ),
+                        }),
+                )
+                .child(self.pinned_gutter()),
         )
     }
 
@@ -946,9 +1125,7 @@ impl CalendarView {
     #[allow(clippy::too_many_arguments)]
     fn grid(
         &self,
-        days: &[WeekDay],
-        events: &[CalendarEvent],
-        colors: &[Hsla],
+        panels: &[Panel],
         layout: &WeekLayout,
         work_minutes: (i64, i64),
         today: NaiveDate,
@@ -965,7 +1142,9 @@ impl CalendarView {
             local.hour() * 60 + local.minute()
         };
         let now_top = now_minute as f32 / 60. * row;
-        let today_shown = days.iter().any(|day| day.date == today);
+        let today_shown = panels
+            .iter()
+            .any(|panel| panel.days.iter().any(|day| day.date == today));
         let minute_y = |minute: i64| minute as f32 / 60. * row;
         let selection = self.slot_selection;
         let dragging = self.slot_drag.is_some();
@@ -974,6 +1153,7 @@ impl CalendarView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             .track_focus(&self.grid_focus)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
@@ -996,117 +1176,129 @@ impl CalendarView {
             .when(dragging, |grid| grid.child(self.slot_drag_listener(cx)))
             .child(
                 h_flex()
+                    .relative()
                     .h(px(total_height))
                     .w_full()
-                    .child(
-                        v_flex()
-                            .w(px(gutter_width()))
-                            .flex_none()
-                            .children((0..24).map(|hour| {
-                                div()
-                                    .h(px(row))
-                                    .pt(px(2.))
-                                    .pr(px(8.))
-                                    .flex()
-                                    .justify_end()
-                                    .text_size(px(11.))
-                                    .text_color(theme::text_muted())
-                                    .when(hour > 0, |label| {
-                                        label.child(hour_label(hour, twelve_hour))
-                                    })
-                            })),
-                    )
-                    .children(days.iter().map(|day| {
-                        let work_day = layout.is_work_day(day.date.weekday());
-                        let (work_start, work_end) = work_minutes;
-                        let shade = |top: f32, height: f32| {
-                            div()
-                                .absolute()
-                                .top(px(top))
-                                .left_0()
-                                .right_0()
-                                .h(px(height))
-                                .bg(theme::background().opacity(OFF_HOURS_OPACITY))
-                        };
-                        let shading = if work_day {
-                            vec![
-                                shade(0., minute_y(work_start)),
-                                shade(minute_y(work_end), total_height - minute_y(work_end)),
-                            ]
-                        } else {
-                            vec![shade(0., total_height)]
-                        };
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
+                    .child(div().w(px(gutter_width())).flex_none())
+                    .children(panels.iter().enumerate().map(|(index, panel)| {
+                        let own = panel.person.is_none();
+                        panel_box(index)
                             .h_full()
-                            .border_l_1()
-                            .border_color(theme::border())
-                            .child(self.slot_layer(day.date, cx))
-                            .children(shading)
-                            .children((1..24 * steps).map(|step| {
-                                let line = div()
-                                    .absolute()
-                                    .top(px(step as f32 * row / steps as f32))
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(1.));
-                                if step % steps == 0 {
-                                    line.bg(theme::border())
-                                } else {
-                                    line.bg(theme::border().opacity(MINOR_LINE_OPACITY))
-                                }
-                            }))
-                            .children(
-                                selection
-                                    .filter(|selection| selection.date == day.date)
-                                    .map(|selection| self.selection_block(&selection)),
-                            )
-                            .children(day.blocks.iter().map(|block| {
-                                self.event_block(
-                                    block,
-                                    &events[block.event_index],
-                                    colors[block.event_index],
-                                    day.date,
-                                    send_response,
-                                )
-                            }))
-                            .when(today_shown && day.date != today, |column| {
-                                column.child(
+                            .children(panel.days.iter().map(|day| {
+                                let work_day = layout.is_work_day(day.date.weekday());
+                                let (work_start, work_end) = work_minutes;
+                                let shade = |top: f32, height: f32| {
                                     div()
                                         .absolute()
-                                        .top(px(now_top))
+                                        .top(px(top))
                                         .left_0()
                                         .right_0()
-                                        .h(px(1.))
-                                        .bg(theme::accent().opacity(NOW_ELSEWHERE_OPACITY)),
-                                )
-                            })
-                            .when(day.date == today, |column| {
-                                column
-                                    .child(
-                                        div()
+                                        .h(px(height))
+                                        .bg(theme::background().opacity(OFF_HOURS_OPACITY))
+                                };
+                                let shading = if work_day {
+                                    vec![
+                                        shade(0., minute_y(work_start)),
+                                        shade(
+                                            minute_y(work_end),
+                                            total_height - minute_y(work_end),
+                                        ),
+                                    ]
+                                } else {
+                                    vec![shade(0., total_height)]
+                                };
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .border_l_1()
+                                    .border_color(theme::border())
+                                    // New meetings go into the user's own calendar.
+                                    .when(own, |column| column.child(self.slot_layer(day.date, cx)))
+                                    .children(shading)
+                                    .children((1..24 * steps).map(|step| {
+                                        let line = div()
                                             .absolute()
-                                            .top(px(now_top - 1.))
+                                            .top(px(step as f32 * row / steps as f32))
                                             .left_0()
                                             .right_0()
-                                            .h(px(2.))
-                                            .bg(theme::accent()),
+                                            .h(px(1.));
+                                        if step % steps == 0 {
+                                            line.bg(theme::border())
+                                        } else {
+                                            line.bg(theme::border().opacity(MINOR_LINE_OPACITY))
+                                        }
+                                    }))
+                                    .children(
+                                        selection
+                                            .filter(|selection| own && selection.date == day.date)
+                                            .map(|selection| self.selection_block(&selection)),
                                     )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .top(px(now_top - NOW_DOT_SIZE / 2.))
-                                            .left_0()
-                                            .size(px(NOW_DOT_SIZE))
-                                            .rounded_full()
-                                            .bg(theme::accent()),
-                                    )
-                            })
-                    })),
+                                    .children(day.blocks.iter().map(|block| {
+                                        self.event_block(
+                                            block,
+                                            &panel.events[block.event_index],
+                                            panel.colors[block.event_index],
+                                            day.date,
+                                            send_response,
+                                        )
+                                    }))
+                                    .when(today_shown && day.date != today, |column| {
+                                        column.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(now_top))
+                                                .left_0()
+                                                .right_0()
+                                                .h(px(1.))
+                                                .bg(theme::accent().opacity(NOW_ELSEWHERE_OPACITY)),
+                                        )
+                                    })
+                                    .when(day.date == today, |column| {
+                                        column
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(now_top - 1.))
+                                                    .left_0()
+                                                    .right_0()
+                                                    .h(px(2.))
+                                                    .bg(theme::accent()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(now_top - NOW_DOT_SIZE / 2.))
+                                                    .left_0()
+                                                    .size(px(NOW_DOT_SIZE))
+                                                    .rounded_full()
+                                                    .bg(theme::accent()),
+                                            )
+                                    })
+                            }))
+                    }))
+                    .child(self.pinned_gutter().children((0..24).map(|hour| {
+                        div()
+                            .h(px(row))
+                            .pt(px(2.))
+                            .pr(px(8.))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(11.))
+                            .text_color(theme::text_muted())
+                            .when(hour > 0, |label| label.child(hour_label(hour, twelve_hour)))
+                    }))),
             )
     }
+}
+
+/// One calendar's share of a row; every row uses it, so the columns line up.
+fn panel_box(index: usize) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .when(index > 0, |panel| panel.ml(px(PANEL_GAP)))
 }
 
 /// Width of the column of hour labels.
@@ -1164,15 +1356,7 @@ fn load_notices(
 ) -> Vec<Div> {
     let mut rows = Vec::new();
     if loading {
-        rows.push(
-            h_flex()
-                .flex_none()
-                .px(px(16.))
-                .pb(px(6.))
-                .text_size(px(12.))
-                .text_color(theme::text_muted())
-                .child(tr("calendar.view.loading")),
-        );
+        rows.push(loading_line(tr("calendar.view.loading")));
     }
     for failure in failures {
         let action = state.clone();
@@ -1184,48 +1368,103 @@ fn load_notices(
         } else {
             tr("common.retry")
         };
-        rows.push(
-            h_flex()
-                .flex_none()
-                .mx(px(16.))
-                .mb(px(6.))
-                .px(px(12.))
-                .py(px(6.))
-                .gap(px(12.))
-                .items_center()
-                .rounded(px(6.))
-                .bg(theme::red_tint())
-                .text_size(px(13.))
-                .text_color(theme::text())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(crate::i18n::tr_args("calendar.view.source_failed", &args)),
-                )
-                .child(
-                    Button::new(SharedString::from(format!(
-                        "calendar-retry-{}",
-                        failure.source.label()
-                    )))
-                    .xsmall()
-                    .outline()
-                    .label(label)
-                    .tooltip(failure.message.clone())
-                    .on_click(move |_, _, cx| {
-                        action.update(cx, |state, cx| {
-                            if sign_in {
-                                state.connect_google_calendar(cx);
-                            } else {
-                                state.retry_calendar_week(cx);
-                            }
-                        })
-                    }),
-                ),
-        );
+        rows.push(failure_notice(
+            crate::i18n::tr_args("calendar.view.source_failed", &args),
+            Button::new(SharedString::from(format!(
+                "calendar-retry-{}",
+                failure.source.label()
+            )))
+            .label(label)
+            .tooltip(failure.message.clone())
+            .on_click(move |_, _, cx| {
+                action.update(cx, |state, cx| {
+                    if sign_in {
+                        state.connect_google_calendar(cx);
+                    } else {
+                        state.retry_calendar_week(cx);
+                    }
+                })
+            }),
+        ));
     }
     rows
+}
+
+fn loading_line(text: String) -> Div {
+    h_flex()
+        .flex_none()
+        .px(px(16.))
+        .pb(px(6.))
+        .text_size(px(12.))
+        .text_color(theme::text_muted())
+        .child(div().min_w_0().truncate().child(text))
+}
+
+/// Whose entries are on their way, for one grid without the list pane: neither a title nor a
+/// row marks them there.
+fn people_loading(people: &PeopleCalendars) -> Option<Div> {
+    let names: Vec<&str> = people
+        .selected()
+        .filter(|person| people.loading(&person.id))
+        .map(|person| person.name.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        loading_line(format!(
+            "{}: {}",
+            names.join(", "),
+            tr("calendar.view.loading")
+        ))
+        .debug_selector(|| PEOPLE_LOADING_TAG.into())
+    })
+}
+
+fn failure_notice(message: String, button: Button) -> Div {
+    h_flex()
+        .flex_none()
+        .mx(px(16.))
+        .mb(px(6.))
+        .px(px(12.))
+        .py(px(6.))
+        .gap(px(12.))
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::red_tint())
+        .text_size(px(13.))
+        .text_color(theme::text())
+        .child(div().flex_1().min_w_0().truncate().child(message))
+        .child(button.xsmall().outline())
+}
+
+/// What did not load of the people's calendars. The list pane marks it; without the pane, a
+/// person whose entries are missing would look free.
+fn people_notice(calendar: &Entity<CalendarState>, people: &PeopleCalendars) -> Option<Div> {
+    let mut missing: Vec<String> = people
+        .selected()
+        .filter(|person| people.week(&person.id).is_some_and(|week| week.failed))
+        .map(|person| person.name.clone())
+        .collect();
+    if people.list_failed {
+        missing.insert(0, tr("calendar.view.people_calendars"));
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    let source = std::collections::HashMap::from([("source".to_owned(), missing.join(", "))]);
+    let calendar = calendar.clone();
+    let notice = failure_notice(
+        crate::i18n::tr_args("calendar.view.source_failed", &source),
+        Button::new("calendar-retry-people")
+            .label(tr("common.retry"))
+            .on_click(move |_, _, cx| {
+                calendar.update(cx, |state, cx| state.retry_calendar_week(cx))
+            }),
+    );
+    Some(notice.debug_selector(|| PEOPLE_NOTICE_TAG.into()))
+}
+
+/// A sideways turn does not count, nor a touch that only stops a running scroll.
+fn scrolls_time(delta: Point<Pixels>) -> bool {
+    delta != Point::default() && delta.y.abs() >= delta.x.abs()
 }
 
 pub(super) fn event_menu(
@@ -1382,10 +1621,15 @@ impl Render for CalendarView {
         self.sync_follow_from_state(window, cx);
         let state = self.calendar.read(cx);
         let start = state.calendar_start();
-        let events = state.calendar_week.events.clone();
+        let own_hidden = state.calendar_prefs.own_hidden;
+        let (events, failures) = if own_hidden {
+            (Vec::new(), Vec::new())
+        } else {
+            let week = &state.calendar_week;
+            (week.events.clone(), week.failures.clone())
+        };
         let send_response = state.rsvp_send_response;
-        let failures = state.calendar_week.failures.clone();
-        let loading = state.calendar_week.loading && events.is_empty();
+        let loading = state.calendar_week.loading && events.is_empty() && !own_hidden;
         let span = state.calendar_week.span;
         let layout = state.calendar_layout();
         let dates = state.calendar_dates();
@@ -1408,8 +1652,73 @@ impl Render for CalendarView {
                     .unwrap_or_else(|| theme::calendar_color(calendar_index(event, &accounts)))
             })
             .collect();
+        let own_shown = state.own_calendars_shown();
+        let merged = state.calendar_prefs.merge_people;
+        // The month always has one grid.
+        let one_grid = merged || span == CalendarSpan::Month;
+        let mut panels = Vec::new();
+        let person_colors = state.people_calendars.colors();
+        for (person, color) in state.people_calendars.list.people.iter().zip(person_colors) {
+            if !person.selected {
+                continue;
+            }
+            let mut person_events = state
+                .people_calendars
+                .week(&person.id)
+                .map(|week| week.events.clone())
+                .unwrap_or_default();
+            if one_grid {
+                // Only the name tells whose meeting it is.
+                for event in &mut person_events {
+                    event.calendar_name = Some(person.name.clone());
+                }
+            }
+            let color = theme::color(color);
+            panels.push(Panel {
+                person: Some(person.id.clone()),
+                title: person.name.clone(),
+                loading: state.people_calendars.loading(&person.id),
+                color,
+                days: week_days(&person_events, &dates, Local),
+                colors: vec![color; person_events.len()],
+                events: person_events,
+            });
+        }
+        let people_shown = !panels.is_empty();
+        let side_by_side = people_shown && !one_grid;
+        let (days, events, colors) = if one_grid && people_shown {
+            let (mut events, mut colors) = (events, colors);
+            for mut panel in panels.drain(..) {
+                events.append(&mut panel.events);
+                colors.append(&mut panel.colors);
+            }
+            (week_days(&events, &dates, Local), events, colors)
+        } else {
+            (days, events, colors)
+        };
+        if own_shown || !side_by_side {
+            panels.insert(
+                0,
+                Panel {
+                    person: None,
+                    title: tr("calendar.view.title"),
+                    loading: false,
+                    color: theme::accent_text(),
+                    days: days.clone(),
+                    events: events.clone(),
+                    colors: colors.clone(),
+                },
+            );
+        }
+        let panels_width = panels_min_width(panels.len(), dates.len(), gutter_width());
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
+        let people_notice = (!show_picker)
+            .then(|| people_notice(&self.calendar, &state.people_calendars))
+            .flatten();
+        let people_loading = (one_grid && !show_picker)
+            .then(|| people_loading(&state.people_calendars))
+            .flatten();
         // Width left for the header: window minus rail, island gaps and the pane.
         let header_width = window_width
             - app_ui_kit::layout::rail_space(window_width)
@@ -1420,6 +1729,16 @@ impl Render for CalendarView {
                 0.
             };
         let labels = header_labels(header_width);
+        // Fewer or wider calendars shorten the sideways scroll only after this frame is laid
+        // out. The hour labels were placed for the old offset, so draw them again.
+        let drawn_offset = self.panel_offset();
+        if drawn_offset != 0. {
+            cx.on_next_frame(window, move |view, _, cx| {
+                if view.panel_offset() != drawn_offset {
+                    cx.notify();
+                }
+            });
+        }
         h_flex()
             .debug_selector(|| "shell/islands/calendar".into())
             .flex_1()
@@ -1437,8 +1756,19 @@ impl Render for CalendarView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.header(start, span, &dates, &layout, compact, labels))
+                    .child(self.header(
+                        start,
+                        span,
+                        &dates,
+                        &layout,
+                        compact,
+                        labels,
+                        // Nothing to merge in the month or without people.
+                        (people_shown && span != CalendarSpan::Month).then_some(merged),
+                    ))
                     .children(load_notices(&self.calendar, &failures, loading))
+                    .children(people_loading)
+                    .children(people_notice)
                     .children(meeting_proposal_cards(cx))
                     .map(|calendar| {
                         if span == CalendarSpan::Month {
@@ -1453,20 +1783,39 @@ impl Render for CalendarView {
                                 send_response,
                             ))
                         } else {
-                            calendar
-                                .child(self.day_headers(&days, today))
-                                .children(self.all_day_row(&days, &events, &colors, send_response))
+                            let rows = v_flex()
+                                .size_full()
+                                .min_w_0()
+                                .when(side_by_side, |rows| {
+                                    rows.flex_none()
+                                        .min_w(px(panels_width))
+                                        .child(self.panel_titles(&panels, compact))
+                                })
+                                .child(self.day_headers(&panels, today))
+                                .children(self.all_day_row(&panels, send_response))
                                 .child(self.grid(
-                                    &days,
-                                    &events,
-                                    &colors,
+                                    &panels,
                                     &layout,
                                     work_minutes,
                                     today,
                                     now,
                                     send_response,
                                     cx,
-                                ))
+                                ));
+                            calendar.child(
+                                h_flex()
+                                    .id("calendar-panels")
+                                    .debug_selector(|| CALENDAR_PANELS_TAG.into())
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .overflow_x_scroll()
+                                    .restrict_scroll_to_axis()
+                                    .track_scroll(&self.panel_scroll)
+                                    // The hour labels move against the scroll to stay in place.
+                                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                                    .child(rows),
+                            )
                         }
                     }),
             )
@@ -1478,6 +1827,14 @@ mod tests {
     use super::{SlotSelection, header_labels, shortened_form, source_label};
     use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
     use chatsvc::{CalendarEvent, CalendarSource};
+
+    #[test]
+    fn only_a_turn_up_or_down_leaves_the_current_time() {
+        let turn =
+            |x: f32, y: f32| super::scrolls_time(gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y)));
+        assert!(turn(0., 3.) && turn(-2., -3.));
+        assert!(!turn(4., 1.) && !turn(0., 0.));
+    }
 
     #[test]
     fn another_outlook_calendar_shows_its_name_unless_the_default_has_the_meeting() {

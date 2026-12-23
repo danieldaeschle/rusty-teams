@@ -1127,6 +1127,32 @@ calendar:
     add_calendar: Add calendar
     my_calendars: My calendars
     outlook_groups: Groups
+    people_calendars: "People's calendars"
+    show_this_only: "Show this only"
+    hide_calendar: "Hide this calendar"
+    people_not_saved: "The change was not saved to your account."
+    person_not_loaded: "This calendar could not be loaded."
+    color: "Color"
+    color_automatic: "Automatic"
+    color_custom: "Custom"
+    color_hue: "Hue"
+    color_saturation: "Saturation"
+    color_brightness: "Brightness"
+    move_up: "Move up"
+    move_down: "Move down"
+    move_to: "Move to"
+    rename_group: "Rename"
+    delete_group: "Delete"
+    delete_group_text: "The group %{name} will be deleted."
+    new_group: "New calendar group"
+    group_name: "Group name"
+    arrange_by_name: "Arrange by name"
+    add_from_directory: "Add from directory"
+    add_from_directory_hint: "Select people from your organization to see their calendars."
+    add_other_calendar: "Other calendars"
+    merge: "Merge"
+    merge_tip: "Show all selected calendars in one view"
+    split_tip: "Show calendars side by side"
     outlook_no_access: No access
     show_all: Show all
     show_fewer: Show fewer

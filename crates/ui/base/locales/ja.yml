@@ -1086,6 +1086,32 @@ calendar:
     add_calendar: 予定表を追加
     my_calendars: 自分の予定表
     outlook_groups: グループ
+    people_calendars: "ユーザーの予定表"
+    show_this_only: "これのみを表示"
+    hide_calendar: "この予定表を非表示"
+    people_not_saved: "変更をアカウントに保存できませんでした。"
+    person_not_loaded: "この予定表を読み込めませんでした。"
+    color: "色"
+    color_automatic: "自動"
+    color_custom: "カスタム"
+    color_hue: "色相"
+    color_saturation: "彩度"
+    color_brightness: "明るさ"
+    move_up: "上へ移動"
+    move_down: "下へ移動"
+    move_to: "移動先"
+    rename_group: "名前の変更"
+    delete_group: "削除"
+    delete_group_text: "グループ %{name} が削除されます。"
+    new_group: "新しい予定表グループ"
+    group_name: "グループ名"
+    arrange_by_name: "名前順に並べ替え"
+    add_from_directory: "ディレクトリから追加"
+    add_from_directory_hint: "組織のユーザーを選択して予定表を表示します。"
+    add_other_calendar: "その他の予定表"
+    merge: "統合"
+    merge_tip: "選択したすべての予定表を1つのビューに表示"
+    split_tip: "予定表を並べて表示"
     outlook_no_access: アクセス権なし
     show_all: すべて表示
     show_fewer: 表示を減らす

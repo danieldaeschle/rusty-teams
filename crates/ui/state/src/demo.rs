@@ -1252,6 +1252,7 @@ pub fn room_schedules(
         .iter()
         .map(|address| chatsvc::PersonSchedule {
             email: address.clone(),
+            items: Vec::new(),
             busy: (address == TAKEN_ROOM)
                 .then(|| chatsvc::BusyTime {
                     start,

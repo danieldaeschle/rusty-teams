@@ -16,6 +16,7 @@ pub mod accounts;
 pub mod events;
 pub mod ics_sync;
 pub mod outlook_calendar_sync;
+pub mod people_calendars;
 pub mod settings;
 #[cfg(test)]
 mod test_support;
@@ -33,6 +34,7 @@ use crate::app_state::{AppEvent, AppState, CalendarRequest, Mode};
 use crate::backend::Engine;
 use crate::call::CallLauncher;
 use crate::call::calendar_prefs::{CalendarPrefs, load_calendar_prefs};
+use crate::people_calendars::PeopleCalendars;
 use crate::week::CalendarWeek;
 
 /// The card of [`CalendarState::take_calendar_event_peek_request`] should open.
@@ -60,6 +62,7 @@ pub struct CalendarState {
     deletes_under_way: Vec<events::DeleteUnderWay>,
     pub calendar_week: CalendarWeek,
     cache_writer: Arc<week::CacheWriter>,
+    pub people_calendars: PeopleCalendars,
     pub calendar_prefs: CalendarPrefs,
     /// Month the mini month shows after the user moved it; `None` follows the grid.
     calendar_mini_month: Option<chrono::NaiveDate>,
@@ -118,6 +121,7 @@ impl CalendarState {
             deletes_under_way: Vec::new(),
             calendar_week: CalendarWeek::with_span(calendar_prefs.initial_span()),
             cache_writer: Default::default(),
+            people_calendars: PeopleCalendars::default(),
             calendar_prefs,
             calendar_mini_month: None,
             calendar_expanded_groups: Vec::new(),

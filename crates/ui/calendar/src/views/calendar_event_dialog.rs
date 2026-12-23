@@ -117,7 +117,12 @@ impl EventPeek {
         let expanded = calendar.read(cx).calendar_prefs.open_expanded;
         let watched = state.clone();
         // The grid holds the details, `AppState` the agenda and the people.
-        let calendar_observation = cx.observe(&calendar, |this, _, cx| {
+        let calendar_observation = cx.observe(&calendar, |this, calendar, cx| {
+            // The card has its own copy of what the person changed or no longer shares.
+            if calendar.read(cx).people_calendars.outdated(&this.event) {
+                this.close(cx);
+                return;
+            }
             this.pull_event(cx);
             this.request_avatars(cx);
             cx.notify();
@@ -1762,11 +1767,21 @@ impl Render for EventPeek {
 
 pub fn open_calendar_event(
     state: Entity<CalendarState>,
-    event: CalendarEvent,
+    mut event: CalendarEvent,
     _: &mut Window,
     cx: &mut App,
 ) {
-    state.update(cx, |state, cx| state.request_calendar_event_peek(event, cx));
+    state.update(cx, |state, cx| {
+        // Side by side a colleague's entry carries no name; its card has to say whose it is.
+        if event.calendar_name.is_none() {
+            let people = &state.people_calendars.list.people;
+            event.calendar_name = people
+                .iter()
+                .find(|person| event.calendar_id.as_deref() == Some(&person.id))
+                .map(|person| person.name.clone());
+        }
+        state.request_calendar_event_peek(event, cx)
+    });
 }
 
 #[cfg(test)]
