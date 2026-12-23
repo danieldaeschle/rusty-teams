@@ -46,6 +46,85 @@ pub struct GpuOpenInfo {
     pub reused: bool,
 }
 
+/// Structured lifecycle transition emitted by [`GpuCompositorController`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompositorEvent {
+    /// GPU compositor became active on an adapter (freshly opened or reused shared context).
+    Active { adapter_name: String, reused: bool },
+    /// First timeout in a streak; falling back to CPU while the in-flight submission finishes.
+    TimeoutFallback,
+    /// Entered temporary CPU-fallback cooldown.
+    CooldownEntered { duration: Duration, reason: String },
+    /// Recovered back to GPU compositing after a cooldown probe succeeded.
+    Recovered { adapter_name: String },
+    /// Shared GPU context marked failed so the next probe rebuilds the GPU device.
+    DeviceRebuildTriggered { reason: String },
+    /// GPU compositing is permanently disabled.
+    Disabled { reason: String },
+}
+
+impl CompositorEvent {
+    /// Whether this transition should be logged at `warn` level rather than `info`.
+    pub fn is_warning(&self) -> bool {
+        !matches!(self, Self::Active { .. } | Self::Recovered { .. })
+    }
+
+    /// Concise detail string recorded in the call report `Timeline`.
+    pub fn timeline_detail(&self) -> String {
+        match self {
+            Self::Active {
+                adapter_name,
+                reused: true,
+            } => format!("active on {adapter_name} (reused)"),
+            Self::Active {
+                adapter_name,
+                reused: false,
+            } => format!("active on {adapter_name} (opened)"),
+            Self::TimeoutFallback => {
+                "GPU wait timed out, falling back to CPU temporarily".to_owned()
+            }
+            Self::CooldownEntered { duration, reason } => {
+                format!("cooldown {}s ({reason})", duration.as_secs())
+            }
+            Self::Recovered { adapter_name } => format!("recovered on {adapter_name}"),
+            Self::DeviceRebuildTriggered { reason } => {
+                format!("device rebuild triggered ({reason})")
+            }
+            Self::Disabled { reason } => format!("disabled ({reason})"),
+        }
+    }
+
+    /// Concise line for `stderr` and `diagnostics.log`.
+    pub fn stderr_line(&self) -> String {
+        match self {
+            Self::Active {
+                adapter_name,
+                reused,
+            } => activation_message(&GpuOpenInfo {
+                adapter_name: adapter_name.clone(),
+                reused: *reused,
+            }),
+            Self::TimeoutFallback => {
+                "camera effects: GPU compositor timed out on a frame, using CPU temporarily"
+                    .to_owned()
+            }
+            Self::CooldownEntered { duration, reason } => format!(
+                "camera effects: GPU compositor cooling down for {}s ({reason})",
+                duration.as_secs()
+            ),
+            Self::Recovered { adapter_name } => {
+                format!("camera effects: GPU compositor recovered on {adapter_name}")
+            }
+            Self::DeviceRebuildTriggered { reason } => {
+                format!("camera effects: GPU compositor scheduling device rebuild ({reason})")
+            }
+            Self::Disabled { reason } => {
+                format!("camera effects: composing on the CPU, {reason}")
+            }
+        }
+    }
+}
+
 /// Platform-neutral GPU camera compositor backend.
 pub trait GpuCompositor: Send + 'static {
     /// Metadata about the adapter and whether the shared GPU context was reused.
@@ -145,6 +224,7 @@ pub struct GpuCompositorController {
     consecutive_timeouts: u32,
     failed_probes: u32,
     cooldown_tier: usize,
+    events: Vec<CompositorEvent>,
 }
 
 impl GpuCompositorController {
@@ -173,6 +253,7 @@ impl GpuCompositorController {
             consecutive_timeouts: 0,
             failed_probes: 0,
             cooldown_tier: 0,
+            events: Vec::new(),
         }
     }
 
@@ -190,6 +271,7 @@ impl GpuCompositorController {
             consecutive_timeouts: 0,
             failed_probes: 0,
             cooldown_tier: 0,
+            events: Vec::new(),
         }
     }
 
@@ -206,7 +288,13 @@ impl GpuCompositorController {
             consecutive_timeouts: 0,
             failed_probes: 0,
             cooldown_tier: 0,
+            events: Vec::new(),
         }
+    }
+
+    /// Drains all structured lifecycle events emitted since the last call.
+    pub fn drain_events(&mut self) -> Vec<CompositorEvent> {
+        std::mem::take(&mut self.events)
     }
 
     /// Permanently disables GPU compositing for this controller instance.
@@ -317,12 +405,16 @@ impl GpuCompositorController {
                 Ok(GpuPollStatus::Pending) => {
                     let now = self.clock.now();
                     if now.saturating_duration_since(submitted_at) > IN_FLIGHT_MAX_WAIT {
-                        eprintln!(
-                            "camera effects: GPU submission still in flight past {} s, cooling down on CPU",
-                            IN_FLIGHT_MAX_WAIT.as_secs()
-                        );
                         self.consecutive_timeouts = 0;
-                        self.enter_cooldown(Some(gpu), Some(submitted_at), now);
+                        self.enter_cooldown(
+                            Some(gpu),
+                            Some(submitted_at),
+                            now,
+                            format!(
+                                "GPU submission still in flight past {}s",
+                                IN_FLIGHT_MAX_WAIT.as_secs()
+                            ),
+                        );
                     } else {
                         self.state = ControllerState::Active {
                             gpu,
@@ -332,6 +424,9 @@ impl GpuCompositorController {
                     return false;
                 }
                 Err(GpuComposeError::Disabled) => {
+                    self.events.push(CompositorEvent::Disabled {
+                        reason: "GPU effects are off".to_owned(),
+                    });
                     self.state = ControllerState::Disabled;
                     return false;
                 }
@@ -363,18 +458,18 @@ impl GpuCompositorController {
             Err(GpuComposeError::Timeout) => {
                 self.consecutive_timeouts += 1;
                 if self.consecutive_timeouts == 1 {
-                    eprintln!(
-                        "camera effects: GPU compositor timed out on a frame, using CPU temporarily"
-                    );
+                    self.events.push(CompositorEvent::TimeoutFallback);
                 }
                 if self.consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
-                    eprintln!(
-                        "camera effects: GPU compositor cooling down after {} consecutive timeouts",
-                        self.consecutive_timeouts
-                    );
+                    let count = self.consecutive_timeouts;
                     self.consecutive_timeouts = 0;
                     let now = self.clock.now();
-                    self.enter_cooldown(Some(gpu), Some(submitted_at), now);
+                    self.enter_cooldown(
+                        Some(gpu),
+                        Some(submitted_at),
+                        now,
+                        format!("{count} consecutive timeouts"),
+                    );
                 } else {
                     self.state = ControllerState::Active {
                         gpu,
@@ -384,6 +479,9 @@ impl GpuCompositorController {
                 false
             }
             Err(GpuComposeError::Disabled) => {
+                self.events.push(CompositorEvent::Disabled {
+                    reason: "GPU effects are off".to_owned(),
+                });
                 self.state = ControllerState::Disabled;
                 false
             }
@@ -412,6 +510,9 @@ impl GpuCompositorController {
                     return false;
                 }
                 Err(GpuComposeError::Disabled) => {
+                    self.events.push(CompositorEvent::Disabled {
+                        reason: "GPU effects are off".to_owned(),
+                    });
                     self.state = ControllerState::Disabled;
                     return false;
                 }
@@ -424,10 +525,9 @@ impl GpuCompositorController {
         let submitted_at = self.clock.now();
         match gpu.compose(buffer, mask, picture) {
             Ok(()) => {
-                eprintln!(
-                    "camera effects: GPU compositor recovered on {}",
-                    gpu.adapter_name()
-                );
+                self.events.push(CompositorEvent::Recovered {
+                    adapter_name: gpu.adapter_name().to_owned(),
+                });
                 self.consecutive_timeouts = 0;
                 self.failed_probes = 0;
                 self.cooldown_tier = 0;
@@ -449,6 +549,9 @@ impl GpuCompositorController {
                 false
             }
             Err(GpuComposeError::Disabled) => {
+                self.events.push(CompositorEvent::Disabled {
+                    reason: "GPU effects are off".to_owned(),
+                });
                 self.state = ControllerState::Disabled;
                 false
             }
@@ -467,25 +570,32 @@ impl GpuCompositorController {
         self.failed_probes += 1;
         let now = self.clock.now();
         if self.failed_probes >= FAILED_PROBES_BEFORE_REBUILD {
-            eprintln!(
-                "camera effects: GPU compositor failed {} cooldown probes, scheduling device rebuild",
-                self.failed_probes
-            );
+            let reason = format!("{} consecutive failed cooldown probes", self.failed_probes);
+            self.events.push(CompositorEvent::DeviceRebuildTriggered {
+                reason: reason.clone(),
+            });
             gpu.mark_failed();
             self.failed_probes = 0;
-            self.enter_cooldown(None, None, now);
+            self.enter_cooldown(None, None, now, reason);
         } else {
-            self.enter_cooldown(Some(gpu), in_flight_since, now);
+            let reason = format!(
+                "cooldown probe {}/{} timed out",
+                self.failed_probes, FAILED_PROBES_BEFORE_REBUILD
+            );
+            self.enter_cooldown(Some(gpu), in_flight_since, now, reason);
         }
     }
 
     fn handle_device_fault(&mut self, gpu: Box<dyn GpuCompositor>, error: &GpuComposeError) {
-        eprintln!("camera effects: GPU compositor device fault ({error}), scheduling rebuild");
+        let reason = format!("device fault: {error}");
+        self.events.push(CompositorEvent::DeviceRebuildTriggered {
+            reason: reason.clone(),
+        });
         gpu.mark_failed();
         self.consecutive_timeouts = 0;
         self.failed_probes = 0;
         let now = self.clock.now();
-        self.enter_cooldown(None, None, now);
+        self.enter_cooldown(None, None, now, reason);
     }
 
     fn enter_cooldown(
@@ -493,9 +603,12 @@ impl GpuCompositorController {
         gpu: Option<Box<dyn GpuCompositor>>,
         in_flight_since: Option<Instant>,
         now: Instant,
+        reason: String,
     ) {
         let duration = COOLDOWN_TIERS[self.cooldown_tier.min(COOLDOWN_TIERS.len() - 1)];
         self.cooldown_tier = (self.cooldown_tier + 1).min(COOLDOWN_TIERS.len() - 1);
+        self.events
+            .push(CompositorEvent::CooldownEntered { duration, reason });
         self.state = ControllerState::Cooldown {
             gpu,
             in_flight_since,
@@ -515,7 +628,9 @@ impl GpuCompositorController {
                 {
                     Ok(handle) => ControllerState::Opening { handle, probing },
                     Err(error) => {
-                        eprintln!("camera effects: composing on the CPU, {error}");
+                        self.events.push(CompositorEvent::Disabled {
+                            reason: error.to_string(),
+                        });
                         ControllerState::Disabled
                     }
                 };
@@ -538,7 +653,9 @@ impl GpuCompositorController {
         match handle.join() {
             Ok(result) => self.finish_open(result, probing),
             Err(_) => {
-                eprintln!("camera effects: composing on the CPU, opening the GPU panicked");
+                self.events.push(CompositorEvent::Disabled {
+                    reason: "opening the GPU panicked".to_owned(),
+                });
                 self.state = ControllerState::Disabled;
             }
         }
@@ -551,7 +668,11 @@ impl GpuCompositorController {
     ) {
         match result {
             Ok(gpu) => {
-                eprintln!("{}", activation_message(gpu.open_info()));
+                let info = gpu.open_info();
+                self.events.push(CompositorEvent::Active {
+                    adapter_name: info.adapter_name.clone(),
+                    reused: info.reused,
+                });
                 self.state = if probing {
                     ControllerState::ProbePending {
                         gpu,
@@ -565,13 +686,14 @@ impl GpuCompositorController {
                 };
             }
             Err(GpuComposeError::Disabled) => {
-                eprintln!("camera effects: composing on the CPU, GPU effects are off");
+                self.events.push(CompositorEvent::Disabled {
+                    reason: "GPU effects are off".to_owned(),
+                });
                 self.state = ControllerState::Disabled;
             }
             Err(error) => {
-                eprintln!("camera effects: composing on the CPU, {error}");
                 let now = self.clock.now();
-                self.enter_cooldown(None, None, now);
+                self.enter_cooldown(None, None, now, error.to_string());
             }
         }
     }
@@ -708,5 +830,180 @@ mod tests {
             activation_message(&reused),
             "camera effects: composing on Intel Arc (reused)"
         );
+    }
+
+    #[test]
+    fn controller_emits_structured_events_for_lifecycle_transitions() {
+        use std::collections::VecDeque;
+        use std::sync::Mutex;
+
+        struct ScriptedClock {
+            base: Instant,
+            offset: Mutex<Duration>,
+        }
+
+        impl ScriptedClock {
+            fn new() -> Self {
+                Self {
+                    base: Instant::now(),
+                    offset: Mutex::new(Duration::ZERO),
+                }
+            }
+
+            fn advance(&self, duration: Duration) {
+                *self.offset.lock().unwrap() += duration;
+            }
+        }
+
+        impl CompositorClock for ScriptedClock {
+            fn now(&self) -> Instant {
+                self.base + *self.offset.lock().unwrap()
+            }
+        }
+
+        struct ScriptedCompositor {
+            info: GpuOpenInfo,
+            results: Arc<Mutex<VecDeque<Result<(), GpuComposeError>>>>,
+        }
+
+        impl GpuCompositor for ScriptedCompositor {
+            fn open_info(&self) -> &GpuOpenInfo {
+                &self.info
+            }
+
+            fn compose(
+                &mut self,
+                _buffer: &mut I420Buffer,
+                _mask: &Mask,
+                _picture: Option<&PicturePlanes>,
+            ) -> Result<(), GpuComposeError> {
+                self.results.lock().unwrap().pop_front().unwrap_or(Ok(()))
+            }
+
+            fn poll_in_flight(&mut self) -> Result<GpuPollStatus, GpuComposeError> {
+                Ok(GpuPollStatus::Ready)
+            }
+
+            fn mark_failed(&self) {}
+        }
+
+        struct ScriptedFactory {
+            opens: Mutex<VecDeque<Result<GpuOpenInfo, GpuComposeError>>>,
+            results: Arc<Mutex<VecDeque<Result<(), GpuComposeError>>>>,
+        }
+
+        impl GpuCompositorFactory for ScriptedFactory {
+            fn open(&self) -> Result<Box<dyn GpuCompositor>, GpuComposeError> {
+                let info = self.opens.lock().unwrap().pop_front().unwrap()?;
+                Ok(Box::new(ScriptedCompositor {
+                    info,
+                    results: self.results.clone(),
+                }))
+            }
+        }
+
+        let results = Arc::new(Mutex::new(VecDeque::from([
+            Ok(()),
+            Err(GpuComposeError::Timeout),
+            Err(GpuComposeError::Timeout),
+            Err(GpuComposeError::Timeout),
+            Ok(()),
+            Err(GpuComposeError::Device("lost".into())),
+            Ok(()),
+        ])));
+        let factory = Arc::new(ScriptedFactory {
+            opens: Mutex::new(VecDeque::from([
+                Ok(GpuOpenInfo {
+                    adapter_name: "Intel Arc".into(),
+                    reused: false,
+                }),
+                Ok(GpuOpenInfo {
+                    adapter_name: "Intel Arc".into(),
+                    reused: true,
+                }),
+            ])),
+            results,
+        });
+        let clock = Arc::new(ScriptedClock::new());
+        let mut controller = GpuCompositorController::with_factory(factory, clock.clone());
+        let mut buffer = I420Buffer::new(64, 36);
+        let mask = Mask::filled(16, 9, 1.);
+
+        // 1. Fresh open -> Active (reused=false)
+        assert!(controller.compose(&mut buffer, &mask, None));
+        assert_eq!(
+            controller.drain_events(),
+            vec![CompositorEvent::Active {
+                adapter_name: "Intel Arc".into(),
+                reused: false,
+            }]
+        );
+
+        // 2. 3 consecutive timeouts -> TimeoutFallback on 1st, CooldownEntered(15s) on 3rd
+        for _ in 0..3 {
+            assert!(!controller.compose(&mut buffer, &mask, None));
+        }
+        let events = controller.drain_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0], CompositorEvent::TimeoutFallback);
+        assert!(matches!(
+            &events[1],
+            CompositorEvent::CooldownEntered { duration, reason }
+                if *duration == Duration::from_secs(15) && reason.contains("3 consecutive timeouts")
+        ));
+
+        // 3. After 15s cooldown -> Probe succeeds -> Recovered
+        clock.advance(Duration::from_secs(15));
+        assert!(controller.compose(&mut buffer, &mask, None));
+        assert_eq!(
+            controller.drain_events(),
+            vec![CompositorEvent::Recovered {
+                adapter_name: "Intel Arc".into(),
+            }]
+        );
+
+        // 4. Device fault -> DeviceRebuildTriggered + CooldownEntered
+        assert!(!controller.compose(&mut buffer, &mask, None));
+        let events = controller.drain_events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            CompositorEvent::DeviceRebuildTriggered { reason } if reason.contains("lost")
+        ));
+        assert!(matches!(
+            &events[1],
+            CompositorEvent::CooldownEntered { duration, .. } if *duration == Duration::from_secs(15)
+        ));
+
+        // 5. After 15s cooldown -> Reopen (reused=true) + Probe succeeds -> Active + Recovered
+        clock.advance(Duration::from_secs(15));
+        assert!(controller.compose(&mut buffer, &mask, None));
+        assert_eq!(
+            controller.drain_events(),
+            vec![
+                CompositorEvent::Active {
+                    adapter_name: "Intel Arc".into(),
+                    reused: true,
+                },
+                CompositorEvent::Recovered {
+                    adapter_name: "Intel Arc".into(),
+                },
+            ]
+        );
+
+        // 6. Disabled open -> Disabled event
+        let disabled_factory = Arc::new(ScriptedFactory {
+            opens: Mutex::new(VecDeque::from([Err(GpuComposeError::Disabled)])),
+            results: Arc::new(Mutex::new(VecDeque::new())),
+        });
+        let mut disabled_controller =
+            GpuCompositorController::with_factory(disabled_factory, Arc::new(ScriptedClock::new()));
+        assert!(!disabled_controller.compose(&mut buffer, &mask, None));
+        let disabled_events = disabled_controller.drain_events();
+        assert_eq!(disabled_events.len(), 1);
+        assert!(matches!(
+            &disabled_events[0],
+            CompositorEvent::Disabled { reason } if reason.contains("off")
+        ));
     }
 }

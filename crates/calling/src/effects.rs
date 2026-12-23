@@ -397,7 +397,10 @@ impl EffectsStage {
         // Only shrink this frame's display copy, never the mask used for motion
         // tracking or smoothing across frames.
         tighten_edges(&mut self.shown);
+        let gpu_started = Instant::now();
         if self.compose_on_gpu(&mut buffer) {
+            self.settings
+                .note_gpu_steps(mask_time, gpu_started.elapsed());
             return buffer;
         }
         let started = Instant::now();
@@ -415,6 +418,16 @@ impl EffectsStage {
         let (width, height) = (buffer.width() as usize, buffer.height() as usize);
         let picture = self.blur.picture_planes(width, height);
         let composed = self.gpu.compose(buffer, &self.shown, picture);
+        for event in self.gpu.drain_events() {
+            let line = event.stderr_line();
+            if event.is_warning() {
+                log::warn!("{line}");
+            } else {
+                log::info!("{line}");
+            }
+            eprintln!("{line}");
+            self.settings.push_compositor_event(event.timeline_detail());
+        }
         self.settings.set_composed_on_gpu(composed);
         composed
     }
@@ -1584,6 +1597,70 @@ mod tests {
         assert_eq!(state.open_calls, 1);
         assert_eq!(state.compose_calls, 4);
         assert_eq!(state.mark_failed_calls, 0);
+    }
+
+    #[test]
+    fn effects_stage_emits_compositor_events_and_records_gpu_steps() {
+        use crate::gpu_compositor::GpuComposeError;
+
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let factory = Arc::new(FakeGpuFactory::default());
+        {
+            let mut state = factory.state.lock().unwrap();
+            state.compose_results.push_back(Ok(200));
+            for _ in 0..3 {
+                state
+                    .compose_results
+                    .push_back(Err(GpuComposeError::Timeout));
+            }
+            state.compose_results.push_back(Ok(200));
+        }
+        let clock = Arc::new(FakeClock::new());
+        let mut stage =
+            EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock.clone());
+        let mask = Mask::filled(16, 9, 1.).into_tight();
+
+        // 1. Steady-state GPU frame emits active event and records GPU compose steps.
+        stage.apply(camera_frame(), CameraMask::Ready(mask.clone()));
+        let gpu_summary = settings
+            .take_steps_summary()
+            .expect("GPU compose must record step timings");
+        assert!(
+            gpu_summary.contains("compose=gpu") && gpu_summary.contains("gpu="),
+            "expected GPU summary, got: {gpu_summary}"
+        );
+        assert_eq!(
+            settings.drain_compositor_events(),
+            vec!["active on Fake GPU (opened)".to_owned()]
+        );
+
+        // 2. 3 timeouts emit timeout fallback + cooldown entered, and record CPU steps.
+        for _ in 0..3 {
+            stage.apply(camera_frame(), CameraMask::Ready(mask.clone()));
+        }
+        let cpu_summary = settings
+            .take_steps_summary()
+            .expect("CPU fallback must record step timings");
+        assert!(
+            cpu_summary.contains("compose=cpu"),
+            "expected CPU summary, got: {cpu_summary}"
+        );
+        let events = settings.drain_compositor_events();
+        assert_eq!(events.len(), 2, "expected timeout + cooldown: {events:?}");
+        assert!(events[0].contains("timed out"), "{events:?}");
+        assert!(
+            events[1].contains("cooldown 15s") && events[1].contains("3 consecutive timeouts"),
+            "{events:?}"
+        );
+
+        // 3. Recovery after 15s emits recovered event.
+        clock.advance(Duration::from_secs(15));
+        stage.apply(camera_frame(), CameraMask::Ready(mask));
+        assert_eq!(
+            settings.drain_compositor_events(),
+            vec!["recovered on Fake GPU".to_owned()]
+        );
     }
 
     #[test]
