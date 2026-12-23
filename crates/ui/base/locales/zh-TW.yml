@@ -141,6 +141,7 @@ settings:
     diagnostics: "診斷"
     install: "安裝"
     meetings_and_calls: "會議與通話"
+    out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
     server: "伺服器"
@@ -255,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
     sign_in_browser_automatic: 自動
+    sign_in_browser_other: 其他瀏覽器…
+    sign_in_browser_path: 瀏覽器路徑
+    sign_in_browser_path_detail: "Firefox 或 Chromium 瀏覽器執行檔或 macOS .app 套件的路徑。用於位於其他磁碟或掃描資料夾之外的瀏覽器。"
+    sign_in_browser_path_placeholder: 瀏覽器執行檔或 .app 套件的路徑
+    sign_in_browser_path_use: 使用此瀏覽器
+    sign_in_browser_path_empty: 請輸入瀏覽器路徑。
+    sign_in_browser_path_not_found: 此路徑找不到瀏覽器。
+    sign_in_browser_path_not_executable: 此路徑的檔案無法執行。
+    sign_in_browser_path_unsupported: 這不是支援的 Chromium 或 Firefox 瀏覽器。
+    sign_in_browser_path_save_failed: 無法儲存瀏覽器選擇。
+    sign_in_browser_restart_failed: 無法重新啟動應用程式以使用新瀏覽器。
     external_browser: 開啟連結與 Google 登入的瀏覽器
     external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
     external_browser_system: 系統預設
@@ -268,6 +280,11 @@ settings:
     behavior_auto: 自動翻譯所有訊息
     behavior_never: 永不翻譯
     never_translate: 永不翻譯這些語言的訊息
+    out_of_office: "不在辦公室"
+    out_of_office_detail: "設定自動回覆與不在辦公室訊息"
+    out_of_office_on: "自動回覆已開啟"
+    out_of_office_scheduled: "已排程：%{start} – %{end}"
+    schedule: "排程"
     spellcheck: 拼字檢查
     spellcheck_detail: 在撰寫方塊中為拼錯的單字加上底線
     spellcheck_languages: 語言
@@ -697,6 +714,7 @@ calls:
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
   chrome:
+    no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
     call_options: 通話選項
@@ -719,7 +737,6 @@ calls:
     audio_off_meeting: 此會議已關閉音訊
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
-    no_share_sources: 沒有可分享的螢幕或視窗
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
@@ -1377,6 +1394,7 @@ status:
   clear_after: 在此時間後清除狀態訊息
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息
+  schedule_out_of_office: "排程不在辦公室"
 downloads:
   title: "下載項目"
   empty: "您從聊天和頻道下載的檔案會顯示在這裡。"
@@ -2484,6 +2502,7 @@ channel_dialog:
   private: "私人：僅限特定團隊成員存取"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
+  move_failed: "無法變更區段。"
   all_new_messages: "所有新訊息"
   desktop_match: "符合所有聊天的設定"
   desktop_off: "不要接收桌面通知"
@@ -2501,7 +2520,6 @@ chat_menu:
   manage_notifications: "管理通知"
   mark_read: "標示為已讀"
   mark_unread: "標示為未讀"
-  move_failed: "無法變更區段。"
   move_to_section: "移至區段"
   mute: "靜音"
   notification_mode: "聊天通知模式"
@@ -2882,3 +2900,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "非預期的回應：%{error}"
     launch: "啟動失敗：%{error}"
+out_of_office:
+  title: "不在辦公室"
+  turn_on: "開啟自動回覆"
+  intro: "設置訊息，以讓別人知道您正在度假或無法回覆。您的外出狀態將會一併同步至您的 Outlook 行事曆。"
+  message_label: "[不在辦公室] 訊息"
+  message_info: "當人們在 Teams 與您聯絡或開啟您的設定檔時，您的訊息就會顯示。它也會在 Outlook 中作為自動回覆傳送。"
+  message_placeholder: "在此輸入不在辦公室訊息"
+  outside_org: "傳送回覆至我的組織外"
+  contacts_only: "僅傳送給我的連絡人"
+  all_outside: "所有外部寄件者"
+  external_placeholder: "輸入給組織外人員的不在辦公室訊息"
+  time_period: "僅在一段時間內傳送回覆"
+  start: "開始"
+  end: "結束"
+  err_empty_message: "請輸入自動回覆訊息"
+  err_order: "結束時間應晚於開始時間"
+  err_date: "請選擇開始與結束日期"
+  err_time: "請輸入有效的開始與結束時間"
+  loading: "正在載入不在辦公室設定..."
+  load_failed: "無法載入不在辦公室設定"
+  saving: "正在儲存..."
+  save_failed: "無法儲存不在辦公室設定"
+  conflict: "不在辦公室設定已在 Outlook 中變更。已重新載入最新設定。"
