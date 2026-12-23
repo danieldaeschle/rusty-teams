@@ -179,9 +179,7 @@ impl AppState {
         if meeting {
             self.follow_system_mic(cx);
         } else {
-            if let Some(call) = self.call.as_ref() {
-                self.system_mic.show_mute(call.model.muted);
-            }
+            self.follow_headset(cx);
             // Only the consult call received mic settings changed during the consult.
             self.send_call_command(CallCommand::SetMicSettings(self.call_mic));
         }
