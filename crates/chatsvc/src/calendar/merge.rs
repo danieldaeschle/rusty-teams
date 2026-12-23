@@ -177,8 +177,9 @@ fn same_meeting_by<'a>(
     if left.start != right.start && !same_all_day {
         return false;
     }
+    let other_source = left.source != right.source;
     if let Some(b) = right.ical_uid.as_deref().filter(|b| !b.is_empty())
-        && uids.any(|a| a == b)
+        && uids.any(|a| a == b || (other_source && series_uid(a) == series_uid(b)))
     {
         return true;
     }
@@ -189,6 +190,22 @@ fn same_meeting_by<'a>(
         (Some(a), Some(b)) if !a.is_empty() && a == b => true,
         _ => false,
     }
+}
+
+/// Exchange writes the date of an occurrence into its UID, other calendars give every occurrence
+/// the UID of the series. This is the UID without the date ([MS-OXOCAL], global and clean global object id).
+fn series_uid(uid: &str) -> String {
+    const EXCHANGE_PREFIX: &str = "040000008200E00074C5B7101A82E008";
+    const DATE_DIGITS: usize = 8;
+    let mut uid = uid.to_owned();
+    let date = EXCHANGE_PREFIX.len()..EXCHANGE_PREFIX.len() + DATE_DIGITS;
+    if uid.is_ascii() && uid.len() >= date.end {
+        uid.make_ascii_uppercase();
+        if uid.starts_with(EXCHANGE_PREFIX) {
+            uid.replace_range(date, "00000000");
+        }
+    }
+    uid
 }
 
 pub fn normalize_join_url(url: &str) -> String {
@@ -371,6 +388,19 @@ mod tests {
             None,
         );
         assert_eq!(merged.len(), 1);
+    }
+
+    #[test]
+    fn an_exchange_occurrence_merges_with_the_series_uid_of_another_calendar() {
+        let uid = |date: &str| format!("040000008200E00074C5B7101A82E008{date}A1B2C3");
+        let (series, occurrence) = (uid("00000000"), uid("07EA0B0B"));
+        let outlook = event("o1", CalendarSource::Outlook, Some(&occurrence), None);
+        let google = event("g1", CalendarSource::Google, Some(&series), None);
+        let merged = merge_calendar_events(vec![outlook.clone(), google], None);
+        assert_eq!(merged.len(), 1);
+        // Two occurrences in Outlook are two events, also when one was moved to the other's time.
+        let moved = event("o2", CalendarSource::Outlook, Some(&uid("07EA0B0C")), None);
+        assert_eq!(merge_calendar_events(vec![outlook, moved], None).len(), 2);
     }
 
     #[test]

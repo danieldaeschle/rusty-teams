@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use chatsvc::caldav::new_event_uid;
-use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
+use chatsvc::{Attendee, CalDavEventDraft, CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
 use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
 
@@ -16,9 +15,12 @@ pub fn needs_join_first(accounts: &CalendarAccounts) -> bool {
         .any(|target| target.provider != CalendarProvider::Outlook)
 }
 
-/// Write targets used for New meeting (home + extras, de-duplicated).
+/// Write targets used for New meeting (home + extras, de-duplicated). Outlook comes first: the
+/// other copies depend on whether it saved the event and invited the guests.
 pub fn create_targets(accounts: &CalendarAccounts) -> Vec<CalendarRef> {
-    accounts.resolved_write_targets()
+    let mut targets = accounts.resolved_write_targets();
+    targets.sort_by_key(|target| target.provider != CalendarProvider::Outlook);
+    targets
 }
 
 /// What to tell the user when no calendar saved the event. A join link that was made works.
@@ -123,10 +125,11 @@ pub async fn create_across_targets(
     };
     // What the notices call the event by: its link, or its title without one.
     let reference = join_url.clone().unwrap_or_else(|| event.subject.clone());
-    let targets = outlook_first(create_targets(&accounts));
+    let targets = create_targets(&accounts);
+    // Without a join link the copies are matched by a UID. Outlook makes its own.
+    let mut shared_uid = (join_url.is_none() && targets.len() > 1).then(chatsvc::new_event_uid);
     let mut failed = Vec::new();
     let mut first_id = String::new();
-    let mut uid = None;
     let mut invited = false;
     let mut caldav_save_only = false;
     let mut outlook_written = false;
@@ -139,23 +142,21 @@ pub async fn create_across_targets(
             &target,
             &event,
             join_url.as_deref(),
-            SharedCopy {
-                outlook_invites: outlook_written,
-                uid: join_url
-                    .is_none()
-                    .then(|| uid.get_or_insert_with(new_event_uid).clone()),
-            },
+            shared_uid.as_deref(),
+            outlook_written,
         )
         .await
         {
             Ok(written) => {
-                if target.provider == CalendarProvider::Outlook {
-                    uid = written.ical_uid;
-                }
                 if first_id.is_empty() {
                     first_id = written.id;
                 }
-                outlook_written |= target.provider == CalendarProvider::Outlook;
+                if target.provider == CalendarProvider::Outlook {
+                    outlook_written = true;
+                    if shared_uid.is_some() && written.ical_uid.is_some() {
+                        shared_uid = written.ical_uid;
+                    }
+                }
                 invited |= written.invited;
                 caldav_save_only |= written.caldav_save_only;
             }
@@ -183,24 +184,11 @@ pub async fn create_across_targets(
             } else {
                 first_id
             },
+            ical_uid: shared_uid,
             join_url,
-            ical_uid: uid,
         },
         warning,
     })
-}
-
-/// Outlook goes first: only what it saved counts, for the guests in the other copies and for the
-/// UID they share.
-fn outlook_first(mut targets: Vec<CalendarRef>) -> Vec<CalendarRef> {
-    targets.sort_by_key(|target| target.provider != CalendarProvider::Outlook);
-    targets
-}
-
-/// What the copy in one calendar takes from the ones written before.
-struct SharedCopy {
-    outlook_invites: bool,
-    uid: Option<String>,
 }
 
 struct WrittenTarget {
@@ -218,10 +206,8 @@ async fn write_target(
     target: &CalendarRef,
     event: &NewEvent,
     join_url: Option<&str>,
-    SharedCopy {
-        outlook_invites,
-        uid,
-    }: SharedCopy,
+    shared_uid: Option<&str>,
+    outlook_written: bool,
 ) -> Result<WrittenTarget, String> {
     match target.provider {
         CalendarProvider::Outlook => {
@@ -242,13 +228,13 @@ async fn write_target(
                 target.calendar_id.as_str()
             };
             let mut draft = GoogleEventDraft::from(event);
-            if outlook_invites {
+            if outlook_written {
                 // The Outlook copy books the rooms. A second invitation for the same time
                 // would be declined by them.
                 draft.attendees.clone_from(&event.attendees);
             }
             draft.join_url = join_url.map(str::to_owned);
-            draft.ical_uid = uid;
+            draft.shared_uid = shared_uid.map(str::to_owned);
             crate::google_calendar_sync::insert_google_event(
                 teams_account,
                 store,
@@ -267,39 +253,10 @@ async fn write_target(
             })
         }
         CalendarProvider::CalDav => {
-            let attendees: Vec<String> = event
-                .attendees
-                .iter()
-                .chain(&event.rooms)
-                .map(|attendee| attendee.address.clone())
-                .collect();
+            let draft = caldav_draft(event, join_url, shared_uid, outlook_written);
             // The CalDAV writer has no ORGANIZER property. Its PUT only stores the event.
             let caldav_save_only =
-                !outlook_invites && !(attendees.is_empty() && event.optional_attendees.is_empty());
-            let mut draft = crate::caldav_sync::draft_from_meeting(
-                &event.subject,
-                event.start,
-                event.end,
-                join_url,
-                &attendees,
-                !outlook_invites,
-                event.repeat,
-            );
-            if let Some(uid) = uid {
-                draft.uid = uid;
-            }
-            draft.location = event.location_line();
-            draft.transparent = event.show_as == ShowAs::Free;
-            draft.all_day = event.options.all_day;
-            draft.private = event.options.private;
-            draft.reminder = event.options.reminder;
-            if !outlook_invites {
-                draft.optional_attendees = event
-                    .optional_attendees
-                    .iter()
-                    .map(|attendee| attendee.address.clone())
-                    .collect();
-            }
+                !(draft.attendees.is_empty() && draft.optional_attendees.is_empty());
             crate::caldav_sync::insert_caldav_event(
                 accounts,
                 &target.account_id,
@@ -315,6 +272,41 @@ async fn write_target(
             })
         }
     }
+}
+
+/// The guests are left out when Outlook has them: its copy is the one that invited them.
+fn caldav_draft(
+    event: &NewEvent,
+    join_url: Option<&str>,
+    shared_uid: Option<&str>,
+    outlook_written: bool,
+) -> CalDavEventDraft {
+    let addresses = |people: &[Attendee]| -> Vec<String> {
+        people.iter().map(|person| person.address.clone()).collect()
+    };
+    let mut attendees = addresses(&event.attendees);
+    attendees.extend(addresses(&event.rooms));
+    let mut draft = crate::caldav_sync::draft_from_meeting(
+        &event.subject,
+        event.start,
+        event.end,
+        join_url,
+        &attendees,
+        !outlook_written,
+        event.repeat,
+    );
+    if let Some(uid) = shared_uid {
+        draft.uid = uid.to_owned();
+    }
+    draft.location = event.location_line();
+    draft.transparent = event.show_as == ShowAs::Free;
+    draft.all_day = event.options.all_day;
+    draft.private = event.options.private;
+    draft.reminder = event.options.reminder;
+    if !outlook_written {
+        draft.optional_attendees = addresses(&event.optional_attendees);
+    }
+    draft
 }
 
 #[cfg(test)]
@@ -352,28 +344,6 @@ mod tests {
     }
 
     #[test]
-    fn outlook_is_written_before_the_other_calendars() {
-        let outlook = CalendarRef {
-            provider: CalendarProvider::Outlook,
-            ..CalendarRef::google("", "")
-        };
-        let ordered = outlook_first(vec![
-            CalendarRef::google("g1", "primary"),
-            outlook,
-            CalendarRef::caldav("c1", "/cal/"),
-        ]);
-        let providers: Vec<_> = ordered.iter().map(|target| target.provider).collect();
-        assert_eq!(
-            providers,
-            [
-                CalendarProvider::Outlook,
-                CalendarProvider::Google,
-                CalendarProvider::CalDav
-            ]
-        );
-    }
-
-    #[test]
     fn google_home_needs_join_first() {
         assert!(needs_join_first(&google_home()));
     }
@@ -393,6 +363,52 @@ mod tests {
             .push(CalendarRef::google("g1", "primary"));
         assert!(needs_join_first(&accounts));
         assert_eq!(create_targets(&accounts).len(), 2);
+    }
+
+    #[test]
+    fn outlook_is_written_before_the_other_calendars() {
+        let mut accounts = google_home();
+        accounts.write_targets.push(CalendarRef::outlook());
+        let providers: Vec<_> = create_targets(&accounts)
+            .iter()
+            .map(|target| target.provider)
+            .collect();
+        assert_eq!(
+            providers,
+            [CalendarProvider::Outlook, CalendarProvider::Google]
+        );
+    }
+
+    #[test]
+    fn the_caldav_copy_keeps_the_guests_unless_outlook_saved_them() {
+        let person = |address: &str| Attendee {
+            name: String::new(),
+            address: address.into(),
+        };
+        let start = chrono::DateTime::UNIX_EPOCH;
+        let event = NewEvent {
+            subject: "Sync".into(),
+            start,
+            end: start + chrono::Duration::hours(1),
+            local_start: start.naive_utc(),
+            local_end: start.naive_utc() + chrono::Duration::hours(1),
+            time_zone_name: None,
+            day_shift: 0,
+            attendees: vec![person("mara@example.com")],
+            optional_attendees: vec![person("jonas@example.com")],
+            repeat: chatsvc::Repeat::Never,
+            details: String::new(),
+            show_as: ShowAs::Busy,
+            rooms: vec![person("room@example.com")],
+            location: None,
+            options: Default::default(),
+        };
+        let kept = caldav_draft(&event, None, Some("shared"), false);
+        assert_eq!(kept.uid, "shared");
+        assert_eq!(kept.attendees, ["mara@example.com", "room@example.com"]);
+        assert_eq!(kept.optional_attendees, ["jonas@example.com"]);
+        let copy = caldav_draft(&event, None, Some("shared"), true);
+        assert!(copy.attendees.is_empty() && copy.optional_attendees.is_empty());
     }
 
     #[test]
