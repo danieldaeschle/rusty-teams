@@ -13,6 +13,9 @@ Linux (Debian GNU/Linux 13)
 Debian GNU/Linux 13
 Debian trixie
 Linux (CachyOS)
+Linux — Fedora 43
+Fedora KDE Plasma Desktop Edition 43
+Windows (built and ran natively on Windows 11 x64).
 Linux (Arch, Hyprland)
 Arch Linux
 Linux Mint 22
@@ -50,6 +53,9 @@ Linux (Fedora)
 Linux (Ubuntu, X11 under Xvfb)
 Linux (arch arm64)
 Linux (kernel 6.17)
+Linux (WSL 2)
+Linux (rustc 1.99.1, x86_64)
+Linux (Hyprland 0.52)
 Linux (main at 0e56d07a)
 Linux (main at 5980851)
 Linux (not Fedora 43)

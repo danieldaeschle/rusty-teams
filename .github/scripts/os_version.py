@@ -15,15 +15,18 @@ VERSIONED = (
 CPU = r"(?:x86[_-]64|x86|x64|amd64|arm64|aarch64|intel|apple\s+silicon)"
 ARCH_SHORT = rf"arch(?!\W{{0,3}}(?:{CPU}|arm))"
 # A number that counts something else ("16 GB", "12 tests", "64-bit") or sits inside a word is no version.
-NUMBER = r"v?\d+(?:\.\d+)*(?![\w.]*\w)(?!\s*-?\s*(?:bit|[gmt]b|inch|cores?|tests?|runs?|times|screens?|displays?|monitors?)\b)"
+NUMBER = r"v?\d{1,6}(?:\.\d{1,6}){0,4}(?![\w.]*\w)(?!\s*-?\s*(?:bit|[gmt]b|inch|cores?|tests?|runs?|times|screens?|displays?|monitors?)\b)"
 RELEASE_NAME = r"(?:unstable|sid|testing|tumbleweed|rawhide|bookworm|trixie|forky|noble|plucky|questing|resolute)"
-EDITION = r"(?:os|linux|gnu/linux|lts|leap|stream|workstation|silverblue|kinoite|server|desktop)"
-VERSIONED_NAME = rf"{VERSIONED}(?:\s+{EDITION}){{0,2}}[\s(-]+(?:{NUMBER}|{RELEASE_NAME}\b)"
+EDITION = r"(?:os|linux|gnu/linux|lts|leap|stream|workstation|silverblue|kinoite|server|desktop|kde|plasma|edition)"
+VERSIONED_NAME = rf"{VERSIONED}(?:\s+{EDITION}){{0,4}}[\s(-]+(?:{NUMBER}|{RELEASE_NAME}\b)"
 DISTRIBUTION = rf"\b(?:{ROLLING}\b|{VERSIONED_NAME})"
 # Words that may stand between the system and its version.
-BETWEEN = rf"(?:[\s,;(/-]*(?:{CPU}|wayland|x11)\b)*[\s,;:(/-]*"
+BETWEEN = rf"(?:[\s,;(/–—-]*(?:{CPU}|wayland|x11)\b)*[\s,;:(/–—-]*"
 # A distribution this file does not know: "Linux (Name 1.2)".
-NOT_A_NAME = r"(?:kernel|main|commit|build|built|at|on|with|and|not|plus|ran|only|gnome|kde|plasma|niri|sway)"
+NOT_A_NAME = (
+    r"(?:kernel|main|commit|build|built|at|on|with|and|not|plus|ran|only|gnome|kde|plasma|niri|sway|hyprland|cosmic"
+    r"|wsl|xvfb|rust|rustc|cargo|mesa|chrome|google|nightly|release|version|branch|pr|scale)"
+)
 UNKNOWN_NAME = rf"(?!{CPU})(?!{NOT_A_NAME}\b)[a-z][a-z!_]*(?:\s+(?!{NOT_A_NAME}\b)[a-z]+)?\s+{NUMBER}"
 WINDOWS_NAME = r"(?:microsoft\s+)?windows\s+(?:(?:7|8|8\.1|10|11)(?![\w.])(?!\s*-?\s*(?:bit|tests?|runs?)\b)|server\s+\d{4}\b)"
 MACOS_NAME = rf"mac\s*os\s+(?:version\s+)?(?:(?:big\s+)?(?!{CPU})[a-z]+\s+)?{NUMBER}"
@@ -35,6 +38,7 @@ SYSTEM_PATTERN = re.compile(
     rf"|linux[^()]*\((?:(?!\bnot\b)[^()])*?{DISTRIBUTION}"
     rf"|{WINDOWS_NAME}"
     rf"|windows{BETWEEN}(?:{WINDOWS_NAME}|(?:10|11)\b(?!\s*(?:tests?|runs?)\b)|build\s+\d{{5}})"
+    rf"|windows[^()]*\((?:(?!\bnot\b)[^()])*?\b{WINDOWS_NAME}"
     rf"|{MACOS_NAME}"
     rf"|mac\s*os{BETWEEN}(?:{MACOS_NAME}|(?=v?\d\d){NUMBER})"
     rf"|mac\s*os[^()]*\((?:(?!\bnot\b)[^()])*?\b{MACOS_NAME}",
