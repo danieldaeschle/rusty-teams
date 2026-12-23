@@ -127,11 +127,45 @@ async fn cloud_file_sharing_returns_the_home_drive_link_and_reports_denial() {
         .unwrap();
     assert_eq!(shared.content_url, "https://files.example/share");
 
+    let mut events = engine.subscribe();
     *fake.omit_member_email.lock().unwrap() = true;
+    assert_eq!(
+        engine
+            .share_cloud_attachment(CHAT, &file, &reference)
+            .await
+            .unwrap(),
+        reference
+    );
+    assert!(matches!(
+        events.try_recv(),
+        Ok(CoreEvent::AttachmentNotShared)
+    ));
+}
+
+#[tokio::test]
+async fn cloud_file_sharing_retries_temporary_failures_and_refuses_external_members() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let file = uploaded();
+    let reference = file.reference().unwrap();
+    *fake.next_share_error.lock().unwrap() = Some(Error::Graph(graph::Error::Session(
+        session::Error::api(503, "https://example.test/share", serde_json::json!({})),
+    )));
+    assert!(
+        engine
+            .share_cloud_attachment(CHAT, &file, &reference)
+            .await
+            .is_err()
+    );
+    engine
+        .store()
+        .upsert_external_people(&[("user-ada".into(), None)])
+        .unwrap();
     assert!(matches!(
         engine.share_cloud_attachment(CHAT, &file, &reference).await,
-        Err(Error::Graph(graph::Error::SharingDenied(_)))
+        Err(Error::Unsupported(_))
     ));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("share ")));
 }
 #[tokio::test]
 async fn a_home_drive_file_is_not_sent_as_shared_when_nobody_has_an_email() {

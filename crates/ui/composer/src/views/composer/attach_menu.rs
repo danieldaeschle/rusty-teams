@@ -203,7 +203,12 @@ impl Composer {
 
     /// Removes file chips, which this chat cannot take, and says why.
     pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
-        let (ids, uploaded) = self.tray.take_files();
+        let (mut ids, mut uploaded) = self.tray.take_files();
+        if let Some(tray) = &mut self.tray_before_edit {
+            let (hidden_ids, hidden_uploaded) = tray.take_files();
+            ids.extend(hidden_ids);
+            uploaded.extend(hidden_uploaded);
+        }
         if ids.is_empty() {
             return false;
         }

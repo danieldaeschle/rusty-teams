@@ -4980,6 +4980,59 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn external_chat_cancels_the_hidden_draft_upload_during_an_edit(cx: &mut TestAppContext) {
+        use crate::views::attachment_tray::{Destination, LoadedFile};
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".into());
+                let id = composer.tray.add_pending(&["plan.pdf".into()])[0];
+                assert!(
+                    composer
+                        .tray
+                        .finish_reading(
+                            id,
+                            LoadedFile::new(b"%PDF-1.7".to_vec()),
+                            Destination::Chat
+                        )
+                        .is_some()
+                );
+                let task = cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(60))
+                        .await;
+                });
+                composer
+                    .uploads
+                    .insert(id, super::super::UploadHandle::Demo(task));
+                let mut edit = composer.compose(cx);
+                edit.files.clear();
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "message".into(),
+                    ..Default::default()
+                });
+                composer.begin_edit(edit, window, cx);
+                assert!(composer.tray_before_edit.as_ref().unwrap().items().len() == 1);
+
+                assert!(composer.drop_refused_files(cx));
+                assert!(
+                    composer
+                        .tray_before_edit
+                        .as_ref()
+                        .unwrap()
+                        .items()
+                        .is_empty()
+                );
+                assert!(!composer.uploads.contains_key(&id));
+                composer.cancel_edit(window, cx);
+                assert!(composer.tray.outgoing_files().is_empty());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn retrying_a_failed_file_in_a_chat_with_outsiders_removes_it(cx: &mut TestAppContext) {
         use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
         use gpui_kit::VisualTestContext;

@@ -95,8 +95,9 @@ impl<R: Remote> SyncEngine<R> {
             let (mut records, hidden) = self.split_page(&page, &my_user_id)?;
             self.keep_set_pictures(&mut records);
             let any_changed = self.any_chat_changed(&records)?;
-            self.store.upsert_chats(&records)?;
+            // Sharing reads the roster and external directory separately; publish outsiders first.
             self.store_external_people().await?;
+            self.store.upsert_chats(&records)?;
             self.fill_kept_previews(&records)?;
             kept_ids.extend(records.iter().map(|record| record.id.clone()));
             hidden_ids.extend(hidden);

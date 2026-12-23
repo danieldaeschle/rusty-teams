@@ -445,8 +445,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         .iter()
         .find(|call| call.starts_with("edit 1727203440000 "))
         .unwrap_or_else(|| panic!("edit call in {calls:?}"));
-    assert!(edit.contains("<blockquote"), "{edit}");
-    assert!(edit.ends_with("edited"), "{edit}");
+    assert_eq!(edit, "edit 1727203440000 edited");
     assert!(
         calls
             .iter()

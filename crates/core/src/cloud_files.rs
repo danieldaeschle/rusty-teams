@@ -3,6 +3,7 @@ use graph::{CloudFile, DriveEntry, DriveFolder, FileReference, QuickSite, Upload
 
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
+use crate::events::CoreEvent;
 use crate::remote::Remote;
 use crate::stored::FileKind;
 
@@ -121,10 +122,13 @@ impl<R: Remote> SyncEngine<R> {
         reference: &FileReference,
     ) -> Result<FileReference> {
         let mut reference = reference.clone();
-        if let Some(link) = self.share_attachment(conversation_id, uploaded).await?
-            && !link.is_empty()
-        {
-            reference.content_url = link;
+        match self.share_attachment(conversation_id, uploaded).await {
+            Ok(Some(link)) if !link.is_empty() => reference.content_url = link,
+            Ok(_) => {}
+            Err(Error::Graph(graph::Error::SharingDenied(_))) => {
+                let _ = self.events.send(CoreEvent::AttachmentNotShared);
+            }
+            Err(error) => return Err(error),
         }
         Ok(reference)
     }
