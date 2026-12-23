@@ -221,7 +221,7 @@ pub(crate) mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
-    use crate::views::message_actions::MESSAGE_TOOLBAR_TAG;
+    use crate::views::message_actions::{MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG};
     use crate::views::message_row::{
         BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, TOOLBAR_RIGHT_INSET, bubble_padding_y,
         select_box_selector,
@@ -230,7 +230,7 @@ pub(crate) mod frames {
     use crate::views::post_card::{
         POST_AVATAR_TAG, POST_BODY_TAG, POST_CARD_TAG, POST_FOOTER_AVATAR_TAG,
     };
-    use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
+    use crate::views::proposal_card::{PROPOSAL_BUTTON_AREA, PROPOSAL_CARD, PROPOSAL_VIEW};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
@@ -244,7 +244,7 @@ pub(crate) mod frames {
     use crate::views::sidebar::chat_filter_bar::{
         FILTER_EMPTY_TAG, FILTER_INPUT_TAG, FILTER_PILLS_TAG, FILTER_TAG,
     };
-    use crate::views::sidebar::chat_row_selector;
+    use crate::views::sidebar::{chat_row_selector, section_header_selector};
     use crate::views::status_menu::{OWN_AVATAR_DISC, TITLE_AVATAR_SIZE};
     use crate::views::text_viewer::{
         TEXT_VIEWER_BODY_TAG, TEXT_VIEWER_CLOSE_TAG, TEXT_VIEWER_DOWNLOAD_TAG,
@@ -292,10 +292,12 @@ pub(crate) mod frames {
     ];
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
-    use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
+    use crate::views::calendar_picker::{
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
+    };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_SPAN_BUTTON_TAG,
+        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -350,8 +352,8 @@ pub(crate) mod frames {
     const IMPORTANCE_LABEL_INSET_X: f32 = 12.;
     const AGENT_TAGS: [&str; 4] = [
         PROPOSAL_CARD,
-        PROPOSAL_THUMBNAILS,
-        PROPOSAL_BUTTONS,
+        PROPOSAL_VIEW,
+        PROPOSAL_BUTTON_AREA,
         REACTION_PILL,
     ];
     const SETTINGS_TAGS: &[&str] = &[
@@ -4631,6 +4633,7 @@ pub(crate) mod frames {
 
     const MENU_ITEMS_SCANNED: usize = 40;
     const MENU_CHAT: &str = "demo-chat-release";
+    const MENU_SECTION: &str = "demo-folder-atlas";
     const THEME_SELECT: &str = "settings-theme";
     const CALENDAR_DEFAULT_VIEW_SELECT: &str = "settings-calendar-default-view";
 
@@ -4926,6 +4929,25 @@ pub(crate) mod frames {
             &chat_rows,
             f32::from(MENU_ICON_LABEL_GAP),
         ));
+        visual.simulate_keystrokes("escape");
+        let header: &'static str =
+            Box::leak(section_header_selector(MENU_SECTION).into_boxed_str());
+        collect(&mut visual, Some(header));
+        let header = visual
+            .debug_bounds(header)
+            .expect("section header rendered");
+        visual.simulate_mouse_down(header.center(), MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(header.center(), MouseButton::Right, Default::default());
+        collect(&mut visual, Some(MENU));
+        let section_rows = menu_rows(&mut visual);
+        assert!(
+            section_rows.iter().any(|row| row.icon.is_some()),
+            "section menu shows icons"
+        );
+        found.extend(menu_row_violations(
+            &section_rows,
+            f32::from(MENU_ICON_LABEL_GAP),
+        ));
         let found: Vec<String> = found
             .into_iter()
             .map(|(key, message)| format!("{key}: {message}"))
@@ -5097,6 +5119,170 @@ pub(crate) mod frames {
             f32::from(button.size.width) >= needed,
             "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
         );
+    }
+
+    /// A colleague's calendar stands beside the own one. Both keep readable days in a narrow
+    /// window: the row of calendars scrolls sideways and stays inside the calendar.
+    #[gpui_kit::test]
+    fn a_ticked_colleague_makes_the_calendar_scroll_sideways(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1024.), px(640.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        let bounds = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            visual.debug_bounds(tag).expect(tag)
+        };
+        let panels = bounds(&mut visual, CALENDAR_PANELS_TAG);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width, "one calendar fits");
+
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let person =
+            visual.update(|_, cx| state.read(cx).people_calendars.list.people[0].id.clone());
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(bounds(&mut visual, CALENDAR_PANELS_TAG), panels);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert!(
+            days.size.width > panels.size.width,
+            "{days:?} in {panels:?}"
+        );
+
+        // Merged, everyone shares one grid, which fits.
+        let merge = |visual: &mut VisualTestContext, on: bool| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.update_calendar_prefs(|prefs| prefs.merge_people = on, cx)
+                })
+            });
+            visual.run_until_parked();
+        };
+        merge(&mut visual, true);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+        merge(&mut visual, false);
+
+        // "Show this only" leaves one calendar, which fits again.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.show_only_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert!(!visual.update(|_, cx| state.read(cx).own_calendars_shown()));
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+
+        // The own calendars stay on for the agenda and the reminders. A click on one shows them
+        // again, with the ticks they had.
+        let stored = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let app = cx.global::<AppHandle>().0.clone();
+                store::load_calendar_accounts(&app.read(cx).store)
+            })
+        };
+        let kept = stored(&mut visual);
+        assert!(kept.outlook_selected);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(stored(&mut visual), kept);
+        assert!(visual.update(|_, cx| state.read(cx).calendar_accounts() == kept));
+    }
+
+    /// A list of people that did not load says so in the calendar list, also when there is no
+    /// earlier list to show.
+    #[gpui_kit::test]
+    fn a_failed_list_of_people_shows_in_the_calendar_list(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PEOPLE_FAILED_TAG).is_none());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.people_calendars.list = Default::default();
+                state.people_calendars.list_failed = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_FAILED_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let failed = visual.debug_bounds(PEOPLE_FAILED_TAG).expect("notice");
+        assert!(
+            failed.left() >= pane.left() && failed.right() <= pane.right(),
+            "{failed:?} in {pane:?}"
+        );
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_none());
+
+        // The narrow calendar has no list, so the grid says it.
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// A colleague whose entries are still on their way is marked in every layout: an empty
+    /// calendar would look like free time.
+    #[gpui_kit::test]
+    fn a_colleagues_calendar_says_that_it_is_loading(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PERSON_LOADING_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_none());
+
+        // Ticked, but nothing was loaded for this id.
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let unread = |visual: &mut VisualTestContext, id: &str| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    let person = &mut state.people_calendars.list.people[0];
+                    person.id = id.to_owned();
+                    person.selected = true;
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+        };
+        unread(&mut visual, "unread");
+        collect(&mut visual, Some(PERSON_LOADING_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let row = visual.debug_bounds(PERSON_LOADING_TAG).expect("row mark");
+        assert!(row.left() >= pane.left() && row.right() <= pane.right());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
+
+        // One grid without the list has neither a title nor a row to mark.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.update_calendar_prefs(|prefs| prefs.merge_people = true, cx)
+            })
+        });
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        // The change loaded the demo people again.
+        unread(&mut visual, "unread-again");
+        collect(&mut visual, Some(PEOPLE_LOADING_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each
@@ -5425,6 +5611,62 @@ pub(crate) mod frames {
             state.notice.as_ref().map(|notice| notice.text.clone())
         });
         assert_eq!(notice.as_deref(), Some(TRIED_TO_CALL));
+    }
+
+    #[gpui_kit::test]
+    fn the_join_button_becomes_back_to_meeting_after_joining(cx: &mut TestAppContext) {
+        use crate::views::call_controls::{HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG};
+        const JOINED: &str = "demo-chat-meeting-standup";
+        const OTHER: &str = "demo-chat-meeting-retro";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (call_handle, _control) = calling::call_channel();
+        for width in [1280., 760.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            for (joined, chat, shown, hidden) in [
+                (false, JOINED, HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG),
+                (true, OTHER, HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG),
+                (true, JOINED, HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG),
+            ] {
+                visual.update(|_, cx| {
+                    state.update(cx, |state, cx| {
+                        state.call = joined.then(|| {
+                            crate::call::ActiveCall::new(
+                                1,
+                                crate::call::CallModel::meeting("Standup", false),
+                                call_handle.commands.clone(),
+                                Some(JOINED.into()),
+                                call_handle.video.clone(),
+                            )
+                        });
+                        state.select(Selection::Chat(chat.to_owned()), cx);
+                        cx.notify();
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                assert!(visual.debug_bounds(shown).is_some(), "{chat} at {width}");
+                assert!(visual.debug_bounds(hidden).is_none(), "{chat} at {width}");
+            }
+            // The same chat stays open while the call ends and starts again.
+            let mut away = None;
+            for shown in [HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG] {
+                visual.update(|_, cx| {
+                    state.update(cx, |state, cx| {
+                        std::mem::swap(&mut state.call, &mut away);
+                        cx.emit(crate::app_state::AppEvent::Call);
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                assert!(visual.debug_bounds(shown).is_some(), "at {width}");
+            }
+            let button = visual.debug_bounds(HEADER_BACK_TO_MEETING_TAG).unwrap();
+            assert!(button.right() <= px(width));
+            visual.simulate_click(button.center(), Default::default());
+            visual.update(|_, cx| {
+                let raised = state.read(cx).raise_call_window;
+                assert!(raised, "at {width}");
+            });
+        }
     }
 
     #[gpui_kit::test]
@@ -7018,6 +7260,19 @@ pub(crate) mod frames {
             comfy[0],
             comfy_timeline
         );
+        let edit = visual
+            .debug_bounds(TOOLBAR_EDIT_TAG)
+            .expect("own hover toolbar has Edit");
+        assert!(
+            edit.right() < comfy_toolbar.right() && edit.left() > comfy_toolbar.left(),
+            "Edit sits inside the toolbar: edit {edit:?} toolbar {comfy_toolbar:?}"
+        );
+        // Eight buttons, a divider and padding, however wide the message is.
+        assert!(
+            (px(250.)..px(290.)).contains(&comfy_toolbar.size.width),
+            "toolbar keeps its own width: toolbar {comfy_toolbar:?} bubble {:?}",
+            comfy[0]
+        );
 
         visual.update(|_, cx| {
             state.update(cx, |state, cx| {
@@ -7062,6 +7317,14 @@ pub(crate) mod frames {
             "compact own toolbar stays clamped inside timeline: toolbar {:?} timeline {:?}",
             compact_toolbar,
             timeline
+        );
+        assert!(
+            compact_toolbar.left() >= compact[0].left() - px(TOLERANCE)
+                && (f32::from(compact_toolbar.size.width) - f32::from(comfy_toolbar.size.width))
+                    .abs()
+                    <= TOLERANCE,
+            "compact toolbar keeps its width and leaves the avatar free: toolbar {compact_toolbar:?} bubble {:?}",
+            compact[0]
         );
         let found: Vec<String> = violations(&tags, window, &GUARDED)
             .into_iter()

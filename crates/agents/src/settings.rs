@@ -33,6 +33,9 @@ pub struct AgentSettings {
     pub recent_working_dirs: HashMap<String, Vec<String>>,
     /// Empty means Microsoft Copilot. Otherwise the id of a chat profile.
     pub write_with: String,
+    /// Config folders besides `~/.claude` whose `sessions` folder lists running sessions, such
+    /// as the `CLAUDE_CONFIG_DIR` of a second Claude Code profile.
+    pub session_folders: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -53,6 +56,7 @@ impl Default for AgentSettings {
             resume_interrupted_runs: true,
             recent_working_dirs: HashMap::new(),
             write_with: String::new(),
+            session_folders: Vec::new(),
         }
     }
 }

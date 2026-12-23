@@ -5,6 +5,11 @@ use serde_json::Value;
 const READ_FLAG: &str = "IsRead";
 const MESSAGE_ID_MARKER: &str = ";messageid=";
 
+pub const PEOPLE_GROUP: &str = "People";
+pub const CHAT_GROUP: &str = "Chat";
+pub const CHANNEL_GROUP: &str = "Channel";
+const MESSAGE_GROUP: &str = "Message";
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Suggestions {
     pub people: Vec<SearchPerson>,
@@ -16,6 +21,25 @@ pub struct Suggestions {
     pub events: Vec<SearchEvent>,
     pub texts: Vec<SearchText>,
     pub best_matches: Vec<BestMatch>,
+}
+
+impl Suggestions {
+    /// Within each group, the ones that Teams names as its best matches lead.
+    pub fn put_best_matches_first(&mut self) {
+        let best = &self.best_matches;
+        let place = |group: &str, reference_id: &Option<String>| {
+            let is_best = |best: &BestMatch| best.is(group, reference_id.as_deref());
+            best.iter().position(is_best).unwrap_or(best.len())
+        };
+        self.people
+            .sort_by_key(|person| place(PEOPLE_GROUP, &person.reference_id));
+        self.chats
+            .sort_by_key(|chat| place(CHAT_GROUP, &chat.reference_id));
+        self.channels
+            .sort_by_key(|channel| place(CHANNEL_GROUP, &channel.reference_id));
+        self.messages
+            .sort_by_key(|message| place(MESSAGE_GROUP, &message.reference_id));
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -49,6 +73,12 @@ impl<T> Default for ResultPage<T> {
 pub struct BestMatch {
     pub group: String,
     pub reference_id: String,
+}
+
+impl BestMatch {
+    pub fn is(&self, group: &str, reference_id: Option<&str>) -> bool {
+        self.group == group && reference_id == Some(self.reference_id.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -246,19 +276,19 @@ pub fn parse_suggestions(body: &Value) -> Suggestions {
     for group in wire.groups {
         let items = group.suggestions.iter();
         match group.group_type.as_str() {
-            "People" => suggestions
+            PEOPLE_GROUP => suggestions
                 .people
                 .extend(items.filter_map(|item| person(item))),
-            "Chat" => suggestions
+            CHAT_GROUP => suggestions
                 .chats
                 .extend(items.filter_map(|item| chat(item))),
-            "Channel" => suggestions
+            CHANNEL_GROUP => suggestions
                 .channels
                 .extend(items.filter_map(|item| channel(item))),
             "Team" => suggestions
                 .teams
                 .extend(items.filter_map(|item| team(item))),
-            "Message" => suggestions
+            MESSAGE_GROUP => suggestions
                 .messages
                 .extend(items.filter_map(|item| message(item, None))),
             "File" => suggestions

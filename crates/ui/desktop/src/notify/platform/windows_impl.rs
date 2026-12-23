@@ -43,6 +43,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use super::stack_plan::{StackPlan, stack_plan};
 use super::{NativeHandle, ScreenRect, ShareGeometry, WorkArea};
 use crate::notify::badge::{Badge, render_badge};
+use crate::notify::second_ringer::SecondRinger;
 
 const WINDOW_ICON_SIZE: f32 = 32.;
 const WINDOW_SMALL_ICON_SIZE: f32 = 16.;
@@ -574,54 +575,109 @@ pub fn set_sound_output(device_key: Option<String>) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = device_key;
 }
 
-fn open_sound_sink() -> Option<rodio::MixerDeviceSink> {
-    use rodio::cpal::traits::{DeviceTrait, HostTrait};
-    let chosen = SOUND_OUTPUT
+fn selected_output() -> Option<rodio::cpal::Device> {
+    let device_key = SOUND_OUTPUT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let device = chosen.and_then(|device_key| {
-        rodio::cpal::default_host()
-            .output_devices()
-            .ok()?
-            .find(|device| {
-                device.id().is_ok_and(|id| id.1 == device_key)
-                    || device
-                        .description()
-                        .is_ok_and(|description| description.name() == device_key)
-            })
-    });
-    device
-        .and_then(|device| {
-            rodio::DeviceSinkBuilder::from_device(device)
-                .and_then(|builder| builder.open_stream())
-                .ok()
-        })
+        .clone()?;
+    find_output(&device_key)
+}
+
+fn find_output(device_key: &str) -> Option<rodio::cpal::Device> {
+    output_devices().find(|device| {
+        let SecondRinger { id, name } = identity(device);
+        id == device_key || name == device_key
+    })
+}
+
+fn output_devices() -> impl Iterator<Item = rodio::cpal::Device> {
+    use rodio::cpal::traits::HostTrait;
+    rodio::cpal::default_host()
+        .output_devices()
+        .ok()
+        .into_iter()
+        .flatten()
+}
+
+fn identity(device: &rodio::cpal::Device) -> SecondRinger {
+    use rodio::cpal::traits::DeviceTrait;
+    SecondRinger {
+        id: device.id().map(|id| id.1).unwrap_or_default(),
+        name: device
+            .description()
+            .map(|description| full_name(&description))
+            .unwrap_or_default(),
+    }
+}
+
+/// cpal names a device "Speakers" and adds the name Windows shows, "Speakers (Realtek)".
+fn full_name(description: &rodio::cpal::DeviceDescription) -> String {
+    let shown_name = description.extended().first();
+    shown_name.map_or_else(|| description.name().to_owned(), String::clone)
+}
+
+fn open_device_sink(device: rodio::cpal::Device) -> Option<rodio::MixerDeviceSink> {
+    rodio::DeviceSinkBuilder::from_device(device)
+        .and_then(|builder| builder.open_stream())
+        .ok()
+}
+
+fn open_sound_sink() -> Option<rodio::MixerDeviceSink> {
+    selected_output()
+        .and_then(open_device_sink)
         .or_else(|| rodio::DeviceSinkBuilder::open_default_sink().ok())
 }
 
 pub fn play_mp3_until(bytes: Vec<u8>, looped: bool, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
-        let Some(mut sink) = open_sound_sink() else {
-            return;
-        };
-        sink.log_on_drop(false);
-        loop {
-            let Ok(player) = rodio::play(sink.mixer(), Cursor::new(bytes.clone())) else {
-                return;
-            };
-            while !player.empty() {
-                if stop.load(Ordering::SeqCst) {
-                    player.stop();
-                    return;
-                }
-                std::thread::sleep(RING_POLL);
-            }
-            if !looped || stop.load(Ordering::SeqCst) {
-                return;
-            }
+        if let Some(sink) = open_sound_sink() {
+            play_until(sink, bytes, looped, &stop);
         }
     });
+}
+
+/// Rings on a second device too. Nothing plays when the call tones already use that device,
+/// or when it is not connected.
+pub fn play_second_ring(bytes: Vec<u8>, ringer: SecondRinger, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let sink = ringer
+            .find_in(output_devices(), identity)
+            .filter(|device| !plays_call_tones(device))
+            .and_then(open_device_sink);
+        if let Some(sink) = sink {
+            play_until(sink, bytes, true, &stop);
+        }
+    });
+}
+
+/// The id Windows gives an output stays the same while the device comes and goes.
+pub fn stable_output_id(key: &str) -> String {
+    key.to_owned()
+}
+
+fn plays_call_tones(device: &rodio::cpal::Device) -> bool {
+    use rodio::cpal::traits::HostTrait;
+    let output = selected_output().or_else(|| rodio::cpal::default_host().default_output_device());
+    output.is_some_and(|output| identity(&output).id == identity(device).id)
+}
+
+fn play_until(mut sink: rodio::MixerDeviceSink, bytes: Vec<u8>, looped: bool, stop: &AtomicBool) {
+    sink.log_on_drop(false);
+    loop {
+        let Ok(player) = rodio::play(sink.mixer(), Cursor::new(bytes.clone())) else {
+            return;
+        };
+        while !player.empty() {
+            if stop.load(Ordering::SeqCst) {
+                player.stop();
+                return;
+            }
+            std::thread::sleep(RING_POLL);
+        }
+        if !looped || stop.load(Ordering::SeqCst) {
+            return;
+        }
+    }
 }
 
 pub fn play_mp3(bytes: Vec<u8>) {

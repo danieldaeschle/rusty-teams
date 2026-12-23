@@ -62,6 +62,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
             tr("settings.general.ask_where_to_save"),
+            tr("settings.general.away_after"),
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
@@ -87,6 +88,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
+            tr("settings.notifications.turn_off_all"),
             tr("settings.notifications.flash_taskbar"),
             tr("settings.notifications.hide_in_calls"),
             tr("settings.notifications.send_test"),
@@ -108,7 +110,9 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.chats.density"),
             tr("settings.chats.channel_posts"),
             tr("settings.chats.read_receipts"),
+            tr("settings.chats.status_icons"),
             tr("settings.chats.message_actions"),
+            tr("sidebar.show_message_previews"),
             tr("settings.chats.muted_section"),
             tr("settings.chats.enter_to"),
             tr("settings.chats.markdown"),
@@ -121,6 +125,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Devices => vec![
             tr("calls.prejoin.speaker"),
             tr("calls.prejoin.microphone"),
+            tr("settings.devices.second_ringer"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
             tr("calls.chrome.music_mode"),
@@ -431,6 +436,7 @@ mod tests {
         assert!(matches(SettingsSection::Chats, "read receipts"));
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
+        assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
         for query in [
@@ -475,6 +481,7 @@ mod tests {
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
                 "settings.general.ask_where_to_save",
+                "settings.general.away_after",
                 "settings.general.sign_in_browser",
                 "settings.general.up_arrow",
                 "settings.general.translation_title",
@@ -496,6 +503,7 @@ mod tests {
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
+                "settings.notifications.turn_off_all",
                 "settings.notifications.flash_taskbar",
                 "settings.notifications.hide_in_calls",
                 "settings.notifications.send_test",
@@ -509,7 +517,9 @@ mod tests {
                 "settings.chats.density",
                 "settings.chats.channel_posts",
                 "settings.chats.read_receipts",
+                "settings.chats.status_icons",
                 "settings.chats.message_actions",
+                "sidebar.show_message_previews",
                 "settings.chats.muted_section",
                 "settings.chats.enter_to",
                 "settings.chats.markdown",

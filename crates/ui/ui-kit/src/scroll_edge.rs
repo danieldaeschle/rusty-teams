@@ -1,3 +1,5 @@
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -61,6 +63,119 @@ pub fn with_top_edge(
         .when(visible, |area| {
             area.child(edge_divider(tag).absolute().top_0().left_0().right_0())
         })
+}
+
+/// The names of the lines at the start and at the end of a scroll area.
+#[derive(Debug, Clone, Copy)]
+pub struct EdgeTags {
+    pub start: &'static str,
+    pub end: &'static str,
+}
+
+/// An area that scrolls up and down, with a line at each edge that hides content.
+#[derive(IntoElement)]
+pub struct ScrollWithEdges {
+    id: ElementId,
+    tags: EdgeTags,
+    content: AnyElement,
+}
+
+/// The scroll position belongs to `id`.
+pub fn scroll_with_edges(
+    id: impl Into<ElementId>,
+    tags: EdgeTags,
+    content: impl IntoElement,
+) -> ScrollWithEdges {
+    ScrollWithEdges {
+        id: id.into(),
+        tags,
+        content: content.into_any_element(),
+    }
+}
+
+impl RenderOnce for ScrollWithEdges {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+        // The scrollbar keeps its state under the nearest id, so each area needs its own.
+        v_flex()
+            .id(SharedString::from(format!("{}-area", self.id)))
+            .relative()
+            .w_full()
+            .min_h_0()
+            .child(
+                div()
+                    .id(self.id)
+                    .w_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .child(self.content),
+            )
+            .vertical_scrollbar(&handle)
+            .child(edge_lines(&handle, Axis::Vertical, self.tags))
+    }
+}
+
+/// A line at each edge behind which a scroll area hides content. Place it after the area: it is
+/// laid out later, so even the first frame knows how much there is to scroll.
+pub fn edge_lines(handle: &ScrollHandle, axis: Axis, tags: EdgeTags) -> impl IntoElement {
+    let handle = handle.clone();
+    canvas(
+        move |bounds, window, cx| {
+            let shown = bounds.intersect(&window.content_mask().bounds);
+            let (before, after) = content_hidden(&handle, axis);
+            if !(before || after) || shown.is_empty() {
+                return None;
+            }
+            let mut lines = div()
+                .relative()
+                .w(shown.size.width)
+                .h(shown.size.height)
+                .when(before, |area| {
+                    area.child(match axis {
+                        Axis::Vertical => edge_divider(tags.start).absolute().top_0().left_0(),
+                        Axis::Horizontal => side_divider(tags.start).left_0(),
+                    })
+                })
+                .when(after, |area| {
+                    area.child(match axis {
+                        Axis::Vertical => edge_divider(tags.end).absolute().bottom_0().left_0(),
+                        Axis::Horizontal => side_divider(tags.end).right_0(),
+                    })
+                })
+                .into_any_element();
+            lines.prepaint_as_root(shown.origin, shown.size.into(), window, cx);
+            Some(lines)
+        },
+        |_, lines, window, cx| {
+            if let Some(mut lines) = lines {
+                lines.paint(window, cx);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn side_divider(tag: &'static str) -> Div {
+    div()
+        .debug_selector(move || tag.into())
+        .absolute()
+        .top_0()
+        .h_full()
+        .w(px(EDGE_THICKNESS))
+        .bg(theme::border())
+}
+
+/// Whether content is hidden before and after the visible part.
+fn content_hidden(handle: &ScrollHandle, axis: Axis) -> (bool, bool) {
+    let offset = scroll_offset(handle).along(axis);
+    let rest = f32::from(handle.max_offset().along(axis) + offset);
+    (content_hidden_above(offset), rest > SCROLLED_THRESHOLD)
 }
 
 #[cfg(test)]

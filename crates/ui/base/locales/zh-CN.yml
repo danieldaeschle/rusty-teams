@@ -33,6 +33,7 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
+  open_in_app: "在桌面应用中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"
@@ -72,6 +73,10 @@ settings:
     music_mode_detail: "仅保留回声消除，关闭其他音频处理功能"
     report: "每次通话后保存测试报告"
     report_detail: "已做假名化处理，仅保存在此计算机上"
+    no_second_ringer: "无"
+    second_ringer: "辅助响铃设备"
+    second_ringer_detail: "有来电时也在此设备上响铃"
+    second_ringer_missing: "%{device}（未连接）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -241,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "如果按 ⌘Q、在菜单栏中选择“退出”或关闭窗口会结束当前通话，先询问我"
     ask_where_to_save: 始终询问文件保存位置
     ask_where_to_save_detail: 每次下载文件时都显示保存对话框。关闭后，文件将保存到“下载”文件夹
+    away_after: "无操作多久后显示为离开"
+    away_after_detail: "没有键盘或鼠标输入多长时间后，你的状态变为“离开”。选择“从不”时，只要应用在运行，即使屏幕已锁定，也保持“有空”"
+    away_after_never: "从不"
     sign_in_browser: Teams 会话浏览器
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
@@ -274,6 +282,8 @@ settings:
     scheduled_now: "已按计划暂停"
     end_manual: "结束手动暂停"
     schedule_error: "无法保存每周暂停计划。"
+    turn_off_all: 关闭所有通知
+    turn_off_all_detail: "不显示弹出通知和桌面通知，不播放声音，不响铃，也没有会议提醒或任务栏闪烁。未读标记会保留"
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
@@ -345,6 +355,10 @@ settings:
     channel_posts_detail: "频道中帖子的排列顺序"
     density: 消息密度
     read_receipts: 已读回执
+    status_icons: "消息状态图标"
+    status_icons_detail: "你自己的消息如何显示已发送和已读"
+    status_icons_teams: "Teams（圆圈对勾和眼睛）"
+    status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
     muted_section: 在单独的分区中显示已静音的项目
     enter_to: "撰写消息时，按 Enter 键可"
@@ -492,6 +506,7 @@ sign_out:
   title: "要注销吗？"
   body: "%{app} 将重启并从此设备移除该帐户及其登录信息、缓存的聊天、草稿和应用设置。你的聊天仍保留在 Teams 中。"
   in_call: "你仍在通话中。注销会挂断通话。"
+  other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
   custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
@@ -570,9 +585,11 @@ install:
   open_release: 打开发布页面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "检查更新失败：%{detail}"
+  download_failed: "下载更新失败：%{detail}"
 calls:
   notice:
     not_connected: 尚未连接到 Teams
+    already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
     read_only: 只读模式下无法通话
     not_callable: 无法在此聊天中发起通话
@@ -769,6 +786,18 @@ calls:
     repeat: 重复
     details: 详细信息
     details_placeholder: 添加详细信息
+    location: "位置"
+    location_placeholder: "添加会议室或位置"
+    rooms: "会议室"
+    rooms_suggested: "建议"
+    rooms_browse: "浏览所有会议室"
+    rooms_loading: "正在加载会议室…"
+    rooms_failed: "无法加载会议室。你仍可输入位置。"
+    rooms_none: "未找到会议室。你仍可输入位置。"
+    room_available: "可用"
+    room_unavailable: "不可用"
+    rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
+    rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
     teams_link_added: 将添加 Teams 会议链接
     show_as: 显示为
     show_as_free: 空闲
@@ -806,12 +835,11 @@ calls:
     layout_speaker: "演讲者"
     layout_content: "关注内容"
     in_this_call: "在此通话中"
+    in_this_meeting: "在此会议中"
     group_organizers: "组织者"
     group_presenters: "演示者"
     group_attendees: "与会者"
     role_organizer: "组织者"
-    role_presenter: "演示者"
-    role_attendee: "与会者"
     level_good: "良好"
     level_poor: "较差"
     level_bad: "很差"
@@ -901,16 +929,23 @@ calls:
     show_more_people: "显示更多人员"
     show_speaker_only: "仅显示当前发言人"
   health:
+    bitrate: "发送的比特率"
     cpu_banner: "计算机负载过高。可尝试关闭视频效果。"
     encryption: "加密"
+    frame_rate: "发送的帧速率"
+    limited_bandwidth: "带宽"
+    limited_by: "受限于"
     measuring: "正在测量…"
     network: "网络"
     network_banner: "网络不稳定。可尝试停止接收视频。"
     quality: "质量"
+    resolution: "发送的分辨率"
+    screen_sharing: "屏幕共享"
     secured: "受 Teams 加密保护"
     title: "通话运行状况"
     turn_off_effects: "关闭效果"
     turn_off_incoming: "停止接收视频"
+    video: "视频"
   hold:
     local_detail: "%{name} 听不到你的声音，你也听不到对方的声音。"
     remote_detail: "%{name} 已将通话置于保持状态。"
@@ -923,6 +958,7 @@ calls:
     without_video: "%{count} 人未开启视频"
   mini:
     back_to_call: "返回通话"
+    hide: "隐藏"
   options:
     attendee_camera: "允许与会者使用摄像头"
     attendee_mic: "允许与会者使用麦克风"
@@ -1108,6 +1144,32 @@ calendar:
     add_calendar: 添加日历
     my_calendars: 我的日历
     outlook_groups: 组
+    people_calendars: "人员日历"
+    show_this_only: "仅显示此日历"
+    hide_calendar: "隐藏此日历"
+    people_not_saved: "更改未保存到你的帐户。"
+    person_not_loaded: "无法加载此日历。"
+    color: "颜色"
+    color_automatic: "自动"
+    color_custom: "自定义"
+    color_hue: "色调"
+    color_saturation: "饱和度"
+    color_brightness: "亮度"
+    move_up: "上移"
+    move_down: "下移"
+    move_to: "移动到"
+    rename_group: "重命名"
+    delete_group: "删除"
+    delete_group_text: "将删除组 %{name}。"
+    new_group: "新建日历组"
+    group_name: "组名称"
+    arrange_by_name: "按名称排列"
+    add_from_directory: "从目录添加"
+    add_from_directory_hint: "选择组织中的人员以查看其日历。"
+    add_other_calendar: "其他日历"
+    merge: "合并"
+    merge_tip: "在一个视图中显示所有选定的日历"
+    split_tip: "并排显示日历"
     outlook_no_access: 无权访问
     show_all: 全部显示
     show_fewer: 显示更少
@@ -1181,6 +1243,11 @@ agents:
     no_cli_found: "没有可添加的 Claude、Copilot、Codex、Cursor 或 Antigravity 命令行工具。"
     agents_header: 智能体
     actions_header: 操作（按以下顺序显示在菜单中）
+    session_folders_header: "会话文件夹"
+    add_folder: "+ 添加文件夹"
+    session_folders_hint: "正在运行的智能体会话从 ~/.claude 和这些文件夹中读取。目前只有 Claude Code 以这种方式登记会话：请为每个通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件添加其配置文件夹。"
+    session_folder: "会话文件夹"
+    session_folder_hint: "智能体的配置文件夹，例如通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件对应的 ~/.claude-work。~ 和相对路径都从智能体的主文件夹开始。"
     write_with: 写作工具
     rewrite_hint: 在撰写框和聊天助手面板中改写内容。使用 Microsoft Copilot 需要许可证。
     answer_with: "使用 %{name} 回复"
@@ -1358,6 +1425,9 @@ sidebar:
   rename_section: 重命名分区
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自定义"
+  sort_most_recent: "最近"
   delete_section: 删除分区
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
@@ -1449,6 +1519,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "在聊天列表中仅显示聊天"
     filter_chat_list_by_meeting_chats_only: "在聊天列表中仅显示会议聊天"
     filter_chat_list_by_muted_chats_only: "在聊天列表中仅显示已静音的聊天"
+    mark_all_as_read: 全部标记为已读
+    collapse_all_sections: 折叠所有分区
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"
@@ -1847,6 +1919,7 @@ composer:
     add_someone: "将某人添加到聊天"
     channel: "频道"
     everyone: "通知聊天中的所有人"
+    not_in_chat: "不在此聊天中"
     suggestions: "建议"
     tag: "标记"
     team: "团队"
@@ -2609,6 +2682,7 @@ switcher:
   message_in_conversation: "在 %{conversation} 中"
   group_channels: "频道"
   group_chat_subtitle: "群聊，%{count} 名参与者"
+  group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
   group_chats: "聊天"
   group_messages: "消息"
   group_people: "人员"

@@ -119,8 +119,15 @@ impl ConversationView {
                 cancel: action(Self::close_feedback),
             });
         let max_height = window.viewport_size().height * proposal_card::MAX_HEIGHT_SHARE;
-        let card = proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx)
-            .max_h(max_height);
+        let card = proposal_card::render(
+            &entry,
+            quote,
+            actions,
+            field.as_ref(),
+            Utc::now(),
+            max_height,
+            cx,
+        );
         let stop_bar = self.render_free_writing_bar(&conversation_id, cx);
         Some(
             div()
