@@ -130,7 +130,7 @@ impl Composer {
                 && self.editing.is_none()
                 && self.reply.is_none()
                 && !self.has_attachments(cx)
-                && let Some((stashed, index, mentions)) = self.stashed_history.take()
+                && let Some((stashed, index, mentions)) = self.stashed_histories.pop()
             {
                 self.history = stashed;
                 self.history_index = index;
