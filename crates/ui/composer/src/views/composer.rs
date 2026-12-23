@@ -9,7 +9,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
     button::ButtonVariants as _,
     input::{
-        InlineToken, InputContent, InputEvent, InputState, RangeDecorationCollection,
+        InlineToken, InputContent, InputEvent, InputState, Paste, RangeDecorationCollection,
         TextDecoration, TextDecorationCollection, TextareaMode, TextareaState,
     },
 };
@@ -957,13 +957,18 @@ impl Composer {
     }
 
     fn paste_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cell = self.focused_cell_input(window, cx);
+        if cell.is_none() && !self.input.focus_handle(cx).is_focused(window) {
+            window.dispatch_action(Box::new(Paste), cx);
+            return;
+        }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         let text = text
             .replace("\r\n", "\n")
             .replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
-        if let Some(input) = self.focused_cell_input(window, cx) {
+        if let Some(input) = cell {
             input.update(cx, |state, cx| state.replace(text, window, cx));
             return;
         }

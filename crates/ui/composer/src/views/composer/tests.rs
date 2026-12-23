@@ -2045,6 +2045,34 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn plain_paste_replaces_the_link_editor_selection(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("docs");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://old");
+        typist.press("shift-left shift-left shift-left");
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("example.org".into()));
+        typist.press("ctrl-shift-v");
+        assert_eq!(typist.value(), "docs");
+        typist.press("enter");
+        assert_eq!(
+            typist.draft().link_in(0..4).as_deref(),
+            Some("https://example.org")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_code_block_shortcut_leaves_the_link_editor_draft_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("docs");
+        let draft = typist.draft();
+        typist.press("secondary-a ctrl-k ctrl-shift-b");
+        assert_eq!(typist.draft(), draft);
+    }
+
+    #[gpui_kit::test]
     fn the_link_editor_changes_and_removes_an_autolink(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
 
