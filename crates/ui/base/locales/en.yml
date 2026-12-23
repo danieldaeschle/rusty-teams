@@ -592,6 +592,9 @@ install:
   update_checking: Checking for updates...
   auto_updates: Updates
   auto_updates_detail: Look for new releases. An installed copy updates itself; other copies open the release page
+  nightly_updates: "Receive nightly builds"
+  nightly_updates_detail: "Also offer nightly and pre-release builds"
+  nightly_updates_stay_detail: "Stays on this version until a newer stable release comes out"
   update_available_title: Update available
   update_available_body: "Rusty Teams %{version} is available. You have %{current}."
   update_now: Update

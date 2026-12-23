@@ -592,6 +592,9 @@ install:
   update_checking: Recherche de mises à jour…
   auto_updates: Mises à jour
   auto_updates_detail: Recherche les nouvelles versions. Une copie installée se met à jour elle-même ; les autres copies ouvrent la page des versions
+  nightly_updates: "Recevoir les versions nightly"
+  nightly_updates_detail: "Proposer aussi les versions nightly et préversions"
+  nightly_updates_stay_detail: "Reste sur cette version jusqu'à la sortie d'une version stable plus récente"
   update_available_title: Mise à jour disponible
   update_available_body: "Rusty Teams %{version} est disponible. Votre version : %{current}."
   update_now: Mettre à jour

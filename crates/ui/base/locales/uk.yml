@@ -592,6 +592,9 @@ install:
   update_checking: Перевірка оновлень...
   auto_updates: Оновлення
   auto_updates_detail: Шукати нові випуски. Встановлена копія оновлюється сама; інші копії відкривають сторінку випуску
+  nightly_updates: "Отримувати збірки nightly"
+  nightly_updates_detail: "Також пропонувати збірки nightly та попередні випуски"
+  nightly_updates_stay_detail: "Залишатиметься на цій версії, доки не вийде новіший стабільний випуск"
   update_available_title: Доступне оновлення
   update_available_body: "Доступна версія Rusty Teams %{version}. У вас %{current}."
   update_now: Оновити

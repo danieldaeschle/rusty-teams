@@ -605,6 +605,9 @@ install:
   up_to_date: Rusty Teams محدّث
   update_failed: "فشل التحقق من التحديث: %{detail}"
   download_failed: "فشل تنزيل التحديث: %{detail}"
+  nightly_updates: "تلقي الإصدارات الليلية"
+  nightly_updates_detail: "عرض الإصدارات الليلية والتجريبية أيضًا"
+  nightly_updates_stay_detail: "يبقى على هذا الإصدار حتى صدور إصدار مستقر أحدث"
 calls:
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد

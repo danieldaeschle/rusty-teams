@@ -605,6 +605,9 @@ install:
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
   download_failed: "Falha ao baixar a atualização: %{detail}"
+  nightly_updates: "Receber versões nightly"
+  nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
+  nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams

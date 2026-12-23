@@ -592,6 +592,9 @@ install:
   update_checking: 正在檢查更新...
   auto_updates: 更新
   auto_updates_detail: 自動尋找新版本。已安裝的複本會自行更新；其他複本會開啟發佈頁面
+  nightly_updates: "接收 Nightly 版本"
+  nightly_updates_detail: "同時提供 Nightly 與搶先版更新"
+  nightly_updates_stay_detail: "在更新的穩定版本發佈前，將維持目前版本"
   update_available_title: 有可用的更新
   update_available_body: "已有 Rusty Teams %{version} 可供更新。您目前的版本為 %{current}。"
   update_now: 立即更新

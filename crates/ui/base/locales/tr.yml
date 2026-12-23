@@ -592,6 +592,9 @@ install:
   update_checking: Güncellemeler denetleniyor...
   auto_updates: Güncellemeler
   auto_updates_detail: Yeni sürümleri ara. Yüklü bir kopya kendini günceller; diğer kopyalar sürüm sayfasını açar
+  nightly_updates: "Nightly derlemelerini al"
+  nightly_updates_detail: "Nightly ve ön sürümleri de öner"
+  nightly_updates_stay_detail: "Daha yeni bir kararlı sürüm çıkana kadar bu sürümde kalır"
   update_available_title: Güncelleme mevcut
   update_available_body: Rusty Teams %{version} kullanılabilir. Sizdeki sürüm %{current}.
   update_now: Güncelle

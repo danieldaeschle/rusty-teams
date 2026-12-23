@@ -592,6 +592,9 @@ install:
   update_checking: Kontrolujú sa aktualizácie...
   auto_updates: Aktualizácie
   auto_updates_detail: Vyhľadávať nové vydania. Nainštalovaná verzia sa aktualizuje sama; ostatné kópie otvoria stránku vydaní.
+  nightly_updates: "Prijímať zostavenia nightly"
+  nightly_updates_detail: "Ponúkať aj zostavenia nightly a predbežné vydania"
+  nightly_updates_stay_detail: "Zostane na tejto verzii, kým nevyjde novšie stabilné vydanie"
   update_available_title: Je dostupná aktualizácia
   update_available_body: "Je dostupná verzia Rusty Teams %{version}. Momentálne používate verziu %{current}."
   update_now: Aktualizovať
