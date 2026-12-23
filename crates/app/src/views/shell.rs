@@ -1677,8 +1677,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(person) = person else {
-            if self.org_office.take().is_some() {
-                self.restore_focus(window, cx);
+            if let Some(office) = self.org_office.take() {
+                // A chat that was just picked has the focus in its composer already.
+                if office.focus_handle(cx).contains_focused(window, cx) {
+                    self.restore_focus(window, cx);
+                }
                 cx.notify();
             }
             return;

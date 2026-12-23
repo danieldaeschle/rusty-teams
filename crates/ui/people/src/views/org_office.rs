@@ -153,7 +153,9 @@ impl OrgOfficeView {
             {
                 self.scroll.set_offset(Default::default());
             }
-            if self.revealed.as_ref() != Some(&focus) {
+            // The rest of a large team moves the desks.
+            let filled = self.room.as_ref().is_some_and(|old| old.more) && !room.more;
+            if filled || self.revealed.as_ref() != Some(&focus) {
                 self.reveal_frames = 0;
                 self.reveal = room.team.iter().position(|person| person.id == focus);
                 self.revealed = Some(focus);

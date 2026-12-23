@@ -8,7 +8,7 @@ use teams_core::{OrgPerson, PersonProfile, ReportCount, ReportsExtent};
 use crate::app_state::{AppEvent, AppState};
 use crate::data::{Presence, PresenceKind, presence_kind_of};
 use crate::demo_profiles;
-use crate::profile_state::{ProfileCache, TeamLoad};
+use crate::profile_state::{Load, ProfileCache};
 
 /// Team sizes asked for at a time.
 const COUNT_GROUP: usize = 20;
@@ -108,7 +108,7 @@ fn known<'a>(user_id: &str, profiles: &'a ProfileCache) -> Result<&'a PersonProf
     };
     let failed = match entry.profile.as_deref() {
         Some(profile) if profile.reports_extent != ReportsExtent::Unknown => return Ok(profile),
-        Some(_) => entry.team == TeamLoad::Failed,
+        Some(_) => entry.team == Load::Failed,
         None => entry.failed && !entry.fetching,
     };
     Err(if failed {
@@ -146,11 +146,11 @@ impl AppState {
                 continue;
             };
             entry.failed = false;
-            if entry.team == TeamLoad::Failed {
-                entry.team = TeamLoad::Idle;
+            if entry.team == Load::Failed {
+                entry.team = Load::Idle;
             }
-            if entry.reports.is_none() {
-                entry.reports_asked = false;
+            if entry.count == Load::Failed {
+                entry.count = Load::Idle;
             }
         }
         self.load_org_office(focus, cx);
@@ -186,13 +186,13 @@ impl AppState {
             }
             return;
         };
-        if profile.reports_extent == ReportsExtent::All || entry.team != TeamLoad::Idle {
+        if profile.reports_extent == ReportsExtent::All || entry.team != Load::Idle {
             return;
         }
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        entry.team = TeamLoad::Fetching;
+        entry.team = Load::Fetching;
         let user_id = user_id.to_owned();
         let asked = user_id.clone();
         let answer = crate::runtime::spawn(async move { engine.direct_reports(&asked).await });
@@ -207,11 +207,11 @@ impl AppState {
     fn finish_team(&mut self, user_id: &str, team: Option<Vec<OrgPerson>>, cx: &mut Context<Self>) {
         let entry = self.profiles.entry(user_id.to_owned()).or_default();
         let (Some(team), Some(profile)) = (team, entry.profile.as_mut()) else {
-            entry.team = TeamLoad::Failed;
+            entry.team = Load::Failed;
             self.changed(cx);
             return;
         };
-        entry.team = TeamLoad::Idle;
+        entry.team = Load::Idle;
         let people = team.iter().map(|person| person.id.clone()).collect();
         let profile = Arc::make_mut(profile);
         profile.direct_reports = team;
@@ -228,11 +228,17 @@ impl AppState {
         let wanted: Vec<String> = user_ids
             .filter(|user_id| {
                 let entry = self.profiles.entry(user_id.clone()).or_default();
-                entry.profile.is_none() && !std::mem::replace(&mut entry.reports_asked, true)
+                entry.profile.is_none() && entry.reports.is_none() && entry.count == Load::Idle
             })
             .collect();
         if wanted.is_empty() {
             return;
+        }
+        if !self.mode.demo && self.engine.is_none() {
+            return;
+        }
+        for user_id in &wanted {
+            self.profiles.entry(user_id.clone()).or_default().count = Load::Fetching;
         }
         if self.mode.demo {
             for user_id in wanted {
@@ -243,6 +249,11 @@ impl AppState {
                 let crowd = demo_profiles::support_profile(&user_id).map(Arc::new);
                 let entry = self.profiles.entry(user_id).or_default();
                 entry.reports = count;
+                entry.count = if count.is_some() {
+                    Load::Idle
+                } else {
+                    Load::Failed
+                };
                 entry.profile = crowd;
             }
             self.changed(cx);
@@ -258,12 +269,18 @@ impl AppState {
                 let (engine, ids) = (engine.clone(), group.to_vec());
                 let answer =
                     crate::runtime::spawn(async move { engine.direct_report_counts(&ids).await });
-                let Ok(Ok(counts)) = answer.await else {
-                    continue;
+                let counts = match answer.await {
+                    Ok(Ok(counts)) => counts,
+                    _ => vec![None; group.len()],
                 };
                 let shown = this.update(cx, |state, cx| {
                     for (user_id, count) in group.iter().zip(counts) {
-                        state.profiles.entry(user_id.clone()).or_default().reports = count;
+                        let entry = state.profiles.entry(user_id.clone()).or_default();
+                        entry.count = match count {
+                            Some(_) => Load::Idle,
+                            None => Load::Failed,
+                        };
+                        entry.reports = count;
                     }
                     state.changed(cx);
                 });
@@ -383,7 +400,7 @@ mod tests {
         entry.failed = false;
         entry.profile = Some(Arc::new(priya));
         assert_eq!(org_office(PRIYA_ID, &profiles, None), OrgOffice::Loading);
-        profiles.get_mut(PRIYA_ID).unwrap().team = TeamLoad::Failed;
+        profiles.get_mut(PRIYA_ID).unwrap().team = Load::Failed;
         assert_eq!(org_office(PRIYA_ID, &profiles, None), OrgOffice::Failed);
     }
 

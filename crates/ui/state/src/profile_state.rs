@@ -11,9 +11,8 @@ use crate::demo_profiles;
 use crate::notice::short_error;
 use crate::profile_model::is_stale;
 
-/// The list of everyone on a team, asked for when the profile does not hold it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum TeamLoad {
+pub(crate) enum Load {
     #[default]
     Idle,
     Fetching,
@@ -28,8 +27,9 @@ pub struct ProfileEntry {
     pub(crate) fetched_at: Option<Instant>,
     /// How many people report to this person, known before their profile is.
     pub(crate) reports: Option<ReportCount>,
-    pub(crate) reports_asked: bool,
-    pub(crate) team: TeamLoad,
+    pub(crate) count: Load,
+    /// The list of everyone on the team, asked for when the profile does not hold it.
+    pub(crate) team: Load,
 }
 
 impl ProfileEntry {
