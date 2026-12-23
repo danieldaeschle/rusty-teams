@@ -374,36 +374,19 @@ impl AttachmentTray {
             self.notice = Some(limit_notice(1));
             return None;
         }
-        Some(self.push(name, size, Self::cloud_file(reference, None)))
-    }
-
-    pub fn finish_cloud_file(
-        &mut self,
-        id: u64,
-        size: u64,
-        reference: FileReference,
-        uploaded: UploadedFile,
-    ) {
-        if let Some(item) = self
-            .items
-            .iter_mut()
-            .find(|item| item.id == id && matches!(item.kind, ItemKind::Reading))
-        {
-            item.size = size;
-            item.kind = Self::cloud_file(reference, Some(uploaded));
-        }
-    }
-
-    fn cloud_file(reference: FileReference, share_on_send: Option<UploadedFile>) -> ItemKind {
-        ItemKind::File {
-            bytes: Arc::new(Vec::new()),
-            upload: UploadState::Done(DoneFile {
-                reference,
-                uploaded: None,
-                share_on_send,
-            }),
-            sent_as_file: false,
-        }
+        Some(self.push(
+            name,
+            size,
+            ItemKind::File {
+                bytes: Arc::new(Vec::new()),
+                upload: UploadState::Done(DoneFile {
+                    reference,
+                    uploaded: None,
+                    share_on_send: None,
+                }),
+                sent_as_file: false,
+            },
+        ))
     }
 
     pub fn set_notice(&mut self, notice: String) {
@@ -1481,23 +1464,16 @@ mod tests {
     }
 
     #[test]
-    fn removed_cloud_file_is_not_in_the_outgoing_message() {
+    fn a_picked_cloud_file_queues_only_its_reference() {
         let mut tray = AttachmentTray::default();
-        let id = tray.add_pending(&["plan.pdf".into()])[0];
-        let uploaded = sample_upload();
-        tray.finish_cloud_file(id, 12, reference("plan.pdf"), uploaded.clone());
+        let reference = reference("plan.pdf");
+        let id = tray
+            .add_cloud_file("plan.pdf".into(), 12, reference.clone())
+            .unwrap();
         let files = tray.outgoing_files();
-        assert_eq!(files[0].share_on_send, Some(uploaded));
-        let mut restored = AttachmentTray::default();
-        restored.restore(&[], &files);
-        assert_eq!(restored.outgoing_files(), files);
-        assert!(restored.clear().is_empty());
+        assert_eq!(files[0].reference, reference);
+        assert!(files[0].share_on_send.is_none());
         assert_eq!(tray.remove(id), None);
-        assert!(tray.outgoing_files().is_empty());
-
-        let late = tray.add_pending(&["plan.pdf".into()])[0];
-        assert_eq!(tray.remove(late), None);
-        tray.finish_cloud_file(late, 12, reference("plan.pdf"), sample_upload());
         assert!(tray.outgoing_files().is_empty());
     }
 

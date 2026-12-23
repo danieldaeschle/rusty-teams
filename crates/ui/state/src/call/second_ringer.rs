@@ -79,8 +79,8 @@ mod tests {
             state.select_second_ringer(Some(speakers()), cx)
         });
         assert_eq!(load_second_ringer(&home_store), Some(speakers()));
-        home.update(cx, |state, cx| {
-            state.set_shown(true, cx);
+        home.update(cx, |state, _| {
+            state.set_shown(true);
             assert_eq!(state.second_ringer, Some(speakers()));
         });
     }

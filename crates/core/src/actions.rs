@@ -478,15 +478,6 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(None);
         }
         let other_members = self.other_member_ids(conversation_id).await?;
-        let external = self.store.external_people()?;
-        if other_members
-            .iter()
-            .any(|id| external.iter().any(|(user_id, _)| user_id == id))
-        {
-            return Err(Error::Unsupported(
-                "sending files to a chat with external members",
-            ));
-        }
         let recipients = if uploaded.home_drive {
             let emails = self.member_emails(conversation_id, &other_members).await?;
             // Bots and members Graph lists without an email cannot be invited in the home

@@ -350,44 +350,35 @@ impl Composer {
         };
         let task_file = file.clone();
         let chat = conversation_id.clone();
-        let pending = self.tray.add_pending(std::slice::from_ref(&file.name));
-        cx.notify();
-        let Some(&id) = pending.first() else { return };
-        let receiver = runtime::spawn(async move { engine.resolve_cloud_file(&task_file).await });
+        let scope = self.attachment_scope;
+        let receiver =
+            runtime::spawn(
+                async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
+            );
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
                 if this.conversation_id.as_deref() != Some(chat.as_str()) {
                     return;
                 }
-                let refused = this.files_refused(cx);
-                let tray = this.upload_tray(id);
-                if !tray.is_reading(id) {
-                    return;
-                }
-                match attached {
-                    Ok(Ok(uploaded)) if !refused => {
-                        if let Some(reference) = uploaded.reference() {
-                            tray.finish_cloud_file(id, file.size, reference, uploaded);
-                            this.schedule_draft_save(cx);
-                        } else {
-                            tray.fail_reading(
-                                id,
-                                tr_with(
-                                    "composer.attach.attach_failed",
-                                    &[("name", file.name.as_str())],
-                                ),
-                            );
+                if this.attachment_scope == scope {
+                    match attached {
+                        Ok(Ok(reference)) => {
+                            this.accept_cloud_file(Some(&chat), file, reference, cx)
                         }
-                    }
-                    Ok(Ok(_)) => tray.fail_reading(id, tr(FILES_EXTERNAL)),
-                    _ => tray.fail_reading(
-                        id,
-                        tr_with(
+                        _ => this.tray.set_notice(tr_with(
                             "composer.attach.attach_failed",
                             &[("name", file.name.as_str())],
-                        ),
-                    ),
+                        )),
+                    }
+                } else if this.attachment_scope == scope + 1 && !this.files_refused(cx) {
+                    // Opening an edit leaves the draft's attachment tray parked.
+                    if let (Some(tray), Ok(Ok(reference))) = (&mut this.tray_before_edit, attached)
+                    {
+                        tray.resume_after(&this.tray);
+                        tray.add_cloud_file(file.name, file.size, reference);
+                        this.tray.resume_after(tray);
+                    }
                 }
                 cx.notify();
             })

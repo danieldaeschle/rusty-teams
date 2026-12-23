@@ -223,11 +223,11 @@ impl LoadedOrgs {
         if target != self.shown {
             let previous = std::mem::replace(&mut self.shown, target.clone());
             previous.update(cx, |state, cx| {
-                state.set_shown(false, cx);
+                state.set_shown(false);
                 cx.notify();
             });
             target.update(cx, |state, cx| {
-                state.set_shown(true, cx);
+                state.set_shown(true);
                 cx.emit(AppEvent::Status);
                 cx.notify();
             });

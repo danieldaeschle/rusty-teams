@@ -1,4 +1,5 @@
 _version: 1
+state.outbox.check_cloud_send: "Antes de tentar novamente, confira se a mensagem foi enviada e se os destinatários têm acesso ao arquivo."
 meta:
   native_name: Português (Brasil)
 common:

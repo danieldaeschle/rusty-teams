@@ -1,9 +1,8 @@
 use chatsvc::substrate_search::{QueryRequest, QueryScope, SearchFile, SearchSession};
-use graph::{CloudFile, DriveEntry, DriveFolder, FileReference, QuickSite, UploadedFile};
+use graph::{CloudFile, DriveEntry, DriveFolder, FileReference, QuickSite};
 
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
-use crate::events::CoreEvent;
 use crate::remote::Remote;
 use crate::stored::FileKind;
 
@@ -90,8 +89,12 @@ impl<R: Remote> SyncEngine<R> {
             .collect())
     }
 
-    /// Resolve a picked file without changing who can access it.
-    pub async fn resolve_cloud_file(&self, file: &CloudFile) -> Result<UploadedFile> {
+    /// Shares `file` with the chat like an upload; a file the user cannot share still goes out as a link.
+    pub async fn attach_cloud_file(
+        &self,
+        conversation_id: &str,
+        file: &CloudFile,
+    ) -> Result<FileReference> {
         // Resolve under the same lock as retries, even for search results with only a URL.
         let guard = self.discard_lock.lock().await;
         let home_guard = match &self.home_engine {
@@ -99,7 +102,7 @@ impl<R: Remote> SyncEngine<R> {
             None => None,
         };
         let uploaded = self.remote.cloud_file_reference(file).await?;
-        uploaded
+        let reference = uploaded
             .reference()
             .ok_or_else(|| Error::Unsupported("a cloud file without an eTag"))?;
         for owner in [Some(self), self.home_engine.as_deref()]
@@ -111,25 +114,7 @@ impl<R: Remote> SyncEngine<R> {
                 .finish_discard(&uploaded.drive_id, &uploaded.item_id, &uploaded.etag)?;
         }
         drop((guard, home_guard));
-        Ok(uploaded)
-    }
-
-    /// Grant access only for a cloud file included in a submitted message.
-    pub async fn share_cloud_attachment(
-        &self,
-        conversation_id: &str,
-        uploaded: &UploadedFile,
-        reference: &FileReference,
-    ) -> Result<FileReference> {
-        let mut reference = reference.clone();
-        match self.share_attachment(conversation_id, uploaded).await {
-            Ok(Some(link)) if !link.is_empty() => reference.content_url = link,
-            Ok(_) => {}
-            Err(Error::Graph(graph::Error::SharingDenied(_))) => {
-                let _ = self.events.send(CoreEvent::AttachmentNotShared);
-            }
-            Err(error) => return Err(error),
-        }
+        self.share_attachment(conversation_id, &uploaded).await.ok();
         Ok(reference)
     }
 }

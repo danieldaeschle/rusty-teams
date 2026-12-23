@@ -308,18 +308,18 @@ mod tests {
             home.update(cx, |state, cx| {
                 state.set_weekly_pause(pause, cx);
                 state.pause_notifications(until, cx);
-                state.set_shown(false, cx);
+                state.set_shown(false);
             });
             guest.update(cx, |state, cx| {
-                state.set_shown(true, cx);
+                state.set_shown(true);
                 assert_eq!(state.weekly_pause, pause);
                 assert_eq!(state.notifications_paused_until, Some(until));
                 state.set_weekly_pause(WeeklyPause::default(), cx);
                 state.resume_notifications(cx);
-                state.set_shown(false, cx);
+                state.set_shown(false);
             });
-            home.update(cx, |state, cx| {
-                state.set_shown(true, cx);
+            home.update(cx, |state, _| {
+                state.set_shown(true);
                 assert!(!state.weekly_pause.enabled);
                 assert_eq!(state.notifications_paused_until, None);
             });

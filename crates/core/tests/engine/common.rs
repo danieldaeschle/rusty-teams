@@ -194,7 +194,6 @@ pub(crate) struct Fake {
     pub(crate) omit_member_email: Mutex<bool>,
     pub(crate) delete_status: Mutex<Option<u16>>,
     pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
-    pub(crate) next_share_error: Mutex<Option<Error>>,
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
     pub(crate) activity_feed_calls: Mutex<usize>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
@@ -1150,9 +1149,6 @@ impl Remote for Handle {
         file: &UploadedFile,
         recipients: &[Recipient],
     ) -> Result<Option<String>> {
-        if let Some(error) = self.next_share_error.lock().unwrap().take() {
-            return Err(error);
-        }
         let recipients: Vec<&str> = recipients
             .iter()
             .map(|recipient| match recipient {

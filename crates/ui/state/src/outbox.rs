@@ -65,22 +65,6 @@ pub enum Delivered {
     WithoutBanner,
 }
 
-pub async fn extras_for_send(
-    engine: &Engine,
-    conversation_id: &str,
-    outgoing: &Outgoing,
-) -> teams_core::Result<teams_core::MessageExtras> {
-    let mut extras = outgoing.extras();
-    for (file, reference) in outgoing.files.iter().zip(&mut extras.files) {
-        if let Some(uploaded) = &file.share_on_send {
-            *reference = engine
-                .share_cloud_attachment(conversation_id, uploaded, reference)
-                .await?;
-        }
-    }
-    Ok(extras)
-}
-
 pub async fn deliver(
     engine: &Arc<Engine>,
     conversation_id: &str,
@@ -88,7 +72,7 @@ pub async fn deliver(
     thread_root_id: Option<&str>,
     outgoing: &Outgoing,
 ) -> teams_core::Result<Delivered> {
-    let extras = extras_for_send(engine, conversation_id, outgoing).await?;
+    let extras = outgoing.extras();
     let html = outgoing.html();
     let mentions = &outgoing.mentions;
     let record = match (target, &outgoing.reply) {
@@ -320,8 +304,8 @@ async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> String
 fn outgoing_for_replay(record: &OutboxRecord) -> Result<Outgoing, String> {
     let outgoing =
         outgoing_of(record).ok_or_else(|| app_base::ui_locale::tr("state.outbox.unreadable"))?;
-    // A crash leaves both the grant and the message outcome unknown. A text match cannot
-    // prove the grant happened, and retrying it could undo a later access revocation.
+    // Older builds may already have posted the message or granted access. Let the sender
+    // check both before retrying the reference.
     if outgoing
         .files
         .iter()

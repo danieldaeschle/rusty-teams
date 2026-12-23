@@ -2283,7 +2283,7 @@ state:
     today_time: "Aujourd'hui %{time}"
   outbox:
     unreadable: "Le message enregistré n'a pas pu être lu"
-    check_cloud_send: "Vérifiez si le message a été envoyé avant de réessayer. Réessayer peut accorder à nouveau l'accès au fichier."
+    check_cloud_send: "Avant de réessayer, vérifiez si le message a été envoyé et si les destinataires ont accès au fichier."
   org:
     not_saved: "%{file} non enregistré"
   share:

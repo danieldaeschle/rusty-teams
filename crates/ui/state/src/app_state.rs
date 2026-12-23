@@ -295,7 +295,6 @@ pub struct AppState {
     /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
-    pub(crate) pending_attachment_not_shared: bool,
     pub connection_banner: crate::connection_banner::BannerTiming,
     pub live_retry: Option<Arc<tokio::sync::Notify>>,
     pub notice_count: u64,
@@ -609,7 +608,6 @@ impl AppState {
             bot_apps_pending: HashSet::new(),
             user_apps: None,
             notice: None,
-            pending_attachment_not_shared: false,
             connection_banner: Default::default(),
             live_retry: None,
             notice_count: 0,
@@ -2709,13 +2707,6 @@ impl AppState {
                 self.apply_own_status(status, cx);
                 self.reload_directory();
             }
-            BackendEvent::Core(CoreEvent::AttachmentNotShared) => {
-                if self.shown {
-                    self.raise_notice(app_base::ui_locale::tr("attachments.not_shared"), None, cx);
-                } else {
-                    self.pending_attachment_not_shared = true;
-                }
-            }
             BackendEvent::Core(_) => {
                 if !self.mode.demo {
                     self.reload_directory();
@@ -4091,42 +4082,6 @@ mod tests {
         });
         std::fs::remove_dir_all(account.data_local_dir().unwrap()).unwrap();
         assert!(asked);
-    }
-
-    #[gpui_kit::test]
-    fn a_denied_cloud_share_shows_the_existing_access_notice(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        cx.update(|cx| {
-            app.update(cx, |state, cx| {
-                state.apply(BackendEvent::Core(CoreEvent::AttachmentNotShared), cx);
-                assert_eq!(
-                    state.notice.as_ref().map(|notice| notice.text.as_str()),
-                    Some(app_base::ui_locale::tr("attachments.not_shared").as_str())
-                );
-            })
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_denied_cloud_share_in_a_hidden_org_waits_until_it_is_shown(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        cx.update(|cx| {
-            app.update(cx, |state, cx| {
-                state.set_shown(false, cx);
-                state.apply(BackendEvent::Core(CoreEvent::AttachmentNotShared), cx);
-                assert!(state.notice.is_none());
-                state.set_shown(true, cx);
-                assert_eq!(
-                    state.notice.as_ref().map(|notice| notice.text.as_str()),
-                    Some(app_base::ui_locale::tr("attachments.not_shared").as_str())
-                );
-                assert!(!state.pending_attachment_not_shared);
-            })
-        });
     }
 
     #[gpui_kit::test]

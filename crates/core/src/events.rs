@@ -31,7 +31,6 @@ pub enum CoreEvent {
     FoldersChanged,
     PresenceChanged,
     PresenceStatusChanged(PresenceStatus),
-    AttachmentNotShared,
     Error {
         message: String,
     },

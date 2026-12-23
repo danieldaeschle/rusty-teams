@@ -4,8 +4,8 @@ use super::super::composer::{EditPreview, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
 use crate::notice::short_error;
 use crate::outbox::{
-    Delivered, deliver, deliver_personal, extras_for_send, new_outbox_id, outbox_record,
-    outgoing_of, refresh_personal_conversation,
+    Delivered, deliver, deliver_personal, new_outbox_id, outbox_record, outgoing_of,
+    refresh_personal_conversation,
 };
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
@@ -592,22 +592,13 @@ impl ConversationView {
                     }
                 }
             };
-            let extras = match extras_for_send(&engine, &chat_id, &outgoing).await {
-                Ok(extras) => extras,
-                Err(error) => {
-                    return NewChatResult::Failed {
-                        created: Some(chat_id),
-                        error: short_error(&error),
-                    };
-                }
-            };
             let sent = engine
                 .send_message_with_rekey(
                     &chat_id,
                     &outgoing.html(),
                     None,
                     &outgoing.mentions,
-                    &extras,
+                    &outgoing.extras(),
                 )
                 .await;
             let sent = match sent {
