@@ -103,6 +103,46 @@ fn peer_receives_on(peer: &PeerConnection, mid: &str) -> bool {
     })
 }
 
+fn peer_receives_share_on(
+    peer: &PeerConnection,
+    mid: &str,
+    camera_mid: Option<&str>,
+    plan: &OfferPlan,
+) -> bool {
+    camera_mid != Some(mid)
+        && plan.screen_share_mids.iter().any(|known| known == mid)
+        && peer_receives_on(peer, mid)
+}
+
+fn confirms_same_peer_direct_share(
+    from_mixer: bool,
+    change: &Change,
+    signaling_hold: bool,
+) -> bool {
+    let held_after_answer = match change {
+        Change::Hold { .. } => true,
+        Change::Resume => false,
+        _ => signaling_hold,
+    };
+    !from_mixer && !held_after_answer
+}
+
+fn prune_non_share_direct_mids(
+    session: &mut PeerSession,
+    plan: &mut OfferPlan,
+    remote: &RemoteOffer,
+) {
+    let non_share = |mid: &str| {
+        remote.lines.iter().any(|line| {
+            line.role != LineRole::ScreenShare && line.browser_mids.iter().any(|known| known == mid)
+        })
+    };
+    plan.screen_share_mids.retain(|mid| !non_share(mid));
+    for ack in &mut session.pending_acks {
+        let _ = ack.direct_share.take_if(|mid| non_share(mid));
+    }
+}
+
 fn reconciled_remote_direct_share(
     current: Option<&str>,
     answered: Option<&str>,
@@ -132,7 +172,9 @@ fn sync_remote_direct_share(
     );
     if next != *remote_direct_share {
         if let Some(mid) = remote_direct_share.as_deref() {
-            router.set(mid, None);
+            if router.key_for(mid) == Some(VideoKey::Screen) {
+                router.set(mid, None);
+            }
             control.video.forget(&VideoKey::Screen);
         }
         if let Some(mid) = next.as_deref() {
@@ -147,10 +189,13 @@ fn sync_remote_direct_share(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile_same_peer_direct_share(
     session: &mut PeerSession,
     layout: Layout,
     confirm_remote_share: bool,
+    camera_mid: Option<&str>,
+    plan: &OfferPlan,
     remote_direct_share: &mut Option<String>,
     peer_mri: Option<&str>,
     router: &VideoRouter,
@@ -168,7 +213,7 @@ fn reconcile_same_peer_direct_share(
             .iter()
             .rev()
             .filter_map(|ack| ack.direct_share.as_deref())
-            .find(|mid| peer_receives_on(&session.peer, mid))
+            .find(|mid| peer_receives_share_on(&session.peer, mid, camera_mid, plan))
             .map(str::to_owned)
     {
         sync_remote_direct_share(
@@ -183,20 +228,27 @@ fn reconcile_same_peer_direct_share(
     for ack in &mut session.pending_acks {
         let _ = ack.direct_share.take_if(|mid| {
             remote_direct_share.as_deref() == Some(mid.as_str())
-                || !peer_receives_on(&session.peer, mid)
+                || !peer_receives_share_on(&session.peer, mid, camera_mid, plan)
         });
     }
-    if let Some(mid) = remote_direct_share.take_if(|mid| !peer_receives_on(&session.peer, mid)) {
-        router.set(&mid, None);
+    if let Some(mid) = remote_direct_share
+        .take_if(|mid| !peer_receives_share_on(&session.peer, mid, camera_mid, plan))
+    {
+        if router.key_for(&mid) == Some(VideoKey::Screen) {
+            router.set(&mid, None);
+        }
         control.video.forget(&VideoKey::Screen);
         control.send(CallUpdate::ScreenShare(None));
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_acked_direct_share(
     peer: &PeerConnection,
     pending_direct_share: Option<String>,
     layout: Layout,
+    camera_mid: Option<&str>,
+    plan: &OfferPlan,
     remote_direct_share: &mut Option<String>,
     peer_mri: Option<&str>,
     router: &VideoRouter,
@@ -205,7 +257,7 @@ fn apply_acked_direct_share(
     if let Some(mid) = pending_direct_share
         && layout == Layout::OneToOne
         && remote_direct_share.as_deref() != Some(mid.as_str())
-        && peer_receives_on(peer, &mid)
+        && peer_receives_share_on(peer, &mid, camera_mid, plan)
     {
         sync_remote_direct_share(
             remote_direct_share,
@@ -917,13 +969,29 @@ pub(super) async fn on_callback(
                         if let Some(notice) = share_error {
                             report_stopped_share(s, options, live, control, timeline, notice);
                         }
-                        let confirm_remote_share = !answer.from_mixer
-                            && !matches!(pending.change, Change::Hold { .. })
-                            && !s.signaling_hold();
+                        for line in &pending.signaled.lines {
+                            if line.role == LineRole::ScreenShare {
+                                for mid in &line.browser_mids {
+                                    remember_share_mid(&mut s.layout_plan, mid);
+                                }
+                            }
+                        }
+                        let local_camera_mid = s.local_video.camera_mid();
+                        let camera_mid = s
+                            .direct_video_mid
+                            .as_deref()
+                            .or(local_camera_mid.as_deref());
+                        let confirm_remote_share = confirms_same_peer_direct_share(
+                            answer.from_mixer,
+                            &pending.change,
+                            s.signaling_hold(),
+                        );
                         reconcile_same_peer_direct_share(
                             &mut s.current,
                             s.layout,
                             confirm_remote_share,
+                            camera_mid,
+                            &s.layout_plan,
                             &mut s.remote_direct_share,
                             s.peer_mri.as_deref(),
                             s.video.router(),
@@ -935,13 +1003,6 @@ pub(super) async fn on_callback(
                                 .signaling
                                 .post_empty("POST mediaAcknowledgement", url)
                                 .await;
-                        }
-                        for line in &pending.signaled.lines {
-                            if line.role == LineRole::ScreenShare {
-                                for mid in &line.browser_mids {
-                                    remember_share_mid(&mut s.layout_plan, mid);
-                                }
-                            }
                         }
                         if !answer.from_mixer {
                             s.local_video.forget_stopped_share_line();
@@ -1383,6 +1444,13 @@ pub(super) async fn on_callback(
                             }
                             if !on_pending {
                                 remember_share_mids(&mut s.layout_plan, &answered.remote);
+                                if s.layout == Layout::OneToOne {
+                                    prune_non_share_direct_mids(
+                                        &mut s.current,
+                                        &mut s.layout_plan,
+                                        &answered.remote,
+                                    );
+                                }
                             }
                             if on_pending {
                                 if let Some(pending) = s.next.as_mut() {
@@ -1852,10 +1920,17 @@ pub(super) async fn on_callback(
                 pending.leg_links.extend(ack.links);
                 pending.retargeted = true;
             } else if let Some(acked) = s.current.acknowledge(&tag) {
+                let local_camera_mid = s.local_video.camera_mid();
+                let camera_mid = s
+                    .direct_video_mid
+                    .as_deref()
+                    .or(local_camera_mid.as_deref());
                 apply_acked_direct_share(
                     &s.current.peer,
                     acked.direct_share,
                     s.layout,
+                    camera_mid,
+                    &s.layout_plan,
                     &mut s.remote_direct_share,
                     s.peer_mri.as_deref(),
                     s.video.router(),
@@ -2438,7 +2513,7 @@ mod share_sync_tests {
     const OFFER: &str = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
     const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
-    async fn answered_direct_share_session() -> (PeerSession, String) {
+    async fn answered_direct_share_session() -> (PeerSession, String, OfferPlan) {
         let factory = devices::shared_factory();
         let peer = factory
             .create_peer_connection(RtcConfiguration::default())
@@ -2470,6 +2545,7 @@ mod share_sync_tests {
         )
         .await
         .unwrap();
+        let plan = answered.remote.plan();
         let share_mid = answered
             .receiving_share_mid
             .expect("answered direct offer must report receiving_share_mid");
@@ -2483,7 +2559,7 @@ mod share_sync_tests {
             data_channel: None,
             gathered: Gathered::default(),
         };
-        (session, share_mid)
+        (session, share_mid, plan)
     }
 
     #[test]
@@ -2638,7 +2714,7 @@ mod share_sync_tests {
             }),
         ];
         for (label, make_error) in cases {
-            let (mut session, share_mid) = answered_direct_share_session().await;
+            let (mut session, share_mid, plan) = answered_direct_share_session().await;
             let (mut handle, control) = crate::control::call_channel();
             let router = VideoRouter::default();
             let peer_mri = Some("8:orgid:peer");
@@ -2675,6 +2751,8 @@ mod share_sync_tests {
                 &session.peer,
                 acked.direct_share,
                 Layout::OneToOne,
+                Some("video_1"),
+                &plan,
                 &mut remote_direct_share,
                 peer_mri,
                 &router,
@@ -2704,7 +2782,7 @@ mod share_sync_tests {
 
     #[tokio::test]
     async fn back_to_back_uncertain_answers_retain_earlier_ack_until_newer_confirms() {
-        let (mut session, share_mid) = answered_direct_share_session().await;
+        let (mut session, share_mid, plan) = answered_direct_share_session().await;
         let (mut handle, control) = crate::control::call_channel();
         let router = VideoRouter::default();
         let peer_mri = Some("8:orgid:peer");
@@ -2726,6 +2804,8 @@ mod share_sync_tests {
             &session.peer,
             acked.direct_share,
             Layout::OneToOne,
+            Some("video_1"),
+            &plan,
             &mut remote_direct_share,
             peer_mri,
             &router,
@@ -2771,7 +2851,7 @@ mod share_sync_tests {
         ];
         for (label, make_error) in cases {
             // Standalone definite rejection retains no pending ack and installs nothing.
-            let (mut session, share_mid) = answered_direct_share_session().await;
+            let (mut session, share_mid, plan) = answered_direct_share_session().await;
             let (mut handle, control) = crate::control::call_channel();
             let router = VideoRouter::default();
             let peer_mri = Some("8:orgid:peer");
@@ -2849,6 +2929,8 @@ mod share_sync_tests {
                 &session.peer,
                 acked.direct_share,
                 Layout::OneToOne,
+                Some("video_1"),
+                &plan,
                 &mut remote_direct_share,
                 peer_mri,
                 &router,
@@ -2877,7 +2959,7 @@ mod share_sync_tests {
 
     #[tokio::test]
     async fn subsequent_answer_or_offer_clears_stale_pending_direct_share() {
-        let (mut session, share_mid) = answered_direct_share_session().await;
+        let (mut session, share_mid, plan) = answered_direct_share_session().await;
         let (mut handle, control) = crate::control::call_channel();
         let router = VideoRouter::default();
         let peer_mri = Some("8:orgid:peer");
@@ -2925,6 +3007,8 @@ mod share_sync_tests {
             &session.peer,
             acked.direct_share,
             Layout::OneToOne,
+            Some("video_1"),
+            &plan,
             &mut remote_direct_share,
             peer_mri,
             &router,
@@ -2938,7 +3022,7 @@ mod share_sync_tests {
 
     #[tokio::test]
     async fn same_peer_answer_promotes_confirmed_share_keeps_during_hold_and_clears_on_takeover() {
-        let (mut session, share_mid) = answered_direct_share_session().await;
+        let (mut session, share_mid, plan) = answered_direct_share_session().await;
         let (mut handle, control) = crate::control::call_channel();
         let router = VideoRouter::default();
         let peer_mri = Some("8:orgid:peer");
@@ -2961,10 +3045,17 @@ mod share_sync_tests {
 
         // During a hold answer (confirm_remote_share=false), keep pending direct_share without
         // falsely promoting it while held.
+        assert!(!confirms_same_peer_direct_share(
+            false,
+            &Change::hold(),
+            false
+        ));
         reconcile_same_peer_direct_share(
             &mut session,
             Layout::OneToOne,
-            false,
+            confirms_same_peer_direct_share(false, &Change::hold(), false),
+            Some("video_1"),
+            &plan,
             &mut remote_direct_share,
             peer_mri,
             &router,
@@ -2976,12 +3067,34 @@ mod share_sync_tests {
             Some(share_mid.as_str())
         );
 
-        // A confirmed non-hold same-peer answer (e.g. camera toggle) where the share line is still
-        // receiving promotes the pending direct share immediately even if the original ack was lost.
+        // A confirmed Resume answer clears hold even though s.signaling_hold() is still true
+        // before s.local_hold updates, so it promotes the pending direct share immediately.
+        assert!(confirms_same_peer_direct_share(
+            false,
+            &Change::Resume,
+            true
+        ));
+        assert!(!confirms_same_peer_direct_share(
+            true,
+            &Change::Resume,
+            true
+        ));
+        assert!(!confirms_same_peer_direct_share(
+            false,
+            &Change::Camera(true),
+            true
+        ));
+        assert!(confirms_same_peer_direct_share(
+            false,
+            &Change::Camera(true),
+            false
+        ));
         reconcile_same_peer_direct_share(
             &mut session,
             Layout::OneToOne,
-            true,
+            confirms_same_peer_direct_share(false, &Change::Resume, true),
+            Some("video_1"),
+            &plan,
             &mut remote_direct_share,
             peer_mri,
             &router,
@@ -3004,8 +3117,6 @@ mod share_sync_tests {
         let line = peer_transceiver(&session.peer, &share_mid).unwrap();
         line.set_direction(RtpTransceiverDirection::SendOnly)
             .unwrap();
-        let mut plan = OfferPlan::default();
-        plan.screen_share_mids.push(share_mid.clone());
         let (browser_offer, signaled) = build_same_peer_offer(
             &session.peer,
             &plan,
@@ -3049,6 +3160,8 @@ mod share_sync_tests {
             &mut session,
             Layout::OneToOne,
             true,
+            Some("video_1"),
+            &plan,
             &mut remote_direct_share,
             peer_mri,
             &router,
@@ -3057,6 +3170,98 @@ mod share_sync_tests {
         assert_eq!(session.pending_acks[0].direct_share, None);
         assert_eq!(remote_direct_share, None);
         assert_eq!(router.key_for(&share_mid), None);
+        assert!(matches!(
+            handle.updates.try_recv().ok(),
+            Some(CallUpdate::ScreenShare(None))
+        ));
+        session.peer.close();
+    }
+
+    #[tokio::test]
+    async fn delayed_ack_and_reconcile_do_not_bind_mid_reassigned_to_camera() {
+        let (mut session, share_mid, mut plan) = answered_direct_share_session().await;
+        let (mut handle, control) = crate::control::call_channel();
+        let router = VideoRouter::default();
+        let peer_mri = Some("8:orgid:peer");
+        let peer_camera = VideoKey::Person("8:orgid:peer".into());
+        let mut remote_direct_share = None;
+
+        let lost: Result<serde_json::Value> = Err(crate::signaling::signaling_response_error(
+            "POST mediaAnswer",
+            503,
+            "",
+        ));
+        session.note_answer(Some("stale-ack".into()), Some(share_mid.clone()), &lost);
+
+        // Suppose the active camera moved onto `share_mid` (`video_2`) while `video_2` is still
+        // receiving (`RecvOnly`). Neither a late MediaAcknowledgement nor same-peer reconciliation
+        // may overwrite the camera's router entry with `VideoKey::Screen`.
+        router.set(&share_mid, Some(peer_camera.clone()));
+        apply_acked_direct_share(
+            &session.peer,
+            Some(share_mid.clone()),
+            Layout::OneToOne,
+            Some(&share_mid),
+            &plan,
+            &mut remote_direct_share,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for(&share_mid), Some(peer_camera.clone()));
+        assert!(handle.updates.try_recv().is_err());
+
+        reconcile_same_peer_direct_share(
+            &mut session,
+            Layout::OneToOne,
+            true,
+            Some(&share_mid),
+            &plan,
+            &mut remote_direct_share,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(session.pending_acks[0].direct_share, None);
+        assert_eq!(router.key_for(&share_mid), Some(peer_camera.clone()));
+        assert!(handle.updates.try_recv().is_err());
+
+        // Pruning after a re-offer reassigns `share_mid` to MainVideo removes it from `plan` and
+        // clears pending acks, and clearing a stale `remote_direct_share` preserves the camera key.
+        session.pending_acks = vec![PendingAnswerAck {
+            tag: "older-ack".into(),
+            direct_share: Some(share_mid.clone()),
+        }];
+        let reassigned_offer = crate::sdp::RemoteOffer {
+            browser_sdp: String::new(),
+            lines: vec![
+                crate::sdp::SignaledLine {
+                    browser_mids: vec!["audio_0".into()],
+                    role: LineRole::MainAudio,
+                },
+                crate::sdp::SignaledLine {
+                    browser_mids: vec![share_mid.clone()],
+                    role: LineRole::MainVideo,
+                },
+            ],
+        };
+        prune_non_share_direct_mids(&mut session, &mut plan, &reassigned_offer);
+        assert!(!plan.screen_share_mids.contains(&share_mid));
+        assert_eq!(session.pending_acks[0].direct_share, None);
+
+        remote_direct_share = Some(share_mid.clone());
+        sync_remote_direct_share(
+            &mut remote_direct_share,
+            None,
+            true,
+            peer_mri,
+            &router,
+            &control,
+        );
+        assert_eq!(remote_direct_share, None);
+        assert_eq!(router.key_for(&share_mid), Some(peer_camera));
         assert!(matches!(
             handle.updates.try_recv().ok(),
             Some(CallUpdate::ScreenShare(None))
