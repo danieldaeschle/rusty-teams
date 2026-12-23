@@ -49,6 +49,11 @@ class IssueTests(unittest.TestCase):
         self.assertNotIn("bug", labels_of(decision))
         self.assertNotIn("enhancement", labels_of(decision))
 
+    def test_the_form_field_for_the_system_version_counts(self):
+        for system, version in (("Linux", "Fedora 43, GNOME, Wayland"), ("Linux", "EndeavourOS, KDE, Wayland"), ("Linux", "Rocky 10, GNOME, X11"), ("Windows", "11"), ("Windows", "Win 11"), ("Windows", "Windows Server 2025"), ("macOS", "26.1")):
+            body = f"### App version\n\n0.9.0\n\n### Operating system\n\n{system}\n\n### Operating system version\n\n{version}\n"
+            self.assertEqual(decide("Bug: the window never opens", body, [], False).missing, [], f"{system} {version}")
+
     def test_linux_without_details_needs_info(self):
         decision = decide("Bug: the window never opens", ONLY_LINUX, [], False)
         self.assertEqual(decision.missing, ["app", "distro", "desktop", "wm"])
@@ -422,6 +427,53 @@ class PullRequestTests(unittest.TestCase):
     def test_perf_gets_area_only(self):
         decision = decide("perf(sidebar): skip a layout pass", "", [], True)
         self.assertEqual(decision.add, ["area: chat"])
+
+    def test_the_affects_line_decides_the_platform_labels(self):
+        title = "fix(calls): a call has sound, not only on Linux"
+        platforms = lambda decision: {label for label in decision.add if label.startswith("platform: ")}  # noqa: E731
+        every = {"platform: linux", "platform: windows", "platform: macos"}
+        for body, expected in (
+            ("Affects: all", every),
+            ("Affects: Windows", {"platform: windows"}),
+            ("Affects: none", set()),
+            ("", {"platform: linux"}),
+        ):
+            self.assertEqual(platforms(decide(title, body, [], True, ["crates/calling/src/loopback.rs"])), expected, body)
+
+    def test_an_edited_affects_line_moves_the_platform_labels(self):
+        title = "fix(calls): a call has sound again"
+        decision = decide(
+            title, "Affects: Windows, macOS", ["platform: linux", "platform: macos"], True, [], opened=False,
+            previous=(title, "Affects: Linux, macOS"),
+        )
+        self.assertEqual(decision.add, ["platform: windows"])
+        self.assertEqual(decision.remove, ["platform: linux"])
+
+    def test_a_changed_affects_line_replaces_every_platform_label(self):
+        title = "fix(calls): sound"
+        every = ["platform: linux", "platform: windows", "platform: macos"]
+        for old, new, labels, add, remove in (
+            ("Affects: Linux, Windows 11", "Affects: Linux, Windows", every, [], ["platform: macos"]),
+            ("", "Affects: Windows", ["platform: linux", "distro: fedora"], ["platform: windows"], ["platform: linux", "distro: fedora"]),
+            ("Affects: Linux", "Affects: none", ["platform: linux"], [], ["platform: linux"]),
+        ):
+            decision = decide(title, new, labels, True, [], opened=False, previous=(title, old))
+            self.assertEqual((decision.add, sorted(decision.remove)), (add, sorted(remove)), new)
+        decision = decide(title, "", [], True, ["crates/calling/src/linux/a.rs"], opened=False, previous=(title, ""))
+        self.assertEqual(decision.add, [])
+        decision = decide(title, "Affects: Linux", [], True, ["crates/calling/src/linux/a.rs"], opened=False, previous=(title, ""))
+        self.assertEqual(decision.add, ["platform: linux"])
+
+    def test_an_edit_elsewhere_keeps_a_corrected_platform_label(self):
+        decision = decide(
+            "fix(calls): sound", "Affects: all\nmore", ["platform: linux"], True, [], opened=False,
+            previous=("fix(calls): sound", "Affects: all"),
+        )
+        self.assertEqual((decision.add, decision.remove), ([], []))
+
+    def test_the_text_before_a_pull_request_edit(self):
+        event = {"changes": {"body": {"from": "old"}}, "pull_request": {"title": "fix: a", "body": "new"}}
+        self.assertEqual(triage.text_before_edit(event), ("fix: a", "old"))
 
     def test_pull_request_gets_no_kind_label(self):
         self.assertEqual(decide("feat!: new settings file", "", [], True).add, [])

@@ -278,6 +278,8 @@ settings:
     scheduled_now: "متوقف مؤقتاً حسب الجدول"
     end_manual: "إنهاء الإيقاف اليدوي"
     schedule_error: "تعذّر حفظ الإيقاف الأسبوعي."
+    turn_off_all: "إيقاف كل الإشعارات"
+    turn_off_all_detail: "لا بطاقات إشعار ولا إشعارات سطح مكتب ولا أصوات ولا رنين ولا تذكيرات اجتماعات ولا وميض في شريط المهام. تبقى شارات الرسائل غير المقروءة"
     flash_taskbar: "وميض شريط المهام عند وصول الإشعارات"
     flash_taskbar_detail: "عند الرسائل الجديدة، حتى تفتح النافذة"
     play_sounds: شغّل أصواتاً مع الإشعارات
@@ -349,6 +351,10 @@ settings:
     channel_posts_detail: "ترتيب المنشورات في خلاصة منشورات القناة"
     density: كثافة الرسائل
     read_receipts: "إيصالات القراءة"
+    status_icons: "أيقونات حالة الرسائل"
+    status_icons_detail: "كيف تُظهر رسائلك أنها أُرسلت وشوهدت"
+    status_icons_teams: "Teams (دائرة بعلامة صح وعين)"
+    status_icons_ticks: "علامات صح"
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
     muted_section: عرض العناصر المكتومة في قسم خاص بها
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
@@ -579,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد
+    already_in_call: "أنت بالفعل في مكالمة"
     call_elsewhere: "أنت بالفعل في مكالمة ضمن منظمة أخرى"
     read_only: المكالمات معطلة في وضع القراءة فقط
     not_callable: لا يمكن إجراء مكالمة عبر هذه المحادثة
@@ -1125,6 +1132,32 @@ calendar:
     add_calendar: إضافة تقويم
     my_calendars: تقاويمي
     outlook_groups: المجموعات
+    people_calendars: "تقويمات الأشخاص"
+    show_this_only: "إظهار هذا فقط"
+    hide_calendar: "إخفاء هذا التقويم"
+    people_not_saved: "لم يتم حفظ التغيير في حسابك."
+    person_not_loaded: "تعذر تحميل هذا التقويم."
+    color: "اللون"
+    color_automatic: "تلقائي"
+    color_custom: "مخصص"
+    color_hue: "تدرج اللون"
+    color_saturation: "التشبع"
+    color_brightness: "السطوع"
+    move_up: "نقل لأعلى"
+    move_down: "نقل لأسفل"
+    move_to: "نقل إلى"
+    rename_group: "إعادة التسمية"
+    delete_group: "حذف"
+    delete_group_text: "سيتم حذف المجموعة %{name}."
+    new_group: "مجموعة تقويمات جديدة"
+    group_name: "اسم المجموعة"
+    arrange_by_name: "ترتيب حسب الاسم"
+    add_from_directory: "إضافة من الدليل"
+    add_from_directory_hint: "حدد أشخاصًا من مؤسستك لعرض تقويماتهم."
+    add_other_calendar: "تقويمات أخرى"
+    merge: "دمج"
+    merge_tip: "إظهار كل التقويمات المحددة في عرض واحد"
+    split_tip: "إظهار التقويمات جنبًا إلى جنب"
     outlook_no_access: لا يوجد وصول
     show_all: إظهار الكل
     show_fewer: إظهار أقل
@@ -2626,6 +2659,7 @@ switcher:
   message_in_conversation: "في %{conversation}"
   group_channels: "قنوات"
   group_chat_subtitle: "محادثة مجموعة، %{count} مشارك"
+  group_chat_with_member: "دردشة جماعية مع %{name}، %{count} مشاركين"
   group_chats: "محادثات"
   group_messages: "رسائل"
   group_people: "أشخاص"

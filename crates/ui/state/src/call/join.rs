@@ -37,7 +37,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if mode == JoinMode::Direct && self.call.is_some() {
-            self.show_call(true, cx);
+            self.keep_call_instead_of(&target, cx);
             return;
         }
         let title = selection_for(&self.sidebar, &target.thread_id)
@@ -68,14 +68,14 @@ impl AppState {
                 } else {
                     calling::camera::CameraStart::Off
                 };
-                self.connect_meeting(join, &options, None, camera, cx)
+                self.connect_meeting(join, &options, None, camera, None, cx)
             }
         }
     }
 
     fn join_meeting_code(&mut self, code: MeetingCode, mode: JoinMode, cx: &mut Context<Self>) {
         if mode == JoinMode::Direct && self.call.is_some() {
-            self.show_call(true, cx);
+            self.refuse_second_call(cx);
             return;
         }
         let meeting_data = code.meeting_data();
@@ -174,7 +174,7 @@ impl AppState {
     /// for the Teams web client.
     pub fn start_channel_meeting(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         if self.call.is_some() {
-            self.show_call(true, cx);
+            self.refuse_second_call(cx);
             return;
         }
         // A second click while the tenant lookup runs must not stage the prejoin twice.
@@ -250,7 +250,7 @@ impl AppState {
 
     pub fn start_meet_now(&mut self, cx: &mut Context<Self>) {
         if self.call.is_some() && !self.can_join_another_meeting() {
-            self.show_call(true, cx);
+            self.refuse_second_call(cx);
             return;
         }
         if self.meet_now_pending {

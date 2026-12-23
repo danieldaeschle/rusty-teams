@@ -37,14 +37,15 @@ impl Store {
 
     /// Upserts `messages` and updates `sync_state` for `conversation_id` in one SQLite write
     /// transaction so a failed cursor write rolls back the messages too. `prior_newest` and
-    /// `prior_oldest` are read before inserting `messages`.
+    /// `prior_oldest` are read before inserting `messages`. Returns what `update_state` returns
+    /// and the committed changes, as [`Store::upsert_message_changes`] gives them.
     pub fn upsert_messages_with_sync_state<T>(
         &self,
         conversation_id: &str,
         messages: &[MessageRecord],
         keep_newer: bool,
         update_state: impl FnOnce(&mut SyncState, Option<DateTime<Utc>>, Option<DateTime<Utc>>) -> T,
-    ) -> Result<T> {
+    ) -> Result<(T, MessageChanges)> {
         let plain_bodies: Vec<String> = messages
             .iter()
             .map(|message| {
@@ -64,8 +65,8 @@ impl Store {
         )?;
         let prior_newest = optional_from_millis(prior_newest);
         let prior_oldest = optional_from_millis(prior_oldest);
+        let mut changes = MessageChanges::default();
         let mut written: HashMap<(&str, &str), (bool, MessageRecord)> = HashMap::new();
-        let mut kept = HashSet::new();
         if !messages.is_empty() {
             upsert_messages_in_tx(
                 &transaction,
@@ -73,7 +74,7 @@ impl Store {
                 &plain_bodies,
                 keep_newer,
                 &mut written,
-                &mut kept,
+                &mut changes.kept,
             )?;
         }
         let before = read_sync_state(&transaction, conversation_id)?;
@@ -83,7 +84,14 @@ impl Store {
             write_sync_state(&transaction, conversation_id, &state)?;
         }
         transaction.commit()?;
-        Ok(result)
+        for (_, (added, record)) in written {
+            if added {
+                changes.added.push(record);
+            } else {
+                changes.updated.push(record);
+            }
+        }
+        Ok((result, changes))
     }
 
     /// The actual committed changes, including merged optional metadata. Unchanged rows
@@ -339,6 +347,14 @@ impl Store {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(messages)
+    }
+
+    pub fn newest_message_at(&self, conversation_id: &str) -> Result<Option<DateTime<Utc>>> {
+        let connection = self.read()?;
+        let newest = connection
+            .prepare_cached("SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1")?
+            .query_row([conversation_id], |row| row.get(0))?;
+        Ok(optional_from_millis(newest))
     }
 
     /// Oldest-first page of the `limit` oldest messages strictly newer than `after`.

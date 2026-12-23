@@ -38,6 +38,29 @@ fn rounded_rate(ratio: u64) -> u32 {
     ((numerator + denominator / 2) / denominator) as u32
 }
 
+/// rusty-teams patch: the system's mask, if it is complete and covers the whole frame.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn whole_frame_mask(
+    cells: &[u8],
+    (width, height): (i32, i32),
+    [left, top, right, bottom]: [i32; 4],
+    (frame_width, frame_height): (u32, u32),
+) -> Option<nokhwa_core::buffer::PersonMask> {
+    let (width, height) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+    let count = width.checked_mul(height).filter(|&count| count > 0)?;
+    let near = |edge: i32, wanted: u32| {
+        (i64::from(edge) - i64::from(wanted)).unsigned_abs() <= u64::from(frame_width / 64)
+    };
+    if !(near(left, 0) && near(top, 0) && near(right, frame_width) && near(bottom, frame_height)) {
+        return None;
+    }
+    Some(nokhwa_core::buffer::PersonMask {
+        width,
+        height,
+        cells: cells.get(..count)?.to_vec(),
+    })
+}
+
 // rusty-teams patch: return the activation object itself, never an index into
 // a second enumeration that may have changed after a hotplug.
 fn find_device<T, D, E>(
@@ -74,6 +97,19 @@ mod tests {
     }
 
     #[test]
+    fn a_system_mask_counts_only_when_it_is_complete_and_covers_the_frame() {
+        let cells = [255u8; 8];
+        let mask = |size, area| super::whole_frame_mask(&cells, size, area, (1280, 720));
+        let full = [0, 0, 1280, 720];
+        assert_eq!(mask((4, 2), full).unwrap().cells.len(), 8);
+        assert!(mask((4, 2), [0, 0, 1279, 719]).is_some());
+        assert!(mask((4, 3), full).is_none(), "cells missing");
+        assert!(mask((0, 2), full).is_none());
+        assert!(mask((-4, 2), full).is_none());
+        assert!(mask((4, 2), [320, 0, 960, 720]).is_none(), "only the middle");
+    }
+
+    #[test]
     fn a_rate_is_the_numerator_over_the_denominator() {
         assert_eq!(rounded_rate(ratio(30, 1)), 30);
         assert_eq!(rounded_rate(ratio(60, 2)), 30);
@@ -91,7 +127,9 @@ pub mod wmf {
     use nokhwa_core::types::{
         ApiBackend, CameraControl, CameraFormat, CameraIndex, CameraInfo, ControlValueDescription,
         ControlValueSetter, FrameFormat, KnownCameraControl, KnownCameraControlFlag, Resolution,
+        PERSON_MASK_CONTROL,
     };
+    use nokhwa_core::buffer::PersonMask;
     use once_cell::sync::OnceCell;
     use std::ffi::c_void;
     use std::{
@@ -106,7 +144,7 @@ pub mod wmf {
         MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     };
     use windows::{
-        core::{Interface, GUID, PWSTR},
+        core::{IUnknown, Interface, GUID, PWSTR},
         Win32::{
             Media::{
                 DirectShow::{
@@ -117,16 +155,23 @@ pub mod wmf {
                     VideoProcAmp_Gamma, VideoProcAmp_Hue, VideoProcAmp_Saturation,
                     VideoProcAmp_Sharpness, VideoProcAmp_WhiteBalance,
                 },
-                KernelStreaming::GUID_NULL,
+                KernelStreaming::{
+                    GUID_NULL, KSCAMERA_EXTENDEDPROP_BACKGROUNDSEGMENTATION_MASK,
+                    KSCAMERA_METADATA_BACKGROUNDSEGMENTATIONMASK,
+                    KSPROPERTY_CAMERACONTROL_EXTENDED_BACKGROUNDSEGMENTATION,
+                },
                 MediaFoundation::{
-                    IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader,
+                    IMFActivate, IMFAttributes, IMFExtendedCameraControl,
+                    IMFExtendedCameraController, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader,
                     MFCreateAttributes, MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources,
                     MFShutdown, MFStartup, MFSTARTUP_NOSOCKET, MF_API_VERSION,
                     MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
                     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
                     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_MT_FRAME_RATE,
                     MF_MT_FRAME_SIZE,
-                    MF_MT_SUBTYPE, MF_READWRITE_DISABLE_CONVERTERS,
+                    MF_MT_SUBTYPE, MF_READWRITE_DISABLE_CONVERTERS, MFGetService,
+                    MFSampleExtension_CaptureMetadata, MF_CAPTURE_ENGINE_MEDIASOURCE,
+                    MF_CAPTURE_METADATA_FRAME_BACKGROUND_MASK,
                 },
             },
             System::Com::{CoIncrementMTAUsage, CoTaskMemFree},
@@ -462,10 +507,96 @@ pub mod wmf {
         Some(control_id)
     }
 
+    // rusty-teams patch: Windows Studio Effects computes a person mask on the NPU and hands it out
+    // with the frame it belongs to.
+    struct SystemMask {
+        control: IMFExtendedCameraControl,
+        /// What the user chose in the Windows camera settings, for instance the system blur.
+        before: u64,
+        on: bool,
+    }
+
+    impl SystemMask {
+        fn of(source: &IMFMediaSource) -> Option<Self> {
+            let mut controller = std::ptr::null_mut();
+            let control = unsafe {
+                MFGetService(
+                    source,
+                    &GUID_NULL,
+                    &IMFExtendedCameraController::IID,
+                    &mut controller,
+                )
+                .ok()?;
+                IMFExtendedCameraController::from_raw(controller)
+                    .GetExtendedCameraControl(
+                        MF_CAPTURE_ENGINE_MEDIASOURCE.0,
+                        KSPROPERTY_CAMERACONTROL_EXTENDED_BACKGROUNDSEGMENTATION.0 as u32,
+                    )
+                    .ok()?
+            };
+            let offers = unsafe { control.GetCapabilities() };
+            (offers & KSCAMERA_EXTENDEDPROP_BACKGROUNDSEGMENTATION_MASK != 0).then(|| Self {
+                before: unsafe { control.GetFlags() },
+                control,
+                on: false,
+            })
+        }
+
+        fn set(&mut self, on: bool) -> windows::core::Result<()> {
+            let flags = if on {
+                KSCAMERA_EXTENDEDPROP_BACKGROUNDSEGMENTATION_MASK
+            } else {
+                self.before
+            };
+            unsafe {
+                self.control.SetFlags(flags)?;
+                self.control.CommitSettings()?;
+            }
+            self.on = on;
+            Ok(())
+        }
+    }
+
+    fn person_mask(sample: &IMFSample, format: &CameraFormat) -> Option<PersonMask> {
+        let blob = unsafe {
+            let metadata: IUnknown = sample.GetUnknown(&MFSampleExtension_CaptureMetadata).ok()?;
+            let metadata: IMFAttributes = metadata.cast().ok()?;
+            let (mut data, mut length) = (std::ptr::null_mut(), 0);
+            metadata
+                .GetAllocatedBlob(
+                    &MF_CAPTURE_METADATA_FRAME_BACKGROUND_MASK,
+                    &mut data,
+                    &mut length,
+                )
+                .ok()?;
+            let blob = std::slice::from_raw_parts(data, length as usize).to_vec();
+            CoTaskMemFree(Some(data.cast()));
+            blob
+        };
+        if blob.len() < std::mem::size_of::<KSCAMERA_METADATA_BACKGROUNDSEGMENTATIONMASK>() {
+            return None;
+        }
+        let header = unsafe {
+            blob.as_ptr()
+                .cast::<KSCAMERA_METADATA_BACKGROUNDSEGMENTATIONMASK>()
+                .read_unaligned()
+        };
+        let covered = header.MaskCoverageBoundingBox;
+        super::whole_frame_mask(
+            &blob[std::mem::offset_of!(KSCAMERA_METADATA_BACKGROUNDSEGMENTATIONMASK, MaskData)..],
+            (header.MaskResolution.cx, header.MaskResolution.cy),
+            [covered.left, covered.top, covered.right, covered.bottom],
+            (format.width(), format.height()),
+        )
+    }
+
     pub struct MediaFoundationDevice {
         is_open: Cell<bool>,
         device_specifier: CameraInfo,
         device_format: CameraFormat,
+        // rusty-teams patch: the system mask, released before the camera shuts down.
+        system_mask: Option<SystemMask>,
+        last_mask: Option<PersonMask>,
         source_reader: IMFSourceReader,
         /// Wallclock instant captured when the stream was started.
         /// MF sample timestamps are relative to stream start, so
@@ -553,6 +684,8 @@ pub mod wmf {
             };
 
             Ok(MediaFoundationDevice {
+                system_mask: SystemMask::of(&camera.source),
+                last_mask: None,
                 is_open: Cell::new(false),
                 device_specifier: device_descriptor,
                 device_format: CameraFormat::default(),
@@ -839,6 +972,20 @@ pub mod wmf {
             control: KnownCameraControl,
             value: ControlValueSetter,
         ) -> Result<(), NokhwaError> {
+            // rusty-teams patch: see `SystemMask`.
+            if control == KnownCameraControl::Other(PERSON_MASK_CONTROL) {
+                let on = matches!(value, ControlValueSetter::Boolean(true));
+                let failed = |error: String| NokhwaError::SetPropertyError {
+                    property: "person mask".to_string(),
+                    value: on.to_string(),
+                    error,
+                };
+                self.last_mask = None;
+                return match &mut self.system_mask {
+                    Some(mask) => mask.set(on).map_err(|why| failed(why.to_string())),
+                    None => Err(failed("the camera has none".to_string())),
+                };
+            }
             let current_value = self.control(control)?;
 
             let camera_control = unsafe {
@@ -1160,6 +1307,13 @@ pub mod wmf {
                 }
             };
 
+            // rusty-teams patch: see `SystemMask`.
+            self.last_mask = self
+                .system_mask
+                .as_ref()
+                .filter(|mask| mask.on)
+                .and_then(|_| person_mask(&imf_sample, &self.device_format));
+
             // Calculate absolute capture timestamp.
             let capture_ts = if sample_time_100ns > 0 {
                 let sample_offset = Duration::from_nanos(sample_time_100ns as u64 * 100);
@@ -1206,6 +1360,11 @@ pub mod wmf {
             Ok((Cow::from(data_slice), capture_ts))
         }
 
+        /// rusty-teams patch: the person mask of the frame `raw_bytes` returned last.
+        pub fn take_person_mask(&mut self) -> Option<PersonMask> {
+            self.last_mask.take()
+        }
+
         pub fn stop_stream(&mut self) {
             self.stream_epoch = None;
             self.is_open.set(false);
@@ -1214,6 +1373,10 @@ pub mod wmf {
 
     impl Drop for MediaFoundationDevice {
         fn drop(&mut self) {
+            // rusty-teams patch: leave the camera as the user set it up.
+            if let Some(mask) = self.system_mask.as_mut().filter(|mask| mask.on) {
+                let _ = mask.set(false);
+            }
             // swallow errors
             unsafe {
                 if self
@@ -1320,6 +1483,10 @@ pub mod wmf {
             Err(NokhwaError::NotImplementedError(
                 "Only on Windows".to_string(),
             ))
+        }
+
+        pub fn take_person_mask(&mut self) -> Option<nokhwa_core::buffer::PersonMask> {
+            None
         }
 
         pub fn stop_stream(&mut self) {}

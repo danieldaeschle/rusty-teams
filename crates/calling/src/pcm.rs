@@ -21,6 +21,16 @@ impl SampleQueue {
         queued.drain(..excess);
     }
 
+    /// Drops all but the newest 10 ms. What piled up before anyone read would stay as a delay.
+    pub fn drop_backlog(&self) {
+        let mut queued = self
+            .samples
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let excess = queued.len().saturating_sub(FRAME_SAMPLES);
+        queued.drain(..excess);
+    }
+
     /// Returns a full 10 ms frame when enough samples are queued. Partial frames stay queued
     /// so AEC and the encoder never see zero-padded speech.
     pub fn next_frame(&self) -> Option<Vec<i16>> {
@@ -169,6 +179,18 @@ pub fn i16_to_f32(samples: &[i16]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_the_backlog_keeps_the_newest_frame() {
+        let queue = SampleQueue::default();
+        queue.drop_backlog();
+        assert_eq!(queue.next_frame(), None);
+        queue.push(&vec![1; FRAME_SAMPLES * 3]);
+        queue.push(&vec![2; FRAME_SAMPLES]);
+        queue.drop_backlog();
+        assert_eq!(queue.next_frame(), Some(vec![2; FRAME_SAMPLES]));
+        assert_eq!(queue.next_frame(), None);
+    }
 
     #[test]
     fn partial_frames_stay_queued_until_a_full_frame_is_ready() {
