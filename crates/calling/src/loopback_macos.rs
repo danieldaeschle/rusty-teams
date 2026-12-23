@@ -61,16 +61,14 @@ pub fn start_process_loopback(queue: SampleQueue) -> Result<Capture> {
                 let _ = ready_sender.send(Ok(()));
                 Some(tap)
             }
-            Err(error) => match ready_sender.send(Err(error)) {
-                Ok(()) => return,
-                // Nobody waits any more, so it is tried again below.
-                Err(late) => {
-                    if !stop.load(Ordering::SeqCst) {
-                        log::warn!("computer sound: {:?}", late.0.err());
-                    }
-                    None
+            // Tried again below, unless the caller still waits: it stops the capture on an error.
+            Err(error) => {
+                if !stop.load(Ordering::SeqCst) {
+                    log::warn!("computer sound: {error}");
                 }
-            },
+                let _ = ready_sender.send(Err(error));
+                None
+            }
         };
         let mut ticks = 0u32;
         while !stop.load(Ordering::SeqCst) {
