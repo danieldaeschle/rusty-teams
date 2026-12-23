@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Die Teams-Werkzeuge sind nicht verfügbar; daher nutzt diese Antwort nur die Chatnachrichten: %{error}"
     message_to: "Fragen Sie %{name} zu diesem Chat"
     no_agents: "Noch keine Agenten eingerichtet. Fügen Sie in Einstellungen > Agents einen hinzu."
+    read_only_cli: "Dieser Agent lässt sich nicht auf schreibgeschützte Teams-Werkzeuge beschränken, deshalb führt das Agentenfenster ihn nicht aus. Wählen Sie Claude Code, Copilot CLI oder einen API-Agenten."
     note: "Antworten bleiben in diesem Panel. Nichts wird an den Chat gesendet."
     open: "Agenten öffnen"
     reading: "%{name} liest den Chat ..."

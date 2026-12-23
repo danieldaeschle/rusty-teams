@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Nástroje Teams nie sú dostupné, preto táto odpoveď používa iba správy chatu: %{error}"
     message_to: "Opýtať sa %{name} na tento chat"
     no_agents: "Zatiaľ nie sú nastavení žiadni agenti. Pridajte ich v Nastavenia > Agenti."
+    read_only_cli: "Tento agent sa nedá obmedziť na nástroje Teams iba na čítanie, preto ho panel agentov nespustí. Vyberte Claude Code, Copilot CLI alebo API agenta."
     note: "Odpovede zostávajú v tomto paneli. Do chatu sa nič neodošle."
     open: "Otvoriť agentov"
     reading: "Agent %{name} číta chat ..."

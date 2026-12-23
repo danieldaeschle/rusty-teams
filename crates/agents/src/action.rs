@@ -27,12 +27,12 @@ pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 /// The chat Agents panel is read-only: never offer the write, reaction, meeting or wakeup tools.
-const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
+const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__edit_message,mcp__teams__delete_message,mcp__teams__remove_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
 const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
-const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
+const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(edit_message) --deny-tool=teams(delete_message) --deny-tool=teams(remove_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -49,6 +49,14 @@ fn rejects_claude_flags(command: &str) -> bool {
         program_name(command).as_str(),
         "codex" | "cursor-agent" | "agent" | "agy" | "dsh" | "hermes"
     )
+}
+
+/// True when the CLI can be limited to read-only Teams tools for a chat panel question. Codex's
+/// sandbox and Cursor's saved servers leave the write tools reachable, so a panel run there
+/// cannot keep the read-only promise.
+pub fn panel_can_be_read_only(command: &str) -> bool {
+    let name = program_name(command);
+    name.contains("claude") || name == "copilot"
 }
 
 /// Cursor, Antigravity, DeepSeek Harness and Hermes have no flag that limits "Answer this" to the `teams` MCP server.
@@ -286,6 +294,9 @@ mod tests {
         for tool in [
             "write_message",
             "add_reaction",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
             "create_meeting",
             "wait_for_event",
             "schedule_wakeup",
@@ -300,6 +311,9 @@ mod tests {
         for tool in [
             "write_message",
             "add_reaction",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
             "create_meeting",
             "wait_for_event",
             "schedule_wakeup",
@@ -309,10 +323,16 @@ mod tests {
                 "{tool}"
             );
         }
-        assert_eq!(
-            AgentAction::ask_chat("codex").extra_args_for(&AgentProfile::codex_host()),
-            "--sandbox read-only"
-        );
+        // Codex's sandbox leaves the Teams server's write tools reachable, so panel questions are
+        // only run where the CLI can be limited to read tools.
+        assert!(!panel_can_be_read_only(&AgentProfile::codex_host().command));
+        assert!(!panel_can_be_read_only(
+            &AgentProfile::cursor_host().command
+        ));
+        assert!(panel_can_be_read_only(&AgentProfile::claude_host().command));
+        assert!(panel_can_be_read_only(
+            &AgentProfile::copilot_host().command
+        ));
     }
 
     #[test]

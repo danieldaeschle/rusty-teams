@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Teams araçları kullanılamıyor, bu nedenle bu yanıt yalnızca sohbet iletilerini kullanır: %{error}"
     message_to: "Bu sohbet hakkında %{name} ajanına sor"
     no_agents: "Henüz ajan ayarlanmadı. Ayarlar > Ajanlar bölümünden bir tane ekleyin."
+    read_only_cli: "Bu ajan salt okunur Teams araçlarıyla sınırlandırılamadığından Ajanlar paneli onu çalıştırmaz. Claude Code, Copilot CLI veya bir API ajanı seçin."
     note: "Yanıtlar bu panelde kalır. Sohbete hiçbir şey gönderilmez."
     open: "Ajanları aç"
     reading: "%{name} sohbeti okuyor ..."

@@ -12,7 +12,10 @@ mod sessions;
 mod settings;
 mod template;
 
-pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR, answers_without_tool_limit};
+pub use action::{
+    ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR, answers_without_tool_limit,
+    panel_can_be_read_only,
+};
 pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
 pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
 pub use context::{

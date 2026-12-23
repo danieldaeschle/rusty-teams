@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Teams tools are not available, so this answer uses only the chat messages: %{error}"
     message_to: "Ask %{name} about this chat"
     no_agents: "No agents are set up yet. Add one in Settings > Agents."
+    read_only_cli: "This agent cannot be limited to read-only Teams tools, so the Agents panel does not run it. Choose Claude Code, Copilot CLI or an API agent."
     note: "Answers stay in this panel. Nothing is sent to the chat."
     open: "Open Agents"
     reading: "%{name} is reading the chat ..."

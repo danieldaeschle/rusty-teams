@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Teams 工具不可用，因此此回答仅使用聊天消息：%{error}"
     message_to: "向 %{name} 询问此聊天"
     no_agents: "尚未设置智能体。请在“设置”>“智能体”中添加。"
+    read_only_cli: "无法将此智能体限制为只读 Teams 工具，因此智能体面板不会运行它。请选择 Claude Code、Copilot CLI 或 API 智能体。"
     note: "回答仅保留在此面板中，不会发送到聊天。"
     open: "打开智能体"
     reading: "%{name} 正在阅读聊天记录…"

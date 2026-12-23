@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Teams 工具無法使用，因此此回答只使用聊天訊息：%{error}"
     message_to: "向 %{name} 詢問此聊天"
     no_agents: "尚未設定代理程式。請在 [設定] > [代理程式] 中新增。"
+    read_only_cli: "無法將此智能體限制為唯讀 Teams 工具，因此智能體面板不會執行它。請選擇 Claude Code、Copilot CLI 或 API 智能體。"
     note: "回答會留在此面板。不會傳送任何內容到聊天。"
     open: "開啟代理程式"
     reading: "%{name} 正在閱讀聊天 ..."

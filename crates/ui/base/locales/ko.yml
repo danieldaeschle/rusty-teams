@@ -1722,6 +1722,7 @@ conversation:
     mcp_unavailable: "Teams 도구를 사용할 수 없어 이 답변은 채팅 메시지만 사용합니다: %{error}"
     message_to: "%{name}에게 이 채팅에 대해 물어보기"
     no_agents: "설정된 에이전트가 없습니다. 설정 > 에이전트에서 추가하세요."
+    read_only_cli: "이 에이전트는 Teams 읽기 전용 도구로 제한할 수 없으므로 에이전트 패널에서 실행하지 않습니다. Claude Code, Copilot CLI 또는 API 에이전트를 선택하세요."
     note: "답변은 이 패널에만 남습니다. 채팅으로는 아무것도 전송되지 않습니다."
     open: "에이전트 열기"
     reading: "%{name}이(가) 채팅을 읽는 중 ..."

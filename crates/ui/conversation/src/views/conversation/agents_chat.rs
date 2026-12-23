@@ -318,6 +318,17 @@ impl ConversationView {
             );
             return;
         };
+        // A CLI that cannot be limited to read tools would reach the Teams write tools, so the
+        // panel does not run it.
+        if !profile.is_chat() && !agents::panel_can_be_read_only(&profile.command) {
+            self.settle_agents_chat(
+                generation,
+                index,
+                Err(tr("conversation.agents.read_only_cli")),
+                cx,
+            );
+            return;
+        }
         let failed = failed_answer(&profile.name);
         self.agents_chat.active_agent = Some(profile.clone());
         let (chat, thread, guest) = {
