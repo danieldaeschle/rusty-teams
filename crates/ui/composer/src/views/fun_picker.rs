@@ -142,7 +142,7 @@ fn chunked(glyphs: Vec<String>) -> Vec<EmojiRow> {
         .collect()
 }
 
-/// Org emoji are not in the catalog: match their name, with or without the colons.
+/// The Custom tab's filter: match the name, with or without the colons.
 fn matching_custom(query: &str, custom: &[String]) -> Vec<String> {
     let name = query.trim_matches(':').to_lowercase();
     custom
@@ -157,14 +157,19 @@ fn matching_custom(query: &str, custom: &[String]) -> Vec<String> {
 
 fn emoji_rows(query: &str, recent: &[String], custom: &[String]) -> Vec<EmojiRow> {
     if !query.is_empty() {
-        let found = matching_custom(query, custom)
-            .into_iter()
-            .chain(
-                emoji::search(query, recent, EMOJI_SEARCH_LIMIT)
-                    .into_iter()
-                    .map(|found| found.glyph.to_owned()),
-            )
-            .collect();
+        let found = emoji::suggestions(
+            query.trim_matches(':'),
+            recent,
+            custom,
+            EMOJI_SEARCH_LIMIT,
+            EMOJI_COLUMNS,
+        )
+        .into_iter()
+        .map(|found| match found {
+            emoji::Suggestion::BuiltIn(found) => found.glyph.to_owned(),
+            emoji::Suggestion::Custom { key, .. } => key,
+        })
+        .collect();
         return chunked(found);
     }
     let mut rows = Vec::new();
@@ -908,6 +913,20 @@ mod tests {
         assert!(matching_custom("coffee", &custom).is_empty());
         let found = emoji_rows("team-par", &[], &custom);
         assert!(matches!(&found[0], EmojiRow::Cells(cells) if cells[0] == custom[0]));
+    }
+
+    #[test]
+    fn partial_org_matches_do_not_lead_the_search() {
+        let custom = vec!["broken-heart-server;0-demo-d2-abc".to_owned()];
+        let cells: Vec<String> = emoji_rows("heart", &[], &custom)
+            .into_iter()
+            .flat_map(|row| match row {
+                EmojiRow::Cells(cells) => cells,
+                EmojiRow::Header(_) => Vec::new(),
+            })
+            .collect();
+        assert_ne!(cells[0], custom[0]);
+        assert!(cells.contains(&custom[0]));
     }
 
     #[test]
