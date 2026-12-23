@@ -33,7 +33,9 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
+  open_in: "打开方式"
   open_in_app: "在桌面应用中打开"
+  open_in_browser: "在浏览器中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"
@@ -801,7 +803,6 @@ calls:
     optional_people: "可选与会者"
     add_optional: "添加可选与会者"
     reminder: "提醒"
-    reminder_default: "日历默认值"
     reminder_off: "不提醒我"
     reminder_at_start: "事件发生时"
     week_before: "提前 %{count} 周"
@@ -1215,6 +1216,20 @@ calendar:
     m12: 12月
   dialog:
     request_cancelled: "已取消请求。"
+  actions:
+    reminder: "提醒"
+    reminder_off: "不提醒我"
+    propose_time: "建议新时间"
+    categorize: "分类"
+    clear_categories: "清除所有类别"
+    tentative_and_propose: "暂定并建议新时间"
+    decline_and_propose: "拒绝并建议新时间"
+    delete_title: "删除\"%{title}\"?"
+    duplicate: "复制会议"
+    err_read_only: "只读模式：未更改会议"
+    err_failed: "无法更改会议"
+    note: "附带备注回复"
+    week_before: "1 周前"
   forward:
     title: 转发会议
     series_title: 转发系列会议
@@ -1534,6 +1549,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"
+    go_back: "后退"
+    go_forward: "前进"
     go_to_a_specific_chat_or_channel: "转到指定聊天或频道"
     go_to_compose_box: "转到撰写框"
     go_to_next_unread_conversation: "转到下一个未读对话"
@@ -1797,12 +1814,15 @@ proposal:
   minutes_ago: "%{count} 分钟前"
   hours_ago: "%{count} 小时前"
   days_ago: "%{count} 天前"
+  return_to_posts: "请返回频道帖子以编辑此草稿。"
+  composer_busy: "请先完成或清除当前草稿，再编辑此草稿。"
   proposes_post: "%{agent} 建议发布帖子"
   proposes_reply: "%{agent} 建议这样回复"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"
   not_connected: "尚未连接"
+  needs_review: "现在需要你审核"
   mentions: "提及：%{names}"
   edit: 编辑
   discard: 放弃
@@ -2709,7 +2729,9 @@ team_page:
   owners: "所有者"
   search_placeholder: "搜索成员"
 title_bar:
+  back: "后退"
   demo: "演示"
+  forward: "前进"
   read_only: "只读"
 transfer:
   consult_first: "先咨询"

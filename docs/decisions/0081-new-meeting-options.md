@@ -12,7 +12,7 @@ The event form of the Teams web client has a reminder menu with "15 minutes befo
 
 ## Decision
 
-- The reminder starts as "Calendar default" and is then not sent, so Outlook and Google use the user's own default. A CalDAV calendar has none, its event gets no alarm. The menu itself has only the choices of Teams.
+- The reminder starts with "15 minutes before" checked, as in the Teams form, and is always sent. The menu has only the choices of Teams.
 - "Add optional attendee", the wording of the Teams scheduler, opens a second people field below the first. Somebody in both fields is invited once, as required.
 - An all-day event covers one day and is sent as midnights in the mailbox time zone, never converted from the computer's zone.
 - Google and CalDAV get what they know: all day, optional people, private and the reminder. They have no Outlook categories, so the form offers categories only when an Outlook calendar gets the event.
@@ -20,5 +20,5 @@ The event form of the Teams web client has a reminder menu with "15 minutes befo
 
 ## Consequences
 
-- "Calendar default" differs from Teams. A source for the Teams default replaces it.
+- A user with another default reminder in Outlook has to pick it in the form. A way to read that default replaces the fixed value.
 - An all-day event over several days needs an end date in the form, which does not exist yet.

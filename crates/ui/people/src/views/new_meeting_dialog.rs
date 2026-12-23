@@ -27,16 +27,18 @@ pub const NEW_MEETING_SEND_TAG: &str = "new-meeting/send";
 const DIALOG_WIDTH: f32 = 520.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
-const DATE_FORMAT: &str = "%a, %b %-d, %Y";
+pub const DATE_FORMAT: &str = "%a, %b %-d, %Y";
 const DETAILS_MIN_ROWS: usize = 3;
 const DETAILS_MAX_ROWS: usize = 6;
-const TIME_FIELD_WIDTH: f32 = 96.;
-const DATE_FIELD_WIDTH: f32 = 176.;
+pub const TIME_FIELD_WIDTH: f32 = 96.;
+pub const DATE_FIELD_WIDTH: f32 = 176.;
 const OPTION_WIDTH: f32 = 240.;
 const CATEGORY_DOT: f32 = 10.;
 const CATEGORY_MENU_HEIGHT: f32 = 320.;
 const HOUR: u32 = 60;
 const DAY: u32 = 24 * HOUR;
+/// The Teams form starts with this one checked.
+const DEFAULT_REMINDER: EventReminder = EventReminder::MinutesBefore(15);
 /// The choices of the Reminder menu in Teams, in minutes before the start.
 const REMINDER_MINUTES: [u32; 9] = [0, 5, 15, 30, HOUR, 2 * HOUR, 12 * HOUR, DAY, 7 * DAY];
 pub const ALL_DAY_TAG: &str = "new-meeting/all-day";
@@ -151,7 +153,10 @@ impl MeetingForm {
             details,
             repeat: Repeat::Never,
             show_as: ShowAs::Busy,
-            options: EventOptions::default(),
+            options: EventOptions {
+                reminder: Some(DEFAULT_REMINDER),
+                ..EventOptions::default()
+            },
             saves_to_outlook,
             error: None,
             sending: false,
@@ -303,12 +308,11 @@ fn invitees(field: &NewChatDraft) -> Vec<Invitee> {
         .collect()
 }
 
-fn reminder_label(reminder: Option<EventReminder>) -> String {
+fn reminder_label(reminder: EventReminder) -> String {
     let minutes = match reminder {
-        None => return tr("calls.meeting.reminder_default"),
-        Some(EventReminder::Off) => return tr("calls.meeting.reminder_off"),
-        Some(EventReminder::MinutesBefore(0)) => return tr("calls.meeting.reminder_at_start"),
-        Some(EventReminder::MinutesBefore(minutes)) => minutes,
+        EventReminder::Off => return tr("calls.meeting.reminder_off"),
+        EventReminder::MinutesBefore(0) => return tr("calls.meeting.reminder_at_start"),
+        EventReminder::MinutesBefore(minutes) => minutes,
     };
     let (key, count) = if minutes % (7 * DAY) == 0 {
         ("calls.meeting.week_before", minutes / (7 * DAY))
@@ -335,7 +339,7 @@ fn category_row(name: &str, preset: Option<u8>) -> Div {
         .child(name.to_owned())
 }
 
-fn show_as_label(show_as: ShowAs) -> String {
+pub fn show_as_label(show_as: ShowAs) -> String {
     tr(match show_as {
         ShowAs::Free => "calls.meeting.show_as_free",
         ShowAs::WorkingElsewhere => "calls.meeting.show_as_working_elsewhere",
@@ -410,7 +414,7 @@ impl Render for MeetingForm {
             .listbox();
         let form = cx.entity();
         let reminder_form = form.clone();
-        let current_reminder = self.options.reminder;
+        let current_reminder = self.options.reminder.unwrap_or(DEFAULT_REMINDER);
         let reminder_button = Button::new("meeting-reminder")
             .outline()
             .w(px(OPTION_WIDTH))
@@ -422,8 +426,8 @@ impl Render for MeetingForm {
                     .fold(menu, |menu, reminder| {
                         let form = reminder_form.clone();
                         menu.item(
-                            PopupMenuItem::new(reminder_label(Some(reminder)))
-                                .checked(current_reminder == Some(reminder))
+                            PopupMenuItem::new(reminder_label(reminder))
+                                .checked(current_reminder == reminder)
                                 .on_click(move |_, _, cx| {
                                     form.update(cx, |form, cx| form.set_reminder(reminder, cx))
                                 }),
@@ -622,6 +626,42 @@ pub fn open_new_meeting_at(
     open_meeting_form(state, Vec::new(), Some(when), window, cx);
 }
 
+/// What Duplicate takes over from a meeting into the form.
+pub struct MeetingCopy {
+    pub title: String,
+    pub people: Vec<Pick>,
+    pub optional_people: Vec<Pick>,
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+    pub all_day: bool,
+    pub show_as: ShowAs,
+    pub details: String,
+}
+
+/// New meeting filled in like `copy`. Nothing is saved before Send.
+pub fn open_meeting_copy(
+    state: Entity<AppState>,
+    copy: MeetingCopy,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = open_meeting_form(state, copy.people, Some((copy.start, copy.end)), window, cx);
+    form.update(cx, |form, cx| {
+        form.title
+            .update(cx, |title, cx| title.set_value(copy.title, window, cx));
+        form.details.update(cx, |details, cx| {
+            details.set_value(copy.details, window, cx)
+        });
+        form.set_show_as(copy.show_as, cx);
+        form.set_all_day(copy.all_day, cx);
+        if !copy.optional_people.is_empty() {
+            form.optional_shown = true;
+            form.optional
+                .update(cx, |people, cx| people.set_chips(copy.optional_people, cx));
+        }
+    });
+}
+
 pub fn open_new_meeting_with(
     state: Entity<AppState>,
     people: Vec<Pick>,
@@ -637,7 +677,7 @@ fn open_meeting_form(
     when: Option<(NaiveDateTime, NaiveDateTime)>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<MeetingForm> {
     // A card still waiting from Activity must not pop up over the new meeting.
     state.update(cx, |state, cx| state.drop_calendar_event_peek_target(cx));
     let form = cx.new(|cx| MeetingForm::new(state, when, window, cx));
@@ -646,6 +686,7 @@ fn open_meeting_form(
         draft.update(cx, |draft, cx| draft.set_chips(people, cx));
     }
     let first_field = form.read(cx).title.clone();
+    let opened = form.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
@@ -680,6 +721,7 @@ fn open_meeting_form(
     window.defer(cx, move |window, cx| {
         first_field.update(cx, |input, cx| input.focus(window, cx));
     });
+    opened
 }
 
 #[cfg(test)]
@@ -729,7 +771,7 @@ mod tests {
     #[test]
     fn the_reminder_menu_reads_like_teams() {
         let labels: Vec<String> = REMINDER_MINUTES
-            .map(|minutes| reminder_label(Some(EventReminder::MinutesBefore(minutes))))
+            .map(|minutes| reminder_label(EventReminder::MinutesBefore(minutes)))
             .into();
         assert_eq!(
             labels,

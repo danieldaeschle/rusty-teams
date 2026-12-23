@@ -2,19 +2,19 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::{Calendar, ShowAs};
+use super::{Calendar, EventReminder, ShowAs};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
 
 pub(super) const CALENDARS_SCOPE: &str = "Calendars.ReadWrite";
-const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+pub(super) const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const GRAPH_DATE_FORMAT: &str = "%Y-%m-%d";
-const TIME_ZONE: &str = "UTC";
+pub(super) const TIME_ZONE: &str = "UTC";
 /// What Exchange calls a mailbox zone it has no name for. Graph does not take it back.
 const UNNAMED_TIME_ZONE: &str = "Customized Time Zone";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
-const NOT_FOUND: u16 = 404;
+pub(super) const NOT_FOUND: u16 = 404;
 const WORK_WEEK: [Weekday; 5] = [
     Weekday::Mon,
     Weekday::Tue,
@@ -76,13 +76,6 @@ impl ShowAs {
 pub struct Attendee {
     pub name: String,
     pub address: String,
-}
-
-/// When Outlook reminds the user of their own event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventReminder {
-    Off,
-    MinutesBefore(u32),
 }
 
 /// What the user can set on a new event besides its people, place and time.
@@ -372,13 +365,13 @@ fn events_url() -> String {
     format!("{GRAPH}/v1.0/me/events")
 }
 
-fn event_item_url(event_id: &str) -> String {
+pub(super) fn event_item_url(event_id: &str) -> String {
     format!("{}/{}", events_url(), encode(event_id))
 }
 
 // Include `body` — series occurrences often have an empty bodyPreview while the
 // full HTML agenda lives in body.content (body_preview_text already falls back).
-const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled";
+const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals";
 
 fn event_details_url(event_id: &str) -> String {
     format!(
@@ -388,7 +381,7 @@ fn event_details_url(event_id: &str) -> String {
     )
 }
 
-fn reply_url(event_id: &str, reply: Reply) -> String {
+pub(super) fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
 }
 
@@ -404,7 +397,7 @@ fn lookup_url(ical_uid: &str) -> String {
     )
 }
 
-fn api_error(answer: session::ApiResponse, url: &str) -> Error {
+pub(super) fn api_error(answer: session::ApiResponse, url: &str) -> Error {
     Error::Session(session::Error::api(answer.status, url, answer.body))
 }
 
@@ -641,7 +634,7 @@ impl<T: CardTransport> Calendar<T> {
             .await
     }
 
-    async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
+    pub(super) async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
         let url = lookup_url(ical_uid);
         let answer = self
             .transport

@@ -73,12 +73,12 @@ pub use caldav::{
 };
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
-    CreatedEvent, DialIn, EventAttendee, EventOptions, EventReminder, HomeCalendar, NewEvent,
-    OtherCalendar, PersonSchedule, Reminder, Repeat, Reply, ResponseType, ScheduleItem, ShowAs,
-    all_day_zone, apply_event_details, join_info_text, meet_now_join_url, merge_calendar_events,
-    missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
-    parse_calendar_events, parse_created_event, parse_graph_events, same_meeting, strip_html,
-    truncate_preview,
+    CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
+    NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply, ResponseType,
+    ScheduleItem, ShowAs, all_day_zone, apply_event_details, join_info_text, meet_now_join_url,
+    merge_calendar_events, missing_permission, new_event_body, new_event_body_with_join,
+    normalize_join_url, parse_calendar_events, parse_created_event, parse_graph_events,
+    same_meeting, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{

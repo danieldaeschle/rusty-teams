@@ -33,7 +33,9 @@ common:
   copied: Copiato
   open_link: Apri link
   copy_link: Copia link
+  open_in: "Apri in"
   open_in_app: "Apri nell'app desktop"
+  open_in_browser: "Apri nel browser"
   preview: Anteprima
   search: Cerca
   unknown: Sconosciuto
@@ -801,7 +803,6 @@ calls:
     optional_people: "Partecipanti facoltativi"
     add_optional: "Aggiungi partecipante facoltativo"
     reminder: "Promemoria"
-    reminder_default: "Predefinito del calendario"
     reminder_off: "Nessun promemoria"
     reminder_at_start: "All'ora dell'evento"
     week_before: "%{count} settimana prima"
@@ -1215,6 +1216,20 @@ calendar:
     m12: dicembre
   dialog:
     request_cancelled: La richiesta è stata annullata.
+  actions:
+    reminder: "Promemoria"
+    reminder_off: "Nessun promemoria"
+    propose_time: "Proponi nuovo orario"
+    categorize: "Categorizza"
+    clear_categories: "Cancella tutte le categorie"
+    tentative_and_propose: "Provvisorio e proponi nuovo orario"
+    decline_and_propose: "Rifiuta e proponi nuovo orario"
+    delete_title: "Eliminare \"%{title}\"?"
+    duplicate: "Duplica"
+    err_read_only: "Modalità di sola lettura: riunione non modificata"
+    err_failed: "Impossibile modificare la riunione"
+    note: "Rispondi con una nota"
+    week_before: "1 settimana prima"
   forward:
     title: Inoltra riunione
     series_title: Inoltra serie
@@ -1534,6 +1549,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero
+    go_back: Torna indietro
+    go_forward: Vai avanti
     go_to_a_specific_chat_or_channel: Vai a una chat o un canale specifico
     go_to_compose_box: Vai alla casella di composizione
     go_to_next_unread_conversation: Vai alla conversazione non letta successiva
@@ -1797,12 +1814,15 @@ proposal:
   minutes_ago: "%{count} min fa"
   hours_ago: "%{count} h fa"
   days_ago: "%{count} g fa"
+  return_to_posts: "Torna ai post del canale per modificare questa bozza."
+  composer_busy: "Completa o cancella la bozza attuale prima di modificare questa."
   proposes_post: "%{agent} propone un post"
   proposes_reply: "%{agent} propone una risposta"
   outdated: "La risposta di %{agent} non è aggiornata - hai risposto alle %{time}"
   could_not_send: "Impossibile inviare - %{reason}"
   read_only: modalità di sola lettura
   not_connected: connessione non ancora attiva
+  needs_review: "ora serve la tua revisione"
   mentions: "Menzioni: %{names}"
   edit: Modifica
   discard: Scarta
@@ -2709,7 +2729,9 @@ team_page:
   owners: Proprietari
   search_placeholder: Cerca membri
 title_bar:
+  back: Indietro
   demo: Demo
+  forward: Avanti
   read_only: Sola lettura
 transfer:
   consult_first: Consulta prima
