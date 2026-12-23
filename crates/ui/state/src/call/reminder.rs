@@ -745,6 +745,7 @@ mod tests {
                 name: ids[0].into(),
                 kind,
                 expanded: None,
+                sort: teams_core::FolderSort::Custom,
                 conversation_ids: ids.into_iter().map(String::from).collect(),
             });
         }

@@ -106,6 +106,24 @@ fn health_popover(model: &CallModel) -> Div {
         .into_iter()
         .flatten()
     });
+    let video = health.as_ref().and_then(|health| {
+        let rows = app_call_model::health::video_rows(&health.sample);
+        if rows.is_empty() {
+            return None;
+        }
+        let heading = if model.local_share_source.is_some() {
+            tr("calls.health.screen_sharing")
+        } else {
+            tr("calls.health.video")
+        };
+        Some(
+            v_flex().gap(px(6.)).child(section_title(heading)).child(
+                v_flex()
+                    .gap(px(4.))
+                    .children(rows.into_iter().map(|(label, value)| row(label, value))),
+            ),
+        )
+    });
     v_flex()
         .debug_selector(|| "shell/islands/main/call-health-popover".into())
         .w(px(MENU_WIDTH))
@@ -123,6 +141,7 @@ fn health_popover(model: &CallModel) -> Div {
                 .child(section_title(tr("calls.health.network")))
                 .child(network),
         )
+        .children(video)
         .child(
             v_flex()
                 .gap(px(6.))

@@ -193,6 +193,7 @@ async fn run_meeting(outcome: Outcome) {
         },
         endpoint("before"),
         Liveness::default(),
+        None,
         crate::signaling::EPCONV_URL,
     );
     let mut diagnostics = engine.subscribe_recovery();
@@ -683,6 +684,7 @@ async fn prepared_join(click: bool) -> Vec<String> {
         },
         endpoint("before"),
         Liveness::default(),
+        None,
         crate::signaling::EPCONV_URL,
     );
     let options = CallOptions {

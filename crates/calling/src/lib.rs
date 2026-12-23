@@ -29,6 +29,7 @@ pub mod end;
 pub mod engine;
 pub mod error;
 pub mod framing;
+pub mod gpu_compositor;
 #[cfg(target_os = "linux")]
 pub mod gpu_effects;
 pub mod health;

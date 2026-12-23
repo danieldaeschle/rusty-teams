@@ -33,6 +33,7 @@ common:
   copied: Skopírované
   open_link: Otvoriť odkaz
   copy_link: Kopírovať odkaz
+  open_in_app: "Otvoriť v počítačovej aplikácii"
   preview: "Náhľad"
   search: "Hľadať"
   unknown: "Neznáme"
@@ -245,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Pred stlačením ⌘Q, výberom položky Ukončiť v paneli s ponukami alebo zatvorením okna, ktoré ukončí prebiehajúci hovor, sa zobrazí otázka."
     ask_where_to_save: Vždy sa opýtať, kam uložiť súbory
     ask_where_to_save_detail: Pri každom sťahovanom súbore zobrazí dialógové okno uloženia. Pri vypnutí sa súbory ukladajú do priečinka Stiahnuté súbory.
+    away_after: "Zobraziť ma ako Neprítomný po"
+    away_after_detail: "Ako dlho bez použitia klávesnice alebo myši, kým sa stav zmení na Neprítomný. Nikdy ponechá stav Dostupný, kým aplikácia beží, aj pri zamknutej obrazovke"
+    away_after_never: "Nikdy"
     sign_in_browser: Prehliadač relácie Teams
     sign_in_browser_detail: "Teams používa vlastný profil tohto prehliadača, ktorý sa po prihlásení skryje. Automatická možnosť použije predvolený prehliadač, ak je založený na Chromium alebo Firefox. Zmena tejto možnosti reštartuje aplikáciu."
     sign_in_browser_port_note: "Tento prehliadač ponecháva otvorený lokálny ladiaci port, ktorý môžu iné programy v tomto počítači použiť na ovládanie vašej relácie Teams. Prehliadač založený na Chromium tomuto riziku predchádza."
@@ -585,6 +589,7 @@ install:
 calls:
   notice:
     not_connected: Zatiaľ nie ste pripojení k Teams
+    already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
     read_only: Hovory sú v režime iba na čítanie vypnuté
     not_callable: Z tohto chatu nemožno uskutočniť hovor
@@ -934,16 +939,23 @@ calls:
     show_more_people: "Zobraziť viac ľudí"
     show_speaker_only: "Zobraziť iba aktívneho rečníka"
   health:
+    bitrate: "Odosielaný dátový tok"
     cpu_banner: "Počítač je preťažený. Pomôcť môže vypnutie obrazových efektov."
     encryption: "Šifrovanie"
+    frame_rate: "Odosielaná snímková frekvencia"
+    limited_bandwidth: "Šírka pásma"
+    limited_by: "Obmedzené"
     measuring: "Meria sa..."
     network: "Sieť"
     network_banner: "Sieťové pripojenie je nestabilné. Pomôcť môže vypnutie prichádzajúceho videa."
     quality: "Kvalita"
+    resolution: "Odosielané rozlíšenie"
+    screen_sharing: "Zdieľanie obrazovky"
     secured: "Zabezpečené šifrovaním Teams"
     title: "Stav hovoru"
     turn_off_effects: "Vypnúť efekty"
     turn_off_incoming: "Vypnúť prichádzajúce video"
+    video: "Video"
   hold:
     local_detail: "Používateľ %{name} vás nepočuje a vy nepočujete jeho."
     remote_detail: "Používateľ %{name} podržal hovor."
@@ -956,6 +968,7 @@ calls:
     without_video: "Bez videa: %{count}"
   mini:
     back_to_call: "Späť k hovoru"
+    hide: "Skryť"
   options:
     attendee_camera: "Povoliť kameru účastníkom"
     attendee_mic: "Povoliť mikrofón účastníkom"
@@ -1240,6 +1253,11 @@ agents:
     no_cli_found: "Nenašli sa žiadne rozhrania CLI Claude, Copilot, Codex, Cursor ani Antigravity, ktoré by bolo možné pridať."
     agents_header: AGENTI
     actions_header: AKCIE – V TOMTO PORADÍ V PONUKE
+    session_folders_header: "PRIEČINKY RELÁCIÍ"
+    add_folder: "+ Pridať priečinok"
+    session_folders_hint: "Spustené relácie agentov sa načítavajú z ~/.claude a z týchto priečinkov. Zatiaľ takto registruje svoje relácie iba Claude Code: pridajte konfiguračný priečinok každého profilu Claude, ktorý spúšťate s CLAUDE_CONFIG_DIR."
+    session_folder: "Priečinok relácií"
+    session_folder_hint: "Konfiguračný priečinok agenta, napríklad ~/.claude-work pre profil Claude spustený s CLAUDE_CONFIG_DIR. ~ a relatívne cesty začínajú v domovskom priečinku agenta."
     write_with: Písať pomocou
     rewrite_hint: Prepísať v editore správy a v paneli asistenta chatu. Microsoft Copilot vyžaduje licenciu.
     answer_with: "Odpovedať pomocou %{name}"
@@ -1417,6 +1435,9 @@ sidebar:
   rename_section: Premenovať sekciu
   move_up: Posunúť nahor
   move_down: Posunúť nadol
+  sort: "Zoradiť"
+  sort_custom: "Vlastné"
+  sort_most_recent: "Najnovšie"
   delete_section: Odstrániť sekciu
   delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.

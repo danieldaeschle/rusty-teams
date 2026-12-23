@@ -33,6 +33,7 @@ common:
   copied: Skopiowano
   open_link: Otwórz link
   copy_link: Kopiuj link
+  open_in_app: "Otwórz w aplikacji klasycznej"
   preview: "Podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
@@ -245,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Pyta, zanim ⌘Q, Zakończ na pasku menu lub zamknięcie okna przerwie trwające połączenie"
     ask_where_to_save: Zawsze pytaj, gdzie zapisać pliki
     ask_where_to_save_detail: Pokazuje okno zapisu dla każdego pobieranego pliku. Wyłączone zapisuje w folderze Pobrane
+    away_after: "Pokazuj mnie jako Nieobecny po"
+    away_after_detail: "Czas bez użycia klawiatury lub myszy, po którym status zmieni się na Nieobecny. Nigdy zachowuje status Dostępny, dopóki aplikacja działa, także przy zablokowanym ekranie"
+    away_after_never: "Nigdy"
     sign_in_browser: Przeglądarka sesji Teams
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_port_note: "Ta przeglądarka utrzymuje otwarty lokalny port debugowania, przez który inne programy na tym komputerze mogą sterować Twoją sesją Teams. Przeglądarka oparta na Chromium tego unika."
@@ -585,6 +589,7 @@ install:
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams
+    already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
     read_only: Połączenia są wyłączone w trybie tylko do odczytu
     not_callable: Z tym czatem nie można się połączyć
@@ -934,16 +939,23 @@ calls:
     show_more_people: "Pokaż więcej osób"
     show_speaker_only: "Pokaż tylko aktywnego mówcę"
   health:
+    bitrate: "Wysyłana szybkość transmisji"
     cpu_banner: "Komputer jest przeciążony. Wyłączenie efektów wideo może pomóc."
     encryption: "Szyfrowanie"
+    frame_rate: "Wysyłana liczba klatek"
+    limited_bandwidth: "Przepustowość"
+    limited_by: "Ograniczenie"
     measuring: "Pomiar..."
     network: "Sieć"
     network_banner: "Sieć jest niestabilna. Wyłączenie przychodzącego wideo może pomóc."
     quality: "Jakość"
+    resolution: "Wysyłana rozdzielczość"
+    screen_sharing: "Udostępnianie ekranu"
     secured: "Zabezpieczone szyfrowaniem Teams"
     title: "Stan połączenia"
     turn_off_effects: "Wyłącz efekty"
     turn_off_incoming: "Wyłącz przychodzące wideo"
+    video: "Wideo"
   hold:
     local_detail: "%{name} nie słyszy Cię, a Ty nie słyszysz tej osoby."
     remote_detail: "%{name} wstrzymuje połączenie."
@@ -956,6 +968,7 @@ calls:
     without_video: "Bez wideo: %{count}"
   mini:
     back_to_call: "Wróć do połączenia"
+    hide: "Ukryj"
   options:
     attendee_camera: "Zezwalaj uczestnikom na kamerę"
     attendee_mic: "Zezwalaj uczestnikom na mikrofon"
@@ -1237,9 +1250,14 @@ agents:
     note: "Agenci dostają wiadomość, jej nadawcę i do 20 wcześniejszych wiadomości. Bez Twojej zgody nic nie trafia do Teams."
     on_this_computer: NA TYM KOMPUTERZE
     scan_again: Wyszukaj ponownie
-    no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor ani Antigravity nie czeka na dodanie."
+    no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ani Hermes Agent nie czeka na dodanie."
     agents_header: AGENCI
     actions_header: AKCJE - W TEJ KOLEJNOŚCI W MENU
+    session_folders_header: "FOLDERY SESJI"
+    add_folder: "+ Dodaj folder"
+    session_folders_hint: "Uruchomione sesje agentów są odczytywane z ~/.claude i z tych folderów. Na razie tylko Claude Code rejestruje tu swoje sesje: dodaj folder konfiguracji każdego profilu Claude, który uruchamiasz z CLAUDE_CONFIG_DIR."
+    session_folder: "Folder sesji"
+    session_folder_hint: "Folder konfiguracji agenta, na przykład ~/.claude-work dla profilu Claude uruchamianego z CLAUDE_CONFIG_DIR. ~ i ścieżki względne zaczynają się w folderze domowym agenta."
     write_with: Pisz za pomocą
     rewrite_hint: Przepisuje w polu tworzenia wiadomości i na wyspie asystenta czatu. Microsoft Copilot wymaga licencji.
     answer_with: "Odpowiedz za pomocą: %{name}"
@@ -1417,6 +1435,9 @@ sidebar:
   rename_section: Zmień nazwę sekcji
   move_up: Przenieś w górę
   move_down: Przenieś w dół
+  sort: "Sortuj"
+  sort_custom: "Niestandardowe"
+  sort_most_recent: "Najnowsze"
   delete_section: Usuń sekcję
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.

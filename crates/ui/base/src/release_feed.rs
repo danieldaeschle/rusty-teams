@@ -64,6 +64,14 @@ pub struct Release {
     pub prerelease: bool,
     #[serde(default)]
     pub assets: Vec<ReleaseAsset>,
+    /// GitHub release notes markdown, used to show a changelog before installing.
+    pub body: Option<String>,
+}
+
+impl Release {
+    fn notes(&self) -> Option<String> {
+        self.body.clone().filter(|notes| !notes.trim().is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -150,6 +158,8 @@ pub fn release_page_url(tag: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaggedRelease {
     pub tag: String,
+    /// Release notes from GitHub.
+    pub notes: Option<String>,
 }
 
 /// The newest release newer than `running_tag`, ignoring whether an asset exists.
@@ -422,6 +432,8 @@ pub struct AvailableUpdate {
     pub tag: String,
     pub asset: ReleaseAsset,
     pub signature_url: Option<String>,
+    /// Release notes from GitHub, shown in the update dialog before installing.
+    pub notes: Option<String>,
     pub tag_signature_url: Option<String>,
 }
 
@@ -472,6 +484,7 @@ pub fn find_release(
         Ok(
             newest_release(running_tag, &releases).map(|release| TaggedRelease {
                 tag: release.tag_name.clone(),
+                notes: release.notes(),
             }),
         )
     })
@@ -496,6 +509,7 @@ pub fn find_update(
                     asset,
                     release_signature::TAG_SIGNATURE_SUFFIX,
                 ),
+                notes: release.notes(),
             }),
         )
     })
@@ -678,6 +692,7 @@ mod tests {
             tag_name: tag.to_owned(),
             draft: false,
             prerelease,
+            body: None,
             assets: vec![ReleaseAsset {
                 name: asset_name(tag),
                 browser_download_url: format!("https://example.test/{tag}.exe"),
@@ -832,6 +847,7 @@ mod tests {
             tag: "v0.2.0".to_owned(),
             asset: release("v0.2.0", false).assets.remove(0),
             signature_url: None,
+            notes: None,
             tag_signature_url: None,
         };
         let client = cx.update(|cx| cx.http_client());

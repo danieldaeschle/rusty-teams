@@ -23,6 +23,7 @@ use crate::call::{
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
+pub const NEW_MEETING_SEND_TAG: &str = "new-meeting/send";
 const DIALOG_WIDTH: f32 = 520.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
@@ -666,6 +667,7 @@ fn open_meeting_form(
             )
             .child(
                 Button::new("meeting-send")
+                    .debug_selector(|| NEW_MEETING_SEND_TAG.into())
                     .primary()
                     .label(if sending {
                         tr("common.sending")

@@ -399,6 +399,7 @@ install:
 calls:
   notice:
     not_connected: Aún no hay conexión con Teams
+    already_in_call: "Ya estás en una llamada"
     call_elsewhere: "Ya estás en una llamada en otra organización"
     read_only: Las llamadas están desactivadas en el modo de solo lectura
     not_callable: No se puede llamar a este chat
@@ -726,7 +727,7 @@ agents:
     note: Los agentes reciben el mensaje, quién lo envió y hasta 20 mensajes anteriores. No se envía nada a Teams sin ti.
     on_this_computer: EN ESTE EQUIPO
     scan_again: Volver a buscar
-    no_cli_found: No hay ninguna CLI de Claude, Copilot, Codex, Cursor o Antigravity esperando para añadirse.
+    no_cli_found: No hay ninguna CLI de Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness o Hermes Agent esperando para añadirse.
     agents_header: AGENTES
     actions_header: ACCIONES, EN ESTE ORDEN EN EL MENÚ
     write_with: Escribir con
@@ -809,6 +810,9 @@ sidebar:
   rename_section: Cambiar el nombre de la sección
   move_up: Subir
   move_down: Bajar
+  sort: Ordenar
+  sort_custom: Personalizado
+  sort_most_recent: Más recientes
   delete_section: Eliminar sección
   delete_section_title: "¿Eliminar la sección «%{name}»?"
   delete_section_detail: Los chats que contiene vuelven a Chats.

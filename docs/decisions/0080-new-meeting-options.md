@@ -4,7 +4,7 @@ date: 2026-12-23
 superseded-by:
 ---
 
-# ADR 0079: What the new meeting form sends when an option is left alone
+# ADR 0080: What the new meeting form sends when an option is left alone
 
 ## Context
 
