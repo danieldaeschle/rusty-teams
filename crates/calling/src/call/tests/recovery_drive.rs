@@ -1063,7 +1063,8 @@ async fn run_meeting_share_scenario_with_tab(
             cb_tx = Some(tx);
             return;
         }
-        if !s.remote_set || !s.local_video.share_sending() {
+        let ready = s.local_video.share_sending() || s.layout == Layout::OneToOne;
+        if !s.remote_set || !ready {
             return;
         }
         if step(
@@ -1850,7 +1851,7 @@ async fn a_refused_share_leaves_nothing_behind() {
 }
 
 #[tokio::test]
-async fn a_takeover_in_a_direct_call_drops_a_queued_pick() {
+async fn ending_an_unanswered_share_drops_a_queued_pick() {
     meeting_share_ends_clean(
         |s, options, live, control, timeline| {
             stop_unanswered_share(&mut s.local_video);
@@ -1871,7 +1872,7 @@ async fn a_share_the_server_refuses_ends_and_can_be_started_again() {
     let tab = MeetingTab {
         gated_md: Some(Arc::new(GatedMd {
             request_id: 2,
-            status: 500,
+            status: 403,
             body: json!({}),
             release,
         })),
@@ -1926,6 +1927,40 @@ async fn a_share_the_server_refuses_ends_and_can_be_started_again() {
         })
         .collect();
     assert_eq!(shown[..3], [true, false, true]);
+}
+
+/// The answer to our request got lost. The mixer may have the share, so it goes on.
+#[tokio::test]
+async fn a_lost_answer_does_not_end_the_share() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    release.notify_one();
+    let tab = MeetingTab {
+        gated_md: Some(Arc::new(GatedMd {
+            request_id: 2,
+            status: 500,
+            body: json!({}),
+            release,
+        })),
+        ..Default::default()
+    };
+    let mut started = false;
+    let (updates, bodies) =
+        run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, _, requests| {
+            if !started {
+                started = true;
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+            }
+            let sent = update_md_bodies(&requests.lock().unwrap()).len();
+            sent >= 2 && !s.share_takeover.awaits_answer()
+        })
+        .await;
+    assert!(!updates.contains(&CallUpdate::Notice(SHARE_REFUSED_NOTICE.into())));
+    assert_eq!(
+        bodies[1]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0]["direction"],
+        "sendonly"
+    );
 }
 
 /// Both start at once and Teams picks Bo. Our share ends and nothing starts it again.
@@ -1985,4 +2020,286 @@ async fn a_lost_simultaneous_start_is_not_repeated() {
     })
     .await;
     assert_eq!(bodies.len(), 2, "one start and one stop: {bodies:?}");
+}
+
+const MEDIA_ANSWER: &str = "https://teams.microsoft.com/media-answer";
+
+/// The other side's offer in a direct call, with its screen share line set to `direction`.
+fn direct_offer(answer: &str, direction: &str) -> TrouterCallback {
+    let mut sdp = String::new();
+    for section in answer.split_inclusive("\r\nm=") {
+        let share = section.contains("a=label:applicationsharing-video");
+        let mut section = section.replace("setup:active", "setup:actpass");
+        if share {
+            for old in ["a=sendrecv", "a=sendonly", "a=recvonly", "a=inactive"] {
+                section = section.replace(old, "a=share-direction");
+            }
+            section = section.replace("a=share-direction", &format!("a={direction}"));
+        }
+        sdp.push_str(&section);
+    }
+    TrouterCallback {
+        request_id: 0,
+        content_encoding: None,
+        path: String::new(),
+        body: json!({
+            "mediaRenegotiation": {
+                "mediaContent": {"blob": sdp},
+                "links": {"mediaAnswer": MEDIA_ANSWER}
+            }
+        })
+        .to_string(),
+    }
+}
+
+/// Like [`run_meeting_share_scenario`], in a direct call. `step` gets a function that sends an
+/// offer of the other side with the given direction of its share line.
+async fn run_direct_share_scenario(
+    mut step: impl FnMut(
+        &mut setup::DriveState,
+        &dyn Fn(&str),
+        &mpsc::UnboundedSender<CallCommand>,
+        &mut Vec<CallUpdate>,
+        &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> bool
+    + Send,
+) -> Vec<CallUpdate> {
+    let mut answer = None;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, requests| {
+        let answer = answer.get_or_insert_with(|| {
+            s.layout = Layout::OneToOne;
+            s.is_meeting = false;
+            s.negotiator.answered_incoming(false);
+            s.peer_mri = Some("8:orgid:bo".into());
+            s.media_links
+                .insert("mediaRenegotiation".into(), OFFER.into());
+            conference_answer_sdp(s.offered.as_ref().expect("our offer"))
+        });
+        let path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+        let offer = |direction: &str| {
+            let mut callback = direct_offer(answer, direction);
+            callback.path = path.clone();
+            callbacks.send(callback).unwrap();
+        };
+        step(s, &offer, commands, updates, requests)
+    })
+    .await
+    .0
+}
+
+fn answered(requests: &Arc<std::sync::Mutex<Vec<String>>>) -> usize {
+    requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.contains(MEDIA_ANSWER))
+        .count()
+}
+
+fn shows_bo(updates: &[CallUpdate]) -> bool {
+    updates.contains(&CallUpdate::ScreenShare(Some("8:orgid:bo".into())))
+}
+
+async fn direct_takeover(own_hold: bool) {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, offer, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_hold = own_hold;
+                offer("sendonly");
+                phase = 2;
+            }
+            2 if shows_bo(updates) => {
+                assert!(!s.local_video.share_live());
+                assert!(updates.contains(&CallUpdate::LocalShare(None)));
+                s.local_hold = false;
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_direct_call_hands_the_presentation_over() {
+    direct_takeover(false).await;
+}
+
+#[tokio::test]
+async fn a_direct_call_hands_the_presentation_over_during_our_hold() {
+    direct_takeover(true).await;
+}
+
+#[tokio::test]
+async fn an_offer_that_mirrors_our_hold_keeps_the_direct_share() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, offer, commands, updates, requests| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_hold = true;
+                offer("inactive");
+                phase = 2;
+            }
+            2 if answered(requests) == 1 => {
+                assert!(s.local_video.share_live(), "Resume offers it again");
+                assert!(!updates.contains(&CallUpdate::LocalShare(None)));
+                s.local_hold = false;
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Starts a share in a direct call and lets an offer of the other side cross it.
+async fn crossing_direct_start(
+    crossing: &'static str,
+    mut then: impl FnMut(
+        &mut setup::DriveState,
+        &mpsc::UnboundedSender<CallCommand>,
+        &mut Vec<CallUpdate>,
+    ) -> bool
+    + Send,
+) -> Vec<CallUpdate> {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, offer, commands, updates, requests| {
+        match phase {
+            0 => {
+                offer("inactive");
+                phase = 1;
+            }
+            1 if answered(requests) == 1 && !s.local_video.share_sending() => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 2;
+            }
+            2 if s
+                .same_peer
+                .as_ref()
+                .is_some_and(|pending| pending.change == Change::Share(true)) =>
+            {
+                offer(crossing);
+                phase = 3;
+            }
+            3 if answered(requests) == 2 => {
+                phase = 4;
+                return then(s, commands, updates);
+            }
+            4 => return then(s, commands, updates),
+            _ => {}
+        }
+        false
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_lost_simultaneous_start_in_a_direct_call_is_not_repeated() {
+    crossing_direct_start("sendonly", |s, _, updates| {
+        if !shows_bo(updates) {
+            return false;
+        }
+        assert!(!s.local_video.share_live());
+        assert!(s.glare_resend.is_none(), "our start goes out again");
+        true
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn stop_works_while_a_direct_start_waits_to_go_out_again() {
+    let mut stopped = false;
+    let updates = crossing_direct_start("inactive", |s, commands, _| {
+        if !stopped {
+            assert!(s.local_video.share_live());
+            assert!(s.glare_resend.is_some());
+            commands.send(CallCommand::StopShare).unwrap();
+            stopped = true;
+            return false;
+        }
+        if s.local_video.share_live() {
+            return false;
+        }
+        assert!(s.glare_resend.is_none());
+        true
+    })
+    .await;
+    assert!(updates.contains(&CallUpdate::LocalShare(None)));
+}
+
+/// A new link of the mixer must not swallow a stop it has not accepted yet.
+#[tokio::test]
+async fn a_stop_survives_a_new_link_of_the_mixer() {
+    const NEW_LINK: &str = "https://teams.microsoft.com/new-md";
+    let release = Arc::new(tokio::sync::Notify::new());
+    let tab = MeetingTab {
+        gated_md: Some(Arc::new(GatedMd {
+            request_id: 3,
+            status: 200,
+            body: json!({}),
+            release,
+        })),
+        ..Default::default()
+    };
+    let mut phase = 0u8;
+    run_meeting_share_scenario_with_tab(false, tab, |s, callbacks, commands, _, requests| {
+        let sent = update_md_bodies(&requests.lock().unwrap()).len();
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if sent == 1 && !s.share_takeover.awaits_answer() => {
+                commands.send(CallCommand::StopShare).unwrap();
+                phase = 2;
+            }
+            2 if sent == 2 => {
+                s.current.pending_acks = vec![PendingAnswerAck::new("1")];
+                callbacks
+                    .send(TrouterCallback {
+                        request_id: 0,
+                        content_encoding: None,
+                        path: format!(
+                            "callAgent/{}/1/call/mediaAcknowledgement/",
+                            s.links.call_id()
+                        ),
+                        body: json!({"mediaAcknowledgement": {
+                            "links": {"updateMediaDescriptions": NEW_LINK}
+                        }})
+                        .to_string(),
+                    })
+                    .unwrap();
+                phase = 3;
+            }
+            3 => {
+                return requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.contains(NEW_LINK) && request.contains("recvonly"));
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
 }

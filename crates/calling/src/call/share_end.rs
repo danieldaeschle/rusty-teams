@@ -34,6 +34,7 @@ pub(super) fn end_share(
     if !matches!(end, ShareEnd::Refusal(_)) {
         s.share_pending = None;
         s.portal_pending = None;
+        control.forget_deferred_share();
     }
     settle_ended_share(s, options, live, control, timeline);
     clear_share(control);

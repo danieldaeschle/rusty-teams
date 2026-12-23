@@ -33,8 +33,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use self::description_resend::{
-    DescriptionOutcome, DescriptionRequests, DescriptionResend, on_description_outcome,
-    resend_refused_descriptions,
+    DescriptionOutcome, DescriptionRequests, DescriptionResend, follow_description_link,
+    on_description_outcome, resend_refused_descriptions,
 };
 pub(crate) use self::prepared::JoinNow;
 pub use self::prepared::{Click, PreparedCall};

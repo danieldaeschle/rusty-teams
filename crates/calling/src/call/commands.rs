@@ -903,6 +903,17 @@ pub(super) async fn on_command(
             if s.local_video.drop_unstarted_portal() {
                 sync_share_software_audio(s, options, live, control, timeline);
             } else if direct
+                && s.same_peer.is_none()
+                && s.local_video.share_live()
+                && !s.local_video.share_sending()
+                && s.glare_resend
+                    .take_if(|retry| retry.change == Change::Share(true))
+                    .is_some()
+            {
+                // The other side never took this start, so there is nothing to withdraw.
+                stop_unanswered_share(&mut s.local_video);
+                end_share(s, options, live, control, timeline, ShareEnd::Stop);
+            } else if direct
                 && s.local_video.sharing()
                 && (s.same_peer.is_some() || s.glare_resend.is_some())
             {

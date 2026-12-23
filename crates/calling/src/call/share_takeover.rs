@@ -44,6 +44,13 @@ impl TrackedContentShare {
     }
 }
 
+/// Whether `presenter` is listed, whatever source ID the stream has by now.
+fn lists_endpoint(presenters: &BTreeSet<ActivePresenter>, presenter: &ActivePresenter) -> bool {
+    presenters
+        .iter()
+        .any(|other| other.mri == presenter.mri && other.endpoint_id == presenter.endpoint_id)
+}
+
 /// Tracks meeting presentation ownership so we send `replacementContext` when
 /// taking over an active share and stop cleanly when someone else takes over
 /// from us (`sharingStolen`), without falsely stopping our own takeover while
@@ -113,6 +120,14 @@ impl ShareTakeover {
         if let Some(tracked) = remote_content {
             self.active_content_session = Some(tracked);
         }
+        if !has_remote_content {
+            // Content that runs without a known presenter. The name can come later.
+            self.replacing_content_session = self
+                .active_content_session
+                .as_ref()
+                .filter(|tracked| tracked.presenter.is_none() && !tracked.session_id.is_empty())
+                .map(|tracked| tracked.session_id.clone());
+        }
         self.replacing_active_share = !self.replacing_presenters.is_empty() || has_remote_content;
         self.active_request_id = None;
         self.rollback_request_id = None;
@@ -170,6 +185,11 @@ impl ShareTakeover {
         self.active_request_id == Some(request_id)
             && self.pending_share_requests.contains(&request_id)
             && self.rollback_request_id == Some(None)
+    }
+
+    /// The roster shows this request as sending, whatever happened to its answer.
+    pub(super) fn is_confirmed(&self, request_id: u32) -> bool {
+        self.confirmed_requests.contains(&request_id)
     }
 
     /// Rolls back `request_id` when the mixer refuses or fails it. Returns
@@ -243,6 +263,13 @@ impl ShareTakeover {
         remote_screen || remote_content || self.replacing_active_share
     }
 
+    fn presenter_appeared(&self, current: &BTreeSet<ActivePresenter>) -> bool {
+        current.iter().any(|presenter| {
+            !self.remote_presenters.contains(presenter)
+                && !lists_endpoint(&self.replacing_presenters, presenter)
+        })
+    }
+
     pub(super) fn on_roster_update(
         &mut self,
         roster: &Roster,
@@ -260,13 +287,10 @@ impl ShareTakeover {
 
         let current_presenters =
             roster.other_screen_sharers(own_mri, own_endpoint_id, own_participant_id);
-        let newly_appeared = current_presenters.iter().any(|presenter| {
-            !self.remote_presenters.contains(presenter)
-                && !self.replacing_presenters.contains(presenter)
-        });
+        let newly_appeared = self.presenter_appeared(&current_presenters);
         self.remote_presenters = current_presenters.clone();
         self.replacing_presenters
-            .retain(|presenter| current_presenters.contains(presenter));
+            .retain(|presenter| lists_endpoint(&current_presenters, presenter));
         if self.replacing_presenters.is_empty() && self.replacing_content_session.is_none() {
             self.replacing_active_share = false;
         }
@@ -364,7 +388,13 @@ impl ShareTakeover {
             if share.presenter.is_none() || share.presenter == tracked.presenter {
                 return false;
             }
+            let named_late = tracked.presenter.is_none();
             tracked.presenter = share.presenter.clone();
+            if named_late
+                && self.replacing_content_session.as_deref() == Some(share.session_id.as_str())
+            {
+                return false;
+            }
             if self.replacing_content_session.as_deref() == Some(share.session_id.as_str()) {
                 self.replacing_content_session = None;
                 self.replacing_active_share = !self.replacing_presenters.is_empty();
@@ -429,6 +459,46 @@ mod tests {
     const ME: &str = "8:orgid:me";
     const EP: &str = "ep-me";
     const LEG: &str = "leg-me";
+
+    #[test]
+    fn a_replaced_presenter_with_a_new_source_is_still_the_old_one() {
+        let presenter = |source_id| {
+            BTreeSet::from([ActivePresenter {
+                mri: "8:orgid:ana".into(),
+                endpoint_id: "ep-ana".into(),
+                source_id,
+            }])
+        };
+        let mut takeover = ShareTakeover::new(presenter(None));
+        takeover.on_local_share_started(presenter(None), None, ME);
+        assert!(!takeover.presenter_appeared(&presenter(Some(7))));
+        takeover.on_local_share_stopped();
+        assert!(takeover.presenter_appeared(&presenter(Some(7))));
+    }
+
+    #[test]
+    fn a_name_that_comes_late_does_not_make_old_content_new() {
+        let content = |presenter: Option<&str>| ContentShare {
+            session_id: "s".into(),
+            presenter: presenter.map(str::to_owned),
+            subject: "Whiteboard".into(),
+            url: None,
+            whiteboard: true,
+        };
+        let mut takeover = ShareTakeover::default();
+        takeover.on_content_share_update(Some(&content(None)), ME, false, false);
+        takeover.on_local_share_started(BTreeSet::new(), Some(&content(None)), ME);
+        assert!(!takeover.on_content_share_update(
+            Some(&content(Some("8:orgid:ana"))),
+            ME,
+            true,
+            false
+        ));
+        assert!(
+            takeover.on_content_share_update(Some(&content(Some("8:orgid:bo"))), ME, true, false),
+            "another presenter takes over"
+        );
+    }
 
     fn roster_with(version: u64, participants: Value) -> Roster {
         let mut roster = Roster::for_self(ME);

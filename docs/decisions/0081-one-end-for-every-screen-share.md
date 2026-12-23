@@ -22,9 +22,12 @@ Options were:
 
 We take option 3. `share_takeover.rs` detects the end in meetings, `stop_direct_share_after_offer` in 1:1 calls. Both hand a reason to `end_share` in `share_end.rs`: takeover, stop, hold or refusal.
 
+- `settle_ended_share` is the part of `end_share` that settles the sound. The places where only a system picker closes, with no share running, call it alone.
 - After a takeover, a stop or a hold, a queued source is dropped, so it cannot take the presentation back. After a refusal it stays.
-- Computer sound ends with the share. The microphone returns to what the user, a hold or a listen-only call says, and is silenced before its track goes back on the line.
-- A meeting share whose first request the server refuses ends with the refusal notice. Nobody sees such a share.
+- Computer sound ends with the share. The microphone returns to what the user, a hold or a listen-only call says. On a line that was sending the mix, it is silenced before its track goes back on.
+- A meeting share whose first request the server refuses ends with the refusal notice. Nobody sees such a share. When an answer only got lost, the request is sent again first.
+- Our own hold in a 1:1 call does not end the share: the other side only mirrors the hold, and Resume offers the share again. A meeting hold does end it.
+- When both sides of a 1:1 call start at once and Teams takes theirs, ours ends and is not offered again.
 - Nothing starts a share again by itself after a takeover or a refusal. Two clients that retry would take the presentation from each other in a loop.
 - The question "Present instead?" lives in the UI, which knows who presents. The engine takes over whenever it is told to start, and decides at that moment whether there is somebody to replace.
 

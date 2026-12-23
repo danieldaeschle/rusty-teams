@@ -5,6 +5,8 @@ use super::*;
 
 /// The refusal can come back after the `retargetCompletion` that ends the escalation.
 const AFTER_RETARGET: Duration = Duration::from_secs(1);
+/// A request whose answer got lost. It only states how the line is, so twice does no harm.
+const AFTER_LOST_ANSWER: Duration = Duration::from_secs(1);
 const NEGOTIATION_WAIT: Duration = Duration::from_secs(3);
 const MAX_RESENDS: u8 = 3;
 
@@ -28,6 +30,11 @@ pub(super) enum DescriptionOutcome {
         leg_generation: u64,
         refusal: Refusal,
     },
+    /// No answer came, or one that does not say whether the mixer has the change.
+    Unanswered {
+        leg_generation: u64,
+        refusal: Refusal,
+    },
     Failed {
         leg_generation: u64,
         request_id: u32,
@@ -43,6 +50,7 @@ impl DescriptionOutcome {
         match self {
             DescriptionOutcome::Accepted { leg_generation, .. }
             | DescriptionOutcome::EscalationInProgress { leg_generation, .. }
+            | DescriptionOutcome::Unanswered { leg_generation, .. }
             | DescriptionOutcome::Failed { leg_generation, .. }
             | DescriptionOutcome::Superseded { leg_generation, .. } => *leg_generation,
         }
@@ -90,6 +98,12 @@ impl DescriptionWorker {
                     continue;
                 }
                 let mid = job.description.mid.clone();
+                let refusal = Refusal {
+                    mid: mid.clone(),
+                    request_id: job.request_id,
+                    resends: job.resends,
+                    retargets_before: job.retargets_before,
+                };
                 let sent = format!(
                     "{mid} {} request {}",
                     job.description.direction, job.request_id
@@ -112,21 +126,24 @@ impl DescriptionWorker {
                         );
                         let _ = job.outcomes.send(DescriptionOutcome::EscalationInProgress {
                             leg_generation,
-                            refusal: Refusal {
-                                mid,
-                                request_id: job.request_id,
-                                resends: job.resends,
-                                retargets_before: job.retargets_before,
-                            },
+                            refusal,
                         });
                     }
                     Err(error) => {
                         job.timeline
                             .record("updateMediaDescriptions failed", format!("{sent}: {error}"));
-                        let _ = job.outcomes.send(DescriptionOutcome::Failed {
-                            leg_generation,
-                            request_id: job.request_id,
-                        });
+                        let outcome = if error.delivery_uncertain() {
+                            DescriptionOutcome::Unanswered {
+                                leg_generation,
+                                refusal,
+                            }
+                        } else {
+                            DescriptionOutcome::Failed {
+                                leg_generation,
+                                request_id: job.request_id,
+                            }
+                        };
+                        let _ = job.outcomes.send(outcome);
                     }
                 }
             }
@@ -145,6 +162,8 @@ impl Drop for DescriptionWorker {
 pub(super) struct DescriptionRequests {
     last_id: u32,
     newest_by_mid: SharedNewestByMid,
+    /// The newest request of each line until the mixer accepted or refused it for good.
+    unsettled: BTreeMap<String, u32>,
     retargets: u32,
     leg_generation: u64,
     outcomes: mpsc::UnboundedSender<DescriptionOutcome>,
@@ -157,6 +176,7 @@ impl DescriptionRequests {
         let requests = DescriptionRequests {
             last_id,
             newest_by_mid: Arc::new(std::sync::Mutex::new(BTreeMap::new())),
+            unsettled: BTreeMap::new(),
             retargets: 0,
             leg_generation: 0,
             outcomes,
@@ -181,6 +201,7 @@ impl DescriptionRequests {
 
     /// Cancels any unsent queued descriptions or pending 491 resends for `mid`.
     pub(super) fn cancel_mid(&mut self, mid: &str) {
+        self.unsettled.remove(mid);
         self.newest_by_mid
             .lock()
             .expect("description mid lock")
@@ -192,7 +213,16 @@ impl DescriptionRequests {
     pub(super) fn reset_leg(&mut self) {
         self.worker = None;
         self.leg_generation += 1;
+        self.unsettled.clear();
         self.newest_by_mid = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
+    }
+
+    fn settled(&mut self, request_id: u32) {
+        self.unsettled.retain(|_, id| *id != request_id);
+    }
+
+    fn unsettled_mids(&self) -> Vec<String> {
+        self.unsettled.keys().cloned().collect()
     }
 
     pub(super) fn is_current_leg(&self, leg_generation: u64) -> bool {
@@ -220,6 +250,7 @@ impl DescriptionRequests {
             self.reset_leg();
         }
         let request_id = self.next_for(&description.mid);
+        self.unsettled.insert(description.mid.clone(), request_id);
         let retargets_before = self.retargets;
         let leg_generation = self.leg_generation;
         let outcomes = self.outcomes.clone();
@@ -278,6 +309,20 @@ impl DescriptionResend {
         requests: &DescriptionRequests,
         now: Instant,
     ) -> RefusalOutcome {
+        let wait = if requests.retargets > refusal.retargets_before {
+            AFTER_RETARGET
+        } else {
+            RETARGET_WAIT
+        };
+        self.send_again(refusal, requests, now + wait)
+    }
+
+    fn send_again(
+        &mut self,
+        refusal: Refusal,
+        requests: &DescriptionRequests,
+        at: Instant,
+    ) -> RefusalOutcome {
         if !requests.is_newest(&refusal.mid, refusal.request_id) {
             return RefusalOutcome::Superseded;
         }
@@ -288,13 +333,7 @@ impl DescriptionResend {
             }
             return RefusalOutcome::GaveUp;
         }
-        let wait = if requests.retargets > refusal.retargets_before {
-            AFTER_RETARGET
-        } else {
-            RETARGET_WAIT
-        };
         self.waiting.insert(refusal.mid.clone(), refusal);
-        let at = now + wait;
         self.until = Some(self.until.map_or(at, |until| until.min(at)));
         RefusalOutcome::Waiting
     }
@@ -346,18 +385,50 @@ pub(super) fn on_description_outcome(
     }
     match outcome {
         DescriptionOutcome::Accepted { request_id, .. } => {
+            s.media_description_request.settled(request_id);
             s.share_takeover.commit_share_request(request_id);
         }
         DescriptionOutcome::EscalationInProgress { refusal, .. } => {
-            let only_request = s.share_takeover.depends_on(refusal.request_id);
-            if s.share_takeover.rollback_share_request(refusal.request_id) {
-                signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
+            let wait = "once the escalation is done";
+            send_again_later(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                refusal,
+                wait,
+                |s, refusal| {
+                    let requests = &s.media_description_request;
+                    s.description_resend
+                        .refused(refusal, requests, Instant::now())
+                },
+            );
+        }
+        DescriptionOutcome::Unanswered { refusal, .. } => {
+            if s.share_takeover.is_confirmed(refusal.request_id) {
+                s.media_description_request.settled(refusal.request_id);
+                s.share_takeover.commit_share_request(refusal.request_id);
+                return;
             }
-            if on_refusal(s, refusal, timeline) == RefusalOutcome::GaveUp && only_request {
-                end_refused_share(s, options, live, control, timeline);
-            }
+            let wait = "in a moment, its answer got lost";
+            send_again_later(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                refusal,
+                wait,
+                |s, refusal| {
+                    let requests = &s.media_description_request;
+                    let at = Instant::now() + AFTER_LOST_ANSWER;
+                    s.description_resend.send_again(refusal, requests, at)
+                },
+            );
         }
         DescriptionOutcome::Failed { request_id, .. } => {
+            s.media_description_request.settled(request_id);
             if s.share_takeover.depends_on(request_id) {
                 end_refused_share(s, options, live, control, timeline);
             } else if s.share_takeover.rollback_share_request(request_id) {
@@ -388,24 +459,85 @@ fn end_refused_share(
     send_receive_change(control, s.video.reselect(&s.roster));
 }
 
-fn on_refusal(s: &mut DriveState, refusal: Refusal, timeline: &Timeline) -> RefusalOutcome {
+#[allow(clippy::too_many_arguments)]
+fn send_again_later(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    refusal: Refusal,
+    wait: &str,
+    schedule: impl FnOnce(&mut DriveState, Refusal) -> RefusalOutcome,
+) {
     let mid = refusal.mid.clone();
     let request_id = refusal.request_id;
-    let outcome =
-        s.description_resend
-            .refused(refusal, &s.media_description_request, Instant::now());
-    match outcome {
+    let only_request = s.share_takeover.depends_on(request_id);
+    if s.share_takeover.rollback_share_request(request_id) {
+        signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
+    }
+    match schedule(s, refusal) {
         RefusalOutcome::Waiting => timeline.record(
             "updateMediaDescriptions waits",
-            format!("mid {mid} request {request_id}: sent again once the escalation is done"),
+            format!("mid {mid} request {request_id}: sent again {wait}"),
         ),
         RefusalOutcome::Superseded => {}
-        RefusalOutcome::GaveUp => timeline.record(
-            "updateMediaDescriptions given up",
-            format!("mid {mid} request {request_id}: refused again after {MAX_RESENDS} resends"),
-        ),
+        RefusalOutcome::GaveUp => {
+            timeline.record(
+                "updateMediaDescriptions given up",
+                format!("mid {mid} request {request_id}: failed again after {MAX_RESENDS} resends"),
+            );
+            s.media_description_request.settled(request_id);
+            if only_request {
+                end_refused_share(s, options, live, control, timeline);
+            }
+        }
     }
-    outcome
+}
+
+/// Moves to a new `updateMediaDescriptions` link of the same peer. Requests the old link has not
+/// accepted would be lost with it, so their lines are announced again as they are now. With
+/// `announce_live`, so are the lines that send.
+pub(super) fn follow_description_link(
+    s: &mut DriveState,
+    old_link: Option<&String>,
+    announce_live: bool,
+    timeline: &Timeline,
+) {
+    if s.media_links.get("updateMediaDescriptions") == old_link {
+        return;
+    }
+    let open = s.media_description_request.unsettled_mids();
+    s.media_description_request.reset_leg();
+    if s.layout != Layout::Conference || !s.local_video.has_lines() {
+        return;
+    }
+    if announce_live {
+        s.send_capabilities = SendCapabilityReporter::default();
+    }
+    let camera_mid = s
+        .local_video
+        .camera_mid()
+        .unwrap_or_else(|| CAMERA_MID.to_owned());
+    if open.contains(&camera_mid) || announce_live && s.local_video.camera_on() {
+        tell_media_descriptions(
+            &s.remote,
+            &s.media_links,
+            MediaDescription::camera_line(camera_mid, s.local_video.camera_on()),
+            &mut s.media_description_request,
+            timeline,
+        );
+    }
+    let share_open = s
+        .local_video
+        .share_mid()
+        .is_some_and(|mid| open.contains(&mid));
+    if s.local_video.share_live() && (announce_live || share_open) {
+        s.share_takeover.on_new_media_leg();
+        commands::tell_bound_mixer_share(s, timeline);
+    } else if share_open {
+        commands::tell_mixer_share(s, timeline);
+    }
 }
 
 /// Sends the line's state of now, not the refused one.

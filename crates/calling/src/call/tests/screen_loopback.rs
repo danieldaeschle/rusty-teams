@@ -415,7 +415,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
         }
     })));
 
-    // Establish initial 1:1 call matching 3-teams-offer.sdp (`audio_0`, `video_1 recvonly`)
+    // Establish initial 1:1 call shaped like an offer from Teams (`audio_0`, `video_1 recvonly`)
     // so local's added share line gets `mid = "0"`.
     let remote_mic = factory.create_audio_track(
         "remote-mic",
@@ -606,7 +606,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .await
     .expect("Phase 1: remote must decode local screen frames");
 
-    // Phase 1b (14:45:35Z): Teams sends a follow-up `recvonly` re-offer on the SAME share_mid!
+    // Phase 1b: Teams sends a follow-up `recvonly` re-offer on the SAME share_mid!
     let remote_share_transceiver = remote_pc
         .transceivers()
         .into_iter()
@@ -828,7 +828,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
         .await
         .unwrap();
 
-    // Phase 3b (14:46:09Z): Teams sends a follow-up `recvonly` re-offer right after Phase 3!
+    // Phase 3b: Teams sends a follow-up `recvonly` re-offer right after Phase 3!
     let followup_3 = remote_pc
         .create_offer(OfferOptions {
             offer_to_receive_audio: false,

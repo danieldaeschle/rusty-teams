@@ -1367,15 +1367,37 @@ pub(super) async fn on_callback(
                         Ok(answered) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
                             let held = is_hold(&renegotiation.sdp).unwrap_or(false);
-                            if !on_pending
-                                && s.layout == Layout::OneToOne
-                                && let Some(end) = stop_direct_share_after_offer(
+                            let remote_shares = answered.receiving_share_mid.is_some();
+                            let our_start_waits = s
+                                .glare_resend
+                                .as_ref()
+                                .is_some_and(|retry| retry.change == Change::Share(true));
+                            let end = if on_pending || s.layout != Layout::OneToOne {
+                                None
+                            } else if our_start_waits
+                                && remote_shares
+                                && s.remote_direct_share.is_none()
+                                && s.local_video.share_live()
+                            {
+                                // Both started at once and Teams took theirs. Somebody who
+                                // presented before our start is one we meant to replace.
+                                stop_unanswered_share(&mut s.local_video);
+                                Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
+                            } else if s.local_hold
+                                && !remote_shares
+                                && s.local_video.has_share_line()
+                            {
+                                // The offer only mirrors our hold. Resume offers the share again.
+                                None
+                            } else {
+                                stop_direct_share_after_offer(
                                     &mut s.local_video,
                                     was_sending_share,
-                                    answered.receiving_share_mid.is_some(),
+                                    remote_shares,
                                     held,
                                 )
-                            {
+                            };
+                            if let Some(end) = end {
                                 if s.glare_resend
                                     .as_ref()
                                     .is_some_and(|retry| retry.change == Change::Share(true))
@@ -1384,13 +1406,18 @@ pub(super) async fn on_callback(
                                 }
                                 end_share(s, options, live, control, timeline, end);
                             }
+                            if !on_pending {
+                                let old = s.media_links.get("updateMediaDescriptions").cloned();
+                                s.media_links.extend(renegotiation.links.clone());
+                                follow_description_link(s, old.as_ref(), false, timeline);
+                            }
                             let (session, leg_links) =
                                 if let Some(pending) = s.next.as_mut().filter(|_| on_pending) {
+                                    pending.leg_links.extend(renegotiation.links.clone());
                                     (&mut pending.session, &mut pending.leg_links)
                                 } else {
                                     (&mut s.current, &mut s.media_links)
                                 };
-                            leg_links.extend(renegotiation.links.clone());
                             let direct_answer = !on_pending
                                 && s.layout == Layout::OneToOne
                                 && s.negotiator.path() == MediaPath::Direct;
@@ -1985,25 +2012,7 @@ pub(super) async fn on_callback(
                         ));
                         send_receive_change(control, s.video.reselect(&s.roster));
                     }
-                    if s.media_links.get("updateMediaDescriptions") != old_update.as_ref() {
-                        s.media_description_request.reset_leg();
-                        if s.layout == Layout::Conference && s.local_video.has_lines() {
-                            s.send_capabilities = SendCapabilityReporter::default();
-                            if s.local_video.camera_on() {
-                                tell_bound_camera(
-                                    &s.remote,
-                                    &s.media_links,
-                                    &s.local_video,
-                                    &mut s.media_description_request,
-                                    timeline,
-                                );
-                            }
-                            if s.local_video.share_live() {
-                                s.share_takeover.on_new_media_leg();
-                                commands::tell_bound_mixer_share(s, timeline);
-                            }
-                        }
-                    }
+                    follow_description_link(s, old_update.as_ref(), true, timeline);
                 }
             }
         }
