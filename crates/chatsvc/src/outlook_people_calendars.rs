@@ -38,6 +38,12 @@ const CUSTOM_GROUP: i64 = 3;
 static WRITING: tokio::sync::Mutex<BTreeMap<String, String>> =
     tokio::sync::Mutex::const_new(BTreeMap::new());
 
+/// An id that comes back into use has no newer one: `current_id` would go round for ever.
+fn replace_id(replaced: &mut BTreeMap<String, String>, old: &str, new: String) {
+    replaced.remove(&new);
+    replaced.insert(old.to_owned(), new);
+}
+
 fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'a str {
     while let Some(new) = replaced.get(id) {
         id = new;
@@ -47,10 +53,27 @@ fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'
 
 /// Brings back the ids an earlier run could not move the ticks to, see `color_person_calendar`.
 pub async fn restore_replaced_ids(saved: BTreeMap<String, String>) {
-    let mut replaced = WRITING.lock().await;
+    add_saved_ids(&mut *WRITING.lock().await, saved);
+}
+
+/// What this run knows is newer: a saved id must not lead back to itself through it.
+fn add_saved_ids(replaced: &mut BTreeMap<String, String>, saved: BTreeMap<String, String>) {
     for (old, new) in saved {
-        replaced.entry(old).or_insert(new);
+        if !replaced.contains_key(&old) && current_id(replaced, &new) != old {
+            replaced.insert(old, new);
+        }
     }
+}
+
+/// Moves the ticks an earlier run left on replaced ids; `remember` gets none once that is done.
+pub async fn move_ticks_to_new_ids(
+    session: &Session,
+    remember: impl Fn(&BTreeMap<String, String>) + Send,
+) -> Result<()> {
+    let replaced = WRITING.lock().await;
+    write_selected(session, &replaced, &[]).await?;
+    remember(&BTreeMap::new());
+    Ok(())
 }
 
 /// The ticked list with the newest id of every entry. The account keeps an old id when moving a
@@ -750,6 +773,19 @@ pub async fn select_people_calendars(session: &Session, changes: &[(String, bool
     write_selected(session, &replaced, &changes).await
 }
 
+/// Group check box: ticks or unticks who is in the group in the account, whatever the app shows.
+pub async fn select_people_group(session: &Session, guid: &str, on: bool) -> Result<()> {
+    let replaced = WRITING.lock().await;
+    let list = listed(&call(session, LIST, &list_payload()).await?)?;
+    write_selected(session, &replaced, &group_choice(&list, guid, on)).await
+}
+
+fn group_choice(list: &PeopleList, guid: &str, on: bool) -> Vec<(String, bool)> {
+    list.members(guid)
+        .map(|person| (person.id.clone(), on))
+        .collect()
+}
+
 /// "Show this only": ticks this person and unticks everyone else on the list, also someone
 /// ticked in Teams web meanwhile. The user's own calendars keep their ticks.
 pub async fn select_only_person(session: &Session, id: &str) -> Result<()> {
@@ -891,7 +927,7 @@ pub async fn color_person_calendar(
     let answer = call(session, action, &payload).await?;
     // The entry can come back under a new id, which the ticked list has to name.
     if let Some(new) = new_entry_id(&answer).filter(|new| new != id) {
-        replaced.insert(id.to_owned(), new);
+        replace_id(&mut replaced, id, new);
         remember(&replaced);
         write_selected_or_retry(session, &replaced, &[]).await?;
         remember(&BTreeMap::new());
@@ -972,6 +1008,38 @@ mod tests {
             ("own".to_owned(), true),
         ];
         assert_eq!(with_changes(before, &changes), ["own", "jonas"]);
+    }
+
+    #[test]
+    fn an_id_that_comes_back_is_the_newest_again() {
+        let mut replaced = BTreeMap::new();
+        replace_id(&mut replaced, "a", "b".to_owned());
+        assert_eq!(current_id(&replaced, "a"), "b");
+        replace_id(&mut replaced, "b", "a".to_owned());
+        assert_eq!(current_id(&replaced, "a"), "a");
+        assert_eq!(current_id(&replaced, "b"), "a");
+        // The first load can still hold what was saved before that.
+        let saved = [("a", "b"), ("c", "b")].map(|(old, new)| (old.to_owned(), new.to_owned()));
+        add_saved_ids(&mut replaced, BTreeMap::from(saved));
+        assert_eq!(current_id(&replaced, "a"), "a");
+        assert_eq!(current_id(&replaced, "c"), "a");
+    }
+
+    #[test]
+    fn a_group_tick_is_for_who_is_in_the_group_in_the_account() {
+        let body = json!({"CalendarGroups": [
+            {"GroupType": 2, "GroupId": "people", "Calendars": [entry("mara", "7F", 0), entry("jonas", "BF", 0)]},
+            {"GroupType": 3, "GroupId": "team", "GroupName": "Team", "Calendars": [entry("priya", "7F", 0)]},
+        ]});
+        let list = parse_people(&body).unwrap();
+        assert_eq!(
+            group_choice(&list, "team", true),
+            [("priya".to_owned(), true)]
+        );
+        assert_eq!(
+            group_choice(&list, "people", false),
+            [("mara".to_owned(), false), ("jonas".to_owned(), false)]
+        );
     }
 
     #[test]

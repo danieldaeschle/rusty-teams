@@ -70,6 +70,7 @@ pub mod relay;
 pub mod renegotiation;
 pub mod ring;
 pub mod roster;
+pub mod running_camera;
 pub mod screen;
 pub mod sdp;
 pub mod segmentation;

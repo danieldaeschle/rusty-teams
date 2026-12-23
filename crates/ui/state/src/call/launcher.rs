@@ -180,8 +180,10 @@ impl CallLauncher {
     ) -> CallHandle {
         let (handle, mut control) = call_channel();
         let start_camera = camera != CameraStart::Off;
-        if let CameraStart::Preview(binding) = camera {
-            control.bind_preview_camera(binding);
+        match camera {
+            CameraStart::Preview(binding) => control.bind_preview_camera(binding),
+            CameraStart::Running(running) => control.hand_over_camera(running),
+            CameraStart::Off | CameraStart::Saved => {}
         }
         if let Some(engine) = self.engine() {
             engine.start_call_on(spec, concurrent, start_camera, control);

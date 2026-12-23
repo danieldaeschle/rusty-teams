@@ -134,7 +134,9 @@ impl AppState {
             return;
         }
         match destination {
-            MeetingSwitch::Join(pending, options) => self.connect_pending(pending, &options, cx),
+            MeetingSwitch::Join(pending, options) => {
+                self.connect_pending(pending, &options, None, cx)
+            }
             MeetingSwitch::Resume { id, was_active } => {
                 let Some(next) = self.held_call.take_if(|held| held.id == id) else {
                     // The destination ended while the source was silencing its media.
@@ -174,7 +176,7 @@ mod tests {
 
     fn join_preview(state: &mut AppState, cx: &mut Context<AppState>) {
         let id = state.prejoin.as_ref().unwrap().id;
-        state.confirm_prejoin(id, JoinOptions::default(), cx);
+        state.confirm_prejoin(id, JoinOptions::default(), None, cx);
     }
 
     fn in_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, CallControl) {

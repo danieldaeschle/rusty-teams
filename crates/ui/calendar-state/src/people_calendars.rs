@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use chatsvc::outlook_people_calendars::{
     PeopleGroup, PeopleList, PersonCalendar, add_people_calendars, arrange_people_by_name,
     color_person_calendar, create_people_group, delete_people_group, error_summary,
-    move_person_calendar, read_people_calendars, remove_person_calendar, rename_people_group,
-    restore_replaced_ids, select_only_person, select_people_calendars, step_people_group,
-    step_person_calendar,
+    move_person_calendar, move_ticks_to_new_ids, read_people_calendars, remove_person_calendar,
+    rename_people_group, restore_replaced_ids, select_only_person, select_people_calendars,
+    select_people_group, step_people_group, step_person_calendar,
 };
 use chatsvc::{
     Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs,
@@ -116,7 +116,7 @@ impl PeopleCalendars {
     }
 
     /// True when the own calendars must show again: the newest choice failed.
-    fn only_ended(&mut self, request: u64, failed: bool) -> bool {
+    pub(crate) fn only_ended(&mut self, request: u64, failed: bool) -> bool {
         if !failed {
             // Saved, so a later choice that fails leaves them hidden. An older choice says
             // nothing about a hiding that came after it.
@@ -148,7 +148,14 @@ impl PeopleCalendars {
         if event.account_id.as_deref() != Some(PERSON_ACCOUNT) {
             return false;
         }
-        let Some(week) = event.calendar_id.as_deref().and_then(|id| self.week(id)) else {
+        let Some(id) = event.calendar_id.as_deref() else {
+            return false;
+        };
+        // Removed, or listed under a new id after a colour change.
+        if !self.list.people.iter().any(|person| person.id == id) {
+            return true;
+        }
+        let Some(week) = self.week(id) else {
             return false;
         };
         if week.failed && week.events.is_empty() {
@@ -265,19 +272,6 @@ impl PeopleCalendars {
         wait
     }
 
-    /// Ticks a group and returns the choice for everyone in it, also who already shows it: that
-    /// tick may still be on its way and fail.
-    fn select_group(&mut self, group: &str, on: bool) -> Vec<(String, bool)> {
-        let members = self.list.people.iter_mut();
-        members
-            .filter(|person| person.group == group)
-            .map(|person| {
-                person.selected = on;
-                (person.id.clone(), on)
-            })
-            .collect()
-    }
-
     /// Sets the ticks and returns what changed, for the account.
     fn select(&mut self, on: impl Fn(&PersonCalendar) -> bool) -> Vec<(String, bool)> {
         let mut changed = Vec::new();
@@ -295,6 +289,10 @@ impl PeopleCalendars {
 /// A change of the list on its way to the account.
 enum PeopleChange {
     Ticks(Vec<(String, bool)>),
+    GroupTick {
+        group: String,
+        on: bool,
+    },
     /// "Show this only", with its number.
     Only {
         id: String,
@@ -327,6 +325,7 @@ impl PeopleChange {
     async fn save(self, session: &session::Session, store: &store::Store) -> chatsvc::Result<()> {
         match self {
             PeopleChange::Ticks(changed) => select_people_calendars(session, &changed).await,
+            PeopleChange::GroupTick { group, on } => select_people_group(session, &group, on).await,
             PeopleChange::Only { id, .. } => select_only_person(session, &id).await,
             PeopleChange::Color(id, color) => {
                 let remember = |ids: &BTreeMap<String, String>| save_replaced(store, ids);
@@ -450,10 +449,19 @@ impl CalendarState {
         let list_due = self.people_calendars.list_due();
         self.people_calendars.request += 1;
         let (request, changes) = (self.people_calendars.request, self.people_calendars.changes);
+        let (store, read_only) = (self.store.clone(), self.mode.read_only);
         let receiver = crate::runtime::spawn(async move {
             let session = engine.remote().session();
             if !replaced.is_empty() {
                 restore_replaced_ids(replaced).await;
+                let remember = |ids: &BTreeMap<String, String>| save_replaced(&store, ids);
+                if !read_only && let Err(error) = move_ticks_to_new_ids(session, remember).await {
+                    // Kept for the next start; any change of a tick repairs it too.
+                    crate::diagnostics::record(format!(
+                        "calendar: ticks not moved to new ids: {}",
+                        error_summary(&error)
+                    ));
+                }
             }
             let listed = if list_due {
                 match read_people_calendars(session).await {
@@ -500,6 +508,10 @@ impl CalendarState {
                 }
                 if let Some(people) = listed.filter(|_| calendars.changes == changes) {
                     calendars.list = people;
+                    let people = &calendars.list.people;
+                    calendars
+                        .weeks
+                        .retain(|id, _| people.iter().any(|person| person.id == *id));
                     calendars.listed = Some(Instant::now());
                     save_people(&state.store, &calendars.list);
                 }
@@ -545,7 +557,7 @@ impl CalendarState {
         let ticks = self
             .people_calendars
             .select(|person| person.selected != (person.id == id));
-        self.save_ticks(ticks, cx);
+        self.save_ticks(PeopleChange::Ticks(ticks), cx);
     }
 
     /// Group check box: everyone in the group on or off.
@@ -553,8 +565,17 @@ impl CalendarState {
         if !self.can_change_people(cx) {
             return;
         }
-        let ticks = self.people_calendars.select_group(group, on);
-        self.save_ticks(ticks, cx);
+        self.people_calendars.select(|person| {
+            if person.group == group {
+                on
+            } else {
+                person.selected
+            }
+        });
+        // Not the people themselves, and also when the group looks empty: a tick or a move made
+        // just before may still fail.
+        let group = group.to_owned();
+        self.save_ticks(PeopleChange::GroupTick { group, on }, cx);
     }
 
     /// "Show this only": this person stays, every other calendar goes off.
@@ -563,8 +584,8 @@ impl CalendarState {
             return;
         }
         let own_shown = self.own_calendars_shown();
-        // Kept for the next start only once the account has the tick, see `save_people_change`:
-        // after a quit in between, nobody would show.
+        // `save_prefs` keeps it only once the account has the tick: after a quit in between,
+        // nobody would show.
         self.calendar_prefs.own_hidden |= own_shown;
         let request = self.people_calendars.only_started(own_shown);
         self.people_calendars.select(|person| person.id == id);
@@ -600,17 +621,14 @@ impl CalendarState {
     }
 
     /// Saves ticks the list already shows and loads the days of who is new.
-    fn save_ticks(&mut self, ticks: Vec<(String, bool)>, cx: &mut Context<Self>) {
-        if ticks.is_empty() {
-            return;
-        }
+    fn save_ticks(&mut self, change: PeopleChange, cx: &mut Context<Self>) {
         self.people_calendars.changes += 1;
         cx.notify();
         if self.mode.demo {
             self.load_calendar_week(cx);
             return;
         }
-        self.save_people_change(PeopleChange::Ticks(ticks), cx);
+        self.save_people_change(change, cx);
         self.load_calendar_week(cx);
     }
 
@@ -780,10 +798,7 @@ impl CalendarState {
                     if state.people_calendars.only_ended(only, failed) {
                         state.show_own_calendars(cx);
                     } else if !failed {
-                        crate::call::calendar_prefs::save_calendar_prefs(
-                            &state.store,
-                            &state.calendar_prefs,
-                        );
+                        state.save_prefs();
                     }
                 }
                 if state.people_calendars.saved(failed || list_again) {
@@ -1022,18 +1037,6 @@ mod tests {
     }
 
     #[test]
-    fn a_group_tick_names_everyone_in_the_group() {
-        let mut people = calendars();
-        people.list.people[3].group = "other".to_owned();
-        people.select(|person| person.id == "demo-mara");
-        let ticks = people.select_group(DEMO_PEOPLE, true);
-        let ids: Vec<&str> = ticks.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(ids, ["demo-mara", "demo-jonas", "demo-priya"]);
-        assert!(ticks.iter().all(|(_, on)| *on));
-        assert_eq!(people.selected().count(), 3);
-    }
-
-    #[test]
     fn a_list_that_does_not_load_is_read_again_only_after_a_failed_change() {
         let mut people = calendars();
         assert_eq!(people.list_retry(), None);
@@ -1138,6 +1141,10 @@ mod tests {
         assert!(outdated(private, false, 16, &events[0]));
         // Another week says nothing about it.
         assert!(!outdated(Vec::new(), false, 23, &events[0]));
+        // A colour change can list the person under a new id.
+        people.list.people[1].id = "new-id".to_owned();
+        assert!(people.outdated(&events[0]));
+        assert!(!people.outdated(&own));
     }
 
     #[test]
