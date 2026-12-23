@@ -1116,6 +1116,7 @@ async fn refresh_loop(
             Err(error) => {
                 clock.record(resync, started, false, false);
                 sync_failing = true;
+                folder_login.sync_failed(&error.to_string());
                 if let Some((tenant, _)) = &open_guest
                     && account_removed(&error)
                 {

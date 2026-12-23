@@ -38,10 +38,7 @@ impl FolderLogin {
             if service_answered(error) {
                 return self.login_works(now);
             }
-            // Teams can not renew without a network, so its time starts over.
-            if !self.asked {
-                self.refused_since = None;
-            }
+            self.sync_failed(error);
             return FolderRead::default();
         }
         let Some(since) = self.refused_since else {
@@ -58,6 +55,14 @@ impl FolderLogin {
         FolderRead {
             login: Some(FolderAnswer::SignIn),
             line: first.then(|| "session: chat folders still refused: asking to sign in".into()),
+        }
+    }
+
+    /// Teams can not renew without a network, so its time starts over. Also for a sync that failed
+    /// before it came to the folders.
+    pub(crate) fn sync_failed(&mut self, error: &str) {
+        if !self.asked && !session::text_asks_for_sign_in(error) && !service_answered(error) {
+            self.refused_since = None;
         }
     }
 
@@ -141,6 +146,28 @@ mod tests {
         assert_eq!(login.read_ended(REFUSED, back).login, None);
         let asking = login.read_ended(REFUSED, back + WAIT);
         assert_eq!(asking.login, Some(FolderAnswer::SignIn));
+    }
+
+    #[test]
+    fn a_sync_that_fails_before_the_folders_starts_the_wait_again_only_without_a_network() {
+        let start = Instant::now();
+        for (error, answer) in [
+            ("HTTP 0: \"error sending request\"", None),
+            ("HTTP 503: busy", Some(FolderAnswer::SignIn)),
+            (REFUSED.unwrap(), Some(FolderAnswer::SignIn)),
+        ] {
+            let mut login = FolderLogin::default();
+            login.read_ended(REFUSED, start);
+            login.sync_failed(error);
+            let read = login.read_ended(REFUSED, start + WAIT);
+            assert_eq!(read.login, answer, "{error}");
+        }
+        let mut asking = FolderLogin::default();
+        asking.read_ended(REFUSED, start);
+        asking.read_ended(REFUSED, start + WAIT);
+        asking.sync_failed("HTTP 0: \"error sending request\"");
+        let read = asking.read_ended(REFUSED, start + WAIT);
+        assert_eq!(read.login, Some(FolderAnswer::SignIn), "it goes on asking");
     }
 
     #[test]
