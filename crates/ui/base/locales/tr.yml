@@ -2729,6 +2729,7 @@ profile_card:
 quick_view:
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
+  saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."
 reactions:
   choose_emoji: Bir emoji seçin
   customize_description: Aşağıdaki bir tepkiye tıklayın, ardından yerine geçecek bir emoji seçin.

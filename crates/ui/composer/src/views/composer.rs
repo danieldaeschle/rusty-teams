@@ -9,7 +9,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
     button::ButtonVariants as _,
     input::{
-        InlineToken, InputContent, InputEvent, InputState, RangeDecorationCollection,
+        InlineToken, InputContent, InputEvent, InputState, Paste, RangeDecorationCollection,
         TextDecoration, TextDecorationCollection, TextareaMode, TextareaState,
     },
 };
@@ -266,7 +266,6 @@ pub struct Composer {
     paste_hint: Option<Task<()>>,
     /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
     paste: Option<Task<()>>,
-    copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
@@ -424,7 +423,6 @@ impl Composer {
             pasted_markdown: None,
             paste_hint: None,
             paste: None,
-            copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
             link_editor: None,
@@ -957,13 +955,18 @@ impl Composer {
     }
 
     fn paste_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cell = self.focused_cell_input(window, cx);
+        if cell.is_none() && !self.input.focus_handle(cx).is_focused(window) {
+            window.dispatch_action(Box::new(Paste), cx);
+            return;
+        }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         let text = text
             .replace("\r\n", "\n")
             .replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
-        if let Some(input) = self.focused_cell_input(window, cx) {
+        if let Some(input) = cell {
             input.update(cx, |state, cx| state.replace(text, window, cx));
             return;
         }
@@ -1000,30 +1003,15 @@ impl Composer {
         if text.is_empty() {
             return true;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
-            text.clone(),
-            lines.clone(),
-        ));
-        self.copied = Some((text, lines));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
         true
     }
 
-    fn copied_lines(&self, item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
-        item.entries()
-            .iter()
-            .find_map(|entry| match entry {
-                ClipboardEntry::String(string) if string.text() == text => {
-                    string.metadata_json::<Vec<DraftLine>>()
-                }
-                _ => None,
-            })
-            .or_else(|| {
-                let normalized = text.replace("\r\n", "\n");
-                self.copied
-                    .as_ref()
-                    .filter(|(copied, _)| *copied == normalized)
-                    .map(|(_, lines)| lines.clone())
-            })
+    fn copied_lines(item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
+        item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::String(string) if string.text() == text => string.metadata_json(),
+            _ => None,
+        })
     }
 
     fn remember_emoji(&mut self, glyph: &str, cx: &App) {

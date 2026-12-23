@@ -35,6 +35,7 @@ const CHIP_HEIGHT: f32 = 32.;
 const CHIP_ICON: f32 = 16.;
 const ADJUST_MENU_WIDTH: f32 = 200.;
 const BUTTON_MIN_COMPOSER_WIDTH: f32 = 320.;
+const UNLICENSED_ANSWER: &str = "Unauthorized";
 const DEMO_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
 #[derive(Default)]
@@ -74,10 +75,13 @@ enum Choice {
 }
 
 impl Composer {
-    fn rewrite_available(&self, cx: &App) -> bool {
+    pub(super) fn rewrite_available(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
         self.editing.is_none()
-            && (state.mode.demo || local_writer(cx).is_some() || state.engine.is_some())
+            // An open panel keeps its button while it says why Copilot does not answer.
+            && (state.mode.demo
+                || local_writer(cx).is_some()
+                || (state.engine.is_some() && (!state.copilot_refused || self.rewrite.open)))
             && self
                 .conversation_id
                 .as_deref()
@@ -217,6 +221,7 @@ impl Composer {
         });
         let demo_answer = demo_rewrite(&draft.plain_text());
         cx.spawn(async move |this, cx| {
+            let mut refused = false;
             let answer = match receiver {
                 None => {
                     cx.background_executor().timer(DEMO_DELAY).await;
@@ -226,10 +231,14 @@ impl Composer {
                     Ok(Ok(html)) => {
                         RewriteAnswer::Ready(Draft::from_spans(&html_to_spans(&html)).trimmed())
                     }
-                    Ok(Err(error)) => RewriteAnswer::Failed(format!(
-                        "{failed} {error} {}",
-                        tr("composer.rewrite.switch_hint")
-                    )),
+                    Ok(Err(error)) => {
+                        // An account without a Copilot license gets this answer every time.
+                        refused = error.to_string().ends_with(UNLICENSED_ANSWER);
+                        RewriteAnswer::Failed(format!(
+                            "{failed} {error} {}",
+                            tr("composer.rewrite.switch_hint")
+                        ))
+                    }
                     Err(error) => RewriteAnswer::Failed(format!(
                         "{failed} {error} {}",
                         tr("composer.rewrite.switch_hint")
@@ -237,6 +246,9 @@ impl Composer {
                 },
             };
             this.update(cx, |this, cx| {
+                if refused {
+                    this.app.update(cx, |state, _| state.copilot_refused = true);
+                }
                 if this.rewrite.generation == generation
                     && let Some(result) = this.rewrite.result.as_mut()
                 {

@@ -2729,6 +2729,7 @@ profile_card:
 quick_view:
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
+  saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."
 reactions:
   choose_emoji: "Виберіть емодзі"
   customize_description: "Натисніть реакцію нижче, а потім виберіть емодзі на заміну."

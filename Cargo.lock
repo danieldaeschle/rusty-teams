@@ -6136,6 +6136,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "libc",
  "percent-encoding",
  "rand 0.9.5",
  "reqwest 0.13.5",
@@ -6151,6 +6152,7 @@ dependencies = [
  "tokio-util",
  "toml_edit 0.22.27",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]

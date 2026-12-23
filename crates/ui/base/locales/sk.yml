@@ -2729,6 +2729,7 @@ profile_card:
 quick_view:
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
+  saved_detail_empty: "Keď vyberiete uloženú správu z chatu, zobrazí sa tu."
 reactions:
   choose_emoji: "Vybrať emoji"
   customize_description: "Kliknite na reakciu nižšie a potom vyberte emoji, ktorým ju chcete nahradiť."

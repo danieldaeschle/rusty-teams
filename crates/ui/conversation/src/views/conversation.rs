@@ -99,6 +99,7 @@ use crate::image_view_gallery::{
 };
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
+use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, flat_rows,
     message_text, placeholder_rows, thread_list_rows, thread_rows,
@@ -342,6 +343,7 @@ pub struct ConversationView {
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     draft_error: Option<String>,
+    saved_jump: Option<(Selection, String, Option<String>)>,
     rows: Rc<RefCell<Vec<Row>>>,
     current: Option<Current>,
     pending: Vec<MessageRow>,
@@ -926,6 +928,28 @@ impl ConversationView {
         view
     }
 
+    /// Creates a pinned conversation view for the Saved quick-view detail pane.
+    pub fn for_saved(
+        app: Entity<AppState>,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(app, Some(selection), None, window, cx)
+    }
+
+    fn jump_to_quoted(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        if let Some(conversation_id) = self.conversation_id() {
+            self.jump_to_message(&conversation_id, message_id, cx);
+        }
+    }
+
+    /// Flushes any pending composer draft immediately before this view is dropped.
+    pub(crate) fn save_draft_now(&mut self, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.save_draft_now(cx));
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
@@ -952,8 +976,10 @@ impl ConversationView {
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
             cx.on_app_quit(|this, cx| {
-                this.composer
-                    .update(cx, |composer, cx| composer.save_draft_now(cx));
+                if !this.covered || this.composer.read(cx).has_unsaved_draft() {
+                    this.composer
+                        .update(cx, |composer, cx| composer.save_draft_now(cx));
+                }
                 this.quit_agents_chat(cx)
             }),
             cx.observe_keystrokes(|this, event, _, cx| {
@@ -1022,6 +1048,7 @@ impl ConversationView {
             feedback: None,
             draft_created: None,
             draft_error: None,
+            saved_jump: None,
             rows: Rc::new(RefCell::new(Vec::new())),
             current: None,
             pending: Vec::new(),
@@ -1134,7 +1161,9 @@ impl ConversationView {
             return;
         }
         self.covered = covered;
-        if !covered {
+        if covered {
+            self.save_draft_now(cx);
+        } else {
             // Called from AppShell::render: marking read updates the app state, so not inside it.
             let this = cx.weak_entity();
             cx.defer(move |cx| {
@@ -1220,7 +1249,7 @@ impl ConversationView {
             }
             AppEvent::Images(keys) => self.remeasure_images(keys, cx),
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
-            AppEvent::Jump if self.pinned_thread.is_some() => {}
+            AppEvent::Jump if self.pinned || self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.load_after_connect(cx);
@@ -1237,6 +1266,10 @@ impl ConversationView {
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
+            AppEvent::LocalPreviews if self.covered => {
+                self.composer
+                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
+            }
             // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
             AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
             AppEvent::TaskDialog
@@ -2083,106 +2116,118 @@ impl Render for ConversationView {
             self.typing_offset.set(offset);
             offset
         };
+        // The main window opens the place of a quote itself, with its history.
+        let quote_jump = self.pinned.then(|| {
+            let view = cx.weak_entity();
+            Rc::new(move |message_id: String, cx: &mut App| {
+                view.update(cx, |this, cx| this.jump_to_quoted(&message_id, cx))
+                    .ok();
+            }) as QuoteJump
+        });
         let scroller = MessageScroller::new(
             "messages",
             self.scroller.clone(),
             move |index, window, cx| {
-                rows_seen.set(rows_seen.get().min(index));
-                let rows = rows.borrow();
-                let row = match rows.get(index) {
-                    Some(Row::Message(message)) => {
-                        let actions = env.message_actions(message, window, cx);
-                        if !message.series.has_prev
-                            && message.call.is_none()
-                            && actions.bot.is_none()
-                        {
-                            env.request_author_presence(message, cx);
+                with_quote_jump(quote_jump.clone(), || {
+                    rows_seen.set(rows_seen.get().min(index));
+                    let rows = rows.borrow();
+                    let row = match rows.get(index) {
+                        Some(Row::Message(message)) => {
+                            let actions = env.message_actions(message, window, cx);
+                            if !message.series.has_prev
+                                && message.call.is_none()
+                                && actions.bot.is_none()
+                            {
+                                env.request_author_presence(message, cx);
+                            }
+                            render_message_row(message, index, actions, &env.app, cx)
                         }
-                        render_message_row(message, index, actions, &env.app, cx)
-                    }
-                    Some(Row::Post(post)) => {
-                        let actions = env.post_actions(post, window, cx);
-                        let state = env.app.read(cx);
-                        render_post(post, index, actions, &state.directory, cx)
-                    }
-                    Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index, !comfy),
-                    Some(Row::LoadOlder) => {
-                        let view = env.view.clone();
-                        cx.defer(move |cx| {
-                            view.update(cx, |this, cx| this.request_older(cx)).ok();
-                        });
-                        h_flex()
-                            .w_full()
-                            .py_2()
-                            .gap(px(6.))
-                            .justify_center()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
-                            .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child(tr("conversation.loading_older"))
-                            .into_any_element()
-                    }
-                    Some(Row::LoadNewer) => {
-                        let view = env.view.clone();
-                        cx.defer(move |cx| {
-                            view.update(cx, |this, cx| {
-                                this.request_window_page(WindowDirection::Forward, cx)
-                            })
-                            .ok();
-                        });
-                        h_flex()
-                            .w_full()
-                            .py_2()
-                            .gap(px(6.))
-                            .justify_center()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
-                            .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child(tr("conversation.loading_newer"))
-                            .into_any_element()
-                    }
-                    Some(Row::Start(start)) => {
-                        let state = env.app.read(cx);
-                        v_flex()
-                            .w_full()
-                            .items_center()
-                            .gap(px(8.))
-                            .pt(px(32.))
-                            .pb(px(16.))
-                            .child(match start.user_id.as_deref() {
-                                Some(user_id) if is_bot_id(user_id) => bot_tile(
-                                    &state.directory,
-                                    &Face {
-                                        user_id: Some(user_id.to_owned()),
-                                        name: start.title.clone(),
-                                    },
-                                    56.,
-                                ),
-                                user_id => person_avatar(
-                                    &state.directory,
-                                    user_id,
-                                    &start.avatar_name,
-                                    56.,
-                                ),
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text())
-                                    .child(start.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child(tr("conversation.beginning")),
-                            )
-                            .into_any_element()
-                    }
-                    None => div().into_any_element(),
-                };
-                runway(row, comfy)
+                        Some(Row::Post(post)) => {
+                            let actions = env.post_actions(post, window, cx);
+                            let state = env.app.read(cx);
+                            render_post(post, index, actions, &state.directory, cx)
+                        }
+                        Some(Row::Skeleton(skeleton)) => {
+                            render_skeleton_row(skeleton, index, !comfy)
+                        }
+                        Some(Row::LoadOlder) => {
+                            let view = env.view.clone();
+                            cx.defer(move |cx| {
+                                view.update(cx, |this, cx| this.request_older(cx)).ok();
+                            });
+                            h_flex()
+                                .w_full()
+                                .py_2()
+                                .gap(px(6.))
+                                .justify_center()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(icon(IconName::Loader, 12., theme::text_muted()))
+                                .child(tr("conversation.loading_older"))
+                                .into_any_element()
+                        }
+                        Some(Row::LoadNewer) => {
+                            let view = env.view.clone();
+                            cx.defer(move |cx| {
+                                view.update(cx, |this, cx| {
+                                    this.request_window_page(WindowDirection::Forward, cx)
+                                })
+                                .ok();
+                            });
+                            h_flex()
+                                .w_full()
+                                .py_2()
+                                .gap(px(6.))
+                                .justify_center()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(icon(IconName::Loader, 12., theme::text_muted()))
+                                .child(tr("conversation.loading_newer"))
+                                .into_any_element()
+                        }
+                        Some(Row::Start(start)) => {
+                            let state = env.app.read(cx);
+                            v_flex()
+                                .w_full()
+                                .items_center()
+                                .gap(px(8.))
+                                .pt(px(32.))
+                                .pb(px(16.))
+                                .child(match start.user_id.as_deref() {
+                                    Some(user_id) if is_bot_id(user_id) => bot_tile(
+                                        &state.directory,
+                                        &Face {
+                                            user_id: Some(user_id.to_owned()),
+                                            name: start.title.clone(),
+                                        },
+                                        56.,
+                                    ),
+                                    user_id => person_avatar(
+                                        &state.directory,
+                                        user_id,
+                                        &start.avatar_name,
+                                        56.,
+                                    ),
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text())
+                                        .child(start.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme::text_muted())
+                                        .child(tr("conversation.beginning")),
+                                )
+                                .into_any_element()
+                        }
+                        None => div().into_any_element(),
+                    };
+                    runway(row, comfy)
+                })
             },
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
