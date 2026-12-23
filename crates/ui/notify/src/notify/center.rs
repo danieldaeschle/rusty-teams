@@ -2476,7 +2476,8 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) -> Option<tokio::sync::oneshot::Receiver<Result<(), String>>> {
         let toast = self.stack.get(id)?;
-        if toast.message_id != message_id || chatsvc::reaction_key(glyph).is_none() {
+        let service_key = chatsvc::reaction_key(glyph)?;
+        if toast.message_id != message_id {
             return None;
         }
         let source = self.reaction_source(toast, cx)?;
@@ -2500,9 +2501,14 @@ impl NotificationCenter {
                     .map_err(|error| error.to_string())
             } else if let Some(session) = personal {
                 let messages = chatsvc::personal::messages(&session);
-                chatsvc::personal::set_reaction(&messages, &conversation_id, &message_id, &reaction)
-                    .await
-                    .map_err(|error| error.to_string())
+                chatsvc::personal::set_reaction(
+                    &messages,
+                    &conversation_id,
+                    &message_id,
+                    &service_key,
+                )
+                .await
+                .map_err(|error| error.to_string())
             } else {
                 Err(tr("common.unknown"))
             }
@@ -2516,17 +2522,20 @@ impl NotificationCenter {
         glyph: &str,
         cx: &mut Context<Self>,
     ) {
-        if self
+        if let Some(reply_closed) = self
             .stack
             .get(id)
-            .is_some_and(|toast| toast.message_id == message_id)
+            .filter(|toast| toast.message_id == message_id)
+            .map(|toast| toast.reply == ReplyState::Closed)
         {
             let source = self.toast_state(id);
             let store = &source.read(cx).store;
             let mut recent = crate::emoji::Recent::load(store);
             recent.record_use(&crate::emoticons::without_tone(glyph));
             recent.save(store);
-            self.dismiss(id, cx);
+            if reply_closed {
+                self.dismiss(id, cx);
+            }
         }
     }
 
@@ -3200,6 +3209,11 @@ mod tests {
         assert!(reply_field.right() <= mark_read.left() && mark_read.right() <= reply.left());
         visual.simulate_input("I’ll take a look.");
         visual.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                let message_id = center.model(id).unwrap().message_id.clone();
+                center.finish_reaction(id, &message_id, "👍", cx);
+                assert!(!center.model(id).unwrap().dismissed);
+            });
             assert_eq!(
                 center.read(cx).model(id).unwrap().reply,
                 super::ReplyState::Open

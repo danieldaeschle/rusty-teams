@@ -14,6 +14,21 @@ use app_composer::views::attachment_tray::discard_uploaded;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
 
+enum EditFailure {
+    Rejected,
+    Unknown,
+}
+
+fn edit_failure(error: teams_core::Error) -> EditFailure {
+    match error {
+        teams_core::Error::Graph(graph::Error::Session(session::Error::Api {
+            status: 400 | 401 | 403 | 404 | 413 | 415 | 422,
+            ..
+        })) => EditFailure::Rejected,
+        _ => EditFailure::Unknown,
+    }
+}
+
 enum NewChatResult {
     Sent {
         requested: String,
@@ -741,6 +756,9 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.saving_edits.contains(message_id) {
+            return;
+        }
         if self.composer.read(cx).is_editing_message(message_id) {
             self.show_main_composer(cx);
             let post = self
@@ -873,7 +891,7 @@ impl ConversationView {
     }
     pub(super) fn send_edit(
         &mut self,
-        outgoing: Outgoing,
+        mut outgoing: Outgoing,
         proposal_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -912,12 +930,7 @@ impl ConversationView {
         let mut extras = outgoing.extras();
         let importance = (proposal_id.is_none() && (mode.demo || engine.is_some()))
             .then_some(edit.importance_change)
-            .flatten()
-            .filter(|importance| {
-                original
-                    .as_ref()
-                    .is_none_or(|old| old.importance != *importance)
-            });
+            .flatten();
         extras.importance = importance.map(store::MessageImportance::graph_value);
         let mut optimistic = None;
         if (mode.demo
@@ -1009,7 +1022,7 @@ impl ConversationView {
                             subject.as_deref(),
                         )
                         .await
-                        .map_err(|error| short_error(&error));
+                        .map_err(edit_failure);
                 }
                 engine
                     .edit_post_with_extras(
@@ -1021,7 +1034,7 @@ impl ConversationView {
                         extras,
                     )
                     .await
-                    .map_err(|error| short_error(&error))
+                    .map_err(edit_failure)
             } else {
                 let session = personal_session.expect("personal session");
                 let messages = chatsvc::personal::messages(&session);
@@ -1034,12 +1047,21 @@ impl ConversationView {
                     qtd_msgs.as_deref(),
                 )
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|_| EditFailure::Unknown)
             }
         });
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let failed = !matches!(receiver.await, Ok(Ok(())));
+            let outcome = receiver.await;
+            let failed = !matches!(outcome, Ok(Ok(())));
+            let rejected = matches!(outcome, Ok(Err(EditFailure::Rejected)));
+            if failed && !rejected {
+                // The server may have accepted the edit. A restored draft can still use
+                // the file references, but removing a chip must not delete a shared file.
+                for file in &mut outgoing.files {
+                    file.uploaded = None;
+                }
+            }
             if failed
                 && let (Some(original), Some(optimistic)) = (original, optimistic)
                 && let Ok(mut cached) =
@@ -1100,7 +1122,7 @@ impl ConversationView {
                 })
                 .ok();
             });
-            if failed && !restored {
+            if rejected && !restored {
                 let uploads = outgoing
                     .files
                     .into_iter()

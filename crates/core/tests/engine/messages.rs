@@ -784,18 +784,17 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
 #[tokio::test]
 async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
     let fake = Arc::new(Fake::default());
-    let before = message(1, 1, "original <attachment id=\"old\"></attachment>");
-    fake.set_chat_messages(vec![before]);
+    let mut before = message(1, 1, "original");
+    before.importance = Some("high".to_owned());
+    before.attachments = serde_json::from_value(json!([{
+        "id": "old", "name": "old.pdf", "contentType": "reference",
+        "contentUrl": "https://example.test/old.pdf"
+    }]))
+    .unwrap();
+    fake.set_chat_messages(vec![before.clone()]);
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
-    let mut record = engine
-        .store()
-        .messages_by_id(CHAT, &["m0001".into()])
-        .unwrap()
-        .remove("m0001")
-        .unwrap();
-    record.attachments_json = json!([{"id":"old","name":"old.pdf","content_type":"reference","url":"https://example.test/old.pdf"}]).to_string();
-    engine.store().upsert_messages(&[record]).unwrap();
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
     let added = graph::FileReference {
         attachment_id: "new".into(),
         content_url: "https://example.test/new.pdf".into(),
@@ -817,15 +816,31 @@ async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
         .await
         .unwrap();
 
-    let extras = fake.extras_sent.lock().unwrap();
-    assert_eq!(extras[0].files.len(), 2);
-    assert_eq!(extras[0].files[0].attachment_id, "old");
-    assert_eq!(extras[0].files[1], added);
+    let first = fake.extras_sent.lock().unwrap()[0].clone();
+    assert_eq!(first.files.len(), 2);
+    assert_eq!(first.files[0].attachment_id, "old");
+    assert_eq!(first.files[1], added);
+    assert_eq!(first.importance, Some("high"));
     assert!(
         fake.calls()
             .iter()
             .any(|call| call.starts_with("edit ") && call.ends_with("<p>edited</p>"))
     );
+    assert!(engine.edit_message(CHAT, "m0001", "retry").await.is_err());
+    assert_eq!(fake.extras_sent.lock().unwrap().len(), 1);
+
+    let mut saved = before;
+    saved.attachments.push(
+        serde_json::from_value(json!({
+            "id": "new", "name": "new.pdf", "contentType": "reference",
+            "contentUrl": "https://example.test/new.pdf"
+        }))
+        .unwrap(),
+    );
+    fake.set_chat_messages(vec![saved]);
+    *fake.chat_message_error_after_edit.lock().unwrap() = None;
+    engine.edit_message(CHAT, "m0001", "retry").await.unwrap();
+    assert_eq!(fake.extras_sent.lock().unwrap()[1].files, first.files);
 }
 
 #[tokio::test]
@@ -902,6 +917,14 @@ async fn editing_a_post_keeps_or_replaces_its_subject() {
         .find(|record| record.message_id == "m0030")
         .unwrap();
     root.subject = Some("Release plan".to_owned());
+    fake.channel_pages
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .find(|message| message.id == "m0030")
+        .unwrap()
+        .subject = root.subject.clone();
     engine.store().upsert_messages(&[root.clone()]).unwrap();
 
     engine.edit_message(CHANNEL, "m0030", "body").await.unwrap();

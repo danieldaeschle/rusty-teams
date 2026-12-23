@@ -242,22 +242,25 @@ async fn discard_retries_stop_when_the_upload_is_gone_or_changed() {
 #[tokio::test]
 async fn an_edit_keeps_the_images_and_files_of_the_original() {
     let fake = Arc::new(Fake::default());
+    let mut original = message(
+        1,
+        1,
+        "<p>old</p><p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\"></p><attachment id=\"G1\"></attachment>",
+    );
+    original.id = "m-edit".into();
+    original.attachments.push(graph::Attachment {
+        id: None,
+        content_type: Some("reference".into()),
+        content_url: Some("https://x/a.pdf".into()),
+        name: Some("a.pdf".into()),
+        content: None,
+        teams_app_id: None,
+    });
+    fake.set_chat_messages(vec![original]);
     let engine = chat_engine(&fake, small_pages()).await;
-    engine
-        .store()
-        .upsert_messages(&[store::MessageRecord {
-            conversation_id: CHAT.into(),
-            message_id: "m-edit".into(),
-            created_at: base(),
-            body_html: "<p>old</p><p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\"></p><attachment id=\"G1\"></attachment>".into(),
-            attachments_json: r#"[{"content_type":"reference","name":"a.pdf","url":"https://x/a.pdf","text":null}]"#.into(),
-            reactions_json: "[]".into(),
-            mentions_json: "[]".into(),
-            ..Default::default()
-        }])
-        .unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
 
-    let _ = engine.edit_message(CHAT, "m-edit", "new").await;
+    engine.edit_message(CHAT, "m-edit", "new").await.unwrap();
 
     let call = fake
         .calls()

@@ -623,20 +623,10 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
         confirmed_importance: Option<store::MessageImportance>,
     ) -> Result<Option<MessageRecord>> {
-        let fetched = match self.resolve(conversation_id).await? {
-            Conversation::Chat => self.remote.chat_message(conversation_id, message_id).await,
-            Conversation::Channel { team_id } => {
-                self.fetch_channel_message(&team_id, conversation_id, message_id)
-                    .await
-            }
-        };
-        let message = match fetched {
-            Ok(message) => message,
-            Err(error) => {
-                self.report(format!("cannot refresh a message: {error}"));
-                return Err(error);
-            }
-        };
+        let conversation = self.resolve(conversation_id).await?;
+        let message = self
+            .fetch_single_message(conversation, conversation_id, message_id)
+            .await?;
         let Some(mut record) = message_record(conversation_id, &message) else {
             return Ok(None);
         };
@@ -652,6 +642,22 @@ impl<R: Remote> SyncEngine<R> {
         let links_changed = self.attach_links(conversation_id, &mut [&mut record]).await;
         self.announce(conversation_id, !delta.is_empty() || links_changed);
         Ok(Some(record))
+    }
+
+    async fn fetch_single_message(
+        &self,
+        conversation: Conversation,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<graph::Message> {
+        let fetched = match conversation {
+            Conversation::Chat => self.remote.chat_message(conversation_id, message_id).await,
+            Conversation::Channel { team_id } => {
+                self.fetch_channel_message(&team_id, conversation_id, message_id)
+                    .await
+            }
+        };
+        fetched.inspect_err(|error| self.report(format!("cannot refresh a message: {error}")))
     }
 
     pub async fn open_post(
@@ -1141,31 +1147,34 @@ impl<R: Remote> SyncEngine<R> {
             Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
         };
         let target = self.message_target(conversation_id, message_id)?;
-        let mut stored_subject = None;
-        if let Some(record) = self
-            .store
-            .messages_by_id(conversation_id, &[message_id.to_owned()])?
-            .remove(message_id)
-        {
-            let preserved = crate::stored::edit_preserved(&record);
-            if !preserved.quote_html.is_empty() {
-                html = format!("{}{html}", preserved.quote_html);
-            }
-            html.push_str(&preserved.images_html);
-            let new_files = std::mem::replace(&mut extras.files, preserved.files);
-            for file in new_files {
-                if !extras
-                    .files
-                    .iter()
-                    .any(|old| old.attachment_id == file.attachment_id)
-                {
-                    extras.files.push(file);
-                }
-            }
-            extras.kept = preserved.kept;
-            stored_subject = record.subject;
+        // A ChatSvc edit replaces the body and properties. Read them from Teams even if the
+        // cache missed the previous edit (including a successful PUT followed by a failed GET).
+        let latest = self
+            .fetch_single_message(conversation, conversation_id, message_id)
+            .await?;
+        let record = message_record(conversation_id, &latest)
+            .filter(|record| !record.deleted)
+            .ok_or(Error::Unsupported(
+                "editing a deleted or unavailable message",
+            ))?;
+        let preserved = crate::stored::edit_preserved(&record);
+        if !preserved.quote_html.is_empty() {
+            html = format!("{}{html}", preserved.quote_html);
         }
-        let subject = edited_subject(subject, stored_subject);
+        html.push_str(&preserved.images_html);
+        let new_files = std::mem::replace(&mut extras.files, preserved.files);
+        for file in new_files {
+            if !extras
+                .files
+                .iter()
+                .any(|old| old.attachment_id == file.attachment_id)
+            {
+                extras.files.push(file);
+            }
+        }
+        extras.kept = preserved.kept;
+        extras.importance = extras.importance.or(record.importance.stored());
+        let subject = edited_subject(subject, record.subject);
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
