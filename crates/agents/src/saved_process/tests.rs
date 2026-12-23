@@ -20,6 +20,12 @@ struct Fake {
     looks_fail: bool,
     ended: Vec<u32>,
     waits: u32,
+    /// The ids of those that exit on their own once the process with the other id ends.
+    follow: Vec<(u32, u32)>,
+    left: Vec<Seen>,
+    /// There is time for one pass only.
+    last_pass: bool,
+    exits_after_look: Vec<u32>,
 }
 
 fn seen((id, parent, second): (u32, u32, u64)) -> Seen {
@@ -47,7 +53,10 @@ impl System for Fake {
     type Held = Seen;
 
     fn look(&mut self) -> Option<Vec<Seen>> {
-        (!self.looks_fail).then(|| self.runs.clone())
+        let seen = self.runs.clone();
+        let exits = &self.exits_after_look;
+        self.runs.retain(|process| !exits.contains(&process.id));
+        (!self.looks_fail).then_some(seen)
     }
 
     fn started(&mut self) -> u64 {
@@ -70,6 +79,9 @@ impl System for Fake {
         if self.runs.contains(process) {
             self.ended.push(process.id);
             self.runs.retain(|other| other != process);
+            let follow = &self.follow;
+            self.runs
+                .retain(|other| !follow.contains(&(process.id, other.id)));
             for (id, starts) in &self.then {
                 if *id == process.id {
                     self.runs.push(*starts);
@@ -81,18 +93,24 @@ impl System for Fake {
 
     fn wait(&mut self) -> bool {
         self.waits += 1;
-        self.waits < 5
+        !self.last_pass && self.waits < 5
     }
 }
 
-/// The stop of the saved process 100, which started at second 100.
+/// The stop of the saved process 100, which started at second 100. What it leaves is known to the
+/// next one, as in the app.
 fn stop(mark: &SavedMark, since: u64, fake: &mut Fake) -> bool {
     let saved = SavedProcess {
         process_id: 100,
         mark: mark.clone(),
         since,
     };
-    saved.end(fake)
+    fake.waits = 0;
+    let known = std::mem::take(&mut fake.left);
+    saved
+        .end(&known, fake)
+        .map_err(|left| fake.left = left)
+        .is_ok()
 }
 
 fn by_start() -> SavedMark {
@@ -202,13 +220,55 @@ fn a_windows_stop_tried_again_still_finds_what_could_not_be_ended() {
     fake.stay.push(300);
     assert!(!stop(&by_start(), 0, &mut fake));
     assert_eq!(fake.ended, [400], "what leads to 300 is kept");
-    fake.waits = 0;
     assert!(!stop(&by_start(), 0, &mut fake));
     assert_eq!(fake.ids(), [100, 200, 300]);
     // It ends in the end, and so does the rest.
     fake.stay.clear();
-    fake.waits = 0;
     assert!(stop(&by_start(), 0, &mut fake));
+    assert!(fake.runs.is_empty());
+}
+
+/// What a failed stop saw running is found again also when its parent is gone by then.
+#[test]
+fn a_windows_stop_tried_again_finds_what_lost_its_parent() {
+    // 200 exits on its own as its other child 400 ends, and 300 cannot be ended.
+    let mut fake = Fake::of(&[
+        (100, 4, 100),
+        (200, 100, 200),
+        (300, 200, 300),
+        (400, 200, 400),
+    ]);
+    fake.stay.push(300);
+    fake.follow.push((400, 200));
+    for _ in 0..3 {
+        assert!(!stop(&by_start(), 0, &mut fake));
+        assert_eq!(fake.ids(), [300]);
+    }
+    fake.stay.clear();
+    assert!(stop(&by_start(), 0, &mut fake));
+    assert!(fake.runs.is_empty());
+
+    // 200 starts 700 as its child ends, at the end of the time of the stop.
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 200, 300)]);
+    fake.then = vec![(300, seen((700, 200, 900)))];
+    fake.last_pass = true;
+    assert!(!stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ids(), [700]);
+    // A look that fails forgets nothing.
+    fake.looks_fail = true;
+    assert!(!stop(&by_start(), 0, &mut fake));
+    fake.looks_fail = false;
+    assert!(stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ended, [300, 200, 100, 700]);
+}
+
+/// What the saved process started is found by it, also when it exits between two looks.
+#[test]
+fn a_windows_stop_finds_what_a_process_left_that_exits_meanwhile() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200)]);
+    fake.exits_after_look.push(100);
+    assert!(stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ended, [200]);
     assert!(fake.runs.is_empty());
 }
 
@@ -322,15 +382,18 @@ mod on_windows {
         let middle: u32 = line.trim().parse().unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let started = loop {
-            let all = Windows::default().look().unwrap();
+            let mut system = Windows::default();
+            let all = system.look().unwrap();
             let middle = all.iter().find(|process| process.id == middle);
+            // By its command line: `conhost` is a child of the middle one too.
             let ping = middle.and_then(|middle| {
-                all.iter()
-                    .find(|other| other.parent == middle.id && other.start >= middle.start)
+                all.iter().find(|other| {
+                    other.parent == middle.id
+                        && other.start >= middle.start
+                        && system.names(other, "127.0.0.1") == Some(true)
+                })
             });
             if let (Some(middle), Some(ping)) = (middle, ping) {
-                // `conhost` may come before the `ping`: wait until both would be there.
-                tokio::time::sleep(Duration::from_secs(2)).await;
                 break vec![EndedOnDrop(*middle), EndedOnDrop(*ping)];
             }
             assert!(std::time::Instant::now() < deadline, "the ping starts");

@@ -499,19 +499,23 @@ fn is_plain_session_id(session_id: &str) -> bool {
 /// Prints when process `$1` started, in a form that only that process has: the boot and the clock
 /// tick on Linux, the UTC time where there is no /proc (without the padding `ps` adds, which a
 /// saved mark does not have). Nothing when it is gone.
+#[cfg(not(windows))]
 pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else set -- $(TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null); echo "$*"; fi; }"#;
 
 /// Succeeds while process `$1` has the start `$2` and has not ended. An ended process stays a
 /// zombie, with its start, until its parent reaps it.
+#[cfg(not(windows))]
 const RUNNING_BY_IDENTITY: &str = r#"running() { [ "$(identity "$1")" = "$2" ] || return 1; if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); s=${s##*) }; else s=$(ps -p "$1" -o stat= 2>/dev/null); fi; set -- $s; case "$1" in ""|Z*|X*|x*) return 1;; esac; }"#;
 
 /// Succeeds while the command line of process `$1` names `$2`. A zombie has none.
+#[cfg(not(windows))]
 const RUNNING_BY_COMMAND_LINE: &str = r#"running() { if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) return 1;; esac; }"#;
 
 /// Ends process `$1`, with the process group it leads, and waits up to five seconds for `running`
 /// to say it has ended: `kill` returns once the signal is sent. Fails when it runs on. `-s KILL`,
 /// not `-9`: dash, which is `sh` on Debian and Ubuntu, takes no `--` after `-9`, and only the
 /// leader would be ended.
+#[cfg(not(windows))]
 const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null || exit 1; n=0; while running "$1" "$2"; do [ "$n" -lt 50 ] || exit 1; n=$((n + 1)); sleep 0.1; done; true"#;
 
 /// `left`: succeeds while a process of the group `$1` runs. What an agent starts is in the group
@@ -521,6 +525,7 @@ const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL 
 /// process that has ended and was not collected yet, which no kill removes, and it reaches none
 /// that belongs to another user (one started with `sudo`), which would read as an empty group.
 /// Only without a usable `ps` is the signal asked.
+#[cfg(not(windows))]
 pub(crate) const GROUP_LEFT_FUNCTION: &str = r#"left() {
   list=$(ps -A -o pgid= -o stat= 2>/dev/null)
   if [ -z "$list" ]; then
@@ -541,6 +546,7 @@ LIST
 
 /// After [`PROCESS_KILL`]: waits up to five seconds until nothing of the group `$1` runs, and
 /// fails when something does then, as a process of another user that the kill did not reach.
+#[cfg(not(windows))]
 const GROUP_ENDED: &str =
     r#"g=0; while left "$1"; do [ "$g" -lt 50 ] || exit 1; g=$((g + 1)); sleep 0.1; done"#;
 
@@ -2064,9 +2070,8 @@ mod tests {
         let (mut child, identity) = unnamed_process().await;
         let process_id = child.id().unwrap();
         let stop = async |mark| {
-            let stop = unix_stop(process_id, mark);
-            let limit = std::time::Duration::from_secs(60);
-            crate::run_stop_invocation_within(&stop, limit).await
+            let stop = kill_process_started_since(process_id, mark, None).unwrap();
+            stop.run(std::time::Duration::from_secs(60)).await
         };
         // Alive and nothing to know it by: not stopped, and not reported as stopped.
         assert!(!stop(ProcessMark::Unknown).await);

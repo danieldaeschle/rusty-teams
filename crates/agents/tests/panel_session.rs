@@ -558,6 +558,15 @@ while True:
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
             replay_history()
             continue
+        if "CANCEL_IN_REPLAY" in text:
+            # Is stopped in the middle of the conversation it replays, and sends the rest after.
+            update("user_message_chunk", content={"type": "text", "text": "earlier question"})
+            marker("acp-waits-for-cancel")
+            while json.loads(sys.stdin.readline()).get("method") != "session/cancel":
+                pass
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+            update("agent_message_chunk", content={"type": "text", "text": "earlier answer"})
+            continue
         if "QUIET_ANSWER" in text:
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
@@ -1838,6 +1847,26 @@ async fn history_an_acp_agent_replays_late_is_not_shown_as_the_panels_answer() {
         "{stopped:?}"
     );
     assert_eq!(shown, "");
+    session.shutdown();
+
+    // Stopped in the middle of it: the rest comes with the next question, and is not its answer.
+    let mut session = start("acp-loaded-7");
+    let interrupt = session.interrupt_handle();
+    std::fs::remove_file(dir.path().join("acp-waits-for-cancel")).unwrap();
+    let ((stopped, _), ()) = tokio::join!(ask(&mut session, "CANCEL_IN_REPLAY"), async {
+        wait_for_marker(dir.path(), "acp-waits-for-cancel").await;
+        interrupt.interrupt();
+    });
+    assert!(
+        matches!(&stopped, PanelTurnOutcome::Interrupted { .. }),
+        "{stopped:?}"
+    );
+    let (next, shown) = ask(&mut session, "ECHO_USER_CHUNK_ANSWER").await;
+    assert!(
+        matches!(&next, PanelTurnOutcome::Completed { final_text, .. } if final_text == "new answer"),
+        "{next:?}"
+    );
+    assert!(!shown.contains("earlier"), "{shown}");
     session.shutdown();
 }
 
