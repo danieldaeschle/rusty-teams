@@ -159,6 +159,7 @@ fn queue_answer(
 #[derive(Clone, Copy, PartialEq)]
 enum Outcome {
     ParkedShareSound,
+    DirectStopShare,
     Escalate,
     MissedMute,
     Promote,
@@ -198,7 +199,11 @@ async fn run_meeting(outcome: Outcome) {
     let mut diagnostics = engine.subscribe_recovery();
     let options = CallOptions {
         audio: AudioMode::Silence,
-        video: VideoMode::Off,
+        video: if outcome == Outcome::DirectStopShare {
+            VideoMode::Pattern
+        } else {
+            VideoMode::Off
+        },
         relay_host: "127.0.0.1".into(),
         // The parallel SDP tests use the same native WebRTC thread. A slow
         // offer can time out there; leave room for drive's real retry.
@@ -235,6 +240,40 @@ async fn run_meeting(outcome: Outcome) {
                 outcome != Outcome::LateReplacement,
                 "expired recovery continued"
             );
+            return;
+        }
+        if outcome == Outcome::DirectStopShare {
+            if !started {
+                started = true;
+                s.layout = Layout::OneToOne;
+                s.remote_set = true;
+                s.negotiator.answered_incoming(false);
+                s.media_links
+                    .insert("mediaRenegotiation".into(), OFFER.into());
+                let source = crate::screen::ShareSource {
+                    id: 1,
+                    kind: crate::screen::ShareKind::Screen,
+                    title: "Test screen".into(),
+                };
+                s.local_video.start_share(&source).unwrap();
+                handle.commands.send(CallCommand::StopShare).unwrap();
+                return;
+            }
+            if s.same_peer
+                .as_ref()
+                .is_some_and(|pending| pending.change == Change::Share(false))
+            {
+                assert!(!s.local_video.sharing());
+                assert!(
+                    tab.requests
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|request| request.contains(OFFER))
+                );
+                finished = true;
+                handle.commands.send(CallCommand::Hangup).unwrap();
+            }
             return;
         }
         if outcome == Outcome::ParkedShareSound {
@@ -504,22 +543,25 @@ async fn run_meeting(outcome: Outcome) {
         finished = true;
         handle.commands.send(CallCommand::Hangup).unwrap();
     };
-    let result = timeout(
-        Duration::from_secs(150),
-        drive(
-            &engine.inner,
-            &options,
-            &timeline,
-            &Arc::default(),
-            plan,
-            &mut live,
-            &mut control,
-            &mut state,
-            &mut report,
-            before_tick,
-        ),
-    )
-    .await;
+    let recording = Arc::default();
+    let drive_future = drive(
+        &engine.inner,
+        &options,
+        &timeline,
+        &recording,
+        plan,
+        &mut live,
+        &mut control,
+        &mut state,
+        &mut report,
+        before_tick,
+    );
+    assert!(
+        std::mem::size_of_val(&drive_future) < 16 * 1024,
+        "call::drive future grew too large for small Windows stacks: {} bytes",
+        std::mem::size_of_val(&drive_future)
+    );
+    let result = timeout(Duration::from_secs(150), Box::pin(drive_future)).await;
     if outcome == Outcome::LateReplacement {
         assert_eq!(
             state,
@@ -542,7 +584,10 @@ async fn run_meeting(outcome: Outcome) {
                 .iter()
                 .any(|r| r.contains("newOffer"))
         );
-    } else if matches!(outcome, Outcome::MissedMute | Outcome::ParkedShareSound) {
+    } else if matches!(
+        outcome,
+        Outcome::MissedMute | Outcome::ParkedShareSound | Outcome::DirectStopShare
+    ) {
         assert_eq!(live.peers.len(), 1);
     } else if finished {
         assert_eq!(live.peers.len(), if retrying { 3 } else { 2 });
@@ -754,4 +799,21 @@ async fn a_cancelled_preview_leaves_without_ever_entering() {
     let requests = prepared_join(false).await;
     assert!(!requests.iter().any(|r| r.contains(ENDPOINT_STATE)));
     assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
+}
+
+#[test]
+fn drive_direct_stop_share_fits_on_one_mib_stack() {
+    std::thread::Builder::new()
+        .name("drive-1mib-stack".into())
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(run_meeting(Outcome::DirectStopShare));
+        })
+        .unwrap()
+        .join()
+        .expect("direct StopShare must not overflow a 1 MiB stack");
 }

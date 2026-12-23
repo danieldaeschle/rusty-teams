@@ -458,8 +458,16 @@ pub(super) async fn create_offer(
         signaled,
         video,
         plan,
-        // A new peer's offer views screen shares, like every other offer without our own.
-        modalities: offer_modalities(false, false),
+        // Conference/mixer offers advertise `ScreenViewer` so the mixer forwards
+        // remote screen video; direct 1:1 invites omit screen modalities until
+        // someone shares.
+        modalities: offer_modalities(
+            false,
+            match layout {
+                Layout::Conference => ShareModality::Viewer,
+                Layout::OneToOne => ShareModality::None,
+            },
+        ),
     })
 }
 
@@ -821,18 +829,20 @@ pub(super) async fn offer_same_peer(
             "another media negotiation is running".into(),
         ));
     }
-    let offered = build_same_peer_offer(
-        &session.peer,
-        plan,
-        layout,
-        hold,
-        camera,
-        share,
-        camera_mid,
-        session.held_camera_mid.as_deref(),
-        own_share_mid,
-        direct.then_some(&session.gathered),
-    )
+    let offered = on_heap(|| {
+        build_same_peer_offer(
+            &session.peer,
+            plan,
+            layout,
+            hold,
+            camera,
+            share,
+            camera_mid,
+            session.held_camera_mid.as_deref(),
+            own_share_mid,
+            direct.then_some(&session.gathered),
+        )
+    })
     .await;
     let (text, signaled) = match offered {
         Ok(offered) => offered,
@@ -841,7 +851,8 @@ pub(super) async fn offer_same_peer(
             return Err(error);
         }
     };
-    let modalities = renegotiation_modalities(layout, hold, camera, share);
+    let remote_share = offer_receives_share(&signaled.sdp);
+    let modalities = renegotiation_modalities(layout, direct, hold, camera, share, remote_share);
     let body = renegotiation_body(
         &remote.participant,
         links,
@@ -863,7 +874,7 @@ pub(super) async fn offer_same_peer(
                 .await
         }
     };
-    dispatch_offer(&session.peer, negotiator, control, post).await?;
+    on_heap(|| dispatch_offer(&session.peer, negotiator, control, post)).await?;
     Ok((text, signaled, reply_tags))
 }
 
@@ -891,15 +902,36 @@ async fn dispatch_offer(
     posted
 }
 
-fn renegotiation_modalities(layout: Layout, hold: bool, camera: bool, share: bool) -> Vec<String> {
+fn offer_receives_share(teams_sdp: &str) -> bool {
+    crate::sdp::parse(teams_sdp).is_ok_and(|description| {
+        description.media.iter().any(|line| {
+            line.port != "0"
+                && line.value("label") == Some("applicationsharing-video")
+                && matches!(line.direction(), Some("recvonly" | "sendrecv"))
+        })
+    })
+}
+
+fn renegotiation_modalities(
+    layout: Layout,
+    direct: bool,
+    hold: bool,
+    camera: bool,
+    share: bool,
+    remote_share: bool,
+) -> Vec<String> {
     if layout == Layout::Conference && hold {
         // Teams' getSignalingMediaTypes omits even Audio when all streams are inactive.
         return Vec::new();
     }
-    offer_modalities(
-        layout == Layout::OneToOne && camera && !hold,
-        share && !hold,
-    )
+    let sharing = if share && !hold {
+        ShareModality::Sharer
+    } else if !direct || (remote_share && !hold) {
+        ShareModality::Viewer
+    } else {
+        ShareModality::None
+    };
+    offer_modalities(layout == Layout::OneToOne && camera && !hold, sharing)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2010,7 +2042,8 @@ mod re_offer_tests {
             )
             .await
             .unwrap();
-            let modalities = renegotiation_modalities(Layout::Conference, hold, false, false);
+            let modalities =
+                renegotiation_modalities(Layout::Conference, false, hold, false, false, false);
             let wire = crate::sdp::parse(&signaled.sdp).unwrap();
             assert!(wire.media.iter().any(|line| line.kind == "x-data"));
             assert!(
@@ -2283,7 +2316,12 @@ mod re_offer_tests {
             .find(|line| line.mid() == Some(mid))
             .unwrap();
         assert_eq!(retired.port, "0");
+        assert_eq!(retired.formats, vec!["34"]);
+        assert_eq!(retired.connection, None);
+        assert_eq!(retired.direction(), None);
         assert_eq!(retired.value("label"), Some("applicationsharing-video"));
+        assert_eq!(retired.attributes.len(), 2);
+        assert!(!offer_receives_share(&offer.sdp));
     }
 
     #[tokio::test]
@@ -2780,9 +2818,11 @@ mod re_offer_tests {
             followup_share.port, "0",
             "follow-up recvonly offer retires the idle share line with port 0"
         );
+        assert_eq!(followup_share.formats, vec!["34"]);
+        assert_eq!(followup_share.connection, None);
         assert_eq!(
             followup_share.direction(),
-            Some(INACTIVE),
+            None,
             "follow-up recvonly offer must not revive local share as sendonly"
         );
         assert!(!call.local_video.has_share_line());
@@ -2963,7 +3003,7 @@ mod re_offer_tests {
             Some(share_mid.as_str())
         );
 
-        // Follow-up `a=recvonly` still answers `inactive` (no ping-pong).
+        // Follow-up `a=recvonly` retires the idle share line with port 0 (no ping-pong).
         let followup_recvonly = remote_share_offer.replace("a=sendonly", "a=recvonly");
         let followup = answer_offer_with(
             &call.peer,
@@ -2981,10 +3021,16 @@ mod re_offer_tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            directions_labelled(&followup.answer_sdp, "applicationsharing-video"),
-            ["inactive"]
-        );
+        let followup_parsed = crate::sdp::parse(&followup.answer_sdp).unwrap();
+        let followup_share = followup_parsed
+            .media
+            .iter()
+            .find(|media| media.value("label") == Some("applicationsharing-video"))
+            .unwrap();
+        assert_eq!(followup_share.port, "0");
+        assert_eq!(followup_share.formats, vec!["34"]);
+        assert_eq!(followup_share.connection, None);
+        assert_eq!(followup_share.direction(), None);
         call.peer.close();
     }
 
@@ -3314,7 +3360,10 @@ mod re_offer_tests {
             .find(|media| media.value("label") == Some("applicationsharing-video"))
             .expect("retired share line keeps its applicationsharing-video label");
         assert_eq!(share_media.port, "0");
-        assert_eq!(share_media.direction(), Some(INACTIVE));
+        assert_eq!(share_media.formats, vec!["34"]);
+        assert_eq!(share_media.connection, None);
+        assert_eq!(share_media.direction(), None);
+        assert!(!offer_receives_share(&stop_signaled.sdp));
         let bundle = parsed
             .session
             .attributes
@@ -3426,6 +3475,7 @@ mod re_offer_tests {
             .unwrap();
         assert_ne!(share_media.port, "0");
         assert_eq!(share_media.direction(), Some("recvonly"));
+        assert!(offer_receives_share(&stop_signaled.sdp));
         assert_eq!(share_media.value("x-ssrc-range"), Some("1-1"));
         assert!(share_media.value("ssrc-group").is_none());
         assert!(share_media.value("msid").is_none());
@@ -3499,9 +3549,77 @@ mod re_offer_tests {
             .find(|media| media.value("label") == Some("applicationsharing-video"))
             .unwrap();
         assert_eq!(share_media.port, "0");
-        assert_eq!(share_media.direction(), Some(INACTIVE));
+        assert_eq!(share_media.formats, vec!["34"]);
+        assert_eq!(share_media.connection, None);
+        assert_eq!(share_media.direction(), None);
         assert!(!call.local_video.has_share_line());
         assert!(!call.local_video.share_sending());
         call.peer.close();
+    }
+
+    #[test]
+    fn renegotiation_modalities_match_teams_for_direct_and_conference_offers() {
+        // Direct 1:1 offers without any active share (e.g. StopShare, idle camera toggle, hold)
+        // omit ScreenViewer and ScreenSharer.
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, false, false, false, false),
+            vec!["Audio"]
+        );
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, false, true, false, false),
+            vec!["Audio", "Video"]
+        );
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, true, false, false, true),
+            vec!["Audio"]
+        );
+        // Direct 1:1 offers while receiving a remote share advertise ScreenViewer.
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, false, false, false, true),
+            vec!["Audio", "ScreenViewer"]
+        );
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, false, true, false, true),
+            vec!["Audio", "Video", "ScreenViewer"]
+        );
+        // Direct 1:1 offers while sending our own share advertise ScreenSharer.
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, false, false, true, false),
+            vec!["Audio", "ScreenSharer"]
+        );
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, true, false, true, true, true),
+            vec!["Audio", "Video", "ScreenSharer"]
+        );
+        // Conference and mixer-routed legs always advertise ScreenViewer unless locally sharing
+        // or on conference hold (where Teams omits every modality).
+        assert_eq!(
+            renegotiation_modalities(Layout::Conference, false, false, false, false, false),
+            vec!["Audio", "ScreenViewer"]
+        );
+        assert_eq!(
+            renegotiation_modalities(Layout::Conference, false, false, false, true, false),
+            vec!["Audio", "ScreenSharer"]
+        );
+        assert!(
+            renegotiation_modalities(Layout::Conference, false, true, false, false, false)
+                .is_empty()
+        );
+        assert_eq!(
+            renegotiation_modalities(Layout::OneToOne, false, false, false, false, false),
+            vec!["Audio", "ScreenViewer"]
+        );
+
+        let recvonly_share = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 1234 RTP/SAVP 107\r\na=mid:2\r\na=recvonly\r\na=label:applicationsharing-video\r\n";
+        assert!(offer_receives_share(recvonly_share));
+        assert!(!offer_receives_share(
+            &recvonly_share.replace("a=recvonly", "a=sendonly")
+        ));
+        assert!(!offer_receives_share(
+            &recvonly_share.replace("a=recvonly", "a=inactive")
+        ));
+        assert!(!offer_receives_share(
+            "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/SAVP 34\r\na=mid:2\r\na=label:applicationsharing-video\r\n"
+        ));
     }
 }

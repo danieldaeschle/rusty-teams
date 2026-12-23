@@ -1532,13 +1532,14 @@ pub fn escalation_answer_body(
     callbacks: &CallbackLinks,
     answer_sdp: &str,
     media_leg_id: &str,
-    sharing: bool,
+    sharing: crate::hold::ShareModality,
 ) -> Value {
     // A mixer re-offer during hold must not advertise Audio alongside an
-    // answer with every media direction inactive. Otherwise, like the Teams web
-    // client, a media answer says we view screen shares, or that we share while
-    // our own share runs. Without `ScreenViewer` the mixer accepts a screen
-    // source request but forwards no screen video.
+    // answer with every media direction inactive. Otherwise, follow Teams'
+    // `getSignalingMediaTypes`: `ScreenSharer` when sending a share,
+    // `ScreenViewer` when receiving a share or on a mixer/conference leg
+    // (without `ScreenViewer` the mixer forwards no screen video), and neither
+    // on a direct 1:1 leg when nobody is sharing.
     let modalities = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
         Vec::new()
     } else {
@@ -2553,7 +2554,13 @@ mod tests {
                 .ends_with("/call/rejection/")
         );
         let active = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\n";
-        let answer = escalation_answer_body(&from, &callbacks, active, "AB", false);
+        let answer = escalation_answer_body(
+            &from,
+            &callbacks,
+            active,
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
         assert_eq!(
             answer["mediaAnswer"]["callModalities"],
             json!(["Audio", "ScreenViewer"])
@@ -2563,7 +2570,7 @@ mod tests {
             &callbacks,
             &crate::hold::all_inactive(active),
             "AB",
-            false,
+            crate::hold::ShareModality::Viewer,
         );
         assert_eq!(held["mediaAnswer"]["callModalities"], json!([]));
         assert!(
@@ -2576,7 +2583,13 @@ mod tests {
 
     #[test]
     fn an_escalation_answer_says_it_views_screen_shares() {
-        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", false);
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\n",
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
         assert_eq!(
             answer["mediaAnswer"]["callModalities"],
             json!(["Audio", "ScreenViewer"])
@@ -2585,11 +2598,29 @@ mod tests {
 
     #[test]
     fn an_escalation_answer_while_we_share_says_it_shares() {
-        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", true);
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\n",
+            "AB",
+            crate::hold::ShareModality::Sharer,
+        );
         assert_eq!(
             answer["mediaAnswer"]["callModalities"],
             json!(["Audio", "ScreenSharer"])
         );
+    }
+
+    #[test]
+    fn a_direct_answer_without_sharing_omits_screen_modalities() {
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\nm=video 0 RTP/SAVP 34\r\na=mid:0\r\na=label:applicationsharing-video\r\n",
+            "AB",
+            crate::hold::ShareModality::None,
+        );
+        assert_eq!(answer["mediaAnswer"]["callModalities"], json!(["Audio"]));
     }
 
     #[test]

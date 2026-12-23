@@ -329,7 +329,7 @@ pub(super) async fn send_media_answer(
     reply_links: &BTreeMap<String, String>,
     answered: &AnsweredMedia,
     media_leg_id: &str,
-    sharing: bool,
+    sharing: ShareModality,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let url = reply_links
         .get("mediaAnswer")

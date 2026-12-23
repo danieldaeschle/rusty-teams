@@ -68,6 +68,31 @@ pub(super) fn sync_share_software_audio(
     );
 }
 
+fn answer_share_modality(
+    direct: bool,
+    share_live: bool,
+    share_sending: bool,
+    receiving_share: bool,
+    local_hold: bool,
+) -> ShareModality {
+    if !direct {
+        return if share_live && !local_hold {
+            ShareModality::Sharer
+        } else {
+            ShareModality::Viewer
+        };
+    }
+    if local_hold {
+        ShareModality::None
+    } else if share_live && share_sending {
+        ShareModality::Sharer
+    } else if receiving_share {
+        ShareModality::Viewer
+    } else {
+        ShareModality::None
+    }
+}
+
 fn peer_receives_on(peer: &PeerConnection, mid: &str) -> bool {
     peer_transceiver(peer, mid).is_some_and(|line| {
         line.direction() != RtpTransceiverDirection::Stopped
@@ -1173,7 +1198,13 @@ pub(super) async fn on_callback(
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
-                                s.local_video.share_live() && !s.local_hold,
+                                answer_share_modality(
+                                    false,
+                                    s.local_video.share_live(),
+                                    false,
+                                    false,
+                                    s.local_hold,
+                                ),
                             )
                             .await
                             {
@@ -1331,13 +1362,16 @@ pub(super) async fn on_callback(
                                     (&mut s.current, &mut s.media_links)
                                 };
                             leg_links.extend(renegotiation.links.clone());
-                            let answer_sharing = if !on_pending && s.layout == Layout::OneToOne {
-                                s.local_video.share_live()
-                                    && s.local_video.share_sending()
-                                    && !s.local_hold
-                            } else {
-                                s.local_video.share_live() && !s.local_hold
-                            };
+                            let direct_answer = !on_pending
+                                && s.layout == Layout::OneToOne
+                                && s.negotiator.path() == MediaPath::Direct;
+                            let answer_sharing = answer_share_modality(
+                                direct_answer,
+                                s.local_video.share_live(),
+                                s.local_video.share_sending(),
+                                answered.receiving_share_mid.is_some(),
+                                s.local_hold,
+                            );
                             let sent = send_media_answer(
                                 session,
                                 &s.remote,
@@ -3029,5 +3063,46 @@ mod share_sync_tests {
             Some(CallUpdate::ScreenShare(None))
         ));
         session.peer.close();
+    }
+
+    #[test]
+    fn answer_share_modality_omits_screen_viewer_on_idle_direct_answers() {
+        // Direct 1:1 answers match Teams TsCalling: Sharer when sending,
+        // Viewer only when receiving a remote share, None when neither side shares.
+        assert_eq!(
+            answer_share_modality(true, false, false, false, false),
+            ShareModality::None
+        );
+        assert_eq!(
+            answer_share_modality(true, false, false, true, false),
+            ShareModality::Viewer
+        );
+        assert_eq!(
+            answer_share_modality(true, true, true, false, false),
+            ShareModality::Sharer
+        );
+        assert_eq!(
+            answer_share_modality(true, true, false, false, false),
+            ShareModality::None
+        );
+        assert_eq!(
+            answer_share_modality(true, true, true, true, true),
+            ShareModality::None
+        );
+
+        // Conference, mixer, and pending escalation answers always keep
+        // ScreenViewer when not locally sharing so the mixer forwards shares.
+        assert_eq!(
+            answer_share_modality(false, false, false, false, false),
+            ShareModality::Viewer
+        );
+        assert_eq!(
+            answer_share_modality(false, true, false, false, false),
+            ShareModality::Sharer
+        );
+        assert_eq!(
+            answer_share_modality(false, true, true, false, true),
+            ShareModality::Viewer
+        );
     }
 }

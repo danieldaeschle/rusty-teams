@@ -231,18 +231,24 @@ pub fn offer_sends_video(teams_sdp: &str) -> bool {
     })
 }
 
-pub fn offer_modalities(video: bool, sharing: bool) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareModality {
+    None,
+    Viewer,
+    Sharer,
+}
+
+pub fn offer_modalities(video: bool, sharing: ShareModality) -> Vec<String> {
     let mut modalities = accepted_modalities(video);
-    // Like the Teams web client: without a share of our own we view others'.
-    // Without `ScreenViewer` the mixer forwards no remote screen video.
-    modalities.push(
-        if sharing {
-            SCREEN_SHARER
-        } else {
-            SCREEN_VIEWER
-        }
-        .to_owned(),
-    );
+    // Matches Teams `getSignalingMediaTypes`: `ScreenSharer` when sending a
+    // share (`sendonly`), `ScreenViewer` when receiving a share or on a
+    // conference/mixer leg (without `ScreenViewer` the mixer forwards no
+    // remote screen video), and neither on a direct 1:1 leg when nobody shares.
+    match sharing {
+        ShareModality::Sharer => modalities.push(SCREEN_SHARER.to_owned()),
+        ShareModality::Viewer => modalities.push(SCREEN_VIEWER.to_owned()),
+        ShareModality::None => {}
+    }
     modalities
 }
 
@@ -399,8 +405,12 @@ mod tests {
     #[test]
     fn an_offer_without_a_share_of_our_own_views_screen_shares() {
         assert_eq!(
-            super::offer_modalities(false, false),
+            super::offer_modalities(false, ShareModality::Viewer),
             vec!["Audio", "ScreenViewer"]
+        );
+        assert_eq!(
+            super::offer_modalities(true, ShareModality::Viewer),
+            vec!["Audio", "Video", "ScreenViewer"]
         );
     }
 
@@ -409,11 +419,19 @@ mod tests {
         assert_eq!(accepted_modalities(false), vec!["Audio"]);
         assert_eq!(accepted_modalities(true), vec!["Audio", "Video"]);
         assert_eq!(
-            super::offer_modalities(false, true),
+            super::offer_modalities(false, ShareModality::None),
+            vec!["Audio"]
+        );
+        assert_eq!(
+            super::offer_modalities(true, ShareModality::None),
+            vec!["Audio", "Video"]
+        );
+        assert_eq!(
+            super::offer_modalities(false, ShareModality::Sharer),
             vec!["Audio", "ScreenSharer"]
         );
         assert_eq!(
-            super::offer_modalities(true, true),
+            super::offer_modalities(true, ShareModality::Sharer),
             vec!["Audio", "Video", "ScreenSharer"]
         );
     }

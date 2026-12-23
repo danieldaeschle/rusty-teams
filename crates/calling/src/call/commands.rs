@@ -176,7 +176,7 @@ async fn offer_hold(
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
-    if let Err(error) = try_offer_share_stop(s, timeline, None).await {
+    if let Err(error) = on_heap(|| try_offer_share_stop(s, timeline, None)).await {
         timeline.record("share offer failed", error.to_string());
         if s.negotiator.path() == MediaPath::Direct {
             s.share_stop_dispatch_retry = Some(Instant::now() + SHARE_STOP_RETRY_DELAY);
@@ -190,8 +190,8 @@ pub(super) async fn try_offer_share_stop(
     recovery_control: Option<&mut CallControl>,
 ) -> Result<()> {
     let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
-    let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
     let share_mid = if direct {
+        let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
         stop_direct_share_line(
             &s.current.peer,
             camera_mid,
@@ -202,22 +202,27 @@ pub(super) async fn try_offer_share_stop(
     } else {
         s.local_video.share_mid()
     };
-    let (browser_offer, signaled, reply_tags) = offer_same_peer(
-        &s.current,
-        share_mid,
-        &s.layout_plan,
-        s.layout,
-        camera_mid,
-        s.signaling_hold(),
-        s.local_video.camera_on(),
-        false,
-        &s.remote,
-        &s.links,
-        &s.media_leg_id,
-        &s.media_links,
-        &mut s.negotiator,
-        recovery_control.map(CancellableOffer::ShareStopRecovery),
-    )
+    let hold = s.signaling_hold();
+    let camera_on = s.local_video.camera_on();
+    let (browser_offer, signaled, reply_tags) = on_heap(|| {
+        let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
+        offer_same_peer(
+            &s.current,
+            share_mid,
+            &s.layout_plan,
+            s.layout,
+            camera_mid,
+            hold,
+            camera_on,
+            false,
+            &s.remote,
+            &s.links,
+            &s.media_leg_id,
+            &s.media_links,
+            &mut s.negotiator,
+            recovery_control.map(CancellableOffer::ShareStopRecovery),
+        )
+    })
     .await?;
     timeline.record_sdp("local offer", &signaled.sdp);
     s.same_peer = Some(SamePeerOffer {
@@ -883,7 +888,7 @@ pub(super) async fn on_command(
                 super::signaling_loop::sync_share_software_audio(
                     s, options, live, control, timeline,
                 );
-                offer_share_stop(s, timeline).await;
+                on_heap(|| offer_share_stop(s, timeline)).await;
             } else if s.local_video.sharing() {
                 stop_mixer_share(s, options, live, control, timeline);
             }
