@@ -108,7 +108,7 @@ impl Starts {
 
 pub struct CallLauncher {
     engine: watch::Sender<Option<CallEngine>>,
-    rejected_engine: Mutex<Option<CallEngine>>,
+    rejected_engine: Arc<Mutex<Option<CallEngine>>>,
     starts: Arc<Starts>,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
@@ -123,7 +123,7 @@ impl CallLauncher {
     /// Returns a handle that completes once both any predecessor teardown and this launcher's
     /// engine cleanup have finished.
     pub fn shutdown(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let (previous, rejected, attempt_done) = {
+        let (previous, attempt_done) = {
             let mut attempt = self.starts.attempt.lock().expect("attempt lock");
             self.starts.cancelled.store(true, Ordering::SeqCst);
             if let Some(attempt) = attempt.take() {
@@ -137,13 +137,9 @@ impl CallLauncher {
                 .take();
             let previous = self.engine.borrow().clone();
             self.engine.send_replace(None);
-            let rejected = self
-                .rejected_engine
-                .lock()
-                .expect("rejected engine lock")
-                .take();
-            (previous, rejected, attempt_done)
+            (previous, attempt_done)
         };
+        let rejected_engine = self.rejected_engine.clone();
         self.starts.wake.notify_waiters();
         let task = self.task.lock().expect("launcher task lock").take();
         if let Some(task) = task.as_ref() {
@@ -164,6 +160,10 @@ impl CallLauncher {
             if let Some(engine) = previous {
                 engine.stop().await;
             }
+            let rejected = rejected_engine
+                .lock()
+                .expect("rejected engine lock")
+                .take();
             if let Some(engine) = rejected {
                 engine.stop().await;
             }
@@ -195,7 +195,7 @@ impl CallLauncher {
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
-            rejected_engine: Mutex::new(None),
+            rejected_engine: Arc::new(Mutex::new(None)),
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
@@ -272,7 +272,7 @@ impl CallLauncher {
         }
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
-            rejected_engine: Mutex::new(None),
+            rejected_engine: Arc::new(Mutex::new(None)),
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
