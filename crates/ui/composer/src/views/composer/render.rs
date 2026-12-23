@@ -284,7 +284,10 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.cancel_edit(window, cx);
+                            this.flush_pending_restore(window, cx);
+                        })),
                 ),
         )
     }
@@ -336,7 +339,10 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.set_reply(None, cx);
+                            this.flush_pending_restore(window, cx);
+                        })),
                 ),
         )
     }
@@ -446,6 +452,7 @@ impl Render for Composer {
             .children(table_remove)
             .children(fun)
             .children(attach)
+            .children(self.render_voice_button(cx))
             .children(self.render_rewrite_button(cx))
             .children(self.render_plus_button(cx));
         // Teams gives a code block the full width and keeps the actions right, beside Send.
@@ -994,6 +1001,7 @@ impl Render for Composer {
                     cx.stop_propagation();
                 } else if this.editing.is_some() {
                     this.cancel_edit(window, cx);
+                    this.flush_pending_restore(window, cx);
                     cx.stop_propagation();
                 }
             }))

@@ -1639,6 +1639,17 @@ fn backfill_missing_previews(store: &Store, pending: &HashSet<String>) -> bool {
         let preview = teams_core::preview_text(&latest.body_html)
             .filter(|text| !text.trim().is_empty())
             .or_else(|| {
+                teams_core::attachments(latest)
+                    .iter()
+                    .any(|attachment| {
+                        attachment
+                            .content_type
+                            .as_deref()
+                            .is_some_and(|kind| kind.eq_ignore_ascii_case(teams_core::AUDIO_CARD_TYPE))
+                    })
+                    .then(|| teams_core::AUDIO_PREVIEW.to_owned())
+            })
+            .or_else(|| {
                 let files = teams_core::files(latest);
                 if files
                     .iter()
@@ -1650,12 +1661,6 @@ fn backfill_missing_previews(store: &Store, pending: &HashSet<String>) -> bool {
                 } else {
                     None
                 }
-            })
-            .or_else(|| {
-                latest
-                    .attachments_json
-                    .contains("application/vnd.microsoft.card.audio")
-                    .then(|| teams_core::AUDIO_PREVIEW.to_owned())
             });
         if let Some(preview) = preview {
             chat.last_message_preview = Some(preview);

@@ -2022,6 +2022,20 @@ composer:
     delete_column: "刪除欄"
     delete_table: "刪除表格"
   code_plain_text: "純文字"
+  voice_record: "錄製語音訊息"
+  voice_stop: "停止並傳送語音訊息"
+  voice_sending: "正在傳送…"
+  voice_sending_tooltip: "正在傳送語音訊息…"
+  voice_sent: "已傳送語音訊息"
+  voice_read_failed: "無法讀取語音錄音：%{detail}"
+  voice_empty: "語音錄音為空"
+  voice_upload_failed: "語音上傳失敗（錄音保留在 %{path}）：%{detail}"
+  voice_send_failed: "語音傳送失敗（錄音保留在 %{path}）：%{detail}"
+  voice_save_failed: "語音訊息已傳送，但本機儲存失敗（錄音保留在 %{path}）：%{detail}"
+  voice_temp_failed: "無法為錄音準備私有暫存目錄：%{detail}"
+  voice_stopped_early: "語音錄製器提前停止（%{detail}）"
+  voice_start_failed: "無法啟動語音錄製器（ffmpeg）：%{detail}"
+  voice_recording_active: "編輯已排隊，將在語音錄製結束後恢復"
 fun_picker:
   popular: 熱門
   recent: 最近使用
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "長春花紫"
   rose: "玫瑰粉"
 attachments:
+  voice_seek_hint: "%{time} · 點擊進度條跳轉"
+  voice_download_hint: "%{time} · 點擊播放下載"
   empty_file: "%{name} 是空白檔案。"
   kind_archive: "壓縮檔"
   kind_excel: "Excel 試算表"

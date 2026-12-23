@@ -2022,6 +2022,20 @@ composer:
     delete_column: "Odstrániť stĺpec"
     delete_table: "Odstrániť tabuľku"
   code_plain_text: "Obyčajný text"
+  voice_record: "Nahrať hlasovú správu"
+  voice_stop: "Zastaviť a odoslať hlasovú správu"
+  voice_sending: "Odosiela sa…"
+  voice_sending_tooltip: "Odosiela sa hlasová správa…"
+  voice_sent: "Hlasová správa odoslaná"
+  voice_read_failed: "Nepodarilo sa prečítať hlasovú nahrávku: %{detail}"
+  voice_empty: "Hlasová nahrávka je prázdna"
+  voice_upload_failed: "Nahranie hlasovej správy zlyhalo (nahrávka uložená v %{path}): %{detail}"
+  voice_send_failed: "Odoslanie hlasovej správy zlyhalo (nahrávka uložená v %{path}): %{detail}"
+  voice_save_failed: "Hlasová správa odoslaná, ale lokálne uloženie zlyhalo (nahrávka uložená v %{path}): %{detail}"
+  voice_temp_failed: "Nepodarilo sa pripraviť súkromný dočasný priečinok pre nahrávku: %{detail}"
+  voice_stopped_early: "Hlasový záznamník sa predčasne zastavil (%{detail})"
+  voice_start_failed: "Nepodarilo sa spustiť hlasový záznamník (ffmpeg): %{detail}"
+  voice_recording_active: "Úprava čaká na dokončenie hlasovej nahrávky"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "Barvínková"
   rose: "Ružová"
 attachments:
+  voice_seek_hint: "%{time} · Kliknutím na lištu preskočíte"
+  voice_download_hint: "%{time} · Kliknutím na prehrať stiahnete"
   empty_file: "%{name} je prázdny."
   kind_archive: "Archív"
   kind_excel: "Tabuľka Excel"

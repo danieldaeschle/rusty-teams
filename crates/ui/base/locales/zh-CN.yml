@@ -2022,6 +2022,20 @@ composer:
     delete_column: "删除列"
     delete_table: "删除表格"
   code_plain_text: "纯文本"
+  voice_record: "录制语音消息"
+  voice_stop: "停止并发送语音消息"
+  voice_sending: "正在发送…"
+  voice_sending_tooltip: "正在发送语音消息…"
+  voice_sent: "已发送语音消息"
+  voice_read_failed: "无法读取语音录音：%{detail}"
+  voice_empty: "语音录音为空"
+  voice_upload_failed: "语音上传失败（录音保留在 %{path}）：%{detail}"
+  voice_send_failed: "语音发送失败（录音保留在 %{path}）：%{detail}"
+  voice_save_failed: "语音消息已发送，但本地保存失败（录音保留在 %{path}）：%{detail}"
+  voice_temp_failed: "无法为录音准备私有临时目录：%{detail}"
+  voice_stopped_early: "语音录制器提前停止（%{detail}）"
+  voice_start_failed: "无法启动语音录制器（ffmpeg）：%{detail}"
+  voice_recording_active: "编辑已排队，将在语音录制结束后恢复"
 fun_picker:
   popular: 热门
   recent: 最近使用
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "长春花蓝"
   rose: "玫瑰色"
 attachments:
+  voice_seek_hint: "%{time} · 点击进度条跳转"
+  voice_download_hint: "%{time} · 点击播放下载"
   empty_file: "%{name} 为空。"
   kind_archive: "压缩文件"
   kind_excel: "Excel 电子表格"

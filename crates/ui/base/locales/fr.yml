@@ -2022,6 +2022,20 @@ composer:
     delete_column: "Supprimer la colonne"
     delete_table: "Supprimer le tableau"
   code_plain_text: "Texte brut"
+  voice_record: "Enregistrer un message vocal"
+  voice_stop: "Arrêter et envoyer le message vocal"
+  voice_sending: "Envoi…"
+  voice_sending_tooltip: "Envoi du message vocal…"
+  voice_sent: "Message vocal envoyé"
+  voice_read_failed: "Impossible de lire l’enregistrement vocal : %{detail}"
+  voice_empty: "L’enregistrement vocal est vide"
+  voice_upload_failed: "Échec de l’envoi du fichier audio (enregistrement conservé à %{path}) : %{detail}"
+  voice_send_failed: "Échec de l’envoi du message vocal (enregistrement conservé à %{path}) : %{detail}"
+  voice_save_failed: "Message vocal envoyé, mais l’enregistrement local a échoué (fichier conservé à %{path}) : %{detail}"
+  voice_temp_failed: "Impossible de préparer le dossier temporaire privé pour l’enregistrement : %{detail}"
+  voice_stopped_early: "L’enregistreur vocal s’est arrêté prématurément (%{detail})"
+  voice_start_failed: "Impossible de démarrer l’enregistreur vocal (ffmpeg) : %{detail}"
+  voice_recording_active: "Modification en attente jusqu’à la fin de l’enregistrement vocal"
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "Pervenche"
   rose: "Rose"
 attachments:
+  voice_seek_hint: "%{time} · Cliquez sur la barre pour avancer"
+  voice_download_hint: "%{time} · Cliquez sur lire pour télécharger"
   empty_file: "%{name} est vide."
   kind_archive: "Archive"
   kind_excel: "Feuille de calcul Excel"

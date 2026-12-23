@@ -2022,6 +2022,20 @@ composer:
     delete_column: "Usuń kolumnę"
     delete_table: "Usuń tabelę"
   code_plain_text: "Zwykły tekst"
+  voice_record: "Nagraj wiadomość głosową"
+  voice_stop: "Zatrzymaj i wyślij wiadomość głosową"
+  voice_sending: "Wysyłanie…"
+  voice_sending_tooltip: "Wysyłanie wiadomości głosowej…"
+  voice_sent: "Wiadomość głosowa wysłana"
+  voice_read_failed: "Nie można odczytać nagrania głosowego: %{detail}"
+  voice_empty: "Nagranie głosowe jest puste"
+  voice_upload_failed: "Nie udało się przesłać wiadomości głosowej (nagranie zachowane w %{path}): %{detail}"
+  voice_send_failed: "Nie udało się wysłać wiadomości głosowej (nagranie zachowane w %{path}): %{detail}"
+  voice_save_failed: "Wiadomość głosowa wysłana, ale nie udało się jej zapisać lokalnie (nagranie zachowane w %{path}): %{detail}"
+  voice_temp_failed: "Nie można przygotować prywatnego katalogu tymczasowego dla nagrania: %{detail}"
+  voice_stopped_early: "Rejestrator głosowy zatrzymał się przedwcześnie (%{detail})"
+  voice_start_failed: "Nie można uruchomić rejestratora głosowego (ffmpeg): %{detail}"
+  voice_recording_active: "Edycja czeka na zakończenie nagrania głosowego"
 fun_picker:
   popular: Popularne
   recent: Ostatnio używane
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "Barwinek"
   rose: "Róża"
 attachments:
+  voice_seek_hint: "%{time} · Kliknij pasek, aby przewinąć"
+  voice_download_hint: "%{time} · Kliknij odtwórz, aby pobrać"
   empty_file: "%{name} jest pusty."
   kind_archive: "Archiwum"
   kind_excel: "Arkusz Excel"

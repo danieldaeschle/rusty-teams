@@ -2022,6 +2022,20 @@ composer:
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"
   code_plain_text: "Nur Text"
+  voice_record: "Sprachnachricht aufnehmen"
+  voice_stop: "Aufnahme stoppen und Sprachnachricht senden"
+  voice_sending: "Wird gesendet…"
+  voice_sending_tooltip: "Sprachnachricht wird gesendet…"
+  voice_sent: "Sprachnachricht gesendet"
+  voice_read_failed: "Sprachaufnahme konnte nicht gelesen werden: %{detail}"
+  voice_empty: "Sprachaufnahme ist leer"
+  voice_upload_failed: "Hochladen der Sprachnachricht fehlgeschlagen (Aufnahme gespeichert unter %{path}): %{detail}"
+  voice_send_failed: "Senden der Sprachnachricht fehlgeschlagen (Aufnahme gespeichert unter %{path}): %{detail}"
+  voice_save_failed: "Sprachnachricht gesendet, aber lokales Speichern fehlgeschlagen (Aufnahme gespeichert unter %{path}): %{detail}"
+  voice_temp_failed: "Privates temporäres Verzeichnis für die Aufnahme konnte nicht erstellt werden: %{detail}"
+  voice_stopped_early: "Sprachrekorder wurde vorzeitig beendet (%{detail})"
+  voice_start_failed: "Sprachrekorder (ffmpeg) konnte nicht gestartet werden: %{detail}"
+  voice_recording_active: "Bearbeitung wird nach Ende der Sprachaufnahme geöffnet"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "Immergrün"
   rose: "Rosa"
 attachments:
+  voice_seek_hint: "%{time} · Zum Springen Leiste klicken"
+  voice_download_hint: "%{time} · Zum Herunterladen auf Wiedergabe klicken"
   empty_file: "%{name} ist leer."
   kind_archive: "Archiv"
   kind_excel: "Excel-Tabelle"

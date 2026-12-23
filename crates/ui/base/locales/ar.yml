@@ -1812,6 +1812,20 @@ proposal:
 composer:
   emoji_gifs_stickers: "الرموز التعبيرية، GIFs، والملصقات"
   placeholder: اكتب رسالة
+  voice_record: "تسجيل ملاحظة صوتية"
+  voice_stop: "إيقاف الملاحظة الصوتية وإرسالها"
+  voice_sending: "جارٍ الإرسال…"
+  voice_sending_tooltip: "جارٍ إرسال الملاحظة الصوتية…"
+  voice_sent: "تم إرسال الملاحظة الصوتية"
+  voice_read_failed: "تعذرت قراءة التسجيل الصوتي: %{detail}"
+  voice_empty: "التسجيل الصوتي فارغ"
+  voice_upload_failed: "فشل رفع الملاحظة الصوتية (التسجيل محفوظ في %{path}): %{detail}"
+  voice_send_failed: "فشل إرسال الملاحظة الصوتية (التسجيل محفوظ في %{path}): %{detail}"
+  voice_save_failed: "تم إرسال الملاحظة الصوتية، لكن فشل حفظها محليًا (التسجيل محفوظ في %{path}): %{detail}"
+  voice_temp_failed: "تعذر إعداد مجلد مؤقت خاص للتسجيل: %{detail}"
+  voice_stopped_early: "توقف مسجل الصوت مبكرًا (%{detail})"
+  voice_start_failed: "تعذر بدء مسجل الصوت (ffmpeg): %{detail}"
+  voice_recording_active: "سيُطبق التعديل بعد انتهاء التسجيل الصوتي"
   message_to: "رسالة إلى %{name}"
   reply_in_thread: الرد في الخيط
   spelling:
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "أزرق فاتح"
   rose: "وردي"
 attachments:
+  voice_seek_hint: "%{time} · انقر على الشريط للانتقال"
+  voice_download_hint: "%{time} · انقر على تشغيل للتنزيل"
   empty_file: "%{name} فارغ."
   kind_archive: "أرشيف"
   kind_excel: "جدول Excel"

@@ -380,6 +380,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
             cx.on_app_quit(move |cx| {
+                app_conversation::views::attachments::stop_voice_playback();
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
                 let states = loaded_orgs::handle(cx)

@@ -124,7 +124,23 @@ impl Composer {
         let target = if back {
             self.history_index.checked_sub(1)
         } else {
-            Some(self.history_index + 1).filter(|index| *index < self.history.len())
+            let next = Some(self.history_index + 1).filter(|index| *index < self.history.len());
+            if next.is_none()
+                && self.is_draft_blank(cx)
+                && self.editing.is_none()
+                && self.reply.is_none()
+                && !self.has_attachments(cx)
+                && let Some((stashed, index, mentions)) = self.stashed_histories.pop()
+            {
+                self.history = stashed;
+                self.history_index = index;
+                for (id, mention) in mentions {
+                    self.mention_inputs.entry(id).or_insert(mention);
+                }
+                Some(self.history_index + 1).filter(|index| *index < self.history.len())
+            } else {
+                next
+            }
         };
         let Some(target) = target else {
             return;
@@ -214,6 +230,9 @@ impl Composer {
         }
         self.update_emoji(cx);
         self.update_mention(cx);
+        if self.is_draft_blank(cx) {
+            self.flush_pending_restore_preserving_history(window, cx);
+        }
         self.schedule_draft_save(cx);
         cx.notify();
     }

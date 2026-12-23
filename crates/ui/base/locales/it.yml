@@ -2022,6 +2022,20 @@ composer:
     delete_column: Elimina colonna
     delete_table: Elimina tabella
   code_plain_text: Testo semplice
+  voice_record: "Registra un messaggio vocale"
+  voice_stop: "Ferma e invia il messaggio vocale"
+  voice_sending: "Invio…"
+  voice_sending_tooltip: "Invio del messaggio vocale…"
+  voice_sent: "Messaggio vocale inviato"
+  voice_read_failed: "Impossibile leggere la registrazione vocale: %{detail}"
+  voice_empty: "La registrazione vocale è vuota"
+  voice_upload_failed: "Caricamento del messaggio vocale non riuscito (registrazione salvata in %{path}): %{detail}"
+  voice_send_failed: "Invio del messaggio vocale non riuscito (registrazione salvata in %{path}): %{detail}"
+  voice_save_failed: "Messaggio vocale inviato, ma salvataggio locale non riuscito (registrazione salvata in %{path}): %{detail}"
+  voice_temp_failed: "Impossibile preparare la cartella temporanea privata per la registrazione: %{detail}"
+  voice_stopped_early: "Il registratore vocale si è interrotto in anticipo (%{detail})"
+  voice_start_failed: "Impossibile avviare il registratore vocale (ffmpeg): %{detail}"
+  voice_recording_active: "Modifica in coda fino al termine della registrazione vocale"
 fun_picker:
   popular: Popolari
   recent: Usati di recente
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: Pervinca
   rose: Rosa
 attachments:
+  voice_seek_hint: "%{time} · Fai clic sulla barra per cercare"
+  voice_download_hint: "%{time} · Fai clic su riproduci per scaricare"
   empty_file: "%{name} è vuoto."
   kind_archive: Archivio
   kind_excel: Foglio di calcolo Excel

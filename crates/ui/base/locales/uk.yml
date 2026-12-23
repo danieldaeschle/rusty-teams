@@ -2022,6 +2022,20 @@ composer:
     delete_column: "Видалити стовпець"
     delete_table: "Видалити таблицю"
   code_plain_text: "Звичайний текст"
+  voice_record: "Записати голосове повідомлення"
+  voice_stop: "Зупинити й надіслати голосове повідомлення"
+  voice_sending: "Надсилання…"
+  voice_sending_tooltip: "Надсилання голосового повідомлення…"
+  voice_sent: "Голосове повідомлення надіслано"
+  voice_read_failed: "Не вдалося прочитати голосовий запис: %{detail}"
+  voice_empty: "Голосовий запис порожній"
+  voice_upload_failed: "Не вдалося завантажити голосове повідомлення (запис збережено в %{path}): %{detail}"
+  voice_send_failed: "Не вдалося надіслати голосове повідомлення (запис збережено в %{path}): %{detail}"
+  voice_save_failed: "Голосове повідомлення надіслано, але не вдалося зберегти його локально (запис збережено в %{path}): %{detail}"
+  voice_temp_failed: "Не вдалося підготувати приватну тимчасову теку для запису: %{detail}"
+  voice_stopped_early: "Диктофон зупинився передчасно (%{detail})"
+  voice_start_failed: "Не вдалося запустити диктофон (ffmpeg): %{detail}"
+  voice_recording_active: "Редагування в черзі до завершення голосового запису"
 fun_picker:
   popular: Популярні
   recent: Нещодавно використані
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "Барвінковий"
   rose: "Рожевий"
 attachments:
+  voice_seek_hint: "%{time} · Натисніть на смугу для перемотування"
+  voice_download_hint: "%{time} · Натисніть відтворити для завантаження"
   empty_file: "Файл %{name} порожній."
   kind_archive: "Архів"
   kind_excel: "Таблиця Excel"

@@ -41,6 +41,7 @@ mod rule;
 mod schedule;
 mod slash;
 mod table;
+mod voice;
 
 mod history;
 mod mentions;
@@ -236,6 +237,10 @@ pub struct Composer {
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
+    voice_recording: Option<voice::VoiceRecording>,
+    voice_sending: bool,
+    pending_restores: HashMap<Option<String>, std::collections::VecDeque<(u64, Outgoing)>>,
+    next_restore_seq: u64,
     /// The text the edit started from.
     edited_text: Option<String>,
     mention_inputs: HashMap<String, MentionInput>,
@@ -260,6 +265,7 @@ pub struct Composer {
     pending_style: Option<TypingStyle>,
     history: Vec<HistoryStep>,
     history_index: usize,
+    stashed_histories: Vec<(Vec<HistoryStep>, usize, HashMap<String, MentionInput>)>,
     /// The history step of a rich paste whose pictures are still loading.
     paste_step: Option<usize>,
     pasted_markdown: Option<String>,
@@ -392,6 +398,10 @@ impl Composer {
             inline: false,
             reply: None,
             editing: None,
+            voice_recording: None,
+            voice_sending: false,
+            pending_restores: HashMap::new(),
+            next_restore_seq: 0,
             edited_text: None,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
@@ -420,6 +430,7 @@ impl Composer {
                 kind: StepKind::Other,
             }],
             history_index: 0,
+            stashed_histories: Vec::new(),
             paste_step: None,
             pasted_markdown: None,
             paste_hint: None,
@@ -594,6 +605,9 @@ impl Composer {
             return;
         }
         self.convert_emoji(typed, cursor, window, cx);
+        if self.editing.is_none() && self.is_draft_blank(cx) {
+            self.flush_pending_restore_preserving_history(window, cx);
+        }
     }
 
     fn convert_link(&mut self, cursor: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1230,11 +1244,13 @@ impl Composer {
             self.draft_save = None;
             self.saved_images = None;
             self.draft_before_edit = None;
+            self.stashed_histories.clear();
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.close_rewrite();
             self.close_attach_menu(window, cx);
             self.cancel_uploads();
+            self.voice_recording = None;
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
@@ -1258,6 +1274,7 @@ impl Composer {
             let kept_draft = self.kept_target_draft.take().as_deref() == Some(conversation_id);
             if !carry {
                 self.load_stored_draft(window, cx);
+                self.flush_pending_restore(window, cx);
             } else if kept_draft {
                 self.preserve_stored_draft = Some(conversation_id.to_owned());
             }
@@ -1270,6 +1287,12 @@ impl Composer {
     /// The draft's images follow the user into this chat; any other switch clears the tray.
 
     pub fn set_reply(&mut self, reply: Option<ReplyPreview>, cx: &mut Context<Self>) {
+        if reply.is_some() && self.voice_recording.is_some() {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
+            });
+            return;
+        }
         self.reply = reply;
         if self.reply.is_some() {
             self.editing = None;
@@ -1282,12 +1305,68 @@ impl Composer {
         self.reply.as_ref().map(|reply| reply.message_id.as_str())
     }
 
+    pub fn recover_failed_edit(
+        &mut self,
+        draft: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice_recording.is_some() {
+            self.restore(&draft, window, cx);
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
+            });
+            return;
+        }
+        self.begin_edit_inner(draft, false, window, cx);
+    }
+
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_edit_inner(draft, true, window, cx);
+    }
+
+    fn begin_edit_inner(
+        &mut self,
+        draft: Outgoing,
+        prefer_queued: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice_recording.is_some() {
+            let already_queued = draft.edit.as_ref().is_some_and(|edit| {
+                self.pending_restores
+                    .get(&self.conversation_id)
+                    .is_some_and(|queue| {
+                        queue.iter().any(|(_, pending)| {
+                            pending
+                                .edit
+                                .as_ref()
+                                .is_some_and(|queued| queued.message_id == edit.message_id)
+                        })
+                    })
+            });
+            if !already_queued {
+                self.restore(&draft, window, cx);
+            }
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
+            });
+            return;
+        }
         if self.editing.is_none() {
             self.save_draft_now(cx);
             let image_ids = self.live_image_ids(cx);
             let loading = self.pending_anchors.clone();
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
+        }
+        let mut draft = draft;
+        if let Some(message_id) = draft.edit.as_ref().map(|edit| edit.message_id.clone()) {
+            if prefer_queued
+                && let Some(queued) = self.take_latest_pending_edit_for_current(&message_id)
+            {
+                draft = queued;
+            }
+            self.drop_pending_edits_for_current(&message_id);
         }
         self.restore(&draft, window, cx);
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
@@ -1582,11 +1661,19 @@ impl Composer {
         self.reset_importance();
         self.close_announcement(window, cx);
         if was_editing {
+            if let Some(edit) = outgoing.edit.as_ref() {
+                self.drop_pending_edits_for_current(&edit.message_id);
+            }
             self.restore_draft_before_edit(window, cx);
-        } else if self.preserve_stored_draft.is_some() {
-            self.load_stored_draft(window, cx);
+        } else {
+            self.draft_before_edit = None;
+            self.stashed_histories.clear();
+            if self.preserve_stored_draft.is_some() {
+                self.load_stored_draft(window, cx);
+            }
         }
         cx.emit(ComposerEvent::Submit(Box::new(outgoing)));
+        self.flush_pending_restore(window, cx);
         cx.notify();
     }
 
@@ -1619,6 +1706,16 @@ impl Composer {
     }
 
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        if self.voice_recording.is_some() {
+            // Preserve the failed edit/message until recording ends so neither text nor audio is lost.
+            self.next_restore_seq += 1;
+            let seq = self.next_restore_seq;
+            self.pending_restores
+                .entry(self.conversation_id.clone())
+                .or_default()
+                .push_back((seq, outgoing.clone()));
+            return;
+        }
         let image_ids = if outgoing.edit.is_none() {
             self.cancel_uploads();
             self.tray.restore(&outgoing.images, &outgoing.files)
@@ -1659,6 +1756,131 @@ impl Composer {
         self.close_popup();
         self.schedule_draft_save(cx);
         cx.notify();
+    }
+
+    pub fn pending_restore_seq(&self) -> u64 {
+        self.next_restore_seq
+    }
+
+    fn take_latest_pending_edit_for_current(&mut self, message_id: &str) -> Option<Outgoing> {
+        let key = self.conversation_id.clone();
+        let queue = self.pending_restores.get_mut(&key)?;
+        let index = queue.iter().rposition(|(_, pending)| {
+            pending
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.message_id == message_id)
+        })?;
+        let (_, pending) = queue.remove(index)?;
+        if queue.is_empty() {
+            self.pending_restores.remove(&key);
+        }
+        Some(pending)
+    }
+
+    fn drop_pending_edits_for_current(&mut self, message_id: &str) {
+        if let Some(conversation_id) = self.conversation_id.clone() {
+            self.drop_pending_edits_for(&conversation_id, message_id, u64::MAX);
+        }
+    }
+
+    pub fn drop_pending_edits_for(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        max_seq: u64,
+    ) {
+        let key = Some(conversation_id.to_owned());
+        if let Some(queue) = self.pending_restores.get_mut(&key) {
+            queue.retain(|(seq, pending)| {
+                *seq > max_seq
+                    || pending
+                        .edit
+                        .as_ref()
+                        .is_none_or(|edit| edit.message_id != message_id)
+            });
+            if queue.is_empty() {
+                self.pending_restores.remove(&key);
+            }
+        }
+    }
+
+    pub(super) fn flush_pending_restore_preserving_history(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut saved_history = std::mem::take(&mut self.history);
+        let saved_index = self.history_index;
+        let saved_mentions = self.mention_inputs.clone();
+        let flushed = self.flush_pending_restore(window, cx);
+        if !flushed {
+            self.history = saved_history;
+            self.history_index = saved_index;
+        } else if self.editing.is_none() && self.reply.is_none() && !self.has_attachments(cx) {
+            // Keep the restored plain-text draft as its own history step between the
+            // current blank step and the preserved Redo branch so neither R nor Redo
+            // is lost (and without calling `record()`, which would truncate Redo).
+            for (id, mention) in saved_mentions {
+                self.mention_inputs.entry(id).or_insert(mention);
+            }
+            if let Some(restored_step) = self.history.pop() {
+                let insert_at = (saved_index + 1).min(saved_history.len());
+                saved_history.insert(insert_at, restored_step);
+                self.history = saved_history;
+                self.history_index = insert_at;
+            } else {
+                self.history = saved_history;
+                self.history_index = saved_index;
+            }
+        } else if !saved_history.is_empty() {
+            // Keep the prior draft's undo/redo branch isolated so it is never lost or
+            // paired with the restored edit, reply target, or attachment tray.
+            self.stashed_histories
+                .push((saved_history, saved_index, saved_mentions));
+        }
+    }
+
+    pub(super) fn flush_pending_restore(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.voice_recording.is_some() || self.editing.is_some() {
+            return false;
+        }
+        // Do not overwrite newer text, attachments, replies, or post fields typed while recording.
+        if !self.is_draft_blank(cx)
+            || self.has_attachments(cx)
+            || self.reply.is_some()
+            || self.post_subject_text(cx).is_some()
+            || self.announcement.is_some()
+        {
+            return false;
+        }
+        let key = self.conversation_id.clone();
+        let Some((_, pending)) = self
+            .pending_restores
+            .get_mut(&key)
+            .and_then(|queue| queue.pop_front())
+        else {
+            return false;
+        };
+        if self
+            .pending_restores
+            .get(&key)
+            .is_some_and(std::collections::VecDeque::is_empty)
+        {
+            self.pending_restores.remove(&key);
+        }
+        if pending.edit.is_some() {
+            self.draft_before_edit = None;
+        }
+        self.restore(&pending, window, cx);
+        if pending.edit.as_ref().is_some_and(|edit| edit.post) {
+            self.begin_post_edit(pending.subject.as_deref(), window, cx);
+        }
+        true
     }
 
     /// Text and mentions replace the draft; images join the tray, where oversized ones upload as files.

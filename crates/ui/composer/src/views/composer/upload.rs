@@ -630,12 +630,18 @@ impl Composer {
         self.finish_upload(id, result);
         cx.notify();
     }
-    pub(super) fn remove_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn remove_attachment(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handle) = self.uploads.remove(&id) {
             handle.cancel();
         }
         let uploaded = self.tray.remove(id);
         self.discard_uploaded(uploaded.into_iter().collect(), cx);
+        self.flush_pending_restore_preserving_history(window, cx);
         self.schedule_draft_save(cx);
         cx.notify();
     }

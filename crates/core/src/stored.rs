@@ -21,6 +21,7 @@ const REPLY_ITEMTYPE: &str = "schema.skype.com/Reply";
 const LINK_UNFURL_APP_ID: &str = "4623DD0C-D55C-4C95-9290-AD31619B577A";
 const LINK_UNFURL_CARD_PREFIX: &str = "app-preview-card";
 pub(crate) const LOOP_CARD_TYPE: &str = "application/vnd.microsoft.card.fluidEmbedCard";
+pub const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
 const LOOP_CARD_NAME: &str = "Loop component";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -739,18 +740,132 @@ impl FileCard {
     }
 }
 
+/// A voice message (`application/vnd.microsoft.card.audio`) inside a message's card attachments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioNote {
+    pub url: String,
+    pub duration_seconds: Option<u32>,
+}
+
+impl AudioNote {
+    fn display_name(&self) -> String {
+        match self.duration_seconds {
+            Some(total) => format!("Voice message ({}:{:02}).m4a", total / 60, total % 60),
+            None => "Voice message.m4a".to_owned(),
+        }
+    }
+}
+
+/// Parses simple ISO-8601 durations returned by Teams audio cards (e.g. `PT6S`, `PT1M12.5S`, `PT4.1H`).
+/// Sums exact decimal components scaled by `10^9` to avoid floating-point rounding below exact seconds.
+fn parse_iso_duration(value: &str) -> Option<u32> {
+    const SCALE: u128 = 1_000_000_000;
+    let rest = value.strip_prefix("PT")?;
+    let mut whole: u128 = 0;
+    let mut frac: u128 = 0;
+    let mut frac_scale: u128 = SCALE;
+    let mut in_fraction = false;
+    let mut has_digit = false;
+    let mut total: u128 = 0;
+    let mut seen = false;
+    for ch in rest.chars() {
+        if ch.is_ascii_digit() {
+            let digit = (ch as u8 - b'0') as u128;
+            has_digit = true;
+            if in_fraction {
+                if frac_scale > 1 {
+                    frac_scale /= 10;
+                    frac = frac.checked_add(digit.checked_mul(frac_scale)?)?;
+                }
+            } else {
+                whole = whole.checked_mul(10)?.checked_add(digit)?;
+            }
+        } else if ch == '.' && !in_fraction {
+            in_fraction = true;
+        } else {
+            if !has_digit {
+                return None;
+            }
+            let unit = match ch {
+                'H' => 3600u128,
+                'M' => 60u128,
+                'S' => 1u128,
+                _ => return None,
+            };
+            let part_scaled = whole.checked_mul(SCALE)?.checked_add(frac)?;
+            total = total.checked_add(part_scaled.checked_mul(unit)?)?;
+            whole = 0;
+            frac = 0;
+            frac_scale = SCALE;
+            in_fraction = false;
+            has_digit = false;
+            seen = true;
+        }
+    }
+    if !seen || has_digit || in_fraction {
+        return None;
+    }
+    u32::try_from(total / SCALE).ok()
+}
+
+/// Extracts voice note cards (`application/vnd.microsoft.card.audio`) from a message.
+pub fn audio_notes(record: &MessageRecord) -> Vec<AudioNote> {
+    audio_notes_in(&attachments(record))
+}
+
+fn audio_notes_in(all: &[AttachmentInfo]) -> Vec<AudioNote> {
+    all.iter()
+        .filter(|attachment| {
+            attachment
+                .content_type
+                .as_deref()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case(AUDIO_CARD_TYPE))
+        })
+        .filter_map(|attachment| {
+            let raw = attachment.content.as_deref()?;
+            let parsed: serde_json::Value = serde_json::from_str(raw).ok()?;
+            let url = parsed
+                .get("media")
+                .and_then(serde_json::Value::as_array)?
+                .first()?
+                .get("url")
+                .and_then(serde_json::Value::as_str)?
+                .to_owned();
+            let Some(rest) = url.strip_prefix("https://") else {
+                return None;
+            };
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if host.is_empty() || host.contains(char::is_whitespace) {
+                return None;
+            }
+            let duration_seconds = parsed
+                .get("duration")
+                .and_then(serde_json::Value::as_str)
+                .and_then(parse_iso_duration);
+            Some(AudioNote {
+                url,
+                duration_seconds,
+            })
+        })
+        .collect()
+}
+
 /// File attachments (`reference` type) with a name and a URL. `size` is rarely known; Graph does not send it for these.
 pub fn files(record: &MessageRecord) -> Vec<FileCard> {
     files_from_attachments(&attachments(record))
 }
 
 pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
+    let audio = audio_notes_in(all);
     all.iter()
         .filter(|attachment| attachment.is_file())
         .map(|attachment| FileCard {
             kind: attachment.file_kind(),
             name: attachment.name.clone().unwrap_or_default(),
-            content_type: attachment.content_type.clone(),
+            content_type: attachment
+                .content_type
+                .clone()
+                .filter(|kind| !kind.eq_ignore_ascii_case(AUDIO_CARD_TYPE)),
             size: attachment.size,
             open_url: attachment.url.clone().unwrap_or_default(),
         })
@@ -765,6 +880,16 @@ pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
                 content_type: attachment.content_type.clone(),
                 size: None,
             })
+        }))
+        .chain(audio.into_iter().map(|note| {
+            let name = note.display_name();
+            FileCard {
+                kind: FileKind::Other,
+                name,
+                content_type: Some(AUDIO_CARD_TYPE.to_owned()),
+                size: None,
+                open_url: note.url,
+            }
         }))
         .collect()
 }
@@ -911,13 +1036,15 @@ pub(crate) fn push_plain(text: &mut String, spans: &[Span]) {
     }
 }
 
-/// Own, not deleted. Whether the conversation supports the write is the engine's call.
+/// Own, not deleted, and not a voice note (editing replaces properties and would strip the audio card).
 pub fn can_edit(record: &MessageRecord, my_user_id: &str) -> bool {
-    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
+    !record.deleted
+        && record.sender_id.as_deref() == Some(my_user_id)
+        && audio_notes(record).is_empty()
 }
 
 pub fn can_delete(record: &MessageRecord, my_user_id: &str) -> bool {
-    can_edit(record, my_user_id)
+    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
 }
 
 /// Position in the message plus an FNV-1a hash of the URL, so two GIFs from the same host never share an id.
@@ -1089,6 +1216,8 @@ pub fn quote_html(quote: &QuoteInfo) -> String {
     let sender = quote
         .sender_name
         .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("display name"))
         .map(|name| format!("<strong itemprop=\"mri\">{}</strong>", escape_html(name)))
         .unwrap_or_default();
     let time = quote_millis(&quote.message_id)
@@ -1859,6 +1988,23 @@ mod tests {
             "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/original"
         );
         assert_eq!(card("report.pdf", ams).preview(), None);
+    }
+
+    #[test]
+    fn audio_card_becomes_voice_note_file_card() {
+        assert_eq!(parse_iso_duration("PT6S"), Some(6));
+        assert_eq!(parse_iso_duration("PT1M12S"), Some(72));
+        assert_eq!(parse_iso_duration("bad"), None);
+        let mut message = MessageRecord::default();
+        message.attachments_json = r#"[{"content_type":"application/vnd.microsoft.card.audio","content":"{\"duration\":\"PT6S\",\"media\":[{\"url\":\"https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/audio\"}]}"}]"#
+            .to_owned();
+        let notes = audio_notes(&message);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].duration_seconds, Some(6));
+        let cards = files(&message);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].name, "Voice message (0:06).m4a");
+        assert_eq!(cards[0].content_type.as_deref(), Some(AUDIO_CARD_TYPE));
     }
 
     #[test]

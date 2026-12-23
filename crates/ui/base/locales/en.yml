@@ -1812,6 +1812,20 @@ proposal:
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
+  voice_record: "Record voice note"
+  voice_stop: "Stop and send voice note"
+  voice_sending: "Sending…"
+  voice_sending_tooltip: "Sending voice note…"
+  voice_sent: "Voice note sent"
+  voice_read_failed: "Could not read voice recording: %{detail}"
+  voice_empty: "Voice recording is empty"
+  voice_upload_failed: "Voice upload failed (recording kept at %{path}): %{detail}"
+  voice_send_failed: "Voice send failed (recording kept at %{path}): %{detail}"
+  voice_save_failed: "Voice message sent, but saving it locally failed (recording kept at %{path}): %{detail}"
+  voice_temp_failed: "Could not prepare private temp directory for recording: %{detail}"
+  voice_stopped_early: "Voice recorder stopped early (%{detail})"
+  voice_start_failed: "Could not start voice recorder (ffmpeg): %{detail}"
+  voice_recording_active: "Edit queued until voice recording finishes"
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
   spelling:
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: "Periwinkle"
   rose: "Rose"
 attachments:
+  voice_seek_hint: "%{time} · Click bar to seek"
+  voice_download_hint: "%{time} · Click play to download"
   empty_file: "%{name} is empty."
   kind_archive: "Archive"
   kind_excel: "Excel spreadsheet"

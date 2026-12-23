@@ -1,4 +1,4 @@
-use super::file_badge::{file_badge, kind_description};
+use super::file_badge::{file_badge_for_name, kind_description};
 use crate::i18n::tr;
 use crate::views::image_memory::{bounded, preview};
 use std::rc::Rc;
@@ -49,6 +49,7 @@ pub struct ImageActions {
 
 #[derive(Clone)]
 pub struct FileActions {
+    pub message_id: String,
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
     pub preview: FilePreview,
@@ -322,6 +323,173 @@ fn play_badge() -> Div {
         )
 }
 
+struct VoicePlayback {
+    generation: u64,
+    key: String,
+    card_id: String,
+    url: String,
+    child: std::process::Child,
+    started_at: std::time::Instant,
+    offset_secs: f32,
+    /// `0.0` when duration is unknown so elapsed time still ticks upward.
+    total_secs: f32,
+}
+
+static NEXT_VOICE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn voice_playback_slot() -> &'static std::sync::Mutex<Option<VoicePlayback>> {
+    static PLAYING: std::sync::OnceLock<std::sync::Mutex<Option<VoicePlayback>>> =
+        std::sync::OnceLock::new();
+    PLAYING.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Returns `(elapsed_secs, total_secs)` if this card is currently playing, clearing finished processes.
+/// Matches `saved_key` when download history still has the path, otherwise falls back to `(card_id, url)`.
+fn voice_playback_progress(
+    saved_key: Option<&str>,
+    card_id: &str,
+    url: &str,
+) -> Option<(u64, f32, f32)> {
+    let mut current = voice_playback_slot().lock().ok()?;
+    if let Some(active) = current.as_mut() {
+        if let Ok(Some(_)) = active.child.try_wait() {
+            current.take();
+            return None;
+        }
+        let matches = match saved_key {
+            Some(key) => active.key == key && active.card_id == card_id,
+            None => active.card_id == card_id && active.url == url,
+        };
+        if matches {
+            let raw_elapsed = active.offset_secs + active.started_at.elapsed().as_secs_f32();
+            let elapsed = if active.total_secs > 0.0 {
+                raw_elapsed.min(active.total_secs)
+            } else {
+                raw_elapsed
+            };
+            return Some((active.generation, elapsed, active.total_secs));
+        }
+    }
+    None
+}
+
+pub fn stop_voice_playback() {
+    if let Ok(mut current) = voice_playback_slot().lock()
+        && let Some(mut active) = current.take()
+    {
+        let _ = active.child.kill();
+        let _ = active.child.wait();
+    }
+}
+
+fn start_voice_playback(
+    path: &std::path::Path,
+    key: &str,
+    card_id: &str,
+    url: &str,
+    offset_secs: f32,
+    total_secs: f32,
+) -> Option<u64> {
+    let Ok(mut current) = voice_playback_slot().lock() else {
+        return None;
+    };
+    if let Some(mut active) = current.take() {
+        let _ = active.child.kill();
+        let _ = active.child.wait();
+    }
+    let mut cmd = std::process::Command::new("ffplay");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args([
+        "-nodisp",
+        "-autoexit",
+        "-loglevel",
+        "quiet",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "mov",
+    ]);
+    if offset_secs > 0.05 {
+        cmd.args(["-ss", &format!("{offset_secs:.2}")]);
+    }
+    cmd.arg("-i")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(child) => {
+            let generation = NEXT_VOICE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *current = Some(VoicePlayback {
+                generation,
+                key: key.to_owned(),
+                card_id: card_id.to_owned(),
+                url: url.to_owned(),
+                child,
+                started_at: std::time::Instant::now(),
+                offset_secs,
+                total_secs,
+            });
+            Some(generation)
+        }
+        Err(error) => {
+            app_base::diagnostics::record(&format!("voice playback unavailable (ffplay): {error}"));
+            None
+        }
+    }
+}
+
+fn parse_voice_duration_secs(name: &str) -> Option<f32> {
+    // Matches "Voice message (M:SS).m4a"
+    if let Some(start) = name.rfind('(')
+        && let Some(end) = name[start + 1..].find(')')
+        && let Some((m, s)) = name[start + 1..start + 1 + end].split_once(':')
+        && let (Ok(mins), Ok(secs)) = (m.parse::<u32>(), s.parse::<u32>())
+    {
+        return mins
+            .checked_mul(60)
+            .and_then(|total| total.checked_add(secs))
+            .map(|total| total.max(1) as f32);
+    }
+    None
+}
+
+fn format_voice_time(secs: f32) -> String {
+    let total = secs.round().max(0.0) as u32;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+fn spawn_voice_ticker(
+    generation: u64,
+    saved_key: Option<String>,
+    card_id: String,
+    url: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let active = voice_playback_progress(saved_key.as_deref(), &card_id, &url)
+                    .is_some_and(|(active_gen, _, _)| active_gen == generation);
+                let _ = cx.update(|window, _| window.refresh());
+                if !active {
+                    break;
+                }
+            }
+        })
+        .detach();
+}
+
+const VOICE_BAR_WIDTH: f32 = 160.;
+
 fn file_view(
     card: &FileCard,
     id: String,
@@ -329,12 +497,209 @@ fn file_view(
     actions: Option<&FileActions>,
     directory: &Directory,
 ) -> AnyElement {
-    let badge = file_badge(card.kind, FILE_BADGE_SIZE);
-    let url = card.open_url.clone();
-    let preview_file = actions.map(|actions| actions.preview.clone());
+    let is_voice = card.content_type.as_deref() == Some(teams_core::AUDIO_CARD_TYPE);
     let state = actions
         .and_then(|actions| actions.states.get(index))
         .and_then(Option::as_ref);
+    let saved_path = match state {
+        Some(DownloadState::Saved(path)) => Some(path.clone()),
+        _ => None,
+    };
+    let voice_saved_key = saved_path
+        .as_ref()
+        .map(|path| format!("{}|{}", path.display(), card.open_url));
+    let voice_card_id = actions
+        .map(|actions| format!("{}|{index}", actions.message_id))
+        .unwrap_or_else(|| id.clone());
+    let voice_progress = is_voice
+        .then(|| voice_playback_progress(voice_saved_key.as_deref(), &voice_card_id, &card.open_url))
+        .flatten()
+        .map(|(_, elapsed, total)| (elapsed, total));
+    let is_playing = voice_progress.is_some();
+    let known_duration = parse_voice_duration_secs(&card.name);
+    let total_secs = known_duration.unwrap_or(0.0);
+    let badge: AnyElement = if is_voice {
+        let play_key = voice_saved_key.clone();
+        let play_card_id = voice_card_id.clone();
+        let play_url = card.open_url.clone();
+        let play_path = saved_path.clone();
+        let activate = actions.map(|actions| actions.activate.clone());
+        h_flex()
+            .id(ElementId::Name(format!("{id}-voice-play").into()))
+            .size(px(FILE_BADGE_SIZE))
+            .flex_none()
+            .rounded_full()
+            .items_center()
+            .justify_center()
+            .bg(if is_playing {
+                theme::red()
+            } else {
+                theme::accent()
+            })
+            .cursor_pointer()
+            .hover(|b| b.opacity(0.85))
+            .child(if is_playing {
+                symbol("stop_circle", 18., theme::white()).into_any_element()
+            } else {
+                icon(IconName::Play, 16., theme::white()).into_any_element()
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                if voice_playback_progress(play_key.as_deref(), &play_card_id, &play_url).is_some()
+                {
+                    stop_voice_playback();
+                    window.refresh();
+                } else if let Some(path) = play_path.as_ref().filter(|path| path.exists()) {
+                    let key = play_key
+                        .clone()
+                        .unwrap_or_else(|| format!("{}|{}", path.display(), play_url));
+                    if let Some(generation) = start_voice_playback(
+                        path,
+                        &key,
+                        &play_card_id,
+                        &play_url,
+                        0.0,
+                        total_secs,
+                    ) {
+                        spawn_voice_ticker(
+                            generation,
+                            play_key.clone(),
+                            play_card_id.clone(),
+                            play_url.clone(),
+                            window,
+                            cx,
+                        );
+                    }
+                    window.refresh();
+                } else if let Some(activate) = &activate {
+                    activate(index, cx);
+                }
+            })
+            .into_any_element()
+    } else {
+        file_badge_for_name(card.kind, &card.name, FILE_BADGE_SIZE).into_any_element()
+    };
+    let content_col: AnyElement = if is_voice {
+        let (elapsed, total) = voice_progress.unwrap_or((0.0, total_secs));
+        let frac = if known_duration.is_some() {
+            (elapsed / total.max(1.0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let time_text = if is_playing {
+            if total > 0.0 {
+                format!(
+                    "{} / {}",
+                    format_voice_time(elapsed),
+                    format_voice_time(total)
+                )
+            } else {
+                format_voice_time(elapsed)
+            }
+        } else if saved_path.is_some() {
+            app_base::ui_locale::tr_with(
+                "attachments.voice_seek_hint",
+                &[("time", &format_voice_time(total))],
+            )
+        } else {
+            app_base::ui_locale::tr_with(
+                "attachments.voice_download_hint",
+                &[("time", &format_voice_time(total))],
+            )
+        };
+        let segments = 10usize;
+        let bar = h_flex()
+            .id(ElementId::Name(format!("{id}-voice-seek").into()))
+            .w(px(VOICE_BAR_WIDTH))
+            .h(px(16.))
+            .gap(px(2.))
+            .items_center()
+            .children((0..segments).map(|seg| {
+                let seg_frac = (seg as f32 + 0.5) / segments as f32;
+                let filled = is_playing && frac >= seg_frac;
+                let seek_secs = total_secs * (seg as f32 / segments as f32);
+                let seek_path = saved_path.clone();
+                let seek_key = voice_saved_key.clone();
+                let seek_card_id = voice_card_id.clone();
+                let seek_url = card.open_url.clone();
+                div()
+                    .id(ElementId::Name(format!("{id}-voice-seg-{seg}").into()))
+                    .flex_1()
+                    .h(px(14.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(div().w_full().h(px(4.)).rounded_full().bg(if filled {
+                        theme::red()
+                    } else {
+                        theme::text_muted().opacity(0.32)
+                    }))
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        let Some(path) = seek_path.as_ref().filter(|path| path.exists()) else {
+                            return;
+                        };
+                        if total_secs <= 0.0 {
+                            return;
+                        }
+                        let key = seek_key
+                            .clone()
+                            .unwrap_or_else(|| format!("{}|{}", path.display(), seek_url));
+                        if let Some(generation) = start_voice_playback(
+                            path,
+                            &key,
+                            &seek_card_id,
+                            &seek_url,
+                            seek_secs,
+                            total_secs,
+                        ) {
+                            spawn_voice_ticker(
+                                generation,
+                                seek_key.clone(),
+                                seek_card_id.clone(),
+                                seek_url.clone(),
+                                window,
+                                cx,
+                            );
+                        }
+                        window.refresh();
+                    })
+            }));
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .child(bar)
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(theme::text_muted())
+                    .child(time_text),
+            )
+            .into_any_element()
+    } else {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(theme::text())
+                    .child(card.name.clone()),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(theme::text_muted())
+                    .child(file_subtitle(card)),
+            )
+            .into_any_element()
+    };
+    let url = card.open_url.clone();
+    let preview_file = actions.map(|actions| actions.preview.clone());
     let progress = downloads::progress_fraction(state);
     let button = actions
         .filter(|_| !card.open_url.is_empty() && card.kind != FileKind::Loop)
@@ -347,26 +712,10 @@ fn file_view(
         .py(px(8.))
         .items_center()
         .child(badge)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(theme::text())
-                        .child(card.name.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(theme::text_muted())
-                        .child(file_subtitle(card)),
-                ),
-        )
-        .child(icon(IconName::ExternalLink, 14., theme::text_muted()))
+        .child(content_col)
+        .when(!is_voice, |row| {
+            row.child(icon(IconName::ExternalLink, 14., theme::text_muted()))
+        })
         .children(button);
     v_flex()
         .id(ElementId::Name(id.into()))
@@ -397,6 +746,9 @@ fn file_view(
             )
         })
         .on_click(move |_, window, cx| {
+            if is_voice {
+                return;
+            }
             if !preview_file
                 .as_ref()
                 .is_some_and(|preview| preview(index, window, cx))

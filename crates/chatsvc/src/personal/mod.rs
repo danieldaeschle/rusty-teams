@@ -30,7 +30,8 @@ pub use hosts::{
 };
 pub use media::{
     download_avatar, download_file, download_image, personal_avatar_url, personal_file_url,
-    personal_image_url, upload_image,
+    personal_image_url, upload_audio, upload_image, voice_note_attachments_json, voice_note_html,
+    voice_note_properties,
 };
 pub use people::{PersonalPerson, search_people};
 pub use presence::{

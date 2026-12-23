@@ -2022,6 +2022,20 @@ composer:
     delete_column: Sütunu sil
     delete_table: Tabloyu sil
   code_plain_text: Düz metin
+  voice_record: "Sesli mesaj kaydet"
+  voice_stop: "Durdur ve sesli mesajı gönder"
+  voice_sending: "Gönderiliyor…"
+  voice_sending_tooltip: "Sesli mesaj gönderiliyor…"
+  voice_sent: "Sesli mesaj gönderildi"
+  voice_read_failed: "Ses kaydı okunamadı: %{detail}"
+  voice_empty: "Ses kaydı boş"
+  voice_upload_failed: "Ses yüklenemedi (kayıt şurada saklandı: %{path}): %{detail}"
+  voice_send_failed: "Sesli mesaj gönderilemedi (kayıt şurada saklandı: %{path}): %{detail}"
+  voice_save_failed: "Sesli mesaj gönderildi, ancak yerel olarak kaydedilemedi (kayıt şurada saklandı: %{path}): %{detail}"
+  voice_temp_failed: "Kayıt için özel geçici klasör hazırlanamadı: %{detail}"
+  voice_stopped_early: "Ses kaydedici erken durdu (%{detail})"
+  voice_start_failed: "Ses kaydedici (ffmpeg) başlatılamadı: %{detail}"
+  voice_recording_active: "Ses kaydı bitene kadar düzenleme sıraya alındı"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar
@@ -2437,6 +2451,8 @@ announcement:
   periwinkle: Lavanta mavisi
   rose: Gül
 attachments:
+  voice_seek_hint: "%{time} · Atlamak için çubuğa tıklayın"
+  voice_download_hint: "%{time} · İndirmek için oynat düğmesine tıklayın"
   empty_file: "%{name} boş."
   kind_archive: Arşiv
   kind_excel: Excel elektronik tablosu
