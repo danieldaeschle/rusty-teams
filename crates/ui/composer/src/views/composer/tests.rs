@@ -3395,7 +3395,7 @@ two https://c.d"
     }
 
     fn markdown_typist(cx: &mut TestAppContext) -> Typist<'_> {
-        let mut typist = typist(cx);
+        let typist = typist(cx);
         let composer = typist.composer.clone();
         typist.cx.update(|cx| {
             let app = composer.read(cx).app.clone();
@@ -3541,6 +3541,50 @@ two https://c.d"
             outgoing.html(),
             r#"<b>bold</b> <img src="../hostedContents/1/$value">"#
         );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_typed_in_an_edit_is_formatted_beside_the_old_formatting(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<b>bold</b> word", " _new_ [l](https://example.com) x");
+        assert_eq!(
+            html,
+            r#"<b>bold</b> word <i>new</i> <a href="https://example.com">l</a> x"#
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_types_on_after_a_closed_code_block(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        typist.type_text("  **@** ```");
+        typist.press("secondary-a");
+        typist.type_text("```");
+        typist.press("shift-enter");
+        typist.type_text("**a**");
+        typist.press("shift-enter");
+        typist.type_text("```**b**");
+        let html = typist.outgoing().html();
+        assert!(
+            html.ends_with("<code>**a**</code></pre><b>b</b>"),
+            "{html:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_keeps_a_mention_after_leading_blank_lines(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx)
+            });
+        });
+        typist.press("shift-enter");
+        typist.type_text("  _hi_ @Mara");
+        typist.press("tab");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(html, r#"<i>hi</i> <at id="0">Mara Lindqvist</at>"#);
     }
 
     #[gpui_kit::test]
