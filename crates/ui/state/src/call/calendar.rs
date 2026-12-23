@@ -191,6 +191,7 @@ impl AppState {
         if self.mode.demo {
             let mut events = demo_events(demo_anchor());
             events.extend(self.demo_meetings.iter().cloned());
+            self.apply_demo_edits(&mut events);
             crate::demo::add_organizer_addresses(&mut events);
             events.sort_by_key(|event| (event.start, event.end));
             self.apply_calendar(events, cx);

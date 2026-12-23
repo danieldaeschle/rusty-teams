@@ -428,6 +428,7 @@ pub struct AppState {
     pub join_options: crate::call::JoinOptions,
     pub meeting_toasts: crate::call::MeetingToasts,
     pub demo_meetings: Vec<chatsvc::CalendarEvent>,
+    pub(crate) demo_edits: Vec<(String, crate::call::schedule::MeetingDraft)>,
     pub regional_prefs: crate::regional::RegionalPrefs,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub(crate) preview_backgrounds_pending: bool,
@@ -739,6 +740,7 @@ impl AppState {
             join_options: crate::call::JoinOptions::default(),
             meeting_toasts: crate::call::MeetingToasts::default(),
             demo_meetings: Vec::new(),
+            demo_edits: Vec::new(),
             regional_prefs,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()

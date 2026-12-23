@@ -841,7 +841,11 @@ calls:
     show_as_tentative: "미정"
     show_as_busy: "다른 용무 중"
     show_as_out_of_office: "부재 중"
+    edit_title: "모임 편집"
+    send_update: "업데이트 보내기"
     err_read_only: "읽기 전용 모드에서는 모임을 예약할 수 없습니다."
+    err_edit_read_only: "읽기 전용 모드에서는 모임을 편집할 수 없습니다."
+    err_edit_outdated: "이 모임이 다른 곳에서 변경되었거나 전체 내용을 읽지 못했습니다. 다시 열거나 Outlook에서 세부 정보와 사용자를 변경하세요."
     err_title: "제목을 추가하세요."
     err_date: "날짜를 선택하세요."
     err_start: "존재하지 않는 시작 시간입니다."
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "누군가 공유하는 동안만"
 calendar:
   peek:
+    edit: "편집"
     all_day: "하루 종일"
     teams_meeting: "Microsoft Teams 모임"
     google_meet: "Google Meet"

@@ -841,7 +841,11 @@ calls:
     show_as_tentative: Predbežný
     show_as_busy: Zaneprázdnený
     show_as_out_of_office: Mimo pracoviska
+    edit_title: "Upraviť schôdzu"
+    send_update: "Odoslať aktualizáciu"
     err_read_only: "V režime iba na čítanie nemožno plánovať schôdzky."
+    err_edit_read_only: "V režime iba na čítanie nemožno upravovať schôdzky."
+    err_edit_outdated: "Táto schôdza bola zmenená inde alebo sa nepodarilo načítať všetky údaje. Otvorte ju znova alebo zmeňte podrobnosti a ľudí v Outlooku."
     err_title: "Pridajte názov."
     err_date: "Vyberte dátum."
     err_start: "Tento čas začiatku neexistuje."
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "Iba počas zdieľania obsahu"
 calendar:
   peek:
+    edit: "Upraviť"
     all_day: Celý deň
     teams_meeting: Schôdza v Microsoft Teams
     google_meet: Google Meet

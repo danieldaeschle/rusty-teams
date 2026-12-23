@@ -841,7 +841,11 @@ calls:
     show_as_tentative: Tentative
     show_as_busy: Busy
     show_as_out_of_office: Out of office
+    edit_title: Edit meeting
+    send_update: Send update
     err_read_only: "Meetings cannot be scheduled in read-only mode."
+    err_edit_read_only: "Meetings cannot be edited in read-only mode."
+    err_edit_outdated: "This meeting was changed elsewhere, or not all of it could be read. Open it again, or change its details and people in Outlook."
     err_title: "Add a title."
     err_date: "Pick a date."
     err_start: "That start time does not exist."
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "Only while someone shares"
 calendar:
   peek:
+    edit: Edit
     all_day: All day
     teams_meeting: Microsoft Teams meeting
     google_meet: Google Meet

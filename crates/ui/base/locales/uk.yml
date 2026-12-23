@@ -841,7 +841,11 @@ calls:
     show_as_tentative: Під питанням
     show_as_busy: Зайнято
     show_as_out_of_office: Поза офісом
+    edit_title: "Змінити нараду"
+    send_update: "Надіслати оновлення"
     err_read_only: "У режимі лише читання наради не можна планувати."
+    err_edit_read_only: "У режимі лише читання наради не можна змінювати."
+    err_edit_outdated: "Цю нараду змінено деінде, або її не вдалося прочитати повністю. Відкрийте її ще раз або змініть подробиці й учасників в Outlook."
     err_title: "Додайте назву."
     err_date: "Виберіть дату."
     err_start: "Такого часу початку не існує."
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "Лише під час демонстрації"
 calendar:
   peek:
+    edit: "Змінити"
     all_day: Увесь день
     teams_meeting: Нарада Microsoft Teams
     google_meet: Google Meet

@@ -841,7 +841,11 @@ calls:
     show_as_tentative: Provvisorio
     show_as_busy: Occupato
     show_as_out_of_office: Fuori sede
+    edit_title: "Modifica riunione"
+    send_update: "Invia aggiornamento"
     err_read_only: Le riunioni non possono essere pianificate in modalità di sola lettura.
+    err_edit_read_only: "Le riunioni non possono essere modificate in modalità di sola lettura."
+    err_edit_outdated: "Questa riunione è stata modificata altrove o non è stato possibile leggerla per intero. Riaprila oppure modifica dettagli e persone in Outlook."
     err_title: Aggiungi un titolo.
     err_date: Scegli una data.
     err_start: Questa ora di inizio non esiste.
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: Solo mentre qualcuno condivide
 calendar:
   peek:
+    edit: "Modifica"
     all_day: Tutto il giorno
     teams_meeting: Riunione di Microsoft Teams
     google_meet: Google Meet

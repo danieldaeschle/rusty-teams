@@ -836,6 +836,8 @@ calls:
     private: "Privé"
     err_calendars: "La réunion n'a pas pu être enregistrée dans %{calendars}."
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
+    err_edit_read_only: "Les réunions ne peuvent pas être modifiées en mode lecture seule."
+    err_edit_outdated: "Cette réunion a été modifiée ailleurs ou n'a pas pu être lue entièrement. Rouvrez-la, ou modifiez ses détails et ses participants dans Outlook."
     err_title: "Ajoutez un titre."
     err_date: "Choisissez une date."
     err_start: "Cette heure de début n'existe pas."
@@ -860,6 +862,8 @@ calls:
     show_as_tentative: "Provisoire"
     show_as_busy: "Occupé"
     show_as_out_of_office: "Absent du bureau"
+    edit_title: "Modifier la réunion"
+    send_update: "Envoyer la mise à jour"
   model:
     respond: "Répondre"
     size_small: "Petite"
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "Uniquement pendant un partage"
 calendar:
   peek:
+    edit: Modifier
     all_day: Toute la journée
     teams_meeting: Réunion Microsoft Teams
     google_meet: Google Meet

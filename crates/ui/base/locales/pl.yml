@@ -841,7 +841,11 @@ calls:
     show_as_tentative: Wstępnie
     show_as_busy: Zajęty
     show_as_out_of_office: Poza biurem
+    edit_title: "Edytuj spotkanie"
+    send_update: "Wyślij aktualizację"
     err_read_only: "W trybie tylko do odczytu nie można planować spotkań."
+    err_edit_read_only: "W trybie tylko do odczytu nie można edytować spotkań."
+    err_edit_outdated: "To spotkanie zmieniono w innym miejscu albo nie udało się odczytać go w całości. Otwórz je ponownie lub zmień szczegóły i osoby w Outlooku."
     err_title: "Dodaj tytuł."
     err_date: "Wybierz datę."
     err_start: "Taka godzina rozpoczęcia nie istnieje."
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "Tylko gdy ktoś udostępnia"
 calendar:
   peek:
+    edit: "Edytuj"
     all_day: Cały dzień
     teams_meeting: Spotkanie w aplikacji Microsoft Teams
     google_meet: Google Meet

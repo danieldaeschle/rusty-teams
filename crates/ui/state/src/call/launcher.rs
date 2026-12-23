@@ -649,6 +649,32 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// Reads the meeting again right before the PATCH, so the join block and the attendee roles in
+    /// it are the server's current ones, not what the form opened with. When that read is not
+    /// enough to replace the details or people safely, nothing is written.
+    pub async fn update_meeting(
+        &self,
+        event_id: &str,
+        lookup_uid: Option<&str>,
+        original: MeetingDraft,
+        edited: MeetingDraft,
+    ) -> Result<(), String> {
+        let original = self.resolve_new_event(original).await?;
+        let edited = self.resolve_new_event(edited).await?;
+        let session = self.ready_engine().await?.session();
+        let calendar = chatsvc::Calendar::new(&session);
+        let (graph_id, current) = calendar
+            .event_for_update(event_id, lookup_uid)
+            .await
+            .map_err(|error| error.to_string())?;
+        let patch = chatsvc::event_update_body(&original, &edited, &current)
+            .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))?;
+        calendar
+            .update_event(&graph_id, patch)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn delete_calendar_event(
         &self,
         event_id: &str,

@@ -841,7 +841,11 @@ calls:
     show_as_tentative: 暂定
     show_as_busy: 忙碌
     show_as_out_of_office: 外出
+    edit_title: "编辑会议"
+    send_update: "发送更新"
     err_read_only: "只读模式下无法安排会议。"
+    err_edit_read_only: "只读模式下无法编辑会议。"
+    err_edit_outdated: "此会议已在别处更改，或未能读取全部内容。请重新打开，或在 Outlook 中更改详细信息和人员。"
     err_title: "请添加标题。"
     err_date: "请选择日期。"
     err_start: "该开始时间不存在。"
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "仅在有人共享时可用"
 calendar:
   peek:
+    edit: "编辑"
     all_day: 全天
     teams_meeting: Microsoft Teams 会议
     google_meet: Google Meet

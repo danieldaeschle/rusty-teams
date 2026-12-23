@@ -841,7 +841,11 @@ calls:
     show_as_tentative: Belirsiz
     show_as_busy: Meşgul
     show_as_out_of_office: Ofis dışında
+    edit_title: "Toplantıyı düzenle"
+    send_update: "Güncelleştirmeyi gönder"
     err_read_only: Salt okunur modda toplantı planlanamaz.
+    err_edit_read_only: "Salt okunur modda toplantı düzenlenemez."
+    err_edit_outdated: "Bu toplantı başka bir yerde değiştirildi veya tamamı okunamadı. Toplantıyı yeniden açın ya da ayrıntıları ve kişileri Outlook'ta değiştirin."
     err_title: Bir başlık ekleyin.
     err_date: Bir tarih seçin.
     err_start: Bu başlangıç saati mevcut değil.
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: Yalnızca biri paylaşırken
 calendar:
   peek:
+    edit: "Düzenle"
     all_day: Tüm gün
     teams_meeting: Microsoft Teams toplantısı
     google_meet: Google Meet

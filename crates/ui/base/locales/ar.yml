@@ -841,7 +841,11 @@ calls:
     show_as_tentative: "مبدئي"
     show_as_busy: مشغول
     show_as_out_of_office: خارج المكتب
+    edit_title: "تعديل الاجتماع"
+    send_update: "إرسال التحديث"
     err_read_only: "لا يمكن جدولة الاجتماعات في وضع القراءة فقط."
+    err_edit_read_only: "لا يمكن تعديل الاجتماعات في وضع القراءة فقط."
+    err_edit_outdated: "تغيّر هذا الاجتماع في مكان آخر، أو تعذرت قراءته كاملًا. افتحه مرة أخرى، أو غيّر تفاصيله والأشخاص فيه من Outlook."
     err_title: "أضف عنواناً."
     err_date: "اختر تاريخاً."
     err_start: "وقت البدء هذا غير موجود."
@@ -1112,6 +1116,7 @@ calls:
     only_while_sharing: "فقط أثناء مشاركة أحد الأشخاص"
 calendar:
   peek:
+    edit: "تعديل"
     all_day: طوال اليوم
     teams_meeting: اجتماع Microsoft Teams
     google_meet: Google Meet
