@@ -124,6 +124,14 @@ pub struct CalendarEvent {
     pub organizer_name: Option<String>,
     pub organizer_address: Option<String>,
     pub ical_uid: Option<String>,
+    /// Graph/Teams event `type`: singleInstance, occurrence, exception or seriesMaster.
+    pub event_type: Option<String>,
+    /// The event is the master of a recurring series, from `type` or `isSeriesMaster`.
+    pub is_series_master: bool,
+    pub last_modified: Option<DateTime<Utc>>,
+    pub time_zone: Option<String>,
+    /// Graph `sensitivity`: normal, personal, private or confidential.
+    pub sensitivity: Option<String>,
     pub response: ResponseType,
     pub show_as: ShowAs,
     pub dial_in: Option<DialIn>,
@@ -189,6 +197,11 @@ impl Default for CalendarEvent {
             organizer_name: None,
             organizer_address: None,
             ical_uid: None,
+            event_type: None,
+            is_series_master: false,
+            last_modified: None,
+            time_zone: None,
+            sensitivity: None,
             response: ResponseType::default(),
             show_as: ShowAs::default(),
             dial_in: None,
@@ -457,6 +470,37 @@ fn thread_id(entry: &Value) -> Option<String> {
     })
 }
 
+fn event_type(entry: &Value) -> Option<String> {
+    text(entry, "eventType").or_else(|| text(entry, "type"))
+}
+
+fn is_series_master(entry: &Value) -> bool {
+    event_type(entry)
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("seriesMaster"))
+        || flag(entry, "isSeriesMaster")
+}
+
+fn last_modified(entry: &Value) -> Option<DateTime<Utc>> {
+    time(entry, "lastModifiedTime").or_else(|| time(entry, "lastModifiedDateTime"))
+}
+
+fn time_zone(entry: &Value) -> Option<String> {
+    text(entry, "eventTimeZone")
+        .or_else(|| text(entry, "originalStartTimeZone"))
+        .or_else(|| {
+            entry
+                .pointer("/start/timeZone")
+                .and_then(Value::as_str)
+                .filter(|zone| !zone.is_empty())
+                .map(str::to_owned)
+        })
+}
+
+fn sensitivity(entry: &Value) -> Option<String> {
+    text(entry, "sensitivity").map(|value| value.to_ascii_lowercase())
+}
+
 fn response_type(entry: &Value) -> ResponseType {
     if flag(entry, "isOrganizer") {
         return ResponseType::Organizer;
@@ -649,13 +693,63 @@ pub fn strip_html(input: &str) -> String {
 }
 
 fn html_entities(input: &str) -> String {
-    input
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        // Entity names and numeric references are short; only look ahead a bounded window
+        // so a body full of bare ampersands stays linear.
+        let window_end = after
+            .char_indices()
+            .nth(33)
+            .map_or(after.len(), |(index, _)| index);
+        if let Some(end) = after[..window_end].find(';')
+            && let Some(decoded) = decode_entity(&after[..end])
+        {
+            out.push_str(&decoded);
+            rest = &after[end + 1..];
+            continue;
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(entity: &str) -> Option<String> {
+    let named = match entity {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" | "#39" => "'",
+        "nbsp" => " ",
+        "ndash" => "–",
+        "mdash" => "—",
+        "lsquo" => "‘",
+        "rsquo" => "’",
+        "ldquo" => "“",
+        "rdquo" => "”",
+        "hellip" => "…",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        "euro" => "€",
+        "pound" => "£",
+        _ => {
+            let code = entity.strip_prefix('#')?;
+            let value = if let Some(hex) = code.strip_prefix('x').or_else(|| code.strip_prefix('X'))
+            {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                code.parse::<u32>().ok()?
+            };
+            return char::from_u32(value).map(|character| character.to_string());
+        }
+    };
+    Some(named.to_owned())
 }
 
 pub fn truncate_preview(preview: &str) -> String {
@@ -670,23 +764,25 @@ pub fn truncate_preview(preview: &str) -> String {
     cut
 }
 
+fn series_kind(kind: &str) -> bool {
+    matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "occurrence" | "exception" | "seriesmaster"
+    )
+}
+
 fn series_flag(entry: &Value) -> bool {
     if flag(entry, "isRecurring") || flag(entry, "isSeriesMaster") {
         return true;
     }
-    match text(entry, "eventType")
-        .or_else(|| text(entry, "type"))
-        .as_deref()
-    {
-        Some("occurrence" | "exception" | "seriesMaster") => true,
-        _ => {
-            entry
-                .get("seriesMasterId")
-                .and_then(Value::as_str)
-                .is_some()
-                || entry.get("recurrence").is_some()
-        }
+    if event_type(entry).as_deref().is_some_and(series_kind) {
+        return true;
     }
+    entry
+        .get("seriesMasterId")
+        .and_then(Value::as_str)
+        .is_some()
+        || entry.get("recurrence").is_some()
 }
 
 fn series_master_id(entry: &Value) -> Option<String> {
@@ -721,6 +817,15 @@ pub fn response_counts_from_attendees(entry: &Value) -> Option<AttendeeResponseC
 
 /// Merge Graph / detail fields into a calendar event without wiping list data.
 pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
+    let modified = last_modified(entry);
+    if let (Some(current), Some(incoming)) = (event.last_modified, modified)
+        && incoming < current
+    {
+        return;
+    }
+    if let Some(subject) = text(entry, "subject").filter(|value| !value.is_empty()) {
+        event.subject = subject;
+    }
     if entry.get("location").is_some() || entry.get("locationDisplayName").is_some() {
         event.location = location_text(entry);
     }
@@ -729,6 +834,28 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     }
     if let Some(html) = body_html_text(entry) {
         event.body_html = Some(html);
+    }
+    if let Some(uid) = text(entry, "iCalUId")
+        .or_else(|| text(entry, "iCalUid"))
+        .or_else(|| text(entry, "iCalUID"))
+    {
+        event.ical_uid = Some(uid);
+    }
+    if let Some(modified) = modified {
+        event.last_modified = Some(modified);
+    }
+    if let Some(zone) = time_zone(entry) {
+        event.time_zone = Some(zone);
+    }
+    if let Some(sensitivity) = sensitivity(entry) {
+        event.sensitivity = Some(sensitivity);
+    }
+    if let Some(cancelled) = entry.get("isCancelled").and_then(Value::as_bool) {
+        event.cancelled = cancelled;
+    }
+    if let Some(kind) = event_type(entry) {
+        event.series = event.series || series_kind(&kind);
+        event.event_type = Some(kind);
     }
     if entry.get("showAs").is_some_and(Value::is_string) {
         event.show_as = show_as(entry);
@@ -740,6 +867,9 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     event.allow_time_proposals = allow_time_proposals(entry).or(event.allow_time_proposals);
     if series_flag(entry) {
         event.series = true;
+    }
+    if is_series_master(entry) {
+        event.is_series_master = true;
     }
     if let Some(master) = series_master_id(entry) {
         event.series_master_id = Some(master);
@@ -795,6 +925,11 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         ical_uid: text(entry, "iCalUid")
             .or_else(|| text(entry, "iCalUId"))
             .or_else(|| text(entry, "iCalUID")),
+        event_type: event_type(entry),
+        is_series_master: is_series_master(entry),
+        last_modified: last_modified(entry),
+        time_zone: time_zone(entry),
+        sensitivity: sensitivity(entry),
         response: response_type(entry),
         show_as: show_as(entry),
         dial_in: dial_in(entry),
@@ -972,6 +1107,10 @@ mod tests {
     fn strip_html_flattens_markup_for_peek_preview() {
         assert_eq!(strip_html("<p>Hello&nbsp;<b>team</b></p>"), "Hello team");
         assert_eq!(strip_html("<p>NEUE</p><p>Agenda</p>"), "NEUE Agenda");
+        assert_eq!(
+            strip_html("<p>O&#8217;Brien &amp;lt;x&amp;gt;</p>"),
+            "O’Brien &lt;x&gt;"
+        );
         assert_eq!(truncate_preview(&"x".repeat(4_100)).chars().count(), 4_001);
     }
 
@@ -979,6 +1118,7 @@ mod tests {
     fn apply_event_details_fills_missing_peek_fields() {
         let mut event = CalendarEvent {
             object_id: "a".into(),
+            subject: "Old title".into(),
             start: Utc.with_ymd_and_hms(2026, 10, 12, 8, 30, 0).unwrap(),
             end: Utc.with_ymd_and_hms(2026, 10, 12, 9, 0, 0).unwrap(),
             ..Default::default()
@@ -986,6 +1126,7 @@ mod tests {
         apply_event_details(
             &mut event,
             &serde_json::json!({
+                "subject": "New title",
                 "bodyPreview": "Notes",
                 "location": {"displayName": "Room A"},
                 "type": "seriesMaster",
@@ -997,6 +1138,7 @@ mod tests {
                 "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/l/meetup-join/z"}
             }),
         );
+        assert_eq!(event.subject, "New title");
         assert_eq!(event.body_preview.as_deref(), Some("Notes"));
         assert_eq!(event.location.as_deref(), Some("Room A"));
         assert!(event.series);
@@ -1174,6 +1316,88 @@ mod tests {
         let events = parse_calendar_events(&body);
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
+    }
+
+    #[test]
+    fn series_master_is_read_from_the_flag_or_the_type() {
+        let body = serde_json::json!({"value": [
+            {
+                "objectId": "a",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "isSeriesMaster": true
+            },
+            {
+                "objectId": "b",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "eventType": "SeriesMaster"
+            }
+        ]});
+        let events = parse_calendar_events(&body);
+        assert!(events[0].series);
+        assert!(events[0].is_series_master);
+        assert_eq!(events[0].event_type, None);
+        assert!(events[1].series);
+        assert!(events[1].is_series_master);
+        assert_eq!(events[1].event_type.as_deref(), Some("SeriesMaster"));
+    }
+
+    #[test]
+    fn stale_details_do_not_overwrite_a_newer_event() {
+        let current = Utc.with_ymd_and_hms(2026, 10, 12, 8, 0, 0).unwrap();
+        let mut event = CalendarEvent {
+            subject: "Current title".into(),
+            cancelled: true,
+            last_modified: Some(current),
+            ..Default::default()
+        };
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "subject": "Old title",
+                "isCancelled": false,
+                "lastModifiedDateTime": "2026-10-12T07:00:00Z",
+                "bodyPreview": "Old notes",
+            }),
+        );
+        assert_eq!(event.subject, "Current title");
+        assert!(event.cancelled);
+        assert_eq!(event.last_modified, Some(current));
+        assert_eq!(event.body_preview, None);
+    }
+
+    #[test]
+    fn calendar_details_parse_and_merge_into_events() {
+        let mut event = CalendarEvent::default();
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "iCalUId": "uid-details",
+                "type": "seriesMaster",
+                "lastModifiedDateTime": "2026-10-12T07:15:00Z",
+                "originalStartTimeZone": "Europe/Zurich",
+                "sensitivity": "Private",
+                "isCancelled": true,
+                "attendees": [
+                    {"emailAddress": {"name": "Ada", "address": "ada@x.ch"},
+                     "status": {"response": "accepted"}, "type": "required"}
+                ]
+            }),
+        );
+        assert_eq!(event.ical_uid.as_deref(), Some("uid-details"));
+        assert_eq!(event.event_type.as_deref(), Some("seriesMaster"));
+        assert!(event.series);
+        assert!(event.is_series_master);
+        assert_eq!(
+            event.last_modified,
+            Some(Utc.with_ymd_and_hms(2026, 10, 12, 7, 15, 0).unwrap())
+        );
+        assert_eq!(event.time_zone.as_deref(), Some("Europe/Zurich"));
+        assert_eq!(event.sensitivity.as_deref(), Some("private"));
+        assert!(event.cancelled);
+        assert_eq!(event.attendees.len(), 1);
+        assert_eq!(event.attendees[0].name, "Ada");
     }
 
     #[test]

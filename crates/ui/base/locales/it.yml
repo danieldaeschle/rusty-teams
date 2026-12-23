@@ -426,6 +426,9 @@ settings:
     all_chats: Tutte le chat
     calendar: Calendario e riunioni
     calendar_detail: "Orari, titoli, organizzatori, link di partecipazione"
+    calendar_details: "Dettagli del calendario"
+    calendar_details_detail: "Descrizioni, partecipanti, luoghi e UID iCal; il testo scritto da altri non è attendibile"
+    calendar_details_needs_calendar: "Attiva prima Calendario e riunioni"
     channels: Canali
     channels_selected: "%{count} selezionati"
     chats: Chat
