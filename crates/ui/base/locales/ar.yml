@@ -1242,6 +1242,11 @@ agents:
     no_cli_found: "لا يوجد Claude أو Copilot أو Codex أو Cursor أو Antigravity CLI في انتظار الإضافة."
     agents_header: الوكلاء
     actions_header: الإجراءات - بهذا الترتيب في القائمة
+    session_folders_header: "مجلدات الجلسات"
+    add_folder: "+ إضافة مجلد"
+    session_folders_hint: "تُقرأ جلسات الوكلاء قيد التشغيل من ~/.claude ومن هذه المجلدات. حاليًا يسجّل Claude Code وحده جلساته بهذه الطريقة: أضف مجلد الإعداد لكل ملف تعريف Claude تبدؤه باستخدام CLAUDE_CONFIG_DIR."
+    session_folder: "مجلد جلسات"
+    session_folder_hint: "مجلد إعداد الوكيل، مثل ~/.claude-work لملف تعريف Claude يبدأ باستخدام CLAUDE_CONFIG_DIR. تبدأ المسارات النسبية والمسارات التي أولها ~ من المجلد الرئيسي للوكيل."
     write_with: الكتابة باستخدام
     rewrite_hint: أعد الكتابة في محرر الرسائل وجزيرة مساعد الدردشة. يتطلب Microsoft Copilot ترخيصًا.
     answer_with: "الإجابة باستخدام %{name}"
@@ -1419,6 +1424,9 @@ sidebar:
   rename_section: إعادة تسمية القسم
   move_up: تحريك لأعلى
   move_down: تحريك لأسفل
+  sort: "فرز"
+  sort_custom: "مخصص"
+  sort_most_recent: "الأحدث"
   delete_section: حذف القسم
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.

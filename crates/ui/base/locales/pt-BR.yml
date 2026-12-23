@@ -1250,6 +1250,7 @@ agents:
     unknown_agent: Agente desconhecido
     add_action: "+ Adicionar ação"
     add_agent: "+ Adicionar agente"
+    add_folder: "+ Adicionar pasta"
     agent: "Agente"
     api_key: "Chave de API"
     api_key_saved: "Há uma chave salva. Digite uma nova para substituí-la. No Ollama, pode ficar em branco."
@@ -1291,6 +1292,10 @@ agents:
     resume_detail: "Continuar os agentes em execução depois que o app reiniciar"
     runs_in: "Executar em"
     runs_in_hint: "Este computador ou uma distribuição do WSL. Os caminhos abaixo são desse sistema."
+    session_folder: "Pasta de sessões"
+    session_folder_hint: "A pasta de configuração do agente, como ~/.claude-work para um perfil do Claude iniciado com CLAUDE_CONFIG_DIR. ~ e caminhos relativos partem da pasta pessoal do agente."
+    session_folders_header: "PASTAS DE SESSÕES"
+    session_folders_hint: "As sessões de agentes em execução são lidas de ~/.claude e destas pastas. Por enquanto, só o Claude Code registra suas sessões assim: adicione a pasta de configuração de cada perfil do Claude que você inicia com CLAUDE_CONFIG_DIR."
     test: "Testar"
     testing: "Testando..."
     working_dir_hint: "Um caminho dentro do sistema em que o agente é executado."
@@ -1419,6 +1424,9 @@ sidebar:
   rename_section: Renomear seção
   move_up: Mover para cima
   move_down: Mover para baixo
+  sort: Classificar
+  sort_custom: Personalizada
+  sort_most_recent: Mais recentes
   delete_section: Excluir seção
   delete_section_title: "Excluir seção \"%{name}\"?"
   delete_section_detail: Os chats nela voltarão para Chats.

@@ -27,6 +27,9 @@ async fn main() {
     let pins = Pins::new(&session);
     let before = pins.folders().await.expect("folders");
     println!("# before: {} folders", before.folders.len());
+    for folder in &before.folders {
+        println!("# sort of {:?}: {:?}", folder.kind, folder.sort_type);
+    }
 
     let created = match pins.create_folder(TEST_NAME).await {
         Ok(folders) => folders,
@@ -49,6 +52,18 @@ async fn main() {
         Err(error) => println!("# rename failed: {}", short(error)),
     }
 
+    match pins.set_folder_sort(&folder_id, "MostRecent").await {
+        Ok(folders) => println!(
+            "# sort ok: sortType now {:?}",
+            folders
+                .folders
+                .iter()
+                .find(|folder| folder.id == folder_id)
+                .and_then(|folder| folder.sort_type.as_deref())
+        ),
+        Err(error) => println!("# sort failed: {}", short(error)),
+    }
+
     let current = pins.folders().await.expect("folders");
     let previous = current
         .folders
@@ -60,9 +75,14 @@ async fn main() {
     match previous {
         Some(target) => match pins.move_folder(&folder_id, &target).await {
             Ok(folders) => println!(
-                "# move up ok: order {:?} -> {:?}",
+                "# move up ok: order {:?} -> {:?}, sortType kept {:?}",
                 position(&current, &folder_id),
-                position(&folders, &folder_id)
+                position(&folders, &folder_id),
+                folders
+                    .folders
+                    .iter()
+                    .find(|folder| folder.id == folder_id)
+                    .and_then(|folder| folder.sort_type.as_deref())
             ),
             Err(error) => println!("# move up failed: {}", short(error)),
         },
