@@ -862,6 +862,9 @@ impl AgentHub {
     }
 
     pub fn restore_pending(&self) -> store::Result<()> {
+        // Drafts the app ended with before it published them.
+        self.store
+            .close_agent_proposals_in(UNPUBLISHED_STATE, now_millis())?;
         self.store.sweep_agent_proposal_images()?;
         let records = self.store.pending_agent_proposals()?;
         let reactions = self.store.pending_agent_reactions()?;
@@ -1021,9 +1024,13 @@ impl AgentHub {
             self.store_outcome(&proposal.id, Outcome::Superseded);
             return Err(OTHER_WRITERS_DRAFT.to_owned());
         }
-        self.store
+        if let Err(error) = self
+            .store
             .publish_agent_proposal(&proposal.id, now_millis())
-            .map_err(|error| error.to_string())?;
+        {
+            self.store_outcome(&proposal.id, Outcome::Superseded);
+            return Err(error.to_string());
+        }
         // What waits is replaced; an earlier writer other than this one hears `superseded`.
         let new_writer = scoped_writer(
             &state,
@@ -3041,6 +3048,8 @@ mod tests {
         assert_eq!(restarted.pending_proposal("c1"), Some(first.clone()));
         assert_eq!(ui.try_recv().unwrap(), UiEvent::ProposalChanged(first));
         assert!(ui.try_recv().is_err());
+        let left = store.close_agent_proposals_in(UNPUBLISHED_STATE, now_millis());
+        assert_eq!(left.unwrap(), 0, "the start closed it");
 
         assert_eq!(hub.publish_draft(late), Err(OTHER_WRITERS_DRAFT.to_owned()));
         assert_eq!(hub.pending_proposal("c1").unwrap().id, "first");

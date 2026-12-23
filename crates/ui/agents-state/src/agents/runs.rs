@@ -512,7 +512,7 @@ pub struct AgentRuns {
     stops: HashMap<u64, oneshot::Sender<()>>,
     resume_queue: VecDeque<u64>,
     lanes: Lanes,
-    startup_kills: Vec<(u64, agents::Invocation)>,
+    startup_kills: Vec<(u64, agents::ProcessStop)>,
     resuming: HashSet<u64>,
     stopping: HashSet<u64>,
     open_after_stop: HashSet<u64>,
@@ -847,7 +847,7 @@ impl AgentRuns {
         then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
         let stopping = self.lanes.has_kills_pending(session_id);
-        let stops: Vec<(u64, Option<agents::Invocation>)> = self
+        let stops: Vec<(u64, Option<agents::ProcessStop>)> = self
             .runs
             .iter()
             .filter(|run| run.session_id == session_id)
@@ -1338,7 +1338,7 @@ impl AgentRuns {
         ready
     }
 
-    fn run_kill(&mut self, run_id: u64, stop: Option<agents::Invocation>, cx: &mut Context<Self>) {
+    fn run_kill(&mut self, run_id: u64, stop: Option<agents::ProcessStop>, cx: &mut Context<Self>) {
         let Some(session_id) = self.get(run_id).map(|run| run.session_id.clone()) else {
             return;
         };
@@ -2414,14 +2414,15 @@ pub(super) mod tests {
             }),
             ..finished_run(1)
         };
-        let stop = super::kills::launch_stop(&settings, &run).unwrap();
-        assert!(stop.args.contains(&"Then".to_owned()));
+        let distro = |stop: Option<agents::ProcessStop>, name: &str| matches!(stop, Some(agents::ProcessStop::Helper(stop)) if stop.args.contains(&name.to_owned()));
+        let stop = super::kills::launch_stop(&settings, &run);
+        assert!(distro(stop, "Then"));
         // Also once the agent is gone.
         let stop = super::kills::launch_stop(&AgentSettings::default(), &run);
         assert!(stop.is_some());
         run.launched_as = None;
-        let stop = super::kills::launch_stop(&settings, &run).unwrap();
-        assert!(stop.args.contains(&"Today".to_owned()));
+        let stop = super::kills::launch_stop(&settings, &run);
+        assert!(distro(stop, "Today"));
     }
 
     #[gpui_kit::test]

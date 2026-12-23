@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use agents::Invocation;
+use agents::ProcessStop;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Lane {
@@ -25,14 +25,14 @@ pub struct RestoreInfo {
     pub id: u64,
     pub session_id: String,
     pub queued: bool,
-    pub kill: Option<Invocation>,
+    pub kill: Option<ProcessStop>,
 }
 
 pub struct Restored {
     pub lanes: Lanes,
     pub resume_queue: Vec<u64>,
     pub interrupted: Vec<u64>,
-    pub kills: Vec<(u64, Invocation)>,
+    pub kills: Vec<(u64, ProcessStop)>,
 }
 
 #[derive(Debug, Default)]
@@ -197,12 +197,14 @@ mod tests {
             id,
             session_id: session_id.to_owned(),
             queued,
-            kill: kill.then(|| Invocation {
-                program: "kill".to_owned(),
-                args: Vec::new(),
-                cwd: None,
-                stdin: None,
-                env: Vec::new(),
+            kill: kill.then(|| {
+                ProcessStop::Helper(agents::Invocation {
+                    program: "kill".to_owned(),
+                    args: Vec::new(),
+                    cwd: None,
+                    stdin: None,
+                    env: Vec::new(),
+                })
             }),
         }
     }

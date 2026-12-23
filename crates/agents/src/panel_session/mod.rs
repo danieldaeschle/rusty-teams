@@ -22,12 +22,13 @@ use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::{mpsc, oneshot as tokio_oneshot};
 
 use crate::invocation::{
-    Invocation, McpEndpoint, ProcessMark, WSL_PROGRAM, expand_home, kill_process_invocation,
+    Invocation, McpEndpoint, ProcessMark, WSL_PROGRAM, expand_home, kill_process_started_since,
     new_wsl_marker, supports_resume, tracked_stop_invocation, wsl_launch_of, wsl_prefix,
     wsl_tracked_launch_args,
 };
 use crate::profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
 use crate::runner::{command_for, process_identity};
+use crate::saved_process::ProcessStop;
 use crate::template::split_command;
 
 pub(crate) const STDERR_TAIL_LINES: usize = 20;
@@ -188,15 +189,18 @@ impl PanelProcess {
     }
 
     /// The command that ends the process, and only it, whatever became of its id.
-    pub fn stop_invocation(&self) -> Option<Invocation> {
+    pub fn stop(&self) -> Option<ProcessStop> {
         if let Some((environment, marker)) = &self.wsl {
-            return Some(tracked_stop_invocation(environment, marker));
+            return Some(ProcessStop::Helper(tracked_stop_invocation(
+                environment,
+                marker,
+            )));
         }
         let mark = self
             .identity
             .as_deref()
             .map_or(ProcessMark::Unknown, ProcessMark::Identity);
-        kill_process_invocation(self.process_id?, mark)
+        kill_process_started_since(self.process_id?, mark, None)
     }
 }
 

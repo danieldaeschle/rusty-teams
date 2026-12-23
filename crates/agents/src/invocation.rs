@@ -1,9 +1,14 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+#[cfg(any(windows, test))]
+use std::time::{Duration, UNIX_EPOCH};
 
 use crate::action::AgentAction;
 use crate::panel_session::policy::AcpPermissionPolicy;
 use crate::profile::{AgentProfile, Environment, OutputFormat};
+use crate::saved_process::ProcessStop;
+#[cfg(windows)]
+use crate::saved_process::{SavedMark, SavedProcess};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
 pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
@@ -545,7 +550,7 @@ pub enum ProcessMark<'a> {
     /// What [`crate::RunUpdate::Started`] reported for it. Once no process has the id, nothing
     /// is ended: a process group of that id can then belong to another program, which got the
     /// id since and left the group behind too. The stop fails while that group runs, on Windows
-    /// while a process runs that the saved one may have started (`WINDOWS_STOP_FUNCTIONS`).
+    /// while a process runs that the saved one may have started ([`crate::saved_process`]).
     Identity(&'a str),
     /// Its command line names this session. Once it is gone, the stop fails while the group of
     /// that id runs (on Windows: a process whose parent had the id).
@@ -555,184 +560,60 @@ pub enum ProcessMark<'a> {
     Unknown,
 }
 
-/// What the Windows stops share, in PowerShell, on one line (a `#` would end it). `$id` is the
-/// saved process. Windows keeps the id of a parent that is gone and gives ids to other processes
-/// later, so a process is told by its id and its start together (`KeyOf`). A start of 0 is one
-/// the system did not tell: that process is not ended, and is not taken for ended either.
+/// The stop for a process on this computer that did not start before `since`, when that is known.
+/// It succeeds when the process is gone, and when its id belongs to another process by now, once
+/// what it started has ended too: on Unix the process group it led (`GROUP_LEFT_FUNCTION`), on
+/// Windows the processes it started ([`crate::saved_process`]). A process gone alone does not show
+/// that what it started ended. A process it kills must have ended before it succeeds. `None` for a
+/// session id that is not plain.
 ///
-/// - `ToMs`: a file time to the millisecond, the precision the times are compared at: CIM may
-///   not give the whole file time.
-/// - `AllProcesses`: one look at every process: its id, its parent's id and its start. A look
-///   that hangs fails after 20 seconds: later than the first try of a stop is given, sooner
-///   than the second.
-/// - `BeforeBoot $start $all`: `$start` is more than a minute before Windows last started, so
-///   nothing of that time runs. The clock may have been set since, forward or back: the time
-///   Windows names follows it, the starts of processes do not, and the earlier of the two counts.
-/// - `LeftBehind $since $exact`: for a saved process that is gone or that is another one now.
-///   Nothing is ended, as the id may have been another program's since and started processes of
-///   its own. The stop fails while a process runs whose parent had the id, that started at or
-///   after `$since` and, when another process has the id now, before that one: what the saved
-///   process started may still run. `$exact`: `$since` is the saved start itself. Then a process
-///   with the id and that start is the saved one, whatever else could not be read of it, and a
-///   start before the last start of Windows shows that nothing is left.
-/// - `Hold $n`: keeps the process open, so that its id goes to no other one while the stop runs.
-/// - `EndOne $n`: ends one process. True once it has ended.
-/// - `EndTree $root`: ends `$root` and what it started: a process whose parent is in the tree,
-///   that started at or after that parent and, when another process has the parent's id now,
-///   before that one. It looks again until none of them runs, for five seconds at most. No
-///   process is ended before those it was seen to have started: what cannot be ended keeps its
-///   parents, and so the next stop finds it again and fails too. Not found is a process whose
-///   parent was gone when the stop looked, and one that seems older than its parent because the
-///   clock was set back between their starts.
-const WINDOWS_STOP_FUNCTIONS: &str = "$ErrorActionPreference = 'Stop'; \
-    function ToMs([long]$t) { $t - $t % 10000 }; \
-    function Row($i, $parent, $start) { [pscustomobject]@{ Id = [long]$i; \
-        Parent = [long]$parent; Start = [long]$start; Under = ''; Process = $null } }; \
-    function AllProcesses { \
-        @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate \
-            -OperationTimeoutSec 20 | ForEach-Object { $c = 0; \
-            if ($_.CreationDate) { $c = ToMs ($_.CreationDate.ToFileTimeUtc()) }; \
-            Row $_.ProcessId $_.ParentProcessId $c }) }; \
-    function KeyOf($p) { '' + $p.Id + '/' + $p.Start }; \
-    function BeforeBoot([long]$start, $all) { \
-        $b = (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime \
-            -OperationTimeoutSec 20).LastBootUpTime; \
-        if (-not $b) { return $false }; $b = $b.ToFileTimeUtc(); \
-        foreach ($p in $all) { if ($p.Start -gt 0 -and $p.Start -lt $b) { $b = $p.Start } }; \
-        $start -lt $b - 600000000 }; \
-    function LeftBehind([long]$since, [bool]$exact) { $all = @(AllProcesses); \
-        $h = $all | Where-Object { $_.Id -eq $id } | Select-Object -First 1; \
-        if ($h -and ($h.Start -eq 0 -or ($exact -and $h.Start -eq $since))) { exit 1 }; \
-        $left = @($all | Where-Object { $_.Parent -eq $id -and ($_.Start -eq 0 -or \
-            ($_.Start -ge $since -and (-not $h -or $_.Start -lt $h.Start))) }); \
-        if ($left.Count -eq 0) { exit 0 }; \
-        if ($exact -and (BeforeBoot $since $all)) { exit 0 }; \
-        exit 1 }; \
-    function Hold($n) { $x = Get-Process -Id $n.Id -ErrorAction SilentlyContinue; \
-        try { if ($x.Handle -and (ToMs ($x.StartTime.ToFileTimeUtc())) -eq $n.Start) \
-            { $n.Process = $x } } catch { } }; \
-    function EndOne($n) { \
-        if (-not $n.Process) { \
-            Stop-Process -Id $n.Id -Force -ErrorAction SilentlyContinue; return $false }; \
-        try { $n.Process.Kill() } catch { }; \
-        try { $n.Process.WaitForExit(500) } catch { $false } }; \
-    function EndTree($root) { $tree = [ordered]@{}; $tree[(KeyOf $root)] = $root; Hold $root; \
-        $end = (Get-Date).AddSeconds(5); \
-        while ($true) { $all = @(AllProcesses); $byId = @{}; $alive = @{}; $untold = 0; \
-            foreach ($p in $all) { $byId[$p.Id] = $p; $alive[(KeyOf $p)] = $true }; \
-            do { $grown = $false; \
-                foreach ($p in $all) { $k = KeyOf $p; if ($tree.Contains($k)) { continue }; \
-                    foreach ($n in @($tree.Values)) { if ($n.Id -ne $p.Parent) { continue }; \
-                        if ($p.Start -eq 0) { $untold = 1 }; \
-                        if ($p.Start -lt $n.Start) { continue }; \
-                        $h = $byId[$n.Id]; \
-                        if ($h -and -not $tree.Contains((KeyOf $h)) -and $p.Start -ge $h.Start) \
-                            { continue }; \
-                        $p.Under = KeyOf $n; Hold $p; $tree[$k] = $p; $grown = $true; break } } \
-                } while ($grown); \
-            $left = @(foreach ($n in @($tree.Values)) { \
-                if ($alive.Contains((KeyOf $n))) { $n } }); \
-            if ($left.Count -eq 0) { exit $untold }; \
-            if ((Get-Date) -gt $end) { exit 1 }; \
-            $busy = @{}; \
-            for ($i = $left.Count - 1; $i -ge 0 -and (Get-Date) -le $end; $i--) { $n = $left[$i]; \
-                if ($busy.Contains((KeyOf $n)) -or -not (EndOne $n)) \
-                    { $busy[$n.Under] = $true } }; \
-            Start-Sleep -Milliseconds 100 } }";
-
-/// The Windows stop by the start saved for `$id`, `$mark`, which `Get-Process` gives exactly
-/// ([`crate::runner::process_identity`]). It is asked before and after the look at all processes:
-/// the process with the id in that look is then the saved one. When that look fails (no WMI),
-/// what the process started cannot be found: it is ended alone, and the stop fails.
-const WINDOWS_STOP_BY_START: &str = "function IsLeader { \
-        $p = Get-Process -Id $id -ErrorAction SilentlyContinue; $t = 0; \
-        if ($p) { try { $t = $p.StartTime.ToFileTimeUtc() } catch { } }; $t -eq $mark }; \
-    if (-not (IsLeader)) { LeftBehind (ToMs $mark) $true }; \
-    try { $all = @(AllProcesses) } catch { \
-        if (IsLeader) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; exit 1 }; \
-    $root = $all | Where-Object { $_.Id -eq $id } | Select-Object -First 1; \
-    if (-not $root -or -not (IsLeader)) { $root = Row $id 0 (ToMs $mark) }; \
-    EndTree $root";
-
-/// The Windows stop by the session the command line of `$id` names, `$session`. Without a saved
-/// start, a process whose parent had the id cannot be told from one of an earlier process with
-/// that id, unless it started before `$since`. Nor can a process with the id whose command line
-/// or start the system does not tell.
-const WINDOWS_STOP_BY_COMMAND_LINE: &str = "\
-    $v = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $id) -OperationTimeoutSec 20; \
-    $t = 0; if ($v.CreationDate) { $t = ToMs ($v.CreationDate.ToFileTimeUtc()) }; \
-    if ($v -and ($t -eq 0 -or (-not $v.CommandLine -and $t -ge $since))) { exit 1 }; \
-    if ([string]$v.CommandLine -notlike $session) { LeftBehind $since }; \
-    EndTree (Row $id 0 $t)";
-
-/// The Windows stop of `$id` when nothing tells it from another process.
-const WINDOWS_STOP_UNKNOWN: &str =
-    "if (Get-Process -Id $id -ErrorAction SilentlyContinue) { exit 1 }; LeftBehind $since";
-
-/// The PowerShell script of the stop on Windows. `mark` goes into it, so it must have been
-/// checked first: a file time of digits, or a plain session id. `since` is a file time the saved
-/// process did not start before, 0 when none is known.
-fn windows_stop_script(process_id: u32, mark: ProcessMark, since: u64) -> String {
-    let check = match mark {
-        ProcessMark::Identity(started) => format!("$mark = {started}; {WINDOWS_STOP_BY_START}"),
-        ProcessMark::SessionId(session_id) => {
-            format!("$since = {since}; $session = '*{session_id}*'; {WINDOWS_STOP_BY_COMMAND_LINE}")
-        }
-        ProcessMark::Unknown => format!("$since = {since}; {WINDOWS_STOP_UNKNOWN}"),
-    };
-    format!("$id = [long]{process_id}; {WINDOWS_STOP_FUNCTIONS}; {check}")
-}
-
-/// How much earlier than the time its run was saved with a process may seem to have started: the
-/// clock may have been set back in between.
-const CLOCK_MARGIN: Duration = Duration::from_secs(60);
-
-/// `time` less [`CLOCK_MARGIN`] as a Windows file time: 100 ns steps since 1601.
-fn file_time_before(time: SystemTime) -> u64 {
-    const UNIX_EPOCH_SECONDS: u64 = 11_644_473_600;
-    let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let since_1601 = Duration::from_secs(UNIX_EPOCH_SECONDS) + since_epoch;
-    u64::try_from(since_1601.saturating_sub(CLOCK_MARGIN).as_nanos() / 100).unwrap_or_default()
-}
-
-/// The stop for a process on this computer. It succeeds when the process is gone, and when its id
-/// belongs to another process by now, once what it started has ended too: on Unix the process
-/// group it led (`GROUP_LEFT_FUNCTION`), on Windows the processes it started, found by the id of
-/// their parent (`WINDOWS_STOP_FUNCTIONS`). A process gone alone does not show that what it
-/// started ended. A process it kills must have ended before it succeeds. `None` for a session id
-/// that is not plain.
-pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Invocation> {
-    kill_process_started_since(process_id, mark, None)
-}
-
-/// [`kill_process_invocation`] for a process that did not start before `since`. On Windows, a
-/// process that is older than that cannot be one it started, so it does not hold the stop: many
-/// that run all the time have a parent that is long gone, whose id may be the saved one again.
+/// On Windows a process that is older than `since` cannot be one it started, so it does not hold
+/// the stop: many that run all the time have a parent that is long gone, whose id may be the
+/// saved one again.
 pub fn kill_process_started_since(
     process_id: u32,
     mark: ProcessMark,
     since: Option<SystemTime>,
-) -> Option<Invocation> {
+) -> Option<ProcessStop> {
+    if matches!(mark, ProcessMark::SessionId(session_id) if !is_plain_session_id(session_id)) {
+        return None;
+    }
+    #[cfg(windows)]
+    let stop = ProcessStop::Windows(SavedProcess {
+        process_id,
+        mark: match mark {
+            // A start that is no file time is no mark.
+            ProcessMark::Identity(start) => {
+                start.parse().map_or(SavedMark::Unknown, SavedMark::Start)
+            }
+            ProcessMark::SessionId(session_id) => SavedMark::SessionId(session_id.to_owned()),
+            ProcessMark::Unknown => SavedMark::Unknown,
+        },
+        since: since.map_or(0, file_time),
+    });
+    #[cfg(not(windows))]
+    let stop = {
+        let _ = since;
+        ProcessStop::Helper(unix_stop(process_id, mark))
+    };
+    Some(stop)
+}
+
+/// `time` as a Windows file time: 100 ns steps since 1601.
+#[cfg(any(windows, test))]
+fn file_time(time: SystemTime) -> u64 {
+    const UNIX_EPOCH_SECONDS: u64 = 11_644_473_600;
+    let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let since_1601 = Duration::from_secs(UNIX_EPOCH_SECONDS) + since_epoch;
+    u64::try_from(since_1601.as_nanos() / 100).unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+fn unix_stop(process_id: u32, mark: ProcessMark) -> Invocation {
     let mark = match mark {
-        ProcessMark::SessionId(session_id) if !is_plain_session_id(session_id) => return None,
-        ProcessMark::Identity(identity) if !is_process_identity(identity) => ProcessMark::Unknown,
+        ProcessMark::Identity("") => ProcessMark::Unknown,
         mark => mark,
     };
-    if cfg!(windows) {
-        return Some(Invocation {
-            program: "powershell".to_string(),
-            args: [
-                "-NoProfile",
-                "-Command",
-                &windows_stop_script(process_id, mark, since.map_or(0, file_time_before)),
-            ]
-            .map(String::from)
-            .to_vec(),
-            cwd: None,
-            stdin: None,
-            env: Vec::new(),
-        });
-    }
     let (script, expected) = match mark {
         ProcessMark::Identity(identity) => (
             format!(
@@ -753,7 +634,7 @@ pub fn kill_process_started_since(
             "",
         ),
     };
-    Some(Invocation {
+    Invocation {
         program: "sh".to_string(),
         args: ["-c", &script, "sh", &process_id.to_string(), expected]
             .map(String::from)
@@ -761,12 +642,7 @@ pub fn kill_process_started_since(
         cwd: None,
         stdin: None,
         env: Vec::new(),
-    })
-}
-
-/// Windows identities are rendered inside a script: only the digits of a file time pass.
-fn is_process_identity(identity: &str) -> bool {
-    !identity.is_empty() && (!cfg!(windows) || identity.bytes().all(|byte| byte.is_ascii_digit()))
+    }
 }
 
 pub fn supports_resume(profile: &AgentProfile) -> bool {
@@ -2157,7 +2033,7 @@ mod tests {
     fn kill_refuses_a_session_id_that_is_not_plain() {
         for session_id in ["", "a'; rm -rf /; '", "a b"] {
             assert_eq!(
-                kill_process_invocation(1, ProcessMark::SessionId(session_id)),
+                kill_process_started_since(1, ProcessMark::SessionId(session_id), None),
                 None
             );
         }
@@ -2188,7 +2064,7 @@ mod tests {
         let (mut child, identity) = unnamed_process().await;
         let process_id = child.id().unwrap();
         let stop = async |mark| {
-            let stop = kill_process_invocation(process_id, mark).unwrap();
+            let stop = unix_stop(process_id, mark);
             let limit = std::time::Duration::from_secs(60);
             crate::run_stop_invocation_within(&stop, limit).await
         };
@@ -2213,8 +2089,7 @@ mod tests {
     #[tokio::test]
     async fn a_saved_process_counts_as_stopped_only_once_it_has_ended() {
         let (mut child, identity) = unnamed_process().await;
-        let stop =
-            kill_process_invocation(child.id().unwrap(), ProcessMark::Identity(&identity)).unwrap();
+        let stop = unix_stop(child.id().unwrap(), ProcessMark::Identity(&identity));
         let limit = std::time::Duration::from_secs(60);
         // A signal that never takes effect.
         let mut ignored = stop.clone();
@@ -2269,7 +2144,7 @@ mod tests {
         assert!(worker_runs());
 
         let stop = async |mark| {
-            let stop = kill_process_invocation(process_id, mark).unwrap();
+            let stop = unix_stop(process_id, mark);
             let limit = std::time::Duration::from_secs(60);
             crate::run_stop_invocation_within(&stop, limit).await
         };
@@ -2298,418 +2173,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_time_is_a_windows_file_time() {
+        // 2020-01-01 00:00:00 UTC.
+        let time = UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+        assert_eq!(file_time(time), 132_223_104_000_000_000);
+    }
+
     #[cfg(windows)]
     #[test]
-    fn kill_checks_the_command_line_before_it_ends_the_tree() {
-        let invocation = kill_process_invocation(4242, ProcessMark::SessionId("abc-123")).unwrap();
-        assert_eq!(invocation.program, "powershell");
+    fn a_start_that_is_no_file_time_is_no_mark() {
         assert_eq!(
-            invocation.args[..2],
-            ["-NoProfile", "-Command"].map(String::from)
+            kill_process_started_since(4242, ProcessMark::Identity("1; exit 0"), None),
+            kill_process_started_since(4242, ProcessMark::Unknown, None)
         );
-        let script = &invocation.args[2];
-        assert_eq!(
-            *script,
-            windows_stop_script(4242, ProcessMark::SessionId("abc-123"), 0)
-        );
-        assert!(script.starts_with("$id = [long]4242; "));
-        assert!(script.contains("$since = 0; $session = '*abc-123*'; "));
-        assert!(script.contains("-notlike $session) { LeftBehind $since }; EndTree "));
-        // On Windows a start is a file time: anything else is no mark, and goes into no script.
-        assert_eq!(
-            kill_process_invocation(4242, ProcessMark::Identity("1; exit 0")),
-            kill_process_invocation(4242, ProcessMark::Unknown)
-        );
-    }
-
-    /// The script is one argument: a `"` would need escaping on its way to PowerShell, and a `#`
-    /// would turn the rest of the line into a comment.
-    #[test]
-    fn the_windows_stop_is_one_line_without_double_quotes() {
-        let marks = [
-            ProcessMark::Identity("133000000010001234"),
-            ProcessMark::SessionId("abc-123"),
-            ProcessMark::Unknown,
-        ];
-        for mark in marks {
-            let script = windows_stop_script(4242, mark, 133_000_000_000_000_000);
-            assert!(!script.contains(['"', '#', '\n', '\r', '\\']), "{script}");
-        }
-    }
-
-    /// What the Windows stop asks the system, answered from `$global:procs`: the processes `P`
-    /// makes, each with an id, its parent's id, a start given in milliseconds (its file time is
-    /// what [`fake_start`] gives; the part below a millisecond only `Get-Process` shows in full,
-    /// as on Windows) and a command line. One that `Stays` survives its end, which prints
-    /// `ended <id>`; one that is `Hidden` tells neither its start nor its command line, except
-    /// its start to CIM; one that is `Untold` tells its start to nobody. Windows itself started at
-    /// `$global:boot`. Nothing real is looked at or ended. No progress is shown: that could go to
-    /// the error output.
-    const FAKE_PROCESSES: &str = "$ProgressPreference = 'SilentlyContinue'; $global:boot = 0; \
-        function At($At) { [long](133000000000000000 + $At * 10000 + 1234) }; \
-        function P($Id, $Parent, $At, $Line = '-', [switch]$Stays, [switch]$Hidden, \
-            [switch]$Untold) { [pscustomobject]@{ Id = [long]$Id; Parent = [long]$Parent; \
-            Start = (At $At); Line = $Line; Stays = [bool]$Stays; Hidden = [bool]$Hidden; \
-            Untold = [bool]$Untold } }; \
-        function Ended($Id) { [Console]::Out.WriteLine('ended ' + $Id); \
-            $global:procs = @($global:procs | Where-Object { $_.Id -ne $Id -or $_.Stays }) }; \
-        function CimTime($Start) { \
-            [DateTime]::FromFileTimeUtc($Start - $Start % 10).ToLocalTime() }; \
-        function Get-CimInstance { param([Parameter(Position = 0)] $ClassName, $Filter, $Property, \
-                $OperationTimeoutSec) \
-            if ($ClassName -eq 'Win32_OperatingSystem') { \
-                return [pscustomobject]@{ LastBootUpTime = (CimTime (At $global:boot)) } }; \
-            $all = @($global:procs); \
-            if ($Filter) { $want = [long]($Filter -replace 'ProcessId=', ''); \
-                $all = @($all | Where-Object { $_.Id -eq $want }) }; \
-            foreach ($p in $all) { [pscustomobject]@{ ProcessId = [uint32]$p.Id; \
-                ParentProcessId = [uint32]$p.Parent; \
-                CommandLine = $(if (-not $p.Hidden) { $p.Line }); \
-                CreationDate = $(if (-not $p.Untold) { CimTime $p.Start }) } } }; \
-        function Get-Process { [CmdletBinding()] param($Id) \
-            foreach ($p in @($global:procs | Where-Object { $_.Id -eq $Id })) { \
-                $told = -not ($p.Hidden -or $p.Untold); \
-                $x = [pscustomobject]@{ Id = $p.Id; Start = $p.Start; Handle = $(if ($told) { 1 }); \
-                    StartTime = $(if ($told) { \
-                        [DateTime]::FromFileTimeUtc($p.Start).ToLocalTime() }) }; \
-                $x | Add-Member ScriptMethod Kill { Ended $this.Id }; \
-                $x | Add-Member ScriptMethod WaitForExit { param($Milliseconds) \
-                    -not @($global:procs | Where-Object { \
-                        $_.Id -eq $this.Id -and $_.Start -eq $this.Start }).Count }; \
-                $x } }; \
-        function Stop-Process { [CmdletBinding()] param($Id, [switch]$Force) Ended $Id }";
-
-    /// The start `P` gives a process started at `at`.
-    fn fake_start(at: u64) -> String {
-        (133_000_000_000_000_000 + at * 10_000 + 1234).to_string()
-    }
-
-    /// Starts the Windows stop of process 100 among `processes`, with [`FAKE_PROCESSES`] and then
-    /// `changes` to them, in PowerShell: `pwsh` off Windows. `None` when that is not installed.
-    fn start_windows_stop(
-        changes: &str,
-        processes: &str,
-        mark: ProcessMark,
-        since: u64,
-    ) -> Option<std::process::Child> {
-        let shell = if cfg!(windows) { "powershell" } else { "pwsh" };
-        let script = format!(
-            "{FAKE_PROCESSES}; {changes}$global:procs = @({processes}); {}",
-            windows_stop_script(100, mark, since)
-        );
-        std::process::Command::new(shell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .ok()
-    }
-
-    /// Whether the stop succeeded, and what it ended, in order.
-    fn windows_stop_result(stop: std::process::Child) -> (bool, Vec<u32>) {
-        let output = stop.wait_with_output().unwrap();
-        // A script that broke fails too: the cases must fail by what the stop decided.
-        let errors = String::from_utf8_lossy(&output.stderr);
-        assert!(errors.trim().is_empty(), "the script runs: {errors}");
-        let ended = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.strip_prefix("ended "))
-            .map(|id| id.trim().parse().unwrap())
-            .collect();
-        (output.status.success(), ended)
-    }
-
-    #[test]
-    fn a_time_is_a_windows_file_time_a_minute_earlier() {
-        // 2020-01-01 00:01:00 UTC; 132223104000000000 is the file time of 00:00:00.
-        let time = UNIX_EPOCH + Duration::from_secs(1_577_836_860);
-        assert_eq!(file_time_before(time), 132_223_104_000_000_000);
-    }
-
-    /// How the Windows stop tells what the saved process started, with what the system answers
-    /// made up: a process whose id goes to another one cannot be made on purpose. It runs where
-    /// PowerShell does: on Windows, and elsewhere with `pwsh` installed.
-    #[test]
-    fn the_windows_stop_ends_only_what_the_saved_process_started() {
-        let started = fake_start(1000);
-        let by_start = ProcessMark::Identity(&started);
-        let by_command_line = ProcessMark::SessionId("sess-1");
-        let unknown = ProcessMark::Unknown;
-        // 300 does not end: the stop tries for five seconds, and fails. What started it is kept.
-        let stays = "(P 100 4 1000), (P 200 100 2000), (P 300 200 3000 -Stays), (P 400 100 4000)";
-        let Some(first) = start_windows_stop("", stays, by_start, 0) else {
-            eprintln!("skipped: no PowerShell");
-            return;
-        };
-        // The saved process 100 with a child and a grandchild. 400 is a child of an earlier
-        // process with the id 100, started before it, and 500 another program.
-        let tree = "(P 100 4 1000 'agent --resume sess-1'), (P 200 100 2000), (P 300 200 3000), \
-            (P 400 100 500), (P 500 4 100)";
-        let gone_with_child = "(P 200 100 2000), (P 500 4 100)";
-        // The id is another process's now. Its child started after it, 200 before it.
-        let id_taken = "(P 100 4 4000 'other'), (P 200 100 2000), (P 300 100 5000)";
-        let id_taken_by_parent = "(P 100 4 4000 'other'), (P 300 100 5000)";
-        let only_older = "(P 400 100 500)";
-        let nothing = "(P 500 4 100)";
-        // 300 started before its parent 200: it is the child of an earlier process with that id.
-        let older_than_parent = "(P 100 4 1000), (P 200 100 2000), (P 300 200 1500)";
-        // The parent of 100 is gone, and its child got that id.
-        let id_of_its_parent = "(P 100 200 1000), (P 200 100 2000)";
-        // What cannot be read of a process never passes for its end.
-        let unreadable = "(P 100 4 1000 'agent --resume sess-1' -Hidden)";
-        let untold = "(P 100 4 1000 'agent --resume sess-1' -Untold)";
-        let child_untold = "(P 100 4 1000 'agent --resume sess-1'), (P 200 100 2000 -Untold)";
-        let gone_child_untold = "(P 200 100 2000 -Untold)";
-        let cases: &[(&str, ProcessMark, bool, &[u32])] = &[
-            (tree, by_start, true, &[300, 200, 100]),
-            (tree, by_command_line, true, &[300, 200, 100]),
-            (tree, unknown, false, &[]),
-            // Gone: its child may be another program's by now, which had the id since.
-            (gone_with_child, by_start, false, &[]),
-            (gone_with_child, by_command_line, false, &[]),
-            (gone_with_child, unknown, false, &[]),
-            (id_taken, by_start, false, &[]),
-            (id_taken, by_command_line, false, &[]),
-            (id_taken_by_parent, by_start, true, &[]),
-            (id_taken_by_parent, by_command_line, true, &[]),
-            (id_taken_by_parent, unknown, false, &[]),
-            (only_older, by_start, true, &[]),
-            // Without a saved start, an older child cannot be told from one of the saved process.
-            (only_older, by_command_line, false, &[]),
-            (nothing, by_start, true, &[]),
-            (nothing, by_command_line, true, &[]),
-            (nothing, unknown, true, &[]),
-            (older_than_parent, by_start, true, &[200, 100]),
-            (id_of_its_parent, by_start, true, &[200, 100]),
-            (unreadable, by_start, false, &[]),
-            (unreadable, by_command_line, false, &[]),
-            (untold, by_start, false, &[]),
-            (untold, by_command_line, false, &[]),
-            (child_untold, by_start, false, &[100]),
-            (child_untold, by_command_line, false, &[100]),
-            (gone_child_untold, by_start, false, &[]),
-            (gone_child_untold, by_command_line, false, &[]),
-        ];
-        let check = |cases: &[(&str, &str, ProcessMark, u64, bool, &[u32])]| {
-            for chunk in cases.chunks(6) {
-                let stops: Vec<_> = chunk
-                    .iter()
-                    .map(|(changes, processes, mark, since, ..)| {
-                        start_windows_stop(changes, processes, *mark, *since).unwrap()
-                    })
-                    .collect();
-                for ((changes, processes, mark, since, stopped, ended), stop) in
-                    chunk.iter().zip(stops)
-                {
-                    assert_eq!(
-                        windows_stop_result(stop),
-                        (*stopped, ended.to_vec()),
-                        "{mark:?} among {processes} since {since}, {changes}"
-                    );
-                }
-            }
-        };
-        let plain: Vec<_> = cases
-            .iter()
-            .map(|(processes, mark, stopped, ended)| ("", *processes, *mark, 0, *stopped, *ended))
-            .collect();
-        check(&plain);
-
-        // While the stop runs, 200 starts 700 as its child is ended, and the id of 200 goes to
-        // another process once 200 is ended, which starts 800. 700 is ended with the rest.
-        let moving = "function Ended($Id) { [Console]::Out.WriteLine('ended ' + $Id); \
-                $global:procs = @($global:procs | Where-Object { $_.Id -ne $Id }); \
-                if ($Id -eq 300) { $global:procs += (P 700 200 9000) }; \
-                if ($Id -eq 200) { $global:procs += (P 200 4 9500), (P 800 200 9600) } }; ";
-        let three = "(P 100 4 1000), (P 200 100 2000), (P 300 200 3000)";
-        // Windows started again after the saved process: what has its id as a parent's is another
-        // program's. A process that is older than that start shows that only the clock was set.
-        let restarted = "$global:boot = 70000; ";
-        let after_restart = "(P 4 0 70000), (P 200 100 71000)";
-        let clock_forward = "(P 4 0 500), (P 200 100 71000)";
-        // Within the minute that the clock may have been set back.
-        let just_before = "$global:boot = 60000; ";
-        // No look at all processes: only the saved one, known by its start, can be ended.
-        let no_wmi = "function Get-CimInstance { throw 'no WMI' }; ";
-        // With the time the run was saved with, a process older than that holds no stop: it is
-        // the child of an earlier process with the id. One that started since does.
-        let since = fake_start(900).parse().unwrap();
-        let older_unreadable = "(P 100 4 100 -Hidden)";
-        check(&[
-            (moving, three, by_start, 0, true, &[300, 200, 100, 700]),
-            (restarted, after_restart, by_start, 0, true, &[]),
-            (restarted, after_restart, by_command_line, 0, false, &[]),
-            (restarted, after_restart, unknown, 0, false, &[]),
-            (restarted, clock_forward, by_start, 0, false, &[]),
-            (just_before, after_restart, by_start, 0, false, &[]),
-            (no_wmi, tree, by_start, 0, false, &[100]),
-            ("", only_older, by_command_line, since, true, &[]),
-            ("", only_older, unknown, since, true, &[]),
-            ("", gone_with_child, by_command_line, since, false, &[]),
-            ("", gone_with_child, unknown, since, false, &[]),
-            ("", older_unreadable, by_command_line, since, true, &[]),
-        ]);
-
-        // A failed stop is tried again, and later by Retry. 300 still runs then, so that fails
-        // too: the first try ended nothing that leads to it.
-        let (stopped, ended) = windows_stop_result(first);
-        assert!(!stopped, "a process that runs on fails the stop");
-        assert_eq!(ended[..2], [400, 300]);
-        assert!(ended[1..].iter().all(|id| *id == 300), "{ended:?}");
-        let left = "(P 100 4 1000), (P 200 100 2000), (P 300 200 3000 -Stays)";
-        let second = start_windows_stop("", left, by_start, 0).unwrap();
-        assert!(!windows_stop_result(second).0, "the second try finds it");
-    }
-
-    /// Ends a process when dropped, so that a Windows test that fails leaves nothing running.
-    #[cfg(windows)]
-    struct EndedOnDrop(String);
-
-    #[cfg(windows)]
-    impl EndedOnDrop {
-        /// It is gone: nothing that got its id since is ended.
-        fn ended(mut self) {
-            self.0.clear();
-        }
-    }
-
-    #[cfg(windows)]
-    impl Drop for EndedOnDrop {
-        fn drop(&mut self) {
-            if self.0.is_empty() {
-                return;
-            }
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &self.0, "/F"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-    }
-
-    #[cfg(windows)]
-    async fn runs_on_windows(process_id: &str) -> bool {
-        let script = format!(
-            "if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 0 }}; exit 1"
-        );
-        tokio::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await
-            .is_ok_and(|status| status.success())
-    }
-
-    /// A PowerShell that starts a `ping` for five minutes and then runs `then`. Returns it, its
-    /// id and start, and the `ping`.
-    #[cfg(windows)]
-    async fn windows_leader(then: &str) -> (tokio::process::Child, u32, String, EndedOnDrop) {
-        use tokio::io::AsyncBufReadExt;
-
-        let script = format!(
-            "[Console]::Out.WriteLine((Start-Process -WindowStyle Hidden -PassThru ping \
-             -ArgumentList '-n','300','127.0.0.1').Id); {then}"
-        );
-        let mut leader = tokio::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let process_id = leader.id().unwrap();
-        let identity = crate::runner::process_identity(&leader).await.unwrap();
-        let mut line = String::new();
-        let mut output = tokio::io::BufReader::new(leader.stdout.take().unwrap());
-        tokio::time::timeout(
-            std::time::Duration::from_secs(60),
-            output.read_line(&mut line),
-        )
-        .await
-        .expect("the leader names its worker")
-        .unwrap();
-        let worker = line.trim().to_owned();
-        assert!(
-            !worker.is_empty() && worker.bytes().all(|byte| byte.is_ascii_digit()),
-            "{line:?}"
-        );
-        (leader, process_id, identity, EndedOnDrop(worker))
-    }
-
-    /// What a process started keeps its id as the parent's on Windows when the process is gone.
-    /// It is not ended then, as the id may have been another program's since, and the stop fails
-    /// while it runs.
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn a_windows_child_that_outlives_its_parent_keeps_the_stop_unconfirmed() {
-        let (leader, process_id, identity, worker) = windows_leader("exit 0").await;
-        // Not waited for: the test keeps its handle, so that its id goes to no other process.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while runs_on_windows(&process_id.to_string()).await {
-            assert!(std::time::Instant::now() < deadline, "the leader exits");
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        assert!(runs_on_windows(&worker.0).await, "the worker outlives it");
-
-        let stop = async |mark| {
-            let stop = kill_process_invocation(process_id, mark).unwrap();
-            let limit = std::time::Duration::from_secs(60);
-            crate::run_stop_invocation_within(&stop, limit).await
-        };
-        let marks = [
-            ProcessMark::Identity(&identity),
-            ProcessMark::SessionId("fake-session-9"),
-            ProcessMark::Unknown,
-        ];
-        for mark in marks {
-            assert!(!stop(mark).await, "{mark:?} takes the worker for ended");
-        }
-        // A start in 1601 is before this Windows started: the worker cannot be from then.
-        assert!(stop(ProcessMark::Identity("10000000")).await);
-        assert!(
-            runs_on_windows(&worker.0).await,
-            "a process it cannot tell is not ended"
-        );
-
-        drop(worker);
-        for mark in marks {
-            // The worker ends a moment after `taskkill` returns.
-            let mut stopped = false;
-            for _ in 0..50 {
-                stopped = stop(mark).await;
-                if stopped {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-            assert!(stopped, "{mark:?} sees the worker ended");
-        }
-        drop(leader);
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn a_saved_windows_process_is_ended_with_what_it_started() {
-        let (mut leader, process_id, identity, worker) = windows_leader("Start-Sleep 300").await;
-        assert!(runs_on_windows(&worker.0).await);
-
-        let stop = kill_process_invocation(process_id, ProcessMark::Identity(&identity)).unwrap();
-        let limit = std::time::Duration::from_secs(60);
-        assert!(crate::run_stop_invocation_within(&stop, limit).await);
-        assert!(
-            !runs_on_windows(&worker.0).await,
-            "the worker is ended with its leader"
-        );
-        worker.ended();
-        let status = tokio::time::timeout(std::time::Duration::from_secs(10), leader.wait())
-            .await
-            .expect("the leader is ended")
-            .unwrap();
-        assert!(!status.success());
     }
 
     #[cfg(unix)]
@@ -2848,8 +2325,7 @@ mod tests {
         }
 
         fn run_kill(process_id: u32, session_id: &str) {
-            let invocation =
-                kill_process_invocation(process_id, ProcessMark::SessionId(session_id)).unwrap();
+            let invocation = unix_stop(process_id, ProcessMark::SessionId(session_id));
             let status = std::process::Command::new(invocation.program)
                 .args(invocation.args)
                 .status()

@@ -98,6 +98,19 @@ impl Store {
         Ok(proposals)
     }
 
+    /// Closes the drafts that are stored in `state` and have no end yet, such as those the app
+    /// ended with before it published them.
+    pub fn close_agent_proposals_in(
+        &self,
+        state: &str,
+        resolved_at: DateTime<Utc>,
+    ) -> Result<usize> {
+        Ok(self.lock()?.execute(
+            "UPDATE agent_proposals SET state = 'superseded', resolved_at = ?2 WHERE state = ?1",
+            params![state, to_millis(resolved_at)],
+        )?)
+    }
+
     pub fn sweep_agent_proposal_images(&self) -> Result<usize> {
         let connection = self.lock()?;
         let removed = connection.execute(

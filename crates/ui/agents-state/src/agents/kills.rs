@@ -1,16 +1,16 @@
 use std::time::Duration;
 
-use agents::{AgentSettings, Invocation};
+use agents::{AgentSettings, ProcessStop};
 
 use super::runs::AgentRun;
 use crate::runtime;
 
-/// How long the second attempt of a stop may take: a distro or PowerShell may still be starting.
+/// How long the second attempt of a stop helper may take: a distro may still be starting.
 const RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The command that ends the process `run` started, whatever became of its agent since: inside
 /// the distro for a WSL launch, by process id otherwise. `None` when there is nothing to stop.
-pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
+pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<ProcessStop> {
     let launch_id = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
     let in_distro = match &run.launched_as {
         Some(launched) => {
@@ -26,7 +26,7 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocatio
                 agents::wsl_run_stop_invocation(&agent.environment, false, launch_id)
             }),
     };
-    in_distro.or_else(|| {
+    in_distro.map(ProcessStop::Helper).or_else(|| {
         let mark = match &run.process_identity {
             Some(identity) => agents::ProcessMark::Identity(identity),
             // A recorded launch whose start was not told: the app ended while it was looked up,
@@ -45,16 +45,13 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocatio
 }
 
 /// True when the stop, if one is needed, confirmed that the process is gone.
-pub async fn execute(stop: Option<Invocation>) -> bool {
+pub async fn execute(stop: Option<ProcessStop>) -> bool {
     let Some(stop) = stop else {
         return true;
     };
-    runtime::spawn(async move {
-        agents::run_stop_invocation(&stop).await
-            || agents::run_stop_invocation_within(&stop, RETRY_TIMEOUT).await
-    })
-    .await
-    .unwrap_or(false)
+    runtime::spawn(async move { stop.run(RETRY_TIMEOUT).await })
+        .await
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -120,7 +117,7 @@ mod tests {
         });
         assert_eq!(
             stop_of(&run),
-            agents::wsl_run_stop_invocation(&wsl, true, "launch-marker-2")
+            agents::wsl_run_stop_invocation(&wsl, true, "launch-marker-2").map(ProcessStop::Helper)
         );
     }
 }

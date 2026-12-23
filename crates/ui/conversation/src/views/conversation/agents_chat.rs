@@ -201,7 +201,7 @@ pub(super) fn follow_panel_store(store: &Arc<store::Store>, cx: &mut App) {
         cx.spawn(async move |cx| {
             let mut confirmed = true;
             for process in &left.processes {
-                confirmed &= crate::agents::kills::execute(process.stop_invocation()).await;
+                confirmed &= crate::agents::kills::execute(process.stop()).await;
             }
             cx.update(|cx| {
                 cx.default_global::<PanelSessionRegistry>()

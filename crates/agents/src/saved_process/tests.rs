@@ -1,0 +1,405 @@
+use super::*;
+
+/// The time process starts are counted from here, so that they have a minute before them.
+const BASE: u64 = 1_000 * SECOND;
+
+/// A system made up of processes `(id, parent, second of its start)`. Nothing real is looked at
+/// or ended.
+#[derive(Default)]
+struct Fake {
+    runs: Vec<Seen>,
+    /// The ids of those that cannot be ended.
+    stay: Vec<u32>,
+    /// The ids of those whose command line names the session, and of those that hide theirs.
+    named: Vec<u32>,
+    hidden: Vec<u32>,
+    /// The second Windows started at.
+    started: u64,
+    /// What starts when the process with the id ends.
+    then: Vec<(u32, Seen)>,
+    looks_fail: bool,
+    ended: Vec<u32>,
+    waits: u32,
+}
+
+fn seen((id, parent, second): (u32, u32, u64)) -> Seen {
+    Seen {
+        id,
+        parent,
+        start: BASE + second * SECOND,
+    }
+}
+
+impl Fake {
+    fn of(processes: &[(u32, u32, u64)]) -> Self {
+        Self {
+            runs: processes.iter().copied().map(seen).collect(),
+            ..Self::default()
+        }
+    }
+
+    fn ids(&self) -> Vec<u32> {
+        self.runs.iter().map(|process| process.id).collect()
+    }
+}
+
+impl System for Fake {
+    type Held = Seen;
+
+    fn look(&mut self) -> Option<Vec<Seen>> {
+        (!self.looks_fail).then(|| self.runs.clone())
+    }
+
+    fn started(&mut self) -> u64 {
+        BASE + self.started * SECOND
+    }
+
+    fn hold(&mut self, process: &Seen) -> Option<Seen> {
+        self.runs.contains(process).then_some(*process)
+    }
+
+    fn names(&mut self, process: &Seen, session_id: &str) -> Option<bool> {
+        assert_eq!(session_id, "sess-1");
+        (!self.hidden.contains(&process.id)).then(|| self.named.contains(&process.id))
+    }
+
+    fn end(&mut self, process: &Seen) -> bool {
+        if self.stay.contains(&process.id) {
+            return false;
+        }
+        if self.runs.contains(process) {
+            self.ended.push(process.id);
+            self.runs.retain(|other| other != process);
+            for (id, starts) in &self.then {
+                if *id == process.id {
+                    self.runs.push(*starts);
+                }
+            }
+        }
+        true
+    }
+
+    fn wait(&mut self) -> bool {
+        self.waits += 1;
+        self.waits < 5
+    }
+}
+
+/// The stop of the saved process 100, which started at second 100.
+fn stop(mark: &SavedMark, since: u64, fake: &mut Fake) -> bool {
+    let saved = SavedProcess {
+        process_id: 100,
+        mark: mark.clone(),
+        since,
+    };
+    saved.end(fake)
+}
+
+fn by_start() -> SavedMark {
+    SavedMark::Start(BASE + 100 * SECOND)
+}
+
+fn by_session() -> SavedMark {
+    SavedMark::SessionId("sess-1".to_owned())
+}
+
+#[test]
+fn a_windows_stop_ends_only_what_the_saved_process_started() {
+    // 100 with a child and a grandchild. 400 is a child of an earlier process with the id 100,
+    // 500 another program.
+    let tree = &[
+        (100, 4, 100),
+        (200, 100, 200),
+        (300, 200, 300),
+        (400, 100, 50),
+        (500, 4, 10),
+    ][..];
+    let gone_with_child = &[(200, 100, 200), (500, 4, 10)][..];
+    // The id is another process's now. 300 is its child, 200 is from before it.
+    let id_taken = &[(100, 4, 400), (200, 100, 200), (300, 100, 500)][..];
+    let id_taken_by_parent = &[(100, 4, 400), (300, 100, 500)][..];
+    let only_older = &[(400, 100, 50)][..];
+    let nothing = &[(500, 4, 10)][..];
+    // 300 is older than its parent 200: the child of an earlier process with that id.
+    let older_than_parent = &[(100, 4, 100), (200, 100, 200), (300, 200, 150)][..];
+    // The parent of 100 is gone, and its child got that id.
+    let id_of_its_parent = &[(100, 200, 100), (200, 100, 200)][..];
+    // The app itself, started by the agent, with a child of its own.
+    let app = std::process::id();
+    let with_app = &[(100, 4, 100), (app, 100, 200), (300, app, 300)][..];
+    let app_left = &[(app, 100, 200)][..];
+    let unknown = || SavedMark::Unknown;
+    type Case<'a> = (&'a [(u32, u32, u64)], SavedMark, bool, &'a [u32]);
+    let cases: &[Case] = &[
+        (tree, by_start(), true, &[300, 200, 100]),
+        (tree, by_session(), true, &[300, 200, 100]),
+        (tree, unknown(), false, &[]),
+        // Gone: its child may be another program's, which had the id since.
+        (gone_with_child, by_start(), false, &[]),
+        (gone_with_child, by_session(), false, &[]),
+        (gone_with_child, unknown(), false, &[]),
+        (id_taken, by_start(), false, &[]),
+        (id_taken_by_parent, by_start(), true, &[]),
+        (id_taken_by_parent, unknown(), false, &[]),
+        (only_older, by_start(), true, &[]),
+        // Without a time to compare with, an older child cannot be told from one of its own.
+        (only_older, by_session(), false, &[]),
+        (nothing, by_start(), true, &[]),
+        (nothing, by_session(), true, &[]),
+        (nothing, unknown(), true, &[]),
+        (older_than_parent, by_start(), true, &[200, 100]),
+        (id_of_its_parent, by_start(), true, &[200, 100]),
+        (with_app, by_start(), true, &[100]),
+        (app_left, by_start(), true, &[]),
+    ];
+    for (processes, mark, stopped, ended) in cases {
+        let mut fake = Fake::of(processes);
+        // The process with the id names the session, unless it is another one now.
+        if processes.contains(&(100, 4, 100)) {
+            fake.named.push(100);
+        }
+        assert_eq!(
+            (stop(mark, 0, &mut fake), fake.ended.as_slice()),
+            (*stopped, *ended),
+            "{mark:?} among {processes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_windows_stop_without_a_saved_start_goes_by_the_time_of_the_run() {
+    let since = BASE + 100 * SECOND;
+    for mark in [by_session(), SavedMark::Unknown] {
+        // More than a minute older than the run: from an earlier process with the id.
+        let mut fake = Fake::of(&[(400, 100, 30)]);
+        assert!(stop(&mark, since, &mut fake), "{mark:?}");
+        // Within the minute the clock may have been set back, or since.
+        for second in [60, 200] {
+            let mut fake = Fake::of(&[(200, 100, second)]);
+            assert!(!stop(&mark, since, &mut fake), "{mark:?} at {second}");
+            assert!(fake.ended.is_empty());
+        }
+    }
+    // A command line that cannot be read may be the saved one's, unless that is too old.
+    for (second, stopped) in [(100, false), (30, true)] {
+        let mut fake = Fake::of(&[(100, 4, second)]);
+        fake.hidden.push(100);
+        assert_eq!(stop(&by_session(), since, &mut fake), stopped);
+        assert!(fake.ended.is_empty());
+    }
+}
+
+/// The user's Retry runs the same stop again: it must not take for gone what the first one could
+/// not end.
+#[test]
+fn a_windows_stop_tried_again_still_finds_what_could_not_be_ended() {
+    let mut fake = Fake::of(&[
+        (100, 4, 100),
+        (200, 100, 200),
+        (300, 200, 300),
+        (400, 100, 400),
+    ]);
+    fake.stay.push(300);
+    assert!(!stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ended, [400], "what leads to 300 is kept");
+    fake.waits = 0;
+    assert!(!stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ids(), [100, 200, 300]);
+    // It ends in the end, and so does the rest.
+    fake.stay.clear();
+    fake.waits = 0;
+    assert!(stop(&by_start(), 0, &mut fake));
+    assert!(fake.runs.is_empty());
+}
+
+#[test]
+fn a_windows_stop_ends_what_starts_while_it_runs() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 200, 300)]);
+    // 200 starts 700 as its child ends. Another program gets the id of 200 and starts 800.
+    fake.then = vec![
+        (300, seen((700, 200, 900))),
+        (200, seen((200, 4, 950))),
+        (200, seen((800, 200, 960))),
+    ];
+    assert!(stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ended, [300, 200, 100, 700]);
+    assert_eq!(fake.ids(), [200, 800]);
+}
+
+#[test]
+fn nothing_of_a_saved_process_is_left_once_windows_started_again() {
+    // 200 is another program's: the saved process ran before Windows started at 900.
+    let after = &[(4, 0, 900), (200, 100, 910)][..];
+    let cases = [
+        (after, 900, by_start(), true),
+        // Without its start nothing shows when it ran.
+        (after, 900, by_session(), false),
+        (after, 900, SavedMark::Unknown, false),
+        // Within the minute that the clock may have been set back.
+        (&[(4, 0, 150), (200, 100, 910)], 150, by_start(), false),
+        // Set forward: Windows started at 90 by the clock of then.
+        (&[(4, 0, 90), (200, 100, 910)], 900, by_start(), false),
+        // Set back: by the clock of now, Windows started at 90.
+        (after, 90, by_start(), false),
+    ];
+    for (processes, started, mark, stopped) in cases {
+        let mut fake = Fake::of(processes);
+        fake.started = started;
+        assert_eq!(
+            stop(&mark, 0, &mut fake),
+            stopped,
+            "{mark:?} among {processes:?}, started at {started}"
+        );
+        assert!(fake.ended.is_empty());
+    }
+}
+
+#[test]
+fn a_windows_stop_that_cannot_look_is_not_confirmed() {
+    let mut fake = Fake {
+        looks_fail: true,
+        ..Fake::default()
+    };
+    for mark in [by_start(), by_session(), SavedMark::Unknown] {
+        assert!(!stop(&mark, 0, &mut fake), "{mark:?}");
+    }
+}
+
+#[cfg(windows)]
+mod on_windows {
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use tokio::io::AsyncBufReadExt;
+
+    use super::super::system::Windows;
+    use super::*;
+    use crate::{ProcessMark, kill_process_started_since};
+
+    /// Ends a process when dropped, so that a test that fails leaves nothing running.
+    struct EndedOnDrop(Seen);
+
+    impl EndedOnDrop {
+        fn runs(&self) -> bool {
+            Windows::default().look().unwrap().contains(&self.0)
+        }
+    }
+
+    impl Drop for EndedOnDrop {
+        fn drop(&mut self) {
+            let mut system = Windows::default();
+            if let Some(held) = system.hold(&self.0) {
+                system.end(&held);
+            }
+        }
+    }
+
+    /// A PowerShell that starts another one that starts a `ping` for five minutes, and then runs
+    /// `then`. Returns it, its id and start, and the two it started.
+    async fn leader(then: &str) -> (tokio::process::Child, u32, String, Vec<EndedOnDrop>) {
+        let middle = "Start-Process -WindowStyle Hidden ping -ArgumentList '-n','300','127.0.0.1'; \
+            Start-Sleep 300";
+        let script = format!(
+            "[Console]::Out.WriteLine((Start-Process -WindowStyle Hidden -PassThru powershell \
+             -ArgumentList '-NoProfile','-Command',\"{middle}\").Id); {then}"
+        );
+        let mut leader = tokio::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let process_id = leader.id().unwrap();
+        let identity = crate::runner::process_identity(&leader).await.unwrap();
+        let mut line = String::new();
+        let mut output = tokio::io::BufReader::new(leader.stdout.take().unwrap());
+        tokio::time::timeout(Duration::from_secs(60), output.read_line(&mut line))
+            .await
+            .expect("the leader names what it started")
+            .unwrap();
+        let middle: u32 = line.trim().parse().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let started = loop {
+            let all = Windows::default().look().unwrap();
+            let middle = all.iter().find(|process| process.id == middle);
+            let ping = middle.and_then(|middle| {
+                all.iter()
+                    .find(|other| other.parent == middle.id && other.start >= middle.start)
+            });
+            if let (Some(middle), Some(ping)) = (middle, ping) {
+                // `conhost` may come before the `ping`: wait until both would be there.
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                break vec![EndedOnDrop(*middle), EndedOnDrop(*ping)];
+            }
+            assert!(std::time::Instant::now() < deadline, "the ping starts");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        (leader, process_id, identity, started)
+    }
+
+    async fn stop(process_id: u32, mark: ProcessMark<'_>) -> bool {
+        let stop = kill_process_started_since(process_id, mark, None).unwrap();
+        stop.run(Duration::from_secs(30)).await
+    }
+
+    /// Nothing is ended once the saved process is gone, as its id may have been another
+    /// program's since, and the stop fails while what it started runs.
+    #[tokio::test]
+    async fn a_child_that_outlives_its_parent_keeps_the_stop_unconfirmed() {
+        // The test keeps its handle, so that its id goes to no other process.
+        let (mut leader, process_id, identity, started) = leader("exit 0").await;
+        tokio::time::timeout(Duration::from_secs(60), leader.wait())
+            .await
+            .expect("the leader exits")
+            .unwrap();
+        let marks = [
+            ProcessMark::Identity(&identity),
+            ProcessMark::SessionId("fake-session-9"),
+            ProcessMark::Unknown,
+        ];
+        for mark in marks {
+            assert!(!stop(process_id, mark).await, "{mark:?}");
+        }
+        // A start in 1601 is before Windows last started: the child cannot be from then.
+        assert!(stop(process_id, ProcessMark::Identity("10000000")).await);
+        assert!(started.iter().all(EndedOnDrop::runs), "nothing was ended");
+        drop(started);
+        for mark in marks {
+            assert!(stop(process_id, mark).await, "{mark:?} sees them ended");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_process_is_ended_with_all_it_started() {
+        // Its command line names the session, as an agent's does.
+        let (mut leader, process_id, identity, started) =
+            leader("$session = 'fake-session-9'; Start-Sleep 300").await;
+        assert!(started.iter().all(EndedOnDrop::runs));
+        // Another start, or a session it does not name: it is another process.
+        let other = (identity.parse::<u64>().unwrap() + 1).to_string();
+        assert!(stop(process_id, ProcessMark::Identity(&other)).await);
+        assert!(!stop(process_id, ProcessMark::Unknown).await);
+        assert!(started.iter().all(EndedOnDrop::runs));
+        assert!(leader.try_wait().unwrap().is_none());
+
+        assert!(stop(process_id, ProcessMark::SessionId("fake-session-9")).await);
+        assert!(!started.iter().any(EndedOnDrop::runs));
+        let status = tokio::time::timeout(Duration::from_secs(10), leader.wait())
+            .await
+            .expect("the leader is ended")
+            .unwrap();
+        assert!(!status.success());
+        // Gone with all it started: confirmed by its start as well.
+        assert!(stop(process_id, ProcessMark::Identity(&identity)).await);
+    }
+
+    #[tokio::test]
+    async fn a_saved_process_is_known_by_its_start() {
+        let (mut leader, process_id, identity, started) = leader("Start-Sleep 300").await;
+        assert!(stop(process_id, ProcessMark::Identity(&identity)).await);
+        assert!(!started.iter().any(EndedOnDrop::runs));
+        assert!(leader.wait().await.is_ok());
+    }
+}

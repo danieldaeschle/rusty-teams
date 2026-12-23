@@ -71,9 +71,9 @@ struct AcpProcess {
     /// The session has not answered a prompt yet: the next one carries the system instructions and
     /// the full context (`fresh_prompt`).
     awaiting_first_prompt: bool,
-    /// The session was opened with `session/load`, and the agent has not worked on a prompt since:
-    /// it may still replay the conversation ([`TakeUpWatch`]).
-    history_may_come: bool,
+    /// Tells history of a loaded session that the agent replays late from its work on a prompt.
+    /// Kept between the turns: a stopped one can end in the middle of the history.
+    take_up: TakeUpWatch,
     /// The agent advertised `session/close`: its session is closed before the process goes.
     close_supported: bool,
 }
@@ -1233,7 +1233,7 @@ async fn spawn_and_initialize(
         line_buf,
         session_id,
         awaiting_first_prompt,
-        history_may_come,
+        take_up: TakeUpWatch::new(history_may_come, true),
         close_supported,
     })
 }
@@ -1570,7 +1570,8 @@ fn is_turn_update(params: &Value) -> bool {
 /// In the panel an echo of the prompt also ends the replay: what follows it is the answer. Not for
 /// a message action, whose prompt can be in the history word for word (a wakeup's text).
 struct TakeUpWatch {
-    /// The agent may still replay the session's conversation ([`AcpProcess::history_may_come`]).
+    /// The session was opened with `session/load`, and the agent has not worked on a prompt since:
+    /// it may still replay the conversation.
     history_may_come: bool,
     /// An echo of the prompt ends a replay (the panel).
     echo_ends_replay: bool,
@@ -1595,6 +1596,19 @@ impl TakeUpWatch {
     fn at_work(&mut self) {
         self.history_may_come = false;
         self.replaying = false;
+        self.user_turn = None;
+    }
+
+    /// The agent replied that it stopped its work on `prompt`. It may not have read that yet, so
+    /// its history can still come with the next prompt, unless it echoed this one.
+    fn stopped(&mut self, prompt: &str) {
+        if self
+            .user_turn
+            .as_ref()
+            .is_some_and(|turn| echoes(turn, prompt))
+        {
+            self.at_work();
+        }
     }
 
     /// Whether `params`, a `session/update` of the turn's session, shows the agent at work on
@@ -1738,7 +1752,6 @@ async fn run_single_turn(
     let mut saw_tool_since_text = false;
     let mut saw_update = false;
     let in_panel = prompt_sent.is_none();
-    let mut take_up = TakeUpWatch::new(proc.history_may_come, in_panel);
     let mut interrupt_requested = false;
     let mut cancel_sent = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
@@ -1832,10 +1845,11 @@ async fn run_single_turn(
                                     .as_ref()
                                     .and_then(|val| val.get("stopReason"))
                                     .and_then(Value::as_str);
-                                // An agent that is stopped may not have read the prompt yet, and
-                                // its history can still come with the next one.
-                                if stop_reason != Some("cancelled") {
-                                    proc.history_may_come = false;
+                                let replaying = proc.take_up.replaying;
+                                if stop_reason == Some("cancelled") {
+                                    proc.take_up.stopped(prompt);
+                                } else {
+                                    proc.take_up.at_work();
                                 }
                                 match stop_reason {
                                     Some("cancelled") => {
@@ -1861,7 +1875,7 @@ async fn run_single_turn(
                                     }
                                     // Nothing after the history was told from it. Not an empty
                                     // answer: the agent may have given one.
-                                    Some("end_turn") if in_panel && take_up.replaying => {
+                                    Some("end_turn") if in_panel && replaying => {
                                         return failed_turn(
                                             "The agent sent its earlier conversation again, and its answer could not be told from it. Ask again.".to_owned(),
                                             &proc.session_id,
@@ -1911,8 +1925,7 @@ async fn run_single_turn(
                                     && is_for_session(&params, &proc.session_id)
                                 {
                                     report_prompt_taken(&mut prompt_sent);
-                                    take_up.at_work();
-                                    proc.history_may_come = false;
+                                    proc.take_up.at_work();
                                 }
                                 let writer = &mut proc.writer;
                                 let reply = async move {
@@ -1976,13 +1989,12 @@ async fn run_single_turn(
                                 // others it holds.
                                 if method == "session/update" && is_for_session(&params, &proc.session_id) {
                                     saw_update = true;
-                                    if take_up.shows_work(&params, prompt) {
+                                    if proc.take_up.shows_work(&params, prompt) {
                                         report_prompt_taken(&mut prompt_sent);
                                     }
-                                    proc.history_may_come = take_up.history_may_come;
                                     // History replayed late is not part of the answer either,
                                     // until a request shows the agent at work on the prompt.
-                                    if !take_up.replaying {
+                                    if !proc.take_up.replaying {
                                         handle_session_update(
                                             &params,
                                             &mut streamed_text,
@@ -2380,7 +2392,7 @@ pub(crate) async fn run_oneshot_action(
         line_buf,
         session_id,
         awaiting_first_prompt: false,
-        history_may_come: resume_session_id.is_some(),
+        take_up: TakeUpWatch::new(resume_session_id.is_some(), false),
         close_supported,
     };
 
@@ -2895,6 +2907,15 @@ mod tests {
         assert!(watch.shows_work(&answer, prompt));
         assert!(!watch.shows_work(&user(text("a note")), prompt));
         assert!(watch.shows_work(&answer, prompt));
+
+        // Stopped in the middle of the history: the rest comes with the next prompt, and is none
+        // of its answer. After an echo the agent has read the prompt, so nothing more comes.
+        for (turn, next_counts) in [("earlier question", false), (prompt, true)] {
+            let mut watch = TakeUpWatch::new(true, true);
+            assert!(!watch.shows_work(&user(text(turn)), prompt));
+            watch.stopped(prompt);
+            assert_eq!(watch.shows_work(&answer, "next"), next_counts, "{turn}");
+        }
 
         // Part of the prompt is not its echo either.
         let mut watch = TakeUpWatch::new(true, false);

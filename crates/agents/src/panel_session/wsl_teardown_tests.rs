@@ -361,7 +361,9 @@ async fn an_answered_one_shot_question_leaves_nothing_in_the_distro() {
     };
     // Also for the next start of the app, which reads it back.
     let saved: PanelProcess = serde_json::from_str(&serde_json::to_string(left).unwrap()).unwrap();
-    let stop = saved.stop_invocation().unwrap();
+    let Some(crate::ProcessStop::Helper(stop)) = saved.stop() else {
+        panic!("{saved:?}");
+    };
     assert_eq!(stop.args.last(), distro.lines("launches.log").last());
 }
 
