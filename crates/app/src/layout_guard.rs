@@ -7386,6 +7386,25 @@ pub(crate) mod frames {
             .expect("toggle switch");
         visual.simulate_click(toggle.center(), Default::default());
         collect(&mut visual, None);
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds("out-of-office-error").is_none(),
+            "Save is off while there is no reply to send"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
         visual.simulate_input("Out for vacation");
 
         let save = visual

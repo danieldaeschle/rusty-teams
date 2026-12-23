@@ -310,6 +310,11 @@ impl OutOfOfficeForm {
             .update(cx, |field, cx| field.set_time(end_local.time(), window, cx));
     }
 
+    /// Teams keeps Save off until there is a reply to send. Turning replies off needs none.
+    fn lacks_message(&self, cx: &App) -> bool {
+        self.enabled && self.internal_input.read(cx).value().trim().is_empty()
+    }
+
     fn collect_settings(&self, cx: &App) -> Result<OutOfOfficeSettings, String> {
         let schedule_unresolved = self.start_unresolved || self.end_unresolved;
         let ((start, end), raw_start, raw_end, start_unresolved, end_unresolved) = if self.enabled
@@ -700,6 +705,7 @@ impl Render for OutOfOfficeForm {
             .when_some(self.error.clone(), |form, error| {
                 form.child(
                     div()
+                        .debug_selector(|| "out-of-office-error".into())
                         .text_size(px(LABEL_SIZE))
                         .text_color(theme::red_soft())
                         .child(error),
@@ -724,7 +730,11 @@ pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx:
         let app_state = state.app.read(cx);
         let saving = state.saving || app_state.out_of_office_saving;
         let missing_snapshot = !app_state.mode.demo && state.expected_snapshot.is_none();
-        let blocked = state.loading || state.load_failed || missing_snapshot || saving;
+        let blocked = state.loading
+            || state.load_failed
+            || missing_snapshot
+            || saving
+            || state.lacks_message(cx);
         let footer = DialogFooter::new()
             .child(
                 div()
