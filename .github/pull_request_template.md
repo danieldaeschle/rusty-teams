@@ -13,7 +13,7 @@
 
 - [ ] No visible change:
 
-<!-- On which systems does the app change for the user? `all`, or a list such as `Linux, macOS`. The platform labels come from this line.
+<!-- On which systems does the app change for the user? `all`, a list such as `Linux, macOS`, or `none` for a refactor or test. Nothing else on the line. The platform labels come from this line.
      Needed for a change under crates/ or vendor/. Any other change: delete the line. -->
 
 Affects: PLATFORMS

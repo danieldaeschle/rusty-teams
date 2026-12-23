@@ -25,7 +25,8 @@ BETWEEN = rf"(?:[\s,;(/–—-]*(?:{CPU}|wayland|x11)\b)*[\s,;:(/–—-]*"
 # A distribution this file does not know: "Linux (Name 1.2)".
 NOT_A_NAME = (
     r"(?:kernel|main|commit|build|built|at|on|with|and|not|plus|ran|only|gnome|kde|plasma|niri|sway|hyprland|cosmic"
-    r"|wsl|xvfb|rust|rustc|cargo|mesa|chrome|google|nightly|release|version|branch|pr|scale|tests?|passed|after|since)"
+    r"|wsl|xvfb|rust|rustc|cargo|mesa|chrome|google|nightly|release|version|branch|pr|scale|tests?|passed|after|since"
+    r"|wayland|x11|xorg|nvidia|amdgpu|mutter|kwin|glibc|pipewire|rusty|teams|client|app|in|broke)"
 )
 UNKNOWN_NAME = rf"(?!{CPU})(?!{NOT_A_NAME}\b)[a-z][a-z!_]*(?:\s+(?!{NOT_A_NAME}\b)[a-z]+){{0,3}}\s+{NUMBER}"
 WINDOWS_NAME = r"(?:microsoft\s+)?windows\s+(?:(?:7|8|8\.1|10|11)(?![\w.])(?!\s*-?\s*(?:bit|tests?|runs?)\b)|server\s+\d{4}\b)"

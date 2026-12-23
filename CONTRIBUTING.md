@@ -46,7 +46,7 @@ Open a PR ready for review once it is done, not as a draft: a draft is not revie
 | Issue first | A `feat` PR links an issue labelled `status: accepted`. Any link counts, `Closes` is not needed |
 | Screenshot | A change to UI code (`views/`, `settings/` and `agents/` in `app` and the feature crates, toasts and call cards in `notify/`, `crates/ui/ui-kit/src/`, `locales/`) shows the changed area with demo data, or ticks "No visible change" with a reason |
 | Tests | What ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS with its version (`Tested: 0.6.1 on Linux (Fedora 43)`, not only `on Linux`). A change to Windows-only code says whether it was built on Windows |
-| Affects | A change under `crates/` or `vendor/` says on which systems the app changes: `Affects: all`, or a list (`Affects: Linux, macOS`). The triage bot sets the `platform:` labels from it |
+| Affects | A change under `crates/` or `vendor/` says on which systems the app changes: `Affects: all`, a list (`Affects: Linux, macOS`), or `Affects: none` for a refactor or test nobody notices. The triage bot sets the `platform:` labels from it |
 | Review | At least two independent reviews, each finding fixed or answered |
 | Scope | No planning folders (`openspec/`, `.specify/`, `.kiro/`). A change to `vendor/` says why in the description |
 | Open PRs | At most 5 open PRs, drafts included |

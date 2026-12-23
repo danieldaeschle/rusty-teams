@@ -122,7 +122,8 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
-        if line.strip() in (TESTED_PLACEHOLDER, AFFECTS_PLACEHOLDER):
+        # The Affects line sits in the Summary, which has to say more than that.
+        if line.strip() == TESTED_PLACEHOLDER or os_version.AFFECTS_PATTERN.match(re.sub(r"[*`]", "", line)):
             continue
         heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
@@ -381,10 +382,11 @@ def check(pull_request: PullRequest) -> list[str]:
             if with_version
             else "**Tests**: name the app version and where you tested, for example `Tested: 0.6.1 on Linux`."
         )
-    if with_version and changes_app(pull_request) and not os_version.affected_platforms(pull_request.body):
+    if with_version and changes_app(pull_request) and os_version.affected_platforms(pull_request.body) is None:
         missing.append(
             f"**Affects**: say on which systems the app changes, for example `Affects: all` or `{AFFECTS_EXAMPLE}`. "
-            "The `platform:` labels come from this line."
+            "Write only `all`, `none` (a refactor or test nobody notices) or the names Linux, Windows and macOS on the line. "
+            "The `platform:` labels come from it."
         )
     touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():

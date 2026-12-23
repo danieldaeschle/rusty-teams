@@ -234,13 +234,21 @@ class GateTests(unittest.TestCase):
         self.assertIn("Tests", missing_keys(make(body=body)))
 
     def test_an_app_change_says_which_systems_it_affects(self):
-        for line in ("", "Affects: PLATFORMS", "Affects: none", "Affects: not Linux", "<!-- Affects: all -->"):
+        for line in ("", "Affects: PLATFORMS", "Affects: not Linux", "<!-- Affects: all -->"):
             body = GOOD_BODY.replace("Affects: all", line)
             self.assertIn("Affects", missing_keys(make(body=body)), line)
             self.assertEqual(check(make(body=body, files=[ChangedFile("CONTRIBUTING.md", 1, 1)])), [], line)
         old = make(body=GOOD_BODY.replace("Affects: all", ""))
         old.created_at = "2026-12-23T12:00:00Z"
         self.assertEqual(check(old), [])
+
+    def test_a_refactor_may_affect_no_system(self):
+        self.assertEqual(check(make(body=GOOD_BODY.replace("Affects: all", "Affects: none"))), [])
+
+    def test_the_affects_line_is_no_summary(self):
+        for line in ("Affects: all", "**Affects:** Linux"):
+            body = GOOD_BODY.replace("A sent image no longer blinks after sending.\nAffects: all", line)
+            self.assertEqual(missing_keys(make(body=body)), ["Summary"], line)
 
     def test_older_prs_read_their_own_rule_in_the_comment(self):
         old = make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", ""))

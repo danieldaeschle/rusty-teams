@@ -105,7 +105,7 @@ class SystemVersionTests(unittest.TestCase):
             "- OS: Linux (Debian forky), x86_64",
         ):
             self.assertTrue(names_distribution_version(line), line)
-        for line in ("Linux, XFCE, X11", "- OS: linux (x86_64)", "It broke on Linux after update 3"):
+        for line in ("Linux, XFCE, X11", "- OS: linux (x86_64)", "It broke on Linux after update 3", "Linux nvidia 580.1", "Linux Wayland 1.24"):
             self.assertFalse(names_distribution_version(line), line)
 
 

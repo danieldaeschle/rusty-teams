@@ -449,6 +449,28 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(decision.add, ["platform: windows"])
         self.assertEqual(decision.remove, ["platform: linux"])
 
+    def test_a_changed_affects_line_replaces_every_platform_label(self):
+        title = "fix(calls): sound"
+        every = ["platform: linux", "platform: windows", "platform: macos"]
+        for old, new, labels, add, remove in (
+            ("Affects: Linux, Windows 11", "Affects: Linux, Windows", every, [], ["platform: macos"]),
+            ("", "Affects: Windows", ["platform: linux", "distro: fedora"], ["platform: windows"], ["platform: linux", "distro: fedora"]),
+            ("Affects: Linux", "Affects: none", ["platform: linux"], [], ["platform: linux"]),
+        ):
+            decision = decide(title, new, labels, True, [], opened=False, previous=(title, old))
+            self.assertEqual((decision.add, sorted(decision.remove)), (add, sorted(remove)), new)
+        decision = decide(title, "", [], True, ["crates/calling/src/linux/a.rs"], opened=False, previous=(title, ""))
+        self.assertEqual(decision.add, [])
+        decision = decide(title, "Affects: Linux", [], True, ["crates/calling/src/linux/a.rs"], opened=False, previous=(title, ""))
+        self.assertEqual(decision.add, ["platform: linux"])
+
+    def test_an_edit_elsewhere_keeps_a_corrected_platform_label(self):
+        decision = decide(
+            "fix(calls): sound", "Affects: all\nmore", ["platform: linux"], True, [], opened=False,
+            previous=("fix(calls): sound", "Affects: all"),
+        )
+        self.assertEqual((decision.add, decision.remove), ([], []))
+
     def test_the_text_before_a_pull_request_edit(self):
         event = {"changes": {"body": {"from": "old"}}, "pull_request": {"title": "fix: a", "body": "new"}}
         self.assertEqual(triage.text_before_edit(event), ("fix: a", "old"))

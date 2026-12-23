@@ -8,7 +8,8 @@ version label (`version: <major>.<minor>`, one per minor release), the "needs in
 this script made itself, and the area, platform, distro, desktop and wm labels. Of those it
 changes only what the edited text says differently from the text before, so an edit never
 undoes a maintainer's correction. A pull request gets its platform labels from the `Affects:`
-line of its description, and only without one from its title and paths. Only labels that already exist in the repository are added.
+line of its description, and only without one from its title and paths. When the author changes
+that line, the labels follow it, also over a correction by hand. Only labels that already exist in the repository are added.
 
 Locally: `python3 .github/scripts/triage.py --dry-run <number>`.
 That prints the decision and changes nothing on GitHub. It decides as if the item
@@ -436,7 +437,14 @@ def decide(
             old_environment = environment_of(old_title, old_body, is_pull_request)
             before = text_labels(old_title, old_environment, is_pull_request, files, affected(old_body))
         add, outdated = edited_labels(before, add)
-        decision.remove.extend(label for label in outdated if label in labels)
+        if previous and affected(body) not in (None, affected(previous[1])):
+            # The author changed the line, so the platform labels are exactly what it says now.
+            named = {f"platform: {name}" for name in affected(body) or []}
+            add = [label for label in add if label_group(label) != "platform"] + sorted(named)
+            outdated += [label for label in labels if label_group(label) == "platform" and label not in named]
+            if "platform: linux" not in named:
+                outdated += [label for label in labels if label_group(label) in LINUX_DETAIL_GROUPS]
+        decision.remove.extend(label for label in dict.fromkeys(outdated) if label in labels)
     elif decision.missing:
         add.append(LABEL_NEEDS_INFO)
     if asked and not decision.missing and LABEL_NEEDS_INFO in labels:
