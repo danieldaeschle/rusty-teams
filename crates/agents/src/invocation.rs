@@ -556,7 +556,8 @@ pub enum ProcessMark<'a> {
     /// What [`crate::RunUpdate::Started`] reported for it. Once no process has the id, nothing
     /// is ended: a process group of that id can then belong to another program, which got the
     /// id since and left the group behind too. The stop fails while that group runs, on Windows
-    /// while a process runs that the saved one may have started ([`crate::saved_process`]).
+    /// while a process runs that the saved one may have started ([`crate::saved_process`]), and
+    /// there what an earlier stop saw to be of it is ended.
     Identity(&'a str),
     /// Its command line names this session. Once it is gone, the stop fails while the group of
     /// that id runs (on Windows: a process whose parent had the id).

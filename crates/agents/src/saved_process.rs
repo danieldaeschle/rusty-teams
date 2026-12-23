@@ -1,10 +1,10 @@
 //! Ends an agent process that an earlier start of the app saved. It is known by its id and its
 //! start alone: its handle and its job did not outlive that app.
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use std::collections::HashMap;
-#[cfg(windows)]
-use std::sync::{LazyLock, Mutex, PoisonError};
+#[cfg(any(windows, test))]
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::Invocation;
@@ -31,18 +31,44 @@ impl ProcessStop {
             #[cfg(windows)]
             Self::Windows(saved) => {
                 let saved = saved.clone();
-                tokio::task::spawn_blocking(move || saved.end_and_remember())
-                    .await
-                    .unwrap_or(false)
+                tokio::task::spawn_blocking(move || {
+                    STOPS.end(&saved, &mut system::Windows::default())
+                })
+                .await
+                .unwrap_or(false)
             }
         }
     }
 }
 
-/// What the last failed stop of each saved process still saw running. Its own parent may be gone
-/// at the next one, which would not find it any more.
+/// The stops of saved processes on Windows since the app started.
 #[cfg(windows)]
-static LEFT: LazyLock<Mutex<HashMap<SavedProcess, Vec<Seen>>>> = LazyLock::new(Mutex::default);
+static STOPS: std::sync::LazyLock<Stops> = std::sync::LazyLock::new(Stops::default);
+
+/// What the last stop of each saved process left running, as far as it saw. Its parent may be gone
+/// at the next stop, which would not find it any more.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Stops(Mutex<HashMap<SavedProcess, Arc<Mutex<Vec<Seen>>>>>);
+
+#[cfg(any(windows, test))]
+impl Stops {
+    /// True once `saved` and what it started are gone. One stop of it runs at a time: another one
+    /// meanwhile (the user's Retry) waits, and goes on with what the first one left.
+    fn end<S: System>(&self, saved: &SavedProcess, system: &mut S) -> bool {
+        let left = locked(&self.0).entry(saved.clone()).or_default().clone();
+        let mut left = locked(&left);
+        let result = saved.end(&left, system);
+        let ended = result.is_ok();
+        *left = result.err().unwrap_or_default();
+        ended
+    }
+}
+
+#[cfg(any(windows, test))]
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// One second in the unit of a Windows file time, 100 ns.
 #[cfg(any(windows, test))]
@@ -104,24 +130,12 @@ trait System {
 
 #[cfg(any(windows, test))]
 impl SavedProcess {
-    #[cfg(windows)]
-    fn end_and_remember(&self) -> bool {
-        let known = || LEFT.lock().unwrap_or_else(PoisonError::into_inner);
-        let left = known().get(self).cloned().unwrap_or_default();
-        let result = self.end(&left, &mut system::Windows::default());
-        let ended = result.is_ok();
-        match result {
-            Ok(()) => known().remove(self),
-            Err(left) => known().insert(self.clone(), left),
-        };
-        ended
-    }
-
     /// Ends the process and what it started, and `known`: what an earlier stop of it saw running.
-    /// `Ok` once none of them runs, otherwise what may still run and was seen to be one of them.
+    /// `Ok` once none of them runs, otherwise what the next stop has to know: those of them that
+    /// may still run or have started something this one did not see.
     fn end<S: System>(&self, known: &[Seen], system: &mut S) -> Result<(), Vec<Seen>> {
         let all = system.look().ok_or(known)?;
-        let holder = all.iter().find(|process| process.id == self.process_id);
+        let holder = holder_of(self.process_id, &all);
         let is_saved = match (&self.mark, holder) {
             (_, None) => false,
             (SavedMark::Start(start), Some(holder)) => holder.start == *start,
@@ -137,7 +151,18 @@ impl SavedProcess {
         };
         let saved = holder.copied().filter(|_| is_saved);
         end_tree(saved, known, system)?;
-        if is_saved || self.nothing_left(system) {
+        if is_saved && known.is_empty() {
+            return Ok(());
+        }
+        let all = system.look().ok_or(known)?;
+        // What a known one started in its last moment may run without it.
+        if known.iter().any(|known| {
+            let holder = holder_of(known.id, &all).filter(|holder| *holder != known);
+            may_have_left(known.id, known.start, holder, &all)
+        }) {
+            return Err(known.to_vec());
+        }
+        if is_saved || self.nothing_left(&all, system) {
             Ok(())
         } else {
             Err(Vec::new())
@@ -152,26 +177,33 @@ impl SavedProcess {
         }
     }
 
-    /// For a saved process that is gone; another one, `holder`, may have its id now. Nothing is
-    /// ended, because the id may have been another program's in between, which started processes
-    /// of its own. False while a process runs that the saved one may have started: its parent had
-    /// the id, and it started after the saved process and before `holder`. Nothing of a process
-    /// with a known start is left once Windows has started again.
-    fn nothing_left<S: System>(&self, system: &mut S) -> bool {
-        let Some(all) = system.look() else {
-            return false;
-        };
-        let holder = all.iter().find(|process| process.id == self.process_id);
+    /// For a saved process that is gone, or whose id another process has now. Nothing it may have
+    /// left runs, also because Windows has started again since a known start.
+    fn nothing_left<S: System>(&self, all: &[Seen], system: &mut S) -> bool {
         let since = self.since();
-        let may_be_left = all.iter().any(|process| {
-            process.parent == self.process_id
-                && process.start >= since
-                && holder.is_none_or(|holder| process.start < holder.start)
-                && !is_this_app(process)
-        });
-        !may_be_left
-            || (matches!(self.mark, SavedMark::Start(_)) && before_last_start(since, &all, system))
+        let holder = holder_of(self.process_id, all);
+        !may_have_left(self.process_id, since, holder, all)
+            || (matches!(self.mark, SavedMark::Start(_)) && before_last_start(since, all, system))
     }
+}
+
+#[cfg(any(windows, test))]
+fn holder_of(id: u32, all: &[Seen]) -> Option<&Seen> {
+    all.iter().find(|process| process.id == id)
+}
+
+/// Whether a process runs that one which is gone may have started: its parent had the id `id`, and
+/// it started after `since` and before `holder`, the process that has the id now. Such a process is
+/// not ended, because the id may have been another program's in between, which started processes
+/// of its own.
+#[cfg(any(windows, test))]
+fn may_have_left(id: u32, since: u64, holder: Option<&Seen>, all: &[Seen]) -> bool {
+    all.iter().any(|process| {
+        process.parent == id
+            && process.start >= since
+            && holder.is_none_or(|holder| process.start < holder.start)
+            && !is_this_app(process)
+    })
 }
 
 /// Whether `start` is before Windows last started. The clock may have been set since, forward or
@@ -192,7 +224,7 @@ fn is_this_app(process: &Seen) -> bool {
 
 /// Ends `saved`, those of `known` that still run, and what they started: a process whose parent is
 /// in the tree, that started after that parent and, when another process has the parent's id now,
-/// before that one. `Ok` once a look finds none of them, otherwise those that may still run.
+/// before that one. `Ok` once a look finds none of them, otherwise what the next stop has to know.
 ///
 /// None is ended before those it was seen to have started, so that a process that starts meanwhile
 /// is still found by its parent. Not found is a process whose parent was already gone at the first
@@ -224,19 +256,24 @@ fn end_tree<S: System>(
         .collect();
     let mut in_time = true;
     loop {
-        let Some(all) = system.look() else {
-            let left = tree.iter().filter(|member| !member.ended);
-            let mut left: Vec<Seen> = left.map(|member| member.process).collect();
-            let in_tree = |known: &&Seen| tree.iter().any(|member| member.process == **known);
-            left.extend(known.iter().filter(|known| !in_tree(known)));
-            return Err(left);
+        let all = loop {
+            if let Some(all) = system.look() {
+                break all;
+            }
+            if !system.wait() {
+                // Also those that have ended: what they started meanwhile was not seen.
+                let mut left: Vec<Seen> = tree.iter().map(|member| member.process).collect();
+                left.extend(known);
+                left.dedup();
+                return Err(left);
+            }
         };
         loop {
             let next = all.iter().find_map(|process| {
                 if is_this_app(process) || tree.iter().any(|member| member.process == *process) {
                     return None;
                 }
-                let holder = all.iter().find(|other| other.id == process.parent);
+                let holder = holder_of(process.parent, &all);
                 let under = tree.iter().rposition(|member| {
                     member.process.id == process.parent
                         && member.process.start <= process.start

@@ -22,7 +22,13 @@ struct Fake {
     waits: u32,
     /// The ids of those that exit on their own once the process with the other id ends.
     follow: Vec<(u32, u32)>,
-    left: Vec<Seen>,
+    /// What the app remembers of the stops of this system.
+    stops: Arc<Stops>,
+    /// The looks that fail, by their number from 1.
+    failing: Vec<u32>,
+    looks: u32,
+    /// Hears of the first wait, which then takes a moment.
+    at_wait: Option<std::sync::mpsc::Sender<()>>,
     /// There is time for one pass only.
     last_pass: bool,
     exits_after_look: Vec<u32>,
@@ -56,7 +62,8 @@ impl System for Fake {
         let seen = self.runs.clone();
         let exits = &self.exits_after_look;
         self.runs.retain(|process| !exits.contains(&process.id));
-        (!self.looks_fail).then_some(seen)
+        self.looks += 1;
+        (!self.looks_fail && !self.failing.contains(&self.looks)).then_some(seen)
     }
 
     fn started(&mut self) -> u64 {
@@ -93,6 +100,10 @@ impl System for Fake {
 
     fn wait(&mut self) -> bool {
         self.waits += 1;
+        if let Some(waits) = self.at_wait.take() {
+            waits.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        }
         !self.last_pass && self.waits < 5
     }
 }
@@ -106,11 +117,8 @@ fn stop(mark: &SavedMark, since: u64, fake: &mut Fake) -> bool {
         since,
     };
     fake.waits = 0;
-    let known = std::mem::take(&mut fake.left);
-    saved
-        .end(&known, fake)
-        .map_err(|left| fake.left = left)
-        .is_ok()
+    let stops = fake.stops.clone();
+    stops.end(&saved, fake)
 }
 
 fn by_start() -> SavedMark {
@@ -260,6 +268,76 @@ fn a_windows_stop_tried_again_finds_what_lost_its_parent() {
     fake.looks_fail = false;
     assert!(stop(&by_start(), 0, &mut fake));
     assert_eq!(fake.ended, [300, 200, 100, 700]);
+}
+
+/// After a stop whose looks fail once it has ended all it saw, something may run that started in
+/// that moment. It is not ended, as its parent is gone, but it holds the next stop.
+#[test]
+fn a_windows_stop_that_cannot_look_again_holds_the_next_one() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 200, 300)]);
+    fake.then = vec![(300, seen((700, 200, 900)))];
+    // The first two looks see the tree. All others of this stop fail.
+    fake.failing = (3..20).collect();
+    assert!(!stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ended, [300, 200, 100]);
+    fake.looks = 20;
+    assert!(!stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ids(), [700]);
+    // Nor does a look that fails before anything is done make it forget.
+    fake.looks_fail = true;
+    assert!(!stop(&by_start(), 0, &mut fake));
+    fake.looks_fail = false;
+    assert!(!stop(&by_start(), 0, &mut fake));
+    fake.runs.clear();
+    assert!(stop(&by_start(), 0, &mut fake));
+}
+
+#[test]
+fn a_windows_stop_looks_again_when_one_look_fails() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200)]);
+    fake.failing = vec![2, 4];
+    assert!(stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ended, [200, 100]);
+}
+
+/// A command line that cannot be read any more does not make a stop forget what it saw.
+#[test]
+fn a_windows_stop_that_cannot_tell_the_process_keeps_what_it_knows() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 200, 300)]);
+    fake.named.push(100);
+    fake.stay.push(300);
+    assert!(!stop(&by_session(), 0, &mut fake));
+    fake.runs.retain(|process| process.id != 200);
+    fake.hidden.push(100);
+    assert!(!stop(&by_session(), 0, &mut fake));
+    fake.runs.retain(|process| process.id == 300);
+    assert!(!stop(&by_session(), 0, &mut fake));
+    fake.stay.clear();
+    assert!(stop(&by_session(), 0, &mut fake));
+    assert!(fake.runs.is_empty());
+}
+
+/// The user's Retry while the first stop still tries: it waits for it, and knows what it left.
+#[test]
+fn a_windows_stop_during_another_one_waits_for_it() {
+    let mut fake = Fake::of(&[
+        (100, 4, 100),
+        (200, 100, 200),
+        (300, 200, 300),
+        (400, 200, 400),
+    ]);
+    fake.stay.push(300);
+    fake.follow.push((400, 200));
+    let (waits, waiting) = std::sync::mpsc::channel();
+    fake.at_wait = Some(waits);
+    // 100 is gone for the second one, and nothing shows by itself that 300 is of it.
+    let mut later = Fake::of(&[(300, 200, 300)]);
+    later.stay.push(300);
+    later.stops = fake.stops.clone();
+    let first = std::thread::spawn(move || stop(&by_start(), 0, &mut fake));
+    waiting.recv().unwrap();
+    assert!(!stop(&by_start(), 0, &mut later));
+    assert!(!first.join().unwrap());
 }
 
 /// What the saved process started is found by it, also when it exits between two looks.
