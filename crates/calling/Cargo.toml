@@ -46,7 +46,8 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-objc2 = "0.6"
+# relax-void-encoding: the Vision mask is a CVPixelBufferRef, an opaque CF pointer.
+objc2 = { version = "0.6", features = ["relax-void-encoding"] }
 objc2-foundation = { version = "0.3", features = ["NSProcessInfo"] }
 ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23", "coreml"] }
 
