@@ -33,6 +33,7 @@ common:
   copied: Kopyalandı
   open_link: Bağlantıyı aç
   copy_link: Bağlantıyı kopyala
+  open_in_app: "Masaüstü uygulamasında aç"
   preview: Önizleme
   search: "Ara..."
   unknown: Bilinmiyor
@@ -246,6 +247,9 @@ settings:
     confirm_quit_in_call_detail_macos: ⌘Q, menü çubuğundaki Çık veya pencereyi kapatma devam eden bir aramayı sonlandırmadan önce sorar
     ask_where_to_save: Dosyaların nereye kaydedileceğini her zaman sor
     ask_where_to_save_detail: İndirdiğiniz her dosya için bir kaydetme penceresi gösterir. Kapalıyken İndirilenler klasörünüze kaydeder
+    away_after: "Beni Uzakta göstermeden önceki süre"
+    away_after_detail: "Durumunuz Uzakta olarak değişmeden önce klavye veya fare kullanılmadan geçen süre. Hiçbir zaman seçeneği, ekran kilitliyken bile uygulama çalıştığı sürece sizi Uygun tutar"
+    away_after_never: "Hiçbir zaman"
     sign_in_browser: Teams oturum tarayıcısı
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
     sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
@@ -931,16 +935,23 @@ calls:
     show_more_people: Daha fazla kişi göster
     show_speaker_only: Yalnızca etkin konuşmacıyı göster
   health:
+    bitrate: "Gönderilen bit hızı"
     cpu_banner: Bilgisayarınız aşırı yüklü. Görüntü efektlerini kapatmak yardımcı olabilir.
     encryption: Şifreleme
+    frame_rate: "Gönderilen kare hızı"
+    limited_bandwidth: "Bant genişliği"
+    limited_by: "Sınırlayan"
     measuring: Ölçülüyor...
     network: Ağ
     network_banner: Ağınız kararsız. Gelen görüntüyü kapatmak yardımcı olabilir.
     quality: Kalite
+    resolution: "Gönderilen çözünürlük"
+    screen_sharing: "Ekran paylaşımı"
     secured: Teams şifrelemesiyle korunuyor
     title: Arama durumu
     turn_off_effects: Efektleri kapat
     turn_off_incoming: Gelen görüntüyü kapat
+    video: "Video"
   hold:
     local_detail: "%{name} sizi duyamıyor, siz de onu duyamıyorsunuz."
     remote_detail: "%{name} aramayı beklemeye aldı."
@@ -953,6 +964,7 @@ calls:
     without_video: Görüntüsüz %{count} kişi
   mini:
     back_to_call: Aramaya dön
+    hide: Gizle
   options:
     attendee_camera: Katılımcılar için kameraya izin ver
     attendee_mic: Katılımcılar için mikrofona izin ver

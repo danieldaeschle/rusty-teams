@@ -33,6 +33,7 @@ common:
   copied: Copiato
   open_link: Apri link
   copy_link: Copia link
+  open_in_app: "Apri nell'app desktop"
   preview: Anteprima
   search: Cerca
   unknown: Sconosciuto
@@ -246,6 +247,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Chiede conferma prima che ⌘Q, Esci nella barra dei menu o la chiusura della finestra terminino una chiamata in corso"
     ask_where_to_save: Chiedi sempre dove salvare i file
     ask_where_to_save_detail: "Mostra una finestra di salvataggio per ogni file scaricato. Se disattivato, salva nella cartella Download"
+    away_after: "Mostrami come Assente dopo"
+    away_after_detail: "Per quanto tempo senza usare tastiera o mouse prima che lo stato passi ad Assente. Mai ti mantiene Disponibile finché l'app è in esecuzione, anche con lo schermo bloccato"
+    away_after_never: "Mai"
     sign_in_browser: Browser della sessione di Teams
     sign_in_browser_detail: "Teams viene eseguito in un proprio profilo di questo browser, nascosto dopo l'accesso. Automatico usa il browser predefinito se è basato su Chromium o Firefox. La modifica riavvia l'app."
     sign_in_browser_port_note: Questo browser lascia aperta una porta di debug locale che altri programmi su questo computer possono usare per controllare la tua sessione di Teams. Un browser basato su Chromium evita questo problema.
@@ -931,16 +935,23 @@ calls:
     show_more_people: Mostra più persone
     show_speaker_only: Mostra solo chi sta parlando
   health:
+    bitrate: "Bitrate inviato"
     cpu_banner: Il computer è sovraccarico. Disattivare gli effetti video può aiutare.
     encryption: Crittografia
+    frame_rate: "Frequenza fotogrammi inviata"
+    limited_bandwidth: "Larghezza di banda"
+    limited_by: "Limitato da"
     measuring: Misurazione in corso...
     network: Rete
     network_banner: La rete è instabile. Disattivare il video in arrivo può aiutare.
     quality: Qualità
+    resolution: "Risoluzione inviata"
+    screen_sharing: "Condivisione schermo"
     secured: Protetto dalla crittografia di Teams
     title: Stato della chiamata
     turn_off_effects: Disattiva effetti
     turn_off_incoming: Disattiva video in arrivo
+    video: "Video"
   hold:
     local_detail: "%{name} non può sentirti e non puoi sentire la sua voce."
     remote_detail: "%{name} ha messo la chiamata in attesa."
@@ -953,6 +964,7 @@ calls:
     without_video: "%{count} senza video"
   mini:
     back_to_call: Torna alla chiamata
+    hide: Nascondi
   options:
     attendee_camera: Consenti la fotocamera ai partecipanti
     attendee_mic: Consenti il microfono ai partecipanti

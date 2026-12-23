@@ -33,6 +33,7 @@ common:
   copied: Kopiert
   open_link: Link öffnen
   copy_link: Link kopieren
+  open_in_app: "In Desktop-App öffnen"
   preview: "Vorschau"
   search: "Suchen"
   unknown: "Unbekannt"
@@ -246,6 +247,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Fragt nach, bevor ⌘Q, «Beenden» in der Menüleiste oder das Schliessen des Fensters einen laufenden Anruf beendet"
     ask_where_to_save: Immer nachfragen, wo Dateien gespeichert werden
     ask_where_to_save_detail: Zeigt für jede heruntergeladene Datei einen Speichern-Dialog. Aus speichert im Ordner Downloads
+    away_after: Als «Abwesend» anzeigen nach
+    away_after_detail: "Wie lange ohne Tastatur- oder Mauseingabe, bis Ihr Status zu «Abwesend» wechselt. Nie lässt Sie «Verfügbar», solange die App läuft, auch bei gesperrtem Bildschirm"
+    away_after_never: Nie
     sign_in_browser: Browser der Teams-Sitzung
     sign_in_browser_detail: "Teams läuft in einem eigenen Profil dieses Browsers, nach der Anmeldung verborgen. Automatisch nimmt Ihren Standardbrowser, wenn er auf Chromium oder Firefox basiert. Eine Änderung startet die App neu."
     sign_in_browser_port_note: "Dieser Browser hält einen lokalen Debugging-Port offen, über den andere Programme auf diesem Computer deine Teams-Sitzung steuern können. Ein Chromium-basierter Browser vermeidet das."
@@ -931,16 +935,23 @@ calls:
     show_more_people: "Mehr Personen anzeigen"
     show_speaker_only: "Nur aktive sprechende Person anzeigen"
   health:
+    bitrate: "Gesendete Bitrate"
     cpu_banner: "Ihr Computer ist überlastet. Das Ausschalten der Videoeffekte kann helfen."
     encryption: "Verschlüsselung"
+    frame_rate: "Gesendete Bildrate"
+    limited_bandwidth: "Bandbreite"
+    limited_by: "Begrenzt durch"
     measuring: "Messung läuft..."
     network: "Netzwerk"
     network_banner: "Ihr Netzwerk ist instabil. Das Ausschalten des eingehenden Videos kann helfen."
     quality: "Qualität"
+    resolution: "Gesendete Auflösung"
+    screen_sharing: "Bildschirmfreigabe"
     secured: "Durch Teams-Verschlüsselung geschützt"
     title: "Anrufqualität"
     turn_off_effects: "Effekte ausschalten"
     turn_off_incoming: "Eingehendes Video ausschalten"
+    video: "Video"
   hold:
     local_detail: "%{name} und Sie können sich gegenseitig nicht hören."
     remote_detail: "%{name} hat den Anruf gehalten."
@@ -953,6 +964,7 @@ calls:
     without_video: "%{count} ohne Video"
   mini:
     back_to_call: "Zurück zum Anruf"
+    hide: "Ausblenden"
   options:
     attendee_camera: "Kamera für Teilnehmende zulassen"
     attendee_mic: "Mikrofon für Teilnehmende zulassen"

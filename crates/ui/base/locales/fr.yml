@@ -33,6 +33,7 @@ common:
   copied: Copié
   open_link: Ouvrir le lien
   copy_link: Copier le lien
+  open_in_app: "Ouvrir dans l'application de bureau"
   preview: "Aperçu"
   search: "Rechercher"
   unknown: "Inconnu"
@@ -246,6 +247,9 @@ settings:
     confirm_quit_in_call_detail_macos: Demande avant que ⌘Q, Quitter dans la barre des menus ou la fermeture de la fenêtre ne mettent fin à un appel en cours
     ask_where_to_save: Toujours demander où enregistrer les fichiers
     ask_where_to_save_detail: "Affiche une boîte de dialogue d'enregistrement pour chaque fichier téléchargé. Désactivé, les fichiers vont dans votre dossier Téléchargements"
+    away_after: "M'afficher comme Absent après"
+    away_after_detail: "Durée sans saisie au clavier ou à la souris avant que votre statut passe à Absent. Jamais vous laisse Disponible tant que l'application tourne, même écran verrouillé"
+    away_after_never: Jamais
     sign_in_browser: Navigateur de la session Teams
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
     sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
@@ -931,16 +935,23 @@ calls:
     show_more_people: "Afficher plus de personnes"
     show_speaker_only: "Afficher uniquement l'orateur actif"
   health:
+    bitrate: "Débit envoyé"
     cpu_banner: "Votre ordinateur est surchargé. Désactiver les effets vidéo peut aider."
     encryption: "Chiffrement"
+    frame_rate: "Fréquence d'images envoyée"
+    limited_bandwidth: "Bande passante"
+    limited_by: "Limité par"
     measuring: "Mesure en cours..."
     network: "Réseau"
     network_banner: "Votre réseau est instable. Désactiver la vidéo entrante peut aider."
     quality: "Qualité"
+    resolution: "Résolution envoyée"
+    screen_sharing: "Partage d'écran"
     secured: "Sécurisé par le chiffrement de Teams"
     title: "État de l'appel"
     turn_off_effects: "Désactiver les effets"
     turn_off_incoming: "Désactiver la vidéo entrante"
+    video: "Vidéo"
   hold:
     local_detail: "%{name} ne peut pas vous entendre et vous ne pouvez pas l'entendre."
     remote_detail: "%{name} a mis l'appel en attente."
@@ -953,6 +964,7 @@ calls:
     without_video: "%{count} sans vidéo"
   mini:
     back_to_call: "Retour à l'appel"
+    hide: "Masquer"
   options:
     attendee_camera: "Autoriser la caméra pour les participants"
     attendee_mic: "Autoriser le micro pour les participants"

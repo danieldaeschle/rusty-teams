@@ -33,6 +33,7 @@ common:
   copied: Copied
   open_link: Open link
   copy_link: Copy link
+  open_in_app: "Open in Desktop App"
   preview: "Preview"
   search: "Search"
   unknown: "Unknown"
@@ -246,6 +247,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call"
     ask_where_to_save: Always ask where to save files
     ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
+    away_after: Show me as Away after
+    away_after_detail: "How long without keyboard or mouse input before your status changes to Away. Never keeps you Available while the app runs, also when the screen is locked"
+    away_after_never: Never
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
@@ -931,16 +935,23 @@ calls:
     show_more_people: "Show more people"
     show_speaker_only: "Show only active speaker"
   health:
+    bitrate: "Sent bitrate"
     cpu_banner: "Your computer is overloaded. Turning off video effects may help."
     encryption: "Encryption"
+    frame_rate: "Sent frame rate"
+    limited_bandwidth: "Bandwidth"
+    limited_by: "Limited by"
     measuring: "Measuring..."
     network: "Network"
     network_banner: "Your network is unstable. Turning off incoming video may help."
     quality: "Quality"
+    resolution: "Sent resolution"
+    screen_sharing: "Screen Sharing"
     secured: "Secured by Teams encryption"
     title: "Call health"
     turn_off_effects: "Turn off effects"
     turn_off_incoming: "Turn off incoming video"
+    video: "Video"
   hold:
     local_detail: "%{name} cannot hear you and you cannot hear them."
     remote_detail: "%{name} put the call on hold."
@@ -953,6 +964,7 @@ calls:
     without_video: "%{count} without video"
   mini:
     back_to_call: "Back to call"
+    hide: "Hide"
   options:
     attendee_camera: "Allow camera for attendees"
     attendee_mic: "Allow mic for attendees"

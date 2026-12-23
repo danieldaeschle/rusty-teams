@@ -2100,6 +2100,16 @@ fn standup_messages() -> Vec<MessageRecord> {
         ),
         message(
             "demo-chat-meeting-standup",
+            "su3a",
+            None,
+            priya,
+            at(0, 9, 51),
+            "<p>Slides: <a href=\"https://contoso.sharepoint.com/sites/demo/Standup-slides.pptx\">Standup slides</a></p>",
+            "[]",
+            false,
+        ),
+        message(
+            "demo-chat-meeting-standup",
             "su4",
             None,
             priya,

@@ -31,6 +31,7 @@ common:
   quit: Encerrar
   copy: "Copiar"
   copied: Copiado
+  open_in_app: "Abrir no aplicativo da área de trabalho"
   open_link: "Abrir link"
   copy_link: "Copiar link"
   preview: "Ouvir"
@@ -246,6 +247,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Pergunta antes que ⌘Q, Encerrar na barra de menus ou fechar a janela encerre uma chamada em andamento"
     ask_where_to_save: Sempre perguntar onde salvar arquivos
     ask_where_to_save_detail: Mostra uma caixa de diálogo para salvar cada arquivo baixado. Desativado salva na pasta Downloads
+    away_after: "Mostrar-me como Ausente após"
+    away_after_detail: "Quanto tempo sem usar o teclado ou o mouse antes de seu status mudar para Ausente. Nunca mantém você como Disponível enquanto o aplicativo estiver aberto, mesmo com a tela bloqueada"
+    away_after_never: "Nunca"
     sign_in_browser: Navegador da sessão do Teams
     sign_in_browser_detail: "O Teams é executado em um perfil próprio deste navegador, oculto após o login. Automático usa seu navegador padrão se for baseado em Chromium ou Firefox. Alterar isso reinicia o app."
     sign_in_browser_port_note: "Este navegador mantém aberta uma porta de depuração local, que outros programas neste computador podem usar para controlar sua sessão do Teams. Um navegador baseado em Chromium evita isso."
@@ -931,16 +935,23 @@ calls:
     show_more_people: "Mostrar mais pessoas"
     show_speaker_only: "Mostrar somente o orador ativo"
   health:
+    bitrate: "Taxa de bits enviada"
     cpu_banner: "Seu computador está sobrecarregado. Desativar os efeitos de vídeo pode ajudar."
     encryption: "Criptografia"
+    frame_rate: "Taxa de quadros enviada"
+    limited_bandwidth: "Largura de banda"
+    limited_by: "Limitado por"
     measuring: "Medindo..."
     network: "Rede"
     network_banner: "Sua rede está instável. Desativar o vídeo de entrada pode ajudar."
     quality: "Qualidade"
+    resolution: "Resolução enviada"
+    screen_sharing: "Compartilhamento de tela"
     secured: "Protegida pela criptografia do Teams"
     title: "Integridade da chamada"
     turn_off_effects: "Desativar efeitos"
     turn_off_incoming: "Desativar vídeo de entrada"
+    video: "Vídeo"
   hold:
     local_detail: "%{name} não pode ouvir você, e você não pode ouvir essa pessoa."
     remote_detail: "%{name} colocou a chamada em espera."
@@ -953,6 +964,7 @@ calls:
     without_video: "%{count} sem vídeo"
   mini:
     back_to_call: "Voltar à chamada"
+    hide: "Ocultar"
   options:
     attendee_camera: "Permitir câmera para participantes"
     attendee_mic: "Permitir microfone para participantes"
