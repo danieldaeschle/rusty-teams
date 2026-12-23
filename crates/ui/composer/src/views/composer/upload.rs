@@ -326,7 +326,7 @@ impl Composer {
         if self.draft.in_code(self.selection(cx).start) {
             return false;
         }
-        if let Some(lines) = self.copied_lines(item, &text) {
+        if let Some(lines) = Self::copied_lines(item, &text) {
             let cursor = self.draft.paste_lines(self.selection(cx), &lines);
             self.commit(Some(cursor), window, cx);
             return true;

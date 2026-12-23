@@ -266,7 +266,6 @@ pub struct Composer {
     paste_hint: Option<Task<()>>,
     /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
     paste: Option<Task<()>>,
-    copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
@@ -424,7 +423,6 @@ impl Composer {
             pasted_markdown: None,
             paste_hint: None,
             paste: None,
-            copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
             link_editor: None,
@@ -1005,30 +1003,15 @@ impl Composer {
         if text.is_empty() {
             return true;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
-            text.clone(),
-            lines.clone(),
-        ));
-        self.copied = Some((text, lines));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
         true
     }
 
-    fn copied_lines(&self, item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
-        item.entries()
-            .iter()
-            .find_map(|entry| match entry {
-                ClipboardEntry::String(string) if string.text() == text => {
-                    string.metadata_json::<Vec<DraftLine>>()
-                }
-                _ => None,
-            })
-            .or_else(|| {
-                let normalized = text.replace("\r\n", "\n");
-                self.copied
-                    .as_ref()
-                    .filter(|(copied, _)| *copied == normalized)
-                    .map(|(_, lines)| lines.clone())
-            })
+    fn copied_lines(item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
+        item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::String(string) if string.text() == text => string.metadata_json(),
+            _ => None,
+        })
     }
 
     fn remember_emoji(&mut self, glyph: &str, cx: &App) {
