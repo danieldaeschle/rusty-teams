@@ -50,6 +50,8 @@ pub struct CallEndScreen {
     pub title: String,
     pub conversation_id: Option<String>,
     pub meeting_target: Option<MeetingTarget>,
+    /// The call was a group chat's room, opened without ringing anyone.
+    pub group_room: bool,
     pub peer: Option<EndPeer>,
 }
 
@@ -73,6 +75,7 @@ impl CallEndScreen {
             title: model.title.clone(),
             conversation_id: call.conversation_id.clone(),
             meeting_target: call.meeting_target.clone(),
+            group_room: model.group_room,
             peer,
         })
     }
@@ -135,6 +138,7 @@ mod tests {
             title: "Standup".to_owned(),
             conversation_id: Some("19:chat".to_owned()),
             meeting_target: None,
+            group_room: false,
             peer: None,
         }
     }

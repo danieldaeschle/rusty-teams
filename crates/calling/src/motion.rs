@@ -524,6 +524,7 @@ pub fn warp(mask: &Mask, flow: &Flow) -> Mask {
         height: mask.height,
         values,
         matte: mask.matte,
+        tight: mask.tight,
     }
 }
 

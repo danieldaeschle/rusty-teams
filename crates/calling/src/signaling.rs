@@ -245,6 +245,17 @@ pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionsAnswer {
+    Accepted,
+    /// The mixer is still taking the call over and refused the change; it may be sent again.
+    EscalationInProgress,
+}
+
+fn escalation_in_progress(body: &Value) -> bool {
+    body["operationFailure"]["code"].as_i64() == Some(491)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveReason {
     Hangup,
     Cancel,
@@ -521,14 +532,14 @@ impl Signaling {
         &self,
         subscribed: &Conversation,
         invitation: &Invitation<'_>,
+        prepared: bool,
     ) -> Result<Conversation> {
+        let mut body = epconv_body(invitation);
+        if prepared {
+            body["endpointState"]["endpointProperties"][PREHEAT] = json!(1);
+        }
         let response = self
-            .send_traced(
-                "POST join",
-                Method::Post,
-                &subscribed.controller,
-                epconv_body(invitation),
-            )
+            .send_traced("POST join", Method::Post, &subscribed.controller, body)
             .await?;
         Ok(joined_conversation(subscribed, &response.body))
     }
@@ -545,16 +556,34 @@ impl Signaling {
         from: &Participant,
         muted: bool,
     ) -> Result<()> {
-        let body = json!({
+        let body = self.endpoint_state_body(from, muted);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState", url, body).await
+    }
+
+    /// Makes a prepared join a real one: from here on the others see the user.
+    pub async fn enter_prepared(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        muted: bool,
+    ) -> Result<()> {
+        let mut body = self.endpoint_state_body(from, muted);
+        body["endpointState"]["endpointProperties"][PREHEAT] = json!(0);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState, join", url, body)
+            .await
+    }
+
+    fn endpoint_state_body(&self, from: &Participant, muted: bool) -> Value {
+        json!({
             "from": from.wire(),
             "endpointState": {
                 "endpointStateSequenceNumber": self.next_endpoint_sequence(),
                 "endpointProperties": {"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}},
                 "state": {"isMuted": muted},
             },
-        });
-        let url = conversation.link("updateEndpointState")?;
-        self.post_json("POST updateEndpointState", url, body).await
+        })
     }
 
     fn next_state_sequence(&self) -> u32 {
@@ -622,7 +651,7 @@ impl Signaling {
         url: &str,
         descriptions: &[MediaDescription],
         request_id: u32,
-    ) -> Result<()> {
+    ) -> Result<DescriptionsAnswer> {
         let body = json!({
             "UpdateMediaDescriptions": {
                 "mediaDescriptions": {
@@ -631,8 +660,19 @@ impl Signaling {
                 },
             },
         });
-        self.post_json("POST updateMediaDescriptions", url, body)
-            .await
+        let response = self
+            .exchange_raw(
+                &self.session,
+                self.request(Method::Post, url, Some(body)),
+                None,
+            )
+            .await?;
+        let in_progress = escalation_in_progress(&response.body);
+        match self.check_response("POST updateMediaDescriptions", response, false) {
+            Ok(_) => Ok(DescriptionsAnswer::Accepted),
+            Err(_) if in_progress => Ok(DescriptionsAnswer::EscalationInProgress),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn add_echo_bot(
@@ -1173,6 +1213,9 @@ fn conversation_properties() -> Value {
         "enableGroupCallMeetupGeneration": false,
     })
 }
+
+/// 1 while the user is still in the join preview, 0 with the click.
+const PREHEAT: &str = "preheatProperties";
 
 pub(crate) fn endpoint_state() -> Value {
     json!({
@@ -2382,6 +2425,17 @@ mod tests {
             Some("19:a1b2_f74e@unq.gbl.spaces")
         );
         assert_eq!(one_to_one_thread("a1b2", "28:bot"), None);
+    }
+
+    #[test]
+    fn only_an_escalation_in_progress_refusal_may_be_sent_again() {
+        let refused = json!({"operationFailure": {"reason": "clientError", "code": 491, "subCode": 10027, "phrase": "Escalation in progress."}});
+        assert!(escalation_in_progress(&refused));
+        let other = json!({"operationFailure": {"reason": "clientError", "code": 415}});
+        assert!(!escalation_in_progress(&other));
+        let offer_glare = json!({"mediaNegotiationFailure": {"code": 491}});
+        assert!(!escalation_in_progress(&offer_glare));
+        assert!(!escalation_in_progress(&Value::Null));
     }
 
     #[test]

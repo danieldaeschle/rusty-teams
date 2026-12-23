@@ -384,6 +384,50 @@ fn sections(version: i64, custom: &[(&str, &[&str])], pinned: &[&str]) -> Value 
 }
 
 #[tokio::test]
+async fn a_412_body_missing_a_folder_falls_back_to_a_fresh_read() {
+    // Seen on write answers: a state left with only the target section, without the partial flag.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(15, &[("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    let retry = requests[3].2.as_ref().unwrap();
+    assert_eq!(retry["folderHierarchyVersion"], 20);
+    let actions: Vec<&str> = retry["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| action["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["AddItem", "RemoveItem"]);
+
+    // A conflict answer no newer than the state the write used cannot settle it either.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    assert_eq!(
+        requests[3].2.as_ref().unwrap()["folderHierarchyVersion"],
+        20
+    );
+}
+
+#[tokio::test]
 async fn move_to_folder_adds_then_removes_from_the_current_folder_in_one_request() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),

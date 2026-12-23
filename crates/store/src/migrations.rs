@@ -178,7 +178,11 @@ const MIGRATIONS: &[Migration] = &[
         after: None,
     },
     Migration {
-        script: include_str!("migrations/0043_folder_sort_type.sql"),
+        script: include_str!("migrations/0043_listed_departures.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0044_folder_sort_type.sql"),
         after: None,
     },
 ];

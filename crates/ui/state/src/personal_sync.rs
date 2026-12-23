@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chatsvc::personal::{
-    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_folders,
-    fetch_messages, fetch_thread, fetch_updates, sync_token_from_updates,
+    MessagesPage, PersonalCookieTransport, conversations_page_url, fetch_conversations_page,
+    fetch_folders, fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
 };
 use chatsvc::{Folder, FolderKind, Folders};
 use chrono::{DateTime, Utc};
@@ -16,13 +16,14 @@ use futures_util::{Stream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{PersonalAccountCheck, Session, SessionConfig, Transport};
-use store::{FolderRecord, MemberRecord, Store, UNKNOWN_USER_NAME};
+use store::{FolderRecord, MemberRecord, Store, SyncState, UNKNOWN_USER_NAME};
 use teams_core::native::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
     graph_member, graph_message,
 };
 use teams_core::{CoreEvent, chat_record, message_record};
 
+use crate::account_context::{AccountContext, TeamsContext};
 use crate::backend::{BackendEvent, ConnectionState, EventSender};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
@@ -47,6 +48,8 @@ pub(crate) const PERSONAL_CACHE_ACCOUNT_LIVE: &str = "personal.account.live";
 pub(crate) const PERSONAL_CACHE_USER: &str = "personal.user";
 /// Teams user id the current personal session reported.
 pub(crate) const PERSONAL_CACHE_USER_LIVE: &str = "personal.user.live";
+/// A [`KeptLoginHint`] as JSON.
+const PERSONAL_LOGIN_HINT: &str = "personal.login_hint";
 const META_DISPLAY_NAME: &str = "me_display_name";
 // "me_tenant_id" could hold another member tenant than the home one, before the home tenant
 // was told apart from them.
@@ -258,6 +261,7 @@ pub async fn supervise_personal(
             .await;
         // Lets the outbox send through the same page-fetch session once it is connected.
         let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+        let mut live_user_notified = meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_some();
         let lanes = lanes(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
@@ -268,6 +272,35 @@ pub async fn supervise_personal(
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
+                    if !live_user_notified {
+                        if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_none() {
+                            remember_personal_cache_account(
+                                &store,
+                                &session,
+                                expected_personal_account.as_deref(),
+                            )
+                            .await;
+                        }
+                        if let Some(live_user) = meta_text(&store, PERSONAL_CACHE_USER_LIVE) {
+                            let stored_account = meta_text(&store, PERSONAL_CACHE_ACCOUNT);
+                            let stored_user = meta_text(&store, PERSONAL_CACHE_USER);
+                            let cached_user = meta_text(&store, META_USER_ID);
+                            let live_account = meta_text(&store, PERSONAL_CACHE_ACCOUNT_LIVE);
+                            if personal_cache_belongs_to_session(
+                                stored_account.as_deref(),
+                                stored_user.as_deref(),
+                                cached_user.as_deref(),
+                                expected_personal_account.as_deref(),
+                                live_account.as_deref(),
+                                Some(live_user.as_str()),
+                            ) {
+                                // Resume queued sends and receipts only when the discovered user
+                                // owns this cache.
+                                let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+                                live_user_notified = true;
+                            }
+                        }
+                    }
                 }
                 SyncPersonalCheck::Skip => {
                     if !logged_sync_unverified {
@@ -353,7 +386,10 @@ fn sync_personal_check(check: PersonalAccountCheck) -> SyncPersonalCheck {
     }
 }
 
-async fn check_personal_session(session: &Session, expected: Option<&str>) -> PersonalAccountCheck {
+pub(crate) async fn check_personal_session(
+    session: &Session,
+    expected: Option<&str>,
+) -> PersonalAccountCheck {
     if session.is_revoked() {
         return PersonalAccountCheck::Mismatch;
     }
@@ -485,6 +521,7 @@ async fn sync_once(
     .await;
 
     let mut chats = merge_chats(csa_chats, chatsvc_chats);
+    listed_departures_move_the_chat(&mut chats);
     let hidden_until = collect_hidden_until(updates.as_ref(), &conversations);
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
@@ -535,14 +572,12 @@ async fn sync_once(
         .filter(|chat| chat_changed(stored.get(store, &chat.id).as_ref(), chat))
         .cloned()
         .collect();
-    if !changed_chats.is_empty() {
-        let _ = store.upsert_chats(&changed_chats);
-    }
-    if !changed_chats.is_empty() || folders_changed || removed_hidden > 0 {
+    if store_changed_chats(store, &changed_chats) || folders_changed || removed_hidden > 0 {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
-    let read = fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
+    let FetchedMessages { read, changed } =
+        fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
     let fetched = read.len();
     for chat in chats.iter().filter(|chat| refresh.contains(&chat.id)) {
         if read.contains(&chat.id) {
@@ -570,11 +605,14 @@ async fn sync_once(
             .filter(|chat| read.contains(&chat.id))
             .map(|chat| (chat.id.clone(), last_message_of(chat))),
     );
-    // Names and previews come from stored messages. Run preview backfill on every pass where
-    // messages were fetched or when a chat still has a blank preview / deleted latest message.
-    let titles_changed = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
+    // Names only arrive with messages, so a pass that fetched nothing has nothing to retitle.
+    // Previews are filled from the stored messages on every pass, for a chat that still has a
+    // blank preview or a deleted latest message.
+    let retitled = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
     let previews_changed = backfill_missing_previews(store, &to_read);
-    if titles_changed || previews_changed {
+    // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
+    // deletion) reload the chat list too.
+    if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
     Ok(())
@@ -1015,6 +1053,23 @@ fn stored_native_members(chat: &store::ChatRecord) -> Vec<NativeMember> {
         .collect()
 }
 
+/// Stores the changed chats and says whether the store now holds any of them differently. The
+/// store keeps some of what a listing names (an older line, one it cannot read), so a chat it
+/// keeps as it was does not reload the chat list. The store compares each row in its write, so a
+/// write the app made meanwhile (a chat marked unread) is not missed.
+fn store_changed_chats(store: &Store, chats: &[store::ChatRecord]) -> bool {
+    if chats.is_empty() {
+        return false;
+    }
+    match store.upsert_chats_changed(chats) {
+        Ok(changed) => changed,
+        Err(error) => {
+            log::warn!("personal chats not stored: {error}");
+            false
+        }
+    }
+}
+
 fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord) -> bool {
     let Some(stored) = stored else {
         return true;
@@ -1024,13 +1079,18 @@ fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord
         || stored.member_summary != incoming.member_summary
         || stored.members != incoming.members
         || !same_millis(stored.last_message_at, incoming.last_message_at)
-        || !same_millis(stored.preview_at, incoming.preview_at)
-        || stored.last_message_preview != incoming.last_message_preview
-        || stored.last_message_deleted != incoming.last_message_deleted
+        // The store keeps the line when the listed message has none of its own (a call, a
+        // departure, a rename); its newer time still counts above.
+        || (!incoming.keeps_stored_preview
+            && (!same_millis(stored.preview_at, incoming.preview_at)
+                || stored.last_message_preview != incoming.last_message_preview
+                || stored.last_message_deleted != incoming.last_message_deleted))
         || !same_millis(stored.last_read_at, incoming.last_read_at)
-        || stored.unread != incoming.unread
-        || stored.picture_url != incoming.picture_url
-        || stored.picture_known != incoming.picture_known
+        // The store keeps the unread state when the listed message is a system event.
+        || (!incoming.last_event_system && stored.unread != incoming.unread)
+        // The store takes the picture only from a listing that knows it, and does not keep
+        // whether it did.
+        || (incoming.picture_known && stored.picture_url != incoming.picture_url)
 }
 
 /// Classifies a consumer chatsvc conversation into `"oneOnOne"`, `"group"`, `"meeting"`, or
@@ -1187,6 +1247,15 @@ fn collect_name_hints_from_conversations(
     }
 }
 
+/// A listed departure or rename keeps a work account's chat at its stored time, because the work
+/// sync then reads the chat for a message sent before the event (`SyncEngine::fill_unknown_lines`).
+/// Teams Free has no such read, so here the listed time still moves the chat.
+fn listed_departures_move_the_chat(chats: &mut [store::ChatRecord]) {
+    for chat in chats {
+        chat.keeps_stored_time = false;
+    }
+}
+
 /// Combines CSA and chatsvc chat rows by id, keeping richer members/titles and the newer preview.
 fn merge_chats(
     csa_chats: Vec<store::ChatRecord>,
@@ -1215,11 +1284,26 @@ fn merge_chats(
                     existing.picture_known = incoming.picture_known;
                 }
                 if incoming.last_message_at > existing.last_message_at {
+                    // A newer time asks for the chat's messages. Without a message it can read
+                    // (a property change, a type it cannot map), the other list's line stays
+                    // and the store keeps the chat at its newest stored message, as when one
+                    // list names it alone; otherwise everything that describes the newer
+                    // message comes along, so the store and the change check read the line and
+                    // flags of one message.
                     existing.last_message_at = incoming.last_message_at;
-                    existing.preview_at = incoming.preview_at;
-                    existing.last_message_preview = incoming.last_message_preview;
-                    existing.last_message_deleted = incoming.last_message_deleted;
                     existing.unread = incoming.unread;
+                    if incoming.without_last_message {
+                        existing.without_last_message = true;
+                    } else {
+                        existing.preview_at = incoming.preview_at;
+                        existing.last_message_preview = incoming.last_message_preview;
+                        existing.last_message_sender_id = incoming.last_message_sender_id;
+                        existing.last_message_sender_name = incoming.last_message_sender_name;
+                        existing.last_message_deleted = incoming.last_message_deleted;
+                        existing.last_event_system = incoming.last_event_system;
+                        existing.keeps_stored_preview = incoming.keeps_stored_preview;
+                        existing.without_last_message = false;
+                    }
                 }
                 if incoming.last_read_at > existing.last_read_at {
                     existing.last_read_at = incoming.last_read_at;
@@ -1267,8 +1351,9 @@ async fn fetch_changed_messages(
     events: &EventSender,
     chats: &[store::ChatRecord],
     refresh: &HashSet<String>,
-) -> HashSet<String> {
+) -> FetchedMessages {
     let mut read = HashSet::new();
+    let mut changed = false;
     let mut wanted: Vec<_> = chats
         .iter()
         .filter(|chat| refresh.contains(&chat.id))
@@ -1276,12 +1361,12 @@ async fn fetch_changed_messages(
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
     let wanted = wanted.into_iter().map(|chat| chat.id.clone()).collect();
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
-        let messages = fetch_messages(lane, &chat_id).await;
-        (chat_id, messages)
+        let page = fetch_messages_page(lane, &chat_id, None).await;
+        (chat_id, page)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
-        let natives = match answer {
-            Ok(messages) => messages,
+        let page = match answer {
+            Ok(page) => page,
             Err(error) => {
                 log::warn!("personal messages for {chat_id}: {error}");
                 if refused(&error) {
@@ -1290,7 +1375,8 @@ async fn fetch_changed_messages(
                 continue;
             }
         };
-        let records: Vec<_> = natives
+        let records: Vec<_> = page
+            .messages
             .iter()
             .filter_map(|native| {
                 let graph = graph_message(&chat_id, native)?;
@@ -1298,9 +1384,24 @@ async fn fetch_changed_messages(
             })
             .collect();
         if !records.is_empty() {
-            if let Err(error) = store.upsert_messages(&records) {
-                log::warn!("personal messages for {chat_id} not stored: {error}");
-                continue;
+            let newest = records.iter().map(|record| record.created_at).max();
+            // What the store wrote, not what the read names: the store keeps what a read lacks
+            // (link previews, a subject), so a message read again unchanged writes nothing.
+            match store.upsert_messages_with_sync_state(
+                &chat_id,
+                &records,
+                false,
+                |state, prior_newest, _prior_oldest| {
+                    note_newest_page(state, &page, newest, prior_newest);
+                },
+            ) {
+                Ok((_, written)) => {
+                    changed |= !written.added.is_empty() || !written.updated.is_empty();
+                }
+                Err(error) => {
+                    log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
+                    continue;
+                }
             }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
                 conversation_id: chat_id.clone(),
@@ -1308,7 +1409,186 @@ async fn fetch_changed_messages(
         }
         read.insert(chat_id);
     }
-    read
+    FetchedMessages { read, changed }
+}
+
+/// What a pass's message reads did: the chats read, and whether any message was new or changed.
+struct FetchedMessages {
+    read: HashSet<String>,
+    changed: bool,
+}
+
+fn covered_from(page: &MessagesPage) -> Option<DateTime<Utc>> {
+    page.covered_from_ms
+        .and_then(DateTime::from_timestamp_millis)
+}
+
+/// Moves the paging state after a read of the newest page, whose newest message is `newest`.
+/// `prior_newest` is the newest stored message before it: only a cache without `newest_seen`
+/// needs it, as a message sent from here is stored without the ones before it being read.
+fn note_newest_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    newest: Option<DateTime<Utc>>,
+    prior_newest: Option<DateTime<Utc>>,
+) {
+    let covered = covered_from(page);
+    let known = state.newest_seen.or(prior_newest);
+    let gap = page.next_url.is_some()
+        && matches!((covered, known), (Some(covered), Some(known)) if covered > known);
+    let first_read = state.older_cursor.is_none() && state.oldest_loaded.is_none();
+    if first_read || gap {
+        state.older_cursor = page.next_url.clone();
+        state.has_more = page.next_url.is_some();
+    }
+    // After a gap, stored messages before it show again once older pages reach them. A cache
+    // from before paging has no boundary and keeps showing all of its messages. Neither has a page
+    // that holds the whole chat: a reaction moves an old message past `covered`, and with no older
+    // page to read it would stay hidden.
+    if gap || (first_read && known.is_none() && state.has_more) {
+        state.oldest_loaded = covered.or(state.oldest_loaded);
+    }
+    state.newest_seen = state.newest_seen.max(newest);
+}
+
+/// Moves the paging state after a read of the older page at `cursor`. `oldest` is the oldest
+/// message stored now. A sync that moved the cursor meanwhile wins.
+fn note_older_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    cursor: Option<&str>,
+    oldest: Option<DateTime<Utc>>,
+) {
+    if state.older_cursor.as_deref() != cursor {
+        return;
+    }
+    state.older_cursor = page.next_url.clone();
+    state.has_more = page.next_url.is_some();
+    state.oldest_loaded = if state.has_more {
+        let boundary = state.oldest_loaded.or(oldest);
+        boundary.into_iter().chain(covered_from(page)).min()
+    } else {
+        state.oldest_loaded.into_iter().chain(oldest).min()
+    };
+}
+
+async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_core::Result<bool> {
+    let nonempty = |value: Option<String>| {
+        value
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let expected_account = nonempty(store.meta(PERSONAL_CACHE_ACCOUNT)?);
+    let expected_user =
+        nonempty(store.meta(PERSONAL_CACHE_USER)?).or(nonempty(store.meta(META_USER_ID)?));
+    if expected_account.is_none() && expected_user.is_none() {
+        return Err(teams_core::Error::Folders(
+            "personal cache owner is not verified yet".to_owned(),
+        ));
+    }
+    if let Some(account) = expected_account.as_deref() {
+        match check_personal_session(session, Some(account)).await {
+            PersonalAccountCheck::Match => {}
+            PersonalAccountCheck::Mismatch => return Ok(false),
+            PersonalAccountCheck::Unverified => {
+                return Err(teams_core::Error::Folders(
+                    "personal account could not be verified yet".to_owned(),
+                ));
+            }
+        }
+    }
+    let live_user = if expected_account.is_none() {
+        // Teams-user-ID-only caches must verify the live user on the current session instead of
+        // trusting a persisted `personal.user.live` value from an earlier connection, and must
+        // retry discovery if startup probes failed.
+        match probe_personal_user_id(session).await {
+            Some(user) => {
+                let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, &user);
+                Some(user)
+            }
+            None => {
+                return Err(teams_core::Error::Folders(
+                    "personal user identity could not be verified yet".to_owned(),
+                ));
+            }
+        }
+    } else {
+        match nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?) {
+            Some(user) => Some(user),
+            None => probe_personal_user_id(session).await.inspect(|user| {
+                let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, user);
+            }),
+        }
+    };
+    if let (Some(expected), Some(live)) = (expected_user.as_deref(), live_user.as_deref()) {
+        if expected != live {
+            return Ok(false);
+        }
+    } else if expected_account.is_none() {
+        return Err(teams_core::Error::Folders(
+            "personal user identity could not be verified yet".to_owned(),
+        ));
+    }
+    Ok(true)
+}
+
+/// Loads one older page of messages for a personal chat on demand when the user scrolls up,
+/// storing the fetched messages in SQLite so future opens are served from cache.
+pub async fn load_older_personal(
+    session: Session,
+    store: Arc<Store>,
+    conversation_id: String,
+) -> teams_core::Result<Vec<store::MessageRecord>> {
+    if !verify_older_history_owner(&store, &session).await? {
+        return Ok(Vec::new());
+    }
+    let existing_state = store.sync_state(&conversation_id)?;
+    if let Some(state) = &existing_state
+        && !state.has_more
+        && state.older_cursor.is_none()
+    {
+        return Ok(Vec::new());
+    }
+    let cursor = existing_state
+        .as_ref()
+        .and_then(|state| state.older_cursor.clone());
+    let previously_oldest = existing_state
+        .as_ref()
+        .and_then(|state| state.oldest_loaded);
+    let transport = PersonalCookieTransport::new(&session);
+    let page = fetch_messages_page(&transport, &conversation_id, cursor.as_deref()).await?;
+    if !verify_older_history_owner(&store, &session).await? {
+        return Ok(Vec::new());
+    }
+    let records: Vec<_> = page
+        .messages
+        .iter()
+        .filter_map(|native| {
+            let graph = graph_message(&conversation_id, native)?;
+            message_record(&conversation_id, &graph)
+        })
+        .collect();
+    let oldest = records.iter().map(|record| record.created_at).min();
+    store.upsert_messages_with_sync_state(
+        &conversation_id,
+        &records,
+        true,
+        |state, _prior_newest, prior_oldest| {
+            let oldest = prior_oldest.into_iter().chain(oldest).min();
+            note_older_page(state, &page, cursor.as_deref(), oldest);
+        },
+    )?;
+    // When seeding cursor for an already-cached chat, return only newly-discovered older records
+    // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
+    if cursor.is_none()
+        && let Some(previously_oldest) = previously_oldest
+    {
+        return Ok(records
+            .into_iter()
+            .filter(|record| record.created_at < previously_oldest)
+            .collect());
+    }
+    Ok(records)
 }
 
 /// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
@@ -1410,6 +1690,12 @@ async fn remember_personal_cache_account(store: &Store, session: &Session, expec
         .map(str::trim)
         .filter(|account| !account.is_empty());
     let live_user = probe_personal_user_id(session).await;
+    if live_user.is_none() {
+        // Clear any previous connection's live user id so a failed probe cannot authorize
+        // later writes using stale identity metadata.
+        let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, "");
+    }
+    remember_login_hint(store, live_account, live_user.as_deref());
     bind_personal_cache_identity(store, live_account, live_user.as_deref());
 }
 
@@ -1461,6 +1747,87 @@ fn meta_text(store: &Store, key: &str) -> Option<String> {
         .flatten()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+/// Whether the personal sign-in kept beside this cache is known to be `typed`. `None` when nobody
+/// has signed in there: the owner alone can be an email that was only typed.
+pub(crate) fn kept_sign_in_is(store: &Store, typed: &str) -> Option<bool> {
+    let live = meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE);
+    if live.is_none() && meta_text(store, META_USER_ID).is_none() {
+        return None;
+    }
+    let account = live.or_else(|| meta_text(store, PERSONAL_CACHE_ACCOUNT));
+    Some(account.is_some_and(|account| session::personal_accounts_match(&account, typed)))
+}
+
+/// The account a personal start signs in: the handoff name, else the one the profile was last
+/// signed in with. The typed email counts only until somebody has signed in: that sign-in may have
+/// ended in another account. `None` for a work start.
+pub fn login_hint(store: &Store, context: &AccountContext) -> Option<String> {
+    if context.context != TeamsContext::Personal {
+        return None;
+    }
+    let handoff = context.personal_account.as_deref().map(str::trim);
+    if let Some(account) = handoff.filter(|account| account.contains('@')) {
+        return Some(account.to_owned());
+    }
+    if let Some(kept) = kept_login_hint(store) {
+        return kept.account.filter(|account| account.contains('@'));
+    }
+    let signed_in_before = [
+        PERSONAL_CACHE_ACCOUNT_LIVE,
+        PERSONAL_CACHE_USER_LIVE,
+        META_USER_ID,
+    ]
+    .iter()
+    .any(|key| meta_text(store, key).is_some());
+    (!signed_in_before)
+        .then(|| context.typed_email().map(str::to_owned))
+        .flatten()
+}
+
+/// The account the next start names to Microsoft and the Teams user it was seen with, in one
+/// entry so that a failed write cannot give the name to another user.
+#[derive(Default, Serialize, Deserialize)]
+struct KeptLoginHint {
+    account: Option<String>,
+    user: Option<String>,
+}
+
+/// A cache from before the name had its own entry counts while its last account and user are the
+/// ones that own it.
+fn kept_login_hint(store: &Store) -> Option<KeptLoginHint> {
+    if let Some(kept) = meta_text(store, PERSONAL_LOGIN_HINT) {
+        return Some(serde_json::from_str(&kept).unwrap_or_default());
+    }
+    let account = meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE)?;
+    let user = meta_text(store, PERSONAL_CACHE_USER_LIVE)?;
+    let owner = meta_text(store, PERSONAL_CACHE_ACCOUNT)?;
+    let owned = session::personal_accounts_match(&owner, &account)
+        && meta_text(store, PERSONAL_CACHE_USER)? == user;
+    owned.then_some(KeptLoginHint {
+        account: Some(account),
+        user: Some(user),
+    })
+}
+
+/// Keeps the name for the next start. A page that names nobody keeps the earlier name only for
+/// the same Teams user, and a page where nobody is signed in changes nothing.
+fn remember_login_hint(store: &Store, live_account: Option<&str>, live_user: Option<&str>) {
+    let kept = kept_login_hint(store).unwrap_or_default();
+    let user = match (live_account, live_user) {
+        (None, None) => return,
+        (None, Some(user)) if kept.user.as_deref() == Some(user) => return,
+        (_, Some(user)) => Some(user.to_owned()),
+        (Some(account), None) => kept.user.filter(|_| {
+            kept.account
+                .is_some_and(|kept| session::personal_accounts_match(&kept, account))
+        }),
+    };
+    let account = live_account.map(str::to_owned);
+    if let Ok(entry) = serde_json::to_string(&KeptLoginHint { account, user }) {
+        let _ = store.set_meta(PERSONAL_LOGIN_HINT, &entry);
+    }
 }
 
 /// Binds the cache to the session that owns it. A cache that already names another user keeps
@@ -1896,7 +2263,7 @@ fn folder_record(folder: &Folder) -> FolderRecord {
         name: folder.name.clone(),
         kind: kind.to_owned(),
         expanded: folder.expanded,
-        sort_type: None,
+        sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
     }
 }
@@ -1931,6 +2298,114 @@ mod tests {
     use store::{ChatRecord, MemberRecord, MessageRecord};
 
     use super::*;
+
+    #[test]
+    fn the_typed_email_names_the_personal_sign_in_until_somebody_has_signed_in() {
+        let store = Store::open_in_memory().unwrap();
+        let mut context = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "grace@example.test".to_owned(),
+            personal_account: None,
+        };
+        let hint = |context: &AccountContext| login_hint(&store, context);
+        assert_eq!(hint(&context).as_deref(), Some("grace@example.test"));
+
+        remember_login_hint(&store, None, None);
+        assert_eq!(hint(&context).as_deref(), Some("grace@example.test"));
+
+        store.set_meta(META_USER_ID, "user-ada").unwrap();
+        assert_eq!(hint(&context), None);
+        remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
+        assert_eq!(hint(&context).as_deref(), Some("ada@example.test"));
+
+        context.personal_account = Some(" joan@example.test ".to_owned());
+        assert_eq!(hint(&context).as_deref(), Some("joan@example.test"));
+
+        context.context = TeamsContext::Work;
+        assert_eq!(hint(&context), None);
+    }
+
+    #[test]
+    fn a_page_that_names_nobody_keeps_the_name_only_for_the_same_user() {
+        let store = Store::open_in_memory().unwrap();
+        let context = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "grace@example.test".to_owned(),
+            personal_account: None,
+        };
+        remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
+        remember_login_hint(&store, Some("ada@example.test"), None);
+        remember_login_hint(&store, None, Some("user-ada"));
+        remember_login_hint(&store, None, None);
+        assert_eq!(
+            login_hint(&store, &context).as_deref(),
+            Some("ada@example.test")
+        );
+
+        remember_login_hint(&store, None, Some("user-grace"));
+        assert_eq!(login_hint(&store, &context), None);
+        remember_login_hint(&store, None, None);
+        assert_eq!(login_hint(&store, &context), None);
+
+        // A new account whose user is unknown does not take over the user of the one before.
+        remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
+        remember_login_hint(&store, Some("joan@example.test"), None);
+        remember_login_hint(&store, None, Some("user-ada"));
+        assert_eq!(login_hint(&store, &context), None);
+    }
+
+    #[test]
+    fn an_older_cache_names_its_account_while_the_same_user_is_signed_in() {
+        let store = Store::open_in_memory().unwrap();
+        let context = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "grace@example.test".to_owned(),
+            personal_account: None,
+        };
+        let hint = || login_hint(&store, &context);
+        store.set_meta(META_USER_ID, "user-ada").unwrap();
+        bind_personal_cache_identity(&store, Some("ada@example.test"), Some("user-ada"));
+        assert_eq!(hint().as_deref(), Some("ada@example.test"));
+        remember_login_hint(&store, None, Some("user-ada"));
+        assert_eq!(hint().as_deref(), Some("ada@example.test"));
+
+        bind_personal_cache_identity(&store, None, Some("user-grace"));
+        assert_eq!(hint(), None);
+        bind_personal_cache_identity(&store, None, Some("user-ada"));
+        remember_login_hint(&store, None, Some("user-grace"));
+        assert_eq!(hint(), None);
+    }
+
+    #[test]
+    fn a_personal_start_without_an_email_names_nobody() {
+        let store = Store::open_in_memory().unwrap();
+        for account_key in ["", "not-a-mail"] {
+            let context = AccountContext {
+                context: TeamsContext::Personal,
+                account_key: account_key.to_owned(),
+                personal_account: None,
+            };
+            assert_eq!(login_hint(&store, &context), None);
+        }
+    }
+
+    #[test]
+    fn a_kept_sign_in_is_known_by_the_account_seen_last() {
+        let store = Store::open_in_memory().unwrap();
+        let is = |typed| kept_sign_in_is(&store, typed);
+        assert_eq!(is("ada@example.test"), None);
+        remember_cache_account_if_missing(&store, "adda@example.test");
+        assert_eq!(is("adda@example.test"), None, "typed, never signed in");
+        // A cache from before the account name was saved, with the owner added on the switch.
+        store.set_meta(META_USER_ID, "live:ada").unwrap();
+        assert_eq!(is("Adda@example.test"), Some(true));
+        assert_eq!(is("ada@example.test"), Some(false));
+        store
+            .set_meta(PERSONAL_CACHE_ACCOUNT_LIVE, "ada@example.test")
+            .unwrap();
+        assert_eq!(is("ada@example.test"), Some(true));
+        assert_eq!(is("adda@example.test"), Some(false));
+    }
 
     #[test]
     fn a_personal_cache_keeps_the_account_that_already_owns_it() {
@@ -1980,6 +2455,30 @@ mod tests {
             Some("ada@example.test"),
             Some("user-ada"),
         ));
+    }
+
+    #[test]
+    fn a_listed_departure_still_moves_a_teams_free_chat() {
+        let store = Store::open_in_memory().unwrap();
+        let at = |hour: u32| format!("2026-12-01T{hour:02}:00:00Z").parse().ok();
+        store
+            .upsert_chats(&[ChatRecord {
+                id: "19:g".to_owned(),
+                last_message_at: at(10),
+                ..ChatRecord::default()
+            }])
+            .unwrap();
+        let mut chats = vec![ChatRecord {
+            id: "19:g".to_owned(),
+            last_message_at: at(11),
+            keeps_stored_time: true,
+            ..ChatRecord::default()
+        }];
+        listed_departures_move_the_chat(&mut chats);
+        store.upsert_chats(&chats).unwrap();
+        let chat = store.chat("19:g").unwrap().unwrap();
+        assert_eq!(chat.last_message_at, at(11));
+        assert_eq!(store.newest_listed_at("19:g").unwrap(), at(11));
     }
 
     #[test]
@@ -2130,6 +2629,94 @@ mod tests {
         assert_eq!(chats_to_read(&store), waiting);
         set_chats_to_read(&store, &HashSet::new());
         assert!(chats_to_read(&store).is_empty());
+    }
+
+    fn at_ms(ms: i64) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(ms)
+    }
+
+    fn page(covered_from_ms: i64, next_url: Option<&str>) -> MessagesPage {
+        MessagesPage {
+            messages: Vec::new(),
+            next_url: next_url.map(str::to_owned),
+            covered_from_ms: Some(covered_from_ms),
+        }
+    }
+
+    #[test]
+    fn a_message_sent_from_here_does_not_hide_the_ones_missed_before_it() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // 151 to 201 arrived, 202 was sent from here and stored; the page starts at 153.
+        note_newest_page(
+            &mut state,
+            &page(153, Some("below 153")),
+            at_ms(202),
+            at_ms(202),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 153"));
+        assert_eq!(state.oldest_loaded, at_ms(153));
+        assert_eq!(state.newest_seen, at_ms(202));
+
+        // The next page reaches what was read before.
+        note_older_page(
+            &mut state,
+            &page(103, Some("below 103")),
+            Some("below 153"),
+            at_ms(101),
+        );
+        assert_eq!(state.oldest_loaded, at_ms(103));
+        // A page read for a cursor that a sync replaced changes nothing.
+        let before = state.clone();
+        note_older_page(&mut state, &page(51, None), Some("below 153"), at_ms(1));
+        assert_eq!(state, before);
+        note_older_page(&mut state, &page(3, None), Some("below 103"), at_ms(1));
+        assert_eq!((state.has_more, state.oldest_loaded), (false, at_ms(1)));
+    }
+
+    #[test]
+    fn a_page_with_the_whole_chat_hides_none_of_its_messages() {
+        // Created at 100 and 200; a reaction moved the first one's last change to 300.
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(200, None), at_ms(200), None);
+        assert_eq!((state.oldest_loaded, state.has_more), (None, false));
+
+        // The chat grew past one page: older messages can be read, and none are hidden.
+        note_newest_page(
+            &mut state,
+            &page(150, Some("below 150")),
+            at_ms(400),
+            at_ms(200),
+        );
+        assert_eq!((state.oldest_loaded, state.has_more), (None, true));
+        assert_eq!(state.older_cursor.as_deref(), Some("below 150"));
+    }
+
+    #[test]
+    fn a_page_that_reaches_the_known_messages_keeps_the_older_cursor() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        note_newest_page(
+            &mut state,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 101"));
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // A cache from before paging keeps showing its messages.
+        let mut upgraded = SyncState::default();
+        note_newest_page(
+            &mut upgraded,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(upgraded.oldest_loaded, None);
+        assert_eq!(upgraded.older_cursor.as_deref(), Some("below 120"));
     }
 
     #[tokio::test]
@@ -2488,7 +3075,7 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
-                    sort_type: None,
+                    sort_type: Some("MostRecent".into()),
                 },
                 Folder {
                     id: "custom".into(),
@@ -2510,6 +3097,13 @@ mod tests {
         };
         assert!(store_personal_folders(&store, &folders));
         assert!(!store_personal_folders(&store, &folders));
+        let sort_types: Vec<_> = store
+            .folders()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.sort_type)
+            .collect();
+        assert_eq!(sort_types, [Some("MostRecent".to_owned()), None, None]);
         store.set_folder_expanded("fav", false).unwrap();
         assert!(!store_personal_folders(&store, &folders));
         let stored = store.folders().unwrap();
@@ -2651,5 +3245,185 @@ mod tests {
         assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
         assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
         assert!(!hidden.contains_key("19:visible@thread.v2"));
+    }
+
+    #[test]
+    fn a_merged_chat_takes_the_whole_newer_last_message() {
+        let at = |time: &str| format!("2026-12-01T{time}:00Z").parse().ok();
+        let text = ChatRecord {
+            id: "19:g@thread.v2".to_owned(),
+            last_message_at: at("10:00"),
+            preview_at: at("10:00"),
+            last_message_preview: Some("hello".to_owned()),
+            last_message_sender_id: Some("u".to_owned()),
+            ..ChatRecord::default()
+        };
+        let call = ChatRecord {
+            id: text.id.clone(),
+            last_message_at: at("11:00"),
+            last_event_system: true,
+            keeps_stored_preview: true,
+            ..ChatRecord::default()
+        };
+
+        // The message list names the newer call: its flags come along with its time.
+        let merged = merge_chats(vec![text.clone()], vec![call.clone()]).remove(0);
+        assert!(merged.keeps_stored_preview && merged.last_event_system);
+        assert_eq!(merged.last_message_sender_id, None);
+        let store = store::Store::open_in_memory().unwrap();
+        store.upsert_chats(&[text.clone()]).unwrap();
+        store.upsert_chats(&[merged.clone()]).unwrap();
+        let stored = store.chat(&text.id).unwrap();
+        assert_eq!(
+            stored.as_ref().unwrap().last_message_preview.as_deref(),
+            Some("hello")
+        );
+        assert!(!chat_changed(stored.as_ref(), &merged));
+
+        // The other way round, a newer text does not keep the call's flags.
+        let later = ChatRecord {
+            last_message_at: at("12:00"),
+            preview_at: at("12:00"),
+            last_message_preview: Some("later".to_owned()),
+            ..text
+        };
+        let merged = merge_chats(
+            vec![ChatRecord {
+                without_last_message: true,
+                ..call
+            }],
+            vec![later.clone()],
+        )
+        .remove(0);
+        assert!(!merged.keeps_stored_preview && !merged.last_event_system);
+        assert!(!merged.without_last_message);
+        assert_eq!(merged.last_message_preview.as_deref(), Some("later"));
+        assert_eq!(merged.last_message_sender_id.as_deref(), Some("u"));
+
+        // A newer time without a message (a property change) leaves the line, and the store
+        // keeps the chat at its newest message, as when one list names it alone.
+        let without_message = ChatRecord {
+            id: later.id.clone(),
+            last_message_at: at("13:00"),
+            without_last_message: true,
+            ..ChatRecord::default()
+        };
+        let merged = merge_chats(vec![later.clone()], vec![without_message]).remove(0);
+        assert_eq!(
+            merged,
+            ChatRecord {
+                last_message_at: at("13:00"),
+                without_last_message: true,
+                ..later.clone()
+            }
+        );
+        let store = store::Store::open_in_memory().unwrap();
+        store.upsert_chats(&[later.clone()]).unwrap();
+        store
+            .upsert_messages(&[MessageRecord {
+                conversation_id: later.id.clone(),
+                message_id: "later".into(),
+                sender_id: Some("u".into()),
+                body_html: "<p>later</p>".into(),
+                created_at: at("12:00").unwrap(),
+                ..MessageRecord::default()
+            }])
+            .unwrap();
+        store.upsert_chats(&[merged]).unwrap();
+        let stored = store.chat(&later.id).unwrap().unwrap();
+        assert_eq!(stored.last_message_at, at("12:00"));
+        assert_eq!(stored.last_message_preview.as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn a_listed_call_after_the_line_is_no_change_on_the_next_pass() {
+        let store = store::Store::open_in_memory().unwrap();
+        let listed = |preview: serde_json::Value| -> ChatRecord {
+            let chat: graph::Chat = serde_json::from_value(json!({
+                "id": "19:g@thread.v2",
+                "chatType": "group",
+                "topic": "Planning",
+                "lastMessagePreview": preview,
+            }))
+            .unwrap();
+            teams_core::chat_record(&chat, "me")
+        };
+        let message = listed(json!({
+            "id": "1", "messageType": "message", "createdDateTime": "2026-12-01T10:00:00Z",
+            "body": {"contentType": "text", "content": "hello"}, "from": {"user": {"id": "u"}},
+        }));
+        store.upsert_chats(&[message]).unwrap();
+        let call = listed(json!({
+            "id": "2", "messageType": "systemEventMessage", "createdDateTime": "2026-12-01T11:00:00Z",
+            "eventDetail": {
+                "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+                "callId": "c",
+                "callDuration": "PT1M",
+            },
+        }));
+        let stored = store.chat("19:g@thread.v2").unwrap();
+        assert!(chat_changed(stored.as_ref(), &call));
+        store.upsert_chats(&[call.clone()]).unwrap();
+        let stored = store.chat("19:g@thread.v2").unwrap();
+        assert_eq!(
+            stored.as_ref().unwrap().last_message_preview.as_deref(),
+            Some("hello")
+        );
+        assert!(!chat_changed(stored.as_ref(), &call));
+    }
+
+    #[test]
+    fn a_listed_group_picture_is_no_change_on_the_next_pass() {
+        let store = store::Store::open_in_memory().unwrap();
+        let listed = |picture: Option<&str>| -> ChatRecord {
+            let chat: graph::Chat = serde_json::from_value(json!({
+                "id": "19:g@thread.v2",
+                "chatType": "group",
+                "topic": "Planning",
+                "pictureUrl": picture,
+                "pictureKnown": true,
+            }))
+            .unwrap();
+            teams_core::chat_record(&chat, "me")
+        };
+        for picture in [None, Some("https://example.invalid/picture")] {
+            let chat = listed(picture);
+            store.upsert_chats(&[chat.clone()]).unwrap();
+            let stored = store.chat(&chat.id).unwrap();
+            assert!(!chat_changed(stored.as_ref(), &chat), "{picture:?}");
+        }
+        let stored = store.chat("19:g@thread.v2").unwrap();
+        assert!(chat_changed(stored.as_ref(), &listed(None)));
+    }
+
+    #[test]
+    fn a_chat_the_store_keeps_as_it_was_does_not_reload_the_chat_list() {
+        let store = store::Store::open_in_memory().unwrap();
+        let at = |time: &str| format!("2026-12-01T{time}:00Z").parse().ok();
+        let chat = ChatRecord {
+            id: "19:g@thread.v2".to_owned(),
+            kind: "group".to_owned(),
+            last_message_at: at("10:00"),
+            preview_at: at("10:00"),
+            last_message_preview: Some("Sent a file".to_owned()),
+            ..ChatRecord::default()
+        };
+        assert!(store_changed_chats(&store, &[chat.clone()]));
+        // A listing that names the same message but cannot read its line.
+        let unreadable = ChatRecord {
+            preview_at: None,
+            last_message_preview: None,
+            ..chat.clone()
+        };
+        let stored = store.chat(&chat.id).unwrap();
+        assert!(chat_changed(stored.as_ref(), &unreadable));
+        assert!(!store_changed_chats(&store, &[unreadable]));
+        let newer = ChatRecord {
+            last_message_at: at("11:00"),
+            preview_at: at("11:00"),
+            last_message_preview: Some("later".to_owned()),
+            ..chat
+        };
+        assert!(store_changed_chats(&store, &[newer]));
     }
 }

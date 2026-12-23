@@ -1058,6 +1058,18 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
     );
 }
 #[tokio::test]
+async fn the_folder_list_answers_before_the_layout_is_read() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().layout_fail = true;
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+
+    let list = engine.refresh_folder_list().await;
+    assert!(list.is_ok(), "a failing layout says nothing about the list");
+    let error = engine.finish_folder_refresh(list).await.unwrap_err();
+    assert!(error.to_string().contains("layout down"));
+}
+#[tokio::test]
 async fn both_refresh_errors_are_reported_together() {
     let fake = Arc::new(Fake::default());
     let mut source = FakeFolders::new();

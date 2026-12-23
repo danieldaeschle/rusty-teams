@@ -543,4 +543,121 @@ mod recording_tests {
         assert_eq!(missing_samples(Duration::from_secs(1), 48_000 - 9_000), 0);
         assert_eq!(missing_samples(Duration::from_secs(3), 48_000), 96_000);
     }
+
+    #[tokio::test]
+    async fn swap_audio_track_skips_trackless_video_sender_from_video_first_offer() {
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+        let offer = include_str!("../../tests/fixtures/teams_p2p_offer.sdp").replace("\r\n", "\n");
+        let (header, rest) = offer.split_once("\nm=audio ").expect("audio m-line");
+        let (audio_body, video_body) = rest.split_once("\nm=video ").expect("video m-line");
+        let header = header.replace(
+            "a=group:BUNDLE audio_0 video_1",
+            "a=group:BUNDLE video_1 audio_0",
+        );
+        let video_first_offer = format!("{header}\nm=video {video_body}\nm=audio {audio_body}");
+
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let mic_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("initial-mic", mic_source);
+        let alt_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let replacement = factory.create_audio_track("replacement-mic", alt_source);
+        let replacement_id = replacement.id();
+
+        super::super::peer_sdp::answer_offer_with(
+            &peer,
+            Some(&mic),
+            &video_first_offer,
+            None,
+            super::super::peer_sdp::AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
+        .expect("answer_offer_with should succeed");
+
+        let video_transceiver = peer
+            .transceivers()
+            .into_iter()
+            .find(|t| t.mid().as_deref() == Some("video_1"))
+            .expect("video transceiver");
+        let audio_transceiver = peer
+            .transceivers()
+            .into_iter()
+            .find(|t| t.mid().as_deref() == Some("audio_0"))
+            .expect("audio transceiver");
+        assert!(video_transceiver.sender().track().is_none());
+
+        swap_audio_track(&peer, &replacement).expect("swap_audio_track should skip video sender");
+
+        assert!(video_transceiver.sender().track().is_none());
+        let Some(MediaStreamTrack::Audio(outgoing)) = audio_transceiver.sender().track() else {
+            panic!("audio sender should hold replacement track");
+        };
+        assert_eq!(outgoing.id(), replacement_id);
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn swap_audio_track_skips_detached_video_sender_after_clear_line() {
+        use crate::VideoHub;
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let video_transceiver = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("video transceiver");
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video_transceiver
+            .sender()
+            .set_track(Some(MediaStreamTrack::Video(local_video.camera_track())))
+            .expect("attach camera track");
+
+        let mic_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("initial-mic", mic_source);
+        let audio_sender = peer
+            .add_track(MediaStreamTrack::Audio(mic), &["microphone"])
+            .expect("audio sender");
+        let alt_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let replacement = factory.create_audio_track("replacement-mic", alt_source);
+        let replacement_id = replacement.id();
+
+        LocalVideo::clear_line(&video_transceiver);
+        assert!(video_transceiver.sender().track().is_none());
+
+        swap_audio_track(&peer, &replacement).expect("swap_audio_track should skip video sender");
+
+        assert!(video_transceiver.sender().track().is_none());
+        let Some(MediaStreamTrack::Audio(outgoing)) = audio_sender.track() else {
+            panic!("audio sender should hold replacement track");
+        };
+        assert_eq!(outgoing.id(), replacement_id);
+        peer.close();
+    }
 }
