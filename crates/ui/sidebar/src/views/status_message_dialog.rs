@@ -71,7 +71,7 @@ impl StatusMessageDialog {
         StatusMessageDialog {
             app,
             input,
-            schedule_focus: cx.focus_handle(),
+            schedule_focus: cx.focus_handle().tab_stop(true),
             show_when_messaged: note.as_ref().is_some_and(|note| note.show_when_messaged),
             expiry: NoteDuration::DEFAULT,
             has_message: note.is_some(),
