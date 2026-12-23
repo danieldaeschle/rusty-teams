@@ -287,7 +287,7 @@ impl CallLauncher {
             if running.starts.cancelled.load(Ordering::SeqCst) {
                 return;
             }
-            let Some((engine, mut events)) = start_with_retry(
+            let Some((_engine, mut events)) = start_with_retry(
                 || {
                     let session = session.clone();
                     let poll_session = poll_session.clone();
@@ -316,8 +316,9 @@ impl CallLauncher {
             else {
                 return;
             };
+            // `publish_started_engine` already handed this engine to `shutdown()`, which owns its
+            // teardown; stopping it here too would race for the shared realtime task handles.
             if running.starts.cancelled.load(Ordering::SeqCst) {
-                engine.stop().await;
                 return;
             }
             crate::diagnostics::record("calls: personal engine ready (personal trouter / cpconv)");
