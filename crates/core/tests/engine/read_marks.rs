@@ -198,7 +198,7 @@ async fn a_failed_read_mark_leaves_the_channel_unread() {
     assert!(!unread());
 }
 
-/// The post at minute 31 is new; the listing has the channel read up to `read` with its newest
+/// The newest post in the channel is the reply at minute 31; the listing has the channel read up to `read` with its newest
 /// post at `last_message`.
 fn list_channel(fake: &Fake, last_message: i64, read: i64) {
     let ms = |minute| (base() + Duration::minutes(minute)).timestamp_millis();
@@ -240,9 +240,19 @@ async fn a_refresh_under_way_does_not_undo_a_channel_read_mark() {
     let fake = Arc::new(Fake::default());
     let engine = Arc::new(channel_engine(&fake).await);
     let unread = || engine.store().channel(CHANNEL).unwrap().unwrap().unread;
+    let mentions = || engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        activity_id: "1".into(),
+        activity_type: "mention".into(),
+        activity_subtype: "person".into(),
+        source_thread_id: CHANNEL.into(),
+        timestamp_ms: (base() + Duration::minutes(31)).timestamp_millis(),
+        ..chatsvc::ActivityItem::default()
+    }];
     list_channel(&fake, 31, 20);
     engine.refresh_sidebar().await.unwrap();
     assert!(unread());
+    assert_eq!(mentions().personal, 1);
 
     // The refresh has the channel's state from before the read mark and waits for the feed.
     let entered = Arc::new(tokio::sync::Notify::new());
@@ -259,6 +269,7 @@ async fn a_refresh_under_way_does_not_undo_a_channel_read_mark() {
     refresh.await.unwrap().unwrap();
 
     assert!(!unread());
+    assert_eq!(mentions().personal, 0);
 }
 
 #[tokio::test]

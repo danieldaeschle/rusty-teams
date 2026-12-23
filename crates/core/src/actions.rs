@@ -753,11 +753,13 @@ impl<R: Remote> SyncEngine<R> {
             .set_read_horizon(channel_id, &read_horizon::read_up_to(last_message_at, now))
             .await?;
         let accepted = std::time::Instant::now();
+        let ahead = listed_at.map_or("no listed time".to_owned(), |listed_at| {
+            let ahead_ms = (last_message_at - listed_at).num_milliseconds();
+            format!("{ahead_ms} ms ahead of the channel list")
+        });
         log::info!(
-            "channel read mark accepted in {} ms, {} ms ahead of the channel list",
-            accepted.duration_since(started).as_millis(),
-            listed_at.map_or(0, |listed_at| (last_message_at - listed_at)
-                .num_milliseconds())
+            "channel read mark accepted in {} ms, {ahead}",
+            accepted.duration_since(started).as_millis()
         );
         {
             // Held until the store has it: a refresh with older states must not write in between.

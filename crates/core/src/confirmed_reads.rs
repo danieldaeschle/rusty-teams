@@ -47,18 +47,18 @@ impl ConfirmedReads {
     }
 
     /// The same for the read marks chatsvc lists: unread and mentions are worked out from them.
+    /// States that show the read mark do not end it: a refresh with older ones may still be
+    /// under way.
     pub(crate) fn apply_to_states(&mut self, states: &mut [ConversationState], now: Instant) {
         self.drop_expired(now);
         for state in states.iter_mut() {
             let Some((read_up_to, _)) = self.0.get(&state.id) else {
                 continue;
             };
-            let read_up_to_ms = read_up_to.timestamp_millis();
-            if state.read.consumed_until_ms >= read_up_to_ms {
-                self.0.remove(&state.id);
-                continue;
-            }
-            state.read.consumed_until_ms = read_up_to_ms;
+            state.read.consumed_until_ms = state
+                .read
+                .consumed_until_ms
+                .max(read_up_to.timestamp_millis());
         }
     }
 
@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lagging_state_is_raised_until_the_server_shows_the_read_mark() {
+    fn a_lagging_state_is_raised_even_after_a_newer_one_until_the_grace_ends() {
         let state = |read: u32| ConversationState {
             id: "channel-1".into(),
             read: chatsvc::ReadHorizon {
@@ -156,9 +156,19 @@ mod tests {
         confirmed.apply_to_states(&mut lagging, now);
         assert!(!lagging[0].read.is_unread("me"));
 
-        let mut after = [state(2)];
-        confirmed.apply_to_states(&mut [state(10)], now);
-        confirmed.apply_to_states(&mut after, now);
-        assert!(after[0].read.is_unread("me"));
+        let mut newer = [state(12)];
+        confirmed.apply_to_states(&mut newer, now);
+        assert_eq!(
+            newer[0].read.consumed_until_ms,
+            at(12).timestamp_millis(),
+            "a newer read mark stays"
+        );
+        let mut late = [state(2)];
+        confirmed.apply_to_states(&mut late, now);
+        assert!(!late[0].read.is_unread("me"));
+
+        let mut expired = [state(2)];
+        confirmed.apply_to_states(&mut expired, now + CONFIRMED_READ_GRACE);
+        assert!(expired[0].read.is_unread("me"));
     }
 }
