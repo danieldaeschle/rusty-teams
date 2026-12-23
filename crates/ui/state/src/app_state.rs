@@ -2760,7 +2760,8 @@ impl AppState {
 
     /// Cold-start email prompt (ADR 0031): classifies `email` via
     /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
-    /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
+    /// lands on Work, same as an `Unknown` answer — the web client falls back the same way. Only
+    /// the answer can ask about the account that is signed in there.
     pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
         let email = email.trim().to_owned();
         if email.is_empty() {
@@ -2774,8 +2775,8 @@ impl AppState {
             })
             .await
             {
-                Ok(Ok(realm)) => realm,
-                Ok(Err(_)) | Err(_) => session::RealmKind::Unknown,
+                Ok(Ok(realm)) => Some(realm),
+                Ok(Err(_)) | Err(_) => None,
             };
             this.update(cx, |state, cx| {
                 state.finish_cold_start_email(&email, realm, cx)
@@ -2785,10 +2786,11 @@ impl AppState {
         .detach();
     }
 
+    /// `realm` is `None` when nobody answered the lookup.
     fn finish_cold_start_email(
         &mut self,
         email: &str,
-        realm: session::RealmKind,
+        realm: Option<session::RealmKind>,
         cx: &mut Context<Self>,
     ) {
         if self.relaunching {
@@ -2797,19 +2799,20 @@ impl AppState {
         // What an unfinished removal left is still the old account's, so without an answer about
         // the typed email the app asks too.
         let unfinished = WorkSignOut::path(&self.account).is_some_and(|path| path.exists());
-        let realm = match realm {
-            session::RealmKind::Unknown if unfinished => session::RealmKind::Work,
-            realm => realm,
-        };
+        // The kept personal profile would open its own account, whatever was typed. The work window
+        // signs in the typed one and hands it over (ADR 0057).
+        let personal = realm == Some(session::RealmKind::Personal)
+            && !another_personal_account(&self.account, email);
         // The kept work profile would sign its own account in again, whatever was typed (#782), so
         // that account is signed out first, and only after a yes. A `--database` cache does not
         // say who is signed in there.
-        if self.database.is_none()
+        if !personal
+            && (realm.is_some() || unfinished)
+            && self.database.is_none()
             && !crate::account_context::work_profile_is_shared(self.account.name())
             && let Some(signed_in) = other_work_account(
                 &self.own_email,
                 &self.store.meta("me_upn").ok().flatten().unwrap_or_default(),
-                realm,
                 email,
             )
         {
@@ -2821,17 +2824,13 @@ impl AppState {
             return;
         }
         self.relaunching = true;
-        let adopted = match realm {
-            session::RealmKind::Personal => {
-                crate::account_context::try_adopt_personal(&self.account, email.to_owned())
-                    .map(|_| ())
-            }
-            session::RealmKind::Work | session::RealmKind::Unknown => {
-                crate::account_context::try_adopt_work(&self.account, email.to_owned()).map(|_| ())
-            }
+        let adopted = if personal {
+            crate::account_context::try_adopt_personal(&self.account, email.to_owned())
+        } else {
+            crate::account_context::try_adopt_work(&self.account, email.to_owned())
         };
         match adopted {
-            Ok(()) => self.relaunch_process(cx, "cold start email", true, true),
+            Ok(_) => self.relaunch_process(cx, "cold start email", true, true),
             Err(error) => {
                 self.relaunch_failed(cx, "cold start email", &error.to_string());
             }
@@ -2839,22 +2838,28 @@ impl AppState {
     }
 }
 
-/// The email of the work account in the cache when `typed` is a work email of another one. The
-/// cache knows it by its address and by its sign-in name, which can differ. A lookup that failed
-/// (`Unknown`) names no account, so nobody is asked to sign out for it.
-fn other_work_account(
-    email: &str,
-    sign_in_name: &str,
-    realm: session::RealmKind,
-    typed: &str,
-) -> Option<String> {
+/// The email of the work account in the cache when `typed` names another one. The cache knows it by
+/// its address and by its sign-in name, which can differ.
+fn other_work_account(email: &str, sign_in_name: &str, typed: &str) -> Option<String> {
     let typed = typed.trim().to_lowercase();
     let is_typed = |known: &str| known.trim().to_lowercase() == typed;
-    (realm == session::RealmKind::Work
-        && !email.trim().is_empty()
-        && !is_typed(email)
-        && !is_typed(sign_in_name))
-    .then(|| email.trim().to_owned())
+    (!email.trim().is_empty() && !is_typed(email) && !is_typed(sign_in_name))
+        .then(|| email.trim().to_owned())
+}
+
+/// Whether a personal account was used on this device that is not known to be `typed`.
+fn another_personal_account(account: &store::account::Account, typed: &str) -> bool {
+    let Some(path) = account
+        .data_local_dir()
+        .map(|dir| dir.join(crate::account_context::TeamsContext::Personal.database_file()))
+        .filter(|path| path.is_file())
+    else {
+        return false;
+    };
+    !Store::open(&path)
+        .ok()
+        .and_then(|store| crate::personal_sync::last_signed_in_account(&store))
+        .is_some_and(|known| session::personal_accounts_match(&known, typed))
 }
 
 /// The personal account a slot last used, from the handoff name or the typed personal email.
@@ -3810,19 +3815,43 @@ mod tests {
     }
 
     #[test]
-    fn only_another_work_email_than_the_cached_one_names_another_account() {
-        use session::RealmKind::{Personal, Unknown, Work};
+    fn only_another_email_than_the_cached_ones_names_another_account() {
         let ada = "Ada@Contoso.example";
         let bob = "bob@contoso.example";
-        let other = |email, realm, typed| {
-            super::other_work_account(email, "ada@corp.example", realm, typed)
-        };
-        assert_eq!(other("", Work, bob), None);
-        assert_eq!(other(ada, Work, " ada@contoso.example "), None);
-        assert_eq!(other(ada, Work, "Ada@corp.example"), None);
-        assert_eq!(other(ada, Work, bob).as_deref(), Some(ada));
-        assert_eq!(other(ada, Unknown, bob), None);
-        assert_eq!(other(ada, Personal, bob), None);
+        let other = |email, typed| super::other_work_account(email, "ada@corp.example", typed);
+        assert_eq!(other("", bob), None);
+        assert_eq!(other(ada, " ada@contoso.example "), None);
+        assert_eq!(other(ada, "Ada@corp.example"), None);
+        assert_eq!(other(ada, bob).as_deref(), Some(ada));
+    }
+
+    #[test]
+    fn a_kept_personal_sign_in_is_another_account_unless_it_is_the_typed_one() {
+        use crate::personal_sync::{PERSONAL_CACHE_ACCOUNT, PERSONAL_CACHE_ACCOUNT_LIVE};
+        let name = format!("cold-start-personal-{}", std::process::id());
+        let account = store::account::Account::named(&name).unwrap();
+        let folder = account.data_local_dir().unwrap();
+        let other = |typed| super::another_personal_account(&account, typed);
+        let nobody_yet = other("ada@example.test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let cache = crate::account_context::TeamsContext::Personal.database_file();
+        let store = Store::open(&folder.join(cache)).unwrap();
+        let nameless = other("ada@example.test");
+        store
+            .set_meta(PERSONAL_CACHE_ACCOUNT, "bea@example.test")
+            .unwrap();
+        let cache_owner = (other("Bea@example.test"), other("ada@example.test"));
+        // A later sign-in leaves the owner of the cache in place.
+        store
+            .set_meta(PERSONAL_CACHE_ACCOUNT_LIVE, "ada@example.test")
+            .unwrap();
+        let last_seen = (other("bea@example.test"), other("ada@example.test"));
+        drop(store);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(!nobody_yet);
+        assert!(nameless);
+        assert_eq!(cache_owner, (false, true));
+        assert_eq!(last_seen, (true, false));
     }
 
     #[gpui_kit::test]
@@ -3837,15 +3866,18 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.account = account.clone();
                 state.own_email = "ada@contoso.example".to_owned();
-                state.finish_cold_start_email("bob@contoso.example", session::RealmKind::Work, cx);
-                assert_eq!(
-                    state.cold_start_account_change,
-                    Some(super::ColdStartAccountChange {
-                        typed: "bob@contoso.example".to_owned(),
-                        signed_in: "ada@contoso.example".to_owned(),
-                    })
-                );
-                assert!(!state.relaunching, "the prompt takes another email");
+                // `Unknown` is the answer for a personal account on a domain of its own, too.
+                for realm in [session::RealmKind::Work, session::RealmKind::Unknown] {
+                    state.finish_cold_start_email("bob@contoso.example", Some(realm), cx);
+                    assert_eq!(
+                        state.cold_start_account_change.take(),
+                        Some(super::ColdStartAccountChange {
+                            typed: "bob@contoso.example".to_owned(),
+                            signed_in: "ada@contoso.example".to_owned(),
+                        })
+                    );
+                    assert!(!state.relaunching, "the prompt takes another email");
+                }
             })
         });
         assert!(!account.data_local_dir().unwrap().exists());
@@ -3865,8 +3897,7 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.account = account.clone();
                 state.own_email = "ada@contoso.example".to_owned();
-                let unknown = session::RealmKind::Unknown;
-                state.finish_cold_start_email("bob@contoso.example", unknown, cx);
+                state.finish_cold_start_email("bob@contoso.example", None, cx);
                 state.cold_start_account_change.is_some() && !state.relaunching
             })
         });

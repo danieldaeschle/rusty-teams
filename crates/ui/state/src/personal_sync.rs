@@ -1463,6 +1463,12 @@ fn meta_text(store: &Store, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// The account the personal sign-in on this device was last seen with, else the one the cache is of.
+pub(crate) fn last_signed_in_account(store: &Store) -> Option<String> {
+    meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE)
+        .or_else(|| meta_text(store, PERSONAL_CACHE_ACCOUNT))
+}
+
 /// Binds the cache to the session that owns it. A cache that already names another user keeps
 /// that owner, even when the previous account name was never saved.
 pub(crate) fn bind_personal_cache_identity(
