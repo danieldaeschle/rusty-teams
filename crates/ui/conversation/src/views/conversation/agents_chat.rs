@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::agents::errors::localize_agent_message;
 use crate::agents::store::{
-    HandoffWrite, PanelProcesses, PanelSessionWrite, PanelTurnWrite, SavedPanelSession,
-    SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session,
+    HandoffWrite, PanelCutShort, PanelProcesses, PanelSessionWrite, PanelTurnWrite,
+    SavedPanelSession, SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session,
     forget_deleted_panel_agents, load_panel_processes, load_unconfirmed_panel_sessions,
     reset_panel_session, rollback_panel_handoff, save_panel_processes,
     save_unconfirmed_panel_sessions, take_back_panel_session, upsert_panel_session,
@@ -894,12 +894,22 @@ impl AgentsChatTurn {
     }
 
     fn restored(turn: SavedPanelTurn, generation: u64) -> Self {
+        let answer = match turn.cut_short {
+            None => AgentsAnswer::ready(turn.answer),
+            Some(PanelCutShort::Stopped) => AgentsAnswer::stopped(turn.answer, false),
+            Some(PanelCutShort::TimedOut) => AgentsAnswer::stopped(turn.answer, true),
+            Some(PanelCutShort::Failed(message)) => AgentsAnswer::Failed {
+                blocks: Some(Arc::new(layout_markdown(&turn.answer))),
+                partial: turn.answer,
+                message,
+            },
+        };
         Self {
             id: turn.id,
             committed: true,
             generation,
             prompt: turn.prompt,
-            answer: AgentsAnswer::ready(turn.answer),
+            answer,
         }
     }
 
@@ -909,6 +919,7 @@ impl AgentsChatTurn {
             id: self.id.clone(),
             prompt: self.prompt.clone(),
             answer: self.answer.settled_text()?.to_owned(),
+            cut_short: self.answer.cut_short(),
         })
     }
 }
@@ -973,6 +984,17 @@ impl AgentsAnswer {
                 (!partial.trim().is_empty()).then_some(partial)
             }
             Self::Streaming { .. } => None,
+        }
+    }
+
+    fn cut_short(&self) -> Option<PanelCutShort> {
+        match self {
+            Self::Stopped {
+                timed_out: true, ..
+            } => Some(PanelCutShort::TimedOut),
+            Self::Stopped { .. } => Some(PanelCutShort::Stopped),
+            Self::Failed { message, .. } => Some(PanelCutShort::Failed(message.clone())),
+            Self::Streaming { .. } | Self::Ready { .. } => None,
         }
     }
 
@@ -5220,8 +5242,8 @@ mod tests {
     use std::sync::Arc;
 
     use crate::agents::store::{
-        HandoffWrite, PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn,
-        SessionIdWrite, upsert_panel_session,
+        HandoffWrite, PanelCutShort, PanelSessionWrite, PanelTurnWrite, SavedPanelSession,
+        SavedPanelTurn, SessionIdWrite, upsert_panel_session,
     };
     use chrono::Utc;
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
@@ -5302,6 +5324,7 @@ mod tests {
             id: id.to_owned(),
             prompt: prompt.to_owned(),
             answer: "answer".to_owned(),
+            cut_short: None,
         }
     }
 
@@ -6901,6 +6924,30 @@ mod tests {
         let stored = super::find_panel_session(&store, &chat_id, "mine").unwrap();
         assert_eq!(stored.turns.len(), 1);
         assert_eq!(stored.turns[0].answer, "as far as it");
+
+        // How an answer ended is still told once the chat is opened again.
+        for cut_short in [
+            PanelCutShort::Failed("gone".to_owned()),
+            PanelCutShort::Stopped,
+            PanelCutShort::TimedOut,
+        ] {
+            let saved = super::SavedPanelTurn {
+                cut_short: Some(cut_short),
+                ..stored.turns[0].clone()
+            };
+            let json = serde_json::to_string(&saved).unwrap();
+            let read: super::SavedPanelTurn = serde_json::from_str(&json).unwrap();
+            let restored = super::AgentsChatTurn::restored(read, 0);
+            assert_eq!(restored.saved(), Some(saved));
+        }
+        let failed = Some(PanelCutShort::Failed("gone".to_owned()));
+        assert_eq!(stored.turns[0].cut_short, failed);
+        let whole = r#"{"prompt":"q","answer":"all of it"}"#;
+        let whole: super::SavedPanelTurn = serde_json::from_str(whole).unwrap();
+        assert!(matches!(
+            super::AgentsChatTurn::restored(whole, 0).answer,
+            AgentsAnswer::Ready { .. }
+        ));
     }
 
     #[gpui_kit::test]

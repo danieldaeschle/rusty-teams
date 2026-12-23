@@ -39,6 +39,19 @@ pub struct SavedPanelTurn {
     pub id: String,
     pub prompt: String,
     pub answer: String,
+    /// Why `answer` is only what there was of it. `None` for a whole answer, and for turns saved
+    /// before this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_short: Option<PanelCutShort>,
+}
+
+/// How an answer ended before it was whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelCutShort {
+    Stopped,
+    TimedOut,
+    Failed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1307,6 +1320,7 @@ mod tests {
             id: id.to_owned(),
             prompt: prompt.to_owned(),
             answer: answer.to_owned(),
+            cut_short: None,
         }
     }
 
