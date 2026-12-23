@@ -1237,6 +1237,11 @@ agents:
     no_cli_found: "Nessuna CLI di Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness o Hermes Agent è in attesa di essere aggiunta."
     agents_header: AGENTI
     actions_header: "AZIONI - IN QUESTO ORDINE NEL MENU"
+    session_folders_header: "CARTELLE DELLE SESSIONI"
+    add_folder: "+ Aggiungi cartella"
+    session_folders_hint: "Le sessioni degli agenti in esecuzione vengono lette da ~/.claude e da queste cartelle. Per ora solo Claude Code registra qui le sue sessioni: aggiungi la cartella di configurazione di ogni profilo Claude che avvii con CLAUDE_CONFIG_DIR."
+    session_folder: "Cartella delle sessioni"
+    session_folder_hint: "La cartella di configurazione dell'agente, ad esempio ~/.claude-work per un profilo Claude avviato con CLAUDE_CONFIG_DIR. ~ e i percorsi relativi partono dalla cartella home dell'agente."
     write_with: Scrivi con
     rewrite_hint: "Riscrivi nella casella di composizione e nell'isola dell'assistente della chat. Microsoft Copilot richiede la licenza."
     answer_with: "Rispondi con %{name}"
@@ -1415,6 +1420,9 @@ sidebar:
   rename_section: Rinomina sezione
   move_up: Sposta su
   move_down: Sposta giù
+  sort: "Ordina"
+  sort_custom: "Personalizzato"
+  sort_most_recent: "Più recenti"
   delete_section: Elimina sezione
   delete_section_title: "Eliminare la sezione \"%{name}\"?"
   delete_section_detail: Le chat contenute tornano in Chat.

@@ -1237,6 +1237,11 @@ agents:
     no_cli_found: "没有可添加的 Claude、Copilot、Codex、Cursor 或 Antigravity 命令行工具。"
     agents_header: 智能体
     actions_header: 操作（按以下顺序显示在菜单中）
+    session_folders_header: "会话文件夹"
+    add_folder: "+ 添加文件夹"
+    session_folders_hint: "正在运行的智能体会话从 ~/.claude 和这些文件夹中读取。目前只有 Claude Code 以这种方式登记会话：请为每个通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件添加其配置文件夹。"
+    session_folder: "会话文件夹"
+    session_folder_hint: "智能体的配置文件夹，例如通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件对应的 ~/.claude-work。~ 和相对路径都从智能体的主文件夹开始。"
     write_with: 写作工具
     rewrite_hint: 在撰写框和聊天助手面板中改写内容。使用 Microsoft Copilot 需要许可证。
     answer_with: "使用 %{name} 回复"
@@ -1415,6 +1420,9 @@ sidebar:
   rename_section: 重命名分区
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自定义"
+  sort_most_recent: "最近"
   delete_section: 删除分区
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。

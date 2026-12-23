@@ -1237,6 +1237,11 @@ agents:
     no_cli_found: Eklenmeyi bekleyen Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness veya Hermes Agent CLI yok.
     agents_header: AGENT'LAR
     actions_header: EYLEMLER - MENÜDE BU SIRAYLA
+    session_folders_header: "OTURUM KLASÖRLERİ"
+    add_folder: "+ Klasör ekle"
+    session_folders_hint: "Çalışan agent oturumları ~/.claude ve bu klasörlerden okunur. Şimdilik oturumlarını bu şekilde yalnızca Claude Code kaydeder: CLAUDE_CONFIG_DIR ile başlattığınız her Claude profilinin yapılandırma klasörünü ekleyin."
+    session_folder: "Oturum klasörü"
+    session_folder_hint: "Agent'ın yapılandırma klasörü, örneğin CLAUDE_CONFIG_DIR ile başlatılan bir Claude profili için ~/.claude-work. ~ ve göreli yollar agent'ın ev klasöründen başlar."
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
     answer_with: "%{name} ile yanıtla"
@@ -1415,6 +1420,9 @@ sidebar:
   rename_section: Bölümü yeniden adlandır
   move_up: Yukarı taşı
   move_down: Aşağı taşı
+  sort: "Sırala"
+  sort_custom: "Özel"
+  sort_most_recent: "En yeni"
   delete_section: Bölümü sil
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
