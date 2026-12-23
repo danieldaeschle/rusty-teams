@@ -534,6 +534,23 @@ impl PanelSessionRegistry {
         others
     }
 
+    /// Whether an actor that holds the session answers a question of another pane, on whatever id
+    /// its session goes by now.
+    fn answers_elsewhere(&self, agent_id: &str, session_id: &str, pane: EntityId) -> bool {
+        self.live_handles(agent_id, session_id)
+            .iter()
+            .filter(|holder| !holder.is_shutting_down() && !holder.is_closed())
+            .any(|holder| {
+                self.live
+                    .iter()
+                    .filter(|(_, _, handle)| handle.same_session(holder))
+                    .filter_map(|(agent, session, _)| {
+                        self.active_turns.get(&Self::key(agent, session))
+                    })
+                    .any(|(owner, _)| *owner != pane)
+            })
+    }
+
     /// The `active_turns` key of a question starting the first native session of a chat's
     /// generation (no session id exists yet). Session ids never contain NUL.
     fn start_key(chat_id: &str, agent_id: &str, generation: u64) -> (String, String) {
@@ -3340,7 +3357,10 @@ impl ConversationView {
                 .is_some_and(|(owner, _)| *owner != pane_id)
         };
         let busy = match &self.agents_chat.session_id {
-            Some(session_id) => busy_elsewhere(&PanelSessionRegistry::key(agent_id, session_id)),
+            Some(session_id) => {
+                busy_elsewhere(&PanelSessionRegistry::key(agent_id, session_id))
+                    || registry.answers_elsewhere(agent_id, session_id, pane_id)
+            }
             None => busy_elsewhere(&PanelSessionRegistry::start_key(
                 chat_id,
                 agent_id,
@@ -5973,6 +5993,16 @@ mod tests {
         registry.register_live("agent", "sid-2", other_pane.interrupt_handle());
         registry.register_live("agent", "sid-2", other_pane.interrupt_handle());
         assert_eq!(registry.live_handles("agent", "sid-2").len(), 1);
+        // While it answers there, a pane that still shows the first id does not ask, and so does
+        // not end that answer.
+        let (own_id, other_id) = (gpui_kit::EntityId::from(1), gpui_kit::EntityId::from(2));
+        assert!(!registry.answers_elsewhere("agent", "sid", own_id));
+        let turn = PanelSessionRegistry::key("agent", "sid-2");
+        registry.active_turns.insert(turn.clone(), (other_id, 1));
+        assert!(registry.answers_elsewhere("agent", "sid", own_id));
+        assert!(!registry.answers_elsewhere("agent", "sid", other_id));
+        assert!(!registry.answers_elsewhere("agent", "sid-3", own_id));
+        registry.active_turns.remove(&turn);
 
         // Even while the sibling actor is idle (not yet retiring), claiming the session shuts it
         // down immediately and returns it so the caller waits for it before resuming.

@@ -134,7 +134,7 @@ impl SavedProcess {
     /// `Ok` once none of them runs, otherwise what the next stop has to know: those of them that
     /// may still run or have started something this one did not see.
     fn end<S: System>(&self, known: &[Seen], system: &mut S) -> Result<(), Vec<Seen>> {
-        let all = system.look().ok_or(known)?;
+        let all = look_in_time(system).ok_or(known)?;
         let holder = holder_of(self.process_id, &all);
         let is_saved = match (&self.mark, holder) {
             (_, None) => false,
@@ -150,11 +150,21 @@ impl SavedProcess {
             (SavedMark::Unknown, Some(_)) => return Err(known.to_vec()),
         };
         let saved = holder.copied().filter(|_| is_saved);
-        end_tree(saved, known, system)?;
+        end_tree(saved, known, system).map_err(|mut left| {
+            // Also those that were gone before this stop: what they left is looked for only once
+            // the rest has ended.
+            let gone: Vec<Seen> = known
+                .iter()
+                .copied()
+                .filter(|at| !left.contains(at))
+                .collect();
+            left.extend(gone);
+            left
+        })?;
         if is_saved && known.is_empty() {
             return Ok(());
         }
-        let all = system.look().ok_or(known)?;
+        let all = look_in_time(system).ok_or(known)?;
         // What a known one started in its last moment may run without it.
         if known.iter().any(|known| {
             let holder = holder_of(known.id, &all).filter(|holder| *holder != known);
@@ -184,6 +194,19 @@ impl SavedProcess {
         let holder = holder_of(self.process_id, all);
         !may_have_left(self.process_id, since, holder, all)
             || (matches!(self.mark, SavedMark::Start(_)) && before_last_start(since, all, system))
+    }
+}
+
+/// A look that fails is tried again while there is time.
+#[cfg(any(windows, test))]
+fn look_in_time<S: System>(system: &mut S) -> Option<Vec<Seen>> {
+    loop {
+        if let Some(all) = system.look() {
+            return Some(all);
+        }
+        if !system.wait() {
+            return None;
+        }
     }
 }
 
@@ -256,17 +279,9 @@ fn end_tree<S: System>(
         .collect();
     let mut in_time = true;
     loop {
-        let all = loop {
-            if let Some(all) = system.look() {
-                break all;
-            }
-            if !system.wait() {
-                // Also those that have ended: what they started meanwhile was not seen.
-                let mut left: Vec<Seen> = tree.iter().map(|member| member.process).collect();
-                left.extend(known);
-                left.dedup();
-                return Err(left);
-            }
+        let Some(all) = look_in_time(system) else {
+            // Also those that have ended: what they started meanwhile was not seen.
+            return Err(tree.iter().map(|member| member.process).collect());
         };
         loop {
             let next = all.iter().find_map(|process| {

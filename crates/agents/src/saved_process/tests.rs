@@ -295,9 +295,24 @@ fn a_windows_stop_that_cannot_look_again_holds_the_next_one() {
 #[test]
 fn a_windows_stop_looks_again_when_one_look_fails() {
     let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200)]);
-    fake.failing = vec![2, 4];
+    fake.failing = vec![1, 3, 5];
     assert!(stop(&by_start(), 0, &mut fake));
     assert_eq!(fake.ended, [200, 100]);
+}
+
+/// 200 starts 700 and exits between two stops, and the second one is held by 300 only.
+#[test]
+fn a_windows_stop_that_runs_out_of_time_remembers_those_that_were_gone() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 100, 300)]);
+    fake.stay = vec![200, 300];
+    assert!(!stop(&by_start(), 0, &mut fake));
+    fake.runs = [(300, 100, 300), (700, 200, 900)].map(seen).to_vec();
+    assert!(!stop(&by_start(), 0, &mut fake));
+    fake.stay.clear();
+    assert!(!stop(&by_start(), 0, &mut fake));
+    assert_eq!(fake.ids(), [700], "its parent is gone, so it is not ended");
+    fake.runs.clear();
+    assert!(stop(&by_start(), 0, &mut fake));
 }
 
 /// A command line that cannot be read any more does not make a stop forget what it saw.
