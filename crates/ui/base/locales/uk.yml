@@ -2254,6 +2254,7 @@ state:
   replies:
     count_one: "%{count} відповідь"
     count_other: "Відповідей: %{count}"
+    last_reply: "Остання відповідь %{time}"
     from_one: "%{count} відповідь · %{people}"
     from_other: "Відповідей: %{count} · %{people}"
     two: "%{first} і %{second}"

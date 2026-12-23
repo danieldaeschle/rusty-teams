@@ -379,6 +379,10 @@ pub struct ThreadSummary {
     /// Each person once, in the order of their first reply.
     pub repliers: Vec<Replier>,
     pub last_reply_at: Option<DateTime<Utc>>,
+    /// "3 replies".
+    pub count_label: String,
+    /// "Last reply 12:12"; none while there is no reply.
+    pub last_reply_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1197,7 +1201,7 @@ fn post_row(
 fn thread_summary_row(
     root: MessageRow,
     mut replies: Vec<&MessageRecord>,
-    _context: &RowContext,
+    context: &RowContext,
     _timeline: &CallTimeline,
 ) -> PostRow {
     // A call notice is not something a person wrote: it counts for nothing in the footer.
@@ -1219,11 +1223,23 @@ fn thread_summary_row(
             });
         }
     }
+    let last_reply_at = replies.last().map(|reply| reply.created_at);
+    let reply_count = replies.len();
     PostRow {
         summary: Some(ThreadSummary {
-            reply_count: replies.len(),
+            reply_count,
             repliers,
-            last_reply_at: replies.last().map(|reply| reply.created_at),
+            last_reply_at,
+            count_label: replies_label(reply_count, &[]),
+            last_reply_label: last_reply_at.map(|time| {
+                app_base::ui_locale::tr_with(
+                    "state.replies.last_reply",
+                    &[(
+                        "time",
+                        &format::post_time_label(time, context.today, context.offset),
+                    )],
+                )
+            }),
         }),
         ..PostRow::local(root)
     }
@@ -2114,6 +2130,23 @@ mod tests {
         assert_eq!(summary.reply_count, 0);
         assert!(summary.repliers.is_empty());
         assert_eq!(summary.last_reply_at, None);
+        assert_eq!(summary.last_reply_label, None);
+    }
+
+    #[test]
+    fn the_footer_names_the_count_and_the_time_of_the_last_reply() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            reply_by("x1", "r1", "Ada", 9),
+            reply_by("x2", "r1", "Ben", 12),
+        ];
+        let rows = thread_channel_rows(&records, &context(), false);
+        let summary = summary_of(&rows[0]);
+        assert_eq!(summary.count_label, "2 replies");
+        assert_eq!(
+            summary.last_reply_label.as_deref(),
+            Some("Last reply Yesterday 12:00")
+        );
     }
 
     #[test]

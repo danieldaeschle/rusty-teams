@@ -2045,6 +2045,7 @@ state:
   replies:
     count_one: "%{count} 件の返信"
     count_other: "%{count} 件の返信"
+    last_reply: "最後の返信 %{time}"
     from_one: "%{people} から %{count} 件の返信"
     from_other: "%{people} から %{count} 件の返信"
     two: "%{first} と %{second}"

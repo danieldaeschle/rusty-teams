@@ -2254,6 +2254,7 @@ state:
   replies:
     count_one: "%{count} yanıt"
     count_other: "%{count} yanıt"
+    last_reply: "Son yanıt %{time}"
     from_one: "%{people} kişisinden %{count} yanıt"
     from_other: "%{people} kişilerinden %{count} yanıt"
     two: "%{first} ve %{second}"

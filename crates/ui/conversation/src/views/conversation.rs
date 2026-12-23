@@ -83,6 +83,7 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
+use super::thread_post::render_thread_post;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
@@ -2128,8 +2129,15 @@ impl Render for ConversationView {
                         }
                         Some(Row::Post(post)) => {
                             let actions = env.post_actions(post, window, cx);
-                            let state = env.app.read(cx);
-                            render_post(post, index, actions, &state.directory, cx)
+                            match &post.summary {
+                                Some(summary) => {
+                                    render_thread_post(post, summary, index, actions, &env.app, cx)
+                                }
+                                None => {
+                                    let state = env.app.read(cx);
+                                    render_post(post, index, actions, &state.directory, cx)
+                                }
+                            }
                         }
                         Some(Row::Skeleton(skeleton)) => {
                             render_skeleton_row(skeleton, index, !comfy)
