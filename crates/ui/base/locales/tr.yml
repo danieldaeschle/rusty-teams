@@ -2791,6 +2791,7 @@ agent_run:
   delivered_text: Yanıt bir Teams taslağı olarak gelir.
   opened_in_terminal: Oturum bir terminalde açıldı - gönderim iptal edildi
   feedback_in_terminal: "Bu oturum bir terminalde açık, bu yüzden uygulama istenen değişiklikleri göndermedi. Bunları terminaldeki Agent'a söyleyin veya mesajı kendiniz yazın."
+  feedback_outdated: "Taslak artık istenen değişiklikleri beklemiyor, bu yüzden uygulama hiçbir şey göndermedi."
   retry_in_terminal: "Bu oturum bir terminalde açık, bu yüzden uygulama çalıştırmayı yeniden denemedi. Terminalde devam edin veya terminali kapatıp oturuma buradan bir ileti gönderin."
   waiting_not_sent: "Gönderilmedi - bu oturum bir terminalde açık olabilir. Açık olmadığından emin olun, ardından yeniden deneyin."
   resuming: Oturum sona erdi - sürdürülüyor

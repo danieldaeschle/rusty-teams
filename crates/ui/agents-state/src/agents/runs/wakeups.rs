@@ -37,7 +37,9 @@ pub(super) enum Resend {
     Started(u64),
     /// Not now, with the notice that says why. The run keeps what it carries.
     Refused(String),
-    /// The run carried nothing, or its feedback no longer waits: Retry asks the question again.
+    /// The run was to send feedback no draft waits for any more: nothing is left to do.
+    Outdated,
+    /// The run carried nothing: Retry asks the question again.
     Nothing,
 }
 
@@ -642,11 +644,7 @@ impl AgentRuns {
         if wakeup.is_none() && revisions.is_empty() {
             // Nothing waits any more for the changes the run was to send.
             if self.resuming_revisions.remove(&run_id).is_some() {
-                if let Some(run) = self.run_mut(run_id) {
-                    run.pending_prompt = None;
-                    run.pending_revisions.clear();
-                }
-                return Resend::Nothing;
+                return Resend::Outdated;
             }
             return self.resend_waiting(run_id, cx);
         }

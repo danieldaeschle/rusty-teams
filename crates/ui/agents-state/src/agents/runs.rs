@@ -2407,7 +2407,7 @@ impl AgentRuns {
     }
 
     /// Starts the run again. The error is the notice that says why nothing started; the old run
-    /// then stays as it is.
+    /// then stays as it is, unless nothing is left to retry in it.
     fn retry(&mut self, run_id: u64, cx: &mut Context<Self>) -> Result<u64, String> {
         let could_not_start =
             |error: String| tr_with("agent_run.could_not_start", &[("error", error.as_str())]);
@@ -2428,6 +2428,17 @@ impl AgentRuns {
                 return Ok(started);
             }
             Resend::Refused(notice) => return Err(notice),
+            // Not the question either: the user asked for changes, and settled the draft since.
+            Resend::Outdated => {
+                if let Some(old) = self.run_mut(run_id) {
+                    old.dismissed = true;
+                    old.pending_prompt = None;
+                    old.pending_revisions.clear();
+                }
+                self.persist(cx);
+                cx.notify();
+                return Err(tr("agent_run.feedback_outdated"));
+            }
             Resend::Nothing => {}
         }
         // Nor the question in a session the user has in a terminal. A message to the inbox of
@@ -4230,6 +4241,19 @@ pub(super) mod tests {
             assert!(runs.get(2).unwrap().dismissed);
         });
         wait_until_finished(cx, &runs, retried);
+
+        // Another draft has replaced the one the changes were for: Retry starts nothing, neither
+        // the changes nor the question of the message, and its card goes.
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.resuming_revisions.get_mut(&3).unwrap()[0].proposal_id = "p0".to_owned();
+                let count = runs.runs.len();
+                assert_eq!(runs.retry(3, cx), Err(tr("agent_run.feedback_outdated")));
+                assert_eq!(runs.runs.len(), count);
+                assert!(runs.get(3).unwrap().dismissed);
+                assert!(!runs.resuming_revisions.contains_key(&3));
+            })
+        });
     }
 
     #[gpui_kit::test]
