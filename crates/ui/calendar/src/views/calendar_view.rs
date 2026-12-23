@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use app_base::format::{self, WeekdayWidth, weekday_name};
@@ -145,6 +147,8 @@ pub struct CalendarView {
     steps_per_hour: usize,
     /// Block of empty slots picked on the hour grid for a new meeting.
     slot_selection: Option<SlotSelection>,
+    /// Whether the last frame showed any part of the picked block.
+    selection_in_sight: Rc<Cell<bool>>,
     slot_drag: Option<SlotDrag>,
     /// Focus for the hour grid, so Escape can drop the picked block.
     grid_focus: FocusHandle,
@@ -190,6 +194,7 @@ impl CalendarView {
             hour_height: hour_height(Default::default()),
             steps_per_hour: 2,
             slot_selection: None,
+            selection_in_sight: Rc::default(),
             slot_drag: None,
             grid_focus: cx.focus_handle(),
             _observation: observation,
@@ -421,6 +426,15 @@ impl CalendarView {
         cx.notify();
     }
 
+    /// The picked block for a new meeting. One out of sight may be long forgotten, so it is
+    /// dropped.
+    fn take_slot_selection(&mut self, cx: &mut Context<Self>) -> Option<SlotSelection> {
+        let in_sight = self.selection_in_sight.get();
+        let picked = self.slot_selection.filter(|_| in_sight);
+        self.clear_slot_selection(cx);
+        picked
+    }
+
     fn clear_slot_selection(&mut self, cx: &mut Context<Self>) {
         self.slot_drag = None;
         if self.slot_selection.take().is_some() {
@@ -490,18 +504,7 @@ impl CalendarView {
                     PopupMenuItem::new(tr("calendar.view.new_meeting"))
                         .icon(IconName::Plus)
                         .on_click(move |_, window, cx| {
-                            let picked = view
-                                .update(cx, |view, cx| {
-                                    let picked = view.slot_selection;
-                                    view.clear_slot_selection(cx);
-                                    picked
-                                })
-                                .ok()
-                                .flatten();
-                            match picked {
-                                Some(picked) => open_meeting_for(state.clone(), picked, window, cx),
-                                None => open_new_meeting(state.clone(), window, cx),
-                            }
+                            new_meeting_from_grid(&view, state.clone(), window, cx)
                         }),
                 )
             })
@@ -521,6 +524,7 @@ impl CalendarView {
             .left_0()
             .right_0()
             .px(px(BLOCK_GAP))
+            .child(record_in_sight(&self.selection_in_sight))
             .child(
                 h_flex()
                     .size_full()
@@ -561,6 +565,7 @@ impl CalendarView {
         compact: bool,
         labels: HeaderLabels,
         merged: Option<bool>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let (span_state, merge_state) = (self.calendar.clone(), self.calendar.clone());
         let label = |key: &'static str| labels.primary.then(|| tr(key));
@@ -572,6 +577,7 @@ impl CalendarView {
         );
         let (join_state, meet_state, new_state) =
             (self.state.clone(), self.state.clone(), self.state.clone());
+        let grid = cx.entity().downgrade();
         let pane_state = self.calendar.clone();
         let (back_tip, forward_tip) = match span {
             CalendarSpan::Day => ("calendar.view.previous_day", "calendar.view.next_day"),
@@ -735,7 +741,9 @@ impl CalendarView {
                         button.label(text)
                     })
                     .tooltip(tr("calendar.view.new_meeting"))
-                    .on_click(move |_, window, cx| open_new_meeting(new_state.clone(), window, cx)),
+                    .on_click(move |_, window, cx| {
+                        new_meeting_from_grid(&grid, new_state.clone(), window, cx)
+                    }),
             )
     }
 
@@ -1336,6 +1344,39 @@ fn shortened_form<Tz: chrono::TimeZone + Copy>(
     }
 }
 
+fn record_in_sight(in_sight: &Rc<Cell<bool>>) -> impl IntoElement {
+    let in_sight = in_sight.clone();
+    canvas(
+        move |bounds, window, _| {
+            let mut visible = window.content_mask().bounds;
+            // The hour labels cover the left edge while the calendars scroll sideways.
+            visible.origin.x += px(gutter_width());
+            visible.size.width -= px(gutter_width());
+            in_sight.set(!visible.intersect(&bounds).is_empty());
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// New meeting at the block picked on the grid, or at the next half hour without one.
+fn new_meeting_from_grid(
+    view: &WeakEntity<CalendarView>,
+    state: Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let picked = view
+        .update(cx, |view, cx| view.take_slot_selection(cx))
+        .ok()
+        .flatten();
+    match picked {
+        Some(picked) => open_meeting_for(state, picked, window, cx),
+        None => open_new_meeting(state, window, cx),
+    }
+}
+
 /// New meeting for a block picked on the grid.
 fn open_meeting_for(
     state: Entity<AppState>,
@@ -1618,6 +1659,7 @@ impl Render for CalendarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = f32::from(window.viewport_size().width);
         let compact = window_width < COMPACT_HEADER_WIDTH;
+        self.selection_in_sight.set(false);
         self.sync_follow_from_state(window, cx);
         let state = self.calendar.read(cx);
         let start = state.calendar_start();
@@ -1765,6 +1807,7 @@ impl Render for CalendarView {
                         labels,
                         // Nothing to merge in the month or without people.
                         (people_shown && span != CalendarSpan::Month).then_some(merged),
+                        cx,
                     ))
                     .children(load_notices(&self.calendar, &failures, loading))
                     .children(people_loading)
@@ -1824,9 +1867,155 @@ impl Render for CalendarView {
 
 #[cfg(test)]
 mod tests {
-    use super::{SlotSelection, header_labels, shortened_form, source_label};
+    use std::sync::Arc;
+
+    use super::{
+        CALENDAR_NEW_MEETING_TAG, CalendarView, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
+        header_labels, shortened_form, source_label,
+    };
+    use crate::app_state::{AppState, Mode};
+    use crate::views::new_meeting_dialog::NEW_MEETING_SEND_TAG;
     use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
     use chatsvc::{CalendarEvent, CalendarSource};
+    use chrono::{Local, TimeZone as _};
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext,
+        WindowOptions, point, px, size,
+    };
+    use store::Store;
+
+    fn open_calendar(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<CalendarView>) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let opened = cx.update(|cx| {
+            let state = cx.new(|_| AppState::new(store, mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|cx| CalendarView::new(state, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        opened
+    }
+
+    fn show_a_colleague_beside(view: &Entity<CalendarView>, cx: &mut TestAppContext) {
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| {
+            state.open_calendar(cx);
+            state.calendar_prefs.merge_people = false;
+            let person = state.people_calendars.list.people[0].id.clone();
+            state.toggle_person_calendar(&person, cx);
+            assert!(state.people_calendars.list.people[0].selected);
+        });
+        cx.run_until_parked();
+    }
+
+    fn hide_own_calendar(view: &Entity<CalendarView>, hidden: bool, cx: &mut TestAppContext) {
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| {
+            state.calendar_prefs.own_hidden = hidden;
+            cx.notify();
+        });
+    }
+
+    /// Picks the half hour in the middle of the visible hours of the first day shown.
+    fn pick_block_in_sight(view: &Entity<CalendarView>, cx: &mut TestAppContext) -> SlotSelection {
+        let picked = view.update(cx, |view, cx| {
+            let date = view.calendar.read(cx).calendar_dates()[0];
+            let picked = view.one_slot(date, view.scroll.bounds().center());
+            view.slot_selection = Some(picked);
+            cx.notify();
+            picked
+        });
+        cx.run_until_parked();
+        picked
+    }
+
+    fn take_block(view: &Entity<CalendarView>, cx: &mut TestAppContext) -> Option<SlotSelection> {
+        cx.run_until_parked();
+        let taken = view.update(cx, |view, cx| view.take_slot_selection(cx));
+        view.read_with(cx, |view, _| assert_eq!(view.slot_selection, None));
+        taken
+    }
+
+    #[gpui_kit::test]
+    fn the_new_meeting_button_uses_the_picked_block(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let picked = pick_block_in_sight(&view, cx);
+        assert_eq!(take_block(&view, cx), Some(picked));
+
+        let picked = pick_block_in_sight(&view, cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let button = visual.debug_bounds(CALENDAR_NEW_MEETING_TAG).unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        assert_eq!(view.read_with(&visual, |view, _| view.slot_selection), None);
+        assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
+
+        visual.simulate_input("Planning");
+        let send = visual.debug_bounds(NEW_MEETING_SEND_TAG).unwrap();
+        visual.simulate_click(send.center(), Modifiers::default());
+        let state = view.read_with(&visual, |view, _| view.state.clone());
+        let created = state.read_with(&visual, |state, _| state.demo_meetings.clone());
+        let times = picked.form_times(Local);
+        let at = |time| {
+            let local = Local.from_local_datetime(&times.date.and_time(time));
+            local.earliest().unwrap().to_utc()
+        };
+        assert_eq!(created.len(), 1);
+        assert_eq!(
+            (created[0].start, created[0].end),
+            (at(times.start), at(times.end))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_block_out_of_sight_is_not_used(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+
+        let picked = pick_block_in_sight(&view, cx);
+        let top = picked.start_minute as f32 / 60. * view.read_with(cx, |view, _| view.hour_height);
+        // The block is at the middle, so one of the two ends of the day hides it.
+        let hides_it = if picked.start_minute < 12 * 60 {
+            -top - 200.
+        } else {
+            0.
+        };
+        view.update(cx, |view, cx| {
+            view.follow_now.note_manual_scroll();
+            view.scroll.set_offset(point(px(0.), px(hides_it)));
+            cx.notify();
+        });
+        assert_eq!(take_block(&view, cx), None, "scrolled away");
+
+        show_a_colleague_beside(&view, cx);
+        let picked = pick_block_in_sight(&view, cx);
+        assert_eq!(take_block(&view, cx), Some(picked), "beside a colleague");
+
+        pick_block_in_sight(&view, cx);
+        hide_own_calendar(&view, true, cx);
+        assert_eq!(take_block(&view, cx), None, "own calendar hidden");
+        hide_own_calendar(&view, false, cx);
+
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(size(px(800.), px(700.)));
+        // The columns have their smallest width here, and the block is in the first one.
+        let half_shown = PANEL_DAY_WIDTH / 2.;
+        let behind_the_hours = PANEL_DAY_WIDTH + GUTTER_WIDTH / 2.;
+        for (sideways, used) in [(half_shown, true), (behind_the_hours, false), (900., false)] {
+            let picked = pick_block_in_sight(&view, &mut visual);
+            view.update(&mut visual, |view, cx| {
+                view.panel_scroll.set_offset(point(px(-sideways), px(0.)));
+                cx.notify();
+            });
+            let expected = used.then_some(picked);
+            assert_eq!(take_block(&view, &mut visual), expected, "{sideways}");
+        }
+    }
 
     #[test]
     fn only_a_turn_up_or_down_leaves_the_current_time() {

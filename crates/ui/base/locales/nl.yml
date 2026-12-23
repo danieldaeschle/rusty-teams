@@ -275,6 +275,10 @@ settings:
     separate: "Gescheiden"
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
+    status_icons: "Statuspictogrammen voor berichten"
+    status_icons_detail: "Hoe je eigen berichten laten zien dat ze zijn verzonden en gezien"
+    status_icons_teams: "Teams (cirkel en oog)"
+    status_icons_ticks: "Vinkjes"
     message_actions: Berichtacties tonen bij rechtsklikken
     muted_section: Gedempte items in een eigen sectie tonen
     enter_to: Als je een bericht schrijft, druk op Enter om
