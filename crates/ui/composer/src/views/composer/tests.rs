@@ -3553,6 +3553,44 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_literal_markers_in_bold(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<b>a **literal** b</b>", " _new_");
+        assert_eq!(html, "<b>a **literal** b <i>new</i></b>");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_with_a_mention_keeps_literal_markers_in_bold(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                let mut edit = super::outgoing_with("", vec![]);
+                edit.draft = teams_core::Draft::from_spans(&teams_core::html_to_spans(
+                    "<b>**literal**</b> hi",
+                ));
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "own-message".into(),
+                    excerpt: edit.text(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(edit, window, cx);
+            });
+        });
+        typist.press("secondary-end");
+        typist.type_text(" @Mara");
+        typist.press("tab");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(
+            html,
+            r#"<b>**literal**</b> hi <at id="0">Mara Lindqvist</at>"#
+        );
+    }
+
+    #[gpui_kit::test]
     fn markdown_mode_types_on_after_a_closed_code_block(cx: &mut TestAppContext) {
         let mut typist = markdown_typist(cx);
         typist.type_text("  **@** ```");

@@ -3,7 +3,9 @@
 
 use super::*;
 
-use super::html::{MarkdownBlock, TextRun, markdown_blocks, parse_mapped, table_line};
+use super::html::{
+    BlockRules, MarkdownBlock, TextRun, Typed, markdown_blocks, parse_mapped, table_line,
+};
 use super::lines::{marker_len, overlaps};
 
 use std::ops::Range;
@@ -19,6 +21,8 @@ struct MaskedLine<'a> {
     /// Where each placeholder sits in `text`, and what it stands for in the line.
     atoms: Vec<(usize, Range<usize>)>,
     has_mention: bool,
+    /// What the user wrote of `text`.
+    typed: Typed,
 }
 
 /// A link the app made from the URL it covers. The parser makes it again, so it must not hide
@@ -30,7 +34,11 @@ fn is_auto_link(line: &DraftLine, mark: &Mark) -> bool {
 
 impl<'a> MaskedLine<'a> {
     /// `None` when a placeholder in the text stands for nothing.
-    fn new(line: &'a DraftLine, mentions: Vec<Range<usize>>) -> Option<Self> {
+    fn new(
+        line: &'a DraftLine,
+        mentions: Vec<Range<usize>>,
+        typed: Option<Range<usize>>,
+    ) -> Option<Self> {
         let has_mention = !mentions.is_empty();
         let mut hidden = mentions;
         hidden.extend(
@@ -56,6 +64,7 @@ impl<'a> MaskedLine<'a> {
             text: String::with_capacity(line.content.len()),
             atoms: Vec::new(),
             has_mention,
+            typed: Typed(None),
         };
         let mut copied = 0;
         let mut hidden = hidden.into_iter().peekable();
@@ -69,7 +78,22 @@ impl<'a> MaskedLine<'a> {
             copied = atom.end;
         }
         masked.copy(copied..line.content.len())?;
+        masked.typed.0 =
+            typed.map(|typed| masked.offset(typed.start, false)..masked.offset(typed.end, true));
         Some(masked)
+    }
+
+    /// Where an offset of the line is in `text`; one inside a hidden part goes to its edge.
+    fn offset(&self, offset: usize, after: bool) -> usize {
+        let mark = CUSTOM_EMOJI_MARK.len_utf8();
+        let next = self.atoms.partition_point(|(_, atom)| atom.start < offset);
+        let Some((at, atom)) = next.checked_sub(1).map(|last| &self.atoms[last]) else {
+            return offset;
+        };
+        if offset < atom.end {
+            return if after { at + mark } else { *at };
+        }
+        at + mark + offset - atom.end
     }
 
     fn copy(&mut self, range: Range<usize>) -> Option<()> {
@@ -105,10 +129,15 @@ impl<'a> MaskedLine<'a> {
 
     /// The text from `start` on, parsed, with the hidden parts and earlier marks back in.
     fn parse(&self, kind: LineKind, number: Option<u32>, start: usize) -> ConvertedLine {
-        let (parsed, parsed_marks, runs) = parse_mapped(&self.text[start..]);
+        let (parsed, parsed_marks, runs) = parse_mapped(
+            &self.text[start..],
+            &Typed(self.typed.0.clone().and_then(|typed| {
+                (typed.end >= start).then(|| typed.start.saturating_sub(start)..typed.end - start)
+            })),
+        );
         let mut content = String::with_capacity(self.line.content.len());
         let mut pieces: Vec<Piece> = Vec::new();
-        // Each placeholder in `parsed`, and how much longer the text it stands for is; a short
+        // Each placeholder in `parsed`, and how much longer the text up to it got; a short
         // one is shorter than its placeholder.
         let growth =
             |atom: &Range<usize>| atom.len() as isize - CUSTOM_EMOJI_MARK.len_utf8() as isize;
@@ -132,7 +161,8 @@ impl<'a> MaskedLine<'a> {
             while let Some((mark, atom)) = atoms.next_if(|(mark, _)| *mark < end) {
                 let before = in_line(position, behind)..in_line(*mark, behind);
                 pieces.push(Piece::copy(&mut content, &self.line.content, before));
-                grown.push((at + mark - (start + source.start), growth(atom)));
+                let before = grown.last().map_or(0, |(_, total)| *total);
+                grown.push((at + mark - (start + source.start), before + growth(atom)));
                 pieces.push(Piece::copy(&mut content, &self.line.content, atom.clone()));
                 position = mark + CUSTOM_EMOJI_MARK.len_utf8();
                 behind += growth(atom);
@@ -142,11 +172,8 @@ impl<'a> MaskedLine<'a> {
         }
         pieces.retain(|piece| !piece.source.is_empty());
         let moved = |offset: usize| {
-            let grown: isize = grown
-                .iter()
-                .take_while(|(at, _)| *at < offset)
-                .map(|(_, growth)| growth)
-                .sum();
+            let before = grown.partition_point(|(at, _)| *at < offset);
+            let grown = before.checked_sub(1).map_or(0, |last| grown[last].1);
             in_line(offset, grown)
         };
         let mut marks: Vec<Mark> = parsed_marks
@@ -246,17 +273,27 @@ impl ConvertedLine {
 /// A run of plain text lines, where Markdown blocks can start. Yields the source line of each.
 fn convert_text(lines: &[MaskedLine]) -> Vec<(usize, ConvertedLine)> {
     let sources: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    let touched = |line: usize| lines[line].typed.touches(&(0..lines[line].text.len()));
     // An empty block would send nothing of what was typed.
     let fits_code = |range: Range<usize>| {
-        let code = &lines[range];
+        let code = &lines[range.clone()];
         code.iter().any(|line| !line.text.trim().is_empty())
             && code
                 .iter()
                 .all(|line| !line.has_mention && !line.has_object())
+            && (touched(range.start - 1) || touched(range.end))
     };
-    let fits_table = |range: Range<usize>| lines[range].iter().all(MaskedLine::fits_table);
+    let fits_table = |range: Range<usize>| {
+        lines[range.clone()].iter().all(MaskedLine::fits_table) && range.into_iter().any(touched)
+    };
+    let rules = BlockRules {
+        closed_only: true,
+        code: &fits_code,
+        table: &fits_table,
+        marker: &|line, marker| lines[line].typed.touches(&marker),
+    };
     let mut converted = Vec::with_capacity(lines.len());
-    for block in markdown_blocks(&sources, true, &fits_code, &fits_table) {
+    for block in markdown_blocks(&sources, &rules) {
         match block {
             MarkdownBlock::Line {
                 kind,
@@ -306,15 +343,19 @@ impl Draft {
     /// The draft with its typed Markdown as formatting. Lines, marks and tables that are
     /// already formatted stay.
     pub fn into_markdown(self) -> Draft {
-        self.markdown_with_mentions(&[])
+        self.markdown_with_mentions(&[], Some(0..self.text.len()))
             .map_or(self, |(draft, _)| draft)
     }
 
     /// `into_markdown` for a draft with a mention at each of the ranges. `None` when one would
     /// lose its place, as in typed inline code: the message is better sent as it is.
+    ///
+    /// Only Markdown the user touched counts: `typed` is what they wrote, all of a new message
+    /// and `None` for an edit that changed nothing. Text sent before can hold literal markers.
     pub fn markdown_with_mentions(
         &self,
         mentions: &[(MentionInput, Range<usize>)],
+        typed: Option<Range<usize>>,
     ) -> Option<(Draft, Vec<MentionInput>)> {
         let lines = self.to_lines();
         let starts: Vec<usize> = self
@@ -336,11 +377,23 @@ impl Draft {
             placed_mentions.push((index, inside));
         }
 
+        let typed_in = |index: usize| {
+            let typed = typed.as_ref()?;
+            let line = starts[index]..starts[index] + lines[index].content.len();
+            let inside = typed.start.max(line.start)..typed.end.min(line.end);
+            // A line that was only pushed down is not typed.
+            (inside.start < inside.end || (typed.is_empty() && inside.start == inside.end))
+                .then(|| inside.start - line.start..inside.end - line.start)
+        };
         let mut converted: Vec<(usize, ConvertedLine)> = Vec::with_capacity(lines.len());
         let mut run: Vec<MaskedLine> = Vec::new();
         for (index, line) in lines.iter().enumerate() {
             if line.kind == LineKind::Text {
-                run.push(MaskedLine::new(line, std::mem::take(&mut by_line[index]))?);
+                run.push(MaskedLine::new(
+                    line,
+                    std::mem::take(&mut by_line[index]),
+                    typed_in(index),
+                )?);
                 continue;
             }
             let first = index - run.len();
@@ -353,11 +406,8 @@ impl Draft {
                 LineKind::Code(_) | LineKind::Table(_) | LineKind::Rule => {
                     ConvertedLine::unchanged(line.clone())
                 }
-                _ => MaskedLine::new(line, std::mem::take(&mut by_line[index]))?.parse(
-                    line.kind.clone(),
-                    line.number,
-                    0,
-                ),
+                _ => MaskedLine::new(line, std::mem::take(&mut by_line[index]), typed_in(index))?
+                    .parse(line.kind.clone(), line.number, 0),
             };
             converted.push((index, kept));
         }

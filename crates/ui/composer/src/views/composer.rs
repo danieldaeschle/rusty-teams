@@ -236,6 +236,8 @@ pub struct Composer {
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
+    /// The text the edit started from.
+    edited_text: Option<String>,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -390,6 +392,7 @@ impl Composer {
             inline: false,
             reply: None,
             editing: None,
+            edited_text: None,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -1380,6 +1383,18 @@ impl Composer {
         let mut draft = untrimmed.trimmed();
         // Only blank text is trimmed off, so the first match is the draft itself.
         let trimmed_start = untrimmed.text().find(draft.text());
+        let typed = match self
+            .edited_text
+            .as_deref()
+            .filter(|_| self.editing.is_some())
+        {
+            Some(sent) if sent == untrimmed.text() => None,
+            Some(sent) => {
+                let (start, _, end) = changed_span(sent, untrimmed.text());
+                Some(start..end)
+            }
+            None => Some(0..untrimmed.text().len()),
+        };
         let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
@@ -1399,7 +1414,10 @@ impl Composer {
                     ))
                 })
                 .collect::<Option<Vec<_>>>()
-            && let Some(converted) = draft.markdown_with_mentions(&placed)
+            && let Some(converted) = draft.markdown_with_mentions(
+                &placed,
+                typed.map(|typed| typed.start.saturating_sub(cut)..typed.end.saturating_sub(cut)),
+            )
         {
             (draft, mentions) = converted;
         }
@@ -1595,6 +1613,7 @@ impl Composer {
         self.load_draft(outgoing.draft.clone(), content, window, cx);
         self.reply = outgoing.reply.clone();
         self.editing = outgoing.edit.clone();
+        self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);

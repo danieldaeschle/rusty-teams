@@ -317,18 +317,24 @@ pub(super) enum MarkdownBlock {
     },
 }
 
-/// With `closed_only`, a fence nobody closed is text. Lines that `fits_code` or `fits_table`
-/// refuse stay text too.
-pub(super) fn markdown_blocks(
-    sources: &[&str],
-    closed_only: bool,
-    fits_code: &dyn Fn(Range<usize>) -> bool,
-    fits_table: &dyn Fn(Range<usize>) -> bool,
-) -> Vec<MarkdownBlock> {
+/// What may become a block. Refused lines stay text.
+pub(super) struct BlockRules<'a> {
+    /// A fence nobody closed is text.
+    pub closed_only: bool,
+    /// The lines between two fences.
+    pub code: &'a dyn Fn(Range<usize>) -> bool,
+    pub table: &'a dyn Fn(Range<usize>) -> bool,
+    /// The heading, list or quote marker at the start of a line.
+    pub marker: &'a dyn Fn(usize, Range<usize>) -> bool,
+}
+
+pub(super) fn markdown_blocks(sources: &[&str], rules: &BlockRules) -> Vec<MarkdownBlock> {
     let closes = |line: &&str| line.trim() == FENCE;
     let last_close = sources.iter().rposition(|line| closes(line));
     let mut blocks = Vec::with_capacity(sources.len());
     let mut position = 0;
+    // The end of a table that was refused: its other lines do not start one either.
+    let mut refused_table = 0;
     while position < sources.len() {
         let raw = sources[position];
         let source = position;
@@ -336,14 +342,14 @@ pub(super) fn markdown_blocks(
         let trimmed = raw.trim_start();
         if trimmed.starts_with(FENCE)
             && !trimmed[FENCE.len()..].contains('`')
-            && (!closed_only || last_close.is_some_and(|close| close > source))
+            && (!rules.closed_only || last_close.is_some_and(|close| close > source))
             && let Some(language) = fence_language(trimmed)
         {
             let end = sources[position..]
                 .iter()
                 .position(closes)
                 .map_or(sources.len(), |length| position + length);
-            if fits_code(position..end) {
+            if (rules.code)(position..end) {
                 blocks.extend((position..end).map(|source| MarkdownBlock::Code {
                     language: language.clone(),
                     source,
@@ -352,9 +358,15 @@ pub(super) fn markdown_blocks(
                 continue;
             }
         }
-        if let Some((rows, consumed)) = markdown_table(&sources[source..])
-            && fits_table(source..source + consumed)
+        if source >= refused_table
+            && let Some((rows, consumed)) = markdown_table(&sources[source..])
         {
+            // Every row grows to the widest one, so a small text can ask for a huge table.
+            if !Table::fills_within_budget(&rows) || !(rules.table)(source..source + consumed) {
+                refused_table = source + consumed;
+                position = source;
+                continue;
+            }
             let rows = rows
                 .into_iter()
                 .map(|row| row.iter().map(|cell| parse_inline(cell)).collect())
@@ -388,6 +400,12 @@ pub(super) fn markdown_blocks(
         } else {
             (LineKind::Text, None, raw)
         };
+        let marker = raw.len() - content.len();
+        let (kind, number, content) = if marker > 0 && !(rules.marker)(source, 0..marker) {
+            (LineKind::Text, None, raw)
+        } else {
+            (kind, number, content)
+        };
         blocks.push(MarkdownBlock::Line {
             kind,
             number,
@@ -403,7 +421,13 @@ fn markdown_lines(text: &str) -> Vec<DraftLine> {
         .split('\n')
         .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
         .collect();
-    markdown_blocks(&sources, false, &|_| true, &|_| true)
+    let rules = BlockRules {
+        closed_only: false,
+        code: &|_| true,
+        table: &|_| true,
+        marker: &|_, _| true,
+    };
+    markdown_blocks(&sources, &rules)
         .into_iter()
         .map(|block| match block {
             MarkdownBlock::Line {
@@ -452,7 +476,7 @@ pub(super) fn heading_prefix(line: &str) -> Option<(u8, &str)> {
 }
 
 pub(super) fn parse_inline(source: &str) -> (String, Vec<Mark>) {
-    let (text, marks, _) = parse_mapped(source);
+    let (text, marks, _) = parse_mapped(source, &Typed::all(source));
     (text, marks)
 }
 
@@ -462,12 +486,34 @@ pub(super) struct TextRun {
     pub source: Range<usize>,
 }
 
-/// `parse_inline`, with where each part of the text came from.
-pub(super) fn parse_mapped(source: &str) -> (String, Vec<Mark>, Vec<TextRun>) {
+/// The part of a text the user wrote; in an edit, the rest was sent before.
+#[derive(Debug, Clone)]
+pub(super) struct Typed(pub Option<Range<usize>>);
+
+impl Typed {
+    fn all(source: &str) -> Typed {
+        Typed(Some(0..source.len()))
+    }
+
+    /// Whether the user wrote some of `part`, or deleted something inside it or at its edge.
+    pub(super) fn touches(&self, part: &Range<usize>) -> bool {
+        self.0.as_ref().is_some_and(|typed| {
+            if typed.is_empty() {
+                part.start <= typed.start && typed.start <= part.end
+            } else {
+                typed.start < part.end && part.start < typed.end
+            }
+        })
+    }
+}
+
+/// `parse_inline`, with where each part of the text came from. Markers the user did not touch
+/// stay text.
+pub(super) fn parse_mapped(source: &str, typed: &Typed) -> (String, Vec<Mark>, Vec<TextRun>) {
     let mut text = String::with_capacity(source.len());
     let mut marks = Vec::new();
     let mut runs = Vec::new();
-    parse_into(source, 0, &mut text, &mut marks, &mut runs, true);
+    parse_into(source, 0, &mut text, &mut marks, &mut runs, typed, true);
     (text, marks, runs)
 }
 
@@ -491,6 +537,7 @@ fn parse_into(
     text: &mut String,
     marks: &mut Vec<Mark>,
     runs: &mut Vec<TextRun>,
+    typed: &Typed,
     autolink: bool,
 ) {
     let mut scans = Scans::default();
@@ -521,15 +568,26 @@ fn parse_into(
                 _ => (consumed - inner.len()) / 2,
             };
             let from = base + at + opener;
+            let end = base + at + consumed;
+            let formats =
+                typed.touches(&(base + at..from)) || typed.touches(&(from + inner.len()..end));
+            if !formats {
+                push_run(text, runs, &rest[..opener], base + at);
+            }
             match kind {
                 MarkKind::Code => push_run(text, runs, inner, from),
-                MarkKind::Link(_) => parse_into(inner, from, text, marks, runs, false),
-                _ => parse_into(inner, from, text, marks, runs, autolink),
+                MarkKind::Link(_) => parse_into(inner, from, text, marks, runs, typed, false),
+                _ => parse_into(inner, from, text, marks, runs, typed, autolink),
             }
-            marks.push(Mark {
-                range: start..text.len(),
-                kind,
-            });
+            if formats {
+                marks.push(Mark {
+                    range: start..text.len(),
+                    kind,
+                });
+            } else {
+                let closer = opener + inner.len();
+                push_run(text, runs, &rest[closer..consumed], base + at + closer);
+            }
             previous = rest[..consumed].chars().next_back();
             at += consumed;
             continue;

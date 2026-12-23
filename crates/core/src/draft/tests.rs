@@ -1834,7 +1834,7 @@ fn a_mention_keeps_its_place_next_to_new_formatting() {
         let at = text.rfind("@Ada").unwrap();
         let mention = (crate::MentionInput::user("u1", "Ada"), at..at + 4);
         Draft::plain(text)
-            .markdown_with_mentions(&[mention])
+            .markdown_with_mentions(&[mention], Some(0..text.len()))
             .map(|(draft, inputs)| crate::apply_mentions(&draft.to_html(), &inputs).0)
     };
     let at = "<at id=\"0\">Ada</at>";
@@ -1864,4 +1864,77 @@ fn an_image_behind_a_url_stays_out_of_the_link() {
         .to_html();
     assert!(html.starts_with("<b>a</b> "), "{html}");
     assert_eq!(html.matches('\u{FFFC}').count(), 1, "{html}");
+}
+
+/// `before` as it was sent, with its text edited to `after`.
+fn resent(before: &str, after: &str) -> String {
+    let mut draft = sent(before);
+    let old = draft.text().to_owned();
+    draft.apply_edit(after, after.len(), None);
+    let typed = (old != after).then(|| {
+        let (start, _, end) = changed_span(&old, after);
+        start..end
+    });
+    let (draft, _) = draft.markdown_with_mentions(&[], typed).unwrap();
+    draft.to_html()
+}
+
+#[test]
+fn an_edit_leaves_literal_markers_it_did_not_touch() {
+    for (before, after, html) in [
+        ("**a** b", "**a** b", "**a** b"),
+        ("**a** b", "**a** b _c_", "**a** b <i>c</i>"),
+        (
+            "<b>x **a** y</b>",
+            "x **a** y _c_",
+            "<b>x **a** y <i>c</i></b>",
+        ),
+        ("<b>x y</b>", "x _c_ y", "<b>x <i>c</i> y</b>"),
+        ("`a` b", "`a` b `c`", "`a` b <code>c</code>"),
+        ("**a b**", "**a _c_ b**", "**a <i>c</i> b**"),
+        (
+            "- a<br># b",
+            "- a\n# b\n- c",
+            "- a<br># b<ul><li>c</li></ul>",
+        ),
+        ("```<br>a<br>```", "```\na\n```\nb", "```<br>a<br>```<br>b"),
+        ("| a |<br>|---|", "| a |\n|---|\nb", "| a |<br>|---|<br>b"),
+    ] {
+        assert_eq!(resent(before, after), html, "{before} -> {after}");
+    }
+}
+
+#[test]
+fn an_edit_can_complete_markdown_that_was_sent_broken() {
+    for (before, after, html) in [
+        ("**a* b", "**a** b", "<b>a</b> b"),
+        ("a** b", "**a** b", "<b>a</b> b"),
+        (
+            "[a](https://b.c",
+            "[a](https://b.c)",
+            "<a href=\"https://b.c\">a</a>",
+        ),
+        ("** a**", "**a**", "<b>a</b>"),
+        ("a", "- a", "<ul><li>a</li></ul>"),
+    ] {
+        assert_eq!(resent(before, after), html, "{before} -> {after}");
+    }
+    assert!(resent("```<br>a", "```\na\n```").contains("<code>a</code>"));
+}
+
+#[test]
+fn an_oversized_markdown_table_stays_text() {
+    let cells = "|a".repeat(4_000);
+    let text = format!(
+        "{cells}|\n{}|\n{}",
+        "|---".repeat(4_000),
+        "|b|\n".repeat(4_000)
+    );
+    for draft in [
+        Draft::plain(&text).into_markdown(),
+        Draft::from_markdown(&text),
+    ] {
+        assert!(!draft.lines().iter().any(LineKind::is_table));
+        assert!(draft.text().ends_with("|b|\n"));
+    }
 }
