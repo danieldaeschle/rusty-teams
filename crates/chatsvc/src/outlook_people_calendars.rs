@@ -53,9 +53,15 @@ fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'
 
 /// Brings back the ids an earlier run could not move the ticks to, see `color_person_calendar`.
 pub async fn restore_replaced_ids(saved: BTreeMap<String, String>) {
-    let mut replaced = WRITING.lock().await;
+    add_saved_ids(&mut *WRITING.lock().await, saved);
+}
+
+/// What this run knows is newer: a saved id must not lead back to itself through it.
+fn add_saved_ids(replaced: &mut BTreeMap<String, String>, saved: BTreeMap<String, String>) {
     for (old, new) in saved {
-        replaced.entry(old).or_insert(new);
+        if !replaced.contains_key(&old) && current_id(replaced, &new) != old {
+            replaced.insert(old, new);
+        }
     }
 }
 
@@ -1012,6 +1018,11 @@ mod tests {
         replace_id(&mut replaced, "b", "a".to_owned());
         assert_eq!(current_id(&replaced, "a"), "a");
         assert_eq!(current_id(&replaced, "b"), "a");
+        // The first load can still hold what was saved before that.
+        let saved = [("a", "b"), ("c", "b")].map(|(old, new)| (old.to_owned(), new.to_owned()));
+        add_saved_ids(&mut replaced, BTreeMap::from(saved));
+        assert_eq!(current_id(&replaced, "a"), "a");
+        assert_eq!(current_id(&replaced, "c"), "a");
     }
 
     #[test]

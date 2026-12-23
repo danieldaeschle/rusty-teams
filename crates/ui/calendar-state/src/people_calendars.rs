@@ -565,17 +565,15 @@ impl CalendarState {
         if !self.can_change_people(cx) {
             return;
         }
-        let ticks = self.people_calendars.select(|person| {
+        self.people_calendars.select(|person| {
             if person.group == group {
                 on
             } else {
                 person.selected
             }
         });
-        if ticks.is_empty() {
-            return;
-        }
-        // Not the people themselves: a tick or a move made just before may still fail.
+        // Not the people themselves, and also when the group looks empty: a tick or a move made
+        // just before may still fail.
         let group = group.to_owned();
         self.save_ticks(PeopleChange::GroupTick { group, on }, cx);
     }
