@@ -1,7 +1,7 @@
 //! "People's calendars": colleagues from the Outlook calendar list, each drawn in its own
 //! block of days beside the user's calendar. The list and the ticks live in the account.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,8 @@ use chatsvc::outlook_people_calendars::{
     PeopleGroup, PeopleList, PersonCalendar, add_people_calendars, arrange_people_by_name,
     color_person_calendar, create_people_group, delete_people_group, error_summary,
     move_person_calendar, read_people_calendars, remove_person_calendar, rename_people_group,
-    select_only_person, select_people_calendars, step_people_group, step_person_calendar,
+    restore_replaced_ids, select_only_person, select_people_calendars, step_people_group,
+    step_person_calendar,
 };
 use chatsvc::{
     Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs,
@@ -29,6 +30,15 @@ const LIST_REFRESH: Duration = Duration::from_secs(10 * 60);
 /// Graph's limit for one `getSchedule` request.
 const SCHEDULES_PER_REQUEST: usize = 20;
 const CACHE_KEY: &str = "people_calendars";
+/// Ids a colour change replaced whose tick has not moved to the new one yet.
+const REPLACED_KEY: &str = "people_calendars_replaced";
+/// Waits before the list is read again when that failed after a change that was not saved: until
+/// then the list shows a tick the account does not have.
+const LIST_RETRIES: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(20),
+    Duration::from_secs(60),
+];
 /// `account_id` of a colleague's entries.
 const PERSON_ACCOUNT: &str = "person";
 
@@ -58,6 +68,15 @@ pub struct PersonWeek {
     pub events: Vec<CalendarEvent>,
     /// The person's calendar did not load. The earlier events stay when only the request failed.
     pub failed: bool,
+    /// The days the entries were asked for.
+    range: Option<Range>,
+}
+
+impl PersonWeek {
+    fn covers(&self, (from, to): Range) -> bool {
+        self.range
+            .is_some_and(|(first, last)| first <= from && last >= to)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +85,10 @@ pub struct PeopleCalendars {
     /// The last read of the list failed; an earlier list stays.
     pub list_failed: bool,
     weeks: HashMap<String, PersonWeek>,
+    /// The days the grid shows.
+    wanted: Option<Range>,
+    /// How many of `LIST_RETRIES` were used; `None` when no change failed.
+    list_retries: Option<usize>,
     listed: Option<Instant>,
     /// Counts the user's ticks: a list asked for before the last one is out of date.
     changes: u64,
@@ -111,14 +134,38 @@ impl PeopleCalendars {
         self.weeks.get(id)
     }
 
-    /// True for a colleague's entry whose calendar is no longer shared with the user.
-    pub fn withdrawn(&self, event: &CalendarEvent) -> bool {
-        event.account_id.as_deref() == Some(PERSON_ACCOUNT)
-            && event
-                .calendar_id
-                .as_deref()
-                .and_then(|id| self.week(id))
-                .is_some_and(|week| week.failed && week.events.is_empty())
+    /// True while the shown days of a person are still being asked for: they would look free.
+    pub fn loading(&self, id: &str) -> bool {
+        self.week(id).is_none_or(|week| {
+            self.wanted
+                .is_some_and(|wanted| !week.failed && !week.covers(wanted))
+        })
+    }
+
+    /// True for a colleague's entry that is gone or reads differently now, or whose calendar is
+    /// no longer shared. Entries have no id of their own, so the content tells them apart.
+    pub fn outdated(&self, event: &CalendarEvent) -> bool {
+        if event.account_id.as_deref() != Some(PERSON_ACCOUNT) {
+            return false;
+        }
+        let Some(week) = event.calendar_id.as_deref().and_then(|id| self.week(id)) else {
+            return false;
+        };
+        if week.failed && week.events.is_empty() {
+            return true;
+        }
+        // Other days than the entry's say nothing about it.
+        let asked = week
+            .range
+            .is_some_and(|(from, to)| event.start < to && event.end > from);
+        asked
+            && !week.events.iter().any(|known| {
+                known.start == event.start
+                    && known.end == event.end
+                    && known.show_as == event.show_as
+                    && known.subject == event.subject
+                    && known.location == event.location
+            })
     }
 
     /// One colour per person, in list order. "Automatic" takes the colours nobody picked, so
@@ -179,8 +226,12 @@ impl PeopleCalendars {
     }
 
     /// Puts a change behind the ones before it, so the account gets them in the order of the
-    /// clicks. Call it before the change is spawned: tasks do not start in order.
-    fn in_order<T, F>(&mut self, save: F) -> impl Future<Output = T> + Send + use<T, F>
+    /// clicks. Call it before the change is spawned: tasks do not start in order. The next one
+    /// starts when the sender is dropped, after the outcome shows: outcomes keep the order too.
+    fn in_order<T, F>(
+        &mut self,
+        save: F,
+    ) -> impl Future<Output = (T, oneshot::Sender<()>)> + Send + use<T, F>
     where
         F: Future<Output = T> + Send + 'static,
     {
@@ -191,8 +242,7 @@ impl PeopleCalendars {
                 // Answers with an error once the sender is dropped, also after a panic.
                 let _ = before.await;
             }
-            let _done = done;
-            save.await
+            (save.await, done)
         }
     }
 
@@ -204,6 +254,28 @@ impl PeopleCalendars {
             self.listed = None;
         }
         self.saving == 0 && self.listed.is_none()
+    }
+
+    /// The wait before a list that did not load is read again; `None` when no change failed or
+    /// after the last try.
+    fn list_retry(&mut self) -> Option<Duration> {
+        let used = self.list_retries.as_mut()?;
+        let wait = LIST_RETRIES.get(*used).copied();
+        *used += 1;
+        wait
+    }
+
+    /// Ticks a group and returns the choice for everyone in it, also who already shows it: that
+    /// tick may still be on its way and fail.
+    fn select_group(&mut self, group: &str, on: bool) -> Vec<(String, bool)> {
+        let members = self.list.people.iter_mut();
+        members
+            .filter(|person| person.group == group)
+            .map(|person| {
+                person.selected = on;
+                (person.id.clone(), on)
+            })
+            .collect()
     }
 
     /// Sets the ticks and returns what changed, for the account.
@@ -252,11 +324,14 @@ enum PeopleChange {
 }
 
 impl PeopleChange {
-    async fn save(self, session: &session::Session) -> chatsvc::Result<()> {
+    async fn save(self, session: &session::Session, store: &store::Store) -> chatsvc::Result<()> {
         match self {
             PeopleChange::Ticks(changed) => select_people_calendars(session, &changed).await,
             PeopleChange::Only { id, .. } => select_only_person(session, &id).await,
-            PeopleChange::Color(id, color) => color_person_calendar(session, &id, color).await,
+            PeopleChange::Color(id, color) => {
+                let remember = |ids: &BTreeMap<String, String>| save_replaced(store, ids);
+                color_person_calendar(session, &id, color, remember).await
+            }
             PeopleChange::Remove(id) => remove_person_calendar(session, &id).await,
             PeopleChange::Step { id, up } => step_person_calendar(session, &id, up).await,
             PeopleChange::Move { id, group } => move_person_calendar(session, &id, &group).await,
@@ -323,6 +398,7 @@ fn person_week(person: &PersonCalendar, schedules: &[PersonSchedule]) -> PersonW
     PersonWeek {
         events: schedule.map_or_else(Vec::new, |schedule| person_events(person, &schedule.items)),
         failed: schedule.is_none(),
+        range: None,
     }
 }
 
@@ -359,8 +435,13 @@ async fn fetch_weeks(
 impl CalendarState {
     /// Reads the list when it is due and the ticked people's days of the visible range.
     pub(crate) fn load_people_calendars(&mut self, range: Range, cx: &mut Context<Self>) {
+        self.people_calendars.wanted = Some(range);
         let Some(engine) = self.engine(cx) else {
             return;
+        };
+        let replaced = match self.people_calendars.listed {
+            None => cached_replaced(&self.store),
+            Some(_) => BTreeMap::new(),
         };
         if self.people_calendars.listed.is_none() && self.people_calendars.list.people.is_empty() {
             self.people_calendars.list = cached_people(&self.store);
@@ -371,6 +452,9 @@ impl CalendarState {
         let (request, changes) = (self.people_calendars.request, self.people_calendars.changes);
         let receiver = crate::runtime::spawn(async move {
             let session = engine.remote().session();
+            if !replaced.is_empty() {
+                restore_replaced_ids(replaced).await;
+            }
             let listed = if list_due {
                 match read_people_calendars(session).await {
                     Ok(people) => Some(people),
@@ -405,8 +489,14 @@ impl CalendarState {
                 if calendars.request != request {
                     return;
                 }
+                let mut retry = None;
                 if list_due {
                     calendars.list_failed = listed.is_none();
+                    if calendars.list_failed {
+                        retry = calendars.list_retry();
+                    } else {
+                        calendars.list_retries = None;
+                    }
                 }
                 if let Some(people) = listed.filter(|_| calendars.changes == changes) {
                     calendars.list = people;
@@ -414,14 +504,34 @@ impl CalendarState {
                     save_people(&state.store, &calendars.list);
                 }
                 for (id, week) in weeks {
+                    let known = calendars.weeks.entry(id).or_default();
                     match week {
-                        Some(week) => {
-                            calendars.weeks.insert(id, week);
-                        }
-                        None => calendars.weeks.entry(id).or_default().failed = true,
+                        Some(week) => *known = week,
+                        None => known.failed = true,
                     }
+                    known.range = Some(range);
                 }
                 cx.notify();
+                if let Some(wait) = retry {
+                    state.list_people_again(wait, request, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the list again after `wait`, unless another load was started meanwhile.
+    fn list_people_again(&mut self, wait: Duration, request: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |state, cx| {
+                let calendars = &state.people_calendars;
+                if calendars.request == request
+                    && let Some(range) = calendars.wanted
+                {
+                    state.load_people_calendars(range, cx);
+                }
             })
             .ok();
         })
@@ -429,21 +539,22 @@ impl CalendarState {
     }
 
     pub fn toggle_person_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.select_people(|person| person.selected != (person.id == id), cx);
+        if !self.can_change_people(cx) {
+            return;
+        }
+        let ticks = self
+            .people_calendars
+            .select(|person| person.selected != (person.id == id));
+        self.save_ticks(ticks, cx);
     }
 
     /// Group check box: everyone in the group on or off.
     pub fn select_people_group(&mut self, group: &str, on: bool, cx: &mut Context<Self>) {
-        self.select_people(
-            |person| {
-                if person.group == group {
-                    on
-                } else {
-                    person.selected
-                }
-            },
-            cx,
-        );
+        if !self.can_change_people(cx) {
+            return;
+        }
+        let ticks = self.people_calendars.select_group(group, on);
+        self.save_ticks(ticks, cx);
     }
 
     /// "Show this only": this person stays, every other calendar goes off.
@@ -452,7 +563,9 @@ impl CalendarState {
             return;
         }
         let own_shown = self.own_calendars_shown();
-        self.hide_own_calendars(cx);
+        // Kept for the next start only once the account has the tick, see `save_people_change`:
+        // after a quit in between, nobody would show.
+        self.calendar_prefs.own_hidden |= own_shown;
         let request = self.people_calendars.only_started(own_shown);
         self.people_calendars.select(|person| person.id == id);
         self.people_calendars.changes += 1;
@@ -486,12 +599,9 @@ impl CalendarState {
         (!connected).then_some("calls.notice.not_connected")
     }
 
-    fn select_people(&mut self, on: impl Fn(&PersonCalendar) -> bool, cx: &mut Context<Self>) {
-        if !self.can_change_people(cx) {
-            return;
-        }
-        let changed = self.people_calendars.select(on);
-        if changed.is_empty() {
+    /// Saves ticks the list already shows and loads the days of who is new.
+    fn save_ticks(&mut self, ticks: Vec<(String, bool)>, cx: &mut Context<Self>) {
+        if ticks.is_empty() {
             return;
         }
         self.people_calendars.changes += 1;
@@ -500,7 +610,7 @@ impl CalendarState {
             self.load_calendar_week(cx);
             return;
         }
-        self.save_people_change(PeopleChange::Ticks(changed), cx);
+        self.save_people_change(PeopleChange::Ticks(ticks), cx);
         self.load_calendar_week(cx);
     }
 
@@ -643,19 +753,21 @@ impl CalendarState {
             _ => None,
         };
         self.people_calendars.saving += 1;
+        let store = self.store.clone();
         let save = self
             .people_calendars
-            .in_order(async move { change.save(engine.remote().session()).await });
+            .in_order(async move { change.save(engine.remote().session(), &store).await });
         let saving = crate::runtime::spawn(save);
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |state, cx| {
-                let failed = match saved {
-                    Ok(Err(error)) => {
+                let failed = match &saved {
+                    Ok((Err(error), _)) => {
                         crate::diagnostics::record(format!(
                             "calendar: people's calendars not saved: {}",
-                            error_summary(&error)
+                            error_summary(error)
                         ));
+                        state.people_calendars.list_retries = Some(0);
                         state.raise_notice(
                             app_base::ui_locale::tr("calendar.view.people_not_saved"),
                             cx,
@@ -664,8 +776,15 @@ impl CalendarState {
                     }
                     _ => false,
                 };
-                if only.is_some_and(|only| state.people_calendars.only_ended(only, failed)) {
-                    state.show_own_calendars(cx);
+                if let Some(only) = only {
+                    if state.people_calendars.only_ended(only, failed) {
+                        state.show_own_calendars(cx);
+                    } else if !failed {
+                        crate::call::calendar_prefs::save_calendar_prefs(
+                            &state.store,
+                            &state.calendar_prefs,
+                        );
+                    }
                 }
                 if state.people_calendars.saved(failed || list_again) {
                     state.load_calendar_week(cx);
@@ -726,10 +845,13 @@ impl CalendarState {
                 // Some can be added although another one failed.
                 state.people_calendars.changes += 1;
                 state.people_calendars.listed = None;
+                if matches!(&saved, Ok((Err(_), _))) {
+                    state.people_calendars.list_retries = Some(0);
+                }
                 state.load_calendar_week(cx);
             })
             .ok();
-            if let Ok(outcome) = saved {
+            if let Ok((outcome, _done)) = saved {
                 let _ = sender.send(outcome);
             }
         })
@@ -748,7 +870,7 @@ impl CalendarState {
                 person.id,
                 PersonWeek {
                     events,
-                    failed: false,
+                    ..PersonWeek::default()
                 },
             );
         }
@@ -762,6 +884,22 @@ fn cached_people(store: &store::Store) -> PeopleList {
         .flatten()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+fn cached_replaced(store: &store::Store) -> BTreeMap<String, String> {
+    store
+        .meta(REPLACED_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_replaced(store: &store::Store, ids: &BTreeMap<String, String>) {
+    let text = serde_json::to_string(ids).unwrap_or_default();
+    if let Err(error) = store.set_meta(REPLACED_KEY, &text) {
+        log::warn!("replaced ids of people's calendars not kept: {error}");
+    }
 }
 
 fn save_people(store: &store::Store, people: &PeopleList) {
@@ -855,6 +993,65 @@ mod tests {
         }
     }
 
+    /// The seven days from a day in November 2026.
+    fn days(first: u32) -> Range {
+        let from = Utc.with_ymd_and_hms(2026, 11, first, 0, 0, 0).unwrap();
+        (from, from + chrono::Duration::days(7))
+    }
+
+    #[test]
+    fn a_person_loads_until_the_shown_days_are_there() {
+        let mut people = calendars();
+        assert!(people.loading("demo-mara"));
+        let week = PersonWeek {
+            range: Some(days(16)),
+            ..PersonWeek::default()
+        };
+        people.weeks.insert("demo-mara".to_owned(), week);
+        people.wanted = Some(days(16));
+        assert!(!people.loading("demo-mara"));
+        // One day of the loaded week, then the next week.
+        let (monday, _) = days(16);
+        people.wanted = Some((monday, monday + chrono::Duration::days(1)));
+        assert!(!people.loading("demo-mara"));
+        people.wanted = Some(days(23));
+        assert!(people.loading("demo-mara"));
+        // A failure has its own mark.
+        people.weeks.get_mut("demo-mara").unwrap().failed = true;
+        assert!(!people.loading("demo-mara"));
+    }
+
+    #[test]
+    fn a_group_tick_names_everyone_in_the_group() {
+        let mut people = calendars();
+        people.list.people[3].group = "other".to_owned();
+        people.select(|person| person.id == "demo-mara");
+        let ticks = people.select_group(DEMO_PEOPLE, true);
+        let ids: Vec<&str> = ticks.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["demo-mara", "demo-jonas", "demo-priya"]);
+        assert!(ticks.iter().all(|(_, on)| *on));
+        assert_eq!(people.selected().count(), 3);
+    }
+
+    #[test]
+    fn a_list_that_does_not_load_is_read_again_only_after_a_failed_change() {
+        let mut people = calendars();
+        assert_eq!(people.list_retry(), None);
+        people.list_retries = Some(0);
+        let waits: Vec<_> = std::iter::from_fn(|| people.list_retry()).collect();
+        assert_eq!(waits, LIST_RETRIES);
+    }
+
+    #[test]
+    fn ids_a_colour_change_replaced_survive_a_restart() {
+        let store = store::Store::open_in_memory().unwrap();
+        let ids = BTreeMap::from([("old".to_owned(), "new".to_owned())]);
+        save_replaced(&store, &ids);
+        assert_eq!(cached_replaced(&store), ids);
+        save_replaced(&store, &BTreeMap::new());
+        assert!(cached_replaced(&store).is_empty());
+    }
+
     #[test]
     fn only_real_changes_go_to_the_account() {
         let mut people = calendars();
@@ -909,23 +1106,38 @@ mod tests {
     }
 
     #[test]
-    fn an_open_card_closes_only_when_the_calendar_is_withdrawn() {
+    fn an_open_card_closes_when_its_entry_changed_or_is_no_longer_shared() {
         let person = &demo_people()[1];
         let monday = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
         let offset = FixedOffset::east_opt(0).unwrap();
         let events = person_events(person, &demo_items(&person.id, monday, offset));
         let own = CalendarEvent::default();
         let mut people = calendars();
-        let mut withdrawn = |events: Vec<CalendarEvent>, failed, event: &CalendarEvent| {
-            let week = PersonWeek { events, failed };
+        let mut outdated = |events: Vec<CalendarEvent>, failed, week, event: &CalendarEvent| {
+            let range = Some(days(week));
+            let week = PersonWeek {
+                events,
+                failed,
+                range,
+            };
             people.weeks.insert(person.id.clone(), week);
-            people.withdrawn(event)
+            people.outdated(event)
         };
-        assert!(withdrawn(Vec::new(), true, &events[0]));
-        assert!(!withdrawn(Vec::new(), true, &own));
-        // A request that failed keeps the entries, and an empty week is no refusal.
-        assert!(!withdrawn(events.clone(), true, &events[0]));
-        assert!(!withdrawn(Vec::new(), false, &events[0]));
+        assert!(outdated(Vec::new(), true, 16, &events[0]));
+        assert!(!outdated(Vec::new(), true, 16, &own));
+        // A request that failed keeps the entries.
+        assert!(!outdated(events.clone(), true, 16, &events[0]));
+        // Deleted, moved, or shared with less detail; the place in the list does not matter.
+        assert!(outdated(events[1..].to_vec(), false, 16, &events[0]));
+        assert!(!outdated(events[1..].to_vec(), false, 16, &events[1]));
+        let mut changed = events.clone();
+        changed[0].start += chrono::Duration::minutes(30);
+        assert!(outdated(changed, false, 16, &events[0]));
+        let mut private = events.clone();
+        private[0].subject = status_text(ShowAs::Busy);
+        assert!(outdated(private, false, 16, &events[0]));
+        // Another week says nothing about it.
+        assert!(!outdated(Vec::new(), false, 23, &events[0]));
     }
 
     #[test]
@@ -964,11 +1176,12 @@ mod tests {
             .collect();
         // The worst case: the last click's task starts first.
         let saving: Vec<_> = saves.into_iter().rev().map(crate::runtime::spawn).collect();
-        for saved in saving {
-            saved.blocking_recv().unwrap();
+        for (click, saved) in saving.into_iter().rev().enumerate() {
+            let ((), done) = saved.blocking_recv().unwrap();
+            // The next change waits until this outcome shows.
+            assert_eq!(arrived.try_iter().collect::<Vec<_>>(), [click]);
+            drop(done);
         }
-        drop(sender);
-        assert_eq!(arrived.iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
     }
 
     #[test]

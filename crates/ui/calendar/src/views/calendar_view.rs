@@ -54,6 +54,7 @@ pub const CALENDAR_DAY_HEADERS_TAG: &str = "shell/islands/calendar/day-headers";
 pub const CALENDAR_NEW_MEETING_TAG: &str = "shell/islands/calendar/header/new-meeting";
 pub const CALENDAR_SPAN_BUTTON_TAG: &str = "shell/islands/calendar/header/span";
 pub const CALENDAR_MERGE_TAG: &str = "shell/islands/calendar/header/merge";
+pub const PEOPLE_LOADING_TAG: &str = "shell/islands/calendar/people-loading";
 pub const PEOPLE_NOTICE_TAG: &str = "shell/islands/calendar/people-notice";
 pub const CALENDAR_PANELS_TAG: &str = "shell/islands/calendar/panels";
 pub const COMPACT_HEADER_WIDTH: f32 = 960.;
@@ -108,6 +109,8 @@ struct Panel {
     /// `None` for the user's own calendars.
     person: Option<String>,
     title: String,
+    /// The entries of the shown days are not there yet.
+    loading: bool,
     color: Hsla,
     days: Vec<WeekDay>,
     events: Vec<CalendarEvent>,
@@ -827,6 +830,17 @@ impl CalendarView {
                             .text_color(panel.color)
                             .child(panel.title.clone()),
                     )
+                    .when(panel.loading, |title| {
+                        title.child(
+                            div()
+                                .debug_selector(|| PEOPLE_LOADING_TAG.into())
+                                .flex_none()
+                                .px(px(6.))
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(tr("calendar.view.loading")),
+                        )
+                    })
                     .when(!compact, |title| {
                         title.child(
                             Button::new(SharedString::from(format!(
@@ -1342,15 +1356,7 @@ fn load_notices(
 ) -> Vec<Div> {
     let mut rows = Vec::new();
     if loading {
-        rows.push(
-            h_flex()
-                .flex_none()
-                .px(px(16.))
-                .pb(px(6.))
-                .text_size(px(12.))
-                .text_color(theme::text_muted())
-                .child(tr("calendar.view.loading")),
-        );
+        rows.push(loading_line(tr("calendar.view.loading")));
     }
     for failure in failures {
         let action = state.clone();
@@ -1382,6 +1388,34 @@ fn load_notices(
         ));
     }
     rows
+}
+
+fn loading_line(text: String) -> Div {
+    h_flex()
+        .flex_none()
+        .px(px(16.))
+        .pb(px(6.))
+        .text_size(px(12.))
+        .text_color(theme::text_muted())
+        .child(div().min_w_0().truncate().child(text))
+}
+
+/// Whose entries are on their way, for one grid without the list pane: neither a title nor a
+/// row marks them there.
+fn people_loading(people: &PeopleCalendars) -> Option<Div> {
+    let names: Vec<&str> = people
+        .selected()
+        .filter(|person| people.loading(&person.id))
+        .map(|person| person.name.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        loading_line(format!(
+            "{}: {}",
+            names.join(", "),
+            tr("calendar.view.loading")
+        ))
+        .debug_selector(|| PEOPLE_LOADING_TAG.into())
+    })
 }
 
 fn failure_notice(message: String, button: Button) -> Div {
@@ -1643,6 +1677,7 @@ impl Render for CalendarView {
             panels.push(Panel {
                 person: Some(person.id.clone()),
                 title: person.name.clone(),
+                loading: state.people_calendars.loading(&person.id),
                 color,
                 days: week_days(&person_events, &dates, Local),
                 colors: vec![color; person_events.len()],
@@ -1667,6 +1702,7 @@ impl Render for CalendarView {
                 Panel {
                     person: None,
                     title: tr("calendar.view.title"),
+                    loading: false,
                     color: theme::accent_text(),
                     days: days.clone(),
                     events: events.clone(),
@@ -1679,6 +1715,9 @@ impl Render for CalendarView {
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
         let people_notice = (!show_picker)
             .then(|| people_notice(&self.calendar, &state.people_calendars))
+            .flatten();
+        let people_loading = (one_grid && !show_picker)
+            .then(|| people_loading(&state.people_calendars))
             .flatten();
         // Width left for the header: window minus rail, island gaps and the pane.
         let header_width = window_width
@@ -1728,6 +1767,7 @@ impl Render for CalendarView {
                         (people_shown && span != CalendarSpan::Month).then_some(merged),
                     ))
                     .children(load_notices(&self.calendar, &failures, loading))
+                    .children(people_loading)
                     .children(people_notice)
                     .children(meeting_proposal_cards(cx))
                     .map(|calendar| {

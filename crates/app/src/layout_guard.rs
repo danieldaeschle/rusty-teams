@@ -292,10 +292,12 @@ pub(crate) mod frames {
     ];
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
-    use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG};
+    use crate::views::calendar_picker::{
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
+    };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_NOTICE_TAG,
+        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -5210,6 +5212,57 @@ pub(crate) mod frames {
         collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
         assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
         assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// A colleague whose entries are still on their way is marked in every layout: an empty
+    /// calendar would look like free time.
+    #[gpui_kit::test]
+    fn a_colleagues_calendar_says_that_it_is_loading(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PERSON_LOADING_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_none());
+
+        // Ticked, but nothing was loaded for this id.
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let unread = |visual: &mut VisualTestContext, id: &str| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    let person = &mut state.people_calendars.list.people[0];
+                    person.id = id.to_owned();
+                    person.selected = true;
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+        };
+        unread(&mut visual, "unread");
+        collect(&mut visual, Some(PERSON_LOADING_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let row = visual.debug_bounds(PERSON_LOADING_TAG).expect("row mark");
+        assert!(row.left() >= pane.left() && row.right() <= pane.right());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
+
+        // One grid without the list has neither a title nor a row to mark.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.update_calendar_prefs(|prefs| prefs.merge_people = true, cx)
+            })
+        });
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        // The change loaded the demo people again.
+        unread(&mut visual, "unread-again");
+        collect(&mut visual, Some(PEOPLE_LOADING_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each

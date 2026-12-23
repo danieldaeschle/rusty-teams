@@ -45,6 +45,14 @@ fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'
     id
 }
 
+/// Brings back the ids an earlier run could not move the ticks to, see `color_person_calendar`.
+pub async fn restore_replaced_ids(saved: BTreeMap<String, String>) {
+    let mut replaced = WRITING.lock().await;
+    for (old, new) in saved {
+        replaced.entry(old).or_insert(new);
+    }
+}
+
 /// The ticked list with the newest id of every entry. The account keeps an old id when moving a
 /// tick to the new one failed.
 fn with_current_ids(replaced: &BTreeMap<String, String>, selected: &[String]) -> Vec<String> {
@@ -487,6 +495,8 @@ fn service_request(action: &str, payload: &Value) -> Request {
 pub fn error_summary(error: &Error) -> String {
     match error {
         Error::Session(session::Error::Api { status, .. }) => format!("HTTP {status}"),
+        Error::Session(session::Error::Cdp(_)) => "browser protocol error".to_owned(),
+        Error::Decode(_) => "unreadable answer".to_owned(),
         other => other.to_string(),
     }
 }
@@ -776,6 +786,18 @@ async fn write_selected(
     Ok(())
 }
 
+/// For a tick that belongs to a change the account already has: without it, that is half done.
+async fn write_selected_or_retry(
+    session: &Session,
+    replaced: &BTreeMap<String, String>,
+    changes: &[(String, bool)],
+) -> Result<()> {
+    if write_selected(session, replaced, changes).await.is_ok() {
+        return Ok(());
+    }
+    write_selected(session, replaced, changes).await
+}
+
 /// Adds people (name, address) to "People's calendars" and ticks them, as Teams does. Someone
 /// already in the list is only ticked.
 pub async fn add_people_calendars(session: &Session, people: &[(String, String)]) -> Result<()> {
@@ -823,7 +845,7 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
             Err(error) => failed = Some(error),
         }
     }
-    write_selected(session, &replaced, &ticked).await?;
+    write_selected_or_retry(session, &replaced, &ticked).await?;
     failed.map_or(Ok(()), Err)
 }
 
@@ -849,7 +871,14 @@ pub async fn remove_person_calendar(session: &Session, id: &str) -> Result<()> {
     write_selected(session, &replaced, &[(id.to_owned(), false)]).await
 }
 
-pub async fn color_person_calendar(session: &Session, id: &str, color: Option<u32>) -> Result<()> {
+/// `remember` gets the replaced ids to keep for the next run while a tick still has to move to a
+/// new one, and none once it has moved.
+pub async fn color_person_calendar(
+    session: &Session,
+    id: &str,
+    color: Option<u32>,
+    remember: impl Fn(&BTreeMap<String, String>) + Send,
+) -> Result<()> {
     let mut replaced = WRITING.lock().await;
     let id = current_id(&replaced, id).to_owned();
     let id = id.as_str();
@@ -863,10 +892,9 @@ pub async fn color_person_calendar(session: &Session, id: &str, color: Option<u3
     // The entry can come back under a new id, which the ticked list has to name.
     if let Some(new) = new_entry_id(&answer).filter(|new| new != id) {
         replaced.insert(id.to_owned(), new);
-        // Once more, as the tick would be lost with the app; the next change repairs it too.
-        if write_selected(session, &replaced, &[]).await.is_err() {
-            write_selected(session, &replaced, &[]).await?;
-        }
+        remember(&replaced);
+        write_selected_or_retry(session, &replaced, &[]).await?;
+        remember(&BTreeMap::new());
     }
     Ok(())
 }

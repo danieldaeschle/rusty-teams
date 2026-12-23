@@ -35,6 +35,7 @@ pub const PICKER_WIDTH: f32 = 236.;
 pub const CALENDAR_PANE_TAG: &str = "shell/islands/calendar/picker";
 pub const MINI_MONTH_TAG: &str = "shell/islands/calendar/picker/mini-month";
 pub const PEOPLE_GROUP_TAG: &str = "shell/islands/calendar/picker/people";
+pub const PERSON_LOADING_TAG: &str = "shell/islands/calendar/picker/person-loading";
 pub const PEOPLE_FAILED_TAG: &str = "shell/islands/calendar/picker/people-failed";
 pub const ADD_CALENDAR_TAG: &str = "shell/islands/calendar/picker/add";
 const PEOPLE_GROUP: &str = "people";
@@ -247,6 +248,7 @@ fn outlook_group(
     let check = group_check(&selected);
     let (toggle_group, toggle_row) = (calendar_state.clone(), calendar_state.clone());
     let collapse = calendar_state.clone();
+    let hover = SharedString::from(format!("calendar-group-{OUTLOOK_GROUP}-hover"));
     let mut body = group(
         format!("calendar-group-{OUTLOOK_GROUP}"),
         tr("calendar.view.my_calendars"),
@@ -262,8 +264,20 @@ fn outlook_group(
                 state.update_calendar_prefs(|prefs| prefs.toggle_group(OUTLOOK_GROUP), cx)
             })
         },
-        None,
-    );
+        Some(
+            row_menu_button(
+                format!("calendar-group-menu-{OUTLOOK_GROUP}"),
+                hover.clone(),
+                {
+                    let app = calendar_state.clone();
+                    // Always there, also before the first colleague or group.
+                    move |menu, _, _| menu.item(new_group_item(&app))
+                },
+            )
+            .into_any_element(),
+        ),
+    )
+    .group(hover);
     if collapsed {
         return body;
     }
@@ -459,6 +473,12 @@ fn row_menu_button(
         )
 }
 
+fn new_group_item(app: &Entity<CalendarState>) -> PopupMenuItem {
+    let app = app.clone();
+    PopupMenuItem::new(tr("calendar.view.new_group"))
+        .on_click(move |_, window, cx| open_group_name(app.clone(), None, window, cx))
+}
+
 /// The "..." menu of a group, in Teams' order and with Teams' rules: only a group the user made
 /// has another name, and only an empty one can go.
 fn group_menu(
@@ -475,7 +495,6 @@ fn group_menu(
     };
     let (rename, rename_group) = (app.clone(), group.clone());
     let (delete, delete_group) = (app.clone(), group.clone());
-    let create = app.clone();
     menu.item(
         PopupMenuItem::new(tr("calendar.view.rename_group"))
             .disabled(!group.custom)
@@ -491,10 +510,7 @@ fn group_menu(
             }),
     )
     .separator()
-    .item(
-        PopupMenuItem::new(tr("calendar.view.new_group"))
-            .on_click(move |_, window, cx| open_group_name(create.clone(), None, window, cx)),
-    )
+    .item(new_group_item(app))
     .item(action(
         "calendar.view.arrange_by_name",
         |state, guid, cx| state.arrange_people_by_name(guid, cx),
@@ -523,6 +539,7 @@ fn person_row(
     let (toggle, menu_app) = (app.clone(), app.clone());
     let toggle_id = person.id.clone();
     let row_group = SharedString::from(format!("calendar-person-{}", person.id));
+    let loading = person.selected && calendars.loading(&person.id);
     let failed = person.selected && calendars.week(&person.id).is_some_and(|week| week.failed);
     calendar_row(
         format!("calendar-picker-person-{}", person.id),
@@ -532,6 +549,19 @@ fn person_row(
         move |cx| toggle.update(cx, |state, cx| state.toggle_person_calendar(&toggle_id, cx)),
     )
     .group(row_group.clone())
+    .when(loading, |row| {
+        row.child(
+            div()
+                .id(SharedString::from(format!(
+                    "calendar-person-loading-{}",
+                    person.id
+                )))
+                .debug_selector(|| PERSON_LOADING_TAG.into())
+                .flex_none()
+                .child(icon(IconName::Loader, 14., theme::text_muted()))
+                .tooltip(|window, cx| Tooltip::new(tr("calendar.view.loading")).build(window, cx)),
+        )
+    })
     .when(failed, |row| {
         row.child(
             div()
