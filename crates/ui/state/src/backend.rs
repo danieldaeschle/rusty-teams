@@ -19,6 +19,7 @@ use tokio::time::Instant;
 
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{CallLauncher, fetch_window};
+use crate::folder_login::{FolderAnswer, FolderLogin};
 use crate::presence_link::{self, LinkSignal};
 use crate::renewal_wait::RenewalWait;
 
@@ -995,6 +996,7 @@ async fn refresh_loop(
     let mut sync_failing = false;
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut forwards_healing = false;
+    let mut folder_login = FolderLogin::default();
     let mut clock = SyncClock::default();
     let mut pending_resync: Option<Resync> = None;
     loop {
@@ -1003,7 +1005,9 @@ async fn refresh_loop(
         } else {
             tokio::select! {
                 _ = interval.tick() => {
-                    let Some(resync) = clock.due(live.load(Ordering::SeqCst), Instant::now()) else {
+                    let due = clock.due(live.load(Ordering::SeqCst), Instant::now());
+                    // Every tick while it asks, so the banner goes soon after the sign-in.
+                    let Some(resync) = due.max(folder_login.asks().then_some(Resync::Full)) else {
                         continue;
                     };
                     resync
@@ -1047,10 +1051,14 @@ async fn refresh_loop(
                 // Not while live updates are refused: chats can still load on access tokens that
                 // have not expired yet, and calling that online would hide the sign-in the session
                 // needs.
-                let _ = events.send(BackendEvent::Connection(connection_after_sync(
-                    live_refused.load(Ordering::SeqCst),
-                    &renewal,
-                )));
+                // While folders ask for a sign-in only the read below says so again: `LoginRequired`
+                // opens the window, and Teams may have renewed the login since.
+                if !folder_login.asks() {
+                    let _ = events.send(BackendEvent::Connection(connection_after_sync(
+                        live_refused.load(Ordering::SeqCst),
+                        &renewal,
+                    )));
+                }
                 let _ = events.send(BackendEvent::Synced {
                     at: Utc::now(),
                     full: false,
@@ -1059,9 +1067,33 @@ async fn refresh_loop(
                     clock.record(resync, started, true, false);
                     continue;
                 }
-                let folders = engine.refresh_folders().await;
+                let folder_list = engine.refresh_folder_list().await;
+                // A guest org's refusal has its own sign-in window.
+                if open_guest.is_none() {
+                    let error = folder_list.as_ref().err().map(ToString::to_string);
+                    let read = folder_login.read_ended(error.as_deref(), Instant::now());
+                    if let Some(line) = read.line {
+                        crate::diagnostics::record(line);
+                    }
+                    if let Some(login) = read.login {
+                        renewal.folders_ask(login == FolderAnswer::SignIn);
+                    }
+                    let state = match read.login {
+                        Some(FolderAnswer::SignIn) => Some(ConnectionState::LoginRequired),
+                        Some(FolderAnswer::Works) => Some(connection_after_sync(
+                            live_refused.load(Ordering::SeqCst),
+                            &renewal,
+                        )),
+                        None => None,
+                    };
+                    if let Some(state) = state {
+                        let _ = events.send(BackendEvent::Connection(state));
+                    }
+                }
+                let folders = engine.finish_folder_refresh(folder_list).await;
                 let folder_chats = engine.fill_folder_chats().await;
                 if let Err(error) = &folder_chats {
+                    folder_login.sync_failed(&error.to_string());
                     crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
                 }
                 // A transient folder-chat failure must shorten the next full read the same
@@ -1089,6 +1121,7 @@ async fn refresh_loop(
             Err(error) => {
                 clock.record(resync, started, false, false);
                 sync_failing = true;
+                folder_login.sync_failed(&error.to_string());
                 if let Some((tenant, _)) = &open_guest
                     && account_removed(&error)
                 {
@@ -1327,7 +1360,7 @@ async fn realtime_loop(
                     };
                     let asks = matches!(state, ConnectionState::LoginRequired);
                     let _ = events.send(BackendEvent::Connection(state));
-                    if asks {
+                    if asks && renewal.waited_out() {
                         send_teams_to_sign_in(&session, &mut last_forget).await;
                     }
                 }
