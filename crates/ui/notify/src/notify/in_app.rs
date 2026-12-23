@@ -43,6 +43,9 @@ impl InAppNotifications {
     }
 }
 
+/// Toasts are the first to go when the stack outgrows the window.
+const TOAST_PRIORITY: u8 = 2;
+
 fn card(height: f32, content: impl IntoElement) -> Div {
     div()
         .w(px(TOAST_WIDTH))
@@ -55,7 +58,7 @@ fn card(height: f32, content: impl IntoElement) -> Div {
 
 impl Render for InAppNotifications {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(cards) = self.center.update(cx, |center, cx| center.in_app_cards(cx)) else {
+        let Some(cards) = self.center.read(cx).in_app_cards(cx) else {
             self.forget_all();
             return div().into_any_element();
         };
@@ -72,6 +75,7 @@ impl Render for InAppNotifications {
         } else {
             self.pill = None;
         }
+        let first_toast = column.len();
         self.toasts
             .retain(|id, _| cards.toasts.iter().any(|(shown, _)| shown == id));
         for (id, height) in &cards.toasts {
@@ -82,7 +86,7 @@ impl Render for InAppNotifications {
                     cx.new(|cx| ToastView::new(center.clone(), *id, window, cx).embedded())
                 })
                 .clone();
-            column.push((2, *height, card(*height, view)));
+            column.push((TOAST_PRIORITY, *height, card(*height, view)));
         }
         self.rings.retain(|id, _| {
             cards
@@ -130,6 +134,15 @@ impl Render for InAppNotifications {
                 .unwrap_or(0);
             if let Some(at) = column.iter().rposition(|(priority, ..)| *priority == worst) {
                 column.remove(at);
+                if worst == TOAST_PRIORITY {
+                    // A card that is not drawn never hears that the pointer left it, and a
+                    // hovered card stops the timers of all others.
+                    let (id, _) = cards.toasts[at - first_toast];
+                    let center = center.clone();
+                    cx.defer(move |cx| {
+                        center.update(cx, |center, cx| center.set_hover(id, false, cx))
+                    });
+                }
             }
         }
         if column.is_empty() {

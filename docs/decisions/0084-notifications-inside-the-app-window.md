@@ -1,10 +1,4 @@
----
-status: proposed
-date: 2026-12-17
-superseded-by:
----
-
-# ADR 0063: Notifications inside the app window
+# ADR 0084: Notifications inside the app window
 
 ## Context
 
@@ -13,7 +7,7 @@ Every notification card is a window of its own, and some compositors tile such w
 ## Decision
 
 - A new setting, "Show notifications inside Rusty Teams only", keeps everything in the main window. Message toasts, ring cards and meeting reminders are drawn as an overlay in the chosen corner of the window, using the same views the popup windows use. No popup windows open and no desktop notifications are published.
-- Sounds and the taskbar flash still work. It is off by default. "Turn off all notifications" ([ADR 0062](0062-turn-off-all-notifications.md)) wins over it.
+- Sounds and the taskbar flash still work. It is off by default. "Turn off all notifications" ([ADR 0076](0048-turn-off-all-notifications.md)) wins over it.
 
 - The cards block clicks to the chat below them. When the stack is taller than the window, message cards are dropped first (the newest of them), then the "hide all" pill; call cards are the last to go.
 

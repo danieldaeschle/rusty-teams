@@ -18,6 +18,8 @@ use crate::theme;
 pub(super) const CONTROLS_HEIGHT: f32 = 44.;
 pub(super) const CONTROL_SIZE: f32 = 30.;
 pub(super) const WINDOW_RADIUS: f32 = 10.;
+const HIDE_BUTTON_SIZE: f32 = 24.;
+pub const MINI_HIDE_TAG: &str = "call-mini-window-hide";
 const SELF_VIEW_WIDTH: f32 = 80.;
 const SELF_VIEW_HEIGHT: f32 = 45.;
 const SPEAKER_AVATAR: f32 = 56.;
@@ -27,6 +29,7 @@ const SHADE_BACKGROUND: f32 = 0.55;
 pub struct MiniWindowView {
     windows: Entity<CallWindows>,
     app: Entity<AppState>,
+    hide_hovered: bool,
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
 }
@@ -43,6 +46,7 @@ impl MiniWindowView {
         MiniWindowView {
             windows,
             app,
+            hide_hovered: false,
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
         }
@@ -221,7 +225,10 @@ pub(super) fn controls_row(
             )
             .size(px(CONTROL_SIZE))
             .tooltip(|window, cx| Tooltip::new(tr("calls.mini.back_to_call")).build(window, cx))
-            .on_click(move |_, _, cx| on_back(cx)),
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                on_back(cx);
+            }),
         )
         .child(leave_button(app, model, ids.leave, true))
 }
@@ -232,10 +239,13 @@ impl Render for MiniWindowView {
         let Some(call) = state.call.as_ref() else {
             return div().into_any_element();
         };
+        let call_id = call.id;
+        let expected_app = self.app.entity_id();
         let model = &call.model;
         let now = Instant::now();
         let (status, _) = status_line(model, now);
-        let windows = self.windows.clone();
+        let windows_for_back = self.windows.clone();
+        let windows_for_hide = self.windows.clone();
         let sharing = self.windows.read(cx).sharing();
         let speaking = speaker_speaking(model);
         let speaker_name = speaker_name_chip(state, model, now);
@@ -279,6 +289,42 @@ impl Render for MiniWindowView {
                     .children(self_view(state, model, now)),
             )
             .child(
+                // The control has a hover style of its own, and an element takes only one.
+                div()
+                    .id("call-mini-window-hide-area")
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .opacity(0.)
+                    .group_hover("call-mini-window", |area| area.opacity(1.))
+                    .hover(|area| area.opacity(1.))
+                    .occlude()
+                    .on_hover(cx.listener(|this, hovered, _, cx| {
+                        if this.hide_hovered != *hovered {
+                            this.hide_hovered = *hovered;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        round_control(
+                            "call-mini-window-hide",
+                            IconName::Close,
+                            hsla(0., 0., 0., CHIP_BACKGROUND),
+                            theme::white(),
+                        )
+                        .size(px(HIDE_BUTTON_SIZE))
+                        .debug_selector(|| MINI_HIDE_TAG.into())
+                        .tooltip(|window, cx| Tooltip::new(tr("calls.mini.hide")).build(window, cx))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            windows_for_hide.update(cx, |windows, cx| {
+                                windows.hide_mini(expected_app, call_id, cx)
+                            });
+                        }),
+                    ),
+            )
+            .child(
                 controls_row(
                     &self.app,
                     model,
@@ -288,8 +334,9 @@ impl Render for MiniWindowView {
                         leave: "call-mini-window-leave",
                     },
                     "call-mini-window",
-                    move |cx| windows.update(cx, |windows, cx| windows.return_to_call(cx)),
+                    move |cx| windows_for_back.update(cx, |windows, cx| windows.return_to_call(cx)),
                 )
+                .when(self.hide_hovered, |row| row.opacity(1.))
                 .when(sharing, |row| {
                     row.child(
                         view_switch_button(

@@ -62,7 +62,7 @@ pub fn render_connection_banner(
         })
 }
 
-pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
+pub(crate) fn banner_button(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -78,9 +78,11 @@ pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
 
 /// A call that is ringing while all notifications are off: shown in the window, without sound.
 pub fn render_pending_call_banner(
+    ring_id: u64,
     left: f32,
     caller: String,
     subtitle: &'static str,
+    ends_current_call: Option<String>,
     decline_label: String,
     accept_label: &'static str,
     on_decline: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -110,14 +112,25 @@ pub fn render_pending_call_banner(
         )
         .child(
             div()
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .text_color(theme::text_muted())
                 .child(subtitle),
         )
+        .children(ends_current_call.map(|warning| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::amber())
+                .child(warning)
+        }))
         .child(
-            banner_button("pending-call-decline", decline_label)
+            banner_button(("pending-call-decline", ring_id), decline_label)
                 .ml_auto()
                 .on_click(on_decline),
         )
-        .child(banner_button("pending-call-accept", accept_label.to_owned()).on_click(on_accept))
+        .child(
+            banner_button(("pending-call-accept", ring_id), accept_label.to_owned())
+                .on_click(on_accept),
+        )
 }

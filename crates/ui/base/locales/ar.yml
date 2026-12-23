@@ -33,6 +33,9 @@ common:
   copied: تم النسخ
   open_link: فتح الرابط
   copy_link: نسخ الرابط
+  open_in: "فتح في"
+  open_in_app: "فتح في تطبيق سطح المكتب"
+  open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
   search: "بحث"
   unknown: "غير معروف"
@@ -72,6 +75,10 @@ settings:
     music_mode_detail: "يحافظ على إلغاء الصدى، ويعطّل الباقي"
     report: "حفظ تقرير اختبار بعد كل مكالمة"
     report_detail: "بأسماء مستعارة، ويبقى على هذا الحاسوب"
+    no_second_ringer: "لا شيء"
+    second_ringer: "الرنين الثانوي"
+    second_ringer_detail: "يرن هنا أيضاً عندما يتصل بك أحد"
+    second_ringer_missing: "%{device} (غير متصل)"
     soft_focus_high: "مرتفع"
     soft_focus_low: "منخفض"
     soft_focus_medium: "متوسط"
@@ -241,6 +248,9 @@ settings:
     confirm_quit_in_call_detail_macos: "يسأل قبل أن يُنهي ⌘Q أو «إنهاء» في شريط القائمة أو إغلاق النافذة مكالمةً جارية"
     ask_where_to_save: اسأل دائماً عن مكان حفظ الملفات
     ask_where_to_save_detail: يعرض مربع حوار حفظ لكل ملف تنزّله. عند التعطيل يحفظ في مجلد التنزيلات
+    away_after: "إظهاري بحالة \"بالخارج\" بعد"
+    away_after_detail: "المدة دون استخدام لوحة المفاتيح أو الماوس قبل أن تتغير حالتك إلى \"بالخارج\". يُبقيك خيار \"أبدًا\" متاحًا ما دام التطبيق يعمل، حتى عند قفل الشاشة"
+    away_after_never: "أبدًا"
     sign_in_browser: متصفح جلسة Teams
     sign_in_browser_detail: "يعمل Teams في ملف خاص به في هذا المتصفح، مخفي بعد تسجيل الدخول. التلقائي يأخذ متصفحك الافتراضي إذا كان مبنيًا على Chromium أو Firefox. تغييره يعيد تشغيل التطبيق."
     sign_in_browser_port_note: "يحافظ هذا المتصفح على منفذ تصحيح محلي مفتوح، يمكن لبرامج أخرى على هذا الحاسوب استخدامه للتحكم في جلسة Teams الخاصة بك. متصفح مبني على Chromium يتجنب ذلك."
@@ -249,7 +259,7 @@ settings:
     external_browser_detail: لا يغيّر متصفح جلسة Teams.
     external_browser_system: الافتراضي للنظام
     up_arrow: "سلوك مفتاح السهم لأعلى في مربع الكتابة"
-    up_arrow_detail: اختر ما يحدث عند الضغط على السهم لأعلى في بداية مربع التلحين.
+    up_arrow_detail: اختر ما يحدث عند الضغط على السهم لأعلى في بداية مربع الكتابة.
     translation_not_loaded: لم يتم تحميل إعدادات الترجمة بعد
     translation_title: الترجمة
     translate_into: ترجم الرسائل إلى هذه اللغة
@@ -276,8 +286,6 @@ settings:
     schedule_error: "تعذّر حفظ الإيقاف الأسبوعي."
     turn_off_all: "إيقاف كل الإشعارات"
     turn_off_all_detail: "لا بطاقات إشعار ولا إشعارات سطح مكتب ولا أصوات ولا رنين ولا تذكيرات اجتماعات ولا وميض في شريط المهام. تبقى شارات الرسائل غير المقروءة"
-    in_app_only: "إظهار الإشعارات داخل Rusty Teams فقط"
-    in_app_only_detail: "تظهر البطاقات في زاوية النافذة الرئيسية، دون نوافذ خاصة بها ودون إشعارات سطح مكتب. لا تُرى إلا عندما تكون النافذة على الشاشة"
     flash_taskbar: "وميض شريط المهام عند وصول الإشعارات"
     flash_taskbar_detail: "عند الرسائل الجديدة، حتى تفتح النافذة"
     play_sounds: شغّل أصواتاً مع الإشعارات
@@ -300,6 +308,8 @@ settings:
     show_preview: عرض معاينة الرسالة
     channel_mentions: "الإشارات في القنوات @"
     everyone_mentions: "الإشارات للجميع في الدردشة @"
+    in_app_only: "إظهار الإشعارات داخل Rusty Teams فقط"
+    in_app_only_detail: "تظهر البطاقات في زاوية النافذة الرئيسية، دون نوافذ خاصة بها ودون إشعارات سطح مكتب. لا تُرى إلا عندما تكون النافذة على الشاشة"
     personal_mentions: "الإشارات الشخصية @"
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"
@@ -349,6 +359,10 @@ settings:
     channel_posts_detail: "ترتيب المنشورات في خلاصة منشورات القناة"
     density: كثافة الرسائل
     read_receipts: "إيصالات القراءة"
+    status_icons: "أيقونات حالة الرسائل"
+    status_icons_detail: "كيف تُظهر رسائلك أنها أُرسلت وشوهدت"
+    status_icons_teams: "Teams (دائرة بعلامة صح وعين)"
+    status_icons_ticks: "علامات صح"
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
     muted_section: عرض العناصر المكتومة في قسم خاص بها
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
@@ -495,6 +509,7 @@ app_menu:
 sign_out:
   title: "تسجيل الخروج؟"
   body: "يعيد %{app} التشغيل ويحذف هذا الحساب من هذا الجهاز: تسجيل الدخول، المحادثات المخزنة مؤقتًا، المسودات وإعدادات التطبيق. تبقى محادثاتك في Teams."
+  other_account: "تسجيل الدخول باسم %{typed} يسجّل أولاً خروج %{signed_in} من هذا الجهاز."
   in_call: "أنت لا تزال في مكالمة. تسجيل الخروج ينهي المكالمة."
   demo: "تسجيل الخروج غير متاح في الوضع التجريبي."
   custom_session: "تسجيل الخروج غير متاح عند تشغيل التطبيق باستخدام --database أو --endpoint."
@@ -574,9 +589,11 @@ install:
   open_release: فتح الإصدار
   up_to_date: Rusty Teams محدّث
   update_failed: "فشل التحقق من التحديث: %{detail}"
+  download_failed: "فشل تنزيل التحديث: %{detail}"
 calls:
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد
+    already_in_call: "أنت بالفعل في مكالمة"
     call_elsewhere: "أنت بالفعل في مكالمة ضمن منظمة أخرى"
     read_only: المكالمات معطلة في وضع القراءة فقط
     not_callable: لا يمكن إجراء مكالمة عبر هذه المحادثة
@@ -773,6 +790,18 @@ calls:
     repeat: تكرار
     details: التفاصيل
     details_placeholder: أضف تفاصيل
+    location: "الموقع"
+    location_placeholder: "أضف غرفة أو موقعاً"
+    rooms: "الغرف"
+    rooms_suggested: "اقتراحات"
+    rooms_browse: "استعراض جميع الغرف"
+    rooms_loading: "جارٍ تحميل الغرف…"
+    rooms_failed: "تعذّر تحميل الغرف. لا يزال بإمكانك كتابة موقع."
+    rooms_none: "لم يتم العثور على غرف. لا يزال بإمكانك كتابة موقع."
+    room_available: "متاحة"
+    room_unavailable: "غير متاحة"
+    rooms_series_hint: "يُعرض التوفر للاجتماع الأول فقط. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
+    rooms_not_booked: "تم إنشاء الاجتماع، لكن لم يحفظه أي تقويم Outlook، لذا قد لا تكون الغرف محجوزة. %{url}"
     teams_link_added: تم إضافة رابط اجتماع Teams
     show_as: إظهار كـ
     show_as_free: متاح
@@ -810,12 +839,11 @@ calls:
     layout_speaker: "متحدث"
     layout_content: "التركيز على المحتوى"
     in_this_call: "في هذه المكالمة"
+    in_this_meeting: "في هذا الاجتماع"
     group_organizers: "المنظمون"
     group_presenters: "مقدّمو العرض"
     group_attendees: "الحضور"
     role_organizer: "منظم"
-    role_presenter: "مقدّم عرض"
-    role_attendee: "حاضر"
     level_good: "جيد"
     level_poor: "ضعيف"
     level_bad: "سيء"
@@ -905,16 +933,23 @@ calls:
     show_more_people: "إظهار المزيد من الأشخاص"
     show_speaker_only: "إظهار المتحدث النشط فقط"
   health:
+    bitrate: "معدل البت المُرسَل"
     cpu_banner: "حاسوبك محمّل بشكل زائد. قد يساعد إيقاف تأثيرات الفيديو."
     encryption: "التشفير"
+    frame_rate: "معدل الإطارات المُرسَل"
+    limited_bandwidth: "النطاق الترددي"
+    limited_by: "محدود بسبب"
     measuring: "جارٍ القياس..."
     network: "الشبكة"
     network_banner: "شبكة غير مستقرة. قد يساعد إيقاف الفيديو الوارد."
     quality: "الجودة"
+    resolution: "الدقة المُرسَلة"
+    screen_sharing: "مشاركة الشاشة"
     secured: "مؤمّن بتشفير Teams"
     title: "صحة المكالمة"
     turn_off_effects: "إيقاف التأثيرات"
     turn_off_incoming: "إيقاف الفيديو الوارد"
+    video: "الفيديو"
   hold:
     local_detail: "%{name} لا يستطيع سماعك وأنت لا تستطيع سماعه."
     remote_detail: "%{name} وضع المكالمة في وضع الانتظار."
@@ -927,6 +962,7 @@ calls:
     without_video: "%{count} بدون فيديو"
   mini:
     back_to_call: "العودة إلى المكالمة"
+    hide: "إخفاء"
   options:
     attendee_camera: "السماح بالكاميرا للحضور"
     attendee_mic: "السماح بالميكروفون للحضور"
@@ -1112,6 +1148,32 @@ calendar:
     add_calendar: إضافة تقويم
     my_calendars: تقاويمي
     outlook_groups: المجموعات
+    people_calendars: "تقويمات الأشخاص"
+    show_this_only: "إظهار هذا فقط"
+    hide_calendar: "إخفاء هذا التقويم"
+    people_not_saved: "لم يتم حفظ التغيير في حسابك."
+    person_not_loaded: "تعذر تحميل هذا التقويم."
+    color: "اللون"
+    color_automatic: "تلقائي"
+    color_custom: "مخصص"
+    color_hue: "تدرج اللون"
+    color_saturation: "التشبع"
+    color_brightness: "السطوع"
+    move_up: "نقل لأعلى"
+    move_down: "نقل لأسفل"
+    move_to: "نقل إلى"
+    rename_group: "إعادة التسمية"
+    delete_group: "حذف"
+    delete_group_text: "سيتم حذف المجموعة %{name}."
+    new_group: "مجموعة تقويمات جديدة"
+    group_name: "اسم المجموعة"
+    arrange_by_name: "ترتيب حسب الاسم"
+    add_from_directory: "إضافة من الدليل"
+    add_from_directory_hint: "حدد أشخاصًا من مؤسستك لعرض تقويماتهم."
+    add_other_calendar: "تقويمات أخرى"
+    merge: "دمج"
+    merge_tip: "إظهار كل التقويمات المحددة في عرض واحد"
+    split_tip: "إظهار التقويمات جنبًا إلى جنب"
     outlook_no_access: لا يوجد وصول
     show_all: إظهار الكل
     show_fewer: إظهار أقل
@@ -1164,7 +1226,7 @@ agents:
     working_dir: "مجلد العمل"
     message_to_session: رسالة إلى الجلسة
     extra_instructions: تعليمات إضافية (اختياري)
-    show_prompt: إظهار الأمر
+    show_prompt: إظهار الطلب
     send: إرسال
     allow_and_start: السماح والبدء
     start: بدء
@@ -1185,6 +1247,11 @@ agents:
     no_cli_found: "لا يوجد Claude أو Copilot أو Codex أو Cursor أو Antigravity CLI في انتظار الإضافة."
     agents_header: الوكلاء
     actions_header: الإجراءات - بهذا الترتيب في القائمة
+    session_folders_header: "مجلدات الجلسات"
+    add_folder: "+ إضافة مجلد"
+    session_folders_hint: "تُقرأ جلسات الوكلاء قيد التشغيل من ~/.claude ومن هذه المجلدات. حاليًا يسجّل Claude Code وحده جلساته بهذه الطريقة: أضف مجلد الإعداد لكل ملف تعريف Claude تبدؤه باستخدام CLAUDE_CONFIG_DIR."
+    session_folder: "مجلد جلسات"
+    session_folder_hint: "مجلد إعداد الوكيل، مثل ~/.claude-work لملف تعريف Claude يبدأ باستخدام CLAUDE_CONFIG_DIR. تبدأ المسارات النسبية والمسارات التي أولها ~ من المجلد الرئيسي للوكيل."
     write_with: الكتابة باستخدام
     rewrite_hint: أعد الكتابة في محرر الرسائل وجزيرة مساعد الدردشة. يتطلب Microsoft Copilot ترخيصًا.
     answer_with: "الإجابة باستخدام %{name}"
@@ -1205,7 +1272,7 @@ agents:
     choose_model: "اختر نموذجًا"
     command: "أمر"
     command_empty: "الأمر فارغ"
-    command_hint: "يتم إرسال الأمر إلى stdin ما لم يحتوي الأمر على {prompt}."
+    command_hint: "يُرسَل الطلب إلى stdin ما لم يحتوِ الأمر على {prompt}."
     answer_without_tool_limit: "مع \"أجب على هذا\" يمكن لهذا الوكيل استخدام كل أدواتك وخوادم MCP دون أن يسأل. قد تحاول رسالة من شخص آخر دفعه إلى ذلك."
     distro_name: "اسم التوزيع"
     extra_args: "حجج إضافية"
@@ -1229,7 +1296,7 @@ agents:
     output_copilot: "Copilot JSON - خطوات حية"
     output_hint: "النص العادي يعرض الوقت والسطر الأخير فقط."
     output_text: "نص عادي - الوقت والسطر الأخير"
-    prompt: "أمر"
+    prompt: "الطلب"
     resume: "استئناف المهام المقطوعة"
     resume_detail: "متابعة تشغيل الوكلاء بعد إعادة تشغيل التطبيق"
     runs_in: "يعمل في"
@@ -1362,6 +1429,9 @@ sidebar:
   rename_section: إعادة تسمية القسم
   move_up: تحريك لأعلى
   move_down: تحريك لأسفل
+  sort: "فرز"
+  sort_custom: "مخصص"
+  sort_most_recent: "الأحدث"
   delete_section: حذف القسم
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
@@ -1453,9 +1523,13 @@ shortcuts:
     filter_chat_list_by_chats_only: "تصفية قائمة المحادثات بالمحادثات فقط"
     filter_chat_list_by_meeting_chats_only: "تصفية قائمة المحادثات بمحادثات الاجتماعات فقط"
     filter_chat_list_by_muted_chats_only: "تصفية قائمة المحادثات بالمحادثات المكتومة فقط"
+    mark_all_as_read: "تحديد الكل كمقروء"
+    collapse_all_sections: "طي جميع الأقسام"
     filter_chat_list_by_unread_chats_only: "تصفية قائمة المحادثات بالمحادثات غير المقروءة فقط"
     find_in_chat: "البحث في الدردشة"
     full_screen: "ملء الشاشة"
+    go_back: "الرجوع"
+    go_forward: "التقدم"
     go_to_a_specific_chat_or_channel: "الانتقال إلى دردشة أو قناة محددة"
     go_to_compose_box: "الانتقال إلى مربع التحرير"
     go_to_next_unread_conversation: "الانتقال إلى المحادثة غير المقروءة التالية"
@@ -1719,12 +1793,15 @@ proposal:
   minutes_ago: "منذ %{count} دقيقة"
   hours_ago: "منذ %{count} ساعة"
   days_ago: "منذ %{count} يوم"
+  return_to_posts: "ارجع إلى منشورات القناة لتعديل هذه المسودة."
+  composer_busy: "أكمل المسودة الحالية أو امسحها قبل تعديل هذه."
   proposes_post: "يقترح %{agent} منشورًا"
   proposes_reply: "يقترح %{agent} ردًا"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"
   read_only: "وضع القراءة فقط"
   not_connected: "غير متصل بعد"
+  needs_review: "يحتاج الآن إلى مراجعتك"
   mentions: "الإشارات: %{names}"
   edit: تعديل
   discard: تجاهل
@@ -1848,6 +1925,7 @@ composer:
     add_someone: "أضف شخصًا إلى المحادثة"
     channel: "قناة"
     everyone: "إشعار الجميع في المحادثة"
+    not_in_chat: "ليس في هذه المحادثة"
     suggestions: "اقتراحات"
     tag: "وسم"
     team: "فريق"
@@ -2610,6 +2688,7 @@ switcher:
   message_in_conversation: "في %{conversation}"
   group_channels: "قنوات"
   group_chat_subtitle: "محادثة مجموعة، %{count} مشارك"
+  group_chat_with_member: "دردشة جماعية مع %{name}، %{count} مشاركين"
   group_chats: "محادثات"
   group_messages: "رسائل"
   group_people: "أشخاص"
@@ -2629,7 +2708,9 @@ team_page:
   owners: "المالكون"
   search_placeholder: "ابحث عن الأعضاء"
 title_bar:
+  back: "رجوع"
   demo: "عرض توضيحي"
+  forward: "تقدم"
   read_only: "للقراءة فقط"
 transfer:
   consult_first: "استشر أولاً"

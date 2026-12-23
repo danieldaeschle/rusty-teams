@@ -185,6 +185,11 @@ pub struct Incoming {
     pub sender_name: String,
     pub preview: Preview,
     pub mentions_me: bool,
+    /// The mention is @everyone in a chat, with no personal mention beside it.
+    pub everyone_only: bool,
+    /// The message has an @everyone in a chat that counts for me, with or without a personal
+    /// mention beside it.
+    pub mentions_everyone: bool,
     pub muted: bool,
     pub signals: ChannelSignals,
     pub chat: ChatSignals,
@@ -236,6 +241,13 @@ pub struct Decision {
     pub toast: bool,
     pub sound: bool,
     pub urgent_sound: bool,
+}
+
+/// Whether a mention of me counts toward the unread mention dot: an @everyone only while
+/// "Everyone in chat @mentions" still puts it in the feed.
+pub fn unread_mention(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
+    incoming.mentions_me
+        && !(incoming.everyone_only && account.everyone_mentions == ActivityAlert::Off)
 }
 
 pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
@@ -311,7 +323,11 @@ fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
         return false;
     }
     if incoming.mentions_me {
-        return account.personal_mentions.shows_banner();
+        // Like a channel's @channel beside a personal mention: either setting can ask for the
+        // banner. @everyone has its own "Everyone in chat @mentions".
+        let personal = !incoming.everyone_only && account.personal_mentions.shows_banner();
+        let everyone = incoming.mentions_everyone && account.everyone_mentions.shows_banner();
+        return personal || everyone;
     }
     let meeting_muted = chat.meeting
         && match account.meeting_chats {
@@ -438,6 +454,8 @@ mod tests {
             sender_name: "Mara".into(),
             preview: Preview::Text("Hello".into()),
             mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: ChannelSignals::default(),
             chat: ChatSignals::default(),
@@ -901,6 +919,60 @@ mod tests {
         assert!(!toasts(&settings, &mention(group())));
         assert!(!toasts(&settings, &mention(channel())));
         assert!(toasts(&settings, &group()));
+    }
+
+    #[test]
+    fn everyone_in_a_chat_follows_its_own_setting() {
+        let everyone = |mut incoming: Incoming| {
+            incoming.mentions_me = true;
+            incoming.everyone_only = true;
+            incoming.mentions_everyone = true;
+            incoming
+        };
+        let only_everyone = with_account(|account| {
+            account.personal_mentions = ActivityAlert::Off;
+            account.everyone_mentions = ActivityAlert::BannerAndFeed;
+        });
+        assert!(toasts(&only_everyone, &everyone(group())));
+        assert!(!toasts(&only_everyone, &mention(group())));
+        // A personal mention beside @everyone: either setting asks for the banner.
+        let mut both = everyone(group());
+        both.everyone_only = false;
+        assert!(toasts(&only_everyone, &both));
+        let only_personal = with_account(|account| {
+            account.personal_mentions = ActivityAlert::BannerAndFeed;
+            account.everyone_mentions = ActivityAlert::OnlyFeed;
+            account.chat_messages = ActivityAlert::Off;
+        });
+        assert!(!toasts(&only_personal, &everyone(group())));
+        assert!(toasts(&only_personal, &mention(group())));
+        assert!(toasts(&only_personal, &both));
+    }
+
+    #[test]
+    fn an_everyone_lights_the_mention_dot_unless_its_setting_is_off() {
+        let mut everyone = group();
+        everyone.mentions_me = true;
+        everyone.everyone_only = true;
+        everyone.mentions_everyone = true;
+        for (alert, dot) in [
+            (ActivityAlert::BannerAndFeed, true),
+            (ActivityAlert::OnlyFeed, true),
+            (ActivityAlert::Off, false),
+        ] {
+            let account = NotificationAccountSettings {
+                everyone_mentions: alert,
+                ..NotificationAccountSettings::default()
+            };
+            assert_eq!(unread_mention(&account, &everyone), dot, "{alert:?}");
+        }
+        let mut both = everyone.clone();
+        both.everyone_only = false;
+        let off = NotificationAccountSettings {
+            everyone_mentions: ActivityAlert::Off,
+            ..NotificationAccountSettings::default()
+        };
+        assert!(unread_mention(&off, &both));
     }
 
     #[test]

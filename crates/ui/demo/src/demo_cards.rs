@@ -85,9 +85,9 @@ fn select_action_card() -> Value {
         "selectAction": {"type": "Action.OpenUrl", "url": "https://example.com/card"},
         "body": [
             {"type": "TextBlock", "weight": "bolder", "text": "Clickable areas"},
-            {"type": "TextBlock", "wrap": true, "isSubtle": true, "size": "small", "text": "The card, the container, the column and the image each open a page or toggle the note."},
-            {"type": "Container", "style": "emphasis", "selectAction": {"type": "Action.ToggleVisibility", "targetElements": ["container-note"]}, "items": [
-                {"type": "TextBlock", "wrap": true, "text": "Container: click to toggle the note"},
+            {"type": "TextBlock", "wrap": true, "isSubtle": true, "size": "small", "text": "The card, the container, the column and the image each open a page or toggle the notes."},
+            {"type": "Container", "style": "emphasis", "selectAction": {"type": "Action.ToggleVisibility", "targetElements": ["container-note", "column-note"]}, "items": [
+                {"type": "TextBlock", "wrap": true, "text": "Container: click to toggle the notes"},
                 {"type": "TextBlock", "id": "container-note", "isVisible": false, "isSubtle": true, "text": "Container note"}
             ]},
             {"type": "ColumnSet", "columns": [
@@ -96,6 +96,9 @@ fn select_action_card() -> Value {
                 ]},
                 {"type": "Column", "width": "stretch", "selectAction": {"type": "Action.Submit", "data": {"action": "watch"}}, "items": [
                     {"type": "TextBlock", "wrap": true, "text": "Column: click to submit"}
+                ]},
+                {"type": "Column", "id": "column-note", "isVisible": false, "width": "auto", "items": [
+                    {"type": "TextBlock", "isSubtle": true, "text": "Column note"}
                 ]}
             ]}
         ]

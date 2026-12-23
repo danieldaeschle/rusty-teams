@@ -40,6 +40,9 @@ pub struct ChatRecord {
     pub last_event_system: bool,
     pub keeps_stored_preview: bool,
     pub without_last_message: bool,
+    /// Not stored: the listed last message does not move the chat (a departure, a removal, a rename,
+    /// an app install), so a stored chat keeps its time.
+    pub keeps_stored_time: bool,
     /// The group chat's own picture; `None` draws its members' faces.
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
@@ -76,6 +79,7 @@ pub struct FolderRecord {
     pub name: String,
     pub kind: String,
     pub expanded: bool,
+    pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
 }
 
@@ -122,6 +126,14 @@ pub struct MessageRecord {
     pub subject: Option<String>,
     pub call_event_json: Option<String>,
     pub importance: MessageImportance,
+}
+
+impl MessageRecord {
+    /// Whether this copy is a later version of the same message than `other`: edited later, or
+    /// deleted while `other` is not. As the store's upsert orders them (`keep_newer`).
+    pub fn newer_than(&self, other: &MessageRecord) -> bool {
+        (self.deleted && !other.deleted) || self.edited_at > other.edited_at
+    }
 }
 
 /// Graph `chatMessage.importance`; chatsvc keeps the same value in the message property `importance`.

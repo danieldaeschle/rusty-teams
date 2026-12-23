@@ -30,7 +30,7 @@ pub struct MeetingToastView {
 
 impl MeetingToastView {
     pub fn new(center: Entity<NotificationCenter>, toast_id: u64, cx: &mut Context<Self>) -> Self {
-        let app = center.read(cx).app().clone();
+        let app = center.read(cx).home().clone();
         let subscriptions = [
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.observe(&center, |_, _, cx| cx.notify()),

@@ -32,7 +32,7 @@ use super::ring_view::RingView;
 use super::rules::{
     ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
     decide_proposal, in_call, meeting_start_sound, ringtone_for, should_flash, should_ringback,
-    shows_preview,
+    shows_preview, unread_mention,
 };
 use super::settings;
 use super::sound_cache::{self, SoundHandle};
@@ -55,6 +55,7 @@ use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
+use crate::call::second_ringer::load_second_ringer;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
@@ -188,6 +189,9 @@ pub struct NotificationCenter {
     desktop_targets: super::desktop_targets::DesktopTargets,
     #[cfg(target_os = "linux")]
     desktop_withdraw: Vec<String>,
+    /// Withdraw every retained desktop notification on the next sync (the switch was turned on).
+    #[cfg(target_os = "linux")]
+    desktop_clear_history: bool,
     #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
     last_tray_presence: Option<TrayPresence>,
@@ -307,6 +311,8 @@ impl NotificationCenter {
             #[cfg(target_os = "linux")]
             desktop_withdraw: Vec::new(),
             #[cfg(target_os = "linux")]
+            desktop_clear_history: false,
+            #[cfg(target_os = "linux")]
             desktop_avatar_cache: HashMap::new(),
             last_tray_presence,
             app_icon,
@@ -382,6 +388,11 @@ impl NotificationCenter {
 
     pub fn app(&self) -> &Entity<AppState> {
         &self.app
+    }
+
+    /// The org that calls and meeting reminders reach, whichever org the window shows.
+    pub(super) fn home(&self) -> &Entity<AppState> {
+        &self.home
     }
 
     pub fn settings(&self) -> &Settings {
@@ -524,6 +535,13 @@ impl NotificationCenter {
                 platform::stop_flash(native);
             }
             self.hide_all(cx);
+            #[cfg(target_os = "linux")]
+            if self.settings.all_off && self.desktop.is_some() {
+                // Messages that already left the stack are still in the desktop's history.
+                // `desktop_history` stays: an entry the desktop refuses to close is still
+                // withdrawn once its conversation is read.
+                self.desktop_clear_history = true;
+            }
             self.sync_windows(cx);
             let ringing = self.home.read(cx).rings.is_ringing();
             self.ring_tone = None;
@@ -605,6 +623,8 @@ impl NotificationCenter {
         if self.calls != *state {
             self.calls = state.clone();
             self.sync_call_sounds(cx);
+            // The quiet call banner warns while a call is in progress.
+            cx.notify();
         }
     }
 
@@ -639,10 +659,18 @@ impl NotificationCenter {
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
             AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
-            AppEvent::Call if *source == self.calls => self.sync_call_sounds(cx),
+            AppEvent::Call if *source == self.calls => {
+                self.sync_call_sounds(cx);
+                // The quiet call banner warns while a call is in progress.
+                cx.notify();
+            }
+            AppEvent::Sidebar if *source != self.app => self.on_listed_chats(source, cx),
             _ if *source != self.app => {}
             AppEvent::Selection => self.on_selection(cx),
-            AppEvent::Sidebar => self.refresh_badge(cx),
+            AppEvent::Sidebar => {
+                self.on_listed_chats(source, cx);
+                self.refresh_badge(cx);
+            }
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
@@ -668,7 +696,7 @@ impl NotificationCenter {
     /// `false` while the Linux desktop shows the notifications, which takes text only.
     fn draws_own_cards(&self) -> bool {
         #[cfg(target_os = "linux")]
-        return self.desktop.is_none();
+        return self.desktop.is_none() || self.settings.in_app_only;
         #[cfg(not(target_os = "linux"))]
         true
     }
@@ -688,19 +716,23 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
+    /// My user ids in the other loaded orgs, read again on every look: an org can load meanwhile.
+    fn own_elsewhere(&self, source: &Entity<AppState>, cx: &App) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|known| known.state != *source)
+            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
+            .map(|me| me.user_id.clone())
+            .collect()
+    }
+
     fn on_messages(
         &mut self,
         source: &Entity<AppState>,
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let own_elsewhere = self
-            .sources
-            .iter()
-            .filter(|known| known.state != *source)
-            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
-            .map(|me| me.user_id.clone())
-            .collect();
+        let own_elsewhere = self.own_elsewhere(source, cx);
         let Some(tracker) = self
             .sources
             .iter_mut()
@@ -719,6 +751,37 @@ impl NotificationCenter {
             &state.late_arrivals,
             conversation_id,
         );
+        for incoming in found {
+            self.handle_incoming_from(source, incoming, cx);
+        }
+        self.refresh_badge(cx);
+    }
+
+    /// Messages that came before their chat was in the chat list, the first messages of a new
+    /// chat, count once the reloaded list has it.
+    fn on_listed_chats(&mut self, source: &Entity<AppState>, cx: &mut Context<Self>) {
+        let own_elsewhere = self.own_elsewhere(source, cx);
+        let Some(tracker) = self
+            .sources
+            .iter_mut()
+            .find(|known| known.state == *source)
+            .map(|known| &mut known.tracker)
+            .filter(|tracker| tracker.has_unlisted())
+        else {
+            return;
+        };
+        tracker.set_own_elsewhere(own_elsewhere);
+        let state = source.read(cx);
+        let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
+        let found = tracker.collect_unlisted(
+            &state.store,
+            &state.sidebar,
+            my_user_id.as_deref(),
+            &state.late_arrivals,
+        );
+        if found.is_empty() {
+            return;
+        }
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
@@ -766,6 +829,7 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
+        let unread_mention = unread_mention(&self.settings.account, &incoming);
         let bubble_text = match incoming.preview.text() {
             Some(text) => text.replace('\n', " "),
             None => tr("notify.sent_picture"),
@@ -781,7 +845,7 @@ impl NotificationCenter {
             )
         });
         let environment = self.environment(&incoming.conversation_id, cx);
-        if !environment.chat_in_foreground && incoming.mentions_me {
+        if !environment.chat_in_foreground && unread_mention {
             self.unread_mentions
                 .insert(incoming.conversation_id.clone());
         }
@@ -1054,7 +1118,7 @@ impl NotificationCenter {
     }
 
     /// The visible toasts and their heights, top to bottom.
-    fn toast_heights(&self, cx: &mut App) -> Vec<(u64, f32)> {
+    fn toast_heights(&self, cx: &App) -> Vec<(u64, f32)> {
         self.stack
             .visible()
             .iter()
@@ -1072,7 +1136,7 @@ impl NotificationCenter {
     }
 
     /// What the main window draws when notifications stay inside the app.
-    pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
+    pub(super) fn in_app_cards(&self, cx: &App) -> Option<InAppCards> {
         if !self.settings.in_app_only || self.settings.all_off {
             return None;
         }
@@ -1099,6 +1163,20 @@ impl NotificationCenter {
             bottom: f32::from(bounds.origin.y + bounds.size.height) as i32,
             scale: 1.,
         }
+    }
+
+    /// The calls ringing while all notifications are off, for the window to show quietly. Rings
+    /// reach the home org, whichever org the window shows.
+    pub fn quiet_rings(&self, cx: &App) -> Vec<crate::call::RingEntry> {
+        if !self.settings.all_off {
+            return Vec::new();
+        }
+        self.home.read(cx).rings.ringing().cloned().collect()
+    }
+
+    /// Whether answering a ring ends the call in progress, whichever org holds it.
+    pub fn answering_ends_call(&self, cx: &App) -> bool {
+        self.calls.read(cx).call.is_some()
     }
 
     /// Ring and meeting cards that get a window of their own.
@@ -1398,6 +1476,10 @@ impl NotificationCenter {
                     }
                     #[cfg(not(target_os = "linux"))]
                     this.call_windows.insert(key, window);
+                    // The switch can have been turned on while the card was opening.
+                    if !this.call_toasts(cx).iter().any(|(toast, _)| *toast == key) {
+                        this.close_call_window(key, cx);
+                    }
                 }
                 // Only an anchored card replaces the banner: publish it for a window or no card.
                 #[cfg(target_os = "linux")]
@@ -1457,7 +1539,7 @@ impl NotificationCenter {
     }
 
     fn reminders_quiet(&self, cx: &App) -> bool {
-        platform::system_quiet() || own_do_not_disturb(self.app.read(cx))
+        self.settings.all_off || platform::system_quiet() || own_do_not_disturb(self.app.read(cx))
     }
 
     fn on_rings_changed(&mut self, cx: &mut Context<Self>) {
@@ -1485,7 +1567,12 @@ impl NotificationCenter {
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
         if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
-            self.ring_tone = Some(sound_cache::start(ringtone.file_name(), true, cx));
+            let second_ringer = load_second_ringer(&self.home.read(cx).store);
+            self.ring_tone = Some(sound_cache::start_ring(
+                ringtone.file_name(),
+                second_ringer,
+                cx,
+            ));
         }
     }
 
@@ -1519,7 +1606,10 @@ impl NotificationCenter {
 
     fn place_toast(&mut self, id: u64, slot: Slot, area: WorkArea, cx: &mut Context<Self>) {
         if !self.windows.contains_key(&id) {
-            self.open_toast_window(id, slot, area, cx);
+            // A dismissed toast is only fading out: with no window to fade, there is nothing to open.
+            if self.stack.get(id).is_some_and(|toast| !toast.dismissed) {
+                self.open_toast_window(id, slot, area, cx);
+            }
             return;
         }
         let offset = self
@@ -1542,17 +1632,22 @@ impl NotificationCenter {
             popup_options(slot, area),
             cx,
             move |center, window, cx| cx.new(|cx| ToastView::new(center, id, window, cx)),
-            move |this, window| {
+            move |this, window, cx| {
                 this.opening.remove(&id);
                 if let Some(window) = window {
                     this.windows.insert(id, window);
+                    // The toast can have been dismissed (the switch turned on) while it was opening.
+                    if this.stack.get(id).is_none_or(|toast| toast.dismissed) {
+                        this.close_window(id, cx);
+                    }
                 }
             },
         );
     }
 
     fn sync_pill(&mut self, slot: Option<Slot>, area: WorkArea, cx: &mut Context<Self>) {
-        let Some(slot) = slot else {
+        // While everything is off only exempt test toasts are left, and "hide all" has nothing to hide.
+        let Some(slot) = slot.filter(|_| !self.settings.all_off) else {
             if let Some(pill) = self.pill.take() {
                 pill.handle
                     .update(cx, |_, window, _| window.remove_window())
@@ -1566,9 +1661,18 @@ impl NotificationCenter {
                 popup_options(slot, area),
                 cx,
                 |center, _, cx| cx.new(|cx| PillView::new(center, cx)),
-                |this, window| {
+                |this, window, cx| {
                     this.pill_opening = false;
-                    this.pill = window;
+                    // The switch can have been turned on while the pill was opening.
+                    if this.settings.all_off {
+                        if let Some(pill) = window {
+                            pill.handle
+                                .update(cx, |_, window, _| window.remove_window())
+                                .ok();
+                        }
+                    } else {
+                        this.pill = window;
+                    }
                 },
             );
         }
@@ -1689,6 +1793,7 @@ impl NotificationCenter {
             self.desktop_published.clear();
             self.desktop_close.clear();
             self.desktop_withdraw.clear();
+            self.desktop_clear_history = false;
             self.desktop_history = Default::default();
             self.desktop_targets = Default::default();
             needs_sync = true;
@@ -1749,6 +1854,7 @@ impl NotificationCenter {
         self.desktop.is_some()
             && (!self.desktop_close.is_empty()
                 || !self.desktop_withdraw.is_empty()
+                || self.desktop_clear_history
                 || !self.desktop_published.is_empty())
     }
 
@@ -1936,11 +2042,14 @@ impl NotificationCenter {
         let mut visible = Vec::new();
         let mut visible_logical = HashSet::new();
         let mut used_avatars = HashSet::new();
-        let message_toasts: Vec<_> = if self.settings.in_app_only {
-            Vec::new()
-        } else {
-            self.stack.visible().to_vec()
-        };
+        // A dismissed toast is only fading out: it must not be published again.
+        let message_toasts: Vec<_> = self
+            .stack
+            .visible()
+            .iter()
+            .filter(|toast| !toast.dismissed && !self.settings.in_app_only)
+            .cloned()
+            .collect();
         let (ring_payloads, meeting_payloads) = {
             let state = self.home.read(cx);
             let rings: Vec<_> = state
@@ -2051,8 +2160,9 @@ impl NotificationCenter {
         close.sort();
         close.dedup();
         let withdraw = std::mem::take(&mut self.desktop_withdraw);
+        let clear_history = std::mem::take(&mut self.desktop_clear_history);
         if let Some(desktop) = &self.desktop {
-            desktop.sync(visible, close, withdraw);
+            desktop.sync(visible, close, withdraw, clear_history);
         }
         self.desktop_published = visible_logical;
     }
@@ -2650,6 +2760,8 @@ impl NotificationCenter {
             sender_name: "Mara Lindqvist".to_owned(),
             preview: Preview::Text(tr("notify.test_message")),
             mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: Default::default(),
             chat: Default::default(),
@@ -2689,11 +2801,10 @@ fn open_popup<V: Into<AnyView>>(
     options: WindowOptions,
     cx: &mut Context<NotificationCenter>,
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
-    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>, &mut Context<NotificationCenter>)
+    + 'static,
 ) {
-    open_popup_or(options, None, cx, build, move |this, window, _| {
-        opened(this, window)
-    });
+    open_popup_or(options, None, cx, build, opened);
 }
 
 /// Like [`open_popup`]; when the platform refuses `options`, `fallback` is tried once.
@@ -2980,6 +3091,8 @@ fn demo_incoming() -> Vec<Incoming> {
         sender_name: sender.to_owned(),
         preview: teams_core::preview_with_emoji(text).map_or(Preview::Image, Preview::EmojiText),
         mentions_me: mention,
+        everyone_only: false,
+        mentions_everyone: false,
         muted: false,
         signals: Default::default(),
         chat: Default::default(),

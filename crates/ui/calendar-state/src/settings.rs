@@ -83,6 +83,13 @@ impl CalendarState {
         .detach();
     }
 
+    /// Leaves out what a "Show this only" hides until the account has it.
+    pub(crate) fn save_prefs(&self) {
+        let mut prefs = self.calendar_prefs.clone();
+        prefs.own_hidden &= self.people_calendars.hidden_by_only.is_none();
+        save_calendar_prefs(&self.store, &prefs);
+    }
+
     /// Change local calendar preferences, save them and redraw the visible range.
     pub fn update_calendar_prefs(
         &mut self,
@@ -90,7 +97,7 @@ impl CalendarState {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.calendar_prefs);
-        save_calendar_prefs(&self.store, &self.calendar_prefs);
+        self.save_prefs();
         // The mailbox language can move the first day of week.
         let locale = self.calendar_prefs.mailbox_locale.clone();
         self.update_app(cx, |state, cx| state.set_mailbox_locale(locale, cx));
@@ -106,7 +113,7 @@ impl CalendarState {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.calendar_prefs);
-        save_calendar_prefs(&self.store, &self.calendar_prefs);
+        self.save_prefs();
         cx.notify();
     }
 

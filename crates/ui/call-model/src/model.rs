@@ -31,6 +31,13 @@ use super::view_settings::{CallLayout, ViewSettings};
 pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
+const LIVE_PREFIX: &str = "8:live:";
+
+pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
+    mri.strip_prefix(ORGID_PREFIX)
+        .or_else(|| mri.strip_prefix(LIVE_PREFIX))
+        .map(str::to_owned)
+}
 const BOT_PREFIX: &str = "28:";
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
@@ -218,7 +225,7 @@ impl Tile {
     pub fn invited(mri: &str, name: &str) -> Tile {
         Tile {
             mri: mri.to_owned(),
-            user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+            user_id: user_id_from_mri(mri),
             name: name.to_owned(),
             muted: false,
             on_hold: false,
@@ -295,6 +302,8 @@ pub struct CallModel {
     pub audio_off: bool,
     pub lobby: bool,
     pub can_end_meeting: bool,
+    /// A group chat's own room, opened without ringing anyone.
+    pub group_room: bool,
     pub incoming: bool,
     pub input: DeviceChoice,
     pub output: DeviceChoice,
@@ -370,6 +379,7 @@ impl CallModel {
             audio_off: false,
             lobby: false,
             can_end_meeting: false,
+            group_room: false,
             incoming: false,
             input: DeviceChoice::SystemDefault,
             output: DeviceChoice::SystemDefault,
@@ -865,6 +875,31 @@ impl CallModel {
         ahead.min(remote_cells)
     }
 
+    fn rename_tile_mri(&mut self, old: &str, new: &str) {
+        if self.pinned.as_deref() == Some(old) {
+            self.pinned = Some(new.to_owned());
+        }
+        if self.fitted.remove(old) {
+            self.fitted.insert(new.to_owned());
+        }
+        if self.screen_sharer.as_deref() == Some(old) {
+            self.screen_sharer = Some(new.to_owned());
+        }
+        if self.stage_speaker.as_deref() == Some(old) {
+            self.stage_speaker = Some(new.to_owned());
+        }
+        for mri in &mut self.speaking_mris {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+        for mri in &mut self.recent_speakers {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+    }
+
     fn apply_roster(&mut self, entries: &[RosterEntry]) {
         let own_entry = entries
             .iter()
@@ -878,17 +913,25 @@ impl CallModel {
             self.organizer = entry.organizer;
             self.own_role = entry.role;
         }
+        let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
-            .filter(|entry| Some(&entry.mri) != self.own_mri.as_ref())
+            .filter(|entry| Some(&entry.mri) != own_mri.as_ref())
         {
             let state = if entry.in_lobby {
                 TileState::InLobby
             } else {
                 TileState::Present
             };
-            match self.tiles.iter_mut().find(|tile| tile.mri == entry.mri) {
-                Some(tile) => {
+            let entry_user_id = user_id_from_mri(&entry.mri);
+            let matched_index = self.tiles.iter().position(|tile| {
+                tile.mri == entry.mri || (entry_user_id.is_some() && tile.user_id == entry_user_id)
+            });
+            match matched_index {
+                Some(index) => {
+                    let tile = &mut self.tiles[index];
+                    let old_mri = (tile.mri != entry.mri)
+                        .then(|| std::mem::replace(&mut tile.mri, entry.mri.clone()));
                     tile.state = state;
                     tile.muted = entry.muted;
                     tile.on_hold = entry.on_hold;
@@ -900,11 +943,14 @@ impl CallModel {
                     if tile.name.is_empty() {
                         tile.name = entry.display_name.clone();
                     }
+                    if let Some(old_mri) = old_mri {
+                        self.rename_tile_mri(&old_mri, &entry.mri);
+                    }
                 }
                 None if entry.mri.starts_with(BOT_PREFIX) => {}
                 None => self.tiles.push(Tile {
                     mri: entry.mri.clone(),
-                    user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+                    user_id: user_id_from_mri(&entry.mri),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
                     on_hold: entry.on_hold,
@@ -921,8 +967,12 @@ impl CallModel {
         if self.kind == CallKind::Direct && self.present_others() > 1 {
             self.kind = CallKind::Group;
         }
-        let own_mri = self.own_mri.clone();
-        let listed = |mri: &str| entries.iter().any(|entry| entry.mri == mri);
+        let listed = |mri: &str| {
+            let mri_user = user_id_from_mri(mri);
+            entries.iter().any(|entry| {
+                entry.mri == mri || (mri_user.is_some() && user_id_from_mri(&entry.mri) == mri_user)
+            })
+        };
         if self
             .pinned
             .as_deref()
@@ -1129,10 +1179,14 @@ impl CallModel {
 
     pub fn sharing_label(&self) -> Option<String> {
         let sharer = self.screen_sharer.as_ref()?;
+        let sharer_user = user_id_from_mri(sharer);
         let name = self
             .tiles
             .iter()
-            .find(|tile| &tile.mri == sharer)
+            .find(|tile| {
+                tile.mri == *sharer
+                    || (sharer_user.is_some() && user_id_from_mri(&tile.mri) == sharer_user)
+            })
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
             .map_or_else(
@@ -1250,6 +1304,10 @@ impl CallModel {
     pub fn connecting_text(&self) -> &'static str {
         match (self.kind, self.progress) {
             (CallKind::Meeting, _) => crate::i18n::tr_static("calls.model.joining"),
+            // A group chat's room rings nobody: no tile and no ringback, it is just joined.
+            (CallKind::Group, None) if !self.incoming && self.tiles.is_empty() => {
+                crate::i18n::tr_static("calls.model.joining")
+            }
             (_, _) if self.incoming => crate::i18n::tr_static("calls.model.connecting"),
             (_, Some(Progress::Ringing)) => crate::i18n::tr_static("calls.model.ringing"),
             _ => crate::i18n::tr_static("calls.model.calling"),
@@ -1704,6 +1762,19 @@ mod tests {
             "Connecting..."
         );
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
+        let group_ring = CallModel::people(
+            "Team",
+            &[
+                ("8:orgid:a".into(), "Ada".into()),
+                ("8:orgid:b".into(), "Bea".into()),
+            ],
+        );
+        assert_eq!(group_ring.connecting_text(), "Calling...");
+        // A group chat's room invites nobody, so it is joined, not called.
+        assert_eq!(
+            CallModel::people("Team", &[]).connecting_text(),
+            "Joining..."
+        );
     }
 
     #[test]

@@ -21,12 +21,13 @@ use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
 use super::scheduled_toolbar::{ScheduledMenu, scheduled_toolbar};
-use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
+use super::toolbar_placement::{HoverChange, TimelineBounds, ToolbarOverflow, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
 use crate::app_state::AppState;
 use crate::card_state::BotIdentity;
+use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
@@ -150,6 +151,7 @@ pub struct RowActions {
     pub reaction_proposal: Option<ReactionPill>,
     pub undo_delete: SharedRowAction,
     pub compact: bool,
+    pub status_icons: StatusIcons,
     pub appear: Option<AppearKind>,
 }
 
@@ -546,7 +548,7 @@ fn bubble(
                     h_flex()
                         .flex_none()
                         .mb(px(META_BOTTOM_INSET - bubble_padding_y(extras.compact)))
-                        .child(bubble_meta(row, index, own, saved)),
+                        .child(bubble_meta(row, index, own, saved, extras.status_icons)),
                     jumbo.is_some(),
                 )),
         );
@@ -554,7 +556,7 @@ fn bubble(
         content = content.child(shifted_right(
             h_flex()
                 .justify_end()
-                .child(bubble_meta(row, index, own, saved)),
+                .child(bubble_meta(row, index, own, saved, extras.status_icons)),
             jumbo.is_some(),
         ));
     }
@@ -566,13 +568,20 @@ fn bubble(
         } else {
             placed.right(px(META_RIGHT_INSET))
         };
-        element = element.child(placed.child(bubble_meta(row, index, own, saved)));
+        element =
+            element.child(placed.child(bubble_meta(row, index, own, saved, extras.status_icons)));
     }
+    let toolbar_overflow = if right_aligned {
+        ToolbarOverflow::Left
+    } else {
+        ToolbarOverflow::Right
+    };
     if let Some(menu) = extras.menu {
         element = element.child(placed_toolbar(
             message_toolbar(menu, cx),
             extras.timeline.clone(),
             TOOLBAR_RIGHT_INSET,
+            toolbar_overflow,
         ));
     }
     if let Some(menu) = extras.scheduled_menu {
@@ -580,6 +589,7 @@ fn bubble(
             scheduled_toolbar(menu),
             extras.timeline.clone(),
             TOOLBAR_RIGHT_INSET,
+            toolbar_overflow,
         ));
     }
     element
@@ -602,6 +612,7 @@ struct BubbleExtras {
     undo_delete: SharedRowAction,
     compact: bool,
     highlighted: bool,
+    status_icons: StatusIcons,
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
@@ -656,7 +667,13 @@ fn shifted_right(meta: Div, jumbo: bool) -> Div {
     }
 }
 
-fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
+fn bubble_meta(
+    row: &MessageRow,
+    index: usize,
+    own: bool,
+    saved: bool,
+    status_icons: StatusIcons,
+) -> Div {
     let tint = if own {
         theme::own_meta()
     } else {
@@ -688,17 +705,8 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
             meta.child(symbol("schedule", META_SIZE + 3., tint))
         })
         .when(own && row.delivery == Delivery::Delivered, |meta| {
-            let check = match row.receipt {
-                Receipt::Hidden => return meta,
-                Receipt::Sent => symbol("done", META_CHECK_SIZE, tint).into_any_element(),
-                Receipt::Read => {
-                    symbol("done_all", META_CHECK_SIZE, theme::own_read()).into_any_element()
-                }
-                Receipt::ReadLive => receipt_fade_in(
-                    &row.key,
-                    div().child(symbol("done_all", META_CHECK_SIZE, theme::own_read())),
-                )
-                .into_any_element(),
+            let Some(check) = receipt_icon(row, status_icons, tint) else {
+                return meta;
             };
             let holder = div()
                 .id(ElementId::Name(format!("{}-receipt", row.key).into()))
@@ -742,6 +750,27 @@ fn highlight_opacity(delta: f32) -> f32 {
     let fade_in = (delta / HIGHLIGHT_FADE_IN).min(1.);
     let fade_out = ((1. - delta) / HIGHLIGHT_FADE_OUT).min(1.);
     ease_in_out(fade_in.min(fade_out))
+}
+
+fn receipt_symbol(receipt: Receipt, status_icons: StatusIcons) -> Option<&'static str> {
+    match receipt {
+        Receipt::Hidden => None,
+        Receipt::Sent => Some(status_icons.sent_symbol()),
+        Receipt::Read | Receipt::ReadLive => Some(status_icons.seen_symbol()),
+    }
+}
+
+fn receipt_icon(row: &MessageRow, status_icons: StatusIcons, tint: Hsla) -> Option<AnyElement> {
+    let name = receipt_symbol(row.receipt, status_icons)?;
+    let tint = match row.receipt {
+        Receipt::Read | Receipt::ReadLive => theme::own_read(),
+        Receipt::Hidden | Receipt::Sent => tint,
+    };
+    let icon = symbol(name, META_CHECK_SIZE, tint);
+    Some(match row.receipt {
+        Receipt::ReadLive => receipt_fade_in(&row.key, div().child(icon)).into_any_element(),
+        _ => icon.into_any_element(),
+    })
 }
 
 fn receipt_fade_in(message_key: &str, check: Div) -> AnimationElement<Div> {
@@ -1050,6 +1079,7 @@ pub fn render_message_row(
         reaction_proposal,
         undo_delete,
         compact,
+        status_icons,
         appear: appear_kind,
     } = actions;
     let extras = BubbleExtras {
@@ -1068,6 +1098,7 @@ pub fn render_message_row(
         undo_delete,
         compact,
         highlighted,
+        status_icons,
     };
     let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));
@@ -1166,6 +1197,26 @@ mod highlight_tests {
         assert_eq!(highlight_opacity(0.5), 1.);
         assert!(highlight_opacity(0.8) < 1.);
         assert!(highlight_opacity(0.99) < 0.05);
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::receipt_symbol;
+    use crate::chat_settings_actions::StatusIcons;
+    use crate::rows::Receipt;
+
+    #[test]
+    fn each_receipt_shows_the_icon_of_the_chosen_style() {
+        for (icons, sent, seen) in [
+            (StatusIcons::Teams, "check_circle", "visibility"),
+            (StatusIcons::Ticks, "done", "done_all"),
+        ] {
+            assert_eq!(receipt_symbol(Receipt::Hidden, icons), None);
+            assert_eq!(receipt_symbol(Receipt::Sent, icons), Some(sent));
+            assert_eq!(receipt_symbol(Receipt::Read, icons), Some(seen));
+            assert_eq!(receipt_symbol(Receipt::ReadLive, icons), Some(seen));
+        }
     }
 }
 

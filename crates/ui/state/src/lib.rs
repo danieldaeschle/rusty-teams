@@ -31,6 +31,7 @@ pub mod demo_profiles;
 pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
+mod folder_login;
 pub mod forward_selection;
 pub mod google_calendar_sync;
 pub mod google_oauth_client;
@@ -49,7 +50,7 @@ pub mod outgoing;
 pub mod own_status;
 pub mod pending_rows;
 pub mod people;
-mod personal_sync;
+pub mod personal_sync;
 pub mod post_follow;
 pub mod presence_follow;
 pub mod presence_link;
@@ -85,9 +86,10 @@ pub mod urgent_ack;
 mod warm_chats;
 #[cfg(windows)]
 pub mod webview_sign_in;
+pub mod work_sign_out;
 
 use app_base::{
-    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support,
+    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support, wake,
 };
 use app_demo::{demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap};
 #[cfg(windows)]

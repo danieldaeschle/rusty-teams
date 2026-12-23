@@ -103,6 +103,8 @@ mod tests {
             sender_name: "Lea".into(),
             preview: Preview::Text("Server down".into()),
             mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: Default::default(),
             chat: Default::default(),

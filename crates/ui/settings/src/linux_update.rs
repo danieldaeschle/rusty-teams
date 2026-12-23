@@ -8,9 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use app_base::release_feed::{self, AvailableUpdate};
+use app_base::release_feed::{self, AvailableUpdate, TaggedRelease, UpdateFetchError};
+use app_ui_kit::render::{layout_blocks, render_blocks, strip_image_placeholders};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
@@ -25,6 +27,7 @@ const WINDOW_WAIT: Duration = Duration::from_secs(30);
 /// How often the progress dialog redraws while downloading.
 const PROGRESS_REDRAW: Duration = Duration::from_millis(250);
 const DIALOG_WIDTH: f32 = 460.;
+const NOTES_MAX_HEIGHT: f32 = 220.;
 
 #[derive(Clone)]
 enum Stage {
@@ -35,8 +38,11 @@ enum Stage {
         progress: Arc<AtomicU64>,
     },
     Ready(String),
-    Notice(String),
-    Failed(String),
+    Notice(TaggedRelease),
+    Failed {
+        error: String,
+        retry: Option<AvailableUpdate>,
+    },
 }
 
 struct LinuxUpdates {
@@ -213,7 +219,7 @@ pub fn check(manual: bool, cx: &mut App) {
             open_dialog(cx);
             return;
         }
-        Stage::Idle | Stage::Offer(_) | Stage::Notice(_) | Stage::Failed(_) => {}
+        Stage::Idle | Stage::Offer(_) | Stage::Notice(_) | Stage::Failed { .. } => {}
     }
     if manual {
         notice(tr("install.update_checking"), cx);
@@ -260,7 +266,11 @@ fn check_windows(manual: bool, cx: &mut App) {
             ),
             Ok(_) if manual => notice(tr("install.up_to_date"), cx),
             Ok(_) => {}
-            Err(error) if manual => {
+            Err(UpdateFetchError::Download(error)) if manual => notice(
+                tr_args("install.download_failed", &args("detail", error)),
+                cx,
+            ),
+            Err(UpdateFetchError::Check(error)) if manual => {
                 notice(tr_args("install.update_failed", &args("detail", error)), cx)
             }
             Err(error) => log::warn!("update check failed: {error}"),
@@ -286,7 +296,7 @@ fn check_notice(manual: bool, cx: &mut App) {
         let found = find.await;
         cx.update(|cx| match found {
             Ok(Some(update)) if manual || declined(cx).as_deref() != Some(&update.tag) => {
-                set_stage(Stage::Notice(update.tag), cx);
+                set_stage(Stage::Notice(update), cx);
                 show_when_window_is_open(cx);
             }
             Ok(Some(_)) => {}
@@ -337,8 +347,7 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         },
         cx,
     );
-    let tag = update.tag.clone();
-    let task = release_feed::download_update(update, paths, progress, cx);
+    let task = release_feed::download_update(update.clone(), paths, progress, cx);
     cx.spawn(async move |cx| {
         let redraw = cx.spawn(async move |cx| {
             loop {
@@ -350,10 +359,16 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         drop(redraw);
         cx.update(|cx| {
             match result {
-                Ok(()) => set_stage(Stage::Ready(tag), cx),
+                Ok(()) => set_stage(Stage::Ready(update.tag), cx),
                 Err(error) => {
                     log::warn!("update download failed: {error}");
-                    set_stage(Stage::Failed(error), cx);
+                    set_stage(
+                        Stage::Failed {
+                            error,
+                            retry: Some(update),
+                        },
+                        cx,
+                    );
                 }
             }
             open_dialog(cx);
@@ -371,7 +386,7 @@ fn restart(cx: &mut App) {
         .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
     match updater::install_and_relaunch(&paths, open_link.as_deref()) {
         Ok(()) => cx.quit(),
-        Err(error) => set_stage(Stage::Failed(error), cx),
+        Err(error) => set_stage(Stage::Failed { error, retry: None }, cx),
     }
 }
 
@@ -409,16 +424,42 @@ fn percent(progress: &AtomicU64, size: u64) -> u64 {
         .min(100)
 }
 
+/// Our release notes fold the full list away with HTML, which Markdown shows as text.
+fn readable_notes(notes: &str) -> String {
+    let lines = notes.lines().filter_map(|line| match line.trim() {
+        "<details>" | "</details>" => None,
+        trimmed => match trimmed
+            .strip_prefix("<summary>")
+            .and_then(|rest| rest.strip_suffix("</summary>"))
+        {
+            Some(summary) => Some(format!("## {summary}")),
+            None => Some(line.to_owned()),
+        },
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn failure_message(error: String, downloading: bool) -> String {
+    let key = if downloading {
+        "install.download_failed"
+    } else {
+        "install.failed"
+    };
+    tr_args(key, &args("detail", error))
+}
+
 fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
     let running = app_base::version::release_tag().unwrap_or_default();
-    let (title, body, footer) = match stage(cx) {
+    let (title, body, notes, footer) = match stage(cx) {
         Stage::Offer(update) => {
             let mut text_args = args("version", update.tag.clone());
             text_args.insert("current".to_owned(), running.to_owned());
             let tag = update.tag.clone();
+            let notes = update.notes.clone();
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_available_body", &text_args),
+                notes,
                 DialogFooter::new()
                     .child(
                         Button::new("update-not-now")
@@ -446,6 +487,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_downloading", &text_args),
+                None,
                 DialogFooter::new().child(
                     Button::new("update-hide")
                         .label(tr("install.hide"))
@@ -453,13 +495,14 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                 ),
             )
         }
-        Stage::Notice(tag) => {
+        Stage::Notice(TaggedRelease { tag, notes }) => {
             let mut text_args = args("version", tag.clone());
             text_args.insert("current".to_owned(), running.to_owned());
             let open = tag.clone();
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_available_body", &text_args),
+                notes,
                 DialogFooter::new()
                     .child(
                         Button::new("update-not-now")
@@ -487,6 +530,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
         Stage::Ready(tag) => (
             tr("install.update_ready_title"),
             tr_args("install.update_ready_body", &args("version", tag)),
+            None,
             DialogFooter::new()
                 .child(
                     Button::new("update-later")
@@ -500,20 +544,46 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                         .on_click(|_, _, cx| restart(cx)),
                 ),
         ),
-        Stage::Failed(error) => (
-            tr("install.update_available_title"),
-            tr_args("install.update_failed", &args("detail", error)),
-            DialogFooter::new().child(
+        Stage::Failed { error, retry } => {
+            let body = failure_message(error, retry.is_some());
+            let mut footer = DialogFooter::new().child(
                 Button::new("update-close")
                     .label(tr("common.close"))
                     .on_click(|_, window, cx| {
                         set_stage(Stage::Idle, cx);
                         close_dialog(window, cx);
                     }),
-            ),
-        ),
-        Stage::Idle => (String::new(), String::new(), DialogFooter::new()),
+            );
+            if let Some(update) = retry {
+                footer = footer.child(
+                    Button::new("update-retry")
+                        .primary()
+                        .label(tr("common.retry"))
+                        .on_click(move |_, _, cx| download(update.clone(), cx)),
+                );
+            }
+            (tr("install.update_available_title"), body, None, footer)
+        }
+        Stage::Idle => (String::new(), String::new(), None, DialogFooter::new()),
     };
+    let notes_el = notes.map(|text| {
+        let html = teams_core::Draft::from_markdown(&readable_notes(&text)).to_html();
+        let blocks = strip_image_placeholders(layout_blocks(&teams_core::html_to_spans(&html)));
+        div()
+            .mt(px(4.))
+            .max_h(px(NOTES_MAX_HEIGHT))
+            .p(px(10.))
+            .rounded(px(6.))
+            .bg(theme::surface())
+            .text_sm()
+            .overflow_y_scrollbar()
+            .child(render_blocks(&blocks, "update-notes", false, cx))
+    });
+    let content = v_flex()
+        .gap(px(8.))
+        .text_color(theme::text())
+        .child(body)
+        .children(notes_el);
     // Only the buttons close it, so the stage and the open flag stay in step.
     dialog
         .title(title)
@@ -521,7 +591,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
         .keyboard(false)
         .overlay_closable(false)
         .close_button(false)
-        .child(v_flex().gap(px(8.)).text_color(theme::text()).child(body))
+        .child(content)
         .footer(footer)
 }
 
@@ -530,6 +600,39 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::percent;
+
+    #[test]
+    fn download_failure_identifies_the_download_and_keeps_the_cause() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(
+            super::failure_message("decode: reset".into(), true),
+            "Update download failed: decode: reset"
+        );
+        assert_eq!(
+            super::failure_message("permission denied".into(), false),
+            "Could not install: permission denied"
+        );
+        assert_eq!(
+            super::tr_args("install.update_failed", &super::args("detail", "timeout")),
+            "Update check failed: timeout"
+        );
+    }
+
+    #[test]
+    fn release_notes_show_no_markup() {
+        let notes = "## Highlights\n\n- One **bold** point\n\n<details>\n<summary>All changes</summary>\n\n### New\n\n- **App:** A thing ([#1](https://example.com/1))\n\n</details>";
+        let draft = teams_core::Draft::from_markdown(&super::readable_notes(notes));
+        let html = draft.to_html();
+        for markup in ["#", "**", "&lt;", "details", "summary"] {
+            let text = draft.text().replace("#1", "");
+            assert!(!text.contains(markup), "{markup}: {text}");
+        }
+        assert!(
+            html.contains("All changes") && html.contains("https://example.com/1"),
+            "{html}"
+        );
+    }
 
     #[test]
     fn percent_is_clamped_and_safe_without_a_size() {

@@ -33,6 +33,9 @@ common:
   copied: 已複製
   open_link: 開啟連結
   copy_link: 複製連結
+  open_in: "開啟方式"
+  open_in_app: "在傳統型應用程式中開啟"
+  open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
   search: "搜尋"
   unknown: "未知"
@@ -72,6 +75,10 @@ settings:
     music_mode_detail: "保留回音消除，停用其他效果"
     report: "每次通話結束後儲存測試報告"
     report_detail: "已去識別化，僅儲存在這台電腦上"
+    no_second_ringer: "無"
+    second_ringer: "次要響鈴裝置"
+    second_ringer_detail: "有來電時也在此裝置上響鈴"
+    second_ringer_missing: "%{device}（未連線）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -241,6 +248,9 @@ settings:
     confirm_quit_in_call_detail_macos: "當按下 ⌘Q、選單列的「結束」或關閉視窗將會掛斷進行中的通話時先確認"
     ask_where_to_save: 一律詢問檔案的儲存位置
     ask_where_to_save_detail: 每次下載檔案時顯示儲存對話方塊。關閉時直接存到「下載項目」資料夾
+    away_after: "無操作多久後顯示為離開"
+    away_after_detail: "沒有鍵盤或滑鼠輸入多久後，您的狀態會變為「離開」。選擇「永不」時，只要應用程式在執行，即使螢幕已鎖定，也會維持「有空」"
+    away_after_never: "永不"
     sign_in_browser: Teams 工作階段瀏覽器
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
@@ -276,8 +286,6 @@ settings:
     schedule_error: "無法儲存每週暫停排程。"
     turn_off_all: 關閉所有通知
     turn_off_all_detail: "不顯示彈出通知、桌面通知，不播放音效、不響鈴，也沒有會議提醒或工作列閃爍。未讀標記會保留"
-    in_app_only: "僅在 Rusty Teams 內顯示通知"
-    in_app_only_detail: "卡片會顯示在主視窗的角落，不會開啟個別視窗，也沒有桌面通知。只有視窗顯示在螢幕上時才看得到"
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
@@ -300,6 +308,8 @@ settings:
     show_preview: 顯示訊息預覽
     channel_mentions: "頻道 @提及"
     everyone_mentions: "聊天室中所有人 @提及"
+    in_app_only: "僅在 Rusty Teams 內顯示通知"
+    in_app_only_detail: "卡片會顯示在主視窗的角落，不會開啟個別視窗，也沒有桌面通知。只有視窗顯示在螢幕上時才看得到"
     personal_mentions: "個人 @提及"
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
@@ -349,6 +359,10 @@ settings:
     channel_posts_detail: "頻道「貼文」動態中的貼文排序方式"
     density: 訊息密度
     read_receipts: 已讀回條
+    status_icons: "訊息狀態圖示"
+    status_icons_detail: "您自己的訊息如何顯示已傳送和已讀"
+    status_icons_teams: "Teams (圓圈勾號和眼睛)"
+    status_icons_ticks: "勾號"
     message_actions: 按右鍵時顯示訊息動作
     muted_section: 在獨立區段顯示已靜音的項目
     enter_to: "撰寫訊息時，按下 Enter 鍵"
@@ -496,6 +510,7 @@ sign_out:
   title: "確定要登出嗎？"
   body: "%{app} 將重新啟動並從這台裝置移除此帳戶，包括登入狀態、快取的聊天、草稿與應用程式設定。您的聊天內容仍會保留在 Teams 中。"
   in_call: "您仍在通話中，登出將會掛斷通話。"
+  other_account: "以 %{typed} 登入時，會先將 %{signed_in} 從這台裝置登出。"
   demo: "示範模式下無法登出。"
   custom_session: "使用 --database 或 --endpoint 參數啟動時無法登出。"
   incomplete: "登出未完成。請重新啟動應用程式後再試一次。"
@@ -574,9 +589,11 @@ install:
   open_release: 開啟發佈頁面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "檢查更新失敗：%{detail}"
+  download_failed: "下載更新失敗：%{detail}"
 calls:
   notice:
     not_connected: 尚未連線至 Teams
+    already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"
     read_only: 唯讀模式下無法使用通話功能
     not_callable: 此聊天無法撥打通話
@@ -773,6 +790,18 @@ calls:
     repeat: 重複
     details: 詳細資料
     details_placeholder: 新增詳細資料
+    location: "位置"
+    location_placeholder: "新增會議室或位置"
+    rooms: "會議室"
+    rooms_suggested: "建議"
+    rooms_browse: "瀏覽所有會議室"
+    rooms_loading: "正在載入會議室…"
+    rooms_failed: "無法載入會議室。您仍可輸入位置。"
+    rooms_none: "找不到會議室。您仍可輸入位置。"
+    room_available: "可用"
+    room_unavailable: "無法使用"
+    rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
+    rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
     teams_link_added: 已加入 Teams 會議連結
     show_as: 顯示為
     show_as_free: 空閒
@@ -810,12 +839,11 @@ calls:
     layout_speaker: "演講者"
     layout_content: "專注於內容"
     in_this_call: "在通話中"
+    in_this_meeting: "在此會議中"
     group_organizers: "主辦人"
     group_presenters: "簡報者"
     group_attendees: "出席者"
     role_organizer: "主辦人"
-    role_presenter: "簡報者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "欠佳"
     level_bad: "不良"
@@ -905,16 +933,23 @@ calls:
     show_more_people: "顯示更多人員"
     show_speaker_only: "僅顯示發言者"
   health:
+    bitrate: "傳送的位元速率"
     cpu_banner: "您的電腦負載過高，關閉視訊效果可能會有所幫助。"
     encryption: "加密"
+    frame_rate: "傳送的畫面播放速率"
+    limited_bandwidth: "頻寬"
+    limited_by: "受限於"
     measuring: "測量中..."
     network: "網路"
     network_banner: "您的網路連線不穩定，關閉接收視訊可能會有所幫助。"
     quality: "品質"
+    resolution: "傳送的解析度"
+    screen_sharing: "螢幕共用"
     secured: "已受 Teams 加密保護"
     title: "通話狀態"
     turn_off_effects: "關閉效果"
     turn_off_incoming: "關閉接收視訊"
+    video: "視訊"
   hold:
     local_detail: "%{name} 聽不到您的聲音，您也聽不到對方的聲音。"
     remote_detail: "%{name} 已將通話保留。"
@@ -927,6 +962,7 @@ calls:
     without_video: "%{count} 位未開啟視訊"
   mini:
     back_to_call: "返回通話"
+    hide: "隱藏"
   options:
     attendee_camera: "允許出席者使用攝影機"
     attendee_mic: "允許出席者使用麥克風"
@@ -1112,6 +1148,32 @@ calendar:
     add_calendar: 新增行事曆
     my_calendars: 我的行事曆
     outlook_groups: 群組
+    people_calendars: "人員行事曆"
+    show_this_only: "只顯示此行事曆"
+    hide_calendar: "隱藏此行事曆"
+    people_not_saved: "變更未儲存到您的帳戶。"
+    person_not_loaded: "無法載入此行事曆。"
+    color: "色彩"
+    color_automatic: "自動"
+    color_custom: "自訂"
+    color_hue: "色調"
+    color_saturation: "飽和度"
+    color_brightness: "亮度"
+    move_up: "上移"
+    move_down: "下移"
+    move_to: "移至"
+    rename_group: "重新命名"
+    delete_group: "刪除"
+    delete_group_text: "將刪除群組 %{name}。"
+    new_group: "新增行事曆群組"
+    group_name: "群組名稱"
+    arrange_by_name: "依名稱排列"
+    add_from_directory: "從目錄新增"
+    add_from_directory_hint: "選取組織中的人員以查看其行事曆。"
+    add_other_calendar: "其他行事曆"
+    merge: "合併"
+    merge_tip: "在單一檢視中顯示所有選取的行事曆"
+    split_tip: "並排顯示行事曆"
     outlook_no_access: 無存取權限
     show_all: 全部顯示
     show_fewer: 顯示較少
@@ -1185,6 +1247,11 @@ agents:
     no_cli_found: "找不到待新增的 Claude、Copilot、Codex、Cursor 或 Antigravity CLI。"
     agents_header: 代理程式
     actions_header: 動作 - 依選單顯示順序排列
+    session_folders_header: "工作階段資料夾"
+    add_folder: "+ 新增資料夾"
+    session_folders_hint: "執行中的代理程式工作階段會從 ~/.claude 和這些資料夾讀取。目前只有 Claude Code 會以這種方式登錄工作階段：請為每個以 CLAUDE_CONFIG_DIR 啟動的 Claude 設定檔新增其設定資料夾。"
+    session_folder: "工作階段資料夾"
+    session_folder_hint: "代理程式的設定資料夾，例如以 CLAUDE_CONFIG_DIR 啟動的 Claude 設定檔所用的 ~/.claude-work。~ 和相對路徑都從代理程式的主資料夾開始。"
     write_with: 協作寫作模型
     rewrite_hint: 在撰寫方塊與聊天助理列中改寫文字。Microsoft Copilot 需具備對應授權。
     answer_with: "使用 %{name} 回覆"
@@ -1362,6 +1429,9 @@ sidebar:
   rename_section: 重新命名區段
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自訂"
+  sort_most_recent: "最近"
   delete_section: 刪除區段
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
@@ -1453,9 +1523,13 @@ shortcuts:
     filter_chat_list_by_chats_only: "只顯示聊天以篩選聊天清單"
     filter_chat_list_by_meeting_chats_only: "只顯示會議聊天以篩選聊天清單"
     filter_chat_list_by_muted_chats_only: "只顯示已靜音聊天以篩選聊天清單"
+    mark_all_as_read: 全部標示為已讀
+    collapse_all_sections: 摺疊所有區段
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"
+    go_back: "上一頁"
+    go_forward: "下一頁"
     go_to_a_specific_chat_or_channel: "前往特定聊天或頻道"
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
@@ -1719,12 +1793,15 @@ proposal:
   minutes_ago: "%{count} 分鐘前"
   hours_ago: "%{count} 小時前"
   days_ago: "%{count} 天前"
+  return_to_posts: "請返回頻道貼文以編輯此草稿。"
+  composer_busy: "請先完成或清除目前的草稿，再編輯此草稿。"
   proposes_post: "%{agent} 建議發佈一則貼文"
   proposes_reply: "%{agent} 建議回覆"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"
   not_connected: "尚未連線"
+  needs_review: "現在需要您審核"
   mentions: "提及：%{names}"
   edit: 編輯
   discard: 捨棄
@@ -1848,6 +1925,7 @@ composer:
     add_someone: "將某人新增至聊天"
     channel: "頻道"
     everyone: "通知聊天中的所有人"
+    not_in_chat: "不在此聊天中"
     suggestions: "建議"
     tag: "標籤"
     team: "團隊"
@@ -2610,6 +2688,7 @@ switcher:
   message_in_conversation: "於 %{conversation}"
   group_channels: "頻道"
   group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
+  group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
   group_chats: "聊天"
   group_messages: "訊息"
   group_people: "人員"
@@ -2629,7 +2708,9 @@ team_page:
   owners: "擁有者"
   search_placeholder: "搜尋成員"
 title_bar:
+  back: "上一頁"
   demo: "示範"
+  forward: "下一頁"
   read_only: "唯讀"
 transfer:
   consult_first: "先諮詢對方"

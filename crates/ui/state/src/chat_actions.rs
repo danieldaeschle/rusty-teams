@@ -319,6 +319,7 @@ impl AppState {
                 .iter()
                 .map(|person| Some(person.display_name.clone()))
                 .collect(),
+            unknown_members: 0,
             history: match share {
                 HistoryShare::None => SharedHistory::None,
                 HistoryShare::Days(days) => SharedHistory::Days(days),
@@ -398,6 +399,7 @@ impl AppState {
                 initiator_name: me.map(|person| person.display_name.clone()),
                 member_ids: Vec::new(),
                 member_names: Vec::new(),
+                unknown_members: 0,
                 history: SharedHistory::None,
                 topic: (!topic.is_empty()).then(|| topic.clone()),
                 app_name: None,
@@ -545,6 +547,9 @@ impl AppState {
 
     fn restore_chat_locally(&mut self, chat: &ChatRecord, cx: &mut Context<Self>) {
         let _ = restore_chat(&self.store, chat);
+        if let Some(engine) = &self.engine {
+            engine.recount_opened_chat(&chat.id);
+        }
         self.reload_sidebar(cx);
     }
 

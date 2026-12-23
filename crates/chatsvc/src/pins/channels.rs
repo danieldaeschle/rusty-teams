@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use session::{ApiResponse, Method, Request};
 
 use super::Pins;
-use super::chats::{api_error, ensure_success};
+use super::chats::{api_error, ensure_success, with_answer_context};
 use super::state::{PinnedChannels, error_text, parse_pinned_channels};
 use super::transport::CsaTransport;
 use crate::error::{Error, Result};
@@ -49,7 +49,7 @@ impl<T: CsaTransport> Pins<T> {
             .send(Request::get(format!("{}/pinnedChannels", self.base_url)))
             .await?;
         ensure_success(&answer)?;
-        parse_pinned_channels(&answer.body)
+        with_answer_context(parse_pinned_channels(&answer.body), &answer)
     }
 
     pub async fn pin_channel(&self, channel_id: &str) -> Result<PinnedChannels> {

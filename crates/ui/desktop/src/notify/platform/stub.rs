@@ -11,6 +11,8 @@ use calling::ShareKind;
 use super::TrayCommand;
 use super::{NativeHandle, ScreenRect, ShareGeometry, WorkArea};
 use crate::notify::badge::Badge;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use crate::notify::second_ringer::SecondRinger;
 
 pub fn native_handle(_window: &Window) -> Option<NativeHandle> {
     None
@@ -61,7 +63,12 @@ pub fn set_window_icon(window: &Window, png: &[u8]) {
     super::x11_input::set_window_icon(window, png);
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn set_window_icon(_window: &Window, _png: &[u8]) {
+    super::macos_badge::set_unbundled_dock_icon();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn set_window_icon(_window: &Window, _png: &[u8]) {}
 
 pub fn window_minimized(_handle: NativeHandle) -> bool {
@@ -98,7 +105,7 @@ pub fn stop_flash(_handle: NativeHandle) {}
 pub fn set_badge(_handle: NativeHandle, _badge: Option<&Badge>) {}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use super::linux_sound::{play_mp3, play_mp3_until, set_sound_output};
+pub use super::linux_sound::{play_mp3, play_mp3_until, play_second_ring, set_sound_output};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn set_sound_output(_device_key: Option<String>) {}
@@ -108,6 +115,18 @@ pub fn play_mp3(_bytes: Vec<u8>) {}
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn play_mp3_until(_bytes: Vec<u8>, _looped: bool, _stop: Arc<AtomicBool>) {}
+
+#[cfg(target_os = "macos")]
+pub use super::linux_sound::stable_output_id;
+
+/// The id that stays the same while a device comes and goes.
+#[cfg(not(target_os = "macos"))]
+pub fn stable_output_id(key: &str) -> String {
+    key.to_owned()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn play_second_ring(_bytes: Vec<u8>, _ringer: SecondRinger, _stop: Arc<AtomicBool>) {}
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub struct Tray;
