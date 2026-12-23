@@ -1687,6 +1687,9 @@ impl AppState {
                 detail_changed |= self
                     .directory
                     .set_hide_offline_badge(&presence.user_id, hide_offline_badge);
+                detail_changed |= self
+                    .directory
+                    .set_device_type(&presence.user_id, presence.device_type.clone());
                 updates.push(PresenceUpdate {
                     user_id: presence.user_id,
                     availability: presence.availability,
