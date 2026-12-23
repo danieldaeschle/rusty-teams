@@ -1,5 +1,6 @@
 pub(crate) mod chat_list_resize;
 mod meeting_banner;
+mod navigation;
 pub(crate) mod rail_flyout;
 mod team_keys;
 
@@ -31,12 +32,12 @@ use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
 use super::shortcuts::{
     ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
-    FilterNonMeetingChats, FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast,
-    JumpToLastReadOrNewest, MarkAllRead, NextConversation, OpenActivity, OpenAgents, OpenCalendar,
-    OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved,
-    OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts,
-    StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn,
-    ZoomOut, ZoomReset, push_to_talk_modifier_held,
+    FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, HangUpCall,
+    JoinMeetingFromToast, JumpToLastReadOrNewest, MarkAllRead, NextConversation, OpenActivity,
+    OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
+    OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk,
+    Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand,
+    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -51,6 +52,7 @@ use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest}
 use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_or_store};
 use crate::call::{CallMedia, CallWindows};
 use crate::chat_filter::ChatFilterPill;
+use crate::nav_history::{Direction, NavHistory};
 use crate::notice::NoticeAction;
 use crate::notify::NotificationCenter;
 use crate::reopen_view::{self, LastView};
@@ -317,6 +319,15 @@ pub struct AppShell {
     /// The view the running save will store, or the last save stored.
     noted_view: Option<LastView>,
     _save_view: Option<Task<()>>,
+    /// The places this window showed, for Back and Forward.
+    history: NavHistory<navigation::Place>,
+    /// A Back or Forward step is opening its place; the changes it makes are not new places.
+    stepping: bool,
+    /// A check for a new place waits until the current changes have settled.
+    place_queued: bool,
+    /// The selection Activity was entered with: until an item there opens another conversation,
+    /// Activity is no place, as in the Teams web client.
+    activity_entered_with: Option<Option<Selection>>,
     /// This window is about to hide: the app was started into the tray.
     starting_hidden: bool,
     /// The restored tab is on screen, but the user has not seen it yet.
@@ -535,8 +546,10 @@ impl AppShell {
             |this, _, event: &SidebarEvent, window, cx| match event {
                 SidebarEvent::RestoreFocus => this.restore_focus(window, cx),
                 SidebarEvent::TabChanged => {
+                    this.note_activity_entry(cx);
                     this.close_rail_flyout(cx);
                     this.save_view_soon(cx);
+                    this.note_place_soon(cx);
                     this.restored_tab_unseen = false;
                     if this.sidebar.read(cx).tab() == SidebarTab::Calendar {
                         this.restore_focus(window, cx);
@@ -575,6 +588,8 @@ impl AppShell {
                     this.save_view_soon(cx);
                     this.leave_calendar_on_selection(cx);
                     this.reopen_restored_thread(window, cx);
+                    // After the thread of the last run is queued to reopen: one place, with it.
+                    this.note_place_soon(cx);
                 }
                 if matches!(event, AppEvent::Jump) {
                     this.leave_calendar_on_selection(cx);
@@ -700,6 +715,10 @@ impl AppShell {
             list_drag: None,
             noted_view: None,
             _save_view: None,
+            history: NavHistory::default(),
+            stepping: false,
+            place_queued: false,
+            activity_entered_with: None,
             starting_hidden: false,
             restored_tab_unseen: false,
             update: UpdateStatus::UpToDate,
@@ -733,10 +752,16 @@ impl AppShell {
         // A shutdown or log-off may end the app without a quit, so a change is saved soon after it.
         // The conversation tells when a thread opens, the sidebar when the tab changes.
         let (conversation, sidebar) = (shell.conversation.clone(), shell.sidebar.clone());
-        cx.observe(&conversation, |this, _, cx| this.save_view_soon(cx))
-            .detach();
-        cx.observe(&sidebar, |this, _, cx| this.save_view_soon(cx))
-            .detach();
+        cx.observe(&conversation, |this, _, cx| {
+            this.save_view_soon(cx);
+            this.note_place_soon(cx);
+        })
+        .detach();
+        cx.observe(&sidebar, |this, _, cx| {
+            this.save_view_soon(cx);
+            this.note_place_soon(cx);
+        })
+        .detach();
         // Calls ring on the home org: a shell of another org shows them too. The banner changes
         // with the pending calls and with whether a call is in progress (answering ends it).
         let quiet_calls = |center: &NotificationCenter, cx: &App| {
@@ -1732,6 +1757,7 @@ impl Render for AppShell {
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
         let downloads = downloads_button(&self.state, window, cx);
         let settings_more = settings_more_button(&self.state, window, cx);
+        let navigation = self.title_nav(cx);
         let state = self.state.read(cx);
         let banner = state
             .connection_banner_text()
@@ -1799,6 +1825,7 @@ impl Render for AppShell {
                 .name()
                 .map(|name| SharedString::from(name.to_owned())),
             mode_label(state.mode),
+            navigation,
             [
                 update_button(
                     &self.update,
@@ -1961,6 +1988,12 @@ impl Render for AppShell {
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.select_adjacent(Step::Next, cx));
             }))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                this.go(Direction::Back, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                this.go(Direction::Forward, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &DeclineCall, _, cx| {
                 this.state
                     .update(cx, |state, cx| state.decline_ringing_call(cx));
@@ -2028,6 +2061,7 @@ impl Render for AppShell {
             .text_size(px(14.))
             .child(crate::frame_log::probe("first"))
             .child(user_activity::input_probe(self.user_input.clone()))
+            .child(navigation::side_button_probe(cx.weak_entity()))
             .child(app_ui_kit::long_press::long_press_right_click())
             .child(
                 v_flex()

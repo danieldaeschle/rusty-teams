@@ -3,3 +3,5 @@
 pub mod notify;
 pub mod single_instance;
 pub mod status_choice;
+#[cfg(windows)]
+pub mod windows_headset;

@@ -15,7 +15,8 @@ mod tools;
 pub use hub::{
     AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
     MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome, Proposal,
-    ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
+    ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision,
+    UiEvent, Wakeup, stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
@@ -26,8 +27,9 @@ pub use settings::{
 };
 pub use source::{
     BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo, ImageInfo, ImageKind,
-    LinkInfo, Meeting, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, QuoteInfo,
-    ReactionInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras,
+    PersonAvailability, QuoteInfo, ReactionInfo, SourceError, SourceFuture, TeamsSource,
+    Transcript, TranscriptTurn,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

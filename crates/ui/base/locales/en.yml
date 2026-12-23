@@ -33,6 +33,9 @@ common:
   copied: Copied
   open_link: Open link
   copy_link: Copy link
+  open_in: "Open in"
+  open_in_app: "Open in Desktop App"
+  open_in_browser: "Open in Browser"
   preview: "Preview"
   search: "Search"
   unknown: "Unknown"
@@ -404,6 +407,9 @@ settings:
     all_chats: "All chats"
     calendar: "Calendar and meetings"
     calendar_detail: "Times, titles, organizers, join links"
+    calendar_details: "Calendar details"
+    calendar_details_detail: "Descriptions, attendees, locations and iCal UIDs; text written by others is untrusted"
+    calendar_details_needs_calendar: "Turn on Calendar and meetings first"
     channels: "Channels"
     channels_selected: "%{count} selected"
     chats: "Chats"
@@ -797,7 +803,16 @@ calls:
     room_unavailable: "Unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
-    teams_link_added: Teams meeting link is added
+    optional_people: "Optional attendees"
+    add_optional: "Add optional attendee"
+    reminder: "Reminder"
+    reminder_off: "Don't remind me"
+    reminder_at_start: "At time of event"
+    week_before: "%{count} week before"
+    category: "Category"
+    category_none: "No category"
+    private: "Private"
+    err_calendars: "The meeting could not be saved to %{calendars}."
     show_as: Show as
     show_as_free: Free
     show_as_working_elsewhere: Working elsewhere
@@ -1204,6 +1219,20 @@ calendar:
     m12: December
   dialog:
     request_cancelled: "The request was cancelled."
+  actions:
+    reminder: "Reminder"
+    reminder_off: "Don't remind me"
+    propose_time: "Propose new time"
+    categorize: "Categorize"
+    clear_categories: "Clear all categories"
+    tentative_and_propose: "Tentative and propose new time"
+    decline_and_propose: "Decline and propose new time"
+    delete_title: "Delete \"%{title}\"?"
+    duplicate: "Duplicate"
+    err_read_only: "Read-only mode: meeting not changed"
+    err_failed: "Could not change the meeting"
+    note: "Respond with a note"
+    week_before: "1 week before"
   forward:
     title: Forward meeting
     series_title: Forward series
@@ -1523,6 +1552,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filter chat list by unread chats only"
     find_in_chat: "Find in chat"
     full_screen: "Full screen"
+    go_back: "Go back"
+    go_forward: "Go forward"
     go_to_a_specific_chat_or_channel: "Go to a specific chat or channel"
     go_to_compose_box: "Go to compose box"
     go_to_next_unread_conversation: "Go to next unread conversation"
@@ -1786,12 +1817,15 @@ proposal:
   minutes_ago: "%{count} min ago"
   hours_ago: "%{count} h ago"
   days_ago: "%{count} d ago"
+  return_to_posts: Return to the channel posts to edit this draft.
+  composer_busy: Finish or clear the current draft before editing this one.
   proposes_post: "%{agent} proposes a post"
   proposes_reply: "%{agent} proposes a reply"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
   read_only: "read-only mode"
   not_connected: "not connected yet"
+  needs_review: "it needs your review now"
   mentions: "Mentions: %{names}"
   edit: Edit
   discard: Discard
@@ -2698,7 +2732,9 @@ team_page:
   owners: "Owners"
   search_placeholder: "Search for members"
 title_bar:
+  back: "Back"
   demo: "Demo"
+  forward: "Forward"
   read_only: "Read-only"
 transfer:
   consult_first: "Consult first"

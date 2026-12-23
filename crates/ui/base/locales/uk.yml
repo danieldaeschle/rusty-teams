@@ -33,6 +33,9 @@ common:
   copied: Скопійовано
   open_link: Відкрити посилання
   copy_link: Копіювати посилання
+  open_in: "Відкрити в"
+  open_in_app: "Відкрити в класичній програмі"
+  open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
   search: "Пошук"
   unknown: "Невідомо"
@@ -404,6 +407,9 @@ settings:
     all_chats: "Усі чати"
     calendar: "Календар і наради"
     calendar_detail: "Час, назви, організатори, посилання для приєднання"
+    calendar_details: "Деталі календаря"
+    calendar_details_detail: "Описи, учасники, місця й ідентифікатори iCal; текст, написаний іншими, не є надійним"
+    calendar_details_needs_calendar: "Спочатку ввімкніть Календар і наради"
     channels: "Канали"
     channels_selected: "Вибрано: %{count}"
     chats: "Чати"
@@ -797,7 +803,16 @@ calls:
     room_unavailable: "Недоступна"
     rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
     rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
-    teams_link_added: Посилання на нараду Teams додано
+    optional_people: "Необов'язкові учасники"
+    add_optional: "Додати необов'язкового учасника"
+    reminder: "Нагадування"
+    reminder_off: "Не нагадувати"
+    reminder_at_start: "Під час події"
+    week_before: "За %{count} тиж."
+    category: "Категорія"
+    category_none: "Без категорії"
+    private: "Приватно"
+    err_calendars: "Не вдалося зберегти нараду в %{calendars}."
     show_as: Показувати як
     show_as_free: Вільно
     show_as_working_elsewhere: Працюю в іншому місці
@@ -1204,6 +1219,20 @@ calendar:
     m12: Грудень
   dialog:
     request_cancelled: "Запит скасовано."
+  actions:
+    reminder: "Нагадування"
+    reminder_off: "Не нагадувати"
+    propose_time: "Запропонувати новий час"
+    categorize: "Категоризувати"
+    clear_categories: "Очистити всі категорії"
+    tentative_and_propose: "Під питанням і запропонувати новий час"
+    decline_and_propose: "Відхилити й запропонувати новий час"
+    delete_title: "Видалити \"%{title}\"?"
+    duplicate: "Дублювати"
+    err_read_only: "Режим лише читання: нараду не змінено"
+    err_failed: "Не вдалося змінити нараду"
+    note: "Відповісти з приміткою"
+    week_before: "За 1 тиждень"
   forward:
     title: "Переслати нараду"
     series_title: "Переслати серію"
@@ -1523,6 +1552,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"
+    go_back: "Перейти назад"
+    go_forward: "Перейти вперед"
     go_to_a_specific_chat_or_channel: "Перейти до певного чату або каналу"
     go_to_compose_box: "Перейти до поля введення"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
@@ -1786,12 +1817,15 @@ proposal:
   minutes_ago: "%{count} хв тому"
   hours_ago: "%{count} год тому"
   days_ago: "%{count} дн. тому"
+  return_to_posts: "Поверніться до дописів каналу, щоб змінити цю чернетку."
+  composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
   read_only: "режим лише читання"
   not_connected: "ще не підключено"
+  needs_review: "тепер потрібна ваша перевірка"
   mentions: "Згадки: %{names}"
   edit: Змінити
   discard: Відхилити
@@ -2476,6 +2510,7 @@ channel_dialog:
   private: "Приватний: доступ мають окремі учасники команди"
   standard: "Стандартний: доступ мають усі в команді"
 chat_menu:
+  move_failed: "Не вдалося змінити розділ."
   all_new_messages: "Усі нові повідомлення"
   desktop_match: "Як для всіх чатів"
   desktop_off: "Не отримувати сповіщення на робочому столі"
@@ -2493,7 +2528,6 @@ chat_menu:
   manage_notifications: "Керувати сповіщеннями"
   mark_read: "Позначити як прочитане"
   mark_unread: "Позначити як непрочитане"
-  move_failed: "Не вдалося змінити розділ."
   move_to_section: "Перемістити до розділу"
   mute: "Вимкнути звук"
   notification_mode: "Режим сповіщень чату"
@@ -2698,7 +2732,9 @@ team_page:
   owners: "Власники"
   search_placeholder: "Пошук учасників"
 title_bar:
+  back: "Назад"
   demo: "Демо"
+  forward: "Вперед"
   read_only: "Лише читання"
 transfer:
   consult_first: "Спершу проконсультуватися"
