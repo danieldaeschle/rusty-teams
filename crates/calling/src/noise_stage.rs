@@ -18,6 +18,9 @@ const MAX_LOCAL_SNR_DF_DB: f32 = 35.0;
 const WARM_UP_FRAMES: usize = 100;
 const FRAME_BUDGET: Duration = Duration::from_millis(6);
 const SLOW_FRAME_LIMIT: u32 = 5;
+const OVERLOAD_COOLDOWN_FRAMES: u32 = 500;
+const RECOVERY_RESET_FRAMES: u32 = 500;
+const MAX_OVERLOAD_TRIPS: u32 = 3;
 
 static PROTOTYPE: Mutex<Option<DfTract>> = Mutex::new(None);
 static PREPARE: Once = Once::new();
@@ -180,12 +183,17 @@ impl HookStage {
         if !work.noise {
             return;
         }
-        let started = Instant::now();
-        let used_ml = !overloaded && self.noise.process_ml_only(channel_index, samples);
-        if used_ml {
-            let _ = self.noise.over_budget(started.elapsed());
+        if overloaded {
+            self.noise.process_fallback_ns(channel_index, samples);
+        } else if self.noise.in_cooldown() {
+            if channel_index == 0 {
+                self.noise.tick_cooldown();
+            }
+            self.noise.process_fallback_ns(channel_index, samples);
+        } else if let Some(elapsed) = self.noise.process_ml_only(channel_index, samples) {
+            let _ = self.noise.over_budget(elapsed);
         } else {
-            // 16/32 kHz headset, DeepFilterNet still loading, or CPU budget exceeded:
+            // 16/32 kHz headset or DeepFilterNet still loading:
             // run single-stage WebRTC NS instead of leaving the track unfiltered.
             self.noise.process_fallback_ns(channel_index, samples);
         }
@@ -347,8 +355,8 @@ fn prepare_for(settings: MicSettings) {
     }
 }
 
-/// True once DeepFilterNet ran over its frame budget. WebRTC noise suppression then takes over until
-/// the last call is gone.
+/// True once DeepFilterNet repeatedly ran over its frame budget without sustained recovery.
+/// WebRTC noise suppression then takes over until the last call is gone.
 pub fn overloaded() -> bool {
     OVERLOADED.load(Ordering::Relaxed)
 }
@@ -356,20 +364,52 @@ pub fn overloaded() -> bool {
 #[derive(Default)]
 struct FrameBudget {
     slow_frames: u32,
+    fast_frames: u32,
+    cooldown_frames: u32,
+    trips: u32,
 }
 
 impl FrameBudget {
     const fn new() -> Self {
-        FrameBudget { slow_frames: 0 }
+        FrameBudget {
+            slow_frames: 0,
+            fast_frames: 0,
+            cooldown_frames: 0,
+            trips: 0,
+        }
     }
 
     fn record(&mut self, elapsed: Duration) -> bool {
         if elapsed > FRAME_BUDGET {
+            self.fast_frames = 0;
             self.slow_frames += 1;
+            if self.slow_frames >= SLOW_FRAME_LIMIT {
+                self.slow_frames = 0;
+                self.trips = self.trips.saturating_add(1);
+                if self.trips >= MAX_OVERLOAD_TRIPS {
+                    return true;
+                }
+                self.cooldown_frames = OVERLOAD_COOLDOWN_FRAMES;
+            }
         } else {
             self.slow_frames = 0;
+            if self.trips > 0 {
+                self.fast_frames += 1;
+                if self.fast_frames >= RECOVERY_RESET_FRAMES {
+                    self.trips = 0;
+                    self.fast_frames = 0;
+                }
+            }
         }
-        self.slow_frames >= SLOW_FRAME_LIMIT
+        false
+    }
+
+    fn in_cooldown(&self) -> bool {
+        self.cooldown_frames > 0
+    }
+
+    fn tick_cooldown(&mut self) {
+        self.cooldown_frames = self.cooldown_frames.saturating_sub(1);
     }
 }
 
@@ -397,10 +437,10 @@ impl NoiseStage {
     }
 
     /// Runs DeepFilterNet if the frame is 48 kHz (480 samples) and the model is loaded.
-    /// Returns true if DeepFilterNet processed the frame.
-    fn process_ml_only(&mut self, channel_index: usize, samples: &mut [f32]) -> bool {
+    /// Excludes one-time model forking from the returned processing duration.
+    fn process_ml_only(&mut self, channel_index: usize, samples: &mut [f32]) -> Option<Duration> {
         if samples.len() != FRAME_SAMPLES {
-            return false;
+            return None;
         }
         while self.channels.len() <= channel_index {
             self.channels.push(None);
@@ -409,9 +449,8 @@ impl NoiseStage {
         if channel.is_none() {
             *channel = ready_model();
         }
-        let Some(model) = channel.as_mut() else {
-            return false;
-        };
+        let model = channel.as_mut()?;
+        let started = Instant::now();
         self.input.clear();
         self.input
             .extend(samples.iter().map(|sample| sample / PCM_SCALE));
@@ -420,19 +459,19 @@ impl NoiseStage {
             ArrayView2::from_shape((1, FRAME_SAMPLES), &self.input),
             ArrayViewMut2::from_shape((1, FRAME_SAMPLES), &mut self.output),
         ) else {
-            return false;
+            return None;
         };
         if model.process(noisy, enhanced).is_err() {
-            return false;
+            return None;
         }
         for (sample, enhanced) in samples.iter_mut().zip(&self.output) {
             *sample = enhanced * PCM_SCALE;
         }
-        true
+        Some(started.elapsed())
     }
 
     /// Single-stage WebRTC NS fallback for non-48 kHz headsets (e.g. 16 kHz Bluetooth/wireless HFP),
-    /// while DeepFilterNet is warming up, or after CPU budget overload.
+    /// while DeepFilterNet is warming up, during transient cooldown, or after CPU budget overload.
     fn process_fallback_ns(&mut self, channel_index: usize, samples: &mut [f32]) {
         let Some(sample_rate) = frame_sample_rate(samples.len()) else {
             return;
@@ -447,29 +486,65 @@ impl NoiseStage {
         });
     }
 
+    pub(crate) fn process_fallback_ns_pcm(&mut self, channel_index: usize, samples: &mut [i16]) {
+        let Some(sample_rate) = frame_sample_rate(samples.len()) else {
+            return;
+        };
+        while self.fallback_ns.len() <= channel_index {
+            self.fallback_ns.push(None);
+        }
+        let apm = self.fallback_ns[channel_index]
+            .get_or_insert_with(|| AudioProcessingModule::new(false, false, false, true));
+        let _ = apm.process_stream(samples, sample_rate, 1);
+    }
+
+    pub(crate) fn in_cooldown(&self) -> bool {
+        self.budget.in_cooldown()
+    }
+
+    pub(crate) fn tick_cooldown(&mut self) {
+        self.budget.tick_cooldown();
+    }
+
     pub fn process(&mut self, channel_index: usize, samples: &mut [f32]) {
         let _ = self.process_ml_only(channel_index, samples);
     }
 
-    /// Reports when frames keep running over their budget, and remembers it until the last call is
+    /// Reports when repeated slow bursts exhaust recovery, and remembers it until the last call is
     /// gone.
     pub fn over_budget(&mut self, elapsed: Duration) -> bool {
         let over = self.budget.record(elapsed);
+        if over || self.budget.in_cooldown() {
+            // Drop paused model state so resuming never mixes pre-cooldown audio
+            // (or another call's speech on the shared capture hook) into new frames.
+            self.channels.clear();
+        }
         if over {
             OVERLOADED.store(true, Ordering::Relaxed);
         }
         over
     }
 
-    pub fn process_pcm(&mut self, channel_index: usize, samples: &mut [i16]) {
+    pub(crate) fn process_pcm_timed(
+        &mut self,
+        channel_index: usize,
+        samples: &mut [i16],
+    ) -> Option<Duration> {
         let mut floats = std::mem::take(&mut self.pcm);
         floats.clear();
         floats.extend(samples.iter().map(|sample| f32::from(*sample)));
-        self.process(channel_index, &mut floats);
-        for (sample, processed) in samples.iter_mut().zip(&floats) {
-            *sample = processed.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+        let elapsed = self.process_ml_only(channel_index, &mut floats);
+        if elapsed.is_some() {
+            for (sample, processed) in samples.iter_mut().zip(&floats) {
+                *sample = processed.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+            }
         }
         self.pcm = floats;
+        elapsed
+    }
+
+    pub fn process_pcm(&mut self, channel_index: usize, samples: &mut [i16]) {
+        let _ = self.process_pcm_timed(channel_index, samples);
     }
 }
 
@@ -582,14 +657,91 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_short_slow_stretch_is_tolerated_and_a_long_one_trips_the_budget() {
+    fn a_short_slow_stretch_is_tolerated_and_a_long_one_enters_cooldown() {
         let slow = FRAME_BUDGET * 2;
         let fast = FRAME_BUDGET / 2;
         let mut budget = FrameBudget::new();
         for _ in 1..SLOW_FRAME_LIMIT {
             assert!(!budget.record(slow));
+            assert!(!budget.in_cooldown());
         }
         assert!(!budget.record(fast));
+        assert!(!budget.in_cooldown());
+        for _ in 1..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+            assert!(!budget.in_cooldown());
+        }
+        assert!(!budget.record(slow));
+        assert!(budget.in_cooldown());
+    }
+
+    #[test]
+    fn transient_slow_burst_recovers_after_cooldown_and_resets_trips() {
+        let slow = FRAME_BUDGET * 2;
+        let fast = FRAME_BUDGET / 2;
+        let mut budget = FrameBudget::new();
+        for _ in 0..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+        }
+        assert!(budget.in_cooldown());
+        for _ in 0..OVERLOAD_COOLDOWN_FRAMES {
+            budget.tick_cooldown();
+        }
+        assert!(!budget.in_cooldown());
+        for _ in 0..RECOVERY_RESET_FRAMES {
+            assert!(!budget.record(fast));
+        }
+        // Sustained fast frames cleared the earlier trip, so trips is back to 0:
+        // trip 1 and trip 2 must both cool down, and only trip 3 retires DeepFilterNet.
+        for _ in 0..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+        }
+        assert!(budget.in_cooldown());
+        for _ in 0..OVERLOAD_COOLDOWN_FRAMES {
+            budget.tick_cooldown();
+        }
+        assert!(!budget.in_cooldown());
+        for _ in 0..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+        }
+        assert!(budget.in_cooldown());
+        for _ in 0..OVERLOAD_COOLDOWN_FRAMES {
+            budget.tick_cooldown();
+        }
+        assert!(!budget.in_cooldown());
+        for _ in 1..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+        }
+        assert!(budget.record(slow));
+    }
+
+    #[test]
+    fn overload_cooldown_clears_channel_models() {
+        let mut stage = stage_with_model();
+        assert!(!stage.channels.is_empty());
+        for _ in 0..SLOW_FRAME_LIMIT {
+            assert!(!stage.over_budget(FRAME_BUDGET * 2));
+        }
+        assert!(stage.in_cooldown());
+        assert!(
+            stage.channels.is_empty(),
+            "cooldown must drop paused DeepFilterNet state so recovery starts clean"
+        );
+    }
+
+    #[test]
+    fn repeated_slow_bursts_without_recovery_retire_deep_filter() {
+        let slow = FRAME_BUDGET * 2;
+        let mut budget = FrameBudget::new();
+        for trip in 1..MAX_OVERLOAD_TRIPS {
+            for _ in 0..SLOW_FRAME_LIMIT {
+                assert!(!budget.record(slow), "trip {trip} should cool down");
+            }
+            assert!(budget.in_cooldown());
+            for _ in 0..OVERLOAD_COOLDOWN_FRAMES {
+                budget.tick_cooldown();
+            }
+        }
         for _ in 1..SLOW_FRAME_LIMIT {
             assert!(!budget.record(slow));
         }
