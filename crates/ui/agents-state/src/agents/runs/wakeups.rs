@@ -3,6 +3,7 @@ use chrono::Local;
 use super::*;
 
 const WAKEUPS_KEY: &str = "agents.wakeups";
+const IN_TERMINAL_KEY: &str = "agents.in_terminal";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingWakeup {
@@ -23,9 +24,18 @@ pub struct HeldRevision {
 
 impl PendingWakeup {
     fn step(&self) -> String {
+        self.step_with("agent_run.wakes_up")
+    }
+
+    /// While its session is in a terminal: the wakeup waits for the app to run the session again.
+    fn held_step(&self) -> String {
+        self.step_with("agent_run.wakeup_held")
+    }
+
+    fn step_with(&self, key: &str) -> String {
         let time = app_base::format::clock_label(&self.due_at.with_timezone(&Local));
         tr_with(
-            "agent_run.wakes_up",
+            key,
             &[("time", time.as_str()), ("reason", self.reason.as_str())],
         )
     }
@@ -50,13 +60,22 @@ fn save(store: &store::Store, wakeups: &[PendingWakeup]) {
     }
 }
 
+/// The sessions opened in a terminal. Saved: the terminal outlives a restart of the app, and
+/// feedback kept for one of them is offered to it again then.
+pub(super) fn load_in_terminal(store: &store::Store) -> HashMap<String, u64> {
+    store
+        .meta(IN_TERMINAL_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
 impl AgentRuns {
     pub fn schedule_wakeup(&mut self, wakeup: mcp::Wakeup, cx: &mut Context<Self>) {
         // A wakeup is applied after the request. A run that ended may have asked for it before
-        // its session went to a terminal.
-        if self.is_in_terminal(&wakeup.session_id) {
-            return;
-        }
+        // its session went to a terminal: it is kept, and held like one asked for earlier
+        // (`fire`).
         let pending = PendingWakeup {
             session_id: wakeup.session_id,
             due_at: wakeup.due_at,
@@ -65,12 +84,14 @@ impl AgentRuns {
         };
         self.wakeups
             .retain(|existing| existing.session_id != pending.session_id);
+        self.held_wakeups.remove(&pending.session_id);
         self.wakeups.push(pending.clone());
         self.save_wakeups(cx);
-        if let Some(run_id) = self.latest_run_of(&pending.session_id)
+        if let Some(step) = self.wakeup_step(&pending.session_id)
+            && let Some(run_id) = self.latest_run_of(&pending.session_id)
             && let Some(run) = self.run_mut(run_id)
         {
-            run.push_step(pending.step());
+            run.push_step(step);
         }
         self.arm(pending, cx);
         self.persist(cx);
@@ -84,7 +105,15 @@ impl AgentRuns {
     }
 
     pub(super) fn wakeup_step(&self, session_id: &str) -> Option<String> {
-        self.wakeup_of(session_id).map(PendingWakeup::step)
+        // One a run woke for is no longer ahead.
+        let wakeup = self
+            .wakeup_of(session_id)
+            .filter(|wakeup| !self.woke_for.values().any(|carried| carried == *wakeup))?;
+        Some(if self.is_in_terminal(session_id) {
+            wakeup.held_step()
+        } else {
+            wakeup.step()
+        })
     }
 
     pub(super) fn app_session_ids(&self) -> HashSet<String> {
@@ -104,28 +133,73 @@ impl AgentRuns {
 
     pub(super) fn arm_wakeups(&mut self, cx: &mut Context<Self>) {
         for wakeup in self.wakeups.clone() {
+            // A run that waited with its prompt when the app ended still brings it to the agent.
+            let prompt = wakeup.prompt_text();
+            if let Some(run_id) = self
+                .runs
+                .iter()
+                .find(|run| {
+                    run.session_id == wakeup.session_id
+                        && run.is_running()
+                        && run.pending_prompt.as_deref() == Some(prompt.as_str())
+                })
+                .map(|run| run.id)
+            {
+                self.woke_for.insert(run_id, wakeup);
+                continue;
+            }
             self.arm(wakeup, cx);
         }
     }
 
     /// The session is the user's now: a wakeup would start the agent beside them, also one that
-    /// comes in later.
+    /// comes in later. It is held, not cancelled: a terminal that started need not have loaded
+    /// the session, and the next run the app starts in it lets the wakeup run
+    /// (`release_held_wakeup`).
     pub(super) fn hand_to_terminal(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if let Some(run_id) = self.latest_run_of(session_id) {
             self.in_terminal.insert(session_id.to_owned(), run_id);
+            self.save_in_terminal(cx);
         }
-        self.cancel_wakeup(session_id, cx);
+        // The run that said when the agent wakes up says now that it waits. The sends waiting in
+        // the session are not finished yet, and are cancelled after this.
+        if let Some(step) = self.wakeup_step(session_id)
+            && let Some(run) = self
+                .runs
+                .iter_mut()
+                .rev()
+                .find(|run| run.session_id == session_id && run.is_finished())
+        {
+            run.push_step(step);
+            self.persist(cx);
+            cx.notify();
+        }
     }
 
-    /// The session went to a terminal, and the app has started nothing in it since.
+    /// A run the app started in the session has it back from the terminal: a wakeup that came due
+    /// while held there runs now. One not due yet still has its timer.
+    pub(super) fn release_held_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.is_in_terminal(session_id) || !self.held_wakeups.remove(session_id) {
+            return;
+        }
+        if let Some(wakeup) = self.wakeup_of(session_id).cloned() {
+            self.arm(wakeup, cx);
+        }
+    }
+
+    /// The session went to a terminal, and the app has started nothing in it since. A run that
+    /// only waits in the session, or ended before its agent started, leaves it the user's.
     fn is_in_terminal(&self, session_id: &str) -> bool {
         self.in_terminal.get(session_id).is_some_and(|&last| {
-            self.latest_run_of(session_id)
-                .is_none_or(|run_id| run_id <= last)
+            !self
+                .runs
+                .iter()
+                .any(|run| run.session_id == session_id && run.id > last && run.launched)
         })
     }
 
     pub(super) fn cancel_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.held_wakeups.remove(session_id);
         let before = self.wakeups.len();
         self.wakeups
             .retain(|wakeup| wakeup.session_id != session_id);
@@ -160,10 +234,26 @@ impl AgentRuns {
     }
 
     fn fire(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
-        if !self.wakeups.contains(wakeup) {
+        // Nor one a run already brings its agent, or kept for Retry by one that failed.
+        if !self.wakeups.contains(wakeup) || self.woke_for.values().any(|carried| carried == wakeup)
+        {
             return;
         }
-        self.cancel_wakeup(&wakeup.session_id, cx);
+        // Also one kept while the session is in a terminal must not start the agent beside the
+        // user. It stays, held for the next run the app starts in the session: nothing says the
+        // terminal took the session, and opening another terminal would not bring it back.
+        if self.is_in_terminal(&wakeup.session_id) {
+            self.held_wakeups.insert(wakeup.session_id.clone());
+            return;
+        }
+        if self.latest_run_of(&wakeup.session_id).is_none() {
+            // No run is left to continue the session.
+            self.cancel_wakeup(&wakeup.session_id, cx);
+            return;
+        }
+        // Saved until the agent of the run it starts, the next one, has the prompt (`accept`): a
+        // run that fails before keeps it for Retry and the next start of the app.
+        self.woke_for.insert(self.next_id, wakeup.clone());
         let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
         self.resume_session(
             &wakeup.session_id,
@@ -172,6 +262,43 @@ impl AgentRuns {
             Vec::new(),
             cx,
         );
+    }
+
+    /// The agent of `run_id` has its prompt: the wakeup it woke for is spent, and the feedback it
+    /// sends need not reach it again as an unseen outcome.
+    pub(super) fn accept(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        if let Some(wakeup) = self.woke_for.get(&run_id).cloned() {
+            self.drop_wakeup(&wakeup, cx);
+        }
+        self.forget_resumed_revision_outcomes(run_id, cx);
+    }
+
+    /// Deletes this wakeup only: one its session asked for since stays.
+    pub(super) fn drop_wakeup(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
+        let before = self.wakeups.len();
+        self.wakeups.retain(|kept| kept != wakeup);
+        if self.wakeups.len() != before {
+            self.save_wakeups(cx);
+        }
+    }
+
+    /// Starts again what the run `run_id` brought its agent: the wakeup it woke for, or the
+    /// feedback it sent while that is still waited for. The new run, if one started.
+    pub(super) fn resend(
+        &mut self,
+        run_id: u64,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let next = self.next_id;
+        if let Some(wakeup) = self.woke_for.remove(&run_id) {
+            self.woke_for.insert(next, wakeup.clone());
+            let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
+            self.resume_session(session_id, wakeup.prompt_text(), step, Vec::new(), cx);
+        } else if let Some(revisions) = self.resuming_revisions.remove(&run_id) {
+            self.resume_with_revisions(session_id, revisions, cx);
+        }
+        self.get(next).map(|run| run.id)
     }
 
     /// Continues a session rusty-teams started now, or once its running turn ends.
@@ -218,6 +345,13 @@ impl AgentRuns {
         let Some(last) = outstanding.last() else {
             return;
         };
+        // The user has the session in a terminal: loading it here too would put a second agent on
+        // it. The feedback stays with the draft, and the agent reads it as an outcome the next
+        // time the app runs the session.
+        if self.is_in_terminal(session_id) {
+            raise_notice(tr("agent_run.feedback_in_terminal"), cx);
+            return;
+        }
         let step = last.step.clone();
         let prompt = outstanding
             .iter()
@@ -303,6 +437,20 @@ impl AgentRuns {
 
     pub(super) fn save_wakeups(&self, cx: &App) {
         save(&self.app.read(cx).store, &self.wakeups);
+    }
+
+    /// Only the sessions still in a terminal, and with a run left to continue them.
+    fn save_in_terminal(&self, cx: &App) {
+        let current: HashMap<&String, &u64> = self
+            .in_terminal
+            .iter()
+            .filter(|(session_id, _)| {
+                self.latest_run_of(session_id).is_some() && self.is_in_terminal(session_id)
+            })
+            .collect();
+        if let Ok(json) = serde_json::to_string(&current) {
+            let _ = self.app.read(cx).store.set_meta(IN_TERMINAL_KEY, &json);
+        }
     }
 }
 

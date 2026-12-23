@@ -850,7 +850,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Such a window holds for this MCP connection, or for your session_id when rusty-teams started your session, and ends when you reconnect otherwise. Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files, revision_requested means the user wants changes: feedback says what, write the message again with them."
+        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending: a new one replaces your own pending one, but while another agent's draft or the changes the user asked it for wait there, write_message fails until the user has sent or discarded it. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Such a window holds for this MCP connection, or for your session_id when rusty-teams started your session, and ends when you reconnect otherwise. Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files, revision_requested means the user wants changes: feedback says what, write the message again with them."
     )]
     async fn write_message(
         &self,
@@ -980,7 +980,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Add an emoji reaction to one message. When the user wants to review, it shows as a small \"Accept / Discard\" note under the message and the result has state \"pending\"; otherwise rusty-teams adds it right away (state \"sending\"). Several reactions and changes to different messages can be pending, and they do not replace a pending write_message; a new one for the same message replaces the old one. Returns proposal_id and state. Use wait_for_event (reaction_resolved) to learn what happened."
+        description = "Add an emoji reaction to one message. When the user wants to review, it shows as a small \"Accept / Discard\" note under the message and the result has state \"pending\"; otherwise rusty-teams adds it right away (state \"sending\"). Several reactions and changes to different messages can be pending, and they do not replace a pending write_message; a new one of yours for the same message replaces your old one, while another agent's is still pending the call is refused. Returns proposal_id and state. Use wait_for_event (reaction_resolved) to learn what happened."
     )]
     async fn add_reaction(
         &self,
@@ -1529,7 +1529,13 @@ impl TeamsTools {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool = request.name.clone();
-        let request = with_proven_session(request, authenticated_caller(&context));
+        let caller = authenticated_caller(&context);
+        // The session a token proves counts from the first call on, so a run that connects again
+        // through /mcp sees what it proposed before even when wait_for_event comes first.
+        if let Some(session_id) = caller.session_id() {
+            self.writer(Some(session_id));
+        }
+        let request = with_proven_session(request, caller);
         let mut response = self
             .tool_router
             .call(ToolCallContext::new(self, request, context))

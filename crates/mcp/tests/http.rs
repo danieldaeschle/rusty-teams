@@ -972,6 +972,9 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "sending");
     assert!(body["free_until"].is_string());
+    // The app sends it; until then another agent's message waits.
+    let sent = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(harness.hub.resolve(&sent.id, Outcome::Sent));
 
     let other = harness.client().await;
     let (_, body) = call(
@@ -1079,6 +1082,9 @@ async fn a_claimed_session_id_never_borrows_another_runs_window() {
         "sending"
     );
     for client in [&second, &global] {
+        // Each writes once the message before is gone: another writer's message waits otherwise.
+        let before = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+        assert!(harness.hub.resolve(&before.id, Outcome::Discarded));
         let (error, body) = call(client, "write_message", args.clone()).await;
         assert!(!error, "{body}");
         assert_eq!(
@@ -1155,6 +1161,56 @@ async fn a_run_token_writes_as_its_own_session_whatever_the_agent_claims() {
         .call_tool(rmcp::model::CallToolRequestParams::new("list_chats"))
         .await;
     assert!(after.is_err());
+}
+
+#[tokio::test]
+async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            Some("copilot".to_owned()),
+        )]));
+    let global = harness.client().await;
+    let run = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .await;
+    let write = |text: &str| json!({"conversation_id": ALLOWED_CHAT, "text": text});
+    let (is_error, body) = call(&global, "write_message", write("First")).await;
+    assert!(!is_error, "{body}");
+    let first = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+
+    let (is_error, text) = call(&run, "write_message", write("Mine instead")).await;
+    assert!(is_error, "{text}");
+    assert!(text.contains("another agent's draft"), "{text}");
+    assert_eq!(
+        harness.hub.pending_proposal(ALLOWED_CHAT),
+        Some(first.clone())
+    );
+
+    // Nor the changes the user asked the first writer for.
+    let revision = harness.hub.request_revision(&first.id, "shorter").unwrap();
+    let (is_error, text) = call(&run, "write_message", write("Mine instead")).await;
+    assert!(is_error, "{text}");
+    assert_eq!(harness.hub.revision(ALLOWED_CHAT), Some(revision));
+    assert!(harness.store.pending_agent_proposals().unwrap().is_empty());
+
+    // The first writer answers them; once the user discards that, the run may write.
+    let (is_error, body) = call(&global, "write_message", write("Shorter")).await;
+    assert!(!is_error, "{body}");
+    assert!(harness.hub.revision(ALLOWED_CHAT).is_none());
+    let second = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(harness.hub.resolve(&second.id, Outcome::Discarded));
+    let (is_error, body) = call(&run, "write_message", write("Mine")).await;
+    assert!(!is_error, "{body}");
+    let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(pending.writer.as_deref(), Some("session:mine"));
+
+    // The other way round too: the global token does not replace the run's draft.
+    let (is_error, text) = call(&global, "write_message", write("Mine instead")).await;
+    assert!(is_error, "{text}");
+    assert_eq!(harness.hub.pending_proposal(ALLOWED_CHAT), Some(pending));
 }
 
 #[tokio::test]
@@ -2222,6 +2278,52 @@ async fn adding_a_reaction_the_user_already_made_is_refused() {
 }
 
 #[tokio::test]
+async fn a_pending_reaction_is_replaced_only_by_the_run_that_proposed_it() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([
+            ("mine".to_owned(), Some("claude".to_owned())),
+            ("other".to_owned(), Some("claude".to_owned())),
+        ]));
+    let mine = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .await;
+    let other = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "other"))
+        .await;
+    let global = harness.client().await;
+    let reaction =
+        |emoji: &str| json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": emoji});
+    let (is_error, body) = call(&mine, "add_reaction", reaction("\u{1F44D}")).await;
+    assert!(!is_error, "{body}");
+    let first = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    for client in [&other, &global] {
+        let (is_error, text) = call(client, "add_reaction", reaction("\u{2764}")).await;
+        assert!(is_error, "{text}");
+        assert!(text.contains("another agent"), "{text}");
+    }
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, first);
+    assert_eq!(pending[0].writer.as_deref(), Some("session:mine"));
+    assert_eq!(
+        harness.store.pending_agent_reactions().unwrap()[0].id,
+        first
+    );
+
+    // The run that proposed it may still change its mind.
+    let (is_error, body) = call(&mine, "add_reaction", reaction("\u{2764}")).await;
+    assert!(!is_error, "{body}");
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0].id,
+        json_of(&body)["proposal_id"].as_str().unwrap()
+    );
+}
+
+#[tokio::test]
 async fn meetings_need_the_permission_and_go_through_review() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
@@ -2333,12 +2435,23 @@ async fn a_meeting_result_reaches_only_the_run_that_proposed_it() {
         events.contains("meeting_resolved") && events.contains("teams.example/new"),
         "{events}"
     );
-    // A later run of the same session asks on a new connection, before it calls any other tool.
+    // A later run of the same session asks on a new connection, before it calls any other tool:
+    // with a run token on /mcp-run, or with the session's own credential on /mcp.
     let continued = harness
         .run_client(&harness.hub.tokens().for_run("acp", "mine"))
         .await;
-    let (_, events) = call(&continued, "wait_for_event", wait).await;
-    assert!(events.contains("teams.example/new"), "{events}");
+    let reconnected = harness
+        .client_with_token(&harness.hub.session_token("mine"))
+        .await;
+    for client in [&continued, &reconnected] {
+        let (_, events) = call(client, "wait_for_event", wait.clone()).await;
+        assert!(events.contains("teams.example/new"), "{events}");
+    }
+    let stranger = harness
+        .client_with_token(&harness.hub.session_token("other"))
+        .await;
+    let (_, events) = call(&stranger, "wait_for_event", wait).await;
+    assert!(!events.contains("teams.example/new"), "{events}");
 }
 
 #[tokio::test]

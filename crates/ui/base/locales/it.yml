@@ -2736,6 +2736,7 @@ agent_run:
   delivered_to: "Consegnato a %{name}"
   delivered_text: La risposta apparirà come bozza in Teams.
   opened_in_terminal: "Sessione aperta nel terminale - invio annullato"
+  feedback_in_terminal: "Questa sessione è aperta in un terminale, quindi l'app non ha inviato le modifiche richieste. Comunicale all'agente nel terminale, oppure scrivi tu il messaggio."
   resuming: "Sessione terminata - ripresa in corso"
   resumed: Ripreso dopo il riavvio
   action_gone: Questa azione non esiste più
@@ -2748,6 +2749,7 @@ agent_run:
   not_from_app: "Questa sessione non è stata avviata dall'app; aprila nel terminale"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Si riattiva alle %{time} - %{reason}"
+  wakeup_held: "Riattivazione delle %{time} in sospeso - la sessione è aperta nel terminale. Per eseguirla, chiudi il terminale e invia qui un messaggio alla sessione - %{reason}"
   revision_requested: "Modifiche richieste - %{feedback}"
   woke_up: "Riattivato - %{reason}"
   age_now: ora

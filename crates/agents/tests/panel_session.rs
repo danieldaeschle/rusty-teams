@@ -1271,12 +1271,15 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         other => panic!("expected completed action, got {other:?}"),
     }
     let mut reported = Vec::new();
+    let mut prompt_sent = false;
     while let Ok(update) = rx_k.try_recv() {
+        prompt_sent |= update == RunUpdate::PromptSent;
         if let RunUpdate::Event(RunEvent::SessionId(id)) = update {
             reported.push(id);
         }
     }
     assert_eq!(reported, ["acp-session-99"]);
+    assert!(prompt_sent);
 
     // A session the agent cannot load again is not reported as one to resume.
     let no_load_profile = AgentProfile {
@@ -1292,6 +1295,16 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         None,
     )
     .unwrap();
+    // Nor is a continuation it cannot load said to have its prompt: the app keeps what it carries.
+    let mut unloadable_plan = no_load_plan.clone();
+    unloadable_plan.acp.as_mut().unwrap().resume_session_id = Some("acp-session-99".to_owned());
+    let (tx_ul, mut rx_ul) = mpsc::unbounded_channel();
+    let (_stop_ul, stop_rx_ul) = oneshot::channel();
+    let unloadable_out = run(unloadable_plan, OutputFormat::Acp, tx_ul, stop_rx_ul).await;
+    assert!(matches!(unloadable_out.status, RunStatus::Failed { .. }));
+    while let Ok(update) = rx_ul.try_recv() {
+        assert_ne!(update, RunUpdate::PromptSent);
+    }
     let (tx_nl, mut rx_nl) = mpsc::unbounded_channel();
     let (_stop_nl, stop_rx_nl) = oneshot::channel();
     let no_load_out = run(no_load_plan, OutputFormat::Acp, tx_nl, stop_rx_nl).await;

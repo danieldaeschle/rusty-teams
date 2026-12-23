@@ -696,11 +696,16 @@ pub fn open_session_invocation(
         cwd: working_directory(profile, &action.working_dir),
         ..Values::default()
     };
-    let mut tokens = split_command(&profile.open_session_command)
+    let template = split_command(&profile.open_session_command);
+    let mut tokens = template
         .iter()
         .map(|token| render(token, &values))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter();
+        .collect::<Result<Vec<_>, _>>()?;
+    // The session is in the distro the agent's launch names, which may not be the default one.
+    if let Some(at) = wsl_distro_position(&template, &profile.environment) {
+        tokens.splice(at..at, wsl_prefix(&profile.environment));
+    }
+    let mut tokens = tokens.into_iter();
     let program = tokens.next().ok_or(InvocationError::EmptyCommand)?;
     let args: Vec<String> = tokens.collect();
     Ok(Invocation {
@@ -710,6 +715,32 @@ pub fn open_session_invocation(
         stdin: None,
         env: Vec::new(),
     })
+}
+
+/// Where a terminal command gets the distro of a WSL agent: right after the `wsl.exe` it starts
+/// (after a leading `~`, which stays first). `None` when the agent does not run in WSL,
+/// the command starts no `wsl.exe`, or chooses a distro itself, which is then kept. Looked up in
+/// the command as written, so a folder that `{cwd}` renders is never taken for the program.
+fn wsl_distro_position(template: &[String], environment: &Environment) -> Option<usize> {
+    if !matches!(environment, Environment::Wsl { .. }) {
+        return None;
+    }
+    let wsl = template
+        .iter()
+        .position(|token| crate::panel_session::normalized_program(token) == "wsl")?;
+    let options = &template[wsl + 1..];
+    // wsl.exe's own options end where the Linux command starts.
+    let own = options
+        .iter()
+        .position(|token| matches!(token.as_str(), "-e" | "--exec" | "--"))
+        .unwrap_or(options.len());
+    if options[..own]
+        .iter()
+        .any(|token| token == "-d" || token.starts_with("--distribution"))
+    {
+        return None;
+    }
+    Some(wsl + 1 + usize::from(options.first().is_some_and(|token| token == "~")))
 }
 
 pub fn version_check_invocation(profile: &AgentProfile) -> Invocation {
@@ -1127,6 +1158,104 @@ mod tests {
                 "exec claude --resume sid-4"
             ]
             .map(String::from)
+        );
+    }
+
+    #[test]
+    fn open_session_opens_the_distro_the_agent_is_launched_in() {
+        let mut action = AgentAction::build_this("claude");
+        action.working_dir = action.working_dir_for_session("sid-4");
+        let mut profile = AgentProfile::claude_wsl();
+        profile.environment = Environment::Wsl {
+            distro: Some("Debian".to_string()),
+        };
+        // The launch names the distro, and the preset does not: without it the terminal would
+        // open the default one, which has no such session.
+        let launch = build_invocation(&profile, &action, "", "sid-4", None, None).unwrap();
+        assert_eq!(launch.run.args[..2], ["-d", "Debian"].map(String::from));
+        let invocation = open_session_invocation(&profile, &action, "sid-4").unwrap();
+        assert_eq!(invocation.program, "wt.exe");
+        assert_eq!(
+            invocation.args,
+            [
+                "wsl.exe",
+                "-d",
+                "Debian",
+                "--cd",
+                "~/.rusty-teams/build/sid-4",
+                "-e",
+                "sh",
+                "-lc",
+                "exec claude --resume sid-4"
+            ]
+            .map(String::from)
+        );
+        let args = |command: &str, environment: Environment, working_dir: &str| {
+            let profile = AgentProfile {
+                open_session_command: command.to_owned(),
+                environment,
+                ..profile.clone()
+            };
+            let action = AgentAction {
+                working_dir: working_dir.to_owned(),
+                ..action.clone()
+            };
+            open_session_invocation(&profile, &action, "sid-4")
+                .unwrap()
+                .args
+        };
+        let debian = || profile.environment.clone();
+        // A command that chooses a distro itself keeps its choice.
+        assert_eq!(
+            args(
+                "wt.exe wsl.exe -d Ubuntu -e claude --resume {session_id}",
+                debian(),
+                "~"
+            ),
+            [
+                "wsl.exe", "-d", "Ubuntu", "-e", "claude", "--resume", "sid-4"
+            ]
+            .map(String::from)
+        );
+        assert_eq!(
+            args("wsl.exe --distribution Ubuntu -e claude", debian(), "~"),
+            ["--distribution", "Ubuntu", "-e", "claude"].map(String::from)
+        );
+        // `~` stays first, and a `-d` of the Linux command is not wsl.exe's.
+        assert_eq!(
+            args(
+                r"C:\Windows\System32\wsl.exe ~ -e claude -d x",
+                debian(),
+                "~"
+            ),
+            ["~", "-d", "Debian", "-e", "claude", "-d", "x"].map(String::from)
+        );
+        // A folder named like the program is not taken for it.
+        assert_eq!(
+            args(
+                "wt.exe -d {cwd} wsl.exe -e claude",
+                debian(),
+                "/home/me/wsl"
+            ),
+            [
+                "-d",
+                "/home/me/wsl",
+                "wsl.exe",
+                "-d",
+                "Debian",
+                "-e",
+                "claude"
+            ]
+            .map(String::from)
+        );
+        // Nothing is added to a command that starts no wsl.exe, nor for an agent on the host.
+        assert_eq!(
+            args("kitty claude --resume {session_id}", debian(), "~"),
+            ["claude", "--resume", "sid-4"].map(String::from)
+        );
+        assert_eq!(
+            args("wt.exe wsl.exe -e claude", Environment::Host, "/work"),
+            ["wsl.exe", "-e", "claude"].map(String::from)
         );
     }
 

@@ -20,6 +20,12 @@ pub const PANEL_TURNS_LIMIT: usize = 50;
 /// Reset fences are tiny and kept far longer than transcripts, so a transcript evicted by
 /// [`PANEL_SESSIONS_LIMIT`] still remembers that New chat cleared it.
 pub const PANEL_GENERATIONS_LIMIT: usize = 1000;
+/// Fences that still name a session handed to a terminal are counted apart from the resets, so
+/// New chat in other chats never pushes one out: once the transcript is evicted, the fence is all
+/// that lets the panel offer Continue here after a restart. Past this many outstanding handoffs
+/// the oldest fence is dropped, and that chat's panel no longer knows its session went to a
+/// terminal (the terminal keeps the session).
+pub const PANEL_HANDOFF_FENCES_LIMIT: usize = 1000;
 
 static PANEL_SESSIONS_LOCK: Mutex<()> = Mutex::new(());
 /// Counts stored New chat resets, under [`PANEL_SESSIONS_LOCK`].
@@ -284,7 +290,16 @@ fn panel_generations_json(
             .cmp(&kept(left))
             .then(right.updated_at.cmp(&left.updated_at))
     });
-    generations.truncate(PANEL_GENERATIONS_LIMIT);
+    // Resets and outstanding handoffs are trimmed apart, newest first in each.
+    let (mut resets, mut handoffs) = (0, 0);
+    generations.retain(|entry| {
+        let (count, limit) = match entry.handoff_session_id {
+            Some(_) => (&mut handoffs, PANEL_HANDOFF_FENCES_LIMIT),
+            None => (&mut resets, PANEL_GENERATIONS_LIMIT),
+        };
+        *count += 1;
+        *count <= limit
+    });
     serde_json::to_string(&generations).map_err(|error| error.to_string())
 }
 
@@ -501,11 +516,15 @@ pub fn commit_panel_handoff(
 /// `None`, so rollback can never undo a New chat or overwrite a newer session saved by another
 /// pane. Restores `previous_handoff_session_id` if an earlier handoff marker existed on the same
 /// generation.
+///
+/// `transcript` is the write the commit stored (the view's turns and destination). When newer
+/// records evicted the transcript since and only the fence names the session, a rollback that
+/// restores the session stores it again with that transcript, as Continue here does: clearing
+/// the fence alone would leave nothing that names the session after a restart.
 #[allow(clippy::too_many_arguments)]
 pub fn rollback_panel_handoff(
     store: &Store,
-    conversation_id: &str,
-    agent_id: &str,
+    transcript: PanelSessionWrite,
     generation: u64,
     session_id: &str,
     handoff_number: u64,
@@ -513,17 +532,19 @@ pub fn rollback_panel_handoff(
     restore_context_sent: bool,
     previous_handoff_session_id: Option<&str>,
 ) -> Result<Option<SavedPanelSession>, String> {
+    let conversation_id = transcript.conversation_id.clone();
+    let agent_id = transcript.agent_id.clone();
     rollback_handoff(
         store,
-        conversation_id,
-        agent_id,
+        &conversation_id,
+        &agent_id,
         generation,
         session_id,
         handoff_number,
         restore_session,
         restore_context_sent,
         previous_handoff_session_id,
-        None,
+        transcript,
     )
 }
 
@@ -551,7 +572,7 @@ pub fn take_back_panel_session(
         true,
         true,
         None,
-        Some(transcript),
+        transcript,
     )
 }
 
@@ -566,7 +587,7 @@ fn rollback_handoff(
     restore_session: bool,
     restore_context_sent: bool,
     previous_handoff_session_id: Option<&str>,
-    transcript: Option<PanelSessionWrite>,
+    transcript: PanelSessionWrite,
 ) -> Result<Option<SavedPanelSession>, String> {
     let _guard = PANEL_SESSIONS_LOCK
         .lock()
@@ -592,8 +613,9 @@ fn rollback_handoff(
             handoff_session_id: previous_handoff_session_id.map(str::to_owned),
             handoff_number,
         };
-        if restore_session && let Some(mut write) = transcript {
+        if restore_session {
             // With only the fence cleared, nothing would name the session after a restart.
+            let mut write = transcript;
             write.session_id = SessionIdWrite::Set(session_id.to_owned());
             write.context_sent = write.context_sent || restore_context_sent;
             write.handoff = HandoffWrite::Keep;
@@ -1734,8 +1756,7 @@ mod tests {
         // Nor does it bring back a fence a rollback cleared.
         let rolled_back = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             0,
             "sid-2",
             second.handoff_number,
@@ -1843,8 +1864,7 @@ mod tests {
 
         let taken = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             0,
             "sid-1",
             loaded.handoff_number,
@@ -1908,8 +1928,7 @@ mod tests {
         // Nor does a late rollback of the first handoff.
         let late = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             0,
             "sid-1",
             earlier.saved.handoff_number,
@@ -2021,6 +2040,87 @@ mod tests {
     }
 
     #[test]
+    fn new_chat_elsewhere_does_not_push_out_a_handoff_only_the_fence_names() {
+        let store = Store::open_in_memory().unwrap();
+        let first = turn("t1", "Q1", "A1");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+        let handoff = commit_panel_handoff(&store, detach("sid-1"), "sid-1")
+            .unwrap()
+            .saved
+            .handoff_number;
+        evict_all(&store);
+
+        // Since the handoff, New chat ran in more other chats than the reset fences hold.
+        let later = Utc::now() + chrono::Duration::seconds(1);
+        let fence = |conversation_id: String, handoff_session_id: Option<String>| PanelGeneration {
+            conversation_id,
+            agent_id: "claude".to_owned(),
+            generation: 1,
+            handoff_session_id,
+            handoff_number: 1,
+            updated_at: later,
+        };
+        let mut fences = try_load_panel_generations(&store).unwrap();
+        fences.extend(
+            (0..PANEL_GENERATIONS_LIMIT).map(|index| fence(format!("reset-{index}"), None)),
+        );
+        store
+            .set_meta(
+                PANEL_GENERATIONS_KEY,
+                &serde_json::to_string(&fences).unwrap(),
+            )
+            .unwrap();
+        reset_panel_session(&store, "chat-new", "claude", 1, None, 0).unwrap();
+        let fences = try_load_panel_generations(&store).unwrap();
+        assert_eq!(fences.len(), PANEL_GENERATIONS_LIMIT + 1);
+
+        // After a restart the panel still knows the handoff, and Continue here resumes it.
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.handoff_session_id.as_deref(), Some("sid-1"));
+        assert_eq!(found.handoff_number, handoff);
+        let taken = take_back_panel_session(
+            &store,
+            write(0, SessionIdWrite::Keep, &[first], &[]),
+            "sid-1",
+            found.handoff_number,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+
+        // Outstanding handoffs have a cap of their own, so the list stays bounded.
+        let mut fences = try_load_panel_generations(&store).unwrap();
+        fences.extend(
+            (0..=PANEL_HANDOFF_FENCES_LIMIT)
+                .map(|index| fence(format!("handed-{index}"), Some(format!("sid-{index}")))),
+        );
+        store
+            .set_meta(
+                PANEL_GENERATIONS_KEY,
+                &serde_json::to_string(&fences).unwrap(),
+            )
+            .unwrap();
+        reset_panel_session(&store, "chat-newer", "claude", 1, None, 0).unwrap();
+        let fences = try_load_panel_generations(&store).unwrap();
+        let handed_off = fences
+            .iter()
+            .filter(|entry| entry.handoff_session_id.is_some())
+            .count();
+        assert_eq!(handed_off, PANEL_HANDOFF_FENCES_LIMIT);
+        assert_eq!(fences.len() - handed_off, PANEL_GENERATIONS_LIMIT);
+        assert_eq!(panel_generation(&fences, "chat-newer", "claude"), Some(1));
+    }
+
+    #[test]
     fn a_failed_launch_keeps_the_earlier_handoff_after_the_record_is_evicted() {
         let store = Store::open_in_memory().unwrap();
         for id in ["sid-1", "sid-2"] {
@@ -2038,8 +2138,7 @@ mod tests {
         assert_eq!(commit.previous_handoff_session_id.as_deref(), Some("sid-1"));
         let restored = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             0,
             "sid-2",
             commit.saved.handoff_number,
@@ -2051,6 +2150,113 @@ mod tests {
         .unwrap();
         assert_eq!(restored.session_id.as_deref(), Some("sid-2"));
         assert_eq!(restored.handoff_session_id.as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn a_failed_launch_after_the_record_is_evicted_stores_the_session_again() {
+        let store = Store::open_in_memory().unwrap();
+        let first = turn("t1", "Q1", "A1");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+        // The write the pane commits, which it keeps for the rollback.
+        let mut handoff = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-1".to_owned(),
+            },
+            &[first],
+            &[],
+        );
+        handoff.handoff = HandoffWrite::Set("sid-1".to_owned());
+        handoff.context_sent = false;
+        let commit = commit_panel_handoff(&store, handoff.clone(), "sid-1").unwrap();
+        assert!(commit.fenced && commit.detached_session);
+        // Newer records evicted the transcript before the launch failed: only the fence names
+        // the session.
+        evict_all(&store);
+
+        // A rollback of another handoff of the session, or of another generation, takes nothing.
+        let other = rollback_panel_handoff(
+            &store,
+            handoff.clone(),
+            0,
+            "sid-1",
+            commit.saved.handoff_number + 1,
+            true,
+            true,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(other.session_id, None);
+        assert_eq!(other.handoff_session_id.as_deref(), Some("sid-1"));
+        let stale = rollback_panel_handoff(
+            &store,
+            handoff.clone(),
+            1,
+            "sid-1",
+            commit.saved.handoff_number,
+            true,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(stale, None);
+
+        let restored = rollback_panel_handoff(
+            &store,
+            handoff.clone(),
+            0,
+            "sid-1",
+            commit.saved.handoff_number,
+            commit.detached_session,
+            true,
+            commit.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored.session_id.as_deref(), Some("sid-1"));
+        assert!(restored.context_sent);
+        assert_eq!(restored.handoff_session_id, None);
+
+        // A restart resumes the session with its transcript, and the fence no longer holds it.
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.session_id.as_deref(), Some("sid-1"));
+        assert_eq!(found.handoff_session_id, None);
+        assert_eq!(prompts(&found), ["Q1"]);
+        let generations = try_load_panel_generations(&store).unwrap();
+        assert_eq!(
+            panel_fence(&generations, "chat-1", "claude").map(|fence| fence.handoff_session_id),
+            Some(None)
+        );
+
+        // A rollback that does not restore the session (its commit had not detached it) only
+        // clears the marker: no record is stored.
+        let commit = commit_panel_handoff(&store, handoff.clone(), "sid-1").unwrap();
+        evict_all(&store);
+        rollback_panel_handoff(
+            &store,
+            handoff,
+            0,
+            "sid-1",
+            commit.saved.handoff_number,
+            false,
+            true,
+            None,
+        )
+        .unwrap();
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.session_id, None);
+        assert_eq!(found.handoff_session_id, None);
+        assert_eq!(found.revision, 0);
     }
 
     #[test]
@@ -2093,18 +2299,24 @@ mod tests {
         assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-1"));
         assert_eq!(prompts(&saved), ["Q2"]);
 
-        // Rolling the handoff back clears the marker from the fence too.
+        // Rolling the handoff back clears the marker from the fence too, and stores the session
+        // again: nothing else would name it after a restart.
         evict_all(&store);
         let handoff = commit.saved.handoff_number;
         rollback_panel_handoff(
-            &store, "chat-1", "claude", 0, "sid-1", handoff, true, false, None,
+            &store,
+            write(0, SessionIdWrite::Keep, &[], &[]),
+            0,
+            "sid-1",
+            handoff,
+            true,
+            false,
+            None,
         )
         .unwrap();
         let found = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(found.handoff_session_id, None);
-        // Without a transcript, only the marker is cleared: no record is stored.
-        assert_eq!(found.session_id, None);
-        assert_eq!(found.revision, 0);
+        assert_eq!(found.session_id.as_deref(), Some("sid-1"));
         let again = upsert_panel_session(
             &store,
             write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
@@ -2226,8 +2438,7 @@ mod tests {
 
         let after_rollback = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             commit_t.saved.generation,
             "sid-S",
             commit_t.saved.handoff_number,
@@ -2257,8 +2468,7 @@ mod tests {
 
         let restored = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             commit_real.saved.generation,
             "sid-T",
             commit_real.saved.handoff_number,
@@ -2305,8 +2515,7 @@ mod tests {
         );
         let restored_t2 = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(0, SessionIdWrite::Keep, &[], &[]),
             0,
             "sid-T2",
             commit_t2.saved.handoff_number,
@@ -2342,7 +2551,14 @@ mod tests {
         .unwrap();
         let again = commit_again.saved.handoff_number;
         let kept_u = rollback_panel_handoff(
-            &store, "chat-1", "claude", 0, "sid-T2", again, true, true, None,
+            &store,
+            write(0, SessionIdWrite::Keep, &[], &[]),
+            0,
+            "sid-T2",
+            again,
+            true,
+            true,
+            None,
         )
         .unwrap()
         .unwrap();
@@ -2352,7 +2568,14 @@ mod tests {
         // Case 4: New chat advances generation: rollback is a complete no-op.
         reset_panel_session(&store, "chat-1", "claude", 9, None, 0).unwrap();
         let kept_reset = rollback_panel_handoff(
-            &store, "chat-1", "claude", 0, "sid-T2", again, true, true, None,
+            &store,
+            write(0, SessionIdWrite::Keep, &[], &[]),
+            0,
+            "sid-T2",
+            again,
+            true,
+            true,
+            None,
         )
         .unwrap()
         .unwrap();
@@ -2377,8 +2600,7 @@ mod tests {
         assert!(commit_evicted.detached_session);
         let restored_evicted = rollback_panel_handoff(
             &store,
-            "chat-1",
-            "claude",
+            write(9, SessionIdWrite::Keep, &[], &[]),
             9,
             "sid-evicted",
             commit_evicted.saved.handoff_number,

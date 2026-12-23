@@ -1446,6 +1446,7 @@ pub(crate) async fn run_actor(
                     AcpPermissionPolicy::PanelReadOnly,
                     None,
                     false,
+                    None,
                 )
                 .await;
                 let turn_accepted = matches!(outcome, PanelTurnOutcome::Completed { .. })
@@ -1527,6 +1528,8 @@ fn failed_turn(
     )
 }
 
+/// `prompt_sent` hears [`RunUpdate::PromptSent`] once the prompt is written to the agent.
+#[allow(clippy::too_many_arguments)]
 async fn run_single_turn(
     proc: &mut AcpProcess,
     prompt: &str,
@@ -1535,6 +1538,7 @@ async fn run_single_turn(
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
     allow_wakeups: bool,
+    prompt_sent: Option<&mpsc::UnboundedSender<RunUpdate>>,
 ) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
@@ -1552,7 +1556,12 @@ async fn run_single_turn(
         )
         .await
     {
-        Ok(id) => id,
+        Ok(id) => {
+            if let Some(updates) = prompt_sent {
+                let _ = updates.send(RunUpdate::PromptSent);
+            }
+            id
+        }
         Err(WriteInterrupt::Interrupted { should_exit }) => {
             let _ = events.send(PanelSessionEvent::TurnInterrupted);
             return (
@@ -2194,6 +2203,8 @@ pub(crate) async fn run_oneshot_action(
 
     let (panel_tx, mut panel_rx) = mpsc::unbounded_channel();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+    // Until the prompt is sent, the app keeps what it carries (a wakeup, feedback on a draft).
+    let prompt_sent = events.clone();
     let forward = tokio::spawn(async move {
         while let Some(event) = panel_rx.recv().await {
             match event {
@@ -2233,8 +2244,10 @@ pub(crate) async fn run_oneshot_action(
         policy,
         allowed_root,
         supports_load,
+        Some(&prompt_sent),
     )
     .await;
+    drop(prompt_sent);
     drop(cmd_tx);
     drop(panel_tx);
     if let Some(bridge) = stop_bridge {

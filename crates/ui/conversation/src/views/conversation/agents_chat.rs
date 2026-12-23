@@ -92,6 +92,8 @@ struct PendingHandoffRollback {
     restore_session: bool,
     restore_context_sent: bool,
     previous_handoff_session_id: Option<String>,
+    /// What the commit stored, stored again with the session if only the fence still names it.
+    transcript: PanelSessionWrite,
 }
 
 /// Native panel sessions, keyed by `(agent id, session id)` and shared by the main window and
@@ -727,6 +729,9 @@ pub(super) struct AgentsChatPane {
     /// The last write queued before a question read the store, and the revision it read. A
     /// result of such a write with an older revision lacks what that read brought in.
     refreshed_revision: Option<(u64, u64)>,
+    /// The last queued write whose result the pane reconciled. Each result comes back on a task
+    /// of its own, so an older write's result can arrive after it, lacking what it stored.
+    reconciled_seq: Option<u64>,
     live_session: Option<LivePanelSession>,
     /// Sessions shut down but maybe still tearing down, with the native session each one ran.
     /// Shut-down actors still tearing down: the session each ran, its agent, and its handle.
@@ -1050,8 +1055,7 @@ impl ConversationView {
         let store = self.app.read(cx).store.clone();
         if let Ok(restored) = rollback_panel_handoff(
             &store,
-            chat_id,
-            agent_id,
+            pending.transcript,
             pending.generation,
             &pending.session_id,
             pending.handoff_number,
@@ -1558,6 +1562,8 @@ impl ConversationView {
                         })
                         .collect(),
                 };
+                // A rollback stores it again if newer records evict the transcript meanwhile.
+                let transcript = write.clone();
                 let (result_tx, result_rx) = tokio::sync::oneshot::channel();
                 let commit_store = store.clone();
                 let expected_sid = session_id.clone();
@@ -1576,11 +1582,12 @@ impl ConversationView {
                     chat_id,
                     loaded_agent,
                     restore_context_sent,
+                    transcript,
                     result_rx,
                 ))
             });
 
-            let Some((store, chat_id, loaded_agent, restore_context_sent, result_rx)) =
+            let Some((store, chat_id, loaded_agent, restore_context_sent, transcript, result_rx)) =
                 (match detach_rx {
                     Ok(Some(tuple)) => Some(tuple),
                     Ok(None) => None,
@@ -1677,8 +1684,7 @@ impl ConversationView {
             // handoff is cancelled before launch (agent/chat switch, pane close, sibling reset)
             // or launch fails immediately, conditionally roll back only what this commit changed.
             let rollback_store = store.clone();
-            let rollback_chat = chat_id.clone();
-            let rollback_agent = loaded_agent.clone();
+            let rollback_transcript = transcript.clone();
             let rollback_sid = session_id.clone();
             let commit_gen = commit.saved.generation;
             let commit_number = commit.saved.handoff_number;
@@ -1720,8 +1726,7 @@ impl ConversationView {
                             Box::new(move || {
                                 let _ = tx.send(rollback_panel_handoff(
                                     &rollback_store,
-                                    &rollback_chat,
-                                    &rollback_agent,
+                                    rollback_transcript,
                                     commit_gen,
                                     &rollback_sid,
                                     commit_number,
@@ -1747,8 +1752,7 @@ impl ConversationView {
                             Box::new(move || {
                                 let _ = tx.send(rollback_panel_handoff(
                                     &rollback_store,
-                                    &rollback_chat,
-                                    &rollback_agent,
+                                    rollback_transcript,
                                     commit_gen,
                                     &rollback_sid,
                                     commit_number,
@@ -1803,15 +1807,13 @@ impl ConversationView {
                     // not left fenced with no terminal launched.
                     let res = if fenced {
                         let bg_store = store.clone();
-                        let bg_chat = chat_id.clone();
-                        let bg_agent = loaded_agent.clone();
+                        let bg_transcript = transcript.clone();
                         let bg_sid = session_id.clone();
                         let bg_prev_handoff = previous_handoff.clone();
                         runtime::spawn(async move {
                             rollback_panel_handoff(
                                 &bg_store,
-                                &bg_chat,
-                                &bg_agent,
+                                bg_transcript,
                                 commit_gen,
                                 &bg_sid,
                                 commit_number,
@@ -1887,6 +1889,7 @@ impl ConversationView {
                         restore_session: detached_session,
                         restore_context_sent,
                         previous_handoff_session_id: previous_handoff,
+                        transcript,
                     };
                     let notice = if launch_failed {
                         tr_with(
@@ -2749,6 +2752,7 @@ impl ConversationView {
         pane.retire_after_turn = None;
         pane.loaded_snapshot_seq = None;
         pane.refreshed_revision = None;
+        pane.reconciled_seq = None;
         pane.seen_message_ids.clear();
         match saved {
             Some(saved) => {
@@ -2894,6 +2898,17 @@ impl ConversationView {
         {
             return;
         }
+        // The writes run in the order they were queued, but each result reaches the pane on a
+        // task of its own: a newer write's result can come first. This older one lacks what the
+        // newer write stored and would drop it from the pane.
+        if self
+            .agents_chat
+            .reconciled_seq
+            .is_some_and(|reconciled| seq < reconciled)
+        {
+            return;
+        }
+        self.agents_chat.reconciled_seq = Some(seq);
         self.reconcile_with_commit(committed);
         cx.notify();
     }
@@ -2973,7 +2988,9 @@ impl ConversationView {
             && pane.session_id.is_some()
             && pane.session_id == pane.stored_session_id
             && committed.session_id != pane.session_id;
-        if !observing_while_running {
+        // A fence-only read keeps the session the view last saw stored, as a read of nothing does:
+        // its next save only reports that session, and it follows one a sibling stores since.
+        if !observing_while_running && !evicted {
             pane.stored_session_id = committed.session_id.clone();
         }
         if pane.detached_session.is_some() && committed.session_id != pane.detached_session {
@@ -4070,6 +4087,26 @@ impl ConversationView {
                 }
                 self.agents_chat.sent_initial_context = false;
                 self.agents_chat.seen_message_ids.clear();
+                // The session the agent starts instead is the chat's first again. A sibling pane
+                // that follows the detach has no session to wait on, so this turn reserves the
+                // start until it settles, as a question starting the first session does (a turn
+                // that holds it already keeps it). Not an actor from before a New chat in another
+                // pane: its session is not adopted.
+                let predates_reset =
+                    self.agents_chat.live_session.as_ref().is_some_and(|live| {
+                        live.store_generation != self.agents_chat.store_generation
+                    });
+                if self.is_agents_chat_busy() && !predates_reset {
+                    let pane_id = cx.entity_id();
+                    cx.default_global::<PanelSessionRegistry>()
+                        .active_turns
+                        .entry(PanelSessionRegistry::start_key(
+                            chat_id,
+                            agent_id,
+                            self.agents_chat.store_generation,
+                        ))
+                        .or_insert((pane_id, turn_token));
+                }
             }
             agents::PanelSessionEvent::Step(step) => {
                 if let Some(turn) = self
@@ -5512,6 +5549,57 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_pane_whose_record_was_evicted_follows_a_session_a_sibling_stored_since(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let set = |session_id: &str| {
+            upsert_panel_session(
+                &store,
+                PanelSessionWrite {
+                    conversation_id: "chat".to_owned(),
+                    agent_id: "mine".to_owned(),
+                    generation: 1,
+                    session_id: SessionIdWrite::Set(session_id.to_owned()),
+                    context_sent: true,
+                    handoff: HandoffWrite::Keep,
+                    destination: None,
+                    destination_version: 0,
+                    turns: Vec::new(),
+                },
+            )
+            .unwrap()
+        };
+        // New chat stored a fence for the key, apart from its record; then this pane saved sid-s.
+        crate::agents::store::reset_panel_session(&store, "chat", "mine", 1, None, 0).unwrap();
+        set("sid-s");
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(("chat".to_owned(), "mine".to_owned()));
+                this.agents_chat.store_generation = 1;
+                this.agents_chat.session_id = Some("sid-s".to_owned());
+                this.agents_chat.stored_session_id = Some("sid-s".to_owned());
+
+                // Newer records pushed the record out, and only its fence is left. The pane keeps
+                // the session it last saw stored, so its next save only reports sid-s.
+                store.set_meta("agents.panel_sessions", "[]").unwrap();
+                this.refresh_agents_chat_from_store(cx);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-s"));
+                assert_eq!(this.agents_chat.stored_session_id.as_deref(), Some("sid-s"));
+
+                // A sibling stored another session since: the pane follows it instead of saving
+                // sid-s over it.
+                set("sid-t");
+                this.refresh_agents_chat_from_store(cx);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-t"));
+                assert_eq!(this.agents_chat.stored_session_id.as_deref(), Some("sid-t"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn an_older_save_result_keeps_the_answers_a_question_read_since(cx: &mut TestAppContext) {
         let _guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
@@ -5574,6 +5662,72 @@ mod tests {
                 let later = save(&["a", "x"], &["b"]);
                 this.apply_panel_commit(&key, 2, epoch, Ok(later), cx);
                 assert_eq!(ids(this), ["a", "x", "b"]);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_save_result_that_arrives_after_a_newer_one_keeps_its_answer(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        let key = (chat_id.clone(), "mine".to_owned());
+        let save = |committed: &[&str], started: &[&str]| {
+            let turns = committed
+                .iter()
+                .map(|id| (id, true))
+                .chain(started.iter().map(|id| (id, false)))
+                .map(|(id, committed)| PanelTurnWrite {
+                    turn: saved_turn(id, id),
+                    committed,
+                })
+                .collect();
+            upsert_panel_session(
+                &store,
+                PanelSessionWrite {
+                    conversation_id: chat_id.clone(),
+                    agent_id: "mine".to_owned(),
+                    generation: 0,
+                    session_id: SessionIdWrite::Keep,
+                    context_sent: false,
+                    handoff: HandoffWrite::Keep,
+                    destination: None,
+                    destination_version: 0,
+                    turns,
+                },
+            )
+            .unwrap()
+        };
+        // Write 1 is stored while the second answer still runs (say, the save when its session
+        // is ready), write 2 when that answer is done.
+        let first = save(&[], &["a"]);
+        let second = save(&["a"], &["b"]);
+        let ids = |this: &ConversationView| {
+            this.agents_chat
+                .turns
+                .iter()
+                .map(|turn| turn.id.clone())
+                .collect::<Vec<_>>()
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(key.clone());
+                this.agents_chat.turns = vec![
+                    turn("a", AgentsAnswer::ready("a".to_owned())),
+                    turn("b", AgentsAnswer::ready("b".to_owned())),
+                ];
+                this.agents_chat.next_persist_seq = 2;
+                let epoch = this.agents_chat.generation;
+
+                // The result of write 2 reaches the pane first.
+                this.apply_panel_commit(&key, 2, epoch, Ok(second), cx);
+                assert_eq!(ids(this), ["a", "b"]);
+
+                // The result of write 1 lacks the answer write 2 stored, which stays.
+                this.apply_panel_commit(&key, 1, epoch, Ok(first), cx);
+                assert_eq!(ids(this), ["a", "b"]);
+                assert!(this.agents_chat.turns.iter().all(|turn| turn.committed));
             })
         });
     }
@@ -6283,6 +6437,147 @@ mod tests {
         registry.release_pane_active_turns(pane);
         assert!(!registry.active_turns.contains_key(&new_key));
         assert_eq!(registry.active_turns.get(&other_key), Some(&(other, 10)));
+    }
+
+    #[gpui_kit::test]
+    fn a_sibling_waits_for_the_session_a_turn_starts_in_place_of_one_it_could_not_resume(
+        cx: &mut TestAppContext,
+    ) {
+        use super::{LivePanelSession, SESSION_BUSY_ELSEWHERE_KEY};
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, _store) = agent_mode_view(cx);
+        let _runtime = app_base::runtime::handle().enter();
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        // A pop-out of the same chat.
+        let app = cx.update(|cx| view.read(cx).app.clone());
+        let (_sibling_handle, sibling) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let (pane, generation) = cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                // One-shot actors start no process until they are asked.
+                let session = agents::PanelSession::start(agents::PanelSessionConfig {
+                    profile: agents::AgentProfile {
+                        id: "one-shot".to_owned(),
+                        name: "One shot".to_owned(),
+                        command: "one-shot-agent {prompt}".to_owned(),
+                        ..agents::AgentProfile::default()
+                    },
+                    working_dir: ".".to_owned(),
+                    system_prompt: String::new(),
+                    resume_session_id: Some("sid-old".to_owned()),
+                    model_override: None,
+                    mcp: None,
+                    mcp_config_directory: None,
+                });
+                let interrupt = session.interrupt_handle();
+                this.agents_chat.live_session = Some(LivePanelSession {
+                    chat_id: chat_id.clone(),
+                    agent_id: "mine".to_owned(),
+                    profile: agents::AgentProfile::default(),
+                    model_override: None,
+                    mcp: None,
+                    session: Arc::new(tokio::sync::Mutex::new(session)),
+                    interrupt,
+                    stateful: true,
+                    native_session: Some("sid-old".to_owned()),
+                    store_generation: this.agents_chat.store_generation,
+                    actor: "actor".to_owned(),
+                });
+                this.agents_chat.session_id = Some("sid-old".to_owned());
+                this.agents_chat.turns.push(turn(
+                    "q",
+                    AgentsAnswer::Streaming {
+                        text: String::new(),
+                        step: None,
+                    },
+                ));
+                // As asking did: the turn holds only the session it resumes.
+                let pane = cx.entity_id();
+                cx.default_global::<PanelSessionRegistry>()
+                    .active_turns
+                    .insert(PanelSessionRegistry::key("mine", "sid-old"), (pane, 3));
+
+                // The agent could not resume it and starts a fresh session instead.
+                let generation = this.agents_chat.generation;
+                this.apply_panel_event(
+                    generation,
+                    3,
+                    "q",
+                    &chat_id,
+                    "mine",
+                    agents::PanelSessionEvent::SessionReset,
+                    cx,
+                );
+                assert_eq!(this.agents_chat.session_id, None);
+                assert_eq!(
+                    cx.default_global::<PanelSessionRegistry>()
+                        .active_turns
+                        .get(&PanelSessionRegistry::start_key(
+                            &chat_id,
+                            "mine",
+                            this.agents_chat.store_generation,
+                        )),
+                    Some(&(pane, 3))
+                );
+                (pane, generation)
+            })
+        });
+
+        // A pane that follows the detach has no session: it waits instead of starting a second
+        // one, until the turn settles.
+        let refusal = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                sibling.update(cx, |this, cx| {
+                    this.restore_agents_chat_if_needed(cx);
+                    assert_eq!(this.agents_chat.session_id, None);
+                    let profile = crate::agents::chat_agent_profile(cx).unwrap();
+                    this.agents_chat_refusal(&chat_id, &profile, cx)
+                })
+            })
+        };
+        assert_eq!(refusal(cx), Some(SESSION_BUSY_ELSEWHERE_KEY));
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.settle_agents_chat_failed(generation, 3, "q", "boom".to_owned(), cx);
+            })
+        });
+        assert_eq!(refusal(cx), None);
+
+        // An actor from before a New chat in another pane reserves nothing: its session is not
+        // adopted.
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.store_generation += 1;
+                this.agents_chat.turns.push(turn(
+                    "q2",
+                    AgentsAnswer::Streaming {
+                        text: String::new(),
+                        step: None,
+                    },
+                ));
+                this.apply_panel_event(
+                    generation,
+                    4,
+                    "q2",
+                    &chat_id,
+                    "mine",
+                    agents::PanelSessionEvent::SessionReset,
+                    cx,
+                );
+                assert!(
+                    !cx.default_global::<PanelSessionRegistry>()
+                        .active_turns
+                        .values()
+                        .any(|owner| *owner == (pane, 4))
+                );
+            })
+        });
     }
 
     #[gpui_kit::test]

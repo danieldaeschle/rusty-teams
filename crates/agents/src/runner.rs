@@ -32,6 +32,9 @@ pub enum RunUpdate {
         /// in the first report: a second one brings it, unless the system cannot tell it.
         identity: Option<String>,
     },
+    /// An ACP agent loaded or opened its session and was sent the prompt. A command has the
+    /// prompt once it started.
+    PromptSent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

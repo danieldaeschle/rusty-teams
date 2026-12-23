@@ -2736,6 +2736,7 @@ agent_run:
   delivered_to: "%{name} kişisine teslim edildi"
   delivered_text: Yanıt bir Teams taslağı olarak gelir.
   opened_in_terminal: Oturum bir terminalde açıldı - gönderim iptal edildi
+  feedback_in_terminal: "Bu oturum bir terminalde açık, bu yüzden uygulama istenen değişiklikleri göndermedi. Bunları terminaldeki Agent'a söyleyin veya mesajı kendiniz yazın."
   resuming: Oturum sona erdi - sürdürülüyor
   resumed: Yeniden başlatmadan sonra sürdürüldü
   action_gone: Bu eylem artık yok
@@ -2748,6 +2749,7 @@ agent_run:
   not_from_app: Bu oturum bu uygulamadan başlatılmadı, terminalinizde açın
   wsl_distro: WSL - %{distro}
   wakes_up: "%{time} saatinde uyanır - %{reason}"
+  wakeup_held: "%{time} uyanması beklemede - oturum bir terminalde açık. Çalıştırmak için terminali kapatın ve oturuma buradan bir ileti gönderin - %{reason}"
   revision_requested: "Değişiklik istendi: %{feedback}"
   woke_up: Uyandı - %{reason}
   age_now: şimdi

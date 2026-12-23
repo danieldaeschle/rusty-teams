@@ -28,6 +28,8 @@ const FREE_WRITING_KEY: &str = "mcp.free_writing";
 const REVISIONS_KEY: &str = "mcp.revisions";
 const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
 const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
+const OTHER_WRITERS_CHANGE: &str = "another agent's reaction or change to this message is still pending; wait for its reaction_resolved or message_change_resolved event";
+const OTHER_WRITERS_DRAFT: &str = "another agent's draft, or the changes the user asked it for, is still waiting for the user in this conversation; write again once the user has sent or discarded it";
 
 /// A run started by rusty-teams that asks to be resumed later with `prompt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -776,7 +778,7 @@ impl AgentHub {
         Ok(())
     }
 
-    pub fn add_proposal(&self, new: NewProposal) -> store::Result<Proposal> {
+    pub fn add_proposal(&self, new: NewProposal) -> Result<Proposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
@@ -793,96 +795,63 @@ impl AgentHub {
             created_at: now_millis(),
             direct,
         };
-        self.store.insert_agent_proposal(&AgentProposalRecord {
-            id: proposal.id.clone(),
-            conversation_id: proposal.conversation_id.clone(),
-            reply_to_message_id: proposal.reply_to_message_id.clone(),
-            subject: proposal.subject.clone(),
-            text: proposal.text.clone(),
-            mentions: proposal
-                .mentions
-                .iter()
-                .map(|mention| AgentProposalMention {
-                    user_id: mention.user_id.clone(),
-                    name: mention.name.clone(),
-                })
-                .collect(),
-            images: proposal
-                .images
-                .iter()
-                .map(|image| AttachmentImage {
-                    name: image.name.clone(),
-                    format: image.mime_type.clone(),
-                    bytes: image.bytes.to_vec(),
-                    width: None,
-                    height: None,
-                })
-                .collect(),
-            agent: proposal.agent.clone(),
-            session_id: proposal.session_id.clone(),
-            writer: proposal.writer.clone(),
-            created_at: proposal.created_at,
-            state: PENDING_STATE.to_owned(),
-            resolved_at: None,
-        })?;
-        let mut state = self.lock();
-        let new_writer = scoped_writer(
-            &state,
-            proposal.writer.as_deref(),
-            proposal.session_id.as_deref(),
-        );
-        let replaced = state
-            .revisions
-            .get(&proposal.conversation_id)
-            .and_then(|revision| {
-                let old_writer = scoped_writer(
-                    &state,
-                    revision.writer.as_deref(),
-                    revision.session_id.as_deref(),
-                )?;
-                (Some(&old_writer) != new_writer.as_ref()).then(|| (revision.clone(), old_writer))
-            });
-        self.withdraw_revision(&mut state, &proposal.conversation_id);
-        if let Some((revision, old_writer)) = replaced {
-            push_event(
-                &mut state,
-                EventKind::ProposalResolved {
-                    proposal_id: revision.proposal_id.clone(),
-                    conversation_id: revision.conversation_id.clone(),
-                    outcome: Outcome::Superseded,
-                    feedback: None,
-                },
-            );
-            let seq = state.last_seq;
-            state.outcomes.record(UnseenOutcome {
-                seq,
-                proposal_id: revision.proposal_id,
-                conversation_id: revision.conversation_id,
-                kind: OutcomeKind::Message,
-                outcome: Outcome::Superseded.state().to_owned(),
-                feedback: None,
-                writer: Some(old_writer),
-                agent: revision.agent,
-                session_id: revision.session_id,
-            });
-            self.save_outcomes(&state);
+        // Only its own writer may replace a pending draft or withdraw the changes asked for it.
+        if another_writer_waits(&self.lock(), &proposal) {
+            return Err(OTHER_WRITERS_DRAFT.to_owned());
         }
+        self.store
+            .insert_agent_proposal(&AgentProposalRecord {
+                id: proposal.id.clone(),
+                conversation_id: proposal.conversation_id.clone(),
+                reply_to_message_id: proposal.reply_to_message_id.clone(),
+                subject: proposal.subject.clone(),
+                text: proposal.text.clone(),
+                mentions: proposal
+                    .mentions
+                    .iter()
+                    .map(|mention| AgentProposalMention {
+                        user_id: mention.user_id.clone(),
+                        name: mention.name.clone(),
+                    })
+                    .collect(),
+                images: proposal
+                    .images
+                    .iter()
+                    .map(|image| AttachmentImage {
+                        name: image.name.clone(),
+                        format: image.mime_type.clone(),
+                        bytes: image.bytes.to_vec(),
+                        width: None,
+                        height: None,
+                    })
+                    .collect(),
+                agent: proposal.agent.clone(),
+                session_id: proposal.session_id.clone(),
+                writer: proposal.writer.clone(),
+                created_at: proposal.created_at,
+                state: PENDING_STATE.to_owned(),
+                resolved_at: None,
+            })
+            .map_err(|error| error.to_string())?;
+        let mut state = self.lock();
+        // Another writer may have written here while the draft was being stored.
+        if another_writer_waits(&state, &proposal) {
+            if let Err(error) = self.store.set_agent_proposal_state(
+                &proposal.id,
+                Outcome::Superseded.state(),
+                Some(now_millis()),
+            ) {
+                eprintln!("mcp: could not store proposal state: {error}");
+            }
+            return Err(OTHER_WRITERS_DRAFT.to_owned());
+        }
+        // What this replaces is the same writer's, so it needs no outcome of its own.
+        self.withdraw_revision(&mut state, &proposal.conversation_id);
         if let Some(previous) = state
             .pending
             .insert(proposal.conversation_id.clone(), proposal.clone())
         {
-            let same_writer = scoped_writer(
-                &state,
-                previous.writer.as_deref(),
-                previous.session_id.as_deref(),
-            ) == new_writer;
-            self.finish(
-                &mut state,
-                &previous,
-                Outcome::Superseded,
-                None,
-                same_writer,
-            );
+            self.finish(&mut state, &previous, Outcome::Superseded, None, true);
         }
         let _ = self.ui.send(UiEvent::ProposalChanged(proposal.clone()));
         drop(state);
@@ -1159,13 +1128,25 @@ impl AgentHub {
         };
         let mut state = self.lock();
         let key = reaction_key(&reaction);
-        let replaced = state
-            .pending_reactions
-            .get(&key)
-            .map(|previous| previous.id.as_str());
-        if replaced.is_some_and(|id| state.executing_reactions.contains(id)) {
+        let previous = state.pending_reactions.get(&key);
+        if previous.is_some_and(|previous| state.executing_reactions.contains(&previous.id)) {
             return Err("a message change is already in progress; wait for its result".to_owned());
         }
+        // Only its own writer may replace a pending change; another agent's waits for the user.
+        if previous.is_some_and(|previous| {
+            scoped_writer(
+                &state,
+                previous.writer.as_deref(),
+                previous.session_id.as_deref(),
+            ) != scoped_writer(
+                &state,
+                reaction.writer.as_deref(),
+                reaction.session_id.as_deref(),
+            )
+        }) {
+            return Err(OTHER_WRITERS_CHANGE.to_owned());
+        }
+        let replaced = previous.map(|previous| previous.id.as_str());
         self.store
             .replace_agent_reaction(
                 &AgentReactionRecord {
@@ -1199,21 +1180,8 @@ impl AgentHub {
             )
             .map_err(|error| error.to_string())?;
         if let Some(previous) = state.pending_reactions.insert(key, reaction.clone()) {
-            let same_writer = scoped_writer(
-                &state,
-                previous.writer.as_deref(),
-                previous.session_id.as_deref(),
-            ) == scoped_writer(
-                &state,
-                reaction.writer.as_deref(),
-                reaction.session_id.as_deref(),
-            );
-            self.finish_reaction(
-                &mut state,
-                &previous,
-                ReactionOutcome::Superseded,
-                same_writer,
-            );
+            // Its own writer replaced it, so it needs no outcome of its own.
+            self.finish_reaction(&mut state, &previous, ReactionOutcome::Superseded, true);
         }
         let _ = self
             .ui
@@ -1714,6 +1682,27 @@ fn scoped_writer(
             .filter(|session_id| state.app_sessions.contains_key(*session_id))
             .map(|session_id| format!("session:{session_id}"))
     })
+}
+
+/// A draft or requested change of another writer waits in the conversation of `proposal`.
+fn another_writer_waits(state: &HubState, proposal: &Proposal) -> bool {
+    let writer = scoped_writer(
+        state,
+        proposal.writer.as_deref(),
+        proposal.session_id.as_deref(),
+    );
+    let pending = state
+        .pending
+        .get(&proposal.conversation_id)
+        .map(|pending| (pending.writer.as_deref(), pending.session_id.as_deref()));
+    let revision = state
+        .revisions
+        .get(&proposal.conversation_id)
+        .map(|revision| (revision.writer.as_deref(), revision.session_id.as_deref()));
+    pending
+        .into_iter()
+        .chain(revision)
+        .any(|(other, session_id)| scoped_writer(state, other, session_id) != writer)
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
@@ -2306,16 +2295,36 @@ mod tests {
         .unwrap()
     }
 
+    fn try_write_as(
+        hub: &AgentHub,
+        conversation_id: &str,
+        writer: &str,
+    ) -> Result<Proposal, String> {
+        hub.add_proposal(NewProposal {
+            conversation_id: conversation_id.to_owned(),
+            text: "mine instead".to_owned(),
+            writer: Some(writer.to_owned()),
+            ..NewProposal::default()
+        })
+    }
+
     #[test]
-    fn a_draft_from_another_writer_tells_the_first_its_feedback_was_superseded() {
-        let (hub, _ui, _store) = hub_with(open_policy());
+    fn another_writer_cannot_withdraw_the_changes_asked_of_the_first() {
+        let (hub, _ui, store) = hub_with(open_policy());
         let first = write_as(&hub, "c1", "connection:a");
-        hub.request_revision(&first.id, "shorter").unwrap();
-        write_as(&hub, "c1", "connection:b");
+        let revision = hub.request_revision(&first.id, "shorter").unwrap();
+        for writer in ["connection:b", "session:run"] {
+            assert_eq!(
+                try_write_as(&hub, "c1", writer),
+                Err(OTHER_WRITERS_DRAFT.to_owned())
+            );
+        }
+        assert_eq!(hub.revision("c1"), Some(revision));
+        assert!(store.pending_agent_proposals().unwrap().is_empty());
         let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
         assert_eq!(outcomes.len(), 1);
-        assert_eq!(outcomes[0].proposal_id, first.id);
-        assert_eq!(outcomes[0].outcome, "superseded");
+        assert_eq!(outcomes[0].outcome, "revision_requested");
+        write_as(&hub, "c1", "connection:a");
         assert!(hub.revision("c1").is_none());
     }
 
@@ -2459,14 +2468,22 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_by_another_writer_is_reported() {
-        let (hub, _ui, _store) = hub_with(open_policy());
+    fn another_writer_cannot_replace_a_draft_waiting_for_review() {
+        let (hub, mut ui, store) = hub_with(open_policy());
         let previous = write_as(&hub, "c1", "connection:a");
-        write_as(&hub, "c1", "connection:b");
-        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
-        assert_eq!(outcomes.len(), 1);
-        assert_eq!(outcomes[0].proposal_id, previous.id);
-        assert_eq!(outcomes[0].outcome, "superseded");
+        while ui.try_recv().is_ok() {}
+        assert_eq!(
+            try_write_as(&hub, "c1", "session:run"),
+            Err(OTHER_WRITERS_DRAFT.to_owned())
+        );
+        assert_eq!(hub.pending_proposal("c1"), Some(previous.clone()));
+        let pending = store.pending_agent_proposals().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, previous.id);
+        assert!(ui.try_recv().is_err());
+        assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
+        assert!(hub.resolve(&previous.id, Outcome::Discarded));
+        assert!(try_write_as(&hub, "c1", "session:run").is_ok());
     }
 
     #[test]
@@ -2687,6 +2704,57 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn only_its_own_writer_replaces_a_pending_change() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        hub.set_app_sessions(HashMap::from([("s1".to_owned(), None)]));
+        let change = |message_id: &str, writer: Option<&str>, action| NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: message_id.to_owned(),
+            action,
+            writer: writer.map(str::to_owned),
+            session_id: Some("s1".to_owned()),
+            ..NewReactionProposal::default()
+        };
+        let like = MessageAction::React {
+            emoji: "\u{1F44D}".to_owned(),
+        };
+        let first = hub
+            .add_reaction_proposal(change("m1", Some("connection:a"), like.clone()))
+            .unwrap();
+        let refused = hub
+            .add_reaction_proposal(change("m1", Some("connection:b"), MessageAction::Delete))
+            .unwrap_err();
+        assert!(refused.contains("another agent"), "{refused}");
+        assert_eq!(hub.pending_reactions("c1"), [first.clone()]);
+        let stored = store.pending_agent_reactions().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].id, first.id);
+        assert!(hub.lock().events.is_empty());
+        assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
+
+        let own = hub
+            .add_reaction_proposal(change("m1", Some("connection:a"), MessageAction::Delete))
+            .unwrap();
+        assert_eq!(hub.pending_reactions("c1"), [own]);
+
+        // A change saved without a writer still belongs to its registered session.
+        let unscoped = hub
+            .add_reaction_proposal(change("m2", None, like.clone()))
+            .unwrap();
+        assert!(
+            hub.add_reaction_proposal(change("m2", Some("connection:a"), like.clone()))
+                .is_err()
+        );
+        let mut pending = hub.pending_reactions("c1");
+        pending.retain(|reaction| reaction.message_id == "m2");
+        assert_eq!(pending, [unscoped]);
+        assert!(
+            hub.add_reaction_proposal(change("m2", Some("session:s1"), like))
+                .is_ok()
+        );
     }
 
     #[test]
