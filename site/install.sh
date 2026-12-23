@@ -195,6 +195,8 @@ exec_quoted() {
 }
 
 # Same entry the app writes for itself, so the menu shows it before the first start.
+# StartupNotify=false mirrors crates/ui/base/src/linux_desktop.rs: the app never
+# completes a startup-notification sequence, and GNOME would show a busy cursor.
 write_desktop_entry() {
   binary="$1"
   mkdir -p "$(applications_dir)"
@@ -208,6 +210,7 @@ Exec=$(exec_quoted "$binary")
 TryExec=$(printf '%s' "$binary" | desktop_string)
 Icon=rusty-teams
 StartupWMClass=rusty-teams
+StartupNotify=false
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=Teams;Chat;Microsoft;
@@ -219,9 +222,13 @@ install_linux_binary() {
   tarball="$1"
   folder="${prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/rusty-teams}"
   mkdir -p "$folder"
-  tar --no-same-owner -xzf "$tarball" -C "$work" teams
+  tar --no-same-owner -xzf "$tarball" -C "$work"
   mv -f "$work/teams" "$folder/teams"
   chmod 755 "$folder/teams"
+  # Named after the app, because --prefix can be a shared folder. Releases up to 0.11.0 have none.
+  for notice in LICENSE THIRD_PARTY_LICENSES; do
+    [ ! -f "$work/$notice" ] || mv -f "$work/$notice" "$folder/teams-$notice"
+  done
   write_desktop_entry "$folder/teams"
   say "Installed to $folder/teams. Start Rusty Teams from your app menu or run that file."
 }

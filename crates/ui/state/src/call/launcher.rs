@@ -9,7 +9,7 @@ use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
-    MeetingTarget, MicSettings, call_channel,
+    MeetingTarget, MicSettings, PreparedCall, call_channel,
 };
 use session::{Session, SessionConfig, Transport};
 
@@ -180,8 +180,10 @@ impl CallLauncher {
     ) -> CallHandle {
         let (handle, mut control) = call_channel();
         let start_camera = camera != CameraStart::Off;
-        if let CameraStart::Preview(binding) = camera {
-            control.bind_preview_camera(binding);
+        match camera {
+            CameraStart::Preview(binding) => control.bind_preview_camera(binding),
+            CameraStart::Running(running) => control.hand_over_camera(running),
+            CameraStart::Off | CameraStart::Saved => {}
         }
         if let Some(engine) = self.engine() {
             engine.start_call_on(spec, concurrent, start_camera, control);
@@ -201,6 +203,11 @@ impl CallLauncher {
             .await
         });
         handle
+    }
+
+    /// `None` until the calling engine runs; the click then joins the normal way.
+    pub(super) fn prepare_meeting(&self, target: MeetingTarget) -> Option<PreparedCall> {
+        Some(self.engine()?.prepare_meeting(target))
     }
 
     pub fn set_default_camera(&self, camera: DeviceChoice) {
@@ -316,6 +323,15 @@ impl CallLauncher {
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
+            rooms: draft
+                .rooms
+                .into_iter()
+                .map(|room| chatsvc::Attendee {
+                    name: room.name,
+                    address: room.address,
+                })
+                .collect(),
+            location: draft.location,
         })
     }
 
@@ -339,6 +355,27 @@ impl CallLauncher {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .create_event_with_join(&event, join_url)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn meeting_rooms(&self) -> Result<Vec<graph::MeetingRoom>, String> {
+        let session = self.ready_engine().await?.session();
+        graph::Graph::new(session)
+            .meeting_rooms()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn schedules(
+        &self,
+        addresses: &[String],
+        start: chrono::DateTime<chrono::Utc>,
+        end: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<chatsvc::PersonSchedule>, String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::Calendar::new(&session)
+            .schedules(addresses, start, end)
             .await
             .map_err(|error| error.to_string())
     }

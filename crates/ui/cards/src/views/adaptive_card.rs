@@ -77,6 +77,8 @@ pub(super) struct CardContext<'a> {
     initial_visibility: Rc<HashMap<String, bool>>,
     inputs: Vec<CardInput>,
     width_class: WidthClass,
+    /// Width inside the card's padding: what a stretched picture fills.
+    content_width: f32,
     source_name: Option<String>,
 }
 
@@ -97,6 +99,7 @@ impl<'a> CardContext<'a> {
             initial_visibility: Rc::new(card.element_visibility()),
             inputs: card.own_inputs(),
             width_class: WidthClass::from_pixels(card_width(card)),
+            content_width: content_width(card),
             source_name: cx
                 .global::<AppHandle>()
                 .0
@@ -117,6 +120,7 @@ impl<'a> CardContext<'a> {
             initial_visibility: self.initial_visibility.clone(),
             inputs,
             width_class: self.width_class,
+            content_width: self.content_width,
             source_name: self.source_name.clone(),
         }
     }
@@ -257,6 +261,10 @@ fn card_width(card: &AdaptiveCard) -> f32 {
     }
 }
 
+fn content_width(card: &AdaptiveCard) -> f32 {
+    card_width(card) - 2. * CARD_PADDING
+}
+
 fn background_layer(url: &str, radius: f32, cx: &App) -> AnyElement {
     let state = cx.global::<AppHandle>().0.read(cx);
     let Some(entry) = state.directory.image(url) else {
@@ -308,6 +316,7 @@ pub(super) fn items_view(
                 && item
                     .target_width
                     .is_none_or(|target| target.matches(context.width_class))
+                && has_shown_content(&item.element, context)
         })
         .collect();
     let mut column = v_flex().w_full();
@@ -575,6 +584,23 @@ fn facts_view(facts: &[CardFact], id: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A column set with no column shown takes no room: no tint, padding or spacing.
+fn has_shown_content(element: &CardElement, context: &CardContext) -> bool {
+    match element {
+        CardElement::Columns { columns, .. } => {
+            columns.iter().any(|column| column_shown(column, context))
+        }
+        _ => true,
+    }
+}
+
+fn column_shown(column: &CardColumn, context: &CardContext) -> bool {
+    context.visible(column.id.as_ref(), column.visible)
+        && column
+            .target_width
+            .is_none_or(|target| target.matches(context.width_class))
+}
+
 fn columns_view(
     columns: &[CardColumn],
     layout: &ContainerLayout,
@@ -604,11 +630,7 @@ fn columns_view(
             columns
                 .iter()
                 .enumerate()
-                .filter(|(_, column)| {
-                    column
-                        .target_width
-                        .is_none_or(|target| target.matches(context.width_class))
-                })
+                .filter(|(_, column)| column_shown(column, context))
                 .map(|(index, column)| {
                     let content = container_view(
                         &column.items,
@@ -663,20 +685,56 @@ fn aligned_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEleme
 }
 
 fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
-    selectable(
+    select_wrapper(
         image_view(image, id, context),
         image.select_action.as_ref(),
         id,
-        true,
+        SelectFit::Picture,
         context,
     )
 }
 
+/// How a select action's wrapper is sized.
+#[derive(Clone, Copy)]
+enum SelectFit {
+    /// The width of its parent.
+    Fill,
+    /// Its content's size, for content of a fixed size such as an icon.
+    Content,
+    /// Its content's size, kept to the width of its column: a picture narrows with its column,
+    /// and without the cap one asking for the full width card's width spills out of a narrower column.
+    Picture,
+}
+
+fn select_fit<E: Styled>(wrapper: E, fit: SelectFit) -> E {
+    match fit {
+        SelectFit::Fill => wrapper.w_full(),
+        SelectFit::Content => wrapper.self_start().flex_none(),
+        SelectFit::Picture => wrapper.self_start().flex_none().max_w(relative(1.)),
+    }
+}
+
+/// `fit` sizes the wrapper to its content, otherwise it takes its parent's width.
 pub(super) fn selectable(
     content: AnyElement,
     select_action: Option<&CardAction>,
     id: &str,
     fit: bool,
+    context: &CardContext,
+) -> AnyElement {
+    let fit = if fit {
+        SelectFit::Content
+    } else {
+        SelectFit::Fill
+    };
+    select_wrapper(content, select_action, id, fit, context)
+}
+
+fn select_wrapper(
+    content: AnyElement,
+    select_action: Option<&CardAction>,
+    id: &str,
+    fit: SelectFit,
     context: &CardContext,
 ) -> AnyElement {
     let select_key = format!("{id}-select");
@@ -692,13 +750,7 @@ pub(super) fn selectable(
         .group(group.clone())
         .relative()
         .cursor_pointer()
-        .map(|wrapper| {
-            if fit {
-                wrapper.self_start().flex_none()
-            } else {
-                wrapper.w_full()
-            }
-        })
+        .map(|wrapper| select_fit(wrapper, fit))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             handler(cx)
@@ -715,7 +767,8 @@ pub(super) fn selectable(
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
-    let width = match (image.width, image.height, named_image_width(image.size)) {
+    let named = named_image_width(image.size, context.content_width);
+    let width = match (image.width, image.height, named) {
         (Some(width), _, _) => width,
         (None, Some(height), _) => height,
         (None, None, Some(width)) => width,
@@ -723,17 +776,24 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     }
     .min(CARD_FULL_WIDTH - 2. * CARD_PADDING);
     let height = fixed_image_height(image.height, image.person, width);
+    // A person picture without a height of its own stays square at the width its column leaves.
+    let square = image.person && image.height.is_none();
     let radius = px(if image.person {
         width.min(height.unwrap_or(width)) / 2.
     } else {
         IMAGE_RADIUS
     });
     let pending = |width: f32| {
-        image_frame(width, Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)), false)
-            .id(ElementId::Name(id.to_owned().into()))
-            .rounded(radius)
-            .child(image_placeholder(radius))
-            .into_any_element()
+        image_frame(
+            width,
+            Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)),
+            false,
+            square,
+        )
+        .id(ElementId::Name(id.to_owned().into()))
+        .rounded(radius)
+        .child(image_placeholder(radius))
+        .into_any_element()
     };
     if !EXTERNAL_IMAGE_SCHEMES
         .iter()
@@ -748,13 +808,18 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
         Some(entry) => (ImageSource::from(entry.path), entry.size, height),
         None => {
             if state.directory.image_failed(&image.url) || !state.loads_public_images() {
-                return image_frame(width, Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)), false)
-                    .child(
-                        div()
-                            .text_color(theme::text_muted())
-                            .child(tr("card.image_unavailable")),
-                    )
-                    .into_any_element();
+                return image_frame(
+                    width,
+                    Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)),
+                    false,
+                    square,
+                )
+                .child(
+                    div()
+                        .text_color(theme::text_muted())
+                        .child(tr("card.image_unavailable")),
+                )
+                .into_any_element();
             }
             return pending(width);
         }
@@ -766,7 +831,7 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
         .rounded(radius)
         .with_loading(move || image_placeholder(radius))
         .with_fallback(move || image_placeholder(radius));
-    let frame = image_frame(fit.width(), height, fit.unknown_size())
+    let frame = image_frame(fit.width(), height, fit.unknown_size(), square)
         .id(ElementId::Name(id.to_owned().into()))
         .debug_selector(|| id.to_owned())
         .rounded(radius)
@@ -849,11 +914,15 @@ impl PictureFit {
 }
 
 /// The box around a card image. A picture of unknown size sits in a flex box so its height cap holds.
-fn image_frame(width: f32, height: Option<f32>, unknown_size: bool) -> Div {
+/// A `square` box takes its height from its width after a narrow column caps it, not from `height`.
+fn image_frame(width: f32, height: Option<f32>, unknown_size: bool, square: bool) -> Div {
     div()
         .w(px(width))
         .max_w(relative(1.))
-        .when_some(height, |frame, height| frame.h(px(height)))
+        .when(square, |frame| frame.aspect_square())
+        .when(!square, |frame| {
+            frame.when_some(height, |frame, height| frame.h(px(height)))
+        })
         .when(unknown_size, |frame| frame.flex().items_start())
         .flex_none()
         .overflow_hidden()
@@ -875,12 +944,12 @@ fn image_placeholder(radius: Pixels) -> AnyElement {
         .into_any_element()
 }
 
-fn named_image_width(size: ImageSize) -> Option<f32> {
+fn named_image_width(size: ImageSize, content_width: f32) -> Option<f32> {
     match size {
         ImageSize::Small => Some(SMALL_IMAGE),
         ImageSize::Medium => Some(MEDIUM_IMAGE),
         ImageSize::Large => Some(LARGE_IMAGE),
-        ImageSize::Stretch => Some(CARD_WIDTH - 2. * CARD_PADDING),
+        ImageSize::Stretch => Some(content_width),
         ImageSize::Auto => None,
     }
 }
@@ -1167,7 +1236,30 @@ fn unavailable_reason(reason: &str) -> String {
 
 #[cfg(test)]
 mod image_size_tests {
-    use super::fixed_image_height;
+    use teams_core::{AdaptiveCard, ImageSize};
+
+    use super::{
+        CARD_FULL_WIDTH, CARD_PADDING, content_width, fixed_image_height, named_image_width,
+    };
+
+    #[test]
+    fn a_stretched_picture_fills_a_full_width_card() {
+        let card = |settings: &str| {
+            let card = format!(
+                r#"{{"type": "AdaptiveCard", {settings} "body": [{{"type": "Image", "url": "https://example.com/a.png", "size": "Stretch"}}]}}"#
+            );
+            AdaptiveCard::parse(&card).unwrap()
+        };
+        let full = content_width(&card(r#""msteams": {"width": "Full"},"#));
+        assert_eq!(full, CARD_FULL_WIDTH - 2. * CARD_PADDING);
+        assert_eq!(named_image_width(ImageSize::Stretch, full), Some(full));
+        let standard = content_width(&card(""));
+        assert!(standard < full);
+        assert_eq!(
+            named_image_width(ImageSize::Stretch, standard),
+            Some(standard)
+        );
+    }
 
     #[test]
     fn a_declared_height_wins() {
@@ -1195,7 +1287,7 @@ mod picture_layout_tests {
         RenderImage, Size, Styled as _, TestAppContext, VisualTestContext, Window, div, img, px,
     };
 
-    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, image_frame};
+    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, SelectFit, image_frame, select_fit};
 
     const PICTURE: &str = "card-picture";
     const FRAME: &str = "card-picture-frame";
@@ -1221,7 +1313,7 @@ mod picture_layout_tests {
             let fit = PictureFit::new(456., None, self.known.then_some(self.picture));
             div().w(px(self.width)).flex().flex_col().child(
                 div().w_full().flex().flex_row().child(
-                    image_frame(fit.width(), None, fit.unknown_size())
+                    image_frame(fit.width(), None, fit.unknown_size(), false)
                         .debug_selector(|| FRAME.into())
                         .child(fit.apply(picture)),
                 ),
@@ -1261,6 +1353,94 @@ mod picture_layout_tests {
 
     fn pixels(size: Size<gpui_kit::Pixels>) -> (f32, f32) {
         (f32::from(size.width), f32::from(size.height))
+    }
+
+    /// A stretched person picture in a full width card asks for the card's content width.
+    struct PersonColumn {
+        width: f32,
+    }
+
+    impl Render for PersonColumn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = image::Frame::new(image::RgbaImage::new(64, 64));
+            let source: ImageSource = Arc::new(RenderImage::new(vec![frame])).into();
+            let picture = img(source).debug_selector(|| PICTURE.into());
+            let fit = PictureFit::new(696., Some(696.), Some((64, 64)));
+            div().w(px(self.width)).flex().flex_col().child(
+                div().w_full().flex().flex_row().child(
+                    image_frame(fit.width(), Some(696.), fit.unknown_size(), true)
+                        .debug_selector(|| FRAME.into())
+                        .child(fit.apply(picture)),
+                ),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_stretched_person_picture_stays_square_in_a_narrow_column(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| PersonColumn { width: 456. });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let frame = visual.debug_bounds(FRAME).expect("frame").size;
+        let picture = visual.debug_bounds(PICTURE).expect("picture").size;
+        assert_eq!(pixels(frame), (456., 456.));
+        assert_eq!(pixels(picture), (456., 456.));
+    }
+
+    /// A stretched picture with a select action, in its fitting wrapper, in a column narrower
+    /// than the full width card.
+    struct SelectableColumn {
+        width: f32,
+    }
+
+    impl Render for SelectableColumn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = image::Frame::new(image::RgbaImage::new(1392, 32));
+            let source: ImageSource = Arc::new(RenderImage::new(vec![frame])).into();
+            let picture = img(source).debug_selector(|| PICTURE.into());
+            let fit = PictureFit::new(696., None, Some((1392, 32)));
+            div().w(px(self.width)).flex().flex_col().child(
+                select_fit(div(), SelectFit::Picture).child(
+                    image_frame(fit.width(), None, fit.unknown_size(), false)
+                        .debug_selector(|| FRAME.into())
+                        .child(fit.apply(picture)),
+                ),
+            )
+        }
+    }
+
+    /// A selectable icon of 72 px in a column of 40 px.
+    struct SelectableIcon;
+
+    impl Render for SelectableIcon {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(40.)).flex().flex_col().child(
+                select_fit(div(), SelectFit::Content)
+                    .debug_selector(|| FRAME.into())
+                    .child(div().size(px(72.)).flex_none()),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_selectable_icon_keeps_its_size_for_the_hover_tint(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| SelectableIcon);
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let wrapper = visual.debug_bounds(FRAME).expect("wrapper").size;
+        assert_eq!(pixels(wrapper), (72., 72.));
+    }
+
+    #[gpui_kit::test]
+    fn a_selectable_stretched_picture_keeps_to_its_column(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| SelectableColumn { width: 456. });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let frame = visual.debug_bounds(FRAME).expect("frame").size;
+        let (width, height) = pixels(frame);
+        assert_eq!(width, 456.);
+        // Layout rounds the height to the half pixel.
+        assert!((height - 456. / 1392. * 32.).abs() < 0.5, "height {height}");
     }
 
     #[gpui_kit::test]

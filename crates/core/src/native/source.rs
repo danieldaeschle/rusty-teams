@@ -16,6 +16,7 @@ use super::chat::{
 };
 use super::message::graph_message;
 use crate::error::{Error, Result};
+use crate::member_changes::MemberChanges;
 use crate::remote::{ChatsPage, RemotePage};
 
 const THREADS_IN_FLIGHT: usize = 6;
@@ -36,6 +37,8 @@ static TENANTS: LazyLock<Mutex<HashMap<String, String>>> =
 /// Thread members by chat, keyed by the roster version and any latest membership activity.
 static ROSTERS: LazyLock<Mutex<HashMap<String, (String, Vec<NativeMember>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// My removals, which a roster asked for before them does not know.
+static REMOVALS: LazyLock<MemberChanges> = LazyLock::new(MemberChanges::default);
 /// Profiles that came from the store and were not fetched in this run.
 static STALE_PROFILES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -186,7 +189,11 @@ impl<'a> NativeChats<'a> {
         let rows = ChatListing::new(self.session)
             .channel_members(channel_id)
             .await?;
-        self.named_members(super::chat::roster_members(&rows)).await
+        Ok(channel_profiles(
+            &UserProfiles::new(self.session),
+            super::chat::roster_members(&rows),
+        )
+        .await)
     }
 
     async fn named_members(&self, members: Vec<NativeMember>) -> Result<Vec<Member>> {
@@ -261,18 +268,9 @@ impl<'a> NativeChats<'a> {
         {
             return members.clone();
         }
-        match listing.thread(chat_id).await {
-            Ok(thread) => {
-                remember_tenants(&thread);
-                let members = thread_members(&thread);
-                ROSTERS
-                    .lock()
-                    .unwrap()
-                    .insert(chat_id.to_owned(), (version, members.clone()));
-                CACHES_DIRTY.store(true, Ordering::Relaxed);
-                members
-            }
-            Err(_) => ROSTERS
+        match Self::fetched_roster(listing, chat_id, &version).await {
+            Some(members) => members,
+            None => ROSTERS
                 .lock()
                 .unwrap()
                 .get_mut(chat_id)
@@ -287,6 +285,27 @@ impl<'a> NativeChats<'a> {
                     members.clone()
                 })
                 .unwrap_or_default(),
+        }
+    }
+
+    /// Asks again when I removed someone meanwhile: that answer would bring them back.
+    async fn fetched_roster(
+        listing: &ChatListing<impl MessageTransport>,
+        chat_id: &str,
+        version: &str,
+    ) -> Option<Vec<NativeMember>> {
+        loop {
+            let asked = REMOVALS.ask();
+            let thread = listing.thread(chat_id).await.ok()?;
+            let mut rosters = ROSTERS.lock().unwrap();
+            if REMOVALS.changed_since(chat_id, asked) {
+                continue;
+            }
+            remember_tenants(&thread);
+            let members = thread_members(&thread);
+            rosters.insert(chat_id.to_owned(), (version.to_owned(), members.clone()));
+            CACHES_DIRTY.store(true, Ordering::Relaxed);
+            return Some(members);
         }
     }
 
@@ -380,6 +399,49 @@ impl<'a> NativeChats<'a> {
     }
 }
 
+/// Editor focus is speculative. Reuse known names but keep any new profiles
+/// in the channel picker only. A failed federation lookup must not record a
+/// negative result that outlives the picker's retry interval.
+async fn channel_profiles<T: chatsvc::pins::CsaTransport>(
+    lookup: &UserProfiles<T>,
+    members: Vec<NativeMember>,
+) -> Vec<Member> {
+    let mut profiles = HashMap::new();
+    let mut missing = Vec::new();
+    for member in &members {
+        if let Some(profile) = known_profile(&member.user_id)
+            && profile.display_name.is_some()
+        {
+            profiles.insert(member.user_id.clone(), profile);
+        } else {
+            missing.push(member.user_id.clone());
+        }
+    }
+    if let Ok(found) = lookup.fetch(&missing).await {
+        for profile in found {
+            profiles.insert(profile.user_id.clone(), profile);
+        }
+        missing.retain(|id| !profiles.contains_key(id));
+    }
+    if let Ok(external) = lookup.fetch_federated(&missing).await {
+        for profile in external {
+            profiles.insert(profile.user_id.clone(), profile);
+        }
+    }
+    members
+        .into_iter()
+        .filter_map(|mut member| {
+            let profile = profiles.get(&member.user_id);
+            member.name = profile.and_then(|p| p.display_name.clone());
+            serde_json::from_value(graph_member(
+                &member,
+                profile.and_then(|p| p.email.as_deref()),
+            ))
+            .ok()
+        })
+        .collect()
+}
+
 /// Directory people for profiles found outside the own organization, remembered as external.
 pub fn remember_external(
     guest_tenant: Option<&str>,
@@ -413,6 +475,15 @@ pub fn remember_external(
 }
 
 /// Who is on the chat's roster as last read from the chat service; empty for a 1:1.
+/// Whether the kept roster of the chat is from before a change that could not be read yet.
+pub fn roster_is_outdated(chat_id: &str) -> bool {
+    ROSTERS
+        .lock()
+        .unwrap()
+        .get(chat_id)
+        .is_some_and(|(version, _)| version.is_empty())
+}
+
 pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
     ROSTERS
         .lock()
@@ -425,6 +496,31 @@ pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_roster(chat_id: &str, user_ids: &[&str]) {
+    let member = |user_id: &&str| NativeMember {
+        user_id: (*user_id).into(),
+        owner: false,
+        name: None,
+    };
+    ROSTERS.lock().unwrap().insert(
+        chat_id.into(),
+        ("7".into(), user_ids.iter().map(member).collect()),
+    );
+}
+
+/// After I removed someone, before the chat service lists the new roster. Saved at once, so a
+/// restart does not bring them back.
+pub fn forget_roster_member(store: &Store, chat_id: &str, user_id: &str) {
+    load_caches(store);
+    REMOVALS.note(chat_id);
+    if let Some((_, members)) = ROSTERS.lock().unwrap().get_mut(chat_id) {
+        members.retain(|member| !member.user_id.eq_ignore_ascii_case(user_id));
+        CACHES_DIRTY.store(true, Ordering::Relaxed);
+    }
+    save_caches(store);
 }
 
 /// Ids the lookup did not find become unknown; only an unchanged saved one loses its profile.
@@ -684,6 +780,44 @@ fn profile_email(user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn channel_profile_retry_recovers_federated_members_without_persisting_profiles() {
+        use serde_json::json;
+        use session::{ApiResponse, Request};
+        struct Profiles(std::cell::Cell<bool>);
+        impl chatsvc::pins::CsaTransport for Profiles {
+            async fn send(&self, request: Request) -> chatsvc::Result<ApiResponse> {
+                let body = if request.url.contains("fetchFederated") {
+                    if !self.0.replace(true) {
+                        return Err(chatsvc::Error::UnexpectedAnswer("offline".into()));
+                    }
+                    json!([{"objectId":"picker-guest", "displayName":"Guest"}])
+                } else {
+                    json!([{"objectId":"picker-local", "displayName":"Local"}])
+                };
+                Ok(ApiResponse {
+                    status: 200,
+                    body,
+                    retry_after: None,
+                })
+            }
+        }
+        let lookup = super::UserProfiles::with_transport(Profiles(false.into()), "emea");
+        let roster = || {
+            super::super::chat::roster_members(&[
+                json!({"id":"8:orgid:picker-local"}),
+                json!({"id":"8:orgid:picker-guest"}),
+            ])
+        };
+        let first = super::channel_profiles(&lookup, roster()).await;
+        assert_eq!(first[0].display_name.as_deref(), Some("Local"));
+        assert!(first[1].display_name.is_none());
+        let retry = super::channel_profiles(&lookup, roster()).await;
+        assert_eq!(retry[1].display_name.as_deref(), Some("Guest"));
+        let known = super::PROFILES.lock().unwrap();
+        assert!(!known.contains_key("picker-local") && !known.contains_key("picker-guest"));
+    }
+
     /// Tests that take saved profiles would otherwise take each other's.
     static STALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -755,6 +889,110 @@ mod tests {
         assert_eq!(read(&joined).await.len(), 5);
         assert_eq!(thread.0.get(), 4);
         super::ROSTERS.lock().unwrap().remove(id);
+    }
+
+    /// The chat and user I remove while the request runs, then the members it answers with.
+    type Request<'a> = (Option<(&'a str, &'a str)>, Option<&'a [&'a str]>);
+
+    struct RemovedMeanwhile<'a> {
+        store: &'a store::Store,
+        requests: std::cell::Cell<&'a [Request<'a>]>,
+    }
+
+    impl super::MessageTransport for &RemovedMeanwhile<'_> {
+        async fn send(&self, _: session::Request) -> chatsvc::Result<session::ApiResponse> {
+            let (request, later) = self.requests.get().split_first().expect("one more request");
+            self.requests.set(later);
+            let (removal, answer) = *request;
+            if let Some((chat, user)) = removal {
+                super::forget_roster_member(self.store, chat, user);
+            }
+            let ids = answer.unwrap_or_default().iter();
+            let members: Vec<_> = ids
+                .map(|id| serde_json::json!({"id": format!("8:orgid:{id}")}))
+                .collect();
+            Ok(session::ApiResponse {
+                status: if answer.is_some() { 200 } else { 503 },
+                body: serde_json::json!({"members": members}),
+                retry_after: None,
+            })
+        }
+    }
+
+    #[test]
+    fn a_roster_asked_for_before_a_removal_does_not_bring_the_member_back() {
+        use futures_util::FutureExt;
+        const CHAT: &str = "19:late-roster-test@thread.v2";
+        const OTHER: &str = "19:late-roster-other@thread.v2";
+        let _stale = STALE_LOCK.lock().unwrap();
+        let all: &[&str] = &["ada", "bob", "cy"];
+        let cases: [(&str, &[Request], &[&str]); 6] = [
+            (
+                "one removal",
+                &[
+                    (Some((CHAT, "ada")), Some(all)),
+                    (None, Some(&["bob", "cy"])),
+                ],
+                &["bob", "cy"],
+            ),
+            (
+                "one removal during each of two requests",
+                &[
+                    (Some((CHAT, "ada")), Some(all)),
+                    (Some((CHAT, "bob")), Some(&["bob", "cy"])),
+                    (None, Some(&["cy"])),
+                ],
+                &["cy"],
+            ),
+            (
+                "removed and added back",
+                &[(Some((CHAT, "ada")), Some(all)), (None, Some(all))],
+                all,
+            ),
+            (
+                "the second request fails",
+                &[(Some((CHAT, "ada")), Some(all)), (None, None)],
+                &["bob", "cy"],
+            ),
+            (
+                "the first request fails",
+                &[(Some((CHAT, "ada")), None)],
+                &["bob", "cy"],
+            ),
+            (
+                "a removal in another chat",
+                &[(Some((OTHER, "ada")), Some(all))],
+                all,
+            ),
+        ];
+        let known = cases.map(|case| (true, case));
+        // Before any roster is kept, a removal while the first one is asked for counts too.
+        let first_ever = cases[..3].iter().map(|case| (false, *case));
+        for (known, (case, requests, expected)) in known.into_iter().chain(first_ever) {
+            let store = store::Store::open_in_memory().unwrap();
+            if known {
+                super::set_test_roster(CHAT, all);
+            }
+            let transport = RemovedMeanwhile {
+                store: &store,
+                requests: requests.into(),
+            };
+            let listing = super::ChatListing::with_transport(&transport, "emea");
+            let read = super::NativeChats::roster(&listing, CHAT.to_owned(), "8".to_owned());
+            let ids = |members: Vec<super::NativeMember>| -> Vec<String> {
+                members.into_iter().map(|member| member.user_id).collect()
+            };
+            assert_eq!(ids(read.now_or_never().unwrap()), expected, "{case}");
+            assert!(transport.requests.get().is_empty(), "{case}");
+            let failed = requests.last().unwrap().1.is_none();
+            assert_eq!(super::roster_is_outdated(CHAT), failed, "{case}");
+            super::save_caches(&store);
+            super::ROSTERS.lock().unwrap().remove(CHAT);
+            super::read_caches(&store);
+            let restarted = super::roster_user_ids(CHAT);
+            assert_eq!(restarted, expected, "{case}, after a restart");
+            super::ROSTERS.lock().unwrap().remove(CHAT);
+        }
     }
 
     #[test]
@@ -992,6 +1230,21 @@ mod tests {
         super::refresh_saved_profiles(org);
         let after = super::take_stale_profiles(org);
         assert!(!after.saved.contains_key(&saved) && after.retries.is_empty());
+    }
+
+    #[test]
+    fn someone_i_removed_is_off_the_roster_at_once() {
+        const CHAT: &str = "19:removal-test@thread.v2";
+        let _stale = STALE_LOCK.lock().unwrap();
+        super::set_test_roster(CHAT, &["ada", "bob"]);
+        let store = store::Store::open_in_memory().unwrap();
+        super::forget_roster_member(&store, CHAT, "ADA");
+        super::forget_roster_member(&store, "19:never-listed@thread.v2", "ada");
+        assert_eq!(super::roster_user_ids(CHAT), ["bob"]);
+        super::ROSTERS.lock().unwrap().remove(CHAT);
+        super::read_caches(&store);
+        assert_eq!(super::roster_user_ids(CHAT), ["bob"], "after a restart");
+        super::ROSTERS.lock().unwrap().remove(CHAT);
     }
 
     #[test]

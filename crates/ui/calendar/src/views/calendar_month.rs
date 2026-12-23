@@ -1,7 +1,7 @@
 use app_base::format::clock_label;
 use app_base::format::{WeekdayWidth, weekday_name};
 use chatsvc::CalendarEvent;
-use chrono::{Datelike, FixedOffset, NaiveDate, Weekday};
+use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,7 +11,8 @@ use super::calendar_event_dialog::open_calendar_event;
 use super::calendar_view::event_menu;
 use crate::CalendarState;
 use crate::call::week_grid::{
-    AllDayBar, WeekDay, all_day_bars, all_day_lanes, is_effective_all_day, month_shown,
+    AllDayBar, WeekDay, all_day_bars, all_day_lanes, bar_start_time, is_effective_all_day,
+    month_shown,
 };
 use crate::theme;
 
@@ -23,7 +24,8 @@ const CHIP_HEIGHT: f32 = 20.;
 const CELL_PADDING: f32 = 4.;
 const CHIP_GAP: f32 = 2.;
 
-/// A day's timed events by start. All-day events are drawn as bars across the week.
+/// A day's timed events by start. All-day events, and timed ones of a day or longer, are drawn
+/// as bars across the week.
 fn timed_events(day: &WeekDay) -> Vec<usize> {
     let mut timed: Vec<(i64, usize)> = day
         .blocks
@@ -50,15 +52,26 @@ fn event_chip(
     id: SharedString,
     event: &CalendarEvent,
     color: Hsla,
-    offset: FixedOffset,
     send_response: bool,
+    // The first day of this part of the bar, when the event is drawn as a bar.
+    bar: Option<NaiveDate>,
 ) -> AnyElement {
     let open_state = state.clone();
     let open_event = event.clone();
     let menu_state = state.clone();
     let menu_event = event.clone();
-    let all_day = is_effective_all_day(event, offset);
-    let time = (!all_day).then(|| clock_label(&event.start.with_timezone(&offset)));
+    // The time is the wall clock of the meeting's own date, also across a daylight saving switch.
+    let (all_day, start) = match bar {
+        Some(first_day) => (true, bar_start_time(event, first_day, Local)),
+        None => {
+            let all_day = is_effective_all_day(event, Local);
+            (
+                all_day,
+                (!all_day).then(|| event.start.with_timezone(&Local)),
+            )
+        }
+    };
+    let time = start.map(|start| clock_label(&start));
     h_flex()
         .id(id)
         .h(px(CHIP_HEIGHT))
@@ -98,7 +111,6 @@ fn day_cell(
     colors: &[Hsla],
     shown_month: NaiveDate,
     today: NaiveDate,
-    offset: FixedOffset,
     send_response: bool,
     (bar_lanes, hidden_bars): (usize, usize),
 ) -> Stateful<Div> {
@@ -170,7 +182,7 @@ fn day_cell(
                 .filter_map(|index| Some((*index, events.get(*index)?, *colors.get(*index)?)))
                 .map(|(index, event, color)| {
                     let id = SharedString::from(format!("calendar-month-{date}-event-{index}"));
-                    event_chip(state, id, event, color, offset, send_response)
+                    event_chip(state, id, event, color, send_response, None)
                 }),
         )
         .when(hidden > 0, |cell| {
@@ -187,22 +199,22 @@ fn day_cell(
         })
 }
 
-/// An all-day event as one bar over the days it covers in this week, as Outlook draws it.
+/// An all-day event, or a timed one of a day or longer, as one bar over the days it covers in
+/// this week, as Outlook draws it.
 fn week_bar(
     state: &Entity<CalendarState>,
     week: &[WeekDay],
     bar: &AllDayBar,
     events: &[CalendarEvent],
     colors: &[Hsla],
-    offset: FixedOffset,
     send_response: bool,
 ) -> Option<AnyElement> {
     let event = events.get(bar.event_index)?;
     let color = *colors.get(bar.event_index)?;
     let columns = week.len() as f32;
+    let first_day = week.get(bar.first)?.date;
     let id = SharedString::from(format!(
-        "calendar-month-{}-bar-{}",
-        week.get(bar.first)?.date,
+        "calendar-month-{first_day}-bar-{}",
         bar.event_index
     ));
     Some(
@@ -216,7 +228,14 @@ fn week_bar(
             .left(relative(bar.first as f32 / columns))
             .w(relative((bar.last - bar.first + 1) as f32 / columns))
             .px(px(CELL_PADDING))
-            .child(event_chip(state, id, event, color, offset, send_response))
+            .child(event_chip(
+                state,
+                id,
+                event,
+                color,
+                send_response,
+                Some(first_day),
+            ))
             .into_any_element(),
     )
 }
@@ -237,7 +256,6 @@ pub fn month_grid(
     events: &[CalendarEvent],
     colors: &[Hsla],
     today: NaiveDate,
-    offset: FixedOffset,
     weekdays: [Weekday; 7],
     send_response: bool,
 ) -> Div {
@@ -262,7 +280,6 @@ pub fn month_grid(
                 colors,
                 shown_month,
                 today,
-                offset,
                 send_response,
                 (bar_lanes, hidden_bars),
             ));
@@ -270,7 +287,7 @@ pub fn month_grid(
         let shown_bars = bars
             .iter()
             .filter(|bar| bar.lane < bar_lanes)
-            .filter_map(|bar| week_bar(state, week, bar, events, colors, offset, send_response));
+            .filter_map(|bar| week_bar(state, week, bar, events, colors, send_response));
         rows = rows.child(horizontal_line()).child(
             div()
                 .relative()

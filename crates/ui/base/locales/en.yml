@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Keeps echo cancellation, turns off the rest"
     report: "Save a test report after each call"
     report_detail: "Pseudonymized, stays on this computer"
+    no_second_ringer: "None"
+    second_ringer: "Secondary ringer"
+    second_ringer_detail: "Also rings here when someone calls you"
+    second_ringer_missing: "%{device} (not connected)"
     soft_focus_high: "High"
     soft_focus_low: "Low"
     soft_focus_medium: "Medium"
@@ -274,6 +278,8 @@ settings:
     scheduled_now: "Paused by schedule"
     end_manual: "End manual pause"
     schedule_error: "Could not save the weekly pause."
+    turn_off_all: Turn off all notifications
+    turn_off_all_detail: "No toasts, desktop notifications, sounds, ringing, meeting reminders, or taskbar flashing. Unread badges stay"
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
@@ -345,6 +351,10 @@ settings:
     channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density
     read_receipts: Read receipts
+    status_icons: "Message status icons"
+    status_icons_detail: "How your own messages show that they were sent and seen"
+    status_icons_teams: "Teams (check circle and eye)"
+    status_icons_ticks: "Ticks"
     message_actions: Show message actions on right click
     muted_section: Show muted items in their own section
     enter_to: "When writing a message, press Enter to"
@@ -492,6 +502,7 @@ sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
   in_call: "You are still in a call. Signing out hangs up."
+  other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
   custom_session: "Signing out is not available when the app runs with --database or --endpoint."
   incomplete: "Signing out did not finish. Restart the app to try again."
@@ -570,9 +581,11 @@ install:
   open_release: Open release
   up_to_date: Rusty Teams is up to date
   update_failed: "Update check failed: %{detail}"
+  download_failed: "Update download failed: %{detail}"
 calls:
   notice:
     not_connected: Not connected to Teams yet
+    already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
@@ -769,6 +782,18 @@ calls:
     repeat: Repeat
     details: Details
     details_placeholder: Add details
+    location: "Location"
+    location_placeholder: "Add a room or location"
+    rooms: "Rooms"
+    rooms_suggested: "Suggestions"
+    rooms_browse: "Browse all rooms"
+    rooms_loading: "Loading rooms…"
+    rooms_failed: "Rooms could not be loaded. You can still type a location."
+    rooms_none: "No rooms found. You can still type a location."
+    room_available: "Available"
+    room_unavailable: "Unavailable"
+    rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
+    rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
     teams_link_added: Teams meeting link is added
     show_as: Show as
     show_as_free: Free
@@ -806,12 +831,11 @@ calls:
     layout_speaker: "Speaker"
     layout_content: "Focus on content"
     in_this_call: "In this call"
+    in_this_meeting: "In this meeting"
     group_organizers: "Organizers"
     group_presenters: "Presenters"
     group_attendees: "Attendees"
     role_organizer: "Organizer"
-    role_presenter: "Presenter"
-    role_attendee: "Attendee"
     level_good: "Good"
     level_poor: "Poor"
     level_bad: "Bad"
@@ -1108,6 +1132,32 @@ calendar:
     add_calendar: Add calendar
     my_calendars: My calendars
     outlook_groups: Groups
+    people_calendars: "People's calendars"
+    show_this_only: "Show this only"
+    hide_calendar: "Hide this calendar"
+    people_not_saved: "The change was not saved to your account."
+    person_not_loaded: "This calendar could not be loaded."
+    color: "Color"
+    color_automatic: "Automatic"
+    color_custom: "Custom"
+    color_hue: "Hue"
+    color_saturation: "Saturation"
+    color_brightness: "Brightness"
+    move_up: "Move up"
+    move_down: "Move down"
+    move_to: "Move to"
+    rename_group: "Rename"
+    delete_group: "Delete"
+    delete_group_text: "The group %{name} will be deleted."
+    new_group: "New calendar group"
+    group_name: "Group name"
+    arrange_by_name: "Arrange by name"
+    add_from_directory: "Add from directory"
+    add_from_directory_hint: "Select people from your organization to see their calendars."
+    add_other_calendar: "Other calendars"
+    merge: "Merge"
+    merge_tip: "Show all selected calendars in one view"
+    split_tip: "Show calendars side by side"
     outlook_no_access: No access
     show_all: Show all
     show_fewer: Show fewer
@@ -1178,7 +1228,7 @@ agents:
     note: "Agents get the message, its sender and up to 20 earlier messages. Nothing is sent to Teams without you."
     on_this_computer: ON THIS COMPUTER
     scan_again: Scan again
-    no_cli_found: "No Claude, Copilot, Codex, Cursor or Antigravity CLI is waiting to be added."
+    no_cli_found: "No Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness or Hermes Agent CLI is waiting to be added."
     agents_header: AGENTS
     actions_header: ACTIONS - IN THIS ORDER IN THE MENU
     write_with: Write with
@@ -1449,6 +1499,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filter chat list by chats only"
     filter_chat_list_by_meeting_chats_only: "Filter chat list by meeting chats only"
     filter_chat_list_by_muted_chats_only: "Filter chat list by muted chats only"
+    mark_all_as_read: Mark all as read
+    collapse_all_sections: Collapse all sections
     filter_chat_list_by_unread_chats_only: "Filter chat list by unread chats only"
     find_in_chat: "Find in chat"
     full_screen: "Full screen"
@@ -1844,6 +1896,7 @@ composer:
     add_someone: "Add someone to the chat"
     channel: "Channel"
     everyone: "Notify everyone in the chat"
+    not_in_chat: "Not in this chat"
     suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
@@ -2606,6 +2659,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: "Channels"
   group_chat_subtitle: "Group chat, %{count} participants"
+  group_chat_with_member: "Group chat with %{name}, %{count} participants"
   group_chats: "Chats"
   group_messages: "Messages"
   group_people: "People"

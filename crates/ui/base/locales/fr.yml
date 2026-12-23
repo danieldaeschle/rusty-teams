@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Conserve l'annulation d'écho, désactive le reste"
     report: "Enregistrer un rapport de test après chaque appel"
     report_detail: "Pseudonymisé, reste sur cet ordinateur"
+    no_second_ringer: "Aucune"
+    second_ringer: "Sonnerie secondaire"
+    second_ringer_detail: "Sonne aussi sur cet appareil quand on vous appelle"
+    second_ringer_missing: "%{device} (non connecté)"
     soft_focus_high: "Élevé"
     soft_focus_low: "Faible"
     soft_focus_medium: "Moyen"
@@ -274,6 +278,8 @@ settings:
     scheduled_now: "Pause programmée en cours"
     end_manual: "Terminer la pause manuelle"
     schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
+    turn_off_all: Désactiver toutes les notifications
+    turn_off_all_detail: "Aucune bannière, notification du bureau, son, sonnerie, rappel de réunion ni clignotement de la barre des tâches. Les pastilles de messages non lus restent"
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
@@ -345,6 +351,10 @@ settings:
     channel_posts_detail: "Ordre des publications dans le fil Publications d'un canal"
     density: Densité des messages
     read_receipts: Accusés de lecture
+    status_icons: "Icônes d'état des messages"
+    status_icons_detail: "Comment vos propres messages indiquent qu'ils ont été envoyés et vus"
+    status_icons_teams: "Teams (cercle et œil)"
+    status_icons_ticks: "Coches"
     message_actions: Afficher les actions du message au clic droit
     muted_section: Afficher les éléments en sourdine dans leur propre section
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
@@ -492,6 +502,7 @@ sign_out:
   title: "Se déconnecter ?"
   body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."
   in_call: "Vous êtes toujours en appel. La déconnexion raccroche."
+  other_account: "Si vous vous connectez en tant que %{typed}, %{signed_in} est d'abord déconnecté de cet appareil."
   demo: "La déconnexion n'est pas disponible en mode démo."
   custom_session: "La déconnexion n'est pas disponible lorsque l'application s'exécute avec --database ou --endpoint."
   incomplete: "La déconnexion ne s'est pas terminée. Redémarrez l'application pour réessayer."
@@ -570,9 +581,11 @@ install:
   open_release: Ouvrir la version
   up_to_date: Rusty Teams est à jour
   update_failed: "La recherche de mises à jour a échoué : %{detail}"
+  download_failed: "Le téléchargement de la mise à jour a échoué : %{detail}"
 calls:
   notice:
     not_connected: Pas encore connecté à Teams
+    already_in_call: "Vous êtes déjà en appel"
     call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"
     read_only: Les appels sont désactivés en mode lecture seule
     not_callable: "Impossible d'appeler cette conversation"
@@ -769,6 +782,18 @@ calls:
     repeat: Répéter
     details: Détails
     details_placeholder: Ajouter des détails
+    location: "Lieu"
+    location_placeholder: "Ajouter une salle ou un lieu"
+    rooms: "Salles"
+    rooms_suggested: "Suggestions"
+    rooms_browse: "Parcourir toutes les salles"
+    rooms_loading: "Chargement des salles…"
+    rooms_failed: "Impossible de charger les salles. Vous pouvez toujours saisir un lieu."
+    rooms_none: "Aucune salle trouvée. Vous pouvez toujours saisir un lieu."
+    room_available: "Disponible"
+    room_unavailable: "Non disponible"
+    rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
+    rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
     teams_link_added: Le lien de réunion Teams est ajouté
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
     err_title: "Ajoutez un titre."
@@ -806,12 +831,11 @@ calls:
     layout_speaker: "Intervenant"
     layout_content: "Se concentrer sur le contenu"
     in_this_call: "Dans cet appel"
+    in_this_meeting: "Dans cette réunion"
     group_organizers: "Organisateurs"
     group_presenters: "Présentateurs"
     group_attendees: "Participants"
     role_organizer: "Organisateur"
-    role_presenter: "Présentateur"
-    role_attendee: "Participant"
     level_good: "Bon"
     level_poor: "Médiocre"
     level_bad: "Mauvais"
@@ -1108,6 +1132,32 @@ calendar:
     add_calendar: Ajouter un calendrier
     my_calendars: Mes calendriers
     outlook_groups: Groupes
+    people_calendars: "Calendriers des personnes"
+    show_this_only: "Afficher uniquement celui-ci"
+    hide_calendar: "Masquer ce calendrier"
+    people_not_saved: "La modification n'a pas été enregistrée dans votre compte."
+    person_not_loaded: "Impossible de charger ce calendrier."
+    color: "Couleur"
+    color_automatic: "Automatique"
+    color_custom: "Personnalisée"
+    color_hue: "Teinte"
+    color_saturation: "Saturation"
+    color_brightness: "Luminosité"
+    move_up: "Monter"
+    move_down: "Descendre"
+    move_to: "Déplacer vers"
+    rename_group: "Renommer"
+    delete_group: "Supprimer"
+    delete_group_text: "Le groupe %{name} sera supprimé."
+    new_group: "Nouveau groupe de calendriers"
+    group_name: "Nom du groupe"
+    arrange_by_name: "Organiser par nom"
+    add_from_directory: "Ajouter depuis l'annuaire"
+    add_from_directory_hint: "Sélectionnez des personnes de votre organisation pour voir leurs calendriers."
+    add_other_calendar: "Autres calendriers"
+    merge: "Fusionner"
+    merge_tip: "Afficher tous les calendriers sélectionnés dans une seule vue"
+    split_tip: "Afficher les calendriers côte à côte"
     outlook_no_access: "Pas d'accès"
     show_all: Tout afficher
     show_fewer: Afficher moins
@@ -1178,7 +1228,7 @@ agents:
     note: "Les agents reçoivent le message, son expéditeur et jusqu'à 20 messages précédents. Rien n'est envoyé à Teams sans votre accord."
     on_this_computer: SUR CET ORDINATEUR
     scan_again: Analyser à nouveau
-    no_cli_found: "Aucune CLI Claude, Copilot, Codex, Cursor ou Antigravity n'est disponible pour l'ajout."
+    no_cli_found: "Aucune CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ou Hermes Agent n'est disponible pour l'ajout."
     agents_header: AGENTS
     actions_header: ACTIONS, DANS CET ORDRE DANS LE MENU
     write_with: Écrire avec
@@ -1449,6 +1499,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtrer la liste des conversations : conversations uniquement"
     filter_chat_list_by_meeting_chats_only: "Filtrer la liste des conversations : conversations de réunion uniquement"
     filter_chat_list_by_muted_chats_only: "Filtrer la liste des conversations : conversations en sourdine uniquement"
+    mark_all_as_read: Tout marquer comme lu
+    collapse_all_sections: Réduire toutes les sections
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
@@ -1844,6 +1896,7 @@ composer:
     add_someone: "Ajouter quelqu'un à la conversation"
     channel: "Canal"
     everyone: "Avertir tous les membres de la conversation"
+    not_in_chat: "Pas dans cette conversation"
     suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
@@ -2606,6 +2659,7 @@ switcher:
   message_in_conversation: "dans %{conversation}"
   group_channels: "Canaux"
   group_chat_subtitle: "Conversation de groupe, %{count} participants"
+  group_chat_with_member: "Conversation de groupe avec %{name}, %{count} participants"
   group_chats: "Conversations"
   group_messages: "Messages"
   group_people: "Personnes"

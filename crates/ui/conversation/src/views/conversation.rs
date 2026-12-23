@@ -83,7 +83,7 @@ use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
-use crate::app_state::{AppEvent, AppState, Selection, selection_title};
+use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
@@ -230,6 +230,7 @@ struct Current {
     missing_thread: bool,
     more_cached: bool,
     loading_older: bool,
+    older_request_id: u64,
     older_failures: usize,
     older_retry_at: Option<Instant>,
     older_empty_rounds: usize,
@@ -360,6 +361,8 @@ pub struct ConversationView {
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
     header_fit: header_fit::HeaderFit,
+    /// The header offers "Back to meeting" instead of Join.
+    header_in_meeting: Cell<bool>,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
@@ -1030,6 +1033,7 @@ impl ConversationView {
             typing_pulse,
             header_width: Rc::default(),
             header_fit: header_fit::HeaderFit::default(),
+            header_in_meeting: Cell::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
             recent,
@@ -1217,6 +1221,7 @@ impl ConversationView {
                 cx.notify();
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
+            AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward
@@ -1240,8 +1245,8 @@ impl ConversationView {
             | AppEvent::FollowedStatus { .. }
             | AppEvent::OrgMessage(_)
             | AppEvent::Spellcheck
-            | AppEvent::Org(_)
-            | AppEvent::Call => {}
+            | AppEvent::Org(_) => {}
+            AppEvent::Call => self.refresh_join_button(cx),
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
             AppEvent::Downloads => cx.notify(),
@@ -3003,7 +3008,15 @@ mod tests {
     ) {
         let (view, chat_id, _) = long_cached_chat(cx);
         let finish = |cx: &mut TestAppContext, result: teams_core::Result<Vec<_>>| {
-            cx.update(|cx| view.update(cx, |this, cx| this.finish_older(&chat_id, Ok(result), cx)));
+            cx.update(|cx| {
+                view.update(cx, |this, cx| {
+                    let request_id = this
+                        .current
+                        .as_ref()
+                        .map_or(0, |current| current.older_request_id);
+                    this.finish_older(&chat_id, request_id, Ok(result), cx)
+                })
+            });
         };
         let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
         finish(cx, Err(teams_core::Error::Unsupported("offline")));
@@ -3445,11 +3458,20 @@ mod tests {
     #[gpui_kit::test]
     fn missing_one_on_one_ends_older_paging_without_a_retry(cx: &mut TestAppContext) {
         with_empty_one_on_one(cx, |view, cx| {
-            view.finish_older(PAIR, Ok(Err(teams_core::Error::Unsupported("offline"))), cx);
+            let request_id = view
+                .current
+                .as_ref()
+                .map_or(0, |current| current.older_request_id);
+            view.finish_older(
+                PAIR,
+                request_id,
+                Ok(Err(teams_core::Error::Unsupported("offline"))),
+                cx,
+            );
             assert!(view.notice.is_some());
             assert!(matches!(view.rows.borrow().as_slice(), [Row::LoadOlder]));
 
-            view.finish_older(PAIR, Ok(Err(missing_thread())), cx);
+            view.finish_older(PAIR, request_id, Ok(Err(missing_thread())), cx);
             let current = view.current.as_ref().unwrap();
             assert!(!current.has_older);
             assert!(current.older_retry_at.is_none());
@@ -3457,7 +3479,12 @@ mod tests {
             assert!(matches!(view.rows.borrow().as_slice(), [Row::Start(_)]));
             assert!(view.app.read(cx).store.sync_state(PAIR).unwrap().is_none());
 
-            view.finish_older(PAIR, Ok(Err(teams_core::Error::Unsupported("offline"))), cx);
+            view.finish_older(
+                PAIR,
+                request_id,
+                Ok(Err(teams_core::Error::Unsupported("offline"))),
+                cx,
+            );
             assert!(view.notice.is_none());
             assert!(view.current.as_ref().unwrap().older_retry_at.is_none());
 
@@ -3473,7 +3500,7 @@ mod tests {
                 .unwrap();
             view.rebuild(false, cx);
             assert!(matches!(view.rows.borrow().first(), Some(Row::LoadOlder)));
-            view.finish_older(PAIR, Ok(Err(missing_thread())), cx);
+            view.finish_older(PAIR, request_id, Ok(Err(missing_thread())), cx);
             assert!(view.notice.is_some());
             assert!(view.current.as_ref().unwrap().older_retry_at.is_some());
         });
@@ -3744,6 +3771,11 @@ mod tests {
                     view.begin_edit("my-channel-post", window, cx)
                 });
                 window.render_frame(cx);
+                window.press("end", cx);
+                window.input(" again", cx);
+                view.update(cx, |view, cx| {
+                    view.begin_edit("my-channel-post", window, cx)
+                });
                 composer.update(cx, |composer, cx| composer.submit_current(window, cx));
             })
             .unwrap();
@@ -3754,7 +3786,7 @@ mod tests {
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at> again"#
         );
         assert_eq!(placed.len(), 2);
         assert_eq!(

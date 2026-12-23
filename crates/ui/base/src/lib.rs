@@ -26,6 +26,7 @@ mod locale_catalogs;
 pub mod native_dumps;
 pub mod open_link;
 pub mod orgs;
+pub mod os_version;
 pub mod regional;
 pub mod release_feed;
 pub mod release_signature;

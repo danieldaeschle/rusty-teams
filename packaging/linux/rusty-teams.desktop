@@ -9,6 +9,9 @@ Icon=rusty-teams
 # Matches the window's app id (LINUX_APP_ID in crates/app/src/main.rs), so docks pair the
 # window with this entry; the app writes the same id when it installs itself (linux_desktop.rs).
 StartupWMClass=rusty-teams
+# The app never completes a startup-notification sequence; declaring support
+# (the spec default) makes GNOME show a busy cursor until the launch times out.
+StartupNotify=false
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=Teams;Chat;Microsoft;

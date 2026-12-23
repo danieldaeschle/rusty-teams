@@ -18,7 +18,7 @@ use teams_core::ImageRef;
 mod picture_file;
 
 use self::picture_file::OpenFile;
-pub use self::picture_file::{PICTURE_FOLDER, remove_opened_pictures};
+pub use self::picture_file::{PERSONAL_PICTURE_FOLDER, PICTURE_FOLDER, remove_opened_pictures};
 use super::avatar::person_avatar;
 use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};

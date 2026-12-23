@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration};
 use graph::{Chat, Message};
 use serde_json::json;
 use store::{ChannelLayoutRecord, ChannelRecord, Store, TeamLayoutRecord, TeamRecord};
-use teams_core::{CoreEvent, SyncConfig, SyncEngine};
+use teams_core::{CoreEvent, RemotePage, SyncConfig, SyncEngine};
 
 use super::channels::{channel_engine, thread};
 use super::common::*;
@@ -207,6 +207,70 @@ async fn warm_refresh_walks_on_while_pages_hold_new_activity() {
     *fake.chat_page_calls.lock().unwrap() = 0;
     let warm = engine.refresh_sidebar().await.unwrap();
     assert_eq!(warm.chat_pages, 3);
+}
+fn departed(chat: &mut Chat, minutes: i64) {
+    let preview = chat.last_message_preview.as_mut().unwrap();
+    preview.created_date_time = Some(base() + Duration::minutes(minutes));
+    preview.message_type = Some("systemEventMessage".to_owned());
+    preview.event_detail = Some(json!({
+        "@odata.type": "#microsoft.graph.membersLeftEventMessageDetail",
+        "members": [{"id": "user-ada"}],
+    }));
+}
+#[tokio::test]
+async fn warm_refresh_walks_on_once_for_a_listed_departure() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(120);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_page_size: 25,
+            ..SyncConfig::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+
+    let mut chats = many_chats(120);
+    departed(&mut chats[0], 500);
+    *fake.chats.lock().unwrap() = chats;
+    // A new departure is new activity once; the store keeps the chat's time, so only the engine
+    // remembers it was seen.
+    for pages in [2, 1, 1] {
+        *fake.chat_page_calls.lock().unwrap() = 0;
+        let warm = engine.refresh_sidebar().await.unwrap();
+        assert_eq!(warm.chat_pages, pages);
+    }
+}
+#[tokio::test]
+async fn warm_refresh_reaches_new_messages_behind_a_page_of_departures() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(120);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_page_size: 25,
+            ..SyncConfig::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+
+    let mut chats = many_chats(120);
+    for chat in chats.iter_mut().take(25) {
+        departed(chat, 600);
+    }
+    let id = chats[30].id.clone();
+    chats[30] = self::chat(&id, Some("Topic"), 500, 1, "user-ada", false);
+    *fake.chats.lock().unwrap() = chats;
+    *fake.chat_page_calls.lock().unwrap() = 0;
+    let warm = engine.refresh_sidebar().await.unwrap();
+    assert_eq!(warm.chat_pages, 3);
+    let stored = engine
+        .store()
+        .chat_last_message_times(std::slice::from_ref(&id))
+        .unwrap();
+    assert_eq!(stored[&id], Some(base() + Duration::minutes(500)));
+    *fake.chat_page_calls.lock().unwrap() = 0;
+    assert_eq!(engine.refresh_sidebar().await.unwrap().chat_pages, 1);
 }
 #[tokio::test]
 async fn full_refresh_prunes_chats_the_user_left() {
@@ -1221,4 +1285,797 @@ async fn other_team_failures_do_not_switch_to_the_teams_listing() {
     let summary = engine.refresh_sidebar().await.unwrap();
     assert_eq!((summary.teams, summary.channels), (0, 0));
     assert!(engine.sidebar().unwrap().teams.is_empty());
+}
+
+fn departure(id: u32, minute: i64) -> Message {
+    serde_json::from_value(json!({
+        "id": format!("m{id:04}"), "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(minute)).to_rfc3339(),
+        "body": {"contentType": "html", "content": ""},
+        "eventDetail": {"@odata.type": "#microsoft.graph.membersLeftEventMessageDetail",
+            "members": [{"id": "user-ada"}], "initiator": {"user": {"id": "user-ada"}}},
+    }))
+    .unwrap()
+}
+fn listed_with_departure(minute: i64) -> Chat {
+    let mut listed = chat(CHAT, Some("Planning"), minute, 5, "user-ada", false);
+    let preview = listed.last_message_preview.as_mut().unwrap();
+    preview.message_type = Some("systemEventMessage".to_owned());
+    preview.event_detail = Some(
+        json!({"@odata.type": "#microsoft.graph.membersLeftEventMessageDetail",
+        "members": [{"id": "user-ada"}], "initiator": {"user": {"id": "user-ada"}}}),
+    );
+    listed
+}
+#[tokio::test]
+async fn a_message_sent_before_a_listed_departure_moves_the_chat_once_read() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    // While the app was not listening, someone wrote and then Ada left: the listing names only
+    // the departure.
+    let mut messages = numbered(5);
+    messages.push(message(6, 40, "<p>before she left</p>"));
+    messages.push(departure(7, 50));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+
+    let requests = *fake.chat_calls.lock().unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before she left")
+    );
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests + 1);
+
+    // Read once: the next refresh and fill ask nothing more.
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests + 1);
+}
+#[tokio::test]
+async fn a_departure_check_reads_on_past_an_edited_older_message() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The chat service lists by last change: a message from minute 20 edited at 45 comes on the
+    // first page, the newer message from minute 40 on the second.
+    let mut edited = message(6, 20, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    let page = |items, next_link: Option<&str>, oldest_minute| RemotePage {
+        items,
+        next_link: next_link.map(str::to_owned),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(oldest_minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(vec![departure(8, 50), edited], Some("older"), 45),
+        page(vec![message(7, 40, "<p>newest</p>")], Some("oldest"), 40),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("newest"));
+    // The second page covers the line found: the third is not asked for.
+    assert_eq!(
+        *fake.chat_links.lock().unwrap().last().unwrap(),
+        Some("older".to_owned())
+    );
+}
+#[tokio::test]
+async fn a_departure_check_takes_the_newest_copy_of_a_message_read_twice() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The message from minute 40 is edited at 46 between the two reads: the first page has the
+    // edit, the second the copy from before it. Neither is cached.
+    let mut edited = message(6, 40, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(46));
+    let page = |items, next_link: Option<&str>, oldest_minute| RemotePage {
+        items,
+        next_link: next_link.map(str::to_owned),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(oldest_minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(vec![departure(8, 50), edited], Some("older"), 46),
+        page(vec![message(6, 40, "<p>original</p>")], Some("oldest"), 40),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("edited"));
+}
+#[tokio::test]
+async fn a_departure_check_reads_on_to_the_line_it_writes() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    // A call at minute 30 moved the chat and kept the line of minute 5.
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // By last change: the departure, a message from minute 10 edited at 45 and the call cover
+    // the chat's time, but the message from minute 20 waits on the second page.
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    let page = |items, next_link: Option<&str>, oldest_minute| RemotePage {
+        items,
+        next_link: next_link.map(str::to_owned),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(oldest_minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(
+            vec![
+                departure(8, 50),
+                edited,
+                serde_json::from_value(ended_call(30)).unwrap(),
+            ],
+            Some("older"),
+            30,
+        ),
+        page(
+            vec![message(7, 20, "<p>before the call</p>")],
+            Some("oldest"),
+            20,
+        ),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(30)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+}
+#[tokio::test]
+async fn a_departure_check_keeps_what_it_covered_past_a_page_without_times() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The first page covers the chat's time and finds a missed call; the line is older, and the
+    // pages after it carry no times.
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    let page = |items, next_link: &str, oldest_minute: Option<i64>| RemotePage {
+        items,
+        next_link: Some(next_link.to_owned()),
+        older_unfollowed: false,
+        oldest_at: oldest_minute.map(|minute| base() + Duration::minutes(minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(
+            vec![
+                departure(8, 50),
+                serde_json::from_value(ended_call(40)).unwrap(),
+                edited,
+            ],
+            "older",
+            Some(30),
+        ),
+        page(vec![], "more", None),
+        page(vec![], "most", None),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    // The call raises the time; the line the read did not reach stays.
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
+}
+#[tokio::test]
+async fn a_failed_line_read_is_tried_again_when_a_call_is_as_new_as_the_departure() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let edited = |text: &str, edited_minute| {
+        let mut edited = message(6, 10, text);
+        edited.last_edited_date_time = Some(base() + Duration::minutes(edited_minute));
+        edited
+    };
+    let first_page = || RemotePage {
+        items: vec![
+            departure(8, 50),
+            serde_json::from_value(ended_call(50)).unwrap(),
+            edited("<p>newest edit</p>", 45),
+        ],
+        next_link: Some("older".to_owned()),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(30)),
+    };
+    fake.chat_pages.lock().unwrap().push_back(first_page());
+    *fake.refused_chat_links.lock().unwrap() = Some(429);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
+
+    // The next page still holds the message as it was before its last edit.
+    *fake.refused_chat_links.lock().unwrap() = None;
+    fake.chat_pages.lock().unwrap().extend([
+        first_page(),
+        RemotePage {
+            items: vec![edited("<p>older edit</p>", 44)],
+            next_link: None,
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(7)),
+        },
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(50)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("newest edit"));
+}
+#[tokio::test]
+async fn a_departure_check_keeps_the_time_when_a_page_read_for_the_line_fails() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    fake.chat_pages.lock().unwrap().push_back(RemotePage {
+        items: vec![
+            departure(8, 50),
+            serde_json::from_value(ended_call(40)).unwrap(),
+            edited,
+        ],
+        next_link: Some("older".to_owned()),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(30)),
+    });
+    // The second page, read only for the line, is refused.
+    *fake.refused_chat_links.lock().unwrap() = Some(429);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
+    // A later run reads the line again, and then the check is done.
+    *fake.refused_chat_links.lock().unwrap() = None;
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    fake.chat_pages.lock().unwrap().extend([
+        RemotePage {
+            items: vec![
+                departure(8, 50),
+                serde_json::from_value(ended_call(40)).unwrap(),
+                edited,
+            ],
+            next_link: Some("older".to_owned()),
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(30)),
+        },
+        RemotePage {
+            items: vec![message(9, 7, "<p>older</p>")],
+            next_link: None,
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(7)),
+        },
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview.as_deref(), Some("edited"));
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(10)));
+    let asked = fake.chat_links.lock().unwrap().len();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(fake.chat_links.lock().unwrap().len(), asked);
+}
+
+#[tokio::test]
+async fn a_chat_hidden_before_its_listed_departure_keeps_its_row() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // Another client hid the chat at minute 30, after its message and before the departure.
+    let hidden_at = base() + Duration::minutes(30);
+    *fake.timed_hides.lock().unwrap() = vec![(CHAT.to_owned(), hidden_at.timestamp_millis())];
+    engine.refresh_sidebar().await.unwrap();
+    // As the listing counts the departure, the chat stays, at its own time.
+    let record = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+}
+
+#[tokio::test]
+async fn a_chat_hidden_before_a_departure_listed_with_the_hide_keeps_its_row() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    // The departure and a hide at minute 30, after the stored message, arrive in one refresh.
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    let hidden_at = base() + Duration::minutes(30);
+    *fake.timed_hides.lock().unwrap() = vec![(CHAT.to_owned(), hidden_at.timestamp_millis())];
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+}
+
+#[tokio::test]
+async fn a_departure_check_writes_the_line_of_a_message_with_a_finer_time() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut missed = message(6, 40, "<p>before she left</p>");
+    // Read with a time finer than the millisecond the store keeps.
+    missed.created_date_time = Some(base() + Duration::minutes(40) + Duration::microseconds(500));
+    let mut messages = numbered(5);
+    messages.extend([missed, departure(7, 50)]);
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before she left")
+    );
+}
+
+fn read_gate() -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+    (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    )
+}
+
+/// Message 6 at minute 20 is the stored line; Ada leaves at minute 50, and the check's one page
+/// holds the departure and message 6 as the server had it.
+async fn departure_check_paused_on_its_read(fake: &Arc<Fake>) -> SyncEngine<Handle> {
+    let mut messages = numbered(5);
+    messages.push(message(6, 20, "<p>before they left</p>"));
+    fake.set_chat_messages(messages);
+    let engine = chat_engine(fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    fake.chat_pages.lock().unwrap().push_back(RemotePage {
+        items: vec![departure(8, 50), message(6, 20, "<p>before they left</p>")],
+        next_link: None,
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(20)),
+    });
+    engine
+}
+
+#[tokio::test]
+async fn a_departure_check_keeps_a_deletion_stored_while_it_reads() {
+    let fake = Arc::new(Fake::default());
+    let engine = departure_check_paused_on_its_read(&fake).await;
+    let (entered, release) = read_gate();
+    *fake.pause_newest_chat_fetch.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let at = base() + Duration::minutes(20);
+    tokio::join!(engine.fill_unknown_lines(no_pause(), || true), async {
+        entered.notified().await;
+        // A sync stores the deletion of message 6 and its line while the read waits.
+        let store = engine.store();
+        let mut deleted = store
+            .messages_by_id(CHAT, &["m0006".to_owned()])
+            .unwrap()
+            .remove("m0006")
+            .unwrap();
+        deleted.deleted = true;
+        deleted.body_html.clear();
+        deleted.edited_at = Some(base() + Duration::minutes(55));
+        store.upsert_messages(&[deleted]).unwrap();
+        let line = store::ChatPreview {
+            text: None,
+            sender_id: Some("user-ada"),
+            sender_name: Some("Ada Example"),
+            deleted: true,
+        };
+        assert!(store.fill_chat_line(CHAT, at, at, &line).unwrap());
+        release.notify_one();
+    });
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert!(record.last_message_deleted);
+    assert_eq!(record.last_message_preview, None);
+}
+
+#[tokio::test]
+async fn a_departure_check_writes_nothing_to_a_chat_cleared_while_it_reads() {
+    let fake = Arc::new(Fake::default());
+    let engine = departure_check_paused_on_its_read(&fake).await;
+    let (entered, release) = read_gate();
+    *fake.pause_newest_chat_fetch.lock().unwrap() = Some((entered.clone(), release.clone()));
+    tokio::join!(engine.fill_unknown_lines(no_pause(), || true), async {
+        entered.notified().await;
+        // The history is cleared, and a sync makes the row again from a call at minute 45,
+        // which gives the chat no line of its own.
+        let mut replacement = engine.store().chat(CHAT).unwrap().unwrap();
+        engine.remove_chat_history(CHAT).await.unwrap();
+        replacement.last_message_at = Some(base() + Duration::minutes(45));
+        replacement.last_message_preview = None;
+        replacement.last_message_sender_id = None;
+        replacement.last_message_sender_name = None;
+        replacement.preview_at = None;
+        engine.store().upsert_chats(&[replacement]).unwrap();
+        release.notify_one();
+    });
+    let record = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.preview_at, None);
+}
+#[tokio::test]
+async fn a_departure_check_stops_at_the_stored_line() {
+    let fake = Arc::new(Fake::default());
+    let mut messages = numbered(5);
+    messages.push(message(6, 25, "<p>kept</p>"));
+    fake.set_chat_messages(messages);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The first page reaches the stored line of minute 25: nothing older replaces it.
+    let mut edited = message(7, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    fake.chat_pages.lock().unwrap().extend([
+        RemotePage {
+            items: vec![departure(8, 50), edited],
+            next_link: Some("older".to_owned()),
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(25)),
+        },
+        RemotePage {
+            items: vec![message(9, 20, "<p>older</p>")],
+            next_link: None,
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(20)),
+        },
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview.as_deref(), Some("kept"));
+    assert_eq!(*fake.chat_links.lock().unwrap().last().unwrap(), None);
+}
+#[tokio::test]
+async fn a_departure_check_reads_the_server_when_a_sync_cached_only_the_departures() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut messages = numbered(5);
+    messages.push(message(6, 30, "<p>before they left</p>"));
+    messages.extend((7..=21).map(|id| departure(id, 31 + i64::from(id))));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(52)];
+    engine.refresh_sidebar().await.unwrap();
+    // The chat's first sync reads its newest page: departures only, past the listed one.
+    engine.fetch_newer(CHAT).await.unwrap();
+    let store = engine.store();
+    assert!(
+        store.sync_state(CHAT).unwrap().unwrap().newest_seen
+            >= Some(base() + Duration::minutes(52))
+    );
+    let cached = store.messages(CHAT, None, 100).unwrap();
+    assert!(cached.iter().all(|record| record.message_id != "m0006"));
+
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(30)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before they left")
+    );
+}
+#[tokio::test]
+async fn a_departure_check_that_does_not_cover_the_line_leaves_the_line_unknown() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    // The chat's line is not known, as when the listing named a call last.
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.preview_at = None;
+    record.last_message_preview = None;
+    engine.store().upsert_chats(&[record]).unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let chat = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!((chat.preview_at, chat.last_message_preview), (None, None));
+    // Three pages of departures, and a message edited lately on the first: the read stops at its
+    // page limit before it covers the line, and a newer message may wait past it.
+    let mut edited = message(6, 30, "<p>edited lately</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(49));
+    let page = |items, minute| RemotePage {
+        items,
+        next_link: Some(format!("before-{minute}")),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(vec![departure(9, 50), edited], 48),
+        page(vec![departure(8, 47)], 46),
+        page(vec![departure(7, 45)], 44),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let chat = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(chat.last_message_at, Some(base() + Duration::minutes(5)));
+    assert_eq!(chat.last_message_preview, None);
+}
+#[tokio::test]
+async fn a_departure_check_behind_an_unfollowed_link_keeps_the_chat() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let mut edited = message(6, 20, "<p>edited lately</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(49));
+    // No link to follow, but older history behind one this client does not follow.
+    fake.chat_pages.lock().unwrap().push_back(RemotePage {
+        items: vec![departure(8, 50), edited],
+        next_link: None,
+        older_unfollowed: true,
+        oldest_at: Some(base() + Duration::minutes(48)),
+    });
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
+}
+#[tokio::test]
+async fn a_departure_check_writes_nothing_after_a_sign_out_during_its_read() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut messages = numbered(5);
+    messages.push(message(6, 40, "<p>before she left</p>"));
+    messages.push(departure(7, 50));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // Live when the check starts, signed out once its page is read.
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    engine
+        .fill_unknown_lines(no_pause(), || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        })
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
+    assert_eq!(
+        engine
+            .store()
+            .chats_with_unchecked_departure(20)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+#[tokio::test]
+async fn a_departure_check_writes_the_line_when_the_time_was_raised_before() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut messages = numbered(5);
+    messages.push(message(6, 40, "<p>before she left</p>"));
+    messages.push(departure(7, 50));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // An earlier try raised the time and failed before the line.
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(40))
+        .unwrap();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before she left")
+    );
+}
+/// Read, hidden or cleared up to the listed departure, which the chat list shows at the earlier
+/// message's time: the same listing does not bring the chat back.
+#[tokio::test]
+async fn read_hide_and_remove_history_reach_a_listed_departure() {
+    let departed_ms = (base() + Duration::minutes(50)).timestamp_millis();
+    for action in ["read", "hide", "remove history"] {
+        let fake = Arc::new(Fake::default());
+        fake.set_chat_messages(numbered(5));
+        let engine = chat_engine(&fake, SyncConfig::default()).await;
+        engine.fetch_newer(CHAT).await.unwrap();
+        *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+        engine.refresh_sidebar().await.unwrap();
+        match action {
+            "read" => {
+                engine.mark_read(CHAT).await.unwrap();
+                let calls = fake.calls();
+                assert!(
+                    calls.iter().any(
+                        |call| call.starts_with(&format!("read horizon {CHAT} {departed_ms};"))
+                    ),
+                    "{calls:?}"
+                );
+                continue;
+            }
+            "hide" => engine.hide_chat(CHAT).await.unwrap(),
+            _ => {
+                engine.remove_chat_history(CHAT).await.unwrap();
+                assert!(
+                    fake.calls()
+                        .contains(&format!("clear history {CHAT} {}", departed_ms + 1))
+                );
+            }
+        }
+        engine.refresh_sidebar().await.unwrap();
+        assert!(engine.sidebar().unwrap().chats.is_empty(), "{action}");
+    }
+}
+#[tokio::test]
+async fn a_restart_neither_walks_on_nor_reads_again_for_a_listed_departure() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(120);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let config = SyncConfig {
+        chat_page_size: 25,
+        ..SyncConfig::default()
+    };
+    let engine = SyncEngine::with_config(Handle(fake.clone()), store.clone(), config.clone());
+    engine.refresh_sidebar().await.unwrap();
+    let mut chats = many_chats(120);
+    departed(&mut chats[0], 500);
+    *fake.chats.lock().unwrap() = chats;
+    engine.refresh_sidebar().await.unwrap();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert!(store.chats_with_unchecked_departure(20).unwrap().is_empty());
+    drop(engine);
+
+    let restarted = SyncEngine::with_config(Handle(fake.clone()), store.clone(), config);
+    *fake.chat_page_calls.lock().unwrap() = 0;
+    assert_eq!(restarted.refresh_sidebar().await.unwrap().chat_pages, 1);
+    // The departure stays checked: nothing to read for it again.
+    assert!(store.chats_with_unchecked_departure(20).unwrap().is_empty());
+}
+#[tokio::test]
+async fn a_departure_check_that_keeps_failing_is_given_up() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    *fake.chat_messages_fail.lock().unwrap() = true;
+    let requests = *fake.chat_calls.lock().unwrap();
+    for _ in 0..3 {
+        engine.fill_unknown_lines(no_pause(), || true).await;
+    }
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests + 2);
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+}
+#[tokio::test]
+async fn a_departure_check_that_fails_across_a_restart_is_given_up() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    let store = engine.store().clone();
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    *fake.chat_messages_fail.lock().unwrap() = true;
+    let requests = *fake.chat_calls.lock().unwrap();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    drop(engine);
+
+    let restarted = SyncEngine::with_config(Handle(fake.clone()), store, SyncConfig::default());
+    for _ in 0..2 {
+        restarted.fill_unknown_lines(no_pause(), || true).await;
+    }
+    // One try before the restart and one after: then the check is given up.
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests + 2);
+}
+#[tokio::test]
+async fn a_message_before_more_departures_than_a_page_is_found_on_an_older_page() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut messages = numbered(5);
+    messages.push(message(6, 30, "<p>before they left</p>"));
+    // More departures than one page of 10.
+    messages.extend((7..=21).map(|id| departure(id, 31 + i64::from(id))));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(52)];
+    engine.refresh_sidebar().await.unwrap();
+    let requests = *fake.chat_calls.lock().unwrap();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(30)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before they left")
+    );
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests + 2);
+}
+#[tokio::test]
+async fn a_listed_departure_with_no_message_before_it_keeps_the_chat_time() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut messages = numbered(5);
+    messages.push(departure(6, 50));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
+}
+#[tokio::test]
+async fn a_listed_departure_or_rename_keeps_the_chat_at_its_last_message() {
+    for detail in [
+        json!({"@odata.type": "#microsoft.graph.membersLeftEventMessageDetail",
+            "members": [{"id": "user-ada"}], "initiator": {"user": {"id": "user-ada"}}}),
+        json!({"@odata.type": "#microsoft.graph.chatRenamedEventMessageDetail", "chatDisplayName": "Daily"}),
+    ] {
+        let fake = Arc::new(Fake::default());
+        fake.set_chat_messages(numbered(5));
+        let engine = chat_engine(&fake, SyncConfig::default()).await;
+        engine.fetch_newer(CHAT).await.unwrap();
+        let mut listed = chat(CHAT, Some("Planning"), 50, 5, "user-ada", false);
+        let preview = listed.last_message_preview.as_mut().unwrap();
+        preview.message_type = Some("systemEventMessage".to_owned());
+        preview.event_detail = Some(detail.clone());
+        *fake.chats.lock().unwrap() = vec![listed];
+        engine.refresh_sidebar().await.unwrap();
+        let record = engine.sidebar().unwrap().chats.remove(0);
+        assert_eq!(
+            record.last_message_at,
+            Some(base() + Duration::minutes(5)),
+            "{detail}"
+        );
+        assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
+    }
 }
