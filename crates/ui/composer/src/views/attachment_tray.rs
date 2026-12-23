@@ -391,6 +391,16 @@ impl AttachmentTray {
         ids
     }
 
+    /// Whether a proposal's attachments fit next to the files that stay. Says so when they don't.
+    pub fn check_room(&mut self, needed: usize) -> bool {
+        let kept = self.items.iter().filter(|item| !item.kind.is_object());
+        let over = (kept.count() + needed).saturating_sub(MAX_ATTACHMENTS);
+        if over > 0 {
+            self.notice = Some(limit_notice(over));
+        }
+        over == 0
+    }
+
     /// Keep explicitly attached files as documents even if their bytes look like an image.
     pub fn add_document(&mut self, name: String, bytes: Arc<Vec<u8>>) -> Option<UploadJob> {
         let id = *self.add_pending(std::slice::from_ref(&name)).first()?;

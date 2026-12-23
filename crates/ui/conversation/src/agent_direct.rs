@@ -105,6 +105,11 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         agent_api::hold_for_review(&conversation_id, cx);
         return;
     };
+    if let Some(reason) = files_refusal(state.read(cx), &entry) {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, reason, cx);
+        return;
+    }
     let in_channel = destination == Destination::Channel;
     let target_message = entry
         .proposal
@@ -148,6 +153,13 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     }
     agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
     deliver_queued(state, engine, delivery, cx);
+}
+
+/// Why the draft's files cannot go to this conversation: the composer refuses them there too.
+fn files_refusal(state: &AppState, entry: &ProposalEntry) -> Option<String> {
+    let refused = !entry.proposal.files.is_empty()
+        && state.chat_has_external_member(&entry.proposal.conversation_id);
+    refused.then(|| tr("attachments.files_external"))
 }
 
 struct Delivery {
@@ -386,9 +398,13 @@ fn direct_edit(
 
 #[cfg(test)]
 mod tests {
-    use store::{MessageRecord, OutboxTarget};
+    use std::sync::Arc;
 
-    use super::{Route, route};
+    use store::{ChatRecord, MemberRecord, MessageRecord, OutboxTarget, Store};
+
+    use super::{Route, files_refusal, route};
+    use crate::app_state::{AppState, Mode};
+    use crate::views::proposal_card::sample_entry;
 
     fn record(message_id: &str, reply_to_id: Option<&str>) -> MessageRecord {
         MessageRecord {
@@ -428,5 +444,36 @@ mod tests {
             to_reply.quoted.map(|quoted| quoted.message_id).as_deref(),
             Some("r2")
         );
+    }
+
+    #[test]
+    fn files_are_refused_in_a_chat_with_an_outsider() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        state.sidebar.chats = vec![ChatRecord {
+            id: "mixed".into(),
+            kind: "meeting".into(),
+            members: vec![MemberRecord {
+                user_id: Some("ann".into()),
+                display_name: "Ann".into(),
+            }],
+            ..Default::default()
+        }];
+        state.directory.external.insert("ann".into(), None);
+
+        let mut entry = sample_entry("report", &[], &[]);
+        entry.proposal.conversation_id = "mixed".into();
+        assert_eq!(files_refusal(&state, &entry), None);
+        entry.proposal.files = vec![mcp::ProposalFile {
+            name: "report.pdf".into(),
+            path: None,
+            bytes: Arc::new(b"%PDF".to_vec()),
+        }];
+        assert_eq!(
+            files_refusal(&state, &entry),
+            Some(crate::i18n::tr("attachments.files_external"))
+        );
+        entry.proposal.conversation_id = "own".into();
+        assert_eq!(files_refusal(&state, &entry), None);
     }
 }

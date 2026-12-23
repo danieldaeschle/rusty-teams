@@ -466,6 +466,14 @@ impl ConversationView {
             if reply_to.is_none() {
                 composer.set_reply(None, cx);
             }
+            // Leaving an edit can put its files back, so count only after that.
+            if composer.is_editing() {
+                composer.abandon_edit(cx);
+            }
+            // A revision is dismissed once loaded: keep it unless everything fits.
+            if !composer.has_room_for_proposal(pictures.len() + files.len(), cx) {
+                return false;
+            }
             let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
             // A draft with files left the agent already: keep them even if a picture is missing.
             composer.add_proposal_files(files, cx);
