@@ -1562,10 +1562,14 @@ impl Remote for Handle {
         if !configured.is_empty() {
             return Ok(configured);
         }
-        Ok(vec![
-            serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
-                .unwrap(),
-        ])
+        let needle = query.trim().trim_start_matches('@').to_lowercase();
+        if !needle.is_empty() && "ada example".contains(&needle) {
+            return Ok(vec![
+                serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
+                    .unwrap(),
+            ]);
+        }
+        Ok(Vec::new())
     }
 }
 pub(crate) fn engine_with(fake: &Arc<Fake>, config: SyncConfig) -> SyncEngine<Handle> {

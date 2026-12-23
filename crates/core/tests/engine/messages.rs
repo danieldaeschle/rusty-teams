@@ -1422,16 +1422,7 @@ async fn chat_member_found_by_alias_stays_above_everyone() {
     ];
     engine.store().upsert_chats(&[chat]).unwrap();
 
-    let found = engine.mention_candidates(CHAT, "@every", 10).await.unwrap();
-    assert!(matches!(
-        found.as_slice(),
-        [
-            MentionCandidate::Person(person),
-            MentionCandidate::Everyone { .. },
-        ] if person.user_id == "user-every-member" && person.source == PersonSource::Member
-    ));
-
-    // When limit is 1, Everyone keeps its reserved slot without an extra directory search.
+    // Run the limit=1 check before caching "@every" so a wasted directory lookup would show up.
     let before = fake
         .calls()
         .into_iter()
@@ -1448,6 +1439,15 @@ async fn chat_member_found_by_alias_stays_above_everyone() {
         .filter(|call| call.starts_with("search "))
         .count();
     assert_eq!(after, before);
+
+    let found = engine.mention_candidates(CHAT, "@every", 10).await.unwrap();
+    assert!(matches!(
+        found.as_slice(),
+        [
+            MentionCandidate::Person(person),
+            MentionCandidate::Everyone { .. },
+        ] if person.user_id == "user-every-member" && person.source == PersonSource::Member
+    ));
 }
 fn confirm_team_thread(engine: &SyncEngine<Handle>) {
     engine
