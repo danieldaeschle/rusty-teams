@@ -2628,6 +2628,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: Canali
   group_chat_subtitle: "Chat di gruppo, %{count} partecipanti"
+  group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
   group_chats: Chat
   group_messages: Messaggi
   group_people: Persone
