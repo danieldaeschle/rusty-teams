@@ -132,14 +132,19 @@ fn finish_direct_answer_share<T>(
     control: &CallControl,
 ) {
     match sent {
-        Ok(_) => session.pending_direct_share = None,
-        Err(error) if error.delivery_uncertain() => {
-            session.pending_direct_share = session
-                .answer_ack
-                .as_ref()
-                .and_then(|_| answered_receiving_share_mid.map(str::to_owned));
+        Ok(_) => {
+            if let Some(ack) = session.answer_ack.as_mut() {
+                ack.direct_share = None;
+            }
         }
-        Err(_) => session.pending_direct_share = None,
+        Err(error) if error.delivery_uncertain() => {
+            if let Some(ack) = session.answer_ack.as_mut() {
+                ack.direct_share = answered_receiving_share_mid.map(str::to_owned);
+            }
+        }
+        // A definite rejection or pre-dispatch error leaves an earlier answer's
+        // ack tag and pending direct share intact.
+        Err(_) => {}
     }
     sync_remote_direct_share(
         remote_direct_share,
@@ -159,13 +164,17 @@ fn reconcile_same_peer_direct_share(
     control: &CallControl,
 ) {
     if layout != Layout::OneToOne {
-        session.pending_direct_share = None;
+        if let Some(ack) = session.answer_ack.as_mut() {
+            ack.direct_share = None;
+        }
         return;
     }
-    let _ = session.pending_direct_share.take_if(|mid| {
-        remote_direct_share.as_deref() == Some(mid.as_str())
-            || !peer_receives_on(&session.peer, mid)
-    });
+    if let Some(ack) = session.answer_ack.as_mut() {
+        let _ = ack.direct_share.take_if(|mid| {
+            remote_direct_share.as_deref() == Some(mid.as_str())
+                || !peer_receives_on(&session.peer, mid)
+        });
+    }
     if let Some(mid) = remote_direct_share.take_if(|mid| !peer_receives_on(&session.peer, mid)) {
         router.set(&mid, None);
         control.video.forget(&VideoKey::Screen);
@@ -174,17 +183,18 @@ fn reconcile_same_peer_direct_share(
 }
 
 fn apply_acked_direct_share(
-    session: &mut PeerSession,
+    peer: &PeerConnection,
+    pending_direct_share: Option<String>,
     layout: Layout,
     remote_direct_share: &mut Option<String>,
     peer_mri: Option<&str>,
     router: &VideoRouter,
     control: &CallControl,
 ) {
-    if let Some(mid) = session.pending_direct_share.take()
+    if let Some(mid) = pending_direct_share
         && layout == Layout::OneToOne
         && remote_direct_share.as_deref() != Some(mid.as_str())
-        && peer_receives_on(&session.peer, &mid)
+        && peer_receives_on(peer, &mid)
     {
         sync_remote_direct_share(
             remote_direct_share,
@@ -1808,13 +1818,14 @@ pub(super) async fn on_callback(
         Ok(CallEvent::MediaAcknowledgement(ack)) => {
             let tag = callback_tag(&path).unwrap_or_default();
             if let Some(pending) = &mut s.next
-                && pending.session.acknowledge(&tag)
+                && pending.session.acknowledge(&tag).is_some()
             {
                 pending.leg_links.extend(ack.links);
                 pending.retargeted = true;
-            } else if s.current.acknowledge(&tag) {
+            } else if let Some(acked) = s.current.acknowledge(&tag) {
                 apply_acked_direct_share(
-                    &mut s.current,
+                    &s.current.peer,
+                    acked.direct_share,
                     s.layout,
                     &mut s.remote_direct_share,
                     s.peer_mri.as_deref(),
@@ -2437,7 +2448,6 @@ mod share_sync_tests {
         let session = PeerSession {
             peer,
             answer_ack: None,
-            pending_direct_share: None,
             scripted_state: None,
             held_camera_mid: None,
             events,
@@ -2621,23 +2631,29 @@ mod share_sync_tests {
             assert_eq!(router.key_for(&share_mid), None, "{label}");
             assert!(handle.updates.try_recv().is_err(), "{label}");
             assert_eq!(
-                session.pending_direct_share.as_deref(),
+                session
+                    .answer_ack
+                    .as_ref()
+                    .and_then(|ack| ack.direct_share.as_deref()),
                 Some(share_mid.as_str()),
-                "{label}: pending_direct_share must be retained"
+                "{label}: pending direct_share must be retained with answer_ack"
             );
 
             // Direct 1:1 MediaAcknowledgement carries empty links, yet acknowledging the retained
             // tag must still install the pending direct share route.
-            assert!(session.acknowledge("ack1"), "{label}: answer_ack retained");
+            let acked = session
+                .acknowledge("ack1")
+                .expect("answer_ack must be retained");
             apply_acked_direct_share(
-                &mut session,
+                &session.peer,
+                acked.direct_share,
                 Layout::OneToOne,
                 &mut remote_direct_share,
                 peer_mri,
                 &router,
                 &control,
             );
-            assert_eq!(session.pending_direct_share, None, "{label}");
+            assert_eq!(session.answer_ack, None, "{label}");
             assert_eq!(
                 remote_direct_share.as_deref(),
                 Some(share_mid.as_str()),
@@ -2660,7 +2676,8 @@ mod share_sync_tests {
     }
 
     #[tokio::test]
-    async fn definite_signaling_rejection_clears_pending_direct_share_and_never_installs() {
+    async fn definite_signaling_rejection_preserves_earlier_uncertain_answer_and_rejects_standalone()
+     {
         let cases: [(&str, fn() -> Error); 4] = [
             ("HTTP 400", || {
                 crate::signaling::signaling_response_error("POST mediaAnswer", 400, "bad request")
@@ -2680,21 +2697,12 @@ mod share_sync_tests {
             }),
         ];
         for (label, make_error) in cases {
+            // Standalone definite rejection retains no answer_ack and installs nothing.
             let (mut session, share_mid) = answered_direct_share_session().await;
             let (mut handle, control) = crate::control::call_channel();
             let router = VideoRouter::default();
             let peer_mri = Some("8:orgid:peer");
             let mut remote_direct_share = None;
-
-            // Seed an earlier live answer ack with a pending direct share, then reject a new
-            // answer with a definite 4xx or pre-dispatch error.
-            let lost: Result<serde_json::Value> = Err(crate::signaling::signaling_response_error(
-                "POST mediaAnswer",
-                503,
-                "",
-            ));
-            session.note_answer(Some("earlier".into()), &lost);
-            session.pending_direct_share = Some(share_mid.clone());
 
             let rejected: Result<serde_json::Value> = Err(make_error());
             session.note_answer(Some("rejected".into()), &rejected);
@@ -2708,23 +2716,98 @@ mod share_sync_tests {
                 &router,
                 &control,
             );
-            assert_eq!(session.pending_direct_share, None, "{label}");
-            assert_eq!(remote_direct_share, None, "{label}");
-            assert!(!session.acknowledge("rejected"), "{label}");
+            assert_eq!(session.answer_ack, None, "{label}: standalone rejection");
+            assert_eq!(remote_direct_share, None, "{label}: standalone rejection");
+            assert!(
+                session.acknowledge("rejected").is_none(),
+                "{label}: standalone rejection"
+            );
+            assert!(handle.updates.try_recv().is_err(), "{label}: standalone");
 
-            // Even if the earlier answer's ack arrives, no pending share is installed.
-            assert!(session.acknowledge("earlier"), "{label}");
-            apply_acked_direct_share(
+            // Answer 1 has an uncertain result (retaining tag 1 + share MID). Answer 2 is
+            // definitely rejected and must leave BOTH tag 1 and its pending share MID intact so a
+            // late MediaAcknowledgement for tag 1 still installs the remote share cleanly.
+            let lost: Result<serde_json::Value> = Err(crate::signaling::signaling_response_error(
+                "POST mediaAnswer",
+                503,
+                "",
+            ));
+            session.note_answer(Some("earlier".into()), &lost);
+            let lost_sent: Result<()> = Err(crate::signaling::signaling_response_error(
+                "POST mediaAnswer",
+                503,
+                "",
+            ));
+            finish_direct_answer_share(
                 &mut session,
+                &mut remote_direct_share,
+                Some(&share_mid),
+                &lost_sent,
+                peer_mri,
+                &router,
+                &control,
+            );
+            assert_eq!(
+                session.answer_ack,
+                Some(PendingAnswerAck {
+                    tag: "earlier".into(),
+                    direct_share: Some(share_mid.clone()),
+                }),
+                "{label}: answer 1 retained"
+            );
+
+            let rejected: Result<serde_json::Value> = Err(make_error());
+            session.note_answer(Some("rejected".into()), &rejected);
+            let sent: Result<()> = Err(make_error());
+            finish_direct_answer_share(
+                &mut session,
+                &mut remote_direct_share,
+                Some("video_99"),
+                &sent,
+                peer_mri,
+                &router,
+                &control,
+            );
+            assert_eq!(
+                session.answer_ack,
+                Some(PendingAnswerAck {
+                    tag: "earlier".into(),
+                    direct_share: Some(share_mid.clone()),
+                }),
+                "{label}: definite rejection must keep earlier tag and pending share intact"
+            );
+            assert_eq!(remote_direct_share, None, "{label}");
+            assert!(session.acknowledge("rejected").is_none(), "{label}");
+
+            let acked = session
+                .acknowledge("earlier")
+                .expect("earlier answer_ack must still match");
+            apply_acked_direct_share(
+                &session.peer,
+                acked.direct_share,
                 Layout::OneToOne,
                 &mut remote_direct_share,
                 peer_mri,
                 &router,
                 &control,
             );
-            assert_eq!(remote_direct_share, None, "{label}");
-            assert_eq!(router.key_for(&share_mid), None, "{label}");
-            assert!(handle.updates.try_recv().is_err(), "{label}");
+            assert_eq!(
+                remote_direct_share.as_deref(),
+                Some(share_mid.as_str()),
+                "{label}: ack for answer 1 installs its pending share"
+            );
+            assert_eq!(
+                router.key_for(&share_mid),
+                Some(VideoKey::Screen),
+                "{label}"
+            );
+            assert!(
+                matches!(
+                    handle.updates.try_recv().ok(),
+                    Some(CallUpdate::ScreenShare(Some(mri))) if mri == "8:orgid:peer"
+                ),
+                "{label}: ScreenShare(Some) emitted on ack for answer 1"
+            );
             session.peer.close();
         }
     }
@@ -2758,12 +2841,15 @@ mod share_sync_tests {
             &control,
         );
         assert_eq!(
-            session.pending_direct_share.as_deref(),
+            session
+                .answer_ack
+                .as_ref()
+                .and_then(|ack| ack.direct_share.as_deref()),
             Some(share_mid.as_str())
         );
 
         // A subsequent successful answer with no remote share replaces answer_ack and clears the
-        // stale pending_direct_share.
+        // stale pending direct share atomically.
         session.note_answer(Some("newer".into()), &Ok(serde_json::json!({})));
         finish_direct_answer_share::<()>(
             &mut session,
@@ -2774,11 +2860,20 @@ mod share_sync_tests {
             &router,
             &control,
         );
-        assert_eq!(session.pending_direct_share, None);
-        assert!(!session.acknowledge("stale"));
-        assert!(session.acknowledge("newer"));
+        assert_eq!(
+            session
+                .answer_ack
+                .as_ref()
+                .and_then(|ack| ack.direct_share.as_deref()),
+            None
+        );
+        assert!(session.acknowledge("stale").is_none());
+        let acked = session
+            .acknowledge("newer")
+            .expect("newer answer_ack must match");
         apply_acked_direct_share(
-            &mut session,
+            &session.peer,
+            acked.direct_share,
             Layout::OneToOne,
             &mut remote_direct_share,
             peer_mri,
@@ -2821,12 +2916,15 @@ mod share_sync_tests {
             &control,
         );
         assert_eq!(
-            session.pending_direct_share.as_deref(),
+            session
+                .answer_ack
+                .as_ref()
+                .and_then(|ack| ack.direct_share.as_deref()),
             Some(share_mid.as_str())
         );
 
         // An unrelated same-peer answer (e.g. camera toggle) that leaves the share line RecvOnly
-        // must preserve pending_direct_share so a delayed MediaAcknowledgement still installs it.
+        // must preserve pending direct_share so a delayed MediaAcknowledgement still installs it.
         reconcile_same_peer_direct_share(
             &mut session,
             Layout::OneToOne,
@@ -2835,12 +2933,18 @@ mod share_sync_tests {
             &control,
         );
         assert_eq!(
-            session.pending_direct_share.as_deref(),
+            session
+                .answer_ack
+                .as_ref()
+                .and_then(|ack| ack.direct_share.as_deref()),
             Some(share_mid.as_str())
         );
-        assert!(session.acknowledge("share-ack"));
+        let acked = session
+            .acknowledge("share-ack")
+            .expect("share-ack must still match");
         apply_acked_direct_share(
-            &mut session,
+            &session.peer,
+            acked.direct_share,
             Layout::OneToOne,
             &mut remote_direct_share,
             peer_mri,
@@ -2856,7 +2960,10 @@ mod share_sync_tests {
 
         // If the share line is no longer receiving (e.g. a same-peer takeover offer flipped it to
         // SendOnly), reconcile_same_peer_direct_share clears both pending and active state.
-        session.pending_direct_share = Some(share_mid.clone());
+        session.answer_ack = Some(PendingAnswerAck {
+            tag: "stale-share".into(),
+            direct_share: Some(share_mid.clone()),
+        });
         let line = peer_transceiver(&session.peer, &share_mid).unwrap();
         line.set_direction(RtpTransceiverDirection::SendOnly)
             .unwrap();
@@ -2908,7 +3015,13 @@ mod share_sync_tests {
             &router,
             &control,
         );
-        assert_eq!(session.pending_direct_share, None);
+        assert_eq!(
+            session
+                .answer_ack
+                .as_ref()
+                .and_then(|ack| ack.direct_share.as_deref()),
+            None
+        );
         assert_eq!(remote_direct_share, None);
         assert_eq!(router.key_for(&share_mid), None);
         assert!(matches!(

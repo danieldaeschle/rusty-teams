@@ -428,7 +428,7 @@ async fn run_meeting(outcome: Outcome) {
                 }
                 connected = true;
                 if outcome == Outcome::Promote {
-                    s.current.answer_ack = Some("late".into());
+                    s.current.answer_ack = Some(PendingAnswerAck::new("late"));
                 }
                 if outcome == Outcome::ReplacementFailed {
                     queue_connections(

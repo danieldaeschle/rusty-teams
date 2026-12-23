@@ -8,13 +8,26 @@ pub(super) enum PeerEvent {
     Data(Vec<u8>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingAnswerAck {
+    pub(super) tag: String,
+    pub(super) direct_share: Option<String>,
+}
+
+impl PendingAnswerAck {
+    pub(super) fn new(tag: impl Into<String>) -> Self {
+        Self {
+            tag: tag.into(),
+            direct_share: None,
+        }
+    }
+}
+
 pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
-    // Moves with the peer on promotion. Only its latest answer owns controls.
-    pub(super) answer_ack: Option<String>,
-    // Direct 1:1 incoming share mid awaiting `MediaAcknowledgement` when
-    // `POST mediaAnswer` failed with an uncertain transport error.
-    pub(super) pending_direct_share: Option<String>,
+    // Moves with the peer on promotion. Only its latest answer owns controls
+    // and any pending direct 1:1 share mid awaiting `MediaAcknowledgement`.
+    pub(super) answer_ack: Option<PendingAnswerAck>,
     #[cfg(test)]
     pub(super) scripted_state: Option<PeerConnectionState>,
     pub(super) held_camera_mid: Option<String>,
@@ -30,22 +43,20 @@ impl PeerSession {
         response: &Result<serde_json::Value>,
     ) {
         // A definite rejection or pre-dispatch error leaves the previous answer
-        // in force. An uncertain delivery (HTTP 0/408/5xx or an interrupted
-        // write) is different: Teams may still acknowledge the new answer.
-        self.pending_direct_share = None;
+        // (and any pending direct share tied to it) in force. An uncertain
+        // delivery (HTTP 0/408/5xx or an interrupted write) is different: Teams
+        // may still acknowledge the new answer.
         if response
             .as_ref()
             .err()
             .is_none_or(Error::delivery_uncertain)
         {
-            self.answer_ack = tag;
+            self.answer_ack = tag.map(PendingAnswerAck::new);
         }
     }
 
-    pub(super) fn acknowledge(&mut self, tag: &str) -> bool {
-        self.answer_ack
-            .take_if(|expected| expected == tag)
-            .is_some()
+    pub(super) fn acknowledge(&mut self, tag: &str) -> Option<PendingAnswerAck> {
+        self.answer_ack.take_if(|expected| expected.tag == tag)
     }
 
     pub(super) fn connected(&self) -> bool {
@@ -289,7 +300,6 @@ pub(super) fn open_peer(
     Ok(PeerSession {
         peer,
         answer_ack: None,
-        pending_direct_share: None,
         #[cfg(test)]
         scripted_state: None,
         held_camera_mid: None,
