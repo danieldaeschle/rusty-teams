@@ -209,6 +209,8 @@ struct HistoryStep {
     draft: Draft,
     tokens: Vec<(Range<usize>, InlineToken)>,
     selection: Range<usize>,
+    /// The table cell last used when the step was made.
+    cell: Option<(String, teams_core::Cell)>,
     kind: StepKind,
 }
 
@@ -411,6 +413,7 @@ impl Composer {
                 draft: Draft::default(),
                 tokens: Vec::new(),
                 selection: 0..0,
+                cell: None,
                 kind: StepKind::Other,
             }],
             history_index: 0,
