@@ -1328,6 +1328,92 @@ mod keys {
         assert_eq!(typist.value(), "a\u{1F44D}b");
     }
 
+    fn pick_emoji(typist: &mut Typist<'_>, glyph: &str) {
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.insert_emoji(glyph, window, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_replaces_the_selection_and_backspace_removes_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("ab");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), ":team-party:");
+        assert!(
+            typist
+                .outgoing()
+                .html()
+                .contains("itemid=\"team-party;demo-party\"")
+        );
+        typist.press("backspace");
+        assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_in_inline_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("left");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), "a:team-party:b");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_over_a_selection_starting_in_inline_code(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_with_code_switched_on(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(typist.outgoing().html().contains("<code"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_lands_after_text_the_draft_has_not_taken_yet(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            // Like uncommitted IME text: in the field without a change event.
+            input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.set_selected_range(2..2, cx);
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), "ab:team-party:");
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_in_a_code_block(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert!(typist.value().ends_with(":team-party:"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
     #[gpui_kit::test]
     fn pasted_text_loses_object_marks(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

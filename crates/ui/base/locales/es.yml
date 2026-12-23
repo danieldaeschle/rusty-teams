@@ -728,7 +728,7 @@ agents:
     note: Los agentes reciben el mensaje, quién lo envió y hasta 20 mensajes anteriores. No se envía nada a Teams sin ti.
     on_this_computer: EN ESTE EQUIPO
     scan_again: Volver a buscar
-    no_cli_found: No hay ninguna CLI de Claude, Copilot, Codex, Cursor o Antigravity esperando para añadirse.
+    no_cli_found: No hay ninguna CLI de Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness o Hermes Agent esperando para añadirse.
     agents_header: AGENTES
     actions_header: ACCIONES, EN ESTE ORDEN EN EL MENÚ
     write_with: Escribir con

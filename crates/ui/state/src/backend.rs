@@ -5,8 +5,8 @@ use std::time::Duration;
 use crate::account_context::TeamsContext;
 use calling::EngineEvent;
 use chatsvc::{
-    Calendar, CalendarEvent, EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent,
-    StatusKind, TypingEvent,
+    Calendar, CalendarEvent, Confirmed, EventKind, MessageEvent, Realtime, RealtimeConfig,
+    RealtimeEvent, StatusKind, TypingEvent,
 };
 use chrono::{DateTime, Local, Offset, Utc};
 use graph::Graph;
@@ -782,6 +782,7 @@ impl OrgBackend {
             first_read_started.clone(),
             network_back.clone(),
             home.renewal.clone(),
+            crate::wake::subscribe(),
         ));
         // A guest has no calendar in the org it visits: the home org keeps the Outlook calendar.
         if guest_tenant.is_none() {
@@ -1185,12 +1186,14 @@ async fn realtime_loop(
     first_read_started: Arc<AtomicBool>,
     network_back: Arc<Notify>,
     renewal: Arc<RenewalWait>,
+    mut wake_rx: tokio::sync::broadcast::Receiver<crate::wake::WakeEvent>,
 ) {
     let mut gap = LiveGap::default();
     let mut failed_starts = 0u32;
     let mut pending_starts = 0;
     let mut last_failure = None;
     let mut last_forget = None;
+    let mut last_awaited_sign_in = false;
     loop {
         let _ = events.send(BackendEvent::Live(LiveState::Connecting));
         let config = RealtimeConfig {
@@ -1200,7 +1203,7 @@ async fn realtime_loop(
         };
         let (start, woke) =
             crate::live_backoff::noticing_resume(Realtime::start_with(&session, config)).await;
-        if woke {
+        if woke && !live_refused.load(Ordering::SeqCst) && !last_awaited_sign_in {
             failed_starts = 0;
         }
         match start {
@@ -1209,8 +1212,14 @@ async fn realtime_loop(
                 renewal.renewed();
                 pending_starts = 0;
                 last_failure = None;
+                last_awaited_sign_in = false;
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
+                let liveness = realtime.liveness();
+                let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+                let mut wake_open = true;
+                // Ignore wake events queued while this fresh connection was starting.
+                while wake_rx.try_recv().is_ok() {}
                 // Signed in again: sync now, so the app shows itself online without waiting.
                 if live_refused.swap(false, Ordering::SeqCst) {
                     let _ = nudge.send(Resync::Full);
@@ -1224,6 +1233,52 @@ async fn realtime_loop(
                         }
                         _ = resend.notified() => {
                             realtime.resend_activity();
+                            continue;
+                        }
+                        wake = crate::wake::next(&mut wake_rx), if wake_open => {
+                            let Some(wake_event) = wake else {
+                                wake_open = false;
+                                continue;
+                            };
+                            if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                                crate::diagnostics::record("wake: work chat probe skipped (already in flight)");
+                                continue;
+                            }
+                            let liveness = liveness.clone();
+                            let engine = engine.clone();
+                            let nudge = nudge.clone();
+                            let resend = resend.clone();
+                            let live_retry = live_retry.clone();
+                            let first_read_started = first_read_started.clone();
+                            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
+                                let probe_started = Instant::now();
+                                let outcome =
+                                    liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
+                                crate::diagnostics::record(format!(
+                                    "wake: work chat probe {outcome:?} in {}ms (source={})",
+                                    probe_started.elapsed().as_millis(),
+                                    wake_event.source
+                                ));
+                                let action = connected_wake_action(&outcome);
+                                if outcome == Confirmed::Unsupported {
+                                    live_retry.notify_one();
+                                }
+                                if action.resend_activity {
+                                    resend.notify_one();
+                                }
+                                if action.resync && first_read_started.load(Ordering::SeqCst) {
+                                    let _ = nudge.send(Resync::Full);
+                                }
+                                if action.refresh_presence {
+                                    tokio::spawn(async move {
+                                        if let Err(error) = engine.presence_reconnected().await {
+                                            crate::diagnostics::record(format!(
+                                                "presence: refresh after wake failed: {error}"
+                                            ));
+                                        }
+                                    });
+                                }
+                            })));
                             continue;
                         }
                     };
@@ -1310,6 +1365,7 @@ async fn realtime_loop(
                         }
                     }
                 }
+                drop(probe_task);
                 live.store(false, Ordering::SeqCst);
                 gap.lost();
                 let _ = events.send(BackendEvent::Live(LiveState::Reconnecting));
@@ -1338,10 +1394,12 @@ async fn realtime_loop(
                     && (live_start_refused(&error)
                         || live_session_expired(&error)
                         || pending_starts >= SIGN_IN_PENDING_STARTS);
-                failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
+                let awaiting = awaits_sign_in(&error);
+                last_awaited_sign_in = awaiting;
+                failed_starts = failures_after_error(failed_starts, awaiting);
                 // waiting on a sign-in gives the same line every few seconds, once is enough
                 let failure = error.to_string();
-                if !awaits_sign_in(&error) || last_failure.as_ref() != Some(&failure) {
+                if !awaiting || last_failure.as_ref() != Some(&failure) {
                     crate::diagnostics::record(format!(
                         "live: start failed (try {failed_starts}, next in {} s): {failure}",
                         realtime_retry(failed_starts).as_secs()
@@ -1376,15 +1434,110 @@ async fn realtime_loop(
             }
         }
         let wait = crate::live_backoff::jittered(realtime_retry(failed_starts));
-        tokio::select! {
-            resumed = crate::live_backoff::sleep_noticing_resume(wait) => {
-                if resumed {
-                    failed_starts = 0;
+        let skip_wake = live_refused.load(Ordering::SeqCst) || last_awaited_sign_in;
+        match wait_for_realtime_retry(wait, skip_wake, &live_retry, &network_back, &mut wake_rx)
+            .await
+        {
+            RetryOutcome::Elapsed => {}
+            RetryOutcome::Signaled => failed_starts = 0,
+            RetryOutcome::Woke => {
+                failed_starts = 0;
+                if first_read_started.load(Ordering::SeqCst) {
+                    let _ = nudge.send(Resync::Full);
                 }
             }
-            // A Retry press, or a sync that works again after failing: the network is back.
-            _ = live_retry.notified() => failed_starts = 0,
-            _ = network_back.notified() => failed_starts = 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetryOutcome {
+    Elapsed,
+    Signaled,
+    Woke,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WakeAction {
+    resend_activity: bool,
+    refresh_presence: bool,
+    resync: bool,
+}
+
+/// Follow-up work after probing a connected work chat socket on wake.
+/// `Reconnected` skips refresh/resync because `StatusKind::Connected && !was_live` handles both.
+fn connected_wake_action(outcome: &Confirmed) -> WakeAction {
+    match outcome {
+        // The native probe already sent `user.activity` to confirm the socket.
+        Confirmed::Alive => WakeAction {
+            resend_activity: false,
+            refresh_presence: true,
+            resync: true,
+        },
+        // `runner.rs` calls `confirmAlive()` on `retry`, which already sends `user.activity`.
+        Confirmed::Unsupported => WakeAction {
+            resend_activity: false,
+            refresh_presence: true,
+            resync: true,
+        },
+        Confirmed::Reconnected => WakeAction {
+            resend_activity: false,
+            refresh_presence: false,
+            resync: false,
+        },
+        Confirmed::Unconfirmed => WakeAction {
+            resend_activity: false,
+            refresh_presence: false,
+            resync: true,
+        },
+    }
+}
+
+/// Waits between realtime connection attempts.
+/// While `skip_wake` is true (awaiting sign-in / refused session), wake signals do not end the
+/// wait early so the app never spins against a dead login.
+async fn wait_for_realtime_retry(
+    wait: Duration,
+    skip_wake: bool,
+    live_retry: &Notify,
+    network_back: &Notify,
+    wake_rx: &mut tokio::sync::broadcast::Receiver<crate::wake::WakeEvent>,
+) -> RetryOutcome {
+    let sleep = async {
+        if skip_wake {
+            tokio::time::sleep(wait).await;
+            false
+        } else {
+            crate::live_backoff::sleep_noticing_resume(wait).await
+        }
+    };
+    tokio::pin!(sleep);
+    let mut wake_open = true;
+    loop {
+        tokio::select! {
+            resumed = &mut sleep => {
+                return if resumed { RetryOutcome::Woke } else { RetryOutcome::Elapsed };
+            }
+            _ = live_retry.notified() => return RetryOutcome::Signaled,
+            _ = network_back.notified() => return RetryOutcome::Signaled,
+            wake = crate::wake::next(wake_rx), if wake_open => {
+                let Some(event) = wake else {
+                    wake_open = false;
+                    continue;
+                };
+                if skip_wake {
+                    crate::diagnostics::record(format!(
+                        "wake: work chat retry skipped (awaiting sign-in, source={})",
+                        event.source
+                    ));
+                    continue;
+                }
+                crate::diagnostics::record(format!(
+                    "wake: work chat retry triggered (source={})",
+                    event.source
+                ));
+                return RetryOutcome::Woke;
+            }
         }
     }
 }
@@ -2337,5 +2490,132 @@ mod tests {
             }
             _ => panic!("expected a named personal switch"),
         }
+    }
+
+    #[test]
+    fn connected_wake_action_avoids_double_sync_on_reconnect_and_refreshes_on_alive() {
+        assert_eq!(
+            connected_wake_action(&Confirmed::Alive),
+            WakeAction {
+                resend_activity: false,
+                refresh_presence: true,
+                resync: true,
+            }
+        );
+        assert_eq!(
+            connected_wake_action(&Confirmed::Unsupported),
+            WakeAction {
+                resend_activity: false,
+                refresh_presence: true,
+                resync: true,
+            }
+        );
+        assert_eq!(
+            connected_wake_action(&Confirmed::Reconnected),
+            WakeAction {
+                resend_activity: false,
+                refresh_presence: false,
+                resync: false,
+            }
+        );
+        assert_eq!(
+            connected_wake_action(&Confirmed::Unconfirmed),
+            WakeAction {
+                resend_activity: false,
+                refresh_presence: false,
+                resync: true,
+            }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wake_resets_work_chat_backoff_unless_awaiting_sign_in() {
+        let live_retry = Notify::new();
+        let network_back = Notify::new();
+        let (wake_tx, mut wake_rx) = tokio::sync::broadcast::channel(4);
+
+        // Allowed wake ends a long backoff immediately and asks to reset failures.
+        let started = Instant::now();
+        wake_tx
+            .send(crate::wake::WakeEvent {
+                source: crate::wake::WakeSource::Clock,
+                gap: Some(Duration::from_secs(120)),
+            })
+            .unwrap();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(300),
+                false,
+                &live_retry,
+                &network_back,
+                &mut wake_rx,
+            )
+            .await,
+            RetryOutcome::Woke
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO);
+
+        // Refused / sign-in-required session ignores wake and waits out the full backoff.
+        let started = Instant::now();
+        wake_tx
+            .send(crate::wake::WakeEvent {
+                source: crate::wake::WakeSource::Logind,
+                gap: None,
+            })
+            .unwrap();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(15),
+                true,
+                &live_retry,
+                &network_back,
+                &mut wake_rx,
+            )
+            .await,
+            RetryOutcome::Elapsed
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(15));
+
+        // External Retry button / network_back resets backoff without returning Woke.
+        live_retry.notify_one();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(60),
+                true,
+                &live_retry,
+                &network_back,
+                &mut wake_rx,
+            )
+            .await,
+            RetryOutcome::Signaled
+        );
+        network_back.notify_one();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(60),
+                true,
+                &live_retry,
+                &network_back,
+                &mut wake_rx,
+            )
+            .await,
+            RetryOutcome::Signaled
+        );
+        // Dropped wake sender disables the wake arm without spinning.
+        drop(wake_tx);
+        let (_, mut closed_rx) = tokio::sync::broadcast::channel::<crate::wake::WakeEvent>(1);
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_realtime_retry(
+                Duration::from_secs(5),
+                false,
+                &live_retry,
+                &network_back,
+                &mut closed_rx,
+            )
+            .await,
+            RetryOutcome::Elapsed
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
     }
 }

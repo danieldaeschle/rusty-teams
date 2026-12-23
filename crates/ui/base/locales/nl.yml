@@ -728,7 +728,7 @@ agents:
     note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
     on_this_computer: OP DEZE COMPUTER
     scan_again: Opnieuw zoeken
-    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor- of Antigravity-CLI om te worden toegevoegd.
+    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor-, Antigravity-, DeepSeek Harness- of Hermes Agent-CLI om te worden toegevoegd.
     agents_header: AGENTS
     actions_header: ACTIES, IN DEZE VOLGORDE IN HET MENU
     write_with: Schrijven met
