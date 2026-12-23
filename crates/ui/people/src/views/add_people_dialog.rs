@@ -7,8 +7,9 @@ use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::MemberRecord;
+use teams_core::PersonCandidate;
 
-use super::new_chat::{NewChatDraft, Pick};
+use super::new_chat::{NewChatDraft, Pick, pick_from_person};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
@@ -233,9 +234,35 @@ pub fn open_add_people(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_with(app, chat_id, one_on_one, Vec::new(), window, cx);
+}
+
+/// "Add people" of a group chat with `person` filled in.
+pub fn open_add_person(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    person: PersonCandidate,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let picks = vec![pick_from_person(person)];
+    open_with(app, chat_id, false, picks, window, cx);
+}
+
+fn open_with(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    one_on_one: bool,
+    picks: Vec<Pick>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (app, chat_id) = (app.clone(), chat_id.to_owned());
     let form = cx.new(|cx| AddPeopleForm::new(app, chat_id, one_on_one, window, cx));
     let people = form.read(cx).people.clone();
+    if !picks.is_empty() {
+        people.update(cx, |draft, cx| draft.set_chips(picks, cx));
+    }
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let can_add = form.read(cx).can_add(cx);

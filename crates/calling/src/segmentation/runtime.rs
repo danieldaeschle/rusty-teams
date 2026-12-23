@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use ort::environment::Environment;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use ort::ep::ExecutionProvider as _;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
@@ -11,7 +12,7 @@ use ort::value::Tensor as OrtTensor;
 use tract_onnx::prelude::*;
 
 use super::model::ModelSpec;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::model::Network;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,24 +36,74 @@ pub fn environment() -> Option<&'static Environment> {
         .as_ref()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn builder() -> Option<ort::environment::EnvironmentBuilder> {
     if let Some(path) = std::env::var_os("ORT_DYLIB_PATH") {
         return ort::init_from(path).ok();
     }
-    let path = "libonnxruntime.so";
     // Linux runtime packages can omit the development symlink. Probe first:
     // ort rc.14's process-wide loader cannot retry a failed init_from.
-    #[cfg(target_os = "linux")]
-    let path = [
-        path,
+    // Prefer system libraries so users with OpenVINO/CUDA/ROCm packages keep GPU/NPU acceleration.
+    if let Some(path) = [
+        "libonnxruntime.so",
         "libonnxruntime.so.1",
         "libonnxruntime.so.1.24",
         "libonnxruntime.so.1.23",
     ]
     .into_iter()
-    .find(|name| ort::util::probe(name).is_some_and(|v| v >= ort::MINOR_VERSION))?;
-    ort::init_from(path).ok()
+    .find(|name| ort::util::probe(name).is_some_and(|version| version >= ort::MINOR_VERSION))
+    {
+        return ort::init_from(path).ok();
+    }
+    let path = super::embedded::onnxruntime_path()?;
+    if ort::util::probe(&path).is_some_and(|version| version >= ort::MINOR_VERSION) {
+        return ort::init_from(path).ok();
+    }
+    None
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_library_candidates(current_executable: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(executable_directory) = current_executable.and_then(Path::parent) {
+        if let Some(contents_directory) = executable_directory.parent() {
+            candidates.push(
+                contents_directory
+                    .join("Frameworks")
+                    .join("libonnxruntime.dylib"),
+            );
+        }
+        candidates.push(executable_directory.join("libonnxruntime.dylib"));
+    }
+    candidates.push(PathBuf::from("libonnxruntime.dylib"));
+    candidates.push(PathBuf::from("/opt/homebrew/lib/libonnxruntime.dylib"));
+    candidates.push(PathBuf::from("/usr/local/lib/libonnxruntime.dylib"));
+    candidates
+}
+
+#[cfg(target_os = "macos")]
+fn builder() -> Option<ort::environment::EnvironmentBuilder> {
+    if let Some(path) = std::env::var_os("ORT_DYLIB_PATH") {
+        return ort::init_from(path).ok();
+    }
+    let candidates = macos_library_candidates(std::env::current_exe().ok().as_deref());
+    for candidate in candidates {
+        if candidate.is_absolute() && !candidate.is_file() {
+            continue;
+        }
+        if ort::util::probe(&candidate).is_some_and(|version| version >= ort::MINOR_VERSION) {
+            return ort::init_from(candidate).ok();
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn builder() -> Option<ort::environment::EnvironmentBuilder> {
+    if let Some(path) = std::env::var_os("ORT_DYLIB_PATH") {
+        return ort::init_from(path).ok();
+    }
+    ort::init_from("libonnxruntime.so").ok()
 }
 
 #[cfg(windows)]
@@ -188,7 +239,11 @@ pub fn gpu_available() -> bool {
     {
         !linux_gpu_candidates().is_empty()
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        ort::ep::CoreML::is_available().unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         false
     }
@@ -224,7 +279,7 @@ fn base_builder(
         .map_err(failed)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn with_static_dimensions(
     builder: ort::session::builder::SessionBuilder,
     spec: &ModelSpec,
@@ -234,11 +289,7 @@ fn with_static_dimensions(
         Network::MediaPipe => builder
             .with_dimension_override("batch_size", 1)
             .map_err(failed),
-        Network::Modnet => builder
-            .with_dimension_override("height", spec.height as i64)
-            .map_err(failed)?
-            .with_dimension_override("width", spec.width as i64)
-            .map_err(failed),
+        Network::PpHumanSeg => Ok(builder),
     }
 }
 
@@ -298,7 +349,29 @@ fn ort_runner(spec: &ModelSpec, device: Device) -> std::result::Result<OrtRunner
                 }
             })?
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        Device::Gpu => {
+            let execution_provider = ort::ep::CoreML::default()
+                .with_compute_units(ort::ep::coreml::ComputeUnits::All)
+                .with_specialization_strategy(
+                    ort::ep::coreml::SpecializationStrategy::FastPrediction,
+                )
+                .build()
+                .error_on_failure();
+            base_builder(environment)
+                .and_then(|builder| with_static_dimensions(builder, spec))
+                .and_then(|builder| {
+                    builder
+                        .with_execution_providers([execution_provider])
+                        .map_err(failed)
+                })
+                .and_then(|mut builder| {
+                    builder
+                        .commit_from_memory(spec.bytes())
+                        .map_err(|error| error.to_string())
+                })?
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         Device::Gpu => return Err("no gpu runtime on this platform".to_owned()),
     };
     Ok(OrtRunner {
@@ -359,12 +432,40 @@ pub fn tract_only(spec: &ModelSpec) -> Box<dyn Runner> {
     Box::new(tract_runner(spec).expect("tract loads the model"))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
-    use super::openvino_device_targets;
+    use super::macos_library_candidates;
+    use std::path::{Path, PathBuf};
 
     #[test]
+    fn macos_library_candidates_prefers_app_bundle_then_sibling_then_system() {
+        let executable = Path::new("/Applications/Rusty Teams.app/Contents/MacOS/teams");
+        assert_eq!(
+            macos_library_candidates(Some(executable)),
+            vec![
+                PathBuf::from(
+                    "/Applications/Rusty Teams.app/Contents/Frameworks/libonnxruntime.dylib"
+                ),
+                PathBuf::from("/Applications/Rusty Teams.app/Contents/MacOS/libonnxruntime.dylib"),
+                PathBuf::from("libonnxruntime.dylib"),
+                PathBuf::from("/opt/homebrew/lib/libonnxruntime.dylib"),
+                PathBuf::from("/usr/local/lib/libonnxruntime.dylib"),
+            ]
+        );
+        assert_eq!(
+            macos_library_candidates(None),
+            vec![
+                PathBuf::from("libonnxruntime.dylib"),
+                PathBuf::from("/opt/homebrew/lib/libonnxruntime.dylib"),
+                PathBuf::from("/usr/local/lib/libonnxruntime.dylib"),
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn openvino_prefers_npu_then_gpu_unless_overridden() {
+        use super::openvino_device_targets;
         assert_eq!(
             openvino_device_targets(None, true, true),
             vec!["NPU", "GPU"]

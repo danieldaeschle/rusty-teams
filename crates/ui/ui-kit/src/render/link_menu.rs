@@ -20,7 +20,10 @@ fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
             .icon(menu_icon(IconName::ExternalLink))
             .on_click(move |_, _, cx| open_link(&open_url, cx)),
     );
-    if let Some(office_url) = app_base::open_link::office_app_url(&url) {
+    // Nothing handles the Office links on Linux, and a dead item is worse than none.
+    let office_url =
+        app_base::open_link::office_app_url(&url).filter(|_| !cfg!(target_os = "linux"));
+    if let Some(office_url) = office_url {
         popup = popup.item(
             PopupMenuItem::new(tr("common.open_in_app"))
                 .icon(menu_icon(IconName::AppWindow))
@@ -434,6 +437,7 @@ mod tests {
         link_menu_opens_and_acts(cx, || selectable("example link", Some((0, URL))));
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[gpui_kit::test]
     fn a_sharepoint_document_link_can_open_in_its_office_app(cx: &mut TestAppContext) {
         let (mut visual, _) = open(cx, || {

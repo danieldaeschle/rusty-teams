@@ -182,6 +182,10 @@ impl Composer {
         true
     }
 
+    pub fn picks_cloud_files(&self) -> bool {
+        self.cloud_picker.is_some()
+    }
+
     /// A sync can make the open chat external; its file pickers and file chips then go.
     pub(super) fn follow_files_refusal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.files_refused(cx) {
@@ -448,6 +452,7 @@ impl Composer {
         };
         let browse = h_flex()
             .id("composer-attach-cloud")
+            .debug_selector(|| "composer/attach/cloud".into())
             .w_full()
             .h(MENU_ITEM_HEIGHT)
             .px(MENU_ITEM_PADDING_X)

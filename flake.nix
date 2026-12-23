@@ -120,6 +120,7 @@
           nativeBuildInputs =
             [
               pkgs.pkg-config
+              pkgs.python3
               rustPlatform.bindgenHook
             ]
             ++ lib.optionals isLinux [
@@ -161,6 +162,11 @@
               install -m 644 "${icon}/icon.icns" "$app/Contents/Resources/icon.icns"
               bash scripts/macos/generate-app-plist.sh \
                 "$app" teams "$version" "$MACOSX_DEPLOYMENT_TARGET"
+            ''
+            + ''
+              mkdir -p $out/share/doc/rusty-teams
+              cp LICENSE $out/share/doc/rusty-teams/
+              python3 .github/scripts/third_party_licenses.py $out/share/doc/rusty-teams/THIRD_PARTY_LICENSES
             '';
 
           postFixup = 

@@ -117,6 +117,28 @@ impl Composer {
         self.set_post_subject(subject.unwrap_or_default(), window, cx);
     }
 
+    /// Gives an edit that began in the thread its subject field once the post shows in the feed.
+    pub fn edit_as_post(
+        &mut self,
+        subject: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.post_subject.is_none() {
+            return;
+        }
+        let Some(edit) = self.editing.as_mut().filter(|edit| !edit.post) else {
+            return;
+        };
+        edit.post = true;
+        let draft_subject = self.post_subject_text(cx);
+        if let Some((draft, ..)) = &mut self.draft_before_edit {
+            draft.subject = draft.subject.take().or(draft_subject);
+        }
+        self.begin_post_edit(subject, window, cx);
+        cx.notify();
+    }
+
     pub(super) fn post_subject_text(&self, cx: &App) -> Option<String> {
         let subject = self.post_subject.as_ref().filter(|_| self.post_layout())?;
         let text = subject.read(cx).value().trim().to_owned();

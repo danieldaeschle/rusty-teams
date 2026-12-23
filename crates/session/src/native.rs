@@ -852,7 +852,8 @@ mod tests {
         server.await.unwrap();
         assert_eq!(answer.status, 0);
         assert!(!again, "{:?}", answer.body);
-        // nobody listens there anymore, so nothing was sent
+        // nobody listens there, so nothing was sent
+        let (_unused, address) = unused_port();
         let (answer, again) = post_to(address).await;
         assert_eq!(answer.status, 0);
         assert!(again, "{:?}", answer.body);
@@ -862,9 +863,7 @@ mod tests {
     async fn a_write_that_was_answered_with_a_redirect_is_not_sent_again() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let gone = closed.local_addr().unwrap();
-        drop(closed);
+        let (_unused, gone) = unused_port();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut bytes = [0u8; 1024];
@@ -969,6 +968,15 @@ mod tests {
         assert!(server.await.unwrap().contains("content-length: 0"));
     }
 
+    /// A port that refuses connections while the socket lives. A port that was only given back can
+    /// go to the listener of a test that runs at the same time.
+    fn unused_port() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        (socket, address)
+    }
+
     async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
         use tokio::io::AsyncReadExt;
         let mut data = Vec::new();
@@ -1048,9 +1056,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_that_got_a_redirect_is_not_sent_again_when_the_next_hop_fails() {
         use tokio::io::AsyncWriteExt;
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let nowhere = closed.local_addr().unwrap();
-        drop(closed);
+        let (_unused, nowhere) = unused_port();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
             "http://{}/api/chatsvc/emea/v1/messages",
@@ -1076,9 +1082,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_that_can_not_be_reached_leaves_the_other_hosts_direct() {
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let blocked = format!("http://{}/presence", closed.local_addr().unwrap());
-        drop(closed);
+        let (_unused, address) = unused_port();
+        let blocked = format!("http://{address}/presence");
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::get(&blocked);
         let answer = http

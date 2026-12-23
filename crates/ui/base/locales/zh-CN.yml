@@ -33,7 +33,7 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
-  open_in_app: "在应用中打开"
+  open_in_app: "在桌面应用中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"
@@ -73,6 +73,10 @@ settings:
     music_mode_detail: "仅保留回声消除，关闭其他音频处理功能"
     report: "每次通话后保存测试报告"
     report_detail: "已做假名化处理，仅保存在此计算机上"
+    no_second_ringer: "无"
+    second_ringer: "辅助响铃设备"
+    second_ringer_detail: "有来电时也在此设备上响铃"
+    second_ringer_missing: "%{device}（未连接）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -275,6 +279,8 @@ settings:
     scheduled_now: "已按计划暂停"
     end_manual: "结束手动暂停"
     schedule_error: "无法保存每周暂停计划。"
+    turn_off_all: 关闭所有通知
+    turn_off_all_detail: "不显示弹出通知和桌面通知，不播放声音，不响铃，也没有会议提醒或任务栏闪烁。未读标记会保留"
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
@@ -346,6 +352,10 @@ settings:
     channel_posts_detail: "频道中帖子的排列顺序"
     density: 消息密度
     read_receipts: 已读回执
+    status_icons: "消息状态图标"
+    status_icons_detail: "你自己的消息如何显示已发送和已读"
+    status_icons_teams: "Teams（圆圈对勾和眼睛）"
+    status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
     muted_section: 在单独的分区中显示已静音的项目
     enter_to: "撰写消息时，按 Enter 键可"
@@ -493,6 +503,7 @@ sign_out:
   title: "要注销吗？"
   body: "%{app} 将重启并从此设备移除该帐户及其登录信息、缓存的聊天、草稿和应用设置。你的聊天仍保留在 Teams 中。"
   in_call: "你仍在通话中。注销会挂断通话。"
+  other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
   custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
@@ -571,9 +582,11 @@ install:
   open_release: 打开发布页面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "检查更新失败：%{detail}"
+  download_failed: "下载更新失败：%{detail}"
 calls:
   notice:
     not_connected: 尚未连接到 Teams
+    already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
     read_only: 只读模式下无法通话
     not_callable: 无法在此聊天中发起通话
@@ -770,6 +783,18 @@ calls:
     repeat: 重复
     details: 详细信息
     details_placeholder: 添加详细信息
+    location: "位置"
+    location_placeholder: "添加会议室或位置"
+    rooms: "会议室"
+    rooms_suggested: "建议"
+    rooms_browse: "浏览所有会议室"
+    rooms_loading: "正在加载会议室…"
+    rooms_failed: "无法加载会议室。你仍可输入位置。"
+    rooms_none: "未找到会议室。你仍可输入位置。"
+    room_available: "可用"
+    room_unavailable: "不可用"
+    rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
+    rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
     teams_link_added: 将添加 Teams 会议链接
     show_as: 显示为
     show_as_free: 空闲
@@ -807,12 +832,11 @@ calls:
     layout_speaker: "演讲者"
     layout_content: "关注内容"
     in_this_call: "在此通话中"
+    in_this_meeting: "在此会议中"
     group_organizers: "组织者"
     group_presenters: "演示者"
     group_attendees: "与会者"
     role_organizer: "组织者"
-    role_presenter: "演示者"
-    role_attendee: "与会者"
     level_good: "良好"
     level_poor: "较差"
     level_bad: "很差"
@@ -1109,6 +1133,32 @@ calendar:
     add_calendar: 添加日历
     my_calendars: 我的日历
     outlook_groups: 组
+    people_calendars: "人员日历"
+    show_this_only: "仅显示此日历"
+    hide_calendar: "隐藏此日历"
+    people_not_saved: "更改未保存到你的帐户。"
+    person_not_loaded: "无法加载此日历。"
+    color: "颜色"
+    color_automatic: "自动"
+    color_custom: "自定义"
+    color_hue: "色调"
+    color_saturation: "饱和度"
+    color_brightness: "亮度"
+    move_up: "上移"
+    move_down: "下移"
+    move_to: "移动到"
+    rename_group: "重命名"
+    delete_group: "删除"
+    delete_group_text: "将删除组 %{name}。"
+    new_group: "新建日历组"
+    group_name: "组名称"
+    arrange_by_name: "按名称排列"
+    add_from_directory: "从目录添加"
+    add_from_directory_hint: "选择组织中的人员以查看其日历。"
+    add_other_calendar: "其他日历"
+    merge: "合并"
+    merge_tip: "在一个视图中显示所有选定的日历"
+    split_tip: "并排显示日历"
     outlook_no_access: 无权访问
     show_all: 全部显示
     show_fewer: 显示更少
@@ -1450,6 +1500,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "在聊天列表中仅显示聊天"
     filter_chat_list_by_meeting_chats_only: "在聊天列表中仅显示会议聊天"
     filter_chat_list_by_muted_chats_only: "在聊天列表中仅显示已静音的聊天"
+    mark_all_as_read: 全部标记为已读
+    collapse_all_sections: 折叠所有分区
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"
@@ -1845,6 +1897,7 @@ composer:
     add_someone: "将某人添加到聊天"
     channel: "频道"
     everyone: "通知聊天中的所有人"
+    not_in_chat: "不在此聊天中"
     suggestions: "建议"
     tag: "标记"
     team: "团队"
@@ -2607,6 +2660,7 @@ switcher:
   message_in_conversation: "在 %{conversation} 中"
   group_channels: "频道"
   group_chat_subtitle: "群聊，%{count} 名参与者"
+  group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
   group_chats: "聊天"
   group_messages: "消息"
   group_people: "人员"

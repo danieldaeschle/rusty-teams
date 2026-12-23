@@ -33,6 +33,8 @@ const REREGISTER_AFTER: Duration = Duration::from_secs(40 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const ADDRESS_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// The loss reason while Microsoft refuses a token until the user signs in or Teams renews the login.
+const LOGIN_REFUSED: &str = "login_refused";
 const ACTIVITY_DEBOUNCE: Duration = Duration::from_secs(1);
 const ACTIVITY_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 const CALLBACK_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -316,7 +318,10 @@ struct PendingReply {
 
 enum ConnectStop {
     Retry,
-    AuthRefused,
+    AuthRefused {
+        /// No sign-in helps this account.
+        permanent: bool,
+    },
     Stopped(Option<oneshot::Sender<()>>),
 }
 
@@ -424,10 +429,16 @@ impl NativeTrouter {
             let ended = match connected {
                 Ok(connection) => self.drive(connection, &mut stop).await,
                 Err(ConnectStop::Stopped(done)) => Ended::Stopped(done),
-                Err(ConnectStop::AuthRefused) => {
+                Err(ConnectStop::AuthRefused { permanent })
+                    if permanent || !self.config.outlast_refused_login =>
+                {
                     self.unregister().await;
                     return;
                 }
+                Err(ConnectStop::AuthRefused { .. }) => Ended::Lost {
+                    was_ready: false,
+                    reason: LOGIN_REFUSED,
+                },
                 Err(ConnectStop::Retry) => Ended::Lost {
                     was_ready: false,
                     reason: "not_connected",
@@ -448,6 +459,8 @@ impl NativeTrouter {
                     // A caller waits for proof: the new socket gives it, so connect at once.
                     let delay = if reason == NO_PROOF {
                         Duration::ZERO
+                    } else if reason == LOGIN_REFUSED {
+                        MAX_BACKOFF
                     } else {
                         self.retry += 1;
                         Duration::from_secs(1u64 << self.retry.min(5)).min(MAX_BACKOFF)
@@ -502,7 +515,10 @@ impl NativeTrouter {
                     &format!("token_failed: {}", short(&error.to_string())),
                 ));
                 return Err(if auth_refused {
-                    ConnectStop::AuthRefused
+                    ConnectStop::AuthRefused {
+                        permanent: error.account_removed()
+                            || session::is_consumer_token_refused(&error.to_string()),
+                    }
                 } else {
                     ConnectStop::Retry
                 });
@@ -1276,6 +1292,86 @@ mod tests {
                 .await
                 .expect("run exited promptly");
             assert!(joined.is_ok(), "run must not panic: {joined:?}");
+        }
+
+        /// Refuses every token lookup and counts them.
+        struct RefusedLogin {
+            detail: &'static str,
+            lookups: mpsc::UnboundedSender<tokio::time::Instant>,
+        }
+
+        impl Transport for RefusedLogin {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                let _ = self.lookups.send(tokio::time::Instant::now());
+                Box::pin(async { Err(session::Error::LoginRequired(self.detail.to_owned())) })
+            }
+            fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        /// Runs a client whose login is refused with `detail`.
+        async fn run_refused(
+            detail: &'static str,
+            outlast_refused_login: bool,
+        ) -> (
+            tokio::task::JoinHandle<()>,
+            mpsc::UnboundedReceiver<tokio::time::Instant>,
+            oneshot::Sender<oneshot::Sender<()>>,
+            Rig,
+        ) {
+            let mut rig = rig(Duration::ZERO).await;
+            let (lookups, seen) = mpsc::unbounded_channel();
+            rig.trouter.session = Session::with_transport(
+                Arc::new(RefusedLogin { detail, lookups }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            rig.trouter.config.outlast_refused_login = outlast_refused_login;
+            let spare = self::rig(Duration::ZERO).await;
+            let client = std::mem::replace(&mut rig.trouter, spare.trouter);
+            let (stop, stop_receiver) = oneshot::channel();
+            (tokio::spawn(client.run(stop_receiver)), seen, stop, rig)
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_refused_login_is_tried_again_until_the_client_stops() {
+            let (task, mut lookups, stop, rig) = run_refused("sign in again", true).await;
+            let first = lookups.recv().await.unwrap();
+            let second = lookups.recv().await.unwrap();
+            assert!(second - first >= MAX_BACKOFF, "{:?}", second - first);
+            // A call waits for the socket: the client tries at once.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            rig.liveness.confirm(Duration::from_secs(1)).await;
+            let third = lookups.recv().await.unwrap();
+            assert!(third - second < MAX_BACKOFF, "{:?}", third - second);
+            let (done, stopped) = oneshot::channel();
+            stop.send(done).unwrap();
+            stopped.await.unwrap();
+            task.await.unwrap();
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_refused_login_ends_the_client_when_waiting_is_off_or_useless() {
+            for (detail, outlast) in [("sign in again", false), ("AADSTS9002332", true)] {
+                let (task, mut lookups, _stop, _rig) = run_refused(detail, outlast).await;
+                timeout(MAX_BACKOFF / 2, task)
+                    .await
+                    .expect("the client ends")
+                    .unwrap();
+                assert!(lookups.recv().await.is_some());
+                assert!(lookups.recv().await.is_none(), "{detail}: tried again");
+            }
         }
 
         #[tokio::test(start_paused = true)]

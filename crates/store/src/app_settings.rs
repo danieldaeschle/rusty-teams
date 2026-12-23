@@ -13,6 +13,7 @@ const KEYS: &[&str] = &[
     "appearance.settings",
     "ask_where_to_save_files",
     "chat.message_actions_on_right_click",
+    "chat.message_status_icons",
     "color_scheme",
     "compose.markdown_mode",
     "confirm_quit_in_call",
