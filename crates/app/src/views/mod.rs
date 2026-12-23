@@ -25,7 +25,7 @@ pub(crate) use app_composer::views::composer;
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
     call_controls, find_panel, group_name, group_picture, message_actions, message_context_menu,
-    message_row, pin_banner, post_card, proposal_card, recap_tab,
+    message_row, pin_banner, post_card, proposal_card, recap_tab, thread_post,
 };
 pub(crate) use app_conversation::views::{
     chat_pop_out, conversation, forward_dialog, quick_view_pane,

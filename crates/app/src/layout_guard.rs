@@ -252,6 +252,7 @@ pub(crate) mod frames {
         TEXT_VIEWER_HEADER_TAG, TEXT_VIEWER_NAME_TAG, TEXT_VIEWER_OPEN_TAG, open_text_viewer,
         open_with_text_for_test,
     };
+    use crate::views::thread_post::THREAD_FOOTER_TAG;
     use crate::views::widgets::{
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
@@ -5886,6 +5887,27 @@ pub(crate) mod frames {
         });
         collect(&mut visual, Some(awaited));
         visual
+    }
+
+    #[gpui_kit::test]
+    fn the_footer_of_a_threads_post_opens_its_thread(cx: &mut TestAppContext) {
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        assert!(visual.debug_bounds(POST_CARD_TAG).is_none());
+        assert!(visual.debug_bounds(composer_tag).is_some());
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
+        visual.simulate_click(footer.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
+        assert!(visual.debug_bounds(composer_tag).is_none());
     }
 
     #[gpui_kit::test]
