@@ -1170,6 +1170,9 @@ impl ConversationView {
                     (state.new_chat, state.selection.clone())
                 };
                 if new_chat {
+                    // The panel is about to disappear: stop its run instead of letting it finish
+                    // an answer nobody sees.
+                    self.reset_agents_chat();
                     self.enter_draft(window, cx);
                     return;
                 }
@@ -1190,6 +1193,7 @@ impl ConversationView {
                 match selection {
                     Some(selection) => self.open(selection, window, cx),
                     None => {
+                        self.reset_agents_chat();
                         self.current = None;
                         self.rebuild(true, cx);
                     }
