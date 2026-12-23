@@ -215,16 +215,31 @@ impl Composer {
         self.update_emoji(cx);
         self.update_mention(cx);
         if self.is_draft_blank(cx) {
-            let saved_history = std::mem::take(&mut self.history);
+            let mut saved_history = std::mem::take(&mut self.history);
             let saved_index = self.history_index;
             let flushed = self.flush_pending_restore(window, cx);
-            // A restored edit must keep its own history so Undo cannot pull a normal draft
-            // into edit mode targeting the edited message. For non-edit restores, restore the
-            // prior history without recording so the existing Redo branch stays intact.
-            if !flushed || self.editing.is_none() {
+            if !flushed {
                 self.history = saved_history;
                 self.history_index = saved_index;
+            } else if self.editing.is_none()
+                && self.reply.is_none()
+                && !self.has_attachments(cx)
+            {
+                // Keep the restored plain-text draft as its own history step between the
+                // current blank step and the preserved Redo branch so neither R nor Redo
+                // is lost (and without calling `record()`, which would truncate Redo).
+                if let Some(restored_step) = self.history.pop() {
+                    let insert_at = (saved_index + 1).min(saved_history.len());
+                    saved_history.insert(insert_at, restored_step);
+                    self.history = saved_history;
+                    self.history_index = insert_at;
+                } else {
+                    self.history = saved_history;
+                    self.history_index = saved_index;
+                }
             }
+            // A restored edit (or draft with reply/attachments) keeps its own history so
+            // Undo/Redo cannot pair a different draft's text with that target or tray.
         }
         self.schedule_draft_save(cx);
         cx.notify();
