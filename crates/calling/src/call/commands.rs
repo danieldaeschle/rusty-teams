@@ -630,8 +630,10 @@ pub(super) async fn on_command(
             control.video.finish_camera_pick();
         }
         Some(CallCommand::SetVideoQuality(quality)) => {
-            s.local_video.set_video_quality(quality);
-            if let Err(error) = s.local_video.refresh_camera_capture(&s.camera_choice) {
+            if let Err(error) = s
+                .local_video
+                .change_video_quality(quality, &s.camera_choice)
+            {
                 control.send(CallUpdate::Notice(notice_with_detail(
                     CAMERA_RESTART_NOTICE,
                     error,

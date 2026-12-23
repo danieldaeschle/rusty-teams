@@ -325,6 +325,19 @@ impl CallControl {
         Ok(choice)
     }
 
+    /// The camera opens before the command loop runs. Opening it in the wanted quality at once
+    /// saves a second open. The command stays, the received video needs it too.
+    pub(crate) fn waiting_video_quality(&mut self) -> Option<crate::VideoQuality> {
+        self.take_waiting();
+        let waiting = self.deferred.iter().chain(&self.seen);
+        waiting
+            .filter_map(|command| match command {
+                CallCommand::SetVideoQuality(quality) => Some(*quality),
+                _ => None,
+            })
+            .next_back()
+    }
+
     /// Whether the commands that wait for the call loop unmute a call that starts muted.
     pub fn unmute_waits(&mut self) -> bool {
         self.take_waiting();
@@ -477,6 +490,24 @@ mod tests {
             Some(CallCommand::SetCamera(true))
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[test]
+    fn setup_sees_the_latest_video_quality_and_the_command_loop_still_gets_it() {
+        use crate::VideoQuality;
+        let (handle, mut control) = call_channel();
+        assert_eq!(control.waiting_video_quality(), None);
+        for quality in [VideoQuality::Auto, VideoQuality::P1080] {
+            handle
+                .commands
+                .send(CallCommand::SetVideoQuality(quality))
+                .unwrap();
+        }
+        assert_eq!(control.waiting_video_quality(), Some(VideoQuality::P1080));
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetVideoQuality(VideoQuality::Auto))
+        );
     }
 
     #[test]
