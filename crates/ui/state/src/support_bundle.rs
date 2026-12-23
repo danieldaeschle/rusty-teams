@@ -120,6 +120,7 @@ mod tests {
             build: "test".into(),
             os: "linux".into(),
             arch: "x86_64".into(),
+            desktop: None,
             session: "wayland".into(),
             ui_locale: "en".into(),
             timezone: "UTC+0".into(),

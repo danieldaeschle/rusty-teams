@@ -8,8 +8,8 @@ GitHub's hosted macOS runners are often out of capacity, so a pull request runs 
 only when a changed file looks like macOS code: its path names the platform, it is a build or
 dependency file, it is vendored, or its text (read below `--root`, the pull request's checkout)
 mentions macOS. A file that cannot be read there, such as a deleted one, counts as macOS code.
-`--all-platforms` (pushes to main and manual runs) checks macOS whenever the tests run, which
-catches what this guess misses right after the merge.
+`--all-platforms` (manual runs) checks macOS whenever the tests run. Pushes to main do so too,
+through main_changed.py, which catches what this guess misses right after the merge.
 """
 
 import argparse

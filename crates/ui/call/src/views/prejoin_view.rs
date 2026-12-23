@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{CameraBinding, CameraSelection, list_cameras, preview_camera_key};
+use calling::camera::{
+    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraBinding, CameraHotplug, CameraSelection,
+    list_cameras, preview_camera_key,
+};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::{DeviceChoice, DeviceEntry, VideoKey, VideoQuality, camera_entries};
 use gpui_kit::assets::IconName;
@@ -102,6 +105,8 @@ pub struct PrejoinView {
     source: PreviewSource,
     shared_binding: Option<CameraBinding>,
     tick: u32,
+    /// Counts device listings so only the newest one is applied.
+    devices_load: u64,
     _subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _release: Subscription,
@@ -175,6 +180,7 @@ impl PrejoinView {
             source: PreviewSource::Off,
             shared_binding: None,
             tick: 0,
+            devices_load: 0,
             _subscription: subscription,
             _media_subscription: media_subscription,
             _release: release,
@@ -219,7 +225,8 @@ impl PrejoinView {
             })
             .detach();
         } else {
-            view.load_devices(cx);
+            view.load_devices(false, cx);
+            view.watch_cameras(cx);
         }
         let app = view.app.clone();
         cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
@@ -244,13 +251,23 @@ impl PrejoinView {
         }
     }
 
-    fn load_devices(&mut self, cx: &mut Context<Self>) {
+    /// After a camera was plugged in, `hotplug` also restarts a failed preview.
+    fn load_devices(&mut self, hotplug: bool, cx: &mut Context<Self>) {
+        self.devices_load += 1;
+        let load = self.devices_load;
         cx.spawn(async move |this, cx| {
             let (cameras, devices) = cx
                 .background_executor()
                 .spawn(async { (list_cameras(), list_devices(&shared_factory())) })
                 .await;
             this.update(cx, |view, cx| {
+                // A slower, older listing must not overwrite a newer one.
+                if load != view.devices_load {
+                    return;
+                }
+                if hotplug && view.preview.failure().is_some() {
+                    view.source = PreviewSource::Off;
+                }
                 view.camera = view.app.update(cx, |state, _| {
                     state.adopt_preview_camera_list(&view.camera, &cameras)
                 });
@@ -260,6 +277,37 @@ impl PrejoinView {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Teams updates the camera list when one is plugged in, so reload it then.
+    fn watch_cameras(&self, cx: &mut Context<Self>) {
+        let Some(mut hotplug) = CameraHotplug::new() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CAMERA_WATCH_PERIOD).await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                if !hotplug.poll() {
+                    continue;
+                }
+                // Another change while settling restarts the waits.
+                let mut step = 0;
+                while let Some(wait) = CAMERA_SETTLE.get(step) {
+                    cx.background_executor().timer(*wait).await;
+                    step = if hotplug.poll() { 0 } else { step + 1 };
+                    if this
+                        .update(cx, |view, cx| view.load_devices(true, cx))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
         })
         .detach();
     }
@@ -386,6 +434,10 @@ impl PrejoinView {
         if self.needs_camera_binding() && binding.is_none() {
             return;
         }
+        // A second meeting waits for the first one's hold and opens its camera then.
+        let running = (!self.separate_window && self.options.camera_on)
+            .then(|| self.preview.hand_over())
+            .flatten();
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app.update(cx, |state, cx| {
@@ -396,7 +448,7 @@ impl PrejoinView {
                 self.input.clone(),
                 self.output.clone(),
             );
-            state.confirm_prejoin(self.pending_id, options, cx)
+            state.confirm_prejoin(self.pending_id, options, running, cx)
         });
     }
 

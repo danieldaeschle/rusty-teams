@@ -66,6 +66,10 @@ impl<T> Latest<T> {
         self.wake.notify_all();
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.slot.lock().expect("latest slot lock").closed
+    }
+
     pub fn dropped(&self) -> u64 {
         self.slot.lock().expect("latest slot lock").dropped
     }

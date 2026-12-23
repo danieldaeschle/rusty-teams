@@ -128,9 +128,7 @@ fn recording_detail(content: &str) -> Option<Value> {
         "success" => "success",
         _ => return None,
     };
-    let name = element_attribute(content, "OriginalName", "v")
-        .map(unescape)
-        .or_else(|| tag_text(content, "Title").map(unescape));
+    let name = recording_name(content);
     Some(json!({
         "@odata.type": RECORDING_TYPE,
         "callId": identifier(content, "callId")?,
@@ -141,6 +139,16 @@ fn recording_detail(content: &str) -> Option<Value> {
         "meetingOrganizer": user(element_attribute(content, "MeetingOrganizerId", "value")),
         "initiator": user(element_attribute(content, "RecordingInitiatorId", "value")),
     }))
+}
+
+/// A recording message's file name: its `OriginalName`, else its `Title`, unescaped.
+fn recording_name(content: &str) -> Option<String> {
+    original_name(content).or_else(|| tag_text(content, "Title").map(unescape))
+}
+
+/// A recording message's `OriginalName`, unescaped.
+pub(crate) fn original_name(content: &str) -> Option<String> {
+    element_attribute(content, "OriginalName", "v").map(unescape)
 }
 
 fn transcript_detail(content: &str) -> Option<Value> {

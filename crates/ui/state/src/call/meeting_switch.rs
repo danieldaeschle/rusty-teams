@@ -1,3 +1,4 @@
+use calling::meeting::LiveMeeting;
 use calling::{CallCommand, HoldState, MeetingTarget};
 use gpui_kit::Context;
 
@@ -25,6 +26,34 @@ fn switchable(call: &ActiveCall) -> bool {
         && call.consult.is_none()
 }
 
+/// The meeting of this call and, in a breakout room, its main meeting.
+fn meetings_of(call: &ActiveCall) -> impl Iterator<Item = &MeetingTarget> {
+    let room = call.model.breakout.as_ref();
+    [
+        call.meeting_target.as_ref(),
+        room.and_then(|room| room.main.as_ref()),
+        call.model.main_meeting.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// Also true in a breakout room of that meeting.
+fn is_call_of(call: &ActiveCall, target: &MeetingTarget) -> bool {
+    if meetings_of(call).next().is_none() {
+        return call.conversation_id.as_ref() == Some(&target.thread_id);
+    }
+    let post = |meeting: &MeetingTarget| meeting.message_id.clone().unwrap_or_else(|| "0".into());
+    meetings_of(call)
+        .any(|current| current.thread_id == target.thread_id && post(current) == post(target))
+}
+
+/// For a chat without a listed meeting. Also true in a breakout room of its meeting.
+fn is_call_of_chat(call: &ActiveCall, conversation_id: &str) -> bool {
+    call.chat_thread() == Some(conversation_id)
+        || meetings_of(call).any(|meeting| meeting.thread_id == conversation_id)
+}
+
 impl AppState {
     pub(super) fn can_join_another_meeting(&self) -> bool {
         self.meeting_switch.is_none()
@@ -33,15 +62,48 @@ impl AppState {
     }
 
     pub(super) fn can_join_target(&self, target: &MeetingTarget) -> bool {
-        self.can_join_another_meeting()
-            && self.call.as_ref().is_some_and(|call| {
-                let Some(current) = &call.meeting_target else {
-                    return call.conversation_id.as_ref() != Some(&target.thread_id);
-                };
-                current.thread_id != target.thread_id
-                    || current.message_id.as_deref().unwrap_or("0")
-                        != target.message_id.as_deref().unwrap_or("0")
+        self.can_join_another_meeting() && !self.is_in_meeting(target)
+    }
+
+    pub(super) fn is_in_meeting(&self, target: &MeetingTarget) -> bool {
+        let call = self.call.as_ref();
+        call.is_some_and(|call| is_call_of(call, target))
+    }
+
+    /// The call I am in, active or on hold, that the Join button of this chat or channel offers.
+    fn meeting_call_of(&self, conversation_id: &str) -> Option<&ActiveCall> {
+        let target = self
+            .running_meeting(conversation_id)
+            .and_then(LiveMeeting::target);
+        [&self.call, &self.held_call]
+            .into_iter()
+            .flatten()
+            .filter(|call| matches!(call.model.kind, CallKind::Meeting | CallKind::Group))
+            .find(|call| match &target {
+                Some(target) => is_call_of(call, target),
+                None => is_call_of_chat(call, conversation_id),
             })
+    }
+
+    pub fn is_in_meeting_of(&self, conversation_id: &str) -> bool {
+        self.meeting_call_of(conversation_id).is_some()
+    }
+
+    /// Goes back to the meeting of this chat or channel, and takes it off hold. False when I am
+    /// not in it.
+    pub fn return_to_meeting_of(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.meeting_call_of(conversation_id).map(|call| call.id) else {
+            return false;
+        };
+        let is_held = self.held_call.as_ref().is_some_and(|held| held.id == id);
+        if is_held && self.meeting_switch.is_none() && !self.can_resume_meeting(id) {
+            // The other call can't be put on hold now, for example in the lobby.
+            self.refuse_second_call(cx);
+            return true;
+        }
+        self.resume_meeting(id, cx);
+        self.return_to_call(cx);
+        true
     }
 
     pub(super) fn hold_for_meeting(
@@ -134,7 +196,9 @@ impl AppState {
             return;
         }
         match destination {
-            MeetingSwitch::Join(pending, options) => self.connect_pending(pending, &options, cx),
+            MeetingSwitch::Join(pending, options) => {
+                self.connect_pending(pending, &options, None, cx)
+            }
             MeetingSwitch::Resume { id, was_active } => {
                 let Some(next) = self.held_call.take_if(|held| held.id == id) else {
                     // The destination ended while the source was silencing its media.
@@ -164,7 +228,7 @@ mod tests {
 
     use super::*;
     use crate::app_state::Mode;
-    use crate::call::BackgroundPick;
+    use crate::call::{BackgroundPick, CallModel};
 
     fn connected() -> CallUpdate {
         CallUpdate::State(CallState::Connected {
@@ -174,7 +238,7 @@ mod tests {
 
     fn join_preview(state: &mut AppState, cx: &mut Context<AppState>) {
         let id = state.prejoin.as_ref().unwrap().id;
-        state.confirm_prejoin(id, JoinOptions::default(), cx);
+        state.confirm_prejoin(id, JoinOptions::default(), None, cx);
     }
 
     fn in_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, CallControl) {
@@ -500,6 +564,209 @@ mod tests {
             assert_eq!(state.call.as_ref().unwrap().id, 2);
             assert!(state.held_call.is_none());
             assert_eq!(second.try_recv_command(), None);
+        });
+    }
+
+    /// The app in a running call of each kind that can't make room for a meeting.
+    fn in_calls_without_room(cx: &mut TestAppContext) -> Vec<(&'static str, Entity<AppState>)> {
+        let kinds = ["1:1", "group", "test", "lobby", "another on hold"];
+        kinds
+            .into_iter()
+            .map(|kind| {
+                let (app, _control) = in_meeting(cx);
+                app.update(cx, |state, _| {
+                    let call = state.call.as_mut().unwrap();
+                    match kind {
+                        "1:1" => call.model.kind = CallKind::Direct,
+                        "group" => call.model.kind = CallKind::Group,
+                        "test" => call.model.kind = CallKind::Test,
+                        "lobby" => call.model.lobby = true,
+                        _ => {
+                            let (handle, _control) = call_channel();
+                            state.held_call = Some(ActiveCall::new(
+                                2,
+                                CallModel::meeting("Held", false),
+                                handle.commands,
+                                None,
+                                handle.video,
+                            ));
+                        }
+                    }
+                });
+                (kind, app)
+            })
+            .collect()
+    }
+
+    type Start = fn(&mut AppState, &mut Context<AppState>);
+
+    #[gpui_kit::test]
+    fn a_second_call_says_you_are_in_one_and_brings_it_to_the_front(cx: &mut TestAppContext) {
+        let starts: [(&str, Start); 8] = [
+            ("chat", |state, cx| {
+                state.join_chat_meeting("demo-chat-meeting-retro", cx)
+            }),
+            ("link", |state, cx| {
+                state.join_meeting_link(
+                    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d",
+                    cx,
+                )
+            }),
+            ("code", |state, cx| {
+                state.join_meeting_link("https://teams.microsoft.com/meet/123456789?p=abc", cx)
+            }),
+            ("id", |state, cx| {
+                state.join_meeting_by_id("234 567 890", "abc", cx).unwrap()
+            }),
+            ("meet now", |state, cx| state.start_meet_now(cx)),
+            ("channel", |state, cx| {
+                state.start_channel_meeting("demo-channel-1-2", cx)
+            }),
+            ("chat call", |state, cx| {
+                state.start_chat_call("demo-chat-mara", cx)
+            }),
+            ("test call", |state, cx| state.start_test_call(cx)),
+        ];
+        for viewing in [true, false] {
+            for (start_name, start) in starts {
+                for (kind, app) in in_calls_without_room(cx) {
+                    if (start_name, kind) == ("test call", "test") {
+                        continue;
+                    }
+                    app.update(cx, |state, cx| {
+                        state.show_call(viewing, cx);
+                        start(state, cx);
+                        let name = format!("{start_name} during {kind}, shown: {viewing}");
+                        let notice = state.notice.as_ref().map(|notice| notice.text.as_ref());
+                        assert_eq!(notice, Some("You're already in a call"), "{name}");
+                        assert!(state.prejoin.is_none(), "{name}");
+                        let call = state.call.as_ref().unwrap();
+                        assert!(call.id == 1 && call.viewing, "{name}");
+                        assert!(state.raise_call_window, "{name}");
+                    });
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn joining_the_running_meeting_again_brings_it_to_the_front(cx: &mut TestAppContext) {
+        for (viewing, lobby, listed) in [
+            (true, false, true),
+            (false, false, true),
+            (true, true, true),
+            (true, false, false),
+        ] {
+            let (app, mut control) = in_meeting(cx);
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().model.lobby = lobby;
+                if !listed {
+                    state.live_meetings.clear();
+                }
+                state.show_call(viewing, cx);
+                assert!(state.is_in_meeting_of("demo-chat-meeting-standup"));
+                assert!(!state.is_in_meeting_of("demo-chat-meeting-retro"));
+                state.join_chat_meeting("demo-chat-meeting-standup", cx);
+                assert!(state.notice.is_none() && state.prejoin.is_none());
+                assert!(state.call.as_ref().unwrap().viewing && state.raise_call_window);
+            });
+            assert_eq!(control.try_recv_command(), None);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_main_meeting_of_a_room_and_a_held_meeting_are_still_mine(cx: &mut TestAppContext) {
+        const STANDUP: &str = "demo-chat-meeting-standup";
+        let (app, mut first) = in_meeting(cx);
+        app.update(cx, |state, cx| {
+            let call = state.call.as_mut().unwrap();
+            let main = call.meeting_target.take();
+            call.meeting_target = main.clone().map(|main| MeetingTarget {
+                thread_id: "19:meeting_room@thread.v2".into(),
+                ..main
+            });
+            call.model.breakout = Some(crate::call::model::BreakoutState {
+                room_name: "Room 1".into(),
+                main: main.clone(),
+                main_title: "Standup".into(),
+            });
+            assert!(state.return_to_meeting_of(STANDUP, cx));
+            assert!(state.raise_call_window);
+            let listed = std::mem::take(&mut state.live_meetings);
+            assert!(state.is_in_meeting_of(STANDUP), "the list expired");
+            state.live_meetings = listed;
+
+            let call = state.call.as_mut().unwrap();
+            call.model.breakout = None;
+            call.meeting_target = main;
+        });
+        assert_eq!(first.try_recv_command(), None, "the room goes on");
+
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            join_preview(state, cx);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            state.apply_call_update(2, connected(), cx);
+            while second.try_recv_command().is_some() {}
+            assert_eq!(state.held_call.as_ref().unwrap().id, 1);
+
+            state.call.as_mut().unwrap().model.lobby = true;
+            state.join_chat_meeting(STANDUP, cx);
+            assert_eq!(second.try_recv_command(), None);
+            assert!(state.notice.take().is_some(), "the lobby can't be held");
+
+            state.call.as_mut().unwrap().model.lobby = false;
+            state.raise_call_window = false;
+            for _ in 0..2 {
+                state.join_chat_meeting(STANDUP, cx);
+            }
+            assert_eq!(second.try_recv_command(), Some(CallCommand::HoldForSwitch));
+            assert_eq!(second.try_recv_command(), None);
+            assert!(state.notice.is_none() && state.prejoin.is_none());
+            state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(state.call.as_ref().unwrap().id, 1);
+            assert!(
+                state.raise_call_window,
+                "the resumed meeting comes to the front"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_group_call_belongs_to_its_chat(cx: &mut TestAppContext) {
+        const STANDUP: &str = "demo-chat-meeting-standup";
+        for (kind, listed, mine) in [
+            (CallKind::Group, true, true),
+            (CallKind::Group, false, true),
+            (CallKind::Direct, false, false),
+            (CallKind::Test, false, false),
+        ] {
+            let (app, _control) = in_meeting(cx);
+            app.update(cx, |state, _| {
+                let call = state.call.as_mut().unwrap();
+                call.model.kind = kind;
+                call.meeting_target = None;
+                call.conversation_id = Some(STANDUP.into());
+                if !listed {
+                    state.live_meetings.clear();
+                }
+                assert_eq!(state.is_in_meeting_of(STANDUP), mine, "{kind:?} {listed}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_press_on_test_call_shows_the_running_one(cx: &mut TestAppContext) {
+        let (app, _control) = in_meeting(cx);
+        app.update(cx, |state, cx| {
+            state.call.as_mut().unwrap().model.kind = CallKind::Test;
+            state.start_test_call(cx);
+            assert!(state.notice.is_none());
+            assert!(state.raise_call_window);
         });
     }
 

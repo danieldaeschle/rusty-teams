@@ -36,6 +36,7 @@ pub struct RangeDecoration {
     color: Option<Hsla>,
     border: Option<Hsla>,
     radius: Pixels,
+    gap: Pixels,
 }
 
 impl RangeDecoration {
@@ -47,6 +48,7 @@ impl RangeDecoration {
             color: None,
             border: None,
             radius: px(0.),
+            gap: px(0.),
         }
     }
 
@@ -87,6 +89,17 @@ impl RangeDecoration {
     pub fn with_radius(mut self, radius: Pixels) -> Self {
         self.radius = radius;
         self
+    }
+
+    /// The part of the line indents that keeps text clear of a [`RangeDecorationStyle::Bar`].
+    /// It stays on the left in a line that is read from the right.
+    pub fn with_gap(mut self, gap: Pixels) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub fn gap(&self) -> Pixels {
+        self.gap
     }
 
     pub fn border(&self) -> Option<Hsla> {

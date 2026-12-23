@@ -34,6 +34,13 @@ struct Toggle {
     field: Accessor,
 }
 
+const ALL_OFF: Toggle = Toggle {
+    id: "settings-all-notifications-off",
+    title_key: "settings.notifications.turn_off_all",
+    detail_key: Some("settings.notifications.turn_off_all_detail"),
+    field: |settings| &mut settings.all_off,
+};
+
 const FLASH: Toggle = Toggle {
     id: "settings-flash",
     title_key: "settings.notifications.flash_taskbar",
@@ -91,6 +98,7 @@ pub fn render(
         let on = *(toggle.field)(&mut current);
         toggle_element(center, toggle, on)
     };
+    let all_off = toggle(&ALL_OFF);
     let flash = toggle(&FLASH);
     let notification_sound = toggle(&NOTIFICATION_SOUND);
     let urgent_sound = toggle(&URGENT_SOUND);
@@ -99,6 +107,7 @@ pub fn render(
     let test_center = center.clone();
     v_flex()
         .w_full()
+        .child(all_off)
         .child(caption(tr("settings.caption.appearance_and_sound")))
         .child(preview_toggle(app, account.show_preview))
         .child(flash)

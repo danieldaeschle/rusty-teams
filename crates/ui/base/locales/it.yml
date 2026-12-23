@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Mantiene la cancellazione dell'eco e disattiva il resto"
     report: Salva un report di test dopo ogni chiamata
     report_detail: "Pseudonimizzato, resta su questo computer"
+    no_second_ringer: "Nessuna"
+    second_ringer: "Suoneria secondaria"
+    second_ringer_detail: "Squilla anche qui quando ricevi una chiamata"
+    second_ringer_missing: "%{device} (non connesso)"
     soft_focus_high: Alta
     soft_focus_low: Bassa
     soft_focus_medium: Media
@@ -274,6 +278,8 @@ settings:
     scheduled_now: Pausa programmata attiva
     end_manual: Termina pausa manuale
     schedule_error: Impossibile salvare la pausa settimanale.
+    turn_off_all: Disattiva tutte le notifiche
+    turn_off_all_detail: "Nessun avviso, notifica del desktop, suono, squillo, promemoria di riunione né lampeggio della barra delle applicazioni. I contatori dei non letti restano"
     flash_taskbar: Fai lampeggiare la barra delle applicazioni quando si ricevono notifiche
     flash_taskbar_detail: "Ai nuovi messaggi, finché non apri la finestra"
     play_sounds: Riproduci suoni con le notifiche
@@ -345,6 +351,10 @@ settings:
     channel_posts_detail: Ordine dei post nel feed Post di un canale
     density: Densità dei messaggi
     read_receipts: Conferme di lettura
+    status_icons: "Icone di stato dei messaggi"
+    status_icons_detail: "Come i tuoi messaggi mostrano che sono stati inviati e visualizzati"
+    status_icons_teams: "Teams (cerchio e occhio)"
+    status_icons_ticks: "Segni di spunta"
     message_actions: Mostra le azioni sui messaggi con il clic destro
     muted_section: Mostra gli elementi disattivati in una sezione separata
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
@@ -492,6 +502,7 @@ sign_out:
   title: "Disconnettersi?"
   body: "%{app} si riavvia e rimuove questo account da questo dispositivo: l'accesso, le chat memorizzate nella cache, le bozze e le impostazioni dell'app. Le tue chat restano in Teams."
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
+  other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
   custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."
@@ -570,9 +581,11 @@ install:
   open_release: Apri versione
   up_to_date: Rusty Teams è aggiornato
   update_failed: "Controllo degli aggiornamenti non riuscito: %{detail}"
+  download_failed: "Download dell'aggiornamento non riuscito: %{detail}"
 calls:
   notice:
     not_connected: Non ancora connesso a Teams
+    already_in_call: "Sei già in una chiamata"
     call_elsewhere: "Sei già in una chiamata in un'altra organizzazione"
     read_only: Le chiamate sono disattivate in modalità di sola lettura
     not_callable: Non è possibile chiamare questa chat
@@ -769,6 +782,18 @@ calls:
     repeat: Ripeti
     details: Dettagli
     details_placeholder: Aggiungi dettagli
+    location: "Luogo"
+    location_placeholder: "Aggiungi una sala o un luogo"
+    rooms: "Sale"
+    rooms_suggested: "Suggerimenti"
+    rooms_browse: "Sfoglia tutte le sale"
+    rooms_loading: "Caricamento delle sale…"
+    rooms_failed: "Impossibile caricare le sale. Puoi comunque digitare un luogo."
+    rooms_none: "Nessuna sala trovata. Puoi comunque digitare un luogo."
+    room_available: "Disponibile"
+    room_unavailable: "Non disponibile"
+    rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
+    rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
     teams_link_added: Il collegamento alla riunione di Teams è stato aggiunto
     show_as: Mostra come
     show_as_free: Disponibile
@@ -806,12 +831,11 @@ calls:
     layout_speaker: Relatore
     layout_content: Concentrati sul contenuto
     in_this_call: In questa chiamata
+    in_this_meeting: In questa riunione
     group_organizers: Organizzatori
     group_presenters: Relatori
     group_attendees: Partecipanti
     role_organizer: Organizzatore
-    role_presenter: Relatore
-    role_attendee: Partecipante
     level_good: Buona
     level_poor: Scarsa
     level_bad: Pessima
@@ -1108,6 +1132,32 @@ calendar:
     add_calendar: Aggiungi calendario
     my_calendars: I miei calendari
     outlook_groups: Gruppi
+    people_calendars: "Calendari delle persone"
+    show_this_only: "Mostra solo questo"
+    hide_calendar: "Nascondi questo calendario"
+    people_not_saved: "La modifica non è stata salvata nel tuo account."
+    person_not_loaded: "Impossibile caricare questo calendario."
+    color: "Colore"
+    color_automatic: "Automatico"
+    color_custom: "Personalizzato"
+    color_hue: "Tonalità"
+    color_saturation: "Saturazione"
+    color_brightness: "Luminosità"
+    move_up: "Sposta su"
+    move_down: "Sposta giù"
+    move_to: "Sposta in"
+    rename_group: "Rinomina"
+    delete_group: "Elimina"
+    delete_group_text: "Il gruppo %{name} verrà eliminato."
+    new_group: "Nuovo gruppo di calendari"
+    group_name: "Nome del gruppo"
+    arrange_by_name: "Disponi per nome"
+    add_from_directory: "Aggiungi dalla directory"
+    add_from_directory_hint: "Seleziona persone della tua organizzazione per vederne i calendari."
+    add_other_calendar: "Altri calendari"
+    merge: "Unisci"
+    merge_tip: "Mostra tutti i calendari selezionati in un'unica vista"
+    split_tip: "Mostra i calendari affiancati"
     outlook_no_access: Nessun accesso
     show_all: Mostra tutto
     show_fewer: Mostra meno
@@ -1449,6 +1499,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtra elenco chat: solo chat"
     filter_chat_list_by_meeting_chats_only: "Filtra elenco chat: solo chat delle riunioni"
     filter_chat_list_by_muted_chats_only: "Filtra elenco chat: solo chat con notifiche disattivate"
+    mark_all_as_read: Segna tutto come letto
+    collapse_all_sections: Comprimi tutte le sezioni
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero
@@ -1844,6 +1896,7 @@ composer:
     add_someone: Aggiungi qualcuno alla chat
     channel: Canale
     everyone: Notifica tutti nella chat
+    not_in_chat: Non in questa chat
     suggestions: Suggerimenti
     tag: Tag
     team: Team
@@ -2606,6 +2659,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: Canali
   group_chat_subtitle: "Chat di gruppo, %{count} partecipanti"
+  group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
   group_chats: Chat
   group_messages: Messaggi
   group_people: Persone

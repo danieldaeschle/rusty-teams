@@ -521,19 +521,43 @@ fn demo_chats() -> Vec<DemoChat> {
     ]
 }
 
-pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCandidate> {
+/// `members`: who is in the chat now. `None` for a channel or a new chat, which mark nobody.
+pub fn mention_candidates(
+    conversation_id: &str,
+    query: &str,
+    members: Option<&[MemberRecord]>,
+) -> Vec<MentionCandidate> {
     let needle = query.trim().to_lowercase();
     let matches = |name: &str| needle.is_empty() || name.to_lowercase().contains(&needle);
-    let people = PEOPLE_DIRECTORY
+    let not_in_chat = |user_id: &str| {
+        members.is_some_and(|members| {
+            !members
+                .iter()
+                .any(|member| member.user_id.as_deref() == Some(user_id))
+        })
+    };
+    // Like the engine: members first, the directory from two letters on.
+    let (outsiders, members): (Vec<_>, Vec<_>) = PEOPLE_DIRECTORY
         .iter()
         .filter(|(_, name, _, _)| matches(name))
+        .partition(|(user_id, ..)| not_in_chat(user_id));
+    let outsiders = outsiders
+        .into_iter()
+        .filter(|_| needle.chars().count() >= 2);
+    let people = members
+        .into_iter()
+        .chain(outsiders)
         .map(|(user_id, name, job_title, mail)| {
             MentionCandidate::Person(PersonCandidate {
                 user_id: (*user_id).to_owned(),
                 display_name: (*name).to_owned(),
                 mail: Some((*mail).to_owned()),
                 job_title: Some((*job_title).to_owned()),
-                source: PersonSource::Member,
+                source: if not_in_chat(user_id) {
+                    PersonSource::NotInChat
+                } else {
+                    PersonSource::Member
+                },
             })
         });
     let group = demo_chats()
@@ -544,27 +568,44 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
             chat_id: chat.id.to_owned(),
         })
         .filter(|candidate| matches(candidate.display_name()));
-    let scope: Vec<MentionCandidate> = if conversation_id.starts_with("demo-channel") {
-        [
-            MentionCandidate::Channel {
-                channel_id: conversation_id.to_owned(),
-                name: "General".to_owned(),
-            },
-            MentionCandidate::Team {
-                team_id: "demo-team-1".to_owned(),
-                name: "Platform".to_owned(),
-            },
-            MentionCandidate::Tag {
-                tag_id: "demo-tag-design".to_owned(),
-                name: "Designers".to_owned(),
-                member_count: Some(3),
-            },
-        ]
-        .into_iter()
-        .filter(|candidate| matches(candidate.display_name()))
-        .collect()
-    } else {
-        Vec::new()
+    // As in Teams: `@` alone lists people only, and `@channel` and `@team` always match. The
+    // team is offered only in a standard channel.
+    let scope: Vec<MentionCandidate> = match demo_channel(conversation_id) {
+        Some((team_id, team_name, channel_name)) if !needle.is_empty() => {
+            let team = (channel_name != DEMO_PRIVATE_CHANNEL).then(|| {
+                (
+                    "team",
+                    MentionCandidate::Team {
+                        team_id: team_id.to_owned(),
+                        name: team_name.to_owned(),
+                    },
+                )
+            });
+            team.into_iter()
+                .chain([
+                    (
+                        "channel",
+                        MentionCandidate::Channel {
+                            channel_id: conversation_id.to_owned(),
+                            name: channel_name.to_owned(),
+                        },
+                    ),
+                    (
+                        "",
+                        MentionCandidate::Tag {
+                            tag_id: "demo-tag-design".to_owned(),
+                            name: "Designers".to_owned(),
+                            member_count: Some(3),
+                        },
+                    ),
+                ])
+                .filter(|(keyword, candidate)| {
+                    keyword.starts_with(&needle) || matches(candidate.display_name())
+                })
+                .map(|(_, candidate)| candidate)
+                .collect()
+        }
+        _ => Vec::new(),
     };
     let app = bot_app();
     // Only the bot's own chat has it as a member.
@@ -582,6 +623,17 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
         .chain(scope)
         .chain(everyone)
         .collect()
+}
+
+/// The team id, team name and channel name of a demo channel id (`demo-channel-{team}-{channel}`).
+fn demo_channel(conversation_id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let (team, channel) = conversation_id
+        .strip_prefix("demo-channel-")?
+        .split_once('-')?;
+    let (team_id, team_name, channels) =
+        DEMO_TEAMS.get(team.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let channel_name = channels.get(channel.parse::<usize>().ok()?.checked_sub(1)?)?;
+    Some((team_id, team_name, channel_name))
 }
 
 pub fn send_in_chat(
@@ -1168,6 +1220,52 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&bot_messages());
 }
 
+/// Name, mailbox, seats, building. The third one is always taken.
+const MEETING_ROOMS: [(&str, &str, u32, &str); 6] = [
+    ("Aurora", "room-aurora@example.com", 7, "North"),
+    ("Basalt", "room-basalt@example.com", 4, "North"),
+    ("Cedar", "room-cedar@example.com", 12, "North"),
+    ("Delta", "room-delta@example.com", 7, "South"),
+    ("Ember", "room-ember@example.com", 2, "South"),
+    ("Fjord", "room-fjord@example.com", 20, "South"),
+];
+const TAKEN_ROOM: &str = MEETING_ROOMS[2].1;
+
+pub fn meeting_rooms() -> Vec<graph::MeetingRoom> {
+    MEETING_ROOMS
+        .into_iter()
+        .map(|(name, address, capacity, building)| graph::MeetingRoom {
+            name: name.to_owned(),
+            address: address.to_owned(),
+            capacity: Some(capacity),
+            building: Some(building.to_owned()),
+        })
+        .collect()
+}
+
+pub fn room_schedules(
+    addresses: &[String],
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Vec<chatsvc::PersonSchedule> {
+    addresses
+        .iter()
+        .map(|address| chatsvc::PersonSchedule {
+            email: address.clone(),
+            items: Vec::new(),
+            busy: (address == TAKEN_ROOM)
+                .then(|| chatsvc::BusyTime {
+                    start,
+                    end,
+                    status: "busy".to_owned(),
+                })
+                .into_iter()
+                .collect(),
+            error: None,
+        })
+        .collect()
+}
+
 fn photo(palette: &Palette) -> AvatarState {
     crate::data::avatar_state_from("image/png", encode_png(palette), false)
 }
@@ -1713,7 +1811,26 @@ fn bot_messages() -> Vec<MessageRecord> {
             ]
         }),
     ));
+    messages.push(bot_card_message(
+        "full-width",
+        at(0, 16, 7),
+        &full_width_card(),
+    ));
     messages
+}
+
+/// A card asking for the full width as Teams documents it, with a stretched bar across it.
+fn full_width_card() -> serde_json::Value {
+    let (option, _, percent) = POLL_RESULTS[0];
+    serde_json::json!({
+        "type": "AdaptiveCard",
+        "msteams": {"width": "Full"},
+        "body": [
+            {"type": "TextBlock", "weight": "bolder", "text": "Weekly digest"},
+            {"type": "TextBlock", "wrap": true, "isSubtle": true, "text": format!("Full width card. Most votes: {option}, {percent}%.")},
+            {"type": "Image", "url": poll_bar_url(percent), "size": "stretch", "spacing": "small", "altText": format!("{percent}%")}
+        ]
+    })
 }
 
 /// A Forms-style poll result: per option its name, the votes and a stretched percentage bar image without a height.
@@ -3396,23 +3513,47 @@ mod tests {
 
     #[test]
     fn mention_candidates_filter_by_name_and_add_scope_in_channels() {
-        let chat = mention_candidates("demo-chat-release", "ma");
+        let chat = mention_candidates("demo-chat-release", "ma", None);
         assert_eq!(chat.len(), 1);
         assert_eq!(chat[0].display_name(), "Mara Lindqvist");
-        let channel = mention_candidates("demo-channel-1-1", "gen");
+        let channel = mention_candidates("demo-channel-1-1", "gen", None);
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
-        let all = mention_candidates("demo-chat-release", "");
+        assert!(
+            mention_candidates("demo-channel-1-1", "", None)
+                .iter()
+                .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+        );
+        assert!(matches!(
+            &mention_candidates("demo-channel-1-1", "team", None)[..],
+            [MentionCandidate::Team { name, .. }] if name == "Platform"
+        ));
+        // Operations › Runbooks is private: the channel by its own name, no team.
+        assert!(matches!(
+            &mention_candidates("demo-channel-3-3", "team", None)[..],
+            []
+        ));
+        assert!(matches!(
+            &mention_candidates("demo-channel-3-3", "chan", None)[..],
+            [MentionCandidate::Channel { name, .. }] if name == "Runbooks"
+        ));
+        let all = mention_candidates("demo-chat-release", "", None);
         assert_eq!(all.len(), 6);
         assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
-        let in_bot_chat = mention_candidates(BOT_CHAT, "wiki");
+        assert!(all.iter().all(|candidate| !candidate.is_not_in_chat()));
+        let mara = [member(MARA_ID, "Mara Lindqvist")];
+        let offered = |query| mention_candidates("demo-chat-release", query, Some(&mara));
+        assert_eq!(offered("").len(), 2);
+        assert!(!offered("mara")[0].is_not_in_chat());
+        assert!(offered("tobias")[0].is_not_in_chat());
+        let in_bot_chat = mention_candidates(BOT_CHAT, "wiki", None);
         assert!(matches!(in_bot_chat[..], [MentionCandidate::Bot { .. }]));
         assert!(
-            mention_candidates("demo-chat-mara", "")
+            mention_candidates("demo-chat-mara", "", None)
                 .iter()
                 .all(|candidate| !matches!(candidate, MentionCandidate::Everyone { .. }))
         );
         assert!(matches!(
-            mention_candidates("demo-channel-1-1", "desi")[0],
+            mention_candidates("demo-channel-1-1", "desi", None)[0],
             MentionCandidate::Tag { .. }
         ));
     }
