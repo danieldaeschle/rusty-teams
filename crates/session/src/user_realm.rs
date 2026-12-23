@@ -3,8 +3,8 @@
 use serde::Deserialize;
 
 const USER_REALM_ENDPOINT: &str = "https://login.microsoftonline.com/GetUserRealm.srf";
-/// The domain Microsoft names for every email whose sign-in is at `login.live.com`: outlook.com and
-/// hotmail.com, and also gmail.com and others.
+/// The domain Microsoft names for outlook.com, hotmail.com, gmail.com and other emails it sends to
+/// `login.live.com`. A personal account can also have a domain that it answers `Unknown` for.
 const CONSUMER_DOMAIN_NAME: &str = "live.com";
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 

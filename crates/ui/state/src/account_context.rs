@@ -258,7 +258,7 @@ pub fn try_adopt_personal_handoff(
 }
 
 /// Force the next cold start onto the work path (explicit "switch account" choice, or a
-/// `GetUserRealm.srf` answer that is not a consumer domain). Reports a failed write.
+/// typed email that does not start on the personal path). Reports a failed write.
 pub fn try_adopt_work(
     account: &Account,
     account_key: impl Into<String>,
@@ -349,7 +349,7 @@ pub fn mark_os_sso_profile_dropped(account: &Account) {
     }
 }
 
-/// Part of removing the work account for another work email (ADR 0031): OS single sign-on would
+/// Part of removing the work account for another email (ADR 0031): OS single sign-on would
 /// fill the empty work profile with the Windows account, whatever was typed. The profile is gone
 /// already, so the start after this one must not drop the new sign-in.
 #[cfg(windows)]

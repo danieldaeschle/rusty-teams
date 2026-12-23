@@ -1463,10 +1463,15 @@ fn meta_text(store: &Store, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The account the personal sign-in on this device was last seen with, else the one the cache is of.
-pub(crate) fn last_signed_in_account(store: &Store) -> Option<String> {
-    meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE)
-        .or_else(|| meta_text(store, PERSONAL_CACHE_ACCOUNT))
+/// Whether the personal sign-in kept beside this cache is known to be `typed`. `None` when nobody
+/// has signed in there: the owner alone can be an email that was only typed.
+pub(crate) fn kept_sign_in_is(store: &Store, typed: &str) -> Option<bool> {
+    let live = meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE);
+    if live.is_none() && meta_text(store, META_USER_ID).is_none() {
+        return None;
+    }
+    let account = live.or_else(|| meta_text(store, PERSONAL_CACHE_ACCOUNT));
+    Some(account.is_some_and(|account| session::personal_accounts_match(&account, typed)))
 }
 
 /// Binds the cache to the session that owns it. A cache that already names another user keeps
@@ -1936,6 +1941,24 @@ mod tests {
     use store::{ChatRecord, MemberRecord, MessageRecord};
 
     use super::*;
+
+    #[test]
+    fn a_kept_sign_in_is_known_by_the_account_seen_last() {
+        let store = Store::open_in_memory().unwrap();
+        let is = |typed| kept_sign_in_is(&store, typed);
+        assert_eq!(is("ada@example.test"), None);
+        remember_cache_account_if_missing(&store, "adda@example.test");
+        assert_eq!(is("adda@example.test"), None, "typed, never signed in");
+        // A cache from before the account name was saved, with the owner added on the switch.
+        store.set_meta(META_USER_ID, "live:ada").unwrap();
+        assert_eq!(is("Adda@example.test"), Some(true));
+        assert_eq!(is("ada@example.test"), Some(false));
+        store
+            .set_meta(PERSONAL_CACHE_ACCOUNT_LIVE, "ada@example.test")
+            .unwrap();
+        assert_eq!(is("ada@example.test"), Some(true));
+        assert_eq!(is("adda@example.test"), Some(false));
+    }
 
     #[test]
     fn a_personal_cache_keeps_the_account_that_already_owns_it() {
