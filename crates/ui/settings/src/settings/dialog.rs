@@ -174,8 +174,14 @@ impl SettingsDialog {
                 .map(|runs| cx.new(|cx| AgentsSettings::new(runs, cx)));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if section == SettingsSection::General && self.sign_in_browser.is_none() {
-            self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
+        if section == SettingsSection::General {
+            match &self.sign_in_browser {
+                // A drive can come back or go away while Settings is open.
+                Some(form) => form.update(cx, |form, cx| form.refresh_availability(cx)),
+                None => {
+                    self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
+                }
+            }
         }
         if section == SettingsSection::CalendarAccounts {
             if self.google_client.is_none() {
