@@ -77,7 +77,7 @@ impl Error {
 
     /// Teams web itself flags that it needs a sign-in.
     pub fn teams_asks_for_sign_in(&self) -> bool {
-        matches!(self, Error::NoFreshToken { detail, .. } if detail.contains(TEAMS_ASKS_TO_SIGN_IN))
+        matches!(self, Error::NoFreshToken { detail, .. } if text_asks_for_sign_in(detail))
     }
 
     /// Cold tab after launch: the document cannot run page script yet, so a write body did not start.
@@ -105,6 +105,11 @@ const TEAMS_RENEWS_ITSELF: &str = "Teams web renews its tokens itself";
 
 /// Detail of `LoginRequired` while a tab shows the sign-in page.
 pub(crate) const SIGN_IN_PENDING: &str = "sign in in the browser window";
+
+/// [`Error::teams_asks_for_sign_in`] for an error that only kept its text.
+pub fn text_asks_for_sign_in(text: &str) -> bool {
+    text.contains(TEAMS_ASKS_TO_SIGN_IN)
+}
 
 pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")

@@ -19,6 +19,7 @@ use tokio::time::Instant;
 
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{CallLauncher, fetch_window};
+use crate::folder_login::FolderLogin;
 use crate::presence_link::{self, LinkSignal};
 use crate::renewal_wait::RenewalWait;
 
@@ -388,9 +389,16 @@ pub(crate) fn live_start_blocked_by_proxy(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.proxy_blocks_tokens())
 }
 
-/// What a sync that worked says about the connection: online, unless live updates are refused.
-fn connection_after_sync(live_refused: bool, renewal: &RenewalWait) -> ConnectionState {
-    if live_refused {
+/// What a sync that worked says about the connection: online, unless live updates are refused or
+/// refused chat folders ask for a sign-in.
+fn connection_after_sync(
+    live_refused: bool,
+    folders_ask: bool,
+    renewal: &RenewalWait,
+) -> ConnectionState {
+    if folders_ask {
+        ConnectionState::LoginRequired
+    } else if live_refused {
         renewal.refused()
     } else {
         ConnectionState::Online
@@ -745,6 +753,7 @@ impl OrgBackend {
         tasks.spawn(forward_core_events(engine.clone(), events.clone()));
         let (nudge, nudges) = mpsc::unbounded_channel();
         let resend = Arc::new(Notify::new());
+        let in_call = call_presence.clone();
         let link = presence_link::start(
             &session,
             activity.clone(),
@@ -804,6 +813,8 @@ impl OrgBackend {
             first_read_started,
             network_back,
             home.renewal,
+            session,
+            in_call,
         )
         .await;
     }
@@ -990,11 +1001,15 @@ async fn refresh_loop(
     first_read_started: Arc<AtomicBool>,
     network_back: Arc<Notify>,
     renewal: Arc<RenewalWait>,
+    session: Session,
+    call_presence: watch::Receiver<chatsvc::EndpointPresence>,
 ) {
     let mut interval = tokio::time::interval(SYNC_TICK);
     let mut sync_failing = false;
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut forwards_healing = false;
+    let mut folder_login = FolderLogin::default();
+    let mut last_forget = None;
     let mut clock = SyncClock::default();
     let mut pending_resync: Option<Resync> = None;
     loop {
@@ -1003,7 +1018,9 @@ async fn refresh_loop(
         } else {
             tokio::select! {
                 _ = interval.tick() => {
-                    let Some(resync) = clock.due(live.load(Ordering::SeqCst), Instant::now()) else {
+                    let due = clock.due(live.load(Ordering::SeqCst), Instant::now());
+                    // Every tick while it asks, so the banner goes soon after the sign-in.
+                    let Some(resync) = due.max(folder_login.asks().then_some(Resync::Full)) else {
                         continue;
                     };
                     resync
@@ -1049,6 +1066,7 @@ async fn refresh_loop(
                 // needs.
                 let _ = events.send(BackendEvent::Connection(connection_after_sync(
                     live_refused.load(Ordering::SeqCst),
+                    folder_login.asks(),
                     &renewal,
                 )));
                 let _ = events.send(BackendEvent::Synced {
@@ -1073,6 +1091,27 @@ async fn refresh_loop(
                     true,
                     folders.is_ok() && matches!(folder_chats, Ok(true)),
                 );
+                // A guest org's refusal has its own sign-in window.
+                if open_guest.is_none() {
+                    let asked = folder_login.asks();
+                    let error = folders.as_ref().err().map(ToString::to_string);
+                    let in_call = *call_presence.borrow() != chatsvc::EndpointPresence::Available;
+                    if let Some(line) =
+                        folder_login.read_ended(error.as_deref(), in_call, Instant::now())
+                    {
+                        crate::diagnostics::record(line);
+                    }
+                    if folder_login.asks() != asked {
+                        let _ = events.send(BackendEvent::Connection(connection_after_sync(
+                            live_refused.load(Ordering::SeqCst),
+                            folder_login.asks(),
+                            &renewal,
+                        )));
+                    }
+                    if folder_login.asks() && !in_call {
+                        send_teams_to_sign_in(&session, &mut last_forget).await;
+                    }
+                }
                 match folders {
                     Ok(_) if resync == Resync::Full => {
                         let _ = events.send(BackendEvent::Synced {
@@ -1977,13 +2016,19 @@ mod tests {
         assert!(!live_session_expired(&waiting));
         let renewal = RenewalWait::default();
         assert_eq!(
-            connection_after_sync(true, &renewal),
+            connection_after_sync(true, false, &renewal),
             ConnectionState::LoginRequired
         );
         assert_eq!(
-            connection_after_sync(false, &renewal),
+            connection_after_sync(false, false, &renewal),
             ConnectionState::Online
         );
+        for live_refused in [false, true] {
+            assert_eq!(
+                connection_after_sync(live_refused, true, &renewal),
+                ConnectionState::LoginRequired
+            );
+        }
     }
 
     #[test]
@@ -2012,7 +2057,7 @@ mod tests {
         );
         // Live updates refused while the session expired: the sync keeps waiting too.
         assert_eq!(
-            connection_after_sync(true, &renewal),
+            connection_after_sync(true, false, &renewal),
             ConnectionState::Connecting
         );
     }
