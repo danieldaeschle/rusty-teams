@@ -65,7 +65,7 @@ impl UserInput {
             is_active(
                 latest_input(self.last_input(), Some(idle), now),
                 now,
-                IDLE_AFTER,
+                Some(IDLE_AFTER),
             )
         })
     }
@@ -112,21 +112,38 @@ pub fn latest_input(
     app_input.max(system_input)
 }
 
-pub fn is_active(last_input: Option<Instant>, now: Instant, idle_after: Duration) -> bool {
-    last_input.is_some_and(|last_input| now.saturating_duration_since(last_input) < idle_after)
+/// `idle_after` is `None` when the user never counts as away.
+pub fn is_active(last_input: Option<Instant>, now: Instant, idle_after: Option<Duration>) -> bool {
+    idle_after.is_none_or(|idle_after| {
+        last_input.is_some_and(|last_input| now.saturating_duration_since(last_input) < idle_after)
+    })
 }
 
 pub fn activity_change(
     previous: bool,
     last_input: Option<Instant>,
     now: Instant,
-    idle_after: Duration,
+    idle_after: Option<Duration>,
 ) -> Option<bool> {
     let current = is_active(last_input, now, idle_after);
     (current != previous).then_some(current)
 }
 
+/// Whether the user is here, for the presence: waits as long as the user chose, and `Never` counts
+/// as here even before any input.
+pub fn track_presence(input: Arc<UserInput>) -> watch::Receiver<bool> {
+    track_with(input, UserInput::away_after)
+}
+
+/// Whether the user is here, for everything else, such as marking messages as read.
 pub fn track(input: Arc<UserInput>) -> watch::Receiver<bool> {
+    track_with(input, |_| Some(IDLE_AFTER))
+}
+
+fn track_with(
+    input: Arc<UserInput>,
+    idle_after: fn(&UserInput) -> Option<Duration>,
+) -> watch::Receiver<bool> {
     let (sender, receiver) = watch::channel(false);
     crate::runtime::handle().spawn(async move {
         let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
@@ -136,7 +153,7 @@ pub fn track(input: Arc<UserInput>) -> watch::Receiver<bool> {
             let now = Instant::now();
             let last_input = latest_input(input.last_input(), system_idle(), now);
             let previous = *sender.borrow();
-            let idle_after = input.away_after().unwrap_or(Duration::MAX);
+            let idle_after = idle_after(&input);
             if let Some(current) = activity_change(previous, last_input, now, idle_after) {
                 sender.send_replace(current);
             }
@@ -242,25 +259,25 @@ mod tests {
         assert!(is_active(
             Some(last_input),
             last_input + seconds(299),
-            IDLE_AFTER
+            Some(IDLE_AFTER)
         ));
         assert!(!is_active(
             Some(last_input),
             last_input + seconds(300),
-            IDLE_AFTER
+            Some(IDLE_AFTER)
         ));
         assert!(is_active(
             Some(last_input + seconds(10)),
             last_input,
-            IDLE_AFTER
+            Some(IDLE_AFTER)
         ));
     }
 
     #[test]
     fn without_any_input_the_user_is_inactive() {
-        assert!(!is_active(None, Instant::now(), IDLE_AFTER));
+        assert!(!is_active(None, Instant::now(), Some(IDLE_AFTER)));
         assert_eq!(
-            activity_change(false, None, Instant::now(), IDLE_AFTER),
+            activity_change(false, None, Instant::now(), Some(IDLE_AFTER)),
             None
         );
     }
@@ -269,31 +286,34 @@ mod tests {
     fn only_a_change_of_state_is_reported() {
         let last_input = Some(Instant::now());
         let at = |offset: u64| last_input.unwrap() + seconds(offset);
-        assert_eq!(activity_change(true, last_input, at(10), IDLE_AFTER), None);
         assert_eq!(
-            activity_change(true, last_input, at(301), IDLE_AFTER),
-            Some(false)
-        );
-        assert_eq!(
-            activity_change(false, last_input, at(301), IDLE_AFTER),
+            activity_change(true, last_input, at(10), Some(IDLE_AFTER)),
             None
         );
         assert_eq!(
-            activity_change(false, Some(at(400)), at(401), IDLE_AFTER),
+            activity_change(true, last_input, at(301), Some(IDLE_AFTER)),
+            Some(false)
+        );
+        assert_eq!(
+            activity_change(false, last_input, at(301), Some(IDLE_AFTER)),
+            None
+        );
+        assert_eq!(
+            activity_change(false, Some(at(400)), at(401), Some(IDLE_AFTER)),
             Some(true)
         );
         assert_eq!(
-            activity_change(false, last_input, at(10), IDLE_AFTER),
+            activity_change(false, last_input, at(10), Some(IDLE_AFTER)),
             Some(true)
         );
     }
 
     #[test]
-    fn never_away_keeps_a_user_with_input_active() {
+    fn never_away_keeps_the_user_active() {
         let last_input = Instant::now();
         let later = last_input + seconds(24 * 60 * 60);
-        assert!(is_active(Some(last_input), later, Duration::MAX));
-        assert!(!is_active(None, later, Duration::MAX));
+        assert!(is_active(Some(last_input), later, None));
+        assert!(is_active(None, later, None), "no input since the start");
     }
 
     #[test]

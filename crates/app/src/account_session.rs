@@ -228,7 +228,7 @@ impl AccountSession {
             self.store.clone(),
             transport,
             !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track(user_input.clone()),
+            user_activity::track_presence(user_input.clone()),
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
