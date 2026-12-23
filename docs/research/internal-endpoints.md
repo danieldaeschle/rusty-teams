@@ -150,6 +150,21 @@ Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crate
 |---|---|---|---|---|---|
 | `/settings/?settingname=Should_Event_End_Early,shorten_event_scope,End_Short_meetings_by,End_long_meetings_by` | GET | `crates/chatsvc/src/outlook_cloud_settings.rs` | "Shorten duration for all events" (end early / start late, minutes for short and long events), applied to meetings made from the calendar grid. The Outlook calendar inside Teams web reads it here | R | no - not in `mailboxSettings` |
 
+## Outlook calendar list (`outlook.office.com/owa/service.svc`, token `https://outlook.office.com/.default`)
+
+The action is in the query, the JSON payload URL-encoded in the header `x-owa-urlpostdata`, the body empty. Without a browser `User-Agent` the service answers 500.
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `?action=GetCalendarFoldersV2&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | People's calendars: names, addresses, colours, order | R | no - `/me/calendarGroups` lists the group without its people |
+| `?action=GetUserConfiguration&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | which calendars are ticked (`OWA.ViewStateConfiguration`, `SelectedCalendarsDesktop`) | R | no |
+| `?action=UpdateUserConfiguration&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | tick or untick; replaces the whole list | W | no |
+| `?action=CreateCalendar&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | Add from directory (`newCalendarName`, `parentGroupGuid`, `emailAddress`) | W | no |
+| `?action=DeleteCalendar&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | take a person off the list (only ids inside People's calendars) | W | no |
+| `?action=SetCalendarHexColor&app=Calendar`, `SetCalendarColor` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | a person's colour; `SetCalendarColor` with `-1` is "Automatic" | W | no |
+| `?action=CreateCalendarGroup&app=Calendar`, `RenameCalendarGroup`, `DeleteCalendarGroup` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | the user's own calendar groups; only an empty one is deleted | W | yes - `/me/calendarGroups`, but it lists the people's entries as missing, so an empty group cannot be told apart |
+| `/api/v2.0/me/calendars/{id}/reorder`, `/api/v2.0/me/calendarGroups/{id}/reorder` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | Move up, Move down, Arrange by name (`PreviousDisplayOrder`, `NextDisplayOrder`) and Move to (`CalendarGroupId`); header `Prefer: exchange.behavior="ReorderCalendars"`; host `outlook.office.com` | W | no |
+
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 
 | Path | Method | Module | Used for | R/W | Graph? |
@@ -169,6 +184,10 @@ Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crate
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `{calling_conversationServiceUrl}` (fallback `api.flightproxy.teams.microsoft.com/api/v2/epconv`) | POST | `crates/calling/src/signaling.rs`, discovery in `crates/chatsvc/src/endpoints.rs` | create conversation, subscribe meeting, resolve meeting id | W | no - `/communications/calls` is app-only (bot registration), not a user client |
+| `https://api.flightproxy.skype.com/api/v2/cpconv` | POST | `crates/calling/src/signaling.rs` (`PERSONAL_CPCONV_URL`) | create personal Teams Free (`teams.live.com`) 1:1 call conversation using `X-Skypetoken` | W | no - personal Teams Free has no Graph calling API |
+| `https://api.flightproxy.skype.com/api/v2/cp/{host}/{path}` | as link | `crates/calling/src/signaling.rs` (`FLIGHTPROXY_CP`, `routed_url_with_base`) | transport for personal `*.cc.skype.com` / `*.conv.skype.com` links via `X-Skypetoken` | R/W | no |
+| `https://edge.skype.com/trap/tokens` | GET | `crates/calling/src/relay.rs` (`fetch_personal_relay_grant`) | TURN/relay token grant for personal WebRTC media via `X-Skypetoken` | R | no |
+| `https://edge.skype.com/registrar/prod/v2/registrations` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (`productContext: 'TFL'`) | register personal Trouter endpoint for incoming calls via `X-Skypetoken` | W | no |
 | `api.flightproxy.teams.microsoft.com/api/v2/ep/{cc or conv host}/{path}` | as link | `crates/calling/src/signaling.rs` (`routed_url`) | transport for every `*.cc.skype.com` / `*.conv.skype.com` link | R/W | no |
 | conversation controller links (server-provided): join, end for all, broker poll, updateEndpointState, publishState, removeState, sendMessage, addParticipant(AndModality), updateEndpointMetadata, admit, removeParticipant, mute, updateMeetingSettings, updateParticipantRole, notificationLinks, leave, transfer | POST, PUT, GET, DELETE | `crates/calling/src/signaling.rs` | meeting join, roster, hand raise, spotlight, reactions, invite, lobby, mute, lock, roles, keep-alive, leave, transfer | R/W | no - no user-token call control in Graph; `updateMeetingSettings` partly via onlineMeeting PATCH |
 | call leg links (server-provided, `*.cc.skype.com`): attach, progress, acceptance, callLeg, rejection, mediaAcknowledgement, applyChannelParameters, controlVideoStreaming, mediaAnswer, updateMediaDescriptions | POST, DELETE | `crates/calling/src/signaling.rs`, `crates/calling/src/call/`, `crates/calling/src/push.rs`, `crates/calling/src/engine.rs` | incoming call, SDP offer / answer, ringing, decline, hangup, keep-alive, renegotiation, video layout | W | no |

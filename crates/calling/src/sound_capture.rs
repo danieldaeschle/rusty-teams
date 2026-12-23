@@ -182,7 +182,16 @@ fn start_endpoint_loopback(queue: SampleQueue) -> Result<Capture> {
     )
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn start_loopback(queue: SampleQueue) -> Result<LoopbackStart> {
+    Ok(LoopbackStart {
+        capture: crate::loopback_macos::start_process_loopback(queue)?,
+        kind: LoopbackKind::ProcessExclude,
+        warning: None,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn start_loopback(queue: SampleQueue) -> Result<LoopbackStart> {
     Ok(LoopbackStart {
         capture: start_monitor(queue)?,
@@ -191,7 +200,7 @@ pub fn start_loopback(queue: SampleQueue) -> Result<LoopbackStart> {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn start_monitor(queue: SampleQueue) -> Result<Capture> {
     use std::io::Read;
     use std::process::{Command, Stdio};

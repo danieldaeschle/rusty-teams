@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: Ordine dei post nel feed Post di un canale
     density: Densità dei messaggi
     read_receipts: Conferme di lettura
+    status_icons: "Icone di stato dei messaggi"
+    status_icons_detail: "Come i tuoi messaggi mostrano che sono stati inviati e visualizzati"
+    status_icons_teams: "Teams (cerchio e occhio)"
+    status_icons_ticks: "Segni di spunta"
     message_actions: Mostra le azioni sui messaggi con il clic destro
     muted_section: Mostra gli elementi disattivati in una sezione separata
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Non ancora connesso a Teams
+    already_in_call: "Sei già in una chiamata"
     call_elsewhere: "Sei già in una chiamata in un'altra organizzazione"
     read_only: Le chiamate sono disattivate in modalità di sola lettura
     not_callable: Non è possibile chiamare questa chat
@@ -1127,6 +1132,32 @@ calendar:
     add_calendar: Aggiungi calendario
     my_calendars: I miei calendari
     outlook_groups: Gruppi
+    people_calendars: "Calendari delle persone"
+    show_this_only: "Mostra solo questo"
+    hide_calendar: "Nascondi questo calendario"
+    people_not_saved: "La modifica non è stata salvata nel tuo account."
+    person_not_loaded: "Impossibile caricare questo calendario."
+    color: "Colore"
+    color_automatic: "Automatico"
+    color_custom: "Personalizzato"
+    color_hue: "Tonalità"
+    color_saturation: "Saturazione"
+    color_brightness: "Luminosità"
+    move_up: "Sposta su"
+    move_down: "Sposta giù"
+    move_to: "Sposta in"
+    rename_group: "Rinomina"
+    delete_group: "Elimina"
+    delete_group_text: "Il gruppo %{name} verrà eliminato."
+    new_group: "Nuovo gruppo di calendari"
+    group_name: "Nome del gruppo"
+    arrange_by_name: "Disponi per nome"
+    add_from_directory: "Aggiungi dalla directory"
+    add_from_directory_hint: "Seleziona persone della tua organizzazione per vederne i calendari."
+    add_other_calendar: "Altri calendari"
+    merge: "Unisci"
+    merge_tip: "Mostra tutti i calendari selezionati in un'unica vista"
+    split_tip: "Mostra i calendari affiancati"
     outlook_no_access: Nessun accesso
     show_all: Mostra tutto
     show_fewer: Mostra meno
@@ -1197,7 +1228,7 @@ agents:
     note: "Gli agenti ricevono il messaggio, il mittente e fino a 20 messaggi precedenti. Nulla viene inviato a Teams senza di te."
     on_this_computer: SU QUESTO COMPUTER
     scan_again: Analizza di nuovo
-    no_cli_found: "Nessuna CLI di Claude, Copilot, Codex, Cursor o Antigravity è in attesa di essere aggiunta."
+    no_cli_found: "Nessuna CLI di Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness o Hermes Agent è in attesa di essere aggiunta."
     agents_header: AGENTI
     actions_header: "AZIONI - IN QUESTO ORDINE NEL MENU"
     write_with: Scrivi con

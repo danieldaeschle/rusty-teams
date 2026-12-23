@@ -235,6 +235,12 @@ mod tests {
 
     #[test]
     fn extract_into_inflates_reuses_and_prunes_older_versions() {
+        // In a user namespace (`scripts/linux-runner.sh`) root's folders belong to nobody, and
+        // the check rightly refuses those.
+        #[cfg(target_os = "linux")]
+        if !ancestors_are_trusted(Path::new("/tmp"), unsafe { libc::geteuid() }) {
+            return;
+        }
         let tempdir = tempfile::tempdir().unwrap();
         let target_directory = tempdir.path().join("private");
         let compressed = deflate(b"onnxruntime test payload");

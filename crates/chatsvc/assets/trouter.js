@@ -1,14 +1,18 @@
 (() => {
-  const VERSION = 9;
+  const VERSION = 10;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
-  const REGISTRAR = location.origin + '/registrar/prod/V2/registrations';
+  const IS_PERSONAL = location.origin === 'https://teams.live.com';
+  const REGISTRAR = IS_PERSONAL
+    ? 'https://edge.skype.com/registrar/prod/v2/registrations'
+    : location.origin + '/registrar/prod/V2/registrations';
   const UI_VERSION = '1415/26091712213';
   const WORKER_REGISTRATION = {appId: 'TeamsCDLWebWorker', templateKey: 'TeamsCDLWebWorker_2.6'};
   const CALLING_REGISTRATION = {appId: 'SkypeSpacesWeb', templateKey: 'SkypeSpacesWeb_2.6'};
   const PING_MS = 30000;
   const SILENCE_LIMIT_MS = 100000;
+  const PROOF_WAIT_MS = 4000;
   const REREGISTER_MS = 40 * 60 * 1000;
   const CONNECT_TIMEOUT_MS = 20000;
   const MAX_BACKOFF_MS = 30000;
@@ -51,7 +55,7 @@
 
   const state = {
     token: null, host: null, registrar: REGISTRAR, epid: loadEpid(), socket: null, ready: false,
-    closed: false, activity: 'inactive', sentActivity: null, activityAckId: 0, activityTimer: null, activityResendTimer: null, pendingReplies: new Map(), ackCounter: 0, lastFrameAt: 0, registeredAt: 0, retry: 0, reconnectTimer: null, queue: [],
+    closed: false, activity: 'inactive', sentActivity: null, activityAckId: 0, activityTimer: null, activityResendTimer: null, proofTimer: null, connectTimer: null, pendingReplies: new Map(), ackCounter: 0, lastFrameAt: 0, registeredAt: 0, retry: 0, reconnectTimer: null, queue: [],
   };
 
   const flush = () => {
@@ -181,14 +185,17 @@
     const body = {
       clientDescription: {appId: registration.appId, aesKey: '', languageId: 'en-US', platform: 'chrome',
         templateKey: registration.templateKey, platformUIVersion: UI_VERSION,
-        ...(RINGABLE ? {productContext: ''} : {})},
+        ...(RINGABLE ? {productContext: IS_PERSONAL ? 'TFL' : ''} : {})},
       registrationId: state.epid, nodeId: '',
       transports: {TROUTER: [{context: '', path: state.surl, ttl: 3600}]},
     };
+    const headers = IS_PERSONAL
+      ? {'X-Skypetoken': state.token, 'Content-Type': 'application/json', Accept: 'application/json, text/javascript'}
+      : {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
+          'Content-Type': 'application/json', Accept: 'application/json, text/javascript'};
     const response = await fetch(state.registrar, {
       method: 'POST', body: JSON.stringify(body),
-      headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
-        'Content-Type': 'application/json', Accept: 'application/json, text/javascript'},
+      headers,
     });
     if (!response.ok) throw new Error('registrar_http_' + response.status);
   };
@@ -209,6 +216,10 @@
 
   const onFrame = async (socket, message) => {
     state.lastFrameAt = Date.now();
+    if (state.proofTimer) {
+      clearTimeout(state.proofTimer);
+      state.proofTimer = null;
+    }
     const packet = parseFrame(String(message.data));
     if (!packet) return;
     if (packet.type === '1') {
@@ -260,17 +271,61 @@
     }
   };
 
+  const dropDeadSocket = (socket) => {
+    if (state.socket !== socket) return;
+    clearTimeout(state.connectTimer);
+    state.connectTimer = null;
+    clearTimeout(state.proofTimer);
+    state.proofTimer = null;
+    state.socket = null;
+    state.ready = false;
+    clearTimeout(state.activityTimer);
+    clearTimeout(state.activityResendTimer);
+    if (!state.closed) status('disconnected', 'no_answer_to_probe');
+    try { socket.close(); } catch (error) {}
+    if (!state.closed) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+      state.retry = 0;
+      connect();
+    }
+  };
+
+  const confirmAlive = () => {
+    if (state.closed) return;
+    if (!state.socket) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+      state.retry = 0;
+      connect();
+      return;
+    }
+    if (!state.ready) return;
+    if (state.proofTimer) return;
+    const socket = state.socket;
+    if (socket.readyState !== 1) {
+      dropDeadSocket(socket);
+      return;
+    }
+    transmitActivity(true);
+    state.proofTimer = setTimeout(() => dropDeadSocket(socket), PROOF_WAIT_MS);
+  };
+
   const connect = () => {
     if (state.closed || state.socket || !state.token || !state.host) return;
     const socket = state.socket = new WebSocket(socketUrl());
     state.ready = false;
     state.lastFrameAt = Date.now();
-    const timer = setTimeout(() => { if (!state.ready) socket.close(); }, CONNECT_TIMEOUT_MS);
+    clearTimeout(state.connectTimer);
+    const timer = state.connectTimer = setTimeout(() => { if (!state.ready && state.socket === socket) socket.close(); }, CONNECT_TIMEOUT_MS);
     socket.onmessage = (message) => { onFrame(socket, message); };
     socket.onerror = () => {};
     socket.onclose = () => {
       clearTimeout(timer);
       if (state.socket !== socket) return;
+      state.connectTimer = null;
+      clearTimeout(state.proofTimer);
+      state.proofTimer = null;
       const wasReady = state.ready;
       state.socket = null;
       state.ready = false;
@@ -303,6 +358,8 @@
     state.closed = true;
     clearInterval(maintain);
     clearTimeout(state.reconnectTimer);
+    clearTimeout(state.connectTimer);
+    clearTimeout(state.proofTimer);
     clearTimeout(state.activityTimer);
     clearTimeout(state.activityResendTimer);
     for (const pending of state.pendingReplies.values()) clearTimeout(pending.timer);
@@ -319,7 +376,9 @@
       if (config.registrar) {
         try {
           const discovered = new URL(config.registrar, location.origin);
-          if (discovered.origin === location.origin) state.registrar = discovered.href.replace(/\/$/, '');
+          if (discovered.origin === location.origin || (IS_PERSONAL && discovered.origin === 'https://edge.skype.com')) {
+            state.registrar = discovered.href.replace(/\/$/, '');
+          }
         } catch (error) {}
       }
       setActivity(config.activity);
@@ -334,18 +393,22 @@
     shutdown,
     setActivity,
     resendActivity: () => transmitActivity(false),
+    confirmAlive,
     reply: (id, status, body) => answer(id, status, body),
     stop: async () => {
+      const ownsGlobal = window[GLOBAL_NAME] === api;
+      shutdown();
       let unregistered = null;
       if (state.token) {
         try {
+          const deleteHeaders = IS_PERSONAL
+            ? {'X-Skypetoken': state.token}
+            : {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'};
           const response = await fetch(`${state.registrar}/${state.epid}`, {
-            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
+            method: 'DELETE', headers: deleteHeaders});
           unregistered = response.status;
         } catch (error) {}
       }
-      const ownsGlobal = window[GLOBAL_NAME] === api;
-      shutdown();
       if (ownsGlobal) {
         try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
       }

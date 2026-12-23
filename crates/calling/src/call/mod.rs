@@ -3,9 +3,14 @@ mod bots;
 mod commands;
 mod description_resend;
 mod escalation;
-mod media_ticks;
+mod followed_streams;
+#[cfg(test)]
+#[path = "tests/followed_streams_loopback.rs"]
+mod followed_streams_loopback;
+pub(crate) mod media_ticks;
 mod mic_start;
 mod peer_sdp;
+mod prepared;
 mod recovery;
 #[cfg(test)]
 #[path = "tests/recovery_drive.rs"]
@@ -28,6 +33,8 @@ use std::time::Duration;
 use self::description_resend::{
     DescriptionRequests, DescriptionResend, Refusal, on_refusal, resend_refused_descriptions,
 };
+pub(crate) use self::prepared::JoinNow;
+pub use self::prepared::{Click, PreparedCall};
 use self::share_carry::{
     ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
 };
@@ -411,6 +418,7 @@ pub async fn run_test_call(
 ) -> Result<CallReport> {
     let config = EngineConfig {
         ringable: false,
+        personal: false,
         wait_for_background: false,
         routing: options.routing.clone(),
         relay_host: options.relay_host.clone(),
@@ -486,6 +494,9 @@ impl CallEngine {
             |_, _| {},
         )
         .await;
+        // Leaving can take seconds, and a call that failed early never used this camera.
+        control.running_camera = None;
+        control.clicked = None;
         let failure = match outcome {
             Ok(()) => None,
             Err(Error::Cancelled) => {
@@ -578,6 +589,14 @@ where
     }
 }
 
+/// Runs a step of the call on the heap. An unoptimized build otherwise keeps room for every step
+/// of `drive` on the stack at once, about 2 MB, all a thread has. `step` runs in a function of its
+/// own, because even building the future costs its whole size there.
+#[inline(never)]
+fn on_heap<F: Future>(step: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(step())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drive(
     inner: &Inner,
@@ -601,7 +620,8 @@ async fn drive(
         ),
         Plan::Outgoing(_) => (inner.callback_changes(), None),
     };
-    let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
+    let mut session =
+        on_heap(|| setup::prepare(inner, &mut resolved, timeline, plan, live, control)).await?;
     let mut recovery = recovery::Recovery::default();
     // Acceptance may already use a newer address than attach.
     if attached_links.is_some_and(|links| links != session.links) {
@@ -617,17 +637,19 @@ async fn drive(
         #[cfg(test)]
         before_tick(&mut session, state);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
-        match signaling_loop::promote_escalation(
-            &mut session,
-            inner,
-            options,
-            timeline,
-            recording,
-            live,
-            control,
-            state,
-            report,
-        )
+        match on_heap(|| {
+            signaling_loop::promote_escalation(
+                &mut session,
+                inner,
+                options,
+                timeline,
+                recording,
+                live,
+                control,
+                state,
+                report,
+            )
+        })
         .await?
         {
             setup::DriveStep::Stop => break,
@@ -641,9 +663,10 @@ async fn drive(
             && session.glare_resend.is_none()
             && session.next.is_none()
             && !session.restart_requested
-            && let setup::DriveStep::Stop =
+            && let setup::DriveStep::Stop = on_heap(|| {
                 commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
-                    .await
+            })
+            .await
         {
             break;
         }
@@ -775,79 +798,89 @@ async fn drive(
         };
         let step = match wake {
             DriveWake::Callback(callback) => {
-                signaling_loop::on_callback(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                    callback,
-                    &mut recovery,
-                )
+                on_heap(|| {
+                    signaling_loop::on_callback(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                        callback,
+                        &mut recovery,
+                    )
+                })
                 .await?
             }
             DriveWake::EchoAdd(result) => {
-                signaling_loop::on_echo_add(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                    result,
-                )
+                on_heap(|| {
+                    signaling_loop::on_echo_add(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                        result,
+                    )
+                })
                 .await?
             }
             DriveWake::Peer(event) => {
-                signaling_loop::on_peer_event(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                    event,
-                )
+                on_heap(|| {
+                    signaling_loop::on_peer_event(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                        event,
+                    )
+                })
                 .await?
             }
             DriveWake::NextPeer(event) => {
-                signaling_loop::on_next_peer(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                    event,
-                )
+                on_heap(|| {
+                    signaling_loop::on_next_peer(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                        event,
+                    )
+                })
                 .await?
             }
             DriveWake::Command(command) => {
-                commands::on_command(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                    command,
-                )
+                on_heap(|| {
+                    commands::on_command(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                        command,
+                    )
+                })
                 .await?
             }
             DriveWake::MicrophoneOpened(opened) => {
@@ -855,46 +888,52 @@ async fn drive(
                 setup::DriveStep::Stay
             }
             DriveWake::Stats => {
-                media_ticks::on_stats(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_stats(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::Device(device_id) => {
-                media_ticks::on_device(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                    device_id,
-                )
+                on_heap(|| {
+                    media_ticks::on_device(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                        device_id,
+                    )
+                })
                 .await?
             }
             DriveWake::DeviceSettle => {
-                media_ticks::on_device_settle(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_device_settle(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::RestartIce => {
@@ -910,15 +949,17 @@ async fn drive(
                     record_recovery("address changed before ICE restart");
                     session.links = links;
                 }
-                media_ticks::restart_ice(
-                    &mut session,
-                    options,
-                    inner,
-                    live,
-                    state,
-                    control,
-                    timeline,
-                )
+                on_heap(|| {
+                    media_ticks::restart_ice(
+                        &mut session,
+                        options,
+                        inner,
+                        live,
+                        state,
+                        control,
+                        timeline,
+                    )
+                })
                 .await
             }
             DriveWake::RestartDue => {
@@ -931,101 +972,115 @@ async fn drive(
             }
             DriveWake::Reconnect => {
                 record_recovery("media recovery timed out");
-                media_ticks::on_reconnect_timeout(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_reconnect_timeout(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::Leave => {
-                media_ticks::on_leave(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_leave(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::NextPeerTimeout => {
-                media_ticks::on_next_peer_timeout(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_next_peer_timeout(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::Glare => {
-                media_ticks::on_glare(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_glare(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::SamePeerTimeout => {
-                media_ticks::on_same_peer_timeout(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_same_peer_timeout(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::SamePeerGrace => {
-                media_ticks::on_same_peer_grace(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_same_peer_grace(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::OutgoingTimeout => {
-                media_ticks::on_outgoing_timeout(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
+                on_heap(|| {
+                    media_ticks::on_outgoing_timeout(
+                        &mut session,
+                        inner,
+                        options,
+                        timeline,
+                        recording,
+                        live,
+                        control,
+                        state,
+                        report,
+                    )
+                })
                 .await?
             }
             DriveWake::KeepAlive => {

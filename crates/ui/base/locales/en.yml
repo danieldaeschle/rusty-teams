@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density
     read_receipts: Read receipts
+    status_icons: "Message status icons"
+    status_icons_detail: "How your own messages show that they were sent and seen"
+    status_icons_teams: "Teams (check circle and eye)"
+    status_icons_ticks: "Ticks"
     message_actions: Show message actions on right click
     muted_section: Show muted items in their own section
     enter_to: "When writing a message, press Enter to"
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Not connected to Teams yet
+    already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
@@ -1127,6 +1132,32 @@ calendar:
     add_calendar: Add calendar
     my_calendars: My calendars
     outlook_groups: Groups
+    people_calendars: "People's calendars"
+    show_this_only: "Show this only"
+    hide_calendar: "Hide this calendar"
+    people_not_saved: "The change was not saved to your account."
+    person_not_loaded: "This calendar could not be loaded."
+    color: "Color"
+    color_automatic: "Automatic"
+    color_custom: "Custom"
+    color_hue: "Hue"
+    color_saturation: "Saturation"
+    color_brightness: "Brightness"
+    move_up: "Move up"
+    move_down: "Move down"
+    move_to: "Move to"
+    rename_group: "Rename"
+    delete_group: "Delete"
+    delete_group_text: "The group %{name} will be deleted."
+    new_group: "New calendar group"
+    group_name: "Group name"
+    arrange_by_name: "Arrange by name"
+    add_from_directory: "Add from directory"
+    add_from_directory_hint: "Select people from your organization to see their calendars."
+    add_other_calendar: "Other calendars"
+    merge: "Merge"
+    merge_tip: "Show all selected calendars in one view"
+    split_tip: "Show calendars side by side"
     outlook_no_access: No access
     show_all: Show all
     show_fewer: Show fewer
@@ -1197,7 +1228,7 @@ agents:
     note: "Agents get the message, its sender and up to 20 earlier messages. Nothing is sent to Teams without you."
     on_this_computer: ON THIS COMPUTER
     scan_again: Scan again
-    no_cli_found: "No Claude, Copilot, Codex, Cursor or Antigravity CLI is waiting to be added."
+    no_cli_found: "No Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness or Hermes Agent CLI is waiting to be added."
     agents_header: AGENTS
     actions_header: ACTIONS - IN THIS ORDER IN THE MENU
     write_with: Write with

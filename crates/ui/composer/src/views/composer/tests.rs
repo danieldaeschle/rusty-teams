@@ -524,6 +524,44 @@ mod keys {
         assert!(outgoing.images.is_empty());
     }
 
+    /// Excel offers the cells as text, as HTML that Windows cuts out of its table, and as a picture.
+    #[gpui_kit::test]
+    fn cells_copied_from_excel_on_windows_are_sent_as_a_table(cx: &mut TestAppContext) {
+        for with_picture in [false, true] {
+            let mut typist = typist(cx);
+            crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+                *html.borrow_mut() = Some(
+                    "\r\n <col width=64 span=2>\r\n <tr height=20>\r\n  <td>Item</td>\r\n  \
+                     <td>Status</td>\r\n </tr>\r\n <tr><td>Desk</td><td>Pending</td></tr>\r\n"
+                        .to_owned(),
+                );
+            });
+            let text = "Item\tStatus\r\nDesk\tPending\r\n".to_owned();
+            let mut entries = vec![gpui_kit::ClipboardEntry::from(text)];
+            if with_picture {
+                entries.push(gpui_kit::ClipboardEntry::Image(
+                    gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png_bytes(2)),
+                ));
+            }
+            typist
+                .cx
+                .write_to_clipboard(gpui_kit::ClipboardItem { entries });
+            typist.press("secondary-v");
+            crate::views::composer::upload::TEST_CLIPBOARD_HTML
+                .with(|html| html.borrow_mut().take());
+
+            let outgoing = typist.outgoing();
+            assert!(
+                outgoing.html().contains(
+                    "<tr><td>Item</td><td>Status</td></tr><tr><td>Desk</td><td>Pending</td></tr>"
+                ),
+                "{}",
+                outgoing.html()
+            );
+            assert!(outgoing.images.is_empty());
+        }
+    }
+
     #[gpui_kit::test]
     fn a_pasted_image_sits_at_the_cursor_and_is_sent_there(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -1288,6 +1326,92 @@ mod keys {
             });
         });
         assert_eq!(typist.value(), "a\u{1F44D}b");
+    }
+
+    fn pick_emoji(typist: &mut Typist<'_>, glyph: &str) {
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.insert_emoji(glyph, window, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_replaces_the_selection_and_backspace_removes_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("ab");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), ":team-party:");
+        assert!(
+            typist
+                .outgoing()
+                .html()
+                .contains("itemid=\"team-party;demo-party\"")
+        );
+        typist.press("backspace");
+        assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_in_inline_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("left");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), "a:team-party:b");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_over_a_selection_starting_in_inline_code(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_with_code_switched_on(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(typist.outgoing().html().contains("<code"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_lands_after_text_the_draft_has_not_taken_yet(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            // Like uncommitted IME text: in the field without a change event.
+            input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.set_selected_range(2..2, cx);
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), "ab:team-party:");
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_in_a_code_block(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert!(typist.value().ends_with(":team-party:"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
     }
 
     #[gpui_kit::test]
