@@ -1257,6 +1257,22 @@ impl Composer {
         self.reply.as_ref().map(|reply| reply.message_id.as_str())
     }
 
+    pub fn recover_failed_edit(
+        &mut self,
+        draft: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice_recording.is_some() {
+            self.restore(&draft, window, cx);
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
+            });
+            return;
+        }
+        self.begin_edit(draft, window, cx);
+    }
+
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
             let already_queued = draft.edit.as_ref().is_some_and(|edit| {

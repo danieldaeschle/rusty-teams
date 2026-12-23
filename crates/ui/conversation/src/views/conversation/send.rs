@@ -1045,7 +1045,7 @@ impl ConversationView {
                             this.notice =
                                 Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
                             this.composer.update(cx, |composer, cx| {
-                                composer.begin_edit(outgoing.clone(), window, cx)
+                                composer.recover_failed_edit(outgoing.clone(), window, cx)
                             });
                         } else {
                             this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
