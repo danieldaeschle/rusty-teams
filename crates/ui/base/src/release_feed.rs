@@ -1267,10 +1267,13 @@ mod tests {
     fn stage_skips_prerelease_when_shared_preference_opted_out() {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
-        assert!(stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap());
+        write_partial(&paths);
+        assert!(stage(&paths, "v0.2.0", None, false).unwrap());
         write_nightly_preference(&paths, false);
 
-        assert!(!stage(&paths, "v0.3.0-nightly.1", b"nightly-bytes", None, true).unwrap());
+        fs::write(partial_path(&paths.update_exe), b"nightly-bytes").unwrap();
+        assert!(!stage(&paths, "v0.3.0-nightly.1", None, true).unwrap());
+        assert!(!partial_path(&paths.update_exe).exists());
         assert_eq!(
             fs::read_to_string(&paths.version_file).unwrap().trim(),
             "v0.2.0",
