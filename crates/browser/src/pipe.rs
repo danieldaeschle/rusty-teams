@@ -207,6 +207,15 @@ pub(crate) fn spawn_with_pipe(
     tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
     let (browser_reads, app_writes) = std::io::pipe()?;
     let (app_reads, browser_writes) = std::io::pipe()?;
+    // Other pipes in this process must not leak into the browser child on exec.
+    for fd in [
+        browser_reads.as_raw_fd(),
+        app_writes.as_raw_fd(),
+        app_reads.as_raw_fd(),
+        browser_writes.as_raw_fd(),
+    ] {
+        cvt(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    }
     let (commands_end, answers_end) = (browser_reads.as_raw_fd(), browser_writes.as_raw_fd());
     // SAFETY: the closure runs in the child between fork and exec and calls only `fcntl` and
     // `dup2`, which are async-signal-safe; it allocates nothing and touches no lock.
@@ -216,6 +225,33 @@ pub(crate) fn spawn_with_pipe(
             let answers = cvt(libc::fcntl(answers_end, libc::F_DUPFD_CLOEXEC, SCRATCH_FD))?;
             cvt(libc::dup2(commands, BROWSER_READS))?;
             cvt(libc::dup2(answers, BROWSER_WRITES))?;
+            #[cfg(target_os = "linux")]
+            {
+                // Keep stdio, the debugging pipe ends and Rust's exec-error pipe; make every
+                // other inherited descriptor close-on-exec without closing it before exec.
+                let marked = libc::close_range(
+                    (BROWSER_WRITES + 1) as u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC as libc::c_int,
+                );
+                if marked != 0 {
+                    let mut limits = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
+                    };
+                    let max_fd = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limits) == 0 {
+                        limits.rlim_cur.min(i32::MAX as libc::rlim_t) as libc::c_int
+                    } else {
+                        65_536
+                    };
+                    for fd in (BROWSER_WRITES + 1)..max_fd {
+                        let flags = libc::fcntl(fd, libc::F_GETFD);
+                        if flags >= 0 {
+                            let _ = libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                        }
+                    }
+                }
+            }
             Ok(())
         });
     }
