@@ -847,11 +847,15 @@ calls:
     err_cancelled: "A solicitação foi cancelada."
     partial_create: "O link da reunião está pronto, mas não foi possível salvar a reunião nestes calendários: %{calendars}. Link: %{url}"
     caldav_save_only: "Reunião salva, mas este calendário CalDAV não pode enviar convites: %{url}"
+    edit_title: "Editar reunião"
+    err_edit_outdated: "A reunião foi alterada em outro lugar. Feche e abra-a novamente para editar."
+    err_edit_read_only: "Modo somente leitura: reunião não alterada"
     invites_unsent: "Reunião salva, mas os convites não foram enviados: %{url}"
     repeat_never: "Não se repete"
     repeat_daily: "Diariamente"
     repeat_weekdays: "De segunda a sexta"
     repeat_weekly: "Semanalmente"
+    send_update: "Enviar atualização"
   model:
     respond: "Responder"
     size_small: "Pequeno"
@@ -1141,6 +1145,7 @@ calendar:
     open_in_google: Abrir no Google Calendar
     email_guests: Enviar e-mail aos convidados
     canceled_prefix: "Cancelado: "
+    edit: "Editar"
     no_title: (Sem título)
     forward: "Encaminhar"
     forward_occurrence: "Encaminhar ocorrência"

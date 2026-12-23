@@ -2078,6 +2078,72 @@ mod tests {
         assert_eq!(split_event_body(&mentioned).1, None);
     }
 
+    #[test]
+    fn an_edit_moves_roles_adds_rooms_and_keeps_booked_ones() {
+        let person = |name: &str| Attendee {
+            name: name.into(),
+            address: format!("{name}@example.com"),
+        };
+        let original = NewEvent {
+            attendees: vec![person("ann"), person("ben")],
+            optional_attendees: vec![person("cleo")],
+            location: Some("Room A".into()),
+            ..event(Repeat::Never)
+        };
+        let server = |name: &str, role: &str| json!({"type": role, "emailAddress": {"name": name, "address": format!("{name}@example.com")}});
+        let current = json!({"attendees": [
+            server("ann", "required"), server("ben", "required"),
+            server("cleo", "optional"), server("room-a", "resource"),
+        ]});
+        let edited = NewEvent {
+            attendees: vec![person("ann"), person("cleo")],
+            optional_attendees: vec![person("dan")],
+            rooms: vec![person("room-b")],
+            options: EventOptions {
+                reminder: Some(EventReminder::Off),
+                categories: vec!["Blue".into()],
+                ..original.options.clone()
+            },
+            ..original.clone()
+        };
+        let patch = event_update_body(&original, &edited, &current).unwrap();
+        let roles: Vec<(&str, &str)> = patch["attendees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|attendee| {
+                let name = attendee["emailAddress"]["name"].as_str().unwrap();
+                (name, attendee["type"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                ("ann", "required"),
+                ("cleo", "required"),
+                ("room-a", "resource"),
+                ("dan", "optional"),
+                ("room-b", "resource"),
+            ]
+        );
+        assert_eq!(patch["locations"].as_array().unwrap().len(), 2);
+        assert!(patch.get("location").is_none());
+        assert_eq!(patch["isReminderOn"], false);
+        assert_eq!(patch["categories"], json!(["Blue"]));
+        assert_eq!(
+            event_update_body(&original, &original, &current),
+            Some(json!({}))
+        );
+        let cleared = NewEvent {
+            location: None,
+            ..original.clone()
+        };
+        assert_eq!(
+            event_update_body(&original, &cleared, &current),
+            Some(json!({"location": {"displayName": ""}}))
+        );
+    }
+
     #[tokio::test]
     async fn update_event_sends_a_graph_patch_and_skips_an_empty_one() {
         let calendar = Calendar::with_transport(Scripted::new(vec![(200, json!({}))]), "emea");
