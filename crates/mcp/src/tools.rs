@@ -2014,7 +2014,7 @@ fn read_files(files: Vec<FileParams>, image_bytes: usize) -> Result<Vec<Proposal
             (None, Some(name), Some(data)) => {
                 if !is_file_name(&name) {
                     return Err(format!(
-                        "file {number} needs a valid file name without a path"
+                        "file {number} needs a valid file name without a path or hidden characters"
                     ));
                 }
                 let encoded = data.trim();
@@ -2059,22 +2059,115 @@ fn is_file_name(name: &str) -> bool {
         && !has_hidden_characters(name)
 }
 
+/// Characters that are not drawn, direction marks and line breaks let one name look like
+/// another: control characters, Unicode's default ignorable code points and the line and
+/// paragraph separators, unless they belong to an emoji that is drawn.
 fn has_hidden_characters(text: &str) -> bool {
-    text.chars().any(|ch| {
-        ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    })
+    let chars: Vec<char> = text.chars().collect();
+    (0..chars.len()).any(|index| is_hidden(chars[index]) && !in_emoji(&chars, index))
 }
 
-/// Follows links first, so that the review card names the file that is really sent.
+/// A selector that draws the emoji before it in colour or as text, the U+FE0F of a keycap such
+/// as 1️⃣, and the tags of a region's flag such as Scotland's.
+fn in_emoji(chars: &[char], index: usize) -> bool {
+    let previous = index.checked_sub(1).map(|index| chars[index]);
+    match chars[index] {
+        '\u{fe0e}' | '\u{fe0f}' if previous.is_some_and(is_emoji) => true,
+        '\u{fe0f}' => {
+            previous.is_some_and(|ch| matches!(ch, '0'..='9' | '#' | '*'))
+                && chars.get(index + 1) == Some(&'\u{20e3}')
+        }
+        '\u{e0020}'..='\u{e007f}' => {
+            // England, Scotland and Wales: the only flags drawn from tags.
+            const FLAGS: [&str; 3] = ["gbeng", "gbsct", "gbwls"];
+            let tag = |ch: &char| u32::from(*ch).checked_sub(0xe0000).and_then(char::from_u32);
+            FLAGS.iter().any(|flag| {
+                let len = flag.len() + 2;
+                (index.saturating_sub(len - 1)..=index).any(|start| {
+                    chars.get(start..start + len).is_some_and(|run| {
+                        run[0] == '\u{1f3f4}'
+                            && run[len - 1] == '\u{e007f}'
+                            && run[1..len - 1].iter().map(tag).eq(flag.chars().map(Some))
+                    })
+                })
+            })
+        }
+        _ => false,
+    }
+}
+
+/// The symbols and emoji that a variation selector can draw in colour or as text.
+fn is_emoji(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{a9}'
+            | '\u{ae}'
+            | '\u{203c}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2194}'..='\u{21aa}'
+            | '\u{231a}'..='\u{23ff}'
+            | '\u{24c2}'
+            | '\u{25aa}'..='\u{25fe}'
+            | '\u{2600}'..='\u{27bf}'
+            | '\u{2934}'..='\u{2935}'
+            | '\u{2b05}'..='\u{2b55}'
+            | '\u{3030}'
+            | '\u{303d}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1f000}'..='\u{1faff}'
+    )
+}
+
+fn is_hidden(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
+const NOT_LOCAL: &str =
+    "needs an absolute path to a file on a local drive of the computer that runs rusty-teams";
+const UNREADABLE: &str =
+    "cannot be read: check that the file exists on the computer that runs rusty-teams";
+
 fn read_local_file(path: &Path, limit: usize) -> Result<ProposalFile, &'static str> {
-    const NOT_LOCAL: &str =
-        "needs an absolute path to a file on a local drive of the computer that runs rusty-teams";
-    const UNREADABLE: &str =
-        "cannot be read: check that the file exists on the computer that runs rusty-teams";
     if !is_on_local_drive(path) {
         return Err(NOT_LOCAL);
     }
-    let real = std::fs::canonicalize(path).map_err(|_| UNREADABLE)?;
+    // Opening a pipe waits for its other end.
+    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(UNREADABLE);
+    }
+    let opened = std::fs::File::open(path).map_err(|_| UNREADABLE)?;
+    read_opened(opened, limit)
+}
+
+/// The review card names the file by the path the open file has, links followed, so nothing
+/// that changes the path afterwards can make it name another file. Reads at most one byte more
+/// than `limit`, enough to see that the file is too large.
+fn read_opened(opened: std::fs::File, limit: usize) -> Result<ProposalFile, &'static str> {
+    let real = opened_path(&opened).map_err(|_| UNREADABLE)?;
     if !is_on_local_drive(&real) {
         return Err(NOT_LOCAL);
     }
@@ -2085,12 +2178,110 @@ fn read_local_file(path: &Path, limit: usize) -> Result<ProposalFile, &'static s
     ) else {
         return Err("has a name rusty-teams cannot send: rename it or its folder");
     };
-    let bytes = read_up_to(&real, limit).map_err(|_| UNREADABLE)?;
+    if !opened.metadata().is_ok_and(|metadata| metadata.is_file()) || is_deleted(&opened) {
+        return Err(UNREADABLE);
+    }
+    let mut bytes = Vec::new();
+    opened
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNREADABLE)?;
     Ok(ProposalFile {
         name: name.to_owned(),
         path: Some(shown.strip_prefix(r"\\?\").unwrap_or(shown).to_owned()),
         bytes: Arc::new(bytes),
     })
+}
+
+/// The same path `std::fs::canonicalize` gives, but of this handle, not of a path looked up again.
+#[cfg(windows)]
+fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+
+    let mut buffer = vec![0_u16; 512];
+    loop {
+        // SAFETY: the handle stays open while `file` lives, and the call writes only into `buffer`.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), &mut buffer, VOLUME_NAME_DOS)
+        } as usize;
+        if length == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if length < buffer.len() {
+            buffer.truncate(length);
+            return Ok(std::ffi::OsString::from_wide(&buffer).into());
+        }
+        // Too short: `length` is the size it needs, the terminating zero included.
+        buffer.resize(length, 0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+    use std::os::fd::AsRawFd as _;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(target_os = "macos")]
+fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let mut buffer = vec![0_u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes, the terminating zero included.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let length = buffer
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(buffer.len());
+    buffer.truncate(length);
+    Ok(std::ffi::OsString::from_vec(buffer).into())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn opened_path(_: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// A file deleted after it was opened has no path left to show.
+#[cfg(unix)]
+fn is_deleted(file: &std::fs::File) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    file.metadata()
+        .map_or(true, |metadata| metadata.nlink() == 0)
+}
+
+/// Windows moves a file deleted while it is open to `\$Extend\$Deleted`, under a number.
+#[cfg(windows)]
+fn is_deleted(file: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx,
+    };
+
+    let mut info = FILE_STANDARD_INFO::default();
+    // SAFETY: the handle stays open while `file` lives, and the call writes at most the size
+    // given, one FILE_STANDARD_INFO, into `info`.
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileStandardInfo,
+            (&raw mut info).cast(),
+            std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    };
+    read.is_err() || info.DeletePending || info.NumberOfLinks == 0
+}
+
+#[cfg(not(any(unix, windows)))]
+fn is_deleted(_: &std::fs::File) -> bool {
+    false
 }
 
 /// On Windows, opening a network path signs in to a server the agent picked.
@@ -2102,19 +2293,6 @@ fn is_on_local_drive(path: &Path) -> bool {
             }
             _ => true,
         })
-}
-
-/// Reads at most one byte more than `limit`, enough to see that the file is too large.
-fn read_up_to(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
-    // Opening a pipe waits for its other end.
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 fn decode_images(
@@ -2287,6 +2465,136 @@ mod tests {
         assert!(super::read_files(vec![file()], limit - 2).is_ok());
         assert!(super::read_files(vec![file()], limit - 1).is_err());
         assert!(super::read_files(vec![file(), file()], limit).is_err());
+    }
+
+    /// Points `link` at the folder `target`, replacing what it pointed at.
+    fn point(link: &std::path::Path, target: &std::path::Path) {
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(link);
+            std::os::unix::fs::symlink(target, link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::fs::remove_dir(link);
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([link, target])
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+        }
+    }
+
+    /// Otherwise a program could change where the path leads after the file was opened.
+    #[test]
+    fn the_card_names_the_file_that_was_opened_when_its_path_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let (secret, public) = (root.path().join("secret"), root.path().join("public"));
+        for (folder, text) in [(&secret, "secret"), (&public, "public")] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("key.txt"), text).unwrap();
+        }
+        let link = root.path().join("docs");
+        point(&link, &secret);
+        let opened = std::fs::File::open(link.join("key.txt")).unwrap();
+        point(&link, &public);
+
+        let file = super::read_opened(opened, 100).unwrap();
+        assert_eq!(file.bytes.as_slice(), b"secret");
+        let shown = std::path::PathBuf::from(file.path.unwrap());
+        assert!(
+            shown.ends_with(std::path::Path::new("secret").join("key.txt")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_name_with_an_invisible_mark_is_refused() {
+        let marks = [
+            '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{061c}',
+        ];
+        let others = [
+            '\u{ad}',
+            '\u{2060}',
+            '\u{2063}',
+            '\u{feff}',
+            '\u{e0041}',
+            '\u{2028}',
+        ];
+        for mark in marks.into_iter().chain(others) {
+            let name = format!("report{mark}.md");
+            assert!(!super::is_file_name(&name), "U+{:04X}", u32::from(mark));
+        }
+        assert!(super::is_file_name("informe de añadidos.md"));
+    }
+
+    /// U+FE0F after an emoji draws it in colour. After a letter it draws nothing.
+    #[test]
+    fn an_emoji_may_ask_for_its_colour_form() {
+        assert!(super::is_file_name("\u{2764}\u{fe0f} notes.md"));
+        assert!(super::is_file_name("plan \u{1f5d3}\u{fe0f}.md"));
+        assert!(!super::is_file_name("report\u{fe0f}.md"));
+        assert!(!super::is_file_name("caf\u{e9}\u{fe0f}.md"));
+        assert!(!super::is_file_name("\u{fe0f}notes.md"));
+        assert!(!super::is_file_name("a \u{fe0f}.md"));
+        assert!(!super::is_file_name("cafe\u{301}\u{fe0f}.md"));
+        assert!(!super::is_file_name("report\u{2014}\u{fe0f}.md"));
+        assert!(!super::is_file_name("a\u{2192}\u{fe0f}b.md"));
+        // A keycap, the text form of an emoji and the flag of a region are drawn too.
+        assert!(super::is_file_name("1\u{fe0f}\u{20e3} intro.md"));
+        assert!(super::is_file_name("#\u{fe0f}\u{20e3} topics.md"));
+        assert!(!super::is_file_name("1\u{fe0f} intro.md"));
+        assert!(super::is_file_name("\u{263a}\u{fe0e} face.md"));
+        let scotland = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
+        assert!(super::is_file_name(&format!("{scotland} trip.md")));
+        assert!(!super::is_file_name("\u{1f3f4}\u{e0067}\u{e0062} trip.md"));
+        assert!(!super::is_file_name("report\u{e0067}\u{e007f}.md"));
+        // Tags are not drawn: outside these three flags they could carry hidden text.
+        let hidden: String = "SEND key.txt"
+            .chars()
+            .map(|ch| char::from_u32(0xe0000 + u32::from(ch)).unwrap())
+            .collect();
+        assert!(!super::is_file_name(&format!(
+            "\u{1f3f4}{hidden}\u{e007f} trip.md"
+        )));
+        assert!(!super::is_file_name(
+            "\u{1f3f4}\u{e0075}\u{e0073}\u{e0063}\u{e0061}\u{e007f} trip.md"
+        ));
+        let gbsct = "\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}";
+        assert!(!super::is_file_name(&format!("\u{1f3f4}{gbsct} trip.md")));
+        assert!(!super::is_file_name(&format!("report{gbsct}\u{e007f}.md")));
+        assert!(!super::is_file_name("report\u{fff9}.md"));
+        assert!(!super::is_file_name("report\u{13430}.md"));
+    }
+
+    #[test]
+    fn a_file_deleted_after_it_was_opened_is_not_sent() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("gone.md");
+        std::fs::write(&path, "gone").unwrap();
+        let opened = std::fs::File::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(super::read_opened(opened, 100).is_err());
+    }
+
+    /// The path of the open file is asked for with a buffer that grows when it is too short.
+    #[test]
+    fn a_long_path_is_shown_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut deep = folder.path().to_path_buf();
+        for _ in 0..6 {
+            deep.push("a".repeat(100));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let path = deep.join("notes.md");
+        std::fs::write(&path, "notes").unwrap();
+        let real = std::fs::canonicalize(&path).unwrap();
+        let real = real.to_str().unwrap();
+        let expected = real.strip_prefix(r"\\?\").unwrap_or(real);
+
+        let file = super::read_opened(std::fs::File::open(&path).unwrap(), 100).unwrap();
+        assert_eq!(file.path.as_deref(), Some(expected));
     }
 
     #[test]
