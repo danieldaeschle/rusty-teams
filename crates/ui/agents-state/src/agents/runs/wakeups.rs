@@ -414,6 +414,62 @@ impl AgentRuns {
         self.session_loaded(run_id, cx);
     }
 
+    /// Has the Teams MCP server watch for the first tool call of the ACP run `run_id`. It shows
+    /// that the agent took up the prompt, also one that reported nothing else that does
+    /// (`prompt_called_in`), and the feedback the prompt carries is not attached to it again.
+    pub(super) fn watch_prompt(&mut self, run_id: u64, cx: &App) {
+        let Some(run) = self.get(run_id) else {
+            return;
+        };
+        let carried = self
+            .resuming_revisions
+            .get(&run_id)
+            .map(|revisions| {
+                revisions
+                    .iter()
+                    .map(|revision| revision.proposal_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if crate::agent_api::await_prompt(&run.session_id, run_id, carried, cx) {
+            self.prompt_watch.insert(run_id, false);
+        }
+    }
+
+    /// The agent of `run_id` said it took up its prompt (`PromptSent`). Counted once: not again
+    /// when one of its Teams tool calls showed it first.
+    pub(super) fn prompt_reported(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        match self.prompt_watch.remove(&run_id) {
+            Some(true) => {}
+            Some(false) => {
+                // The server stops watching and drops what the prompt carries in one step, so a
+                // call that comes in meanwhile does not get it.
+                crate::agent_api::prompt_taken(run_id, cx);
+                self.accept(run_id, cx);
+            }
+            None => self.accept(run_id, cx),
+        }
+    }
+
+    /// A Teams tool call of the run `run_id` showed that its agent took up the prompt, maybe
+    /// before it said so. The server has dropped what the prompt carries already.
+    pub(crate) fn prompt_called_in(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        if self.prompt_watch.get(&run_id) == Some(&false) {
+            self.prompt_watch.insert(run_id, true);
+            self.accept(run_id, cx);
+        }
+    }
+
+    /// The run `run_id` ends. A tool call that took up its prompt, which the app has not heard of
+    /// yet, counts now, before the end decides what the run keeps for Retry.
+    pub(super) fn unwatch_prompt(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        if self.prompt_watch.remove(&run_id) == Some(false)
+            && !crate::agent_api::prompt_dropped(run_id, cx)
+        {
+            self.accept(run_id, cx);
+        }
+    }
+
     /// Deletes this wakeup only: one its session asked for since stays.
     pub(super) fn drop_wakeup(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
         let before = self.wakeups.len();
@@ -580,6 +636,7 @@ impl AgentRuns {
             native_session_id: self.native_session_of(session_id),
             unconfirmed_stop: false,
             failed_by_stop: false,
+            ended_with: None,
             ..origin
         };
         run.push_step(step);

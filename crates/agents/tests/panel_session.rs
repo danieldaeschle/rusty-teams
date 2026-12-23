@@ -495,6 +495,17 @@ while True:
             # before it takes up the question.
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "available_commands_update", "availableCommands": []}}})
             sys.exit(1)
+        if "DIE_AFTER_FILE_READ" in text or "DIE_AFTER_TERMINAL" in text:
+            # Works on the question only through the client's files or terminals, which the client
+            # refuses, then dies before it reports or answers anything. With FOREIGN the request
+            # is for another session it holds.
+            owner = "another-session" if "FOREIGN" in text else session_id
+            if "DIE_AFTER_FILE_READ" in text:
+                emit({"jsonrpc": "2.0", "id": "c1", "method": "fs/read_text_file", "params": {"sessionId": owner, "path": os.path.join(session_cwd, "README.md")}})
+            else:
+                emit({"jsonrpc": "2.0", "id": "c1", "method": "terminal/create", "params": {"sessionId": owner, "command": "cargo", "args": ["test"]}})
+            await_response("c1")
+            sys.exit(1)
         if "QUIET_ANSWER" in text:
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
@@ -1495,6 +1506,48 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
     .expect("stop during handshake must not hang");
     let _ = trigger.await;
     assert_eq!(hang_out.status, RunStatus::Stopped);
+}
+
+#[tokio::test]
+async fn an_acp_prompt_counts_as_taken_once_the_agent_asks_for_the_clients_files_or_terminals() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    let profile = AgentProfile {
+        id: "agy-action".to_owned(),
+        name: "Antigravity Action".to_owned(),
+        command: format!("\"{}\" acp", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut action = AgentAction::answer_this("agy-action");
+    action.working_dir = dir.path().to_string_lossy().into_owned();
+    // The agent works on the prompt only through the client's files or terminals, which the
+    // client refuses, and then dies before it reports or answers anything. It had the prompt, so
+    // a wakeup or feedback the run carries is spent. A request for another session it holds says
+    // nothing about this prompt: the app keeps what the run carries.
+    for (prompt, taken) in [
+        ("DIE_AFTER_FILE_READ", true),
+        ("DIE_AFTER_TERMINAL", true),
+        ("DIE_AFTER_FILE_READ_OF_FOREIGN", false),
+    ] {
+        let plan = build_invocation(&profile, &action, prompt, "sid-client", None, None).unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = oneshot::channel();
+        let out = run(plan, OutputFormat::Acp, tx, stop_rx).await;
+        assert!(
+            matches!(out.status, RunStatus::Failed { .. }),
+            "{prompt}: {:?}",
+            out.status
+        );
+        let mut sent = 0;
+        while let Ok(update) = rx.try_recv() {
+            sent += usize::from(update == RunUpdate::PromptSent);
+        }
+        assert_eq!(sent, usize::from(taken), "{prompt}");
+    }
 }
 
 #[tokio::test]

@@ -62,6 +62,7 @@ fn run_for(
         native_session_id: None,
         unconfirmed_stop: false,
         failed_by_stop: false,
+        ended_with: None,
     }
 }
 

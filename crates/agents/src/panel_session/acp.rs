@@ -1545,6 +1545,15 @@ fn is_turn_update(params: &Value) -> bool {
     )
 }
 
+/// True for a request an agent makes only while it works on a question: a permission for a tool
+/// call, or the client's files (`fs/*`) or terminals (`terminal/*`). This client offers neither and
+/// refuses those, but the agent asked for them at work on the prompt.
+fn is_turn_request(method: &str) -> bool {
+    method == "session/request_permission"
+        || method.starts_with("fs/")
+        || method.starts_with("terminal/")
+}
+
 /// Sends [`RunUpdate::PromptSent`] the first time it is called.
 fn report_prompt_taken(prompt_sent: &mut Option<&mpsc::UnboundedSender<RunUpdate>>) {
     if let Some(updates) = prompt_sent.take() {
@@ -1553,7 +1562,8 @@ fn report_prompt_taken(prompt_sent: &mut Option<&mpsc::UnboundedSender<RunUpdate
 }
 
 /// `prompt_sent` hears [`RunUpdate::PromptSent`] once the agent took up the prompt: it answered
-/// `session/prompt` without an error, or reported work on it or asked a permission for it first.
+/// `session/prompt` without an error, or reported work on it, asked a permission for it or asked
+/// for the client's files or terminals first.
 /// A prompt that was only written, and that the agent then failed or rejected, is not reported.
 #[allow(clippy::too_many_arguments)]
 async fn run_single_turn(
@@ -1764,9 +1774,9 @@ async fn run_single_turn(
                                 let cancel_permission = method == "session/request_permission"
                                     && (interrupt_requested
                                         || !is_for_session(&params, &proc.session_id));
-                                // A tool call of this session asks first: the agent works on the
-                                // prompt.
-                                if method == "session/request_permission"
+                                // A tool call of this session asks first, or uses the client's
+                                // files or terminals: the agent works on the prompt.
+                                if is_turn_request(&method)
                                     && is_for_session(&params, &proc.session_id)
                                 {
                                     report_prompt_taken(&mut prompt_sent);

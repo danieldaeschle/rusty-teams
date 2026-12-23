@@ -302,9 +302,10 @@ pub fn run_mcp_endpoint(agent_id: &str, session_id: &str, cx: &App) -> Option<Mc
     }
 }
 
+/// Takes back a run token or a session token.
 pub fn revoke_token(token: &str, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.tokens().revoke(token);
+        api.read(cx).hub.take_back(&[token.to_owned()]);
     }
 }
 
@@ -335,28 +336,60 @@ pub fn revoke_session_token(session_id: &str, cx: &App) {
     }
 }
 
-/// Resolves once the Teams MCP server has handled the calls that may write from these app
-/// sessions and had begun when it is awaited, see [`AgentHub::writes_settled`].
-pub fn writes_settled(session_ids: Vec<String>, cx: &App) -> impl Future<Output = ()> + use<> {
+/// Takes back `credentials`, the tokens a run's agent was given, at once, and resolves once the
+/// Teams MCP server has handled the calls that may write from these app sessions and that it
+/// counted before; a call that comes later is refused. See [`AgentHub::take_back`].
+pub fn end_run(
+    credentials: Vec<String>,
+    session_ids: Vec<String>,
+    cx: &App,
+) -> impl Future<Output = ()> + use<> {
     let hub = handle(cx).map(|api| api.read(cx).hub.clone());
+    // Now, not when the wait is first polled: a call the server takes up in between must be
+    // refused or counted.
+    let mark = hub.as_ref().map(|hub| hub.take_back(&credentials));
     async move {
-        let Some(hub) = hub else {
+        let (Some(hub), Some(mark)) = (hub, mark) else {
             return;
         };
         for session_id in session_ids {
-            hub.writes_settled(&session_id).await;
+            hub.writes_settled(&session_id, mark).await;
         }
     }
 }
 
-/// A call that may write from `session_id`, as the server counts it while it handles one.
+/// A call that may write from `session_id`, as the server counts it while it handles one, made
+/// with the session's token.
 #[cfg(test)]
 pub(crate) fn begin_write(session_id: &str, cx: &App) -> mcp::WriteInFlight {
+    let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
+    hub.begin_write(session_id, &hub.session_token(session_id))
+        .expect("a token just handed out")
+}
+
+/// Hands out endpoints and tokens as if the server ran, on a port nothing serves.
+#[cfg(test)]
+pub(crate) fn pretend_server_runs(cx: &mut App) {
+    handle(cx)
+        .expect("agent_api::init")
+        .update(cx, |api, _| api.status = ServerStatus::Running(43210));
+}
+
+/// Whether the server would let in a call that may write from `session_id` with `token`.
+#[cfg(test)]
+pub(crate) fn lets_writes_in(session_id: &str, token: &str, cx: &App) -> bool {
+    let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
+    hub.begin_write(session_id, token).is_some()
+}
+
+/// A Teams tool call from `session_id` begins, as the server sees one.
+#[cfg(test)]
+pub(crate) fn session_called(session_id: &str, cx: &App) {
     handle(cx)
         .expect("agent_api::init")
         .read(cx)
         .hub
-        .begin_write(session_id)
+        .session_called(session_id);
 }
 
 pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
@@ -686,6 +719,27 @@ pub fn forget_unseen_outcomes(proposal_ids: &[&str], writers: &[String], cx: &Ap
     }
 }
 
+/// See [`mcp::AgentHub::await_prompt`]. False when there is no server to watch the calls.
+pub fn await_prompt(session_id: &str, run: u64, carried: Vec<String>, cx: &App) -> bool {
+    let Some(api) = handle(cx) else {
+        return false;
+    };
+    api.read(cx).hub.await_prompt(session_id, run, carried);
+    true
+}
+
+/// See [`mcp::AgentHub::prompt_taken`].
+pub fn prompt_taken(run: u64, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.prompt_taken(run);
+    }
+}
+
+/// See [`mcp::AgentHub::prompt_dropped`]: true also when no server watched it.
+pub fn prompt_dropped(run: u64, cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.prompt_dropped(run))
+}
+
 pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
@@ -930,6 +984,12 @@ impl AgentApi {
         if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
                 cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));
+            }
+            return;
+        }
+        if let mcp::UiEvent::PromptTakenUp { run } = event {
+            if let Some(runs) = crate::agents::runs_handle(cx) {
+                cx.defer(move |cx| runs.update(cx, |runs, cx| runs.prompt_called_in(run, cx)));
             }
             return;
         }

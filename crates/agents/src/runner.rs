@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
@@ -33,13 +34,13 @@ pub enum RunUpdate {
         identity: Option<String>,
     },
     /// An ACP agent loaded or opened its session and took up the prompt: it answered
-    /// `session/prompt` without an error, or reported work on it or asked a permission for it
-    /// first. Sent at most once, and not for a prompt that was only written. A command has the
-    /// prompt once it started.
+    /// `session/prompt` without an error, or reported work on it, asked a permission for it or
+    /// asked for the client's files or terminals first. Sent at most once, and not for a prompt
+    /// that was only written. A command has the prompt once it started.
     PromptSent,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunStatus {
     Completed {
         final_text: String,
@@ -51,7 +52,7 @@ pub enum RunStatus {
     Stopped,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunOutcome {
     pub status: RunStatus,
     pub exit_code: Option<i32>,

@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::agents::errors::localize_agent_message;
 use crate::agents::store::{
     HandoffWrite, PanelProcesses, PanelSessionWrite, PanelTurnWrite, SavedPanelSession,
-    SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session, load_panel_processes,
-    load_unconfirmed_panel_sessions, reset_panel_session, rollback_panel_handoff,
-    save_panel_processes, save_unconfirmed_panel_sessions, take_back_panel_session,
-    upsert_panel_session,
+    SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session,
+    forget_deleted_panel_agents, load_panel_processes, load_unconfirmed_panel_sessions,
+    reset_panel_session, rollback_panel_handoff, save_panel_processes,
+    save_unconfirmed_panel_sessions, take_back_panel_session, upsert_panel_session,
 };
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -180,9 +180,23 @@ struct ResetState {
 /// Lets the registry remember in `store`, and stops what an earlier start of the app left running
 /// there.
 pub(super) fn follow_panel_store(store: &Arc<store::Store>, cx: &mut App) {
-    let left = cx
-        .default_global::<PanelSessionRegistry>()
-        .follow_store(store);
+    let registry = cx.default_global::<PanelSessionRegistry>();
+    let first = !registry
+        .stores
+        .iter()
+        .any(|known| Arc::ptr_eq(known, store));
+    let left = registry.follow_store(store);
+    // Deleting an agent drops its transcripts and handoffs from the home org's store at once. What
+    // another org's store, or an earlier start of the app, kept of deleted agents goes now.
+    if first && let Some(runs) = crate::agents::runs_handle(cx) {
+        let settings = runs.read(cx).settings().clone();
+        let store = Arc::clone(store);
+        cx.background_executor()
+            .spawn(async move {
+                let _ = forget_deleted_panel_agents(&store, &settings);
+            })
+            .detach();
+    }
     for (actor, left) in left {
         cx.spawn(async move |cx| {
             let mut confirmed = true;
@@ -5814,6 +5828,41 @@ mod tests {
         // The home pane again: its own record is not taken for one an earlier start left.
         assert!(registry.follow_store(&home).is_empty());
         assert!(!registry.is_recovering("mine", "sid"));
+    }
+
+    #[gpui_kit::test]
+    fn a_store_the_panel_first_reads_drops_what_deleted_agents_left(cx: &mut TestAppContext) {
+        use crate::agents::store::{find_panel_session, reset_panel_session, save_settings};
+        cx.executor().allow_parking();
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let guest = Arc::new(Store::open_in_memory().unwrap());
+        // "gone" was deleted at an earlier start of the app, or while another org was shown.
+        let settings = agents::AgentSettings {
+            agents: vec![agents::AgentProfile {
+                id: "mine".to_owned(),
+                ..agents::AgentProfile::default()
+            }],
+            retired_agent_ids: vec!["gone".to_owned()],
+            ..agents::AgentSettings::default()
+        };
+        save_settings(&home, &settings);
+        for store in [&home, &guest] {
+            for agent_id in ["mine", "gone"] {
+                reset_panel_session(store, "chat", agent_id, 1, None, 0).unwrap();
+            }
+        }
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(home.clone(), Mode::default()));
+            let runs = cx.new(|cx| crate::agents::AgentRuns::new(app, cx));
+            cx.set_global(crate::agents::AgentRunsHandle(runs));
+            super::follow_panel_store(&home, cx);
+            super::follow_panel_store(&guest, cx);
+        });
+        cx.run_until_parked();
+        for store in [&home, &guest] {
+            assert_eq!(find_panel_session(store, "chat", "gone"), None);
+            assert!(find_panel_session(store, "chat", "mine").is_some());
+        }
     }
 
     #[test]

@@ -43,6 +43,8 @@ const SESSION_ID: &str = "session_id";
 const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP)";
 const WRITE_DISABLED: &str = "writing is turned off (enable it in rusty-teams Settings > MCP)";
+const TAKEN_BACK: &str =
+    "this token is no longer valid: the run it was given to has ended, or the app took it back";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
 const MAX_FREE_WRITING_REASON: usize = 200;
@@ -1532,15 +1534,25 @@ impl TeamsTools {
         let caller = authenticated_caller(&context);
         // The session a token proves counts from the first call on, so a run that connects again
         // through /mcp sees what it proposed before even when wait_for_event comes first.
-        if let Some(session_id) = caller.session_id() {
-            self.writer(Some(session_id));
+        if let Caller::Session { id, credential } = &caller {
+            self.writer(Some(id));
+            // A call shows the agent took up the prompt the app handed it. What that carries is
+            // seen first, so this call does not attach it again. Not for a call whose token was
+            // taken back meanwhile: its run has ended, and the session awaits a later run's.
+            self.hub.session_called_with(id, credential);
         }
         // Counted until this handler ends, which it does also when its caller has given up or
-        // lost its connection: the app frees the session for its next run only then.
-        let _write = caller
-            .session_id()
-            .filter(|_| self.may_write(&tool))
-            .map(|session_id| self.hub.begin_write(session_id));
+        // lost its connection: the app frees the session for its next run only then. Refused
+        // when its token was taken back after the request came in: its run has ended, and the
+        // next run of the session may have a draft that this one would replace.
+        let _write = match &caller {
+            Caller::Session { id, credential } if self.may_write(&tool) => Some(
+                self.hub
+                    .begin_write(id, credential)
+                    .ok_or_else(|| ErrorData::invalid_request(TAKEN_BACK, None))?,
+            ),
+            _ => None,
+        };
         let request = with_proven_session(request, caller);
         let mut response = self
             .tool_router

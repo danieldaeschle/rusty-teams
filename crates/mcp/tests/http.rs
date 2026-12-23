@@ -1248,6 +1248,54 @@ async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
 }
 
 #[tokio::test]
+async fn a_change_the_prompt_carries_does_not_come_again_with_its_agents_first_call() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            Some("copilot".to_owned()),
+        )]));
+    let run = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .await;
+    let write = |text: &str| json!({"conversation_id": ALLOWED_CHAT, "text": text});
+    let (is_error, body) = call(&run, "write_message", write("First")).await;
+    assert!(!is_error, "{body}");
+    let first = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    harness.hub.request_revision(&first, "shorter").unwrap();
+
+    // The app continues the session with a prompt that carries the change. The agent's first
+    // call shows it took the prompt up, and does not bring the change a second time.
+    harness.hub.await_prompt("mine", 2, vec![first.clone()]);
+    let result = call_raw(&run, "list_chats", json!({})).await;
+    assert_eq!(result.content.len(), 1, "{:?}", result.content);
+    assert!(
+        !harness.hub.prompt_dropped(2),
+        "the call took the prompt up"
+    );
+
+    // A continuation that ends before its agent called leaves the change unseen: it still
+    // reaches the agent with its next call.
+    let (is_error, body) = call(&run, "write_message", write("Shorter")).await;
+    assert!(!is_error, "{body}");
+    let second = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    harness.hub.request_revision(&second, "friendlier").unwrap();
+    harness.hub.await_prompt("mine", 3, vec![second.clone()]);
+    assert!(harness.hub.prompt_dropped(3));
+    let result = call_raw(&run, "list_chats", json!({})).await;
+    let outcomes = result
+        .content
+        .get(1)
+        .and_then(|content| content.as_text())
+        .map(|text| json_of(&text.text))
+        .unwrap();
+    let outcome = &outcomes["your_outcomes"][0];
+    assert_eq!(outcome["proposal_id"], second.as_str());
+    assert_eq!(outcome["outcome"], "revision_requested");
+}
+
+#[tokio::test]
 async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its_caller() {
     let (entered, mut writing) = tokio::sync::mpsc::unbounded_channel();
     let (release, released) = std::sync::mpsc::channel();
@@ -1285,26 +1333,77 @@ async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its
     // as when the call fails in its transport: the server still makes it, so the session is not
     // free yet.
     call.abort();
-    harness.hub.tokens().revoke(&token);
+    let mark = harness.hub.take_back(std::slice::from_ref(&token));
     let short = std::time::Duration::from_millis(200);
     assert!(
-        tokio::time::timeout(short, harness.hub.writes_settled("mine"))
+        tokio::time::timeout(short, harness.hub.writes_settled("mine", mark))
             .await
             .is_err()
     );
     assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
-    tokio::time::timeout(long, harness.hub.writes_settled("other"))
+    tokio::time::timeout(long, harness.hub.writes_settled("other", mark))
         .await
         .unwrap();
 
     // Once it is free, the draft is there.
     release.send(()).unwrap();
-    tokio::time::timeout(long, harness.hub.writes_settled("mine"))
+    tokio::time::timeout(long, harness.hub.writes_settled("mine", mark))
         .await
         .unwrap();
     let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
     assert_eq!(proposal.writer.as_deref(), Some("session:mine"));
     assert_eq!(proposal.images.len(), 1);
+}
+
+#[tokio::test]
+async fn a_write_sent_by_a_run_that_has_ended_does_not_replace_the_next_runs_draft() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            Some("claude".to_owned()),
+        )]));
+    let long = std::time::Duration::from_secs(10);
+    let write = |text: &str| {
+        CallToolRequestParams::new("write_message").with_arguments(
+            json!({"conversation_id": ALLOWED_CHAT, "text": text})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        )
+    };
+    // A command run with the session's token, and an ACP run with its own, both of session
+    // `mine`, connected while their agents run.
+    let command = harness.hub.session_token("mine");
+    let command_client = harness.client_with_token(&command).await;
+    let acp = harness.hub.tokens().for_run("acp", "mine");
+    let acp_client = harness.run_client(&acp).await;
+
+    // Their agents end: the app takes their tokens back and waits for what the server took up.
+    let mark = harness.hub.take_back(&[command.clone(), acp]);
+    tokio::time::timeout(long, harness.hub.writes_settled("mine", mark))
+        .await
+        .unwrap();
+
+    // The next run of the session gets a token of its own and writes its draft.
+    let next = harness.hub.session_token("mine");
+    assert_ne!(next, command);
+    let next_client = harness.client_with_token(&next).await;
+    let result = next_client.call_tool(write("Next")).await.unwrap();
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+
+    // A write the ended runs still send is refused, and the draft stays the next run's: the
+    // session writer would replace it without asking.
+    for client in [&command_client, &acp_client] {
+        let late = tokio::time::timeout(long, client.call_tool(write("Late")))
+            .await
+            .unwrap();
+        assert!(late.is_err());
+    }
+    let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(pending.text, "Next");
+    assert_eq!(pending.writer.as_deref(), Some("session:mine"));
 }
 
 #[tokio::test]

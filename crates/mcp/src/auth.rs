@@ -10,17 +10,23 @@ use subtle::ConstantTimeEq;
 use crate::hub::AgentHub;
 use crate::tokens::{Grant, Issued};
 
-#[derive(Clone, Debug)]
+/// Not `Debug`: it holds the caller's token.
+#[derive(Clone)]
 pub(crate) enum Caller {
     Global,
-    Session(String),
+    /// The app session `credential` proves: a session token on `/mcp`, a run token on
+    /// `/mcp-run`. A call that may write checks it again, see [`AgentHub::begin_write`].
+    Session {
+        id: String,
+        credential: String,
+    },
 }
 
 impl Caller {
     pub(crate) fn session_id(&self) -> Option<&str> {
         match self {
             Self::Global => None,
-            Self::Session(id) => Some(id),
+            Self::Session { id, .. } => Some(id),
         }
     }
 }
@@ -43,8 +49,8 @@ pub struct AuthState {
 /// What a request with a valid token may reach.
 enum Access {
     Full,
-    /// The app session a command-line run belongs to.
-    Session(String),
+    /// The app session a command-line run belongs to, and the token that proved it.
+    Session(String, String),
     Agent(Issued),
 }
 
@@ -90,7 +96,7 @@ impl AuthState {
             return self
                 .hub
                 .authenticate_session(presented)
-                .map(Access::Session);
+                .map(|session| Access::Session(session, presented.to_owned()));
         }
         let issued = self.hub.tokens().find(presented)?;
         let own_path = match issued.grant {
@@ -121,11 +127,14 @@ pub async fn require_auth(
     }
     let caller = match auth.access(headers, request.uri().path()) {
         Some(Access::Full) => Caller::Global,
-        Some(Access::Session(session)) => Caller::Session(session),
+        Some(Access::Session(id, credential)) => Caller::Session { id, credential },
         Some(Access::Agent(issued)) => {
             let caller = match &issued.grant {
                 Grant::ReadOnly => Caller::Global,
-                Grant::Session(session) => Caller::Session(session.clone()),
+                Grant::Session(session) => Caller::Session {
+                    id: session.clone(),
+                    credential: issued.token.clone(),
+                },
             };
             request.extensions_mut().insert(issued);
             caller

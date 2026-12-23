@@ -20,10 +20,11 @@ pub const PANEL_TURNS_LIMIT: usize = 50;
 /// Reset fences are tiny and kept far longer than transcripts, so a transcript evicted by
 /// [`PANEL_SESSIONS_LIMIT`] still remembers that New chat cleared it.
 ///
-/// Fences that still name a session handed to a terminal do not count here and are never dropped:
-/// once the transcript is evicted, the fence is all that lets the panel offer Continue here after
-/// a restart. A key holds one fence, and it names a handoff only while the user has neither taken
-/// the session back nor started a New chat there, so only the user's own handoffs add to them.
+/// Fences that still name a session handed to a terminal do not count here and are never dropped
+/// for space: once the transcript is evicted, the fence is all that lets the panel offer Continue
+/// here after a restart. A key holds one fence, and it names a handoff only while the user has
+/// neither taken the session back nor started a New chat there, so only the user's own handoffs
+/// add to them. Deleting the agent drops them ([`forget_deleted_panel_agents`]).
 pub const PANEL_GENERATIONS_LIMIT: usize = 1000;
 
 static PANEL_SESSIONS_LOCK: Mutex<()> = Mutex::new(());
@@ -953,6 +954,44 @@ pub fn reset_panel_session(
         .map_err(|error| error.to_string())?;
     let sequence = RESET_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
     Ok((cleared, sequence))
+}
+
+/// Drops the panel transcripts and fences of the agents `settings` lists as deleted. A deleted
+/// agent's id is never given to another one, so no pane can show them or open its sessions again,
+/// and its handoffs guard nothing. An id an agent has again is kept. What stops a session's
+/// processes ([`save_panel_processes`]) stays; a session not confirmed stopped is left out at the
+/// next load, as no transcript names it any more.
+pub fn forget_deleted_panel_agents(store: &Store, settings: &AgentSettings) -> Result<(), String> {
+    let deleted: HashSet<&str> = settings
+        .retired_agent_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !settings.agents.iter().any(|agent| agent.id == *id))
+        .collect();
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sessions = try_load_panel_sessions(store)?;
+    let mut generations = try_load_panel_generations(store)?;
+    let stored = (sessions.len(), generations.len());
+    sessions.retain(|session| !deleted.contains(session.agent_id.as_str()));
+    generations.retain(|entry| !deleted.contains(entry.agent_id.as_str()));
+    if (sessions.len(), generations.len()) == stored {
+        return Ok(());
+    }
+    let sessions_json = serde_json::to_string(&sessions).map_err(|error| error.to_string())?;
+    let generations_json =
+        serde_json::to_string(&generations).map_err(|error| error.to_string())?;
+    // Together, so a record and its fence never disagree.
+    store
+        .set_metas(&[
+            (PANEL_SESSIONS_KEY, &sessions_json),
+            (PANEL_GENERATIONS_KEY, &generations_json),
+        ])
+        .map_err(|error| error.to_string())
 }
 
 /// The `(agent id, session id)` of the panel sessions whose process could not be confirmed stopped,
@@ -2201,6 +2240,70 @@ mod tests {
         let found = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(found.session_id.as_deref(), Some("sid-1"));
         assert_eq!(found.handoff_session_id, None);
+    }
+
+    #[test]
+    fn deleting_an_agent_drops_its_transcripts_and_handoffs_only() {
+        let store = Store::open_in_memory().unwrap();
+        let of = |agent_id: &str, conversation_id: &str, mut write: PanelSessionWrite| {
+            write.agent_id = agent_id.to_owned();
+            write.conversation_id = conversation_id.to_owned();
+            write
+        };
+        // "claude" is in use, "gone" was deleted, and "back" was deleted but an agent has its id
+        // again. Each hands a session to a terminal in two chats, and starts a New chat in a third.
+        for agent_id in ["claude", "gone", "back"] {
+            for conversation_id in ["chat-1", "chat-2"] {
+                let session_id = format!("{agent_id}-{conversation_id}");
+                let started = write(
+                    0,
+                    SessionIdWrite::Set(session_id.clone()),
+                    &[],
+                    &[turn("t1", "Q1", "A1")],
+                );
+                upsert_panel_session(&store, of(agent_id, conversation_id, started)).unwrap();
+                let handoff = of(agent_id, conversation_id, detach(&session_id));
+                commit_panel_handoff(&store, handoff, &session_id).unwrap();
+            }
+            reset_panel_session(&store, "chat-3", agent_id, 1, None, 0).unwrap();
+        }
+        // In chat-2 only the fence names the handoff.
+        let mut sessions = try_load_panel_sessions(&store).unwrap();
+        sessions.retain(|session| session.conversation_id != "chat-2");
+        save_panel_sessions(&store, &sessions).unwrap();
+
+        let profile = |id: &str| agents::AgentProfile {
+            id: id.to_owned(),
+            ..agents::AgentProfile::default()
+        };
+        let settings = AgentSettings {
+            agents: vec![profile("claude"), profile("back")],
+            retired_agent_ids: vec!["gone".to_owned(), "back".to_owned()],
+            ..AgentSettings::default()
+        };
+        forget_deleted_panel_agents(&store, &settings).unwrap();
+
+        for conversation_id in ["chat-1", "chat-2", "chat-3"] {
+            assert_eq!(find_panel_session(&store, conversation_id, "gone"), None);
+        }
+        let fences = try_load_panel_generations(&store).unwrap();
+        assert!(fences.iter().all(|entry| entry.agent_id != "gone"));
+        // The handoffs of the agents that exist stay, also those only a fence names.
+        for agent_id in ["claude", "back"] {
+            for conversation_id in ["chat-1", "chat-2"] {
+                let found = find_panel_session(&store, conversation_id, agent_id).unwrap();
+                assert_eq!(
+                    found.handoff_session_id,
+                    Some(format!("{agent_id}-{conversation_id}"))
+                );
+                assert_eq!(found.turns.is_empty(), conversation_id == "chat-2");
+            }
+            assert_eq!(panel_generation(&fences, "chat-3", agent_id), Some(1));
+        }
+        // Once dropped, nothing changes: without deleted agents, nothing is touched.
+        forget_deleted_panel_agents(&store, &settings).unwrap();
+        forget_deleted_panel_agents(&store, &AgentSettings::default()).unwrap();
+        assert_eq!(try_load_panel_generations(&store).unwrap(), fences);
     }
 
     #[test]

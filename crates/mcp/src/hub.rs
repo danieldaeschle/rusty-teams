@@ -393,6 +393,19 @@ pub enum UiEvent {
     AgentListening {
         conversation_id: String,
     },
+    /// A tool call from its session showed that the agent of the app's run `run` took up the
+    /// prompt [`AgentHub::await_prompt`] was told of.
+    PromptTakenUp {
+        run: u64,
+    },
+}
+
+/// A prompt handed to the agent of an app session that it has not been seen to take up.
+struct AwaitedPrompt {
+    /// The app's number for the run that handed it.
+    run: u64,
+    /// The drafts whose requested changes the prompt carries.
+    carried: Vec<String>,
 }
 
 #[derive(Default)]
@@ -412,6 +425,8 @@ struct HubState {
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
+    /// By app session: the prompt its agent was handed and has not been seen to take up.
+    awaited_prompts: HashMap<String, AwaitedPrompt>,
     /// The calls that may write and are being handled, by the app session they came from. Each
     /// has a number of its own, counted up in `next_write`.
     writes: HashMap<String, BTreeSet<u64>>,
@@ -477,9 +492,19 @@ impl AgentHub {
     }
 
     /// Counts a call that may write from the app session `session_id` until the guard is dropped,
-    /// when its handler has finished.
-    pub fn begin_write(self: &Arc<Self>, session_id: &str) -> WriteInFlight {
+    /// when its handler has finished. `None` when `credential`, the token the call came with, has
+    /// been taken back since the server let its request in: the call is refused.
+    pub fn begin_write(
+        self: &Arc<Self>,
+        session_id: &str,
+        credential: &str,
+    ) -> Option<WriteInFlight> {
         let mut state = self.lock();
+        // Under the lock `take_back` takes a credential back under: a call is either counted
+        // below the mark of its run's end or refused, never let through uncounted.
+        if !self.credential_live(&state, credential) {
+            return None;
+        }
         let number = state.next_write;
         state.next_write += 1;
         state
@@ -487,19 +512,40 @@ impl AgentHub {
             .entry(session_id.to_owned())
             .or_default()
             .insert(number);
-        WriteInFlight {
+        Some(WriteInFlight {
             hub: self.clone(),
             session_id: session_id.to_owned(),
             number,
-        }
+        })
     }
 
-    /// Waits until every call that may write from the app session `session_id`, and that had
-    /// begun when the wait began, has been handled; one that begins later does not hold it. The
-    /// answer to a call does not tell that: the server finishes a call whose caller gave up or
-    /// lost its connection, and what it writes lands after the caller saw the call fail.
-    pub async fn writes_settled(&self, session_id: &str) {
-        let started = self.lock().next_write;
+    fn credential_live(&self, state: &HubState, credential: &str) -> bool {
+        state.session_tokens.contains_key(credential) || self.tokens.find(credential).is_some()
+    }
+
+    /// Takes back `credentials`, session tokens or run tokens, and returns the mark that
+    /// [`AgentHub::writes_settled`] waits to. Both in one step under the lock
+    /// [`AgentHub::begin_write`] checks a credential under: a call it counted before is below
+    /// the mark, and a later one is refused, also when the server had let its request in
+    /// already. So a run's agent that sent a write and ended before the server took the
+    /// request up cannot write after the run: the request is refused when it gets there.
+    pub fn take_back(&self, credentials: &[String]) -> u64 {
+        let mut state = self.lock();
+        state
+            .session_tokens
+            .retain(|token, _| !credentials.contains(token));
+        for credential in credentials {
+            self.tokens.revoke(credential);
+        }
+        state.next_write
+    }
+
+    /// Waits until every call that may write from the app session `session_id`, and that was
+    /// counted below `mark` (see [`AgentHub::take_back`]), has been handled; one counted later
+    /// does not hold it. The answer to a call does not tell that: the server finishes a call
+    /// whose caller gave up or lost its connection, and what it writes lands after the caller
+    /// saw the call fail.
+    pub async fn writes_settled(&self, session_id: &str, mark: u64) {
         loop {
             // Made before the check, so a call that ends in between still wakes it.
             let done = self.write_done.notified();
@@ -508,7 +554,7 @@ impl AgentHub {
                 .writes
                 .get(session_id)
                 .and_then(|calls| calls.first())
-                .is_some_and(|first| *first < started);
+                .is_some_and(|first| *first < mark);
             if !busy {
                 return;
             }
@@ -517,6 +563,8 @@ impl AgentHub {
     }
 
     /// The credential a run the app starts presents instead of the global token; it proves its session.
+    /// The same one until it is taken back, as when the run's agent ends: the next run of the
+    /// session then gets another, so what the ended one still sends is refused.
     pub fn session_token(&self, session_id: &str) -> String {
         let mut state = self.lock();
         if let Some(token) = state
@@ -1232,6 +1280,65 @@ impl AgentHub {
         }
     }
 
+    /// The app hands the agent of `session_id` a prompt of its run `run`, with the requested
+    /// changes to the drafts `carried`. Those stay unseen until the agent takes the prompt up, so
+    /// one that never does still gets them. Its first tool call shows it did: they are not
+    /// attached to that call again, and the app hears [`UiEvent::PromptTakenUp`].
+    pub fn await_prompt(&self, session_id: &str, run: u64, carried: Vec<String>) {
+        self.lock()
+            .awaited_prompts
+            .insert(session_id.to_owned(), AwaitedPrompt { run, carried });
+    }
+
+    /// The agent of `run` said it took up its prompt. What the prompt carries is seen in the same
+    /// step, so a tool call of its session that comes meanwhile does not get it.
+    pub fn prompt_taken(&self, run: u64) {
+        let mut state = self.lock();
+        if let Some((session_id, prompt)) = take_awaited(&mut state, run) {
+            self.forget_carried(&mut state, &session_id, &prompt.carried);
+        }
+    }
+
+    /// The run `run` ended. True when its prompt was still awaited: no tool call took it up, and
+    /// what it carries stays unseen.
+    pub fn prompt_dropped(&self, run: u64) -> bool {
+        take_awaited(&mut self.lock(), run).is_some()
+    }
+
+    /// A tool call from `session_id` begins. An agent calls only while it works on a prompt, so
+    /// the one it was handed is taken up: what that carries is seen before the call collects
+    /// the results it attaches. The tools call it as each call begins.
+    pub fn session_called(&self, session_id: &str) {
+        self.take_up_prompt(self.lock(), session_id);
+    }
+
+    /// [`AgentHub::session_called`] for a call that came with `credential`. Nothing when that was
+    /// taken back since the server let the call in: the call is from a run that has ended, and
+    /// the prompt the session awaits now is a later run's.
+    pub fn session_called_with(&self, session_id: &str, credential: &str) {
+        let state = self.lock();
+        if self.credential_live(&state, credential) {
+            self.take_up_prompt(state, session_id);
+        }
+    }
+
+    fn take_up_prompt(&self, mut state: MutexGuard<'_, HubState>, session_id: &str) {
+        let Some(prompt) = state.awaited_prompts.remove(session_id) else {
+            return;
+        };
+        self.forget_carried(&mut state, session_id, &prompt.carried);
+        drop(state);
+        let _ = self.ui.send(UiEvent::PromptTakenUp { run: prompt.run });
+    }
+
+    fn forget_carried(&self, state: &mut HubState, session_id: &str, carried: &[String]) {
+        let carried: Vec<&str> = carried.iter().map(String::as_str).collect();
+        let writers = [format!("{SESSION_WRITER}{session_id}")];
+        if state.outcomes.forget_seen(&carried, &writers) {
+            self.save_outcomes(state);
+        }
+    }
+
     pub fn add_reaction_proposal(
         &self,
         new: NewReactionProposal,
@@ -1806,6 +1913,16 @@ impl AgentHub {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// Removes the awaited prompt of the run `run`, with its session.
+fn take_awaited(state: &mut HubState, run: u64) -> Option<(String, AwaitedPrompt)> {
+    let session_id = state
+        .awaited_prompts
+        .iter()
+        .find(|(_, prompt)| prompt.run == run)
+        .map(|(session_id, _)| session_id.clone())?;
+    state.awaited_prompts.remove_entry(&session_id)
 }
 
 /// A draft from before writers were stored still belongs to its session when rusty-teams registered it.
@@ -2732,6 +2849,88 @@ mod tests {
     }
 
     #[test]
+    fn the_first_call_of_a_session_takes_up_its_prompt_and_what_it_carries_once() {
+        let (hub, mut ui, store) = hub_with(open_policy());
+        let mine = ["session:s1".to_owned()];
+        let carried = write_as(&hub, "c1", "session:s1");
+        hub.request_revision(&carried.id, "shorter").unwrap();
+        let other = write_as(&hub, "c2", "session:s1");
+        assert!(hub.resolve(&other.id, Outcome::Discarded));
+        hub.await_prompt("s1", 7, vec![carried.id.clone()]);
+        while ui.try_recv().is_ok() {}
+        // A call of another session takes nothing up.
+        hub.session_called("s2");
+        assert!(ui.try_recv().is_err());
+        hub.session_called("s1");
+        assert_eq!(ui.try_recv().unwrap(), UiEvent::PromptTakenUp { run: 7 });
+        // The requested change the prompt carries is seen, also after a restart; the other
+        // result is not.
+        let (sender, _receiver) = unbounded_channel();
+        let restarted = AgentHub::new(store, open_policy(), sender);
+        restarted.restore_pending().unwrap();
+        let kept = restarted.take_outcomes(&mine);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].proposal_id, other.id);
+        let kept = hub.take_outcomes(&mine);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].proposal_id, other.id);
+        // Once: a later call takes up nothing, and the run's end finds nothing awaited.
+        hub.session_called("s1");
+        while let Ok(event) = ui.try_recv() {
+            assert!(!matches!(event, UiEvent::PromptTakenUp { .. }), "{event:?}");
+        }
+        assert!(!hub.prompt_dropped(7));
+    }
+
+    #[test]
+    fn a_call_of_a_run_that_ended_takes_up_no_later_prompt() {
+        let (hub, mut ui, _store) = hub_with(open_policy());
+        let mine = ["session:s1".to_owned()];
+        let ended = hub.session_token("s1");
+        hub.take_back(std::slice::from_ref(&ended));
+        let carried = write_as(&hub, "c1", "session:s1");
+        hub.request_revision(&carried.id, "shorter").unwrap();
+        let next = hub.session_token("s1");
+        hub.await_prompt("s1", 8, vec![carried.id.clone()]);
+        while ui.try_recv().is_ok() {}
+        // A call the ended run's agent sent late leaves the next run's prompt awaited.
+        hub.session_called_with("s1", &ended);
+        assert!(ui.try_recv().is_err());
+        // The next run's own call takes it up.
+        hub.session_called_with("s1", &next);
+        assert_eq!(ui.try_recv().unwrap(), UiEvent::PromptTakenUp { run: 8 });
+        assert!(hub.take_outcomes(&mine).is_empty());
+    }
+
+    #[test]
+    fn a_prompt_no_call_took_up_leaves_what_it_carries_unseen() {
+        let (hub, mut ui, _store) = hub_with(open_policy());
+        let mine = ["session:s1".to_owned()];
+        let carried = write_as(&hub, "c1", "session:s1");
+        hub.request_revision(&carried.id, "shorter").unwrap();
+        hub.await_prompt("s1", 7, vec![carried.id.clone()]);
+        // The run ended first: the change still reaches the agent's next call.
+        assert!(hub.prompt_dropped(7));
+        assert!(!hub.prompt_dropped(7));
+        while ui.try_recv().is_ok() {}
+        hub.session_called("s1");
+        assert!(ui.try_recv().is_err());
+        assert_eq!(hub.take_outcomes(&mine).len(), 1);
+
+        // The agent said it took up the prompt: what that carries is seen at once, and a call
+        // that comes after takes up nothing.
+        let next = write_as(&hub, "c2", "session:s1");
+        hub.request_revision(&next.id, "longer").unwrap();
+        hub.await_prompt("s1", 8, vec![next.id.clone()]);
+        hub.prompt_taken(8);
+        assert!(hub.take_outcomes(&mine).is_empty());
+        while ui.try_recv().is_ok() {}
+        hub.session_called("s1");
+        assert!(ui.try_recv().is_err());
+        assert!(!hub.prompt_dropped(8));
+    }
+
+    #[test]
     fn resolve_clears_the_proposal_and_notifies_the_ui() {
         let (hub, mut ui, store) = hub_with(open_policy());
         let proposal = propose(&hub, "c1", "hi");
@@ -2852,29 +3051,74 @@ mod tests {
     async fn a_session_settles_once_the_writes_it_had_begun_are_handled() {
         let (hub, _ui, _store) = hub_with(open_policy());
         let long = Duration::from_secs(5);
-        let first = hub.begin_write("s1");
-        let other = hub.begin_write("s2");
-        let settled = hub.writes_settled("s1");
+        let (one, two) = (hub.session_token("s1"), hub.session_token("s2"));
+        let first = hub.begin_write("s1", &one).unwrap();
+        let other = hub.begin_write("s2", &two).unwrap();
+        // Taking nothing back only marks where the calls counted so far end.
+        let mark = hub.take_back(&[]);
+        let settled = hub.writes_settled("s1", mark);
         tokio::pin!(settled);
         assert!(tokio::time::timeout(SHORT, &mut settled).await.is_err());
-        // A call that starts while it waits does not hold it, nor does another session's.
-        let later = hub.begin_write("s1");
+        // A call counted after the mark does not hold it, nor does another session's.
+        let later = hub.begin_write("s1", &one).unwrap();
         drop(first);
         tokio::time::timeout(long, &mut settled).await.unwrap();
-        // A wait that begins now waits for that call.
+        // A later mark waits for that call.
         assert!(
-            tokio::time::timeout(SHORT, hub.writes_settled("s1"))
+            tokio::time::timeout(SHORT, hub.writes_settled("s1", hub.take_back(&[])))
                 .await
                 .is_err()
         );
         drop(later);
-        tokio::time::timeout(long, hub.writes_settled("s1"))
+        tokio::time::timeout(long, hub.writes_settled("s1", hub.take_back(&[])))
             .await
             .unwrap();
         drop(other);
-        tokio::time::timeout(long, hub.writes_settled("s2"))
+        tokio::time::timeout(long, hub.writes_settled("s2", mark))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_write_let_in_before_its_run_ended_is_refused_once_its_token_is_taken_back() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let long = Duration::from_secs(5);
+        let command = hub.session_token("s1");
+        let acp = hub.tokens().for_run("acp", "s2");
+        let other = hub.session_token("s3");
+        let begun = hub.begin_write("s1", &command).unwrap();
+        let acp_begun = hub.begin_write("s2", &acp).unwrap();
+
+        // The agents end. A write each sent just before passed the server's token check, but its
+        // handler starts only now: it is refused, not counted after the mark.
+        let mark = hub.take_back(&[command.clone(), acp.clone()]);
+        assert!(hub.begin_write("s1", &command).is_none());
+        assert!(hub.begin_write("s2", &acp).is_none());
+        assert!(hub.authenticate_session(&command).is_none());
+        assert!(hub.tokens().find(&acp).is_none());
+        drop(hub.begin_write("s3", &other).unwrap());
+
+        // What they had begun still holds their sessions.
+        let settled = hub.writes_settled("s1", mark);
+        tokio::pin!(settled);
+        assert!(tokio::time::timeout(SHORT, &mut settled).await.is_err());
+        assert!(
+            tokio::time::timeout(SHORT, hub.writes_settled("s2", mark))
+                .await
+                .is_err()
+        );
+        drop(begun);
+        tokio::time::timeout(long, &mut settled).await.unwrap();
+        drop(acp_begun);
+        tokio::time::timeout(long, hub.writes_settled("s2", mark))
+            .await
+            .unwrap();
+
+        // The next run of the session gets a token of its own; the old one stays refused.
+        let next = hub.session_token("s1");
+        assert_ne!(next, command);
+        assert!(hub.begin_write("s1", &next).is_some());
+        assert!(hub.begin_write("s1", &command).is_none());
     }
 
     #[tokio::test]

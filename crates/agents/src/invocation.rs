@@ -761,27 +761,125 @@ const WT_WORDS: &[&str] = &[
     ";",
 ];
 
-/// Where the program a terminal command starts stands: the first word, or for Windows Terminal
-/// the first one after its own options and subcommands, so a value such as `--title WSL` is never
-/// taken for it. `None` when that cannot be told, as after a `wt.exe` option the app does not
-/// know, which may or may not take a value.
-fn terminal_program(template: &[String]) -> Option<usize> {
-    let first = template.first()?;
-    if crate::panel_session::normalized_program(first) != "wt" {
-        return Some(0);
+/// conhost's options that take a value, and those that take none. It has no documented command
+/// line: these are the ones its ConsoleArguments.cpp (github.com/microsoft/terminal) reads, and
+/// the first other word starts the program.
+const CONHOST_VALUE_OPTIONS: &[&str] = &[
+    "--server",
+    "--signal",
+    "--width",
+    "--height",
+    "--feature",
+    "--textMeasurement",
+];
+const CONHOST_WORDS: &[&str] = &[
+    "--headless",
+    "--inheritcursor",
+    "--ambiguousIsWide",
+    "-ForceV1",
+    "-ForceNoHandoff",
+    "-Embedding",
+];
+
+/// The options of `wezterm start` that take a value, and those that take none
+/// (wezterm.org/cli/start.html).
+const WEZTERM_START_VALUE_OPTIONS: &[&str] =
+    &["--cwd", "--class", "--workspace", "--position", "--domain"];
+const WEZTERM_START_WORDS: &[&str] = &[
+    "--no-auto-connect",
+    "--always-new-process",
+    "--new-tab",
+    "--attach",
+];
+
+/// Alacritty's options that take a value, and those that take none (its alacritty(1) man page).
+const ALACRITTY_VALUE_OPTIONS: &[&str] = &[
+    "--class",
+    "--config-file",
+    "--embed",
+    "--socket",
+    "-T",
+    "--title",
+    "--working-directory",
+    "-o",
+    "--option",
+];
+const ALACRITTY_WORDS: &[&str] = &[
+    "--hold",
+    "--daemon",
+    "--print-events",
+    "--ref-test",
+    "-q",
+    "-qq",
+    "-v",
+    "-vv",
+    "-vvv",
+];
+
+/// The options of cmd's `start` that take a value; each of its others is one word that starts
+/// with `/` (learn.microsoft.com/windows-server/administration/windows-commands/start).
+const START_VALUE_OPTIONS: &[&str] = &["/d", "/node", "/affinity", "/machine"];
+
+/// Options after which terminals and shells run the next word as the program (`--` ends the
+/// options), compared in lower case.
+const RUN_OPTIONS: &[&str] = &[
+    "--",
+    "-e",
+    "--exec",
+    "--command",
+    "-c",
+    "-command",
+    "-run",
+    "-cmd",
+    "/c",
+    "/k",
+];
+
+/// Where the `wsl.exe` a terminal command starts stands. The program is the first word; for a
+/// launcher whose command line the app knows (Windows Terminal, conhost, cmd and its `start`,
+/// WezTerm, Alacritty) it is the program that one starts in turn, found past its own options, so
+/// a value such as `--title WSL` is never taken for it. Behind any other program it is the word
+/// [`unknown_launcher_wsl`] finds. `None` when the command starts no `wsl.exe`, or when that
+/// cannot be told, as after an option of a known launcher that the app does not know, which may
+/// or may not take a value.
+fn started_wsl(template: &[String]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at = match crate::panel_session::normalized_program(template.get(at)?).as_str() {
+            "wsl" => return Some(at),
+            "wt" => past_options(template, at + 1, WT_VALUE_OPTIONS, WT_WORDS)?,
+            "conhost" => past_options(template, at + 1, CONHOST_VALUE_OPTIONS, CONHOST_WORDS)?,
+            "cmd" => cmd_program(template, at + 1)?,
+            "wezterm" | "wezterm-gui" => wezterm_program(template, at + 1)?,
+            "alacritty" => alacritty_program(template, at + 1)?,
+            _ => return unknown_launcher_wsl(template, at + 1),
+        };
     }
-    let mut index = 1;
+}
+
+/// Whether `token` is one of `value_options` written with its value (`--title=WSL`).
+fn option_with_value(token: &str, value_options: &[&str]) -> bool {
+    token
+        .split_once('=')
+        .is_some_and(|(name, _)| name.starts_with("--") && value_options.contains(&name))
+}
+
+/// The first word from `index` on that is none of a launcher's own options: one of
+/// `value_options` takes the next word as its value, `words` take none. After `--` the next word
+/// is the program. `None` when no program follows, or at an option the app does not know.
+fn past_options(
+    template: &[String],
+    mut index: usize,
+    value_options: &[&str],
+    words: &[&str],
+) -> Option<usize> {
     while let Some(token) = template.get(index) {
         if token == "--" {
             return (index + 1 < template.len()).then_some(index + 1);
         }
-        // An option written with its value (`--title=WSL`).
-        let with_value = token
-            .split_once('=')
-            .is_some_and(|(name, _)| name.starts_with("--") && WT_VALUE_OPTIONS.contains(&name));
-        index += if with_value || WT_WORDS.contains(&token.as_str()) {
+        index += if option_with_value(token, value_options) || words.contains(&token.as_str()) {
             1
-        } else if WT_VALUE_OPTIONS.contains(&token.as_str()) {
+        } else if value_options.contains(&token.as_str()) {
             // The next word is the value, even one that starts with a dash (`-w -1`).
             2
         } else if token.starts_with('-') {
@@ -793,17 +891,143 @@ fn terminal_program(template: &[String]) -> Option<usize> {
     None
 }
 
+/// The program `cmd /c` or `cmd /k` runs, past cmd's other switches, each one word
+/// (learn.microsoft.com/windows-server/administration/windows-commands/cmd), and for `start`
+/// the program that one starts.
+fn cmd_program(template: &[String], mut index: usize) -> Option<usize> {
+    loop {
+        let switch = template.get(index)?.to_ascii_lowercase();
+        index += 1;
+        if switch == "/c" || switch == "/k" {
+            break;
+        }
+        if !switch.starts_with('/') {
+            return None;
+        }
+    }
+    if template.get(index)?.eq_ignore_ascii_case("start") {
+        start_program(template, index + 1)
+    } else {
+        Some(index)
+    }
+}
+
+/// The program cmd's `start` starts: the first word past its options and its title. The title is
+/// the word that reaches start in quotes: the command is split without its quotes, and only a
+/// word that is empty or has a space is quoted again when it is run. A one-word title such as
+/// `"WSL"` thus looks like the program; when a `wsl.exe` follows it, past start's options, it was
+/// the title and that one is the program.
+fn start_program(template: &[String], index: usize) -> Option<usize> {
+    let (program, titled) = past_start_options(template, index, false)?;
+    let after = || {
+        past_start_options(template, program + 1, true)
+            .map(|(after, _)| after)
+            .filter(|&after| crate::panel_session::normalized_program(&template[after]) == "wsl")
+    };
+    if titled {
+        Some(program)
+    } else {
+        after().or(Some(program))
+    }
+}
+
+/// The first word from `index` on that is none of `start`'s options, nor its title unless
+/// `titled` says one came already, and whether one came.
+fn past_start_options(
+    template: &[String],
+    mut index: usize,
+    mut titled: bool,
+) -> Option<(usize, bool)> {
+    loop {
+        let word = template.get(index)?;
+        let switch = word.to_ascii_lowercase();
+        index += if !titled && (word.is_empty() || word.contains([' ', '\t'])) {
+            titled = true;
+            1
+        } else if START_VALUE_OPTIONS.contains(&switch.as_str()) {
+            2
+        } else if switch.starts_with('/') {
+            1
+        } else {
+            return Some((index, titled));
+        };
+    }
+}
+
+/// The program `wezterm` (or `wezterm-gui`) runs: only its `start` subcommand, also written `-e`,
+/// runs one, after the global options (wezterm.org/cli/general.html) and its own.
+fn wezterm_program(template: &[String], mut index: usize) -> Option<usize> {
+    loop {
+        index += match template.get(index)?.as_str() {
+            "start" | "-e" => break,
+            "-n" | "--skip-config" => 1,
+            "--config-file" | "--config" => 2,
+            token if token.starts_with("--config-file=") || token.starts_with("--config=") => 1,
+            _ => return None,
+        };
+    }
+    past_options(
+        template,
+        index + 1,
+        WEZTERM_START_VALUE_OPTIONS,
+        WEZTERM_START_WORDS,
+    )
+}
+
+/// The program Alacritty runs: the word after `-e` or `--command`, which ends its options. A plain
+/// word before it is a further value of `-o`, which takes one or more. Without either it runs the
+/// shell.
+fn alacritty_program(template: &[String], mut index: usize) -> Option<usize> {
+    loop {
+        let token = template.get(index)?;
+        if token == "-e" || token == "--command" {
+            return (index + 1 < template.len()).then_some(index + 1);
+        }
+        index += if option_with_value(token, ALACRITTY_VALUE_OPTIONS)
+            || ALACRITTY_WORDS.contains(&token.as_str())
+            || !token.starts_with('-')
+        {
+            1
+        } else if ALACRITTY_VALUE_OPTIONS.contains(&token.as_str()) {
+            2
+        } else {
+            return None;
+        };
+    }
+}
+
+/// Behind a program whose command line the app does not know: the first word from `index` on that
+/// is a `wsl.exe` and no option's value. Right after one of [`RUN_OPTIONS`] any `wsl` is the
+/// program. Right after a word that starts with neither `-` nor `/`, only one that names the
+/// executable, with its `.exe` or a path, counts: a plain `WSL` there may be a name or a title.
+/// Right after any other option it may be that option's value (`--title wsl.exe`), so it never
+/// counts.
+fn unknown_launcher_wsl(template: &[String], index: usize) -> Option<usize> {
+    (index.max(1)..template.len()).find(|&at| {
+        let word = &template[at];
+        if crate::panel_session::normalized_program(word) != "wsl" {
+            return false;
+        }
+        let before = template[at - 1].to_ascii_lowercase();
+        if RUN_OPTIONS.contains(&before.as_str()) {
+            true
+        } else {
+            !before.starts_with(['-', '/'])
+                && (word.to_ascii_lowercase().ends_with(".exe") || word.contains(['/', '\\']))
+        }
+    })
+}
+
 /// Where a terminal command gets the distro of a WSL agent: right after the `wsl.exe` it starts
-/// (after a leading `~`, which stays first). `None` when the agent does not run in WSL, the
-/// program [`terminal_program`] finds is no `wsl.exe`, or the command chooses a distro itself,
+/// (after a leading `~`, which stays first). `None` when the agent does not run in WSL,
+/// [`started_wsl`] finds no `wsl.exe` the command starts, or the command chooses a distro itself,
 /// which is then kept. Looked up in the command as written, so a folder that `{cwd}` renders is
 /// never taken for the program.
 fn wsl_distro_position(template: &[String], environment: &Environment) -> Option<usize> {
     if !matches!(environment, Environment::Wsl { .. }) {
         return None;
     }
-    let wsl = terminal_program(template)
-        .filter(|&at| crate::panel_session::normalized_program(&template[at]) == "wsl")?;
+    let wsl = started_wsl(template)?;
     let options = &template[wsl + 1..];
     // wsl.exe's own options end where the Linux command starts.
     let own = options
@@ -1397,16 +1621,133 @@ mod tests {
             ]
             .map(String::from)
         );
-        // Nothing is added to a wsl.exe the terminal does not start: an option's value, an
-        // argument of another program, one after an option the app does not know (it may take a
-        // value), or one in another terminal, whose options the app does not know.
+        // A title that names the program too: the distro goes to the wsl.exe cmd starts.
+        assert_eq!(
+            args("wt.exe --title wsl.exe cmd /k wsl.exe -e claude"),
+            [
+                "--title", "wsl.exe", "cmd", "/k", "wsl.exe", "-d", "Debian", "-e", "claude"
+            ]
+            .map(String::from)
+        );
+        // Another terminal's title is no program either.
+        assert_eq!(
+            args("alacritty --title WSL -e wsl.exe -e claude"),
+            [
+                "--title", "WSL", "-e", "wsl.exe", "-d", "Debian", "-e", "claude"
+            ]
+            .map(String::from)
+        );
+        // Nothing is added to a wsl.exe the terminal does not start: an option's value, or one
+        // after an option the app does not know (it may take a value).
         for command in [
-            "wt.exe --title wsl.exe cmd /k wsl.exe -e claude",
+            "wt.exe --title wsl.exe claude",
             "wt.exe --newOption WSL wsl.exe -e claude",
-            "alacritty --title WSL -e wsl.exe -e claude",
         ] {
             let written: Vec<String> = split_command(command).into_iter().skip(1).collect();
             assert_eq!(args(command), written, "{command}");
+        }
+    }
+
+    #[test]
+    fn open_session_gives_the_distro_to_the_wsl_exe_behind_other_launchers() {
+        let mut profile = AgentProfile::claude_wsl();
+        profile.environment = Environment::Wsl {
+            distro: Some("Debian".to_string()),
+        };
+        let action = AgentAction::build_this("claude");
+        let args = |command: &str| {
+            let profile = AgentProfile {
+                open_session_command: command.to_owned(),
+                ..profile.clone()
+            };
+            open_session_invocation(&profile, &action, "sid-4")
+                .unwrap()
+                .args
+        };
+        let written =
+            |command: &str| -> Vec<String> { split_command(command).into_iter().skip(1).collect() };
+        for (command, expected) in [
+            // conhost starts the first word after its own options.
+            (
+                "conhost.exe wsl.exe -e claude --resume {session_id}",
+                "conhost.exe wsl.exe -d Debian -e claude --resume sid-4",
+            ),
+            (
+                "conhost --width 120 --height 40 -- wsl ~ -e claude",
+                "conhost --width 120 --height 40 -- wsl ~ -d Debian -e claude",
+            ),
+            // cmd runs the word after /c or /k, start the one after its options and its title.
+            ("cmd /c wsl -e claude", "cmd /c wsl -d Debian -e claude"),
+            (
+                "cmd /c start wsl.exe -e claude --resume {session_id}",
+                "cmd /c start wsl.exe -d Debian -e claude --resume sid-4",
+            ),
+            (
+                r#"cmd /s /k start "" /max /d C:\work wsl.exe -e claude"#,
+                r#"cmd /s /k start "" /max /d C:\work wsl.exe -d Debian -e claude"#,
+            ),
+            (
+                r#"CMD.EXE /D /C START /WAIT "Claude in WSL" WSL.EXE ~ -e claude"#,
+                r#"CMD.EXE /D /C START /WAIT "Claude in WSL" WSL.EXE ~ -d Debian -e claude"#,
+            ),
+            // A one-word title loses its quotes, so it looks like the program.
+            (
+                r#"cmd /c start "WSL" wsl -e claude"#,
+                "cmd /c start WSL wsl -d Debian -e claude",
+            ),
+            // WezTerm runs a program with `start`, also written `-e`.
+            (
+                "wezterm start -- wsl.exe -e claude --resume {session_id}",
+                "wezterm start -- wsl.exe -d Debian -e claude --resume sid-4",
+            ),
+            (
+                r"wezterm-gui.exe -n start --class WSL --cwd C:\work wsl -e claude",
+                r"wezterm-gui.exe -n start --class WSL --cwd C:\work wsl -d Debian -e claude",
+            ),
+            (
+                "wezterm -e wsl.exe -e claude",
+                "wezterm -e wsl.exe -d Debian -e claude",
+            ),
+            // Alacritty runs the word after -e or --command; -o takes one or more values.
+            (
+                "alacritty -o font.size=12 window.opacity=0.9 --command wsl.exe ~ -e claude",
+                "alacritty -o font.size=12 window.opacity=0.9 --command wsl.exe ~ -d Debian -e claude",
+            ),
+            // A launcher behind another one.
+            (
+                "wt.exe -p Shell cmd /k conhost.exe wsl.exe -e claude",
+                "wt.exe -p Shell cmd /k conhost.exe wsl.exe -d Debian -e claude",
+            ),
+            // Behind any other program: a wsl after an option that runs it, or one that names the
+            // executable and is no option's value.
+            (
+                "pwsh -NoExit -Command wsl.exe -e claude --resume {session_id}",
+                "pwsh -NoExit -Command wsl.exe -d Debian -e claude --resume sid-4",
+            ),
+            (
+                "mintty -e wsl ~ -e claude",
+                "mintty -e wsl ~ -d Debian -e claude",
+            ),
+            (
+                r"ConEmu64.exe -Title WSL -run C:\Windows\System32\wsl.exe -e claude",
+                r"ConEmu64.exe -Title WSL -run C:\Windows\System32\wsl.exe -d Debian -e claude",
+            ),
+            (
+                "kitty --title wsl.exe wsl.exe -e claude",
+                "kitty --title wsl.exe wsl.exe -d Debian -e claude",
+            ),
+        ] {
+            assert_eq!(args(command), written(expected), "{command}");
+        }
+        // Nothing is added to an option's value, of a launcher the app knows or of another one,
+        // nor behind a WezTerm subcommand other than start, which runs no program here.
+        for command in [
+            "alacritty --title WSL --class wsl.exe -e claude",
+            "wezterm ssh host wsl.exe -e claude",
+            "kitty --title wsl.exe claude",
+            "mintty --title WSL claude",
+        ] {
+            assert_eq!(args(command), written(command), "{command}");
         }
     }
 
