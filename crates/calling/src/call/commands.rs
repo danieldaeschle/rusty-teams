@@ -61,12 +61,27 @@ pub(super) fn stop_mixer_share(
     control: &mut CallControl,
     timeline: &Timeline,
 ) {
+    s.share_pending = None;
+    s.portal_pending = None;
     s.share_takeover.on_local_share_stopped();
     s.share_carry = ShareCarry::Idle;
+    let share_mid = s.local_video.share_mid();
     s.local_video.stop_share();
     sync_stopped_share_audio(s, options, live, control, timeline);
     clear_share(control);
-    tell_mixer_share(s, timeline);
+    let request_id = tell_share_update(
+        &s.remote,
+        &s.media_links,
+        &s.local_video,
+        false,
+        &mut s.media_description_request,
+        timeline,
+    );
+    if request_id.is_none()
+        && let Some(mid) = share_mid
+    {
+        s.media_description_request.cancel_mid(&mid);
+    }
 }
 
 fn sync_stopped_share_audio(

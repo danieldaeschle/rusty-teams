@@ -13,10 +13,18 @@ const OFFER: &str = "https://teams.microsoft.com/offer";
 const ENDPOINT_STATE: &str = "https://teams.microsoft.com/endpoint-state";
 const LEAVE: &str = "https://teams.microsoft.com/leave";
 
+struct GatedMd {
+    request_id: u32,
+    status: u16,
+    body: Value,
+    release: Arc<tokio::sync::Notify>,
+}
+
 #[derive(Default)]
 struct MeetingTab {
     requests: Arc<std::sync::Mutex<Vec<String>>>,
     missed_mute: bool,
+    gated_md: Option<Arc<GatedMd>>,
 }
 
 impl Transport for MeetingTab {
@@ -27,6 +35,7 @@ impl Transport for MeetingTab {
     fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
         let requests = self.requests.clone();
         let missed_mute = self.missed_mute;
+        let gated_md = self.gated_md.clone();
         Box::pin(async move {
             let TabChannel {
                 control,
@@ -36,7 +45,30 @@ impl Transport for MeetingTab {
             tokio::spawn(async move {
                 let mut snapshots = 0;
                 while let Some(command) = commands.recv().await {
-                    let script = command.params["expression"].as_str().unwrap_or_default();
+                    let script = command.params["expression"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    requests.lock().unwrap().push(script.clone());
+                    if let Some(gated) = gated_md.as_ref()
+                        && script.contains(UPDATE_MD)
+                        && update_md_bodies(std::slice::from_ref(&script))
+                            .first()
+                            .and_then(|body| {
+                                body["UpdateMediaDescriptions"]["mediaDescriptions"]["requestId"]
+                                    .as_u64()
+                            })
+                            == Some(u64::from(gated.request_id))
+                    {
+                        let gated = gated.clone();
+                        tokio::spawn(async move {
+                            gated.release.notified().await;
+                            command.respond(Ok(json!({
+                                "result": {"value": {"results": [{"status": gated.status, "body": gated.body}]}}
+                            })));
+                        });
+                        continue;
+                    }
                     let body = if script.contains("/trap/tokens") {
                         json!({"tokens":[{"username":"demo","password":"demo"}],"expires":3600})
                     } else if script.contains("/epconv") {
@@ -62,7 +94,6 @@ impl Transport for MeetingTab {
                     } else {
                         json!({})
                     };
-                    requests.lock().unwrap().push(script.to_owned());
                     command.respond(Ok(
                         json!({"result":{"value":{"results":[{"status":200,"body":body}]}}}),
                     ));
@@ -859,6 +890,21 @@ fn conference_answer_sdp(offered: &OfferedMedia) -> String {
 
 async fn run_meeting_share_scenario(
     listen_only: bool,
+    step: impl FnMut(
+        &mut setup::DriveState,
+        &mpsc::UnboundedSender<TrouterCallback>,
+        &mpsc::UnboundedSender<CallCommand>,
+        &mut Vec<CallUpdate>,
+        &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> bool
+    + Send,
+) -> (Vec<CallUpdate>, Vec<Value>) {
+    run_meeting_share_scenario_with_tab(listen_only, MeetingTab::default(), step).await
+}
+
+async fn run_meeting_share_scenario_with_tab(
+    listen_only: bool,
+    tab: MeetingTab,
     mut step: impl FnMut(
         &mut setup::DriveState,
         &mpsc::UnboundedSender<TrouterCallback>,
@@ -868,7 +914,7 @@ async fn run_meeting_share_scenario(
     ) -> bool
     + Send,
 ) -> (Vec<CallUpdate>, Vec<Value>) {
-    let tab = Arc::new(MeetingTab::default());
+    let tab = Arc::new(tab);
     let session = Session::with_transport(
         tab.clone(),
         SessionConfig {
@@ -1263,4 +1309,254 @@ async fn drive_meeting_remote_content_share_stops_local_share_and_preserves_list
             "direction": "recvonly"
         })
     );
+}
+
+#[tokio::test]
+async fn drive_meeting_companion_takeover_cancels_queued_share_and_routes_companion_screen() {
+    let mut phase = 0u8;
+    let mut extra_peer: Option<PeerConnection> = None;
+    let (updates, bodies) =
+        run_meeting_share_scenario(false, |s, cb_tx, commands, updates, requests| {
+            match phase {
+                0 => {
+                    commands
+                        .send(CallCommand::StartShare(share_source()))
+                        .unwrap();
+                    phase = 1;
+                }
+                1 if s.local_video.share_live()
+                    && !update_md_bodies(&requests.lock().unwrap()).is_empty() =>
+                {
+                    // Hold a pending replacement peer so `StartShare` queues into
+                    // `s.share_pending` (and `s.portal_pending` waits on it) instead
+                    // of starting immediately before the takeover arrives.
+                    let pending = open_peer(&s.factory, &s.grant, "127.0.0.1", false).unwrap();
+                    extra_peer = Some(pending.peer.clone());
+                    s.next = Some(NextPeer {
+                        session: pending,
+                        offered: None,
+                        answered: None,
+                        leg_links: BTreeMap::new(),
+                        remote_audio: None,
+                        reply_tags: Vec::new(),
+                        deadline: None,
+                        recovery: false,
+                        recovery_answer: None,
+                        connected: false,
+                        retargeted: false,
+                    });
+                    s.share_pending = Some(ShareSource {
+                        id: 9,
+                        kind: ShareKind::Window,
+                        title: "Queued window".into(),
+                    });
+                    s.portal_pending = Some(ShareKind::Window);
+                    cb_tx
+                        .send(roster_push(
+                            s.links.call_id(),
+                            1,
+                            2,
+                            json!({
+                                (s.own_mri.clone()): {
+                                    "version": 2,
+                                    "state": "active",
+                                    "details": {"displayName": "Demo"},
+                                    "endpoints": {
+                                        (&s.participant.endpoint_id): {
+                                            "participantId": &s.participant.participant_id,
+                                            "call": {"mediaStreams": [{
+                                                "type": "applicationsharing-video",
+                                                "direction": "recvonly",
+                                                "sourceId": 101,
+                                                "mdRequestId": 2
+                                            }]}
+                                        },
+                                        "ep-phone": {
+                                            "participantId": "leg-phone",
+                                            "call": {"mediaStreams": [{
+                                                "type": "applicationsharing-video",
+                                                "direction": "sendonly",
+                                                "sourceId": 109,
+                                                "mdRequestId": 1
+                                            }]}
+                                        }
+                                    }
+                                }
+                            }),
+                        ))
+                        .unwrap();
+                    phase = 2;
+                }
+                2 if !s.local_video.share_live()
+                    && update_md_bodies(&requests.lock().unwrap()).len() >= 2 =>
+                {
+                    assert!(
+                        s.share_pending.is_none(),
+                        "takeover must cancel queued share source"
+                    );
+                    assert!(
+                        s.portal_pending.is_none(),
+                        "takeover must cancel queued portal share"
+                    );
+                    assert_eq!(s.video.router().key_for(SHARE_MID), Some(VideoKey::Screen));
+                    assert!(
+                        updates.iter().any(
+                            |u| matches!(u, CallUpdate::ScreenShare(Some(mri)) if mri == &s.own_mri)
+                        ),
+                        "companion device share must be routed to the stage"
+                    );
+                    if let Some(pending) = s.next.take() {
+                        pending.session.peer.close();
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+    if let Some(peer) = extra_peer {
+        peer.close();
+    }
+
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, CallUpdate::LocalShare(None)))
+    );
+    assert_eq!(
+        bodies[1]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "recvonly"
+        })
+    );
+}
+
+#[tokio::test]
+async fn drive_failed_share_switch_rechecks_roster_and_stops_downgraded_share() {
+    for (status, failure_body) in [
+        (500, json!({})),
+        (
+            491,
+            json!({
+                "operationFailure": {
+                    "reason": "clientError",
+                    "code": 491,
+                    "subCode": 10027,
+                    "phrase": "Escalation in progress."
+                }
+            }),
+        ),
+    ] {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let tab = MeetingTab {
+            gated_md: Some(Arc::new(GatedMd {
+                request_id: 3,
+                status,
+                body: failure_body,
+                release: release.clone(),
+            })),
+            ..Default::default()
+        };
+        let mut phase = 0u8;
+        let (updates, bodies) =
+            run_meeting_share_scenario_with_tab(false, tab, |s, cb_tx, commands, _, requests| {
+                match phase {
+                    0 => {
+                        commands
+                            .send(CallCommand::StartShare(share_source()))
+                            .unwrap();
+                        phase = 1;
+                    }
+                    1 if s.local_video.share_live()
+                        && !update_md_bodies(&requests.lock().unwrap()).is_empty() =>
+                    {
+                        // Confirm request 2 in the roster, then start a source switch (request 3).
+                        cb_tx
+                            .send(roster_push(
+                                s.links.call_id(),
+                                1,
+                                2,
+                                json!({
+                                    (s.own_mri.clone()): share_member(
+                                        2,
+                                        &s.participant.endpoint_id,
+                                        &s.participant.participant_id,
+                                        "sendonly",
+                                        101,
+                                        Some(2),
+                                    ),
+                                }),
+                            ))
+                            .unwrap();
+                        phase = 2;
+                    }
+                    2 if s.roster.screen_source_of(&s.own_mri) == Some(101) => {
+                        commands
+                            .send(CallCommand::StartShare(ShareSource {
+                                id: 2,
+                                kind: ShareKind::Window,
+                                title: "Second window".into(),
+                            }))
+                            .unwrap();
+                        phase = 3;
+                    }
+                    3 if update_md_bodies(&requests.lock().unwrap()).len() >= 2 => {
+                        // While request 3 is held in flight, roster downgrades request 2 to recvonly.
+                        cb_tx
+                            .send(roster_push(
+                                s.links.call_id(),
+                                2,
+                                3,
+                                json!({
+                                    (s.own_mri.clone()): share_member(
+                                        3,
+                                        &s.participant.endpoint_id,
+                                        &s.participant.participant_id,
+                                        "recvonly",
+                                        101,
+                                        Some(2),
+                                    ),
+                                }),
+                            ))
+                            .unwrap();
+                        phase = 4;
+                    }
+                    4 if s.roster.screen_source_of(&s.own_mri).is_none() => {
+                        // Still sharing while request 3 is pending; now let request 3 fail/refuse.
+                        assert!(s.local_video.share_live());
+                        release.notify_one();
+                        phase = 5;
+                    }
+                    5 if !s.local_video.share_live()
+                        && update_md_bodies(&requests.lock().unwrap()).len() >= 3 =>
+                    {
+                        assert!(
+                            s.description_resend.deadline().is_none(),
+                            "superseded 491 refusal must not schedule a dead resend"
+                        );
+                        return true;
+                    }
+                    _ => {}
+                }
+                false
+            })
+            .await;
+
+        assert!(
+            updates
+                .iter()
+                .any(|u| matches!(u, CallUpdate::LocalShare(None))),
+            "status {status}: local share must clear on rollback reconciliation"
+        );
+        assert_eq!(
+            bodies[2]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+            json!({
+                "mid": SHARE_MID,
+                "direction": "recvonly"
+            }),
+            "status {status}: rollback reconciliation must send recvonly"
+        );
+    }
 }

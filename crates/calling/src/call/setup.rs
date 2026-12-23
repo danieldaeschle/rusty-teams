@@ -915,7 +915,10 @@ pub(super) async fn prepare(
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
-    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default());
+    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default()).with_own_endpoint(
+        participant.endpoint_id.clone(),
+        participant.participant_id.clone(),
+    );
     if let (Some(mid), Some(mri)) = (&direct_video_mid, &peer_mri) {
         video.router().set(mid, Some(VideoKey::Person(mri.clone())));
     }

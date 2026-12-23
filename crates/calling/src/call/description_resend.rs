@@ -20,9 +20,33 @@ pub(super) struct Refusal {
 /// Outcome of a queued `updateMediaDescriptions` POST.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DescriptionOutcome {
-    Accepted { request_id: u32 },
-    EscalationInProgress(Refusal),
-    Failed { request_id: u32 },
+    Accepted {
+        leg_generation: u64,
+        request_id: u32,
+    },
+    EscalationInProgress {
+        leg_generation: u64,
+        refusal: Refusal,
+    },
+    Failed {
+        leg_generation: u64,
+        request_id: u32,
+    },
+    Superseded {
+        leg_generation: u64,
+        request_id: u32,
+    },
+}
+
+impl DescriptionOutcome {
+    fn leg_generation(&self) -> u64 {
+        match self {
+            DescriptionOutcome::Accepted { leg_generation, .. }
+            | DescriptionOutcome::EscalationInProgress { leg_generation, .. }
+            | DescriptionOutcome::Failed { leg_generation, .. }
+            | DescriptionOutcome::Superseded { leg_generation, .. } => *leg_generation,
+        }
+    }
 }
 
 struct QueuedDescription {
@@ -36,18 +60,35 @@ struct QueuedDescription {
     timeline: Timeline,
 }
 
-/// Sends `updateMediaDescriptions` one at a time so rapid start/stop updates
-/// cannot overtake each other on the wire (matching TsCalling's operation chain).
+type SharedNewestByMid = Arc<std::sync::Mutex<BTreeMap<String, u32>>>;
+
+/// Sends `updateMediaDescriptions` one at a time per leg so rapid start/stop
+/// updates cannot overtake each other on the wire (matching TsCalling's
+/// operation chain) while skipping queued items already superseded by a newer
+/// request for the same mid.
 struct DescriptionWorker {
+    url: String,
     queue: mpsc::UnboundedSender<QueuedDescription>,
     task: JoinHandle<()>,
 }
 
 impl DescriptionWorker {
-    fn start() -> Self {
+    fn start(url: String, leg_generation: u64, newest_by_mid: SharedNewestByMid) -> Self {
         let (queue, mut jobs) = mpsc::unbounded_channel::<QueuedDescription>();
         let task = tokio::spawn(async move {
             while let Some(job) = jobs.recv().await {
+                let is_current = newest_by_mid
+                    .lock()
+                    .expect("description mid lock")
+                    .get(&job.description.mid)
+                    == Some(&job.request_id);
+                if !is_current {
+                    let _ = job.outcomes.send(DescriptionOutcome::Superseded {
+                        leg_generation,
+                        request_id: job.request_id,
+                    });
+                    continue;
+                }
                 let mid = job.description.mid.clone();
                 let sent = format!(
                     "{mid} {} request {}",
@@ -60,6 +101,7 @@ impl DescriptionWorker {
                 {
                     Ok(DescriptionsAnswer::Accepted) => {
                         let _ = job.outcomes.send(DescriptionOutcome::Accepted {
+                            leg_generation,
                             request_id: job.request_id,
                         });
                     }
@@ -68,26 +110,28 @@ impl DescriptionWorker {
                             "updateMediaDescriptions failed",
                             format!("{sent}: 491 escalation in progress"),
                         );
-                        let _ =
-                            job.outcomes
-                                .send(DescriptionOutcome::EscalationInProgress(Refusal {
-                                    mid,
-                                    request_id: job.request_id,
-                                    resends: job.resends,
-                                    retargets_before: job.retargets_before,
-                                }));
+                        let _ = job.outcomes.send(DescriptionOutcome::EscalationInProgress {
+                            leg_generation,
+                            refusal: Refusal {
+                                mid,
+                                request_id: job.request_id,
+                                resends: job.resends,
+                                retargets_before: job.retargets_before,
+                            },
+                        });
                     }
                     Err(error) => {
                         job.timeline
                             .record("updateMediaDescriptions failed", format!("{sent}: {error}"));
                         let _ = job.outcomes.send(DescriptionOutcome::Failed {
+                            leg_generation,
                             request_id: job.request_id,
                         });
                     }
                 }
             }
         });
-        DescriptionWorker { queue, task }
+        DescriptionWorker { url, queue, task }
     }
 }
 
@@ -100,8 +144,9 @@ impl Drop for DescriptionWorker {
 /// Numbers the `updateMediaDescriptions` requests and remembers the newest one per line.
 pub(super) struct DescriptionRequests {
     last_id: u32,
-    newest_by_mid: BTreeMap<String, u32>,
+    newest_by_mid: SharedNewestByMid,
     retargets: u32,
+    leg_generation: u64,
     outcomes: mpsc::UnboundedSender<DescriptionOutcome>,
     worker: Option<DescriptionWorker>,
 }
@@ -111,8 +156,9 @@ impl DescriptionRequests {
         let (outcomes, received) = mpsc::unbounded_channel();
         let requests = DescriptionRequests {
             last_id,
-            newest_by_mid: BTreeMap::new(),
+            newest_by_mid: Arc::new(std::sync::Mutex::new(BTreeMap::new())),
             retargets: 0,
+            leg_generation: 0,
             outcomes,
             worker: None,
         };
@@ -126,8 +172,31 @@ impl DescriptionRequests {
 
     pub(super) fn next_for(&mut self, mid: &str) -> u32 {
         let request_id = self.next_id();
-        self.newest_by_mid.insert(mid.to_owned(), request_id);
+        self.newest_by_mid
+            .lock()
+            .expect("description mid lock")
+            .insert(mid.to_owned(), request_id);
         request_id
+    }
+
+    /// Cancels any unsent queued descriptions or pending 491 resends for `mid`.
+    pub(super) fn cancel_mid(&mut self, mid: &str) {
+        self.newest_by_mid
+            .lock()
+            .expect("description mid lock")
+            .remove(mid);
+    }
+
+    /// Retires the previous leg's queue so a stalled old-leg POST cannot block
+    /// descriptions on a replacement leg and stale outcomes are ignored.
+    pub(super) fn reset_leg(&mut self) {
+        self.worker = None;
+        self.leg_generation += 1;
+        self.newest_by_mid = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
+    }
+
+    pub(super) fn is_current_leg(&self, leg_generation: u64) -> bool {
+        self.leg_generation == leg_generation
     }
 
     pub(super) fn retarget_completed(&mut self) {
@@ -147,10 +216,17 @@ impl DescriptionRequests {
         resends: u8,
         timeline: Timeline,
     ) -> u32 {
+        if self.worker.as_ref().is_some_and(|worker| worker.url != url) {
+            self.reset_leg();
+        }
         let request_id = self.next_for(&description.mid);
         let retargets_before = self.retargets;
+        let leg_generation = self.leg_generation;
         let outcomes = self.outcomes.clone();
-        let worker = self.worker.get_or_insert_with(DescriptionWorker::start);
+        let newest_by_mid = self.newest_by_mid.clone();
+        let worker = self.worker.get_or_insert_with(|| {
+            DescriptionWorker::start(url.clone(), leg_generation, newest_by_mid)
+        });
         let _ = worker.queue.send(QueuedDescription {
             signaling,
             url,
@@ -165,7 +241,11 @@ impl DescriptionRequests {
     }
 
     fn is_newest(&self, mid: &str, request_id: u32) -> bool {
-        self.newest_by_mid.get(mid) == Some(&request_id)
+        self.newest_by_mid
+            .lock()
+            .expect("description mid lock")
+            .get(mid)
+            == Some(&request_id)
     }
 }
 
@@ -252,19 +332,37 @@ impl DescriptionResend {
 
 pub(super) fn on_description_outcome(
     s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
     outcome: DescriptionOutcome,
     timeline: &Timeline,
 ) {
+    if !s
+        .media_description_request
+        .is_current_leg(outcome.leg_generation())
+    {
+        return;
+    }
     match outcome {
-        DescriptionOutcome::Accepted { request_id } => {
+        DescriptionOutcome::Accepted { request_id, .. } => {
             s.share_takeover.commit_share_request(request_id);
         }
-        DescriptionOutcome::EscalationInProgress(refusal) => {
-            s.share_takeover.rollback_share_request(refusal.request_id);
+        DescriptionOutcome::EscalationInProgress { refusal, .. } => {
+            if s.share_takeover.rollback_share_request(refusal.request_id) {
+                signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
+            }
             on_refusal(s, refusal, timeline);
         }
-        DescriptionOutcome::Failed { request_id } => {
-            s.share_takeover.rollback_share_request(request_id);
+        DescriptionOutcome::Failed { request_id, .. } => {
+            if s.share_takeover.rollback_share_request(request_id) {
+                signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
+            }
+        }
+        DescriptionOutcome::Superseded { request_id, .. } => {
+            if s.share_takeover.drop_pending_share_request(request_id) {
+                signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
+            }
         }
     }
 }
@@ -504,5 +602,225 @@ mod tests {
         assert_eq!(requests.next_for("2"), 2);
         assert_eq!(requests.next_id(), 3);
         assert_eq!(requests.next_for("11"), 4);
+    }
+
+    struct GatedDescriptionTransport {
+        gate_url: String,
+        gate: Arc<tokio::sync::Notify>,
+        gate_hit: Arc<tokio::sync::Notify>,
+        posted: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl session::Transport for GatedDescriptionTransport {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            let gate_url = self.gate_url.clone();
+            let gate = self.gate.clone();
+            let gate_hit = self.gate_hit.clone();
+            let posted = self.posted.clone();
+            Box::pin(async move {
+                let session::TabChannel {
+                    control,
+                    mut commands,
+                    ..
+                } = session::TabChannel::new(false);
+                tokio::spawn(async move {
+                    while let Some(command) = commands.recv().await {
+                        let script = command.params["expression"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        posted.lock().unwrap().push(script.clone());
+                        if script.contains(&gate_url) {
+                            let gate = gate.clone();
+                            let gate_hit = gate_hit.clone();
+                            tokio::spawn(async move {
+                                gate_hit.notify_one();
+                                gate.notified().await;
+                                command.respond(Ok(serde_json::json!(
+                                    {"result":{"value":{"results":[{"status":200,"body":{}}]}}}
+                                )));
+                            });
+                        } else {
+                            command.respond(Ok(serde_json::json!(
+                                {"result":{"value":{"results":[{"status":200,"body":{}}]}}}
+                            )));
+                        }
+                    }
+                });
+                Ok(Some((control, None)))
+            })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            unreachable!()
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            unreachable!()
+        }
+    }
+
+    async fn test_signaling(
+        gate_url: &str,
+    ) -> (
+        Arc<Signaling>,
+        Arc<tokio::sync::Notify>,
+        Arc<tokio::sync::Notify>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let gate_hit = Arc::new(tokio::sync::Notify::new());
+        let posted = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let transport = Arc::new(GatedDescriptionTransport {
+            gate_url: gate_url.to_owned(),
+            gate: gate.clone(),
+            gate_hit: gate_hit.clone(),
+            posted: posted.clone(),
+        });
+        let session = Session::with_transport(
+            transport,
+            session::SessionConfig {
+                native_http: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let signaling = Arc::new(Signaling::new(
+            session.clone(),
+            session,
+            TenantRouting::default(),
+            Timeline::new(false),
+        ));
+        (signaling, gate, gate_hit, posted)
+    }
+
+    #[tokio::test]
+    async fn stalled_old_leg_post_does_not_block_replacement_leg_description() {
+        const OLD_LEG: &str = "https://teams.microsoft.com/leg1/update";
+        const NEW_LEG: &str = "https://teams.microsoft.com/leg2/update";
+        let (signaling, _never_released, gate_hit, _posted) = test_signaling(OLD_LEG).await;
+        let (mut requests, mut outcomes) = DescriptionRequests::new(1);
+
+        let old_id = requests.enqueue(
+            signaling.clone(),
+            OLD_LEG.into(),
+            MediaDescription::camera(true),
+            0,
+            Timeline::new(false),
+        );
+        assert_eq!(old_id, 2);
+        timeout(Duration::from_secs(5), gate_hit.notified())
+            .await
+            .expect("old-leg POST started");
+
+        // Switching to a replacement leg URL retires the stalled old-leg worker
+        // and dispatches immediately on the new leg.
+        let new_id = requests.enqueue(
+            signaling,
+            NEW_LEG.into(),
+            MediaDescription::share(true).with_replacement(),
+            0,
+            Timeline::new(false),
+        );
+        assert_eq!(new_id, 3);
+        assert!(!requests.is_current_leg(0));
+        assert!(requests.is_current_leg(1));
+
+        let outcome = timeout(Duration::from_secs(5), outcomes.recv())
+            .await
+            .expect("new-leg POST must not wait on stalled old leg")
+            .unwrap();
+        assert_eq!(
+            outcome,
+            DescriptionOutcome::Accepted {
+                leg_generation: 1,
+                request_id: 3,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn superseded_queued_sendonly_replacement_is_skipped_before_dispatch() {
+        const LEG_URL: &str = "https://teams.microsoft.com/leg1/update";
+        let (signaling, gate, gate_hit, posted) = test_signaling(r#"\"mid\":\"1\""#).await;
+        let (mut requests, mut outcomes) = DescriptionRequests::new(1);
+
+        // Camera description blocks the worker on this leg.
+        let cam_id = requests.enqueue(
+            signaling.clone(),
+            LEG_URL.into(),
+            MediaDescription::camera(true),
+            0,
+            Timeline::new(false),
+        );
+        timeout(Duration::from_secs(5), gate_hit.notified())
+            .await
+            .expect("camera POST in flight");
+
+        // Queue a share takeover (`sendonly` + `replacementContext`), then stop sharing (`recvonly`)
+        // before the camera POST finishes.
+        let share_start_id = requests.enqueue(
+            signaling.clone(),
+            LEG_URL.into(),
+            MediaDescription::share(true).with_replacement(),
+            0,
+            Timeline::new(false),
+        );
+        let share_stop_id = requests.enqueue(
+            signaling,
+            LEG_URL.into(),
+            MediaDescription::share(false),
+            0,
+            Timeline::new(false),
+        );
+        gate.notify_one();
+
+        let mut received = Vec::new();
+        for _ in 0..3 {
+            received.push(
+                timeout(Duration::from_secs(5), outcomes.recv())
+                    .await
+                    .expect("description outcome")
+                    .unwrap(),
+            );
+        }
+        assert_eq!(
+            received,
+            vec![
+                DescriptionOutcome::Accepted {
+                    leg_generation: 0,
+                    request_id: cam_id,
+                },
+                DescriptionOutcome::Superseded {
+                    leg_generation: 0,
+                    request_id: share_start_id,
+                },
+                DescriptionOutcome::Accepted {
+                    leg_generation: 0,
+                    request_id: share_stop_id,
+                },
+            ]
+        );
+        let posted = posted.lock().unwrap();
+        assert_eq!(posted.len(), 2, "obsolete sendonly must never be posted");
+        assert!(
+            !posted
+                .iter()
+                .any(|script| script.contains("replacementContext")),
+            "obsolete replacementContext must never reach the wire"
+        );
+        assert!(posted[1].contains("recvonly"));
     }
 }

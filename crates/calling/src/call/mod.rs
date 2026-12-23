@@ -1110,7 +1110,7 @@ async fn drive(
                 setup::DriveStep::Stay
             }
             DriveWake::DescriptionOutcome(outcome) => {
-                on_description_outcome(&mut session, outcome, timeline);
+                on_description_outcome(&mut session, options, live, control, outcome, timeline);
                 setup::DriveStep::Stay
             }
             DriveWake::DescriptionResend => {

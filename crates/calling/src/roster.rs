@@ -678,6 +678,36 @@ impl Roster {
             .find_map(|member| Some((member.mri.clone(), member.screen_source?)))
     }
 
+    /// Returns the first active screen share from any endpoint other than our
+    /// own local endpoint, including companion devices signed in under `own_mri`.
+    pub fn screen_share_for(
+        &self,
+        own_mri: &str,
+        own_endpoint_id: &str,
+        own_participant_id: &str,
+    ) -> Option<(String, u32)> {
+        self.members
+            .iter()
+            .filter(|member| !member.in_lobby && !member.on_hold)
+            .find_map(|member| {
+                let source = member
+                    .screen_streams
+                    .iter()
+                    .filter(|stream| {
+                        SENDING_DIRECTIONS.contains(&stream.direction.as_str())
+                            && !is_own_screen_stream(
+                                &member.mri,
+                                stream,
+                                own_mri,
+                                own_endpoint_id,
+                                own_participant_id,
+                            )
+                    })
+                    .find_map(|stream| stream.source_id)?;
+                Some((member.mri.clone(), source))
+            })
+    }
+
     /// All active screen-sharing endpoints other than our own local endpoint,
     /// including companion devices signed in under `own_mri`.
     pub fn other_screen_sharers(
@@ -695,13 +725,13 @@ impl Roster {
                 if !SENDING_DIRECTIONS.contains(&stream.direction.as_str()) {
                     continue;
                 }
-                let is_own_endpoint = member.mri == own_mri
-                    && (stream.endpoint_id.eq_ignore_ascii_case(own_endpoint_id)
-                        || stream
-                            .participant_id
-                            .as_deref()
-                            .is_some_and(|id| id.eq_ignore_ascii_case(own_participant_id)));
-                if !is_own_endpoint {
+                if !is_own_screen_stream(
+                    &member.mri,
+                    stream,
+                    own_mri,
+                    own_endpoint_id,
+                    own_participant_id,
+                ) {
                     sharers.insert(ActivePresenter {
                         mri: member.mri.clone(),
                         endpoint_id: stream.endpoint_id.clone(),
@@ -711,6 +741,36 @@ impl Roster {
             }
         }
         sharers
+    }
+
+    /// `mdRequestId` values currently echoed as sending on our own local
+    /// endpoint's screen-sharing streams.
+    pub fn own_sending_share_request_ids(
+        &self,
+        own_mri: &str,
+        own_endpoint_id: &str,
+        own_participant_id: &str,
+    ) -> Vec<u32> {
+        let Some(member) = self.members.iter().find(|member| member.mri == own_mri) else {
+            return Vec::new();
+        };
+        if member.on_hold || member.in_lobby {
+            return Vec::new();
+        }
+        member
+            .screen_streams
+            .iter()
+            .filter(|stream| {
+                is_own_screen_stream(
+                    &member.mri,
+                    stream,
+                    own_mri,
+                    own_endpoint_id,
+                    own_participant_id,
+                ) && SENDING_DIRECTIONS.contains(&stream.direction.as_str())
+            })
+            .filter_map(|stream| stream.md_request_id)
+            .collect()
     }
 
     /// Checks whether our own endpoint's sharing stream in the roster confirms
@@ -735,11 +795,13 @@ impl Roster {
             .screen_streams
             .iter()
             .filter(|stream| {
-                stream.endpoint_id.eq_ignore_ascii_case(own_endpoint_id)
-                    || stream
-                        .participant_id
-                        .as_deref()
-                        .is_some_and(|id| id.eq_ignore_ascii_case(own_participant_id))
+                is_own_screen_stream(
+                    &member.mri,
+                    stream,
+                    own_mri,
+                    own_endpoint_id,
+                    own_participant_id,
+                )
             })
             .collect();
         let is_sending =
@@ -1080,6 +1142,23 @@ fn stream_summaries(in_call: &[&&Value]) -> Vec<String> {
             )
         })
         .collect()
+}
+
+fn is_own_screen_stream(
+    member_mri: &str,
+    stream: &ScreenStream,
+    own_mri: &str,
+    own_endpoint_id: &str,
+    own_participant_id: &str,
+) -> bool {
+    member_mri == own_mri
+        && ((!own_endpoint_id.is_empty()
+            && stream.endpoint_id.eq_ignore_ascii_case(own_endpoint_id))
+            || (!own_participant_id.is_empty()
+                && stream
+                    .participant_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(own_participant_id))))
 }
 
 fn is_screen_type(kind: &str) -> bool {
@@ -2603,6 +2682,14 @@ mod tests {
             endpoint_id: "ep-ana".into(),
             source_id: Some(412),
         }));
+        assert_eq!(
+            roster.screen_share_for("8:orgid:me", "ep-pc", "leg-pc"),
+            Some(("8:orgid:me".into(), 101))
+        );
+        assert_eq!(
+            roster.screen_share_for("8:orgid:me", "ep-phone", "leg-phone"),
+            Some(("8:orgid:ana".into(), 412))
+        );
 
         // A reduced delta omitting `endpoints` preserves screen_source and screen_streams.
         roster.apply(&delta(json!({

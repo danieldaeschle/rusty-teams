@@ -53,14 +53,16 @@ pub(super) struct ShareTakeover {
     remote_presenters: BTreeSet<ActivePresenter>,
     replacing_presenters: BTreeSet<ActivePresenter>,
     active_request_id: Option<u32>,
-    own_share_confirmed: bool,
-    /// Saved `(previous_request_id, previous_confirmed)` while a newer share
+    /// Saved previous `active_request_id` while a newer share
     /// `UpdateMediaDescriptions` request is in flight, rolled back if the mixer
     /// rejects it (matching TsCalling's `lastSharingMdRequestId` rollback).
-    rollback_request: Option<(Option<u32>, bool)>,
+    rollback_request_id: Option<Option<u32>>,
     /// In-flight live share-start request IDs so camera or share-stop outcomes
     /// from `DescriptionWorker` never pollute share rollback state.
     pending_share_requests: BTreeSet<u32>,
+    /// Share request IDs echoed as sending in the roster during the current
+    /// live share, preserved across superseded commits and rollbacks.
+    confirmed_requests: BTreeSet<u32>,
     active_content_session: Option<TrackedContentShare>,
     replacing_content_session: Option<String>,
     replacing_active_share: bool,
@@ -113,9 +115,9 @@ impl ShareTakeover {
         }
         self.replacing_active_share = !self.replacing_presenters.is_empty() || has_remote_content;
         self.active_request_id = None;
-        self.own_share_confirmed = false;
-        self.rollback_request = None;
+        self.rollback_request_id = None;
         self.pending_share_requests.clear();
+        self.confirmed_requests.clear();
         self.pending_hold_recheck = false;
         self.deferred_content_share = None;
     }
@@ -125,9 +127,9 @@ impl ShareTakeover {
         self.replacing_content_session = None;
         self.replacing_active_share = false;
         self.active_request_id = None;
-        self.own_share_confirmed = false;
-        self.rollback_request = None;
+        self.rollback_request_id = None;
         self.pending_share_requests.clear();
+        self.confirmed_requests.clear();
         self.pending_hold_recheck = false;
         self.deferred_content_share = None;
     }
@@ -136,17 +138,16 @@ impl ShareTakeover {
     /// share announcement while preserving any pending takeover context.
     pub(super) fn on_new_media_leg(&mut self) {
         self.active_request_id = None;
-        self.own_share_confirmed = false;
-        self.rollback_request = None;
+        self.rollback_request_id = None;
         self.pending_share_requests.clear();
+        self.confirmed_requests.clear();
     }
 
     pub(super) fn note_share_request(&mut self, request_id: u32) {
-        if self.rollback_request.is_none() {
-            self.rollback_request = Some((self.active_request_id, self.own_share_confirmed));
+        if self.rollback_request_id.is_none() {
+            self.rollback_request_id = Some(self.active_request_id);
         }
         self.active_request_id = Some(request_id);
-        self.own_share_confirmed = false;
         self.pending_share_requests.insert(request_id);
     }
 
@@ -155,25 +156,38 @@ impl ShareTakeover {
             return;
         }
         if self.active_request_id == Some(request_id) {
-            self.rollback_request = None;
-        } else if let Some((previous, previous_confirmed)) = &mut self.rollback_request
+            self.rollback_request_id = None;
+        } else if let Some(previous) = &mut self.rollback_request_id
             && previous.is_none_or(|prev| request_id > prev)
         {
             *previous = Some(request_id);
-            *previous_confirmed = false;
         }
     }
 
-    pub(super) fn rollback_share_request(&mut self, request_id: u32) {
+    /// Rolls back `request_id` when the mixer refuses or fails it. Returns
+    /// `true` when an earlier share request ID was restored and should be
+    /// rechecked against the current roster.
+    pub(super) fn rollback_share_request(&mut self, request_id: u32) -> bool {
         if !self.pending_share_requests.remove(&request_id) {
-            return;
+            return false;
         }
         if self.active_request_id == Some(request_id)
-            && let Some((previous, previous_confirmed)) = self.rollback_request.take()
+            && let Some(previous) = self.rollback_request_id.take()
         {
             self.active_request_id = previous;
-            self.own_share_confirmed = previous_confirmed;
+            return previous.is_some();
         }
+        false
+    }
+
+    /// Clears a queued share request skipped before dispatch because a newer
+    /// description for the same mid superseded or cancelled it.
+    pub(super) fn drop_pending_share_request(&mut self, request_id: u32) -> bool {
+        if self.active_request_id == Some(request_id) {
+            return self.rollback_share_request(request_id);
+        }
+        self.pending_share_requests.remove(&request_id);
+        false
     }
 
     pub(super) fn needs_hold_recheck(&self) -> bool {
@@ -239,16 +253,27 @@ impl ShareTakeover {
             return None;
         }
 
+        for id in roster.own_sending_share_request_ids(own_mri, own_endpoint_id, own_participant_id)
+        {
+            if self.active_request_id == Some(id)
+                || self.pending_share_requests.contains(&id)
+                || self.rollback_request_id == Some(Some(id))
+            {
+                self.confirmed_requests.insert(id);
+            }
+        }
+
         if let Some(request_id) = self.active_request_id {
+            let confirmed = self.confirmed_requests.contains(&request_id);
             match roster.own_share_state(
                 own_mri,
                 own_endpoint_id,
                 own_participant_id,
                 request_id,
-                self.own_share_confirmed,
+                confirmed,
             ) {
                 OwnShareState::Sending => {
-                    self.own_share_confirmed = true;
+                    self.confirmed_requests.insert(request_id);
                 }
                 OwnShareState::Downgraded => {
                     self.on_local_share_stopped();
@@ -706,13 +731,51 @@ mod tests {
         // and request 3 fails with 491/500: rollback must still restore request 2 (never 4).
         takeover.note_share_request(3);
         takeover.commit_share_request(4);
-        takeover.rollback_share_request(3);
+        assert!(takeover.rollback_share_request(3));
 
         roster.apply(&json!({
             "type": "Delta",
             "sequenceNumber": 2,
             "participants": {
                 (ME): member_stream(2, EP, LEG, "recvonly", 101, Some(2)),
+            }
+        }));
+        assert_eq!(
+            takeover.on_roster_update(&roster, ME, EP, LEG, true, false),
+            Some(ShareStolenReason::OwnStreamDowngraded(2))
+        );
+    }
+
+    #[test]
+    fn commit_of_earlier_confirmed_request_preserves_confirmation_across_rollback() {
+        let mut roster = roster_with(
+            1,
+            json!({
+                (ME): member_stream(1, EP, LEG, "sendonly", 101, Some(2)),
+            }),
+        );
+        let mut takeover = ShareTakeover::default();
+        takeover.on_local_share_started(BTreeSet::new(), None, ME);
+        takeover.note_share_request(2);
+        // Roster confirms request 2 before its HTTP response settles.
+        assert_eq!(
+            takeover.on_roster_update(&roster, ME, EP, LEG, true, false),
+            None
+        );
+
+        // User switches screen (request 3) before request 2's HTTP 200 completes;
+        // then request 2 commits asynchronously and request 3 fails/rolls back.
+        takeover.note_share_request(3);
+        takeover.commit_share_request(2);
+        assert!(takeover.rollback_share_request(3));
+
+        // Subsequent ID-less recvonly downgrade still fires because request 2's
+        // confirmation was preserved across commit + rollback.
+        roster.apply(&json!({
+            "type": "Delta",
+            "sequenceNumber": 2,
+            "participants": {
+                (ME): member_stream(2, EP, LEG, "recvonly", 101, None),
             }
         }));
         assert_eq!(
