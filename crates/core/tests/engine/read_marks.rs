@@ -247,6 +247,7 @@ async fn a_refresh_under_way_does_not_undo_a_channel_read_mark() {
         activity_subtype: "person".into(),
         source_thread_id: CHANNEL.into(),
         timestamp_ms: (base() + Duration::minutes(31)).timestamp_millis(),
+        version_ms: (base() + Duration::minutes(31)).timestamp_millis(),
         ..chatsvc::ActivityItem::default()
     }];
     list_channel(&fake, 31, 20);
