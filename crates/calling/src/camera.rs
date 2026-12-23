@@ -899,11 +899,13 @@ impl CameraBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum CameraStart {
     Off,
     Saved,
     Preview(CameraBinding),
+    /// The join preview's camera, already open.
+    Running(crate::running_camera::RunningCamera),
 }
 
 /// An ordinary selection follows the system default if missing. A preview

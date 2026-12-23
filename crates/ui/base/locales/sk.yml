@@ -1127,6 +1127,32 @@ calendar:
     add_calendar: Pridať kalendár
     my_calendars: Moje kalendáre
     outlook_groups: Skupiny
+    people_calendars: "Kalendáre ľudí"
+    show_this_only: "Zobraziť iba tento"
+    hide_calendar: "Skryť tento kalendár"
+    people_not_saved: "Zmena sa neuložila do vášho konta."
+    person_not_loaded: "Tento kalendár sa nepodarilo načítať."
+    color: "Farba"
+    color_automatic: "Automaticky"
+    color_custom: "Vlastná"
+    color_hue: "Odtieň"
+    color_saturation: "Sýtosť"
+    color_brightness: "Jas"
+    move_up: "Posunúť nahor"
+    move_down: "Posunúť nadol"
+    move_to: "Presunúť do"
+    rename_group: "Premenovať"
+    delete_group: "Odstrániť"
+    delete_group_text: "Skupina %{name} sa odstráni."
+    new_group: "Nová skupina kalendárov"
+    group_name: "Názov skupiny"
+    arrange_by_name: "Usporiadať podľa názvu"
+    add_from_directory: "Pridať z adresára"
+    add_from_directory_hint: "Vyberte ľudí zo svojej organizácie a zobrazte ich kalendáre."
+    add_other_calendar: "Iné kalendáre"
+    merge: "Zlúčiť"
+    merge_tip: "Zobraziť všetky vybrané kalendáre v jednom zobrazení"
+    split_tip: "Zobraziť kalendáre vedľa seba"
     outlook_no_access: Bez prístupu
     show_all: Zobraziť všetko
     show_fewer: Zobraziť menej
