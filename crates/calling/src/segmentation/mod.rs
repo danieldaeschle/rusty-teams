@@ -1,4 +1,4 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod embedded;
 pub mod model;
 pub mod runtime;
@@ -442,6 +442,25 @@ mod tests {
             devices(true, false),
             [start, (PP_HUMANSEG, Device::Cpu { threads: 2 })]
         );
+    }
+
+    #[test]
+    #[cfg(embedded_onnxruntime)]
+    fn the_embedded_onnx_runtime_loads_and_offers_the_portrait_model() {
+        let path = embedded::onnxruntime_path().expect("embedded onnxruntime extracts");
+        assert!(
+            ort::util::probe(&path).is_some_and(|version| version >= ort::MINOR_VERSION),
+            "{} is too old for API {}",
+            path.display(),
+            ort::MINOR_VERSION
+        );
+        let available = rungs(runtime::environment().is_some(), false);
+        let portrait = available
+            .iter()
+            .find(|rung| rung.spec == model::PP_HUMANSEG)
+            .expect("the portrait model is offered");
+        let loaded = runtime::runner(&portrait.spec, portrait.device);
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
     }
 
     #[test]

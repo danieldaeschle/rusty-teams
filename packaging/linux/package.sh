@@ -51,6 +51,10 @@ BASENAME="rusty-teams-$VERSION-linux-$ARCH"
 echo "==> Rusty Teams $VERSION for Linux $ARCH ($FORMATS)"
 
 if [[ "$SKIP_BUILD" = 0 ]]; then
+  if [[ -z "${CALLING_ONNXRUNTIME_SO:-}" ]]; then
+    CALLING_ONNXRUNTIME_SO="$("$ROOT/scripts/fetch-onnxruntime.sh")"
+    export CALLING_ONNXRUNTIME_SO
+  fi
   (cd "$ROOT" && cargo build --release --locked -p app)
 fi
 BIN="$CARGO_TARGET_DIR/release"

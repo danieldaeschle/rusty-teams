@@ -139,6 +139,11 @@ jobs:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Fetch the embedded libonnxruntime.so
+        run: |
+          so="$(scripts/fetch-onnxruntime.sh)"
+          echo "CALLING_ONNXRUNTIME_SO=$so" >> "$GITHUB_ENV"
+
       - name: Tests
         run: cargo test
 
