@@ -462,6 +462,12 @@ impl TestAppContext {
         self.test_window(window_handle).simulate_resize(size);
     }
 
+    /// Simulates a change in whether the pointer is over the window.
+    pub fn simulate_window_hover_change(&self, window_handle: AnyWindowHandle, hovered: bool) {
+        self.test_window(window_handle)
+            .simulate_hover_status_change(hovered);
+    }
+
     /// Simulates a change in whether the platform is presenting the window.
     pub fn simulate_window_visibility_change(
         &self,

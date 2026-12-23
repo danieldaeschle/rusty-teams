@@ -3227,6 +3227,23 @@ mod tests {
         assert!(visual.debug_bounds("toast/reply-field").is_none());
         assert!(visual.debug_bounds("toast/mark-read").is_some());
         assert!(visual.debug_bounds("toast/reply").is_some());
+        #[cfg(target_os = "windows")]
+        {
+            let handle = visual.update(|window, _| window.window_handle());
+            visual.cx.simulate_window_hover_change(handle, true);
+            visual.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::default());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(visual.debug_bounds("toast/reactions").is_some());
+
+            visual.cx.simulate_window_hover_change(handle, false);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(!visual.update(|_, cx| center.read(cx).model(id).unwrap().hovered));
+            assert!(visual.debug_bounds("toast/reactions").is_none());
+
+            visual.cx.simulate_window_hover_change(handle, true);
+            visual.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::default());
+        }
+        #[cfg(not(target_os = "windows"))]
         visual.update(|_, cx| center.update(cx, |center, cx| center.set_hover(id, true, cx)));
         visual.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
