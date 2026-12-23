@@ -33,6 +33,7 @@ common:
   copied: Skopírované
   open_link: Otvoriť odkaz
   copy_link: Kopírovať odkaz
+  open_in_app: "Otvoriť v počítačovej aplikácii"
   preview: "Náhľad"
   search: "Hľadať"
   unknown: "Neznáme"

@@ -33,6 +33,7 @@ common:
   copied: 已複製
   open_link: 開啟連結
   copy_link: 複製連結
+  open_in_app: "在傳統型應用程式中開啟"
   preview: "預覽"
   search: "搜尋"
   unknown: "未知"

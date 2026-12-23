@@ -33,6 +33,7 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
+  open_in_app: "在桌面应用中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"

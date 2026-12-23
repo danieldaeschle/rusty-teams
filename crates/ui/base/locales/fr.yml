@@ -33,6 +33,7 @@ common:
   copied: Copié
   open_link: Ouvrir le lien
   copy_link: Copier le lien
+  open_in_app: "Ouvrir dans l'application de bureau"
   preview: "Aperçu"
   search: "Rechercher"
   unknown: "Inconnu"

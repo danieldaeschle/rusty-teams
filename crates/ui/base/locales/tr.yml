@@ -33,6 +33,7 @@ common:
   copied: Kopyalandı
   open_link: Bağlantıyı aç
   copy_link: Bağlantıyı kopyala
+  open_in_app: "Masaüstü uygulamasında aç"
   preview: Önizleme
   search: "Ara..."
   unknown: Bilinmiyor

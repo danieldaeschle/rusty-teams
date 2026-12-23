@@ -33,6 +33,7 @@ common:
   copied: تم النسخ
   open_link: فتح الرابط
   copy_link: نسخ الرابط
+  open_in_app: "فتح في تطبيق سطح المكتب"
   preview: "معاينة"
   search: "بحث"
   unknown: "غير معروف"

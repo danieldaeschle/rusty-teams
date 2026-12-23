@@ -31,6 +31,7 @@ common:
   quit: Encerrar
   copy: "Copiar"
   copied: Copiado
+  open_in_app: "Abrir no aplicativo da área de trabalho"
   open_link: "Abrir link"
   copy_link: "Copiar link"
   preview: "Ouvir"

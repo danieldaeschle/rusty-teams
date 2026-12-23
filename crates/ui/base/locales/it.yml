@@ -33,6 +33,7 @@ common:
   copied: Copiato
   open_link: Apri link
   copy_link: Copia link
+  open_in_app: "Apri nell'app desktop"
   preview: Anteprima
   search: Cerca
   unknown: Sconosciuto
