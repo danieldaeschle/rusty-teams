@@ -1411,6 +1411,47 @@ mod tests {
         assert_eq!(message_row(&from_app, &context()).avatar_id(), None);
     }
 
+    fn assert_quote_names_the_loaded_bot(body_html: &str, attachments_json: &str) {
+        let mut poll = record("1792149081221", None, 8, 6);
+        poll.sender_id = None;
+        poll.sender_name = Some("Polls".into());
+        poll.sender_application_id = Some("bot-guid".into());
+        poll.body_html = "<attachment id=\"card\"></attachment>".into();
+        let mut answer = record("a1", None, 9, 6);
+        answer.body_html = body_html.into();
+        answer.attachments_json = attachments_json.into();
+        let rows = flat_rows(&[poll, answer], &context(), false);
+        let reply = rows
+            .iter()
+            .find_map(|row| match row {
+                Row::Message(row) if row.key == "a1" => Some(row.blocks.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let Some(Block::Reply { children, .. }) = reply.first() else {
+            panic!("{reply:?}")
+        };
+        let text = format!("{children:?}");
+        assert!(text.contains("Polls"), "{text}");
+        assert!(!text.contains("Display Name"), "{text}");
+    }
+
+    #[test]
+    fn a_reference_quote_names_the_sender_of_the_loaded_message() {
+        assert_quote_names_the_loaded_bot(
+            "<attachment id=\"1792149081221\"></attachment><p>please respond</p>",
+            r#"[{"content_type":"messageReference","name":null,"url":null,"text":null,"id":"1792149081221","quote":{"message_id":"1792149081221","preview":"","sender_name":"Display Name"}}]"#,
+        );
+    }
+
+    #[test]
+    fn an_inline_quote_names_the_sender_of_the_loaded_message() {
+        assert_quote_names_the_loaded_bot(
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1792149081221"><strong itemprop="mri" itemid="28:bot-guid">Display Name</strong><span itemprop="time" itemid="1792149081221"></span><p itemprop="preview"></p></blockquote><p>please respond</p>"#,
+            "[]",
+        );
+    }
+
     #[test]
     fn a_quote_shows_the_lines_of_the_quoted_message_when_it_is_loaded() {
         let mut quoted = record("q1", None, 8, 6);
