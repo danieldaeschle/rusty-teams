@@ -303,16 +303,36 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
         .device
         .create_command_encoder(&Default::default());
     encoder.copy_buffer_to_buffer(&src, 0, &readback, 0, size as u64);
-    let timeout_res =
-        effects
-            .gpu
-            .finish_with_wait(encoder, &readback, size, Duration::ZERO, |_| {});
+    let timeout_res = effects.effects.gpu.finish_with_wait(
+        encoder,
+        &readback,
+        size,
+        Duration::ZERO,
+        &mut effects.effects.in_flight,
+        |_| {},
+    );
     if matches!(timeout_res, Err(GpuError::Timeout)) {
         assert!(
             effects.gpu.check().is_ok(),
             "transient timeout must not poison the shared GPU device"
         );
+        assert!(
+            effects.in_flight.is_some(),
+            "timed-out submission must be retained for non-blocking polling"
+        );
         effects.pool.discard("cells readback");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while matches!(effects.poll_in_flight(), Ok(GpuPollStatus::Pending)) {
+            assert!(
+                Instant::now() < deadline,
+                "in-flight submission never finished"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            effects.in_flight.is_none(),
+            "completed submission must be cleared after poll_in_flight returns Ready"
+        );
     }
 
     let mut cpu = frame();
