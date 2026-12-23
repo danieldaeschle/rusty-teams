@@ -33,6 +33,7 @@ common:
   copied: Copied
   open_link: Open link
   copy_link: Copy link
+  open_in_app: "Open in Desktop App"
   preview: "Preview"
   search: "Search"
   unknown: "Unknown"
@@ -245,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call"
     ask_where_to_save: Always ask where to save files
     ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
+    away_after: Show me as Away after
+    away_after_detail: "How long without keyboard or mouse input before your status changes to Away. Never keeps you Available while the app runs, also when the screen is locked"
+    away_after_never: Never
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
@@ -925,16 +929,23 @@ calls:
     show_more_people: "Show more people"
     show_speaker_only: "Show only active speaker"
   health:
+    bitrate: "Sent bitrate"
     cpu_banner: "Your computer is overloaded. Turning off video effects may help."
     encryption: "Encryption"
+    frame_rate: "Sent frame rate"
+    limited_bandwidth: "Bandwidth"
+    limited_by: "Limited by"
     measuring: "Measuring..."
     network: "Network"
     network_banner: "Your network is unstable. Turning off incoming video may help."
     quality: "Quality"
+    resolution: "Sent resolution"
+    screen_sharing: "Screen Sharing"
     secured: "Secured by Teams encryption"
     title: "Call health"
     turn_off_effects: "Turn off effects"
     turn_off_incoming: "Turn off incoming video"
+    video: "Video"
   hold:
     local_detail: "%{name} cannot hear you and you cannot hear them."
     remote_detail: "%{name} put the call on hold."
@@ -947,6 +958,7 @@ calls:
     without_video: "%{count} without video"
   mini:
     back_to_call: "Back to call"
+    hide: "Hide"
   options:
     attendee_camera: "Allow camera for attendees"
     attendee_mic: "Allow mic for attendees"
@@ -1242,6 +1254,11 @@ agents:
     no_cli_found: "No Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness or Hermes Agent CLI is waiting to be added."
     agents_header: AGENTS
     actions_header: ACTIONS - IN THIS ORDER IN THE MENU
+    session_folders_header: "SESSION FOLDERS"
+    add_folder: "+ Add folder"
+    session_folders_hint: "Running agent sessions are read from ~/.claude and from these folders. Only Claude Code registers its sessions this way for now: add the config folder of each Claude profile you start with CLAUDE_CONFIG_DIR."
+    session_folder: "Session folder"
+    session_folder_hint: "The agent's config folder, such as ~/.claude-work for a Claude profile started with CLAUDE_CONFIG_DIR. ~ and relative paths start from the agent's home folder."
     write_with: Write with
     rewrite_hint: Rewrite in the composer and the chat assistant island. Microsoft Copilot needs the licence.
     answer_with: "Answer with %{name}"
@@ -1419,6 +1436,9 @@ sidebar:
   rename_section: Rename section
   move_up: Move up
   move_down: Move down
+  sort: Sort
+  sort_custom: Custom
+  sort_most_recent: Most recent
   delete_section: Delete section
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.

@@ -58,10 +58,13 @@ pub fn overlay_plan(
     share: LocalShare,
     main_minimized: bool,
     speaker_only: bool,
+    mini_hidden: bool,
 ) -> OverlayPlan {
     let monitor = match (in_call && main_minimized, share) {
         (false, _) => Monitor::None,
+        (true, LocalShare::None) if mini_hidden => Monitor::None,
         (true, LocalShare::None) => Monitor::Mini,
+        (true, _) if speaker_only && mini_hidden => Monitor::None,
         (true, _) if speaker_only => Monitor::Mini,
         (true, _) => Monitor::Gallery,
     };
@@ -223,7 +226,7 @@ mod tests {
         ];
         for (share, minimized, monitor, share_bar) in rows {
             assert_eq!(
-                overlay_plan(true, share, minimized, false),
+                overlay_plan(true, share, minimized, false, false),
                 OverlayPlan { monitor, share_bar },
                 "{share:?} minimized={minimized}"
             );
@@ -232,17 +235,31 @@ mod tests {
 
     #[test]
     fn speaker_only_swaps_the_gallery_for_the_mini_tile() {
-        let plan = overlay_plan(true, LocalShare::Screen, true, true);
+        let plan = overlay_plan(true, LocalShare::Screen, true, true, false);
         assert_eq!(plan.monitor, Monitor::Mini);
         assert_eq!(
-            overlay_plan(true, LocalShare::None, true, true).monitor,
+            overlay_plan(true, LocalShare::None, true, true, false).monitor,
             Monitor::Mini
         );
     }
 
     #[test]
+    fn mini_hidden_suppresses_only_the_mini_window() {
+        assert_eq!(
+            overlay_plan(true, LocalShare::None, true, false, true).monitor,
+            Monitor::None
+        );
+        let sharing_speaker = overlay_plan(true, LocalShare::Screen, true, true, true);
+        assert_eq!(sharing_speaker.monitor, Monitor::None);
+        assert!(sharing_speaker.share_bar);
+        let sharing_gallery = overlay_plan(true, LocalShare::Screen, true, false, true);
+        assert_eq!(sharing_gallery.monitor, Monitor::Gallery);
+        assert!(sharing_gallery.share_bar);
+    }
+
+    #[test]
     fn nothing_shows_outside_a_call() {
-        let plan = overlay_plan(false, LocalShare::None, true, false);
+        let plan = overlay_plan(false, LocalShare::None, true, false, false);
         assert_eq!(plan.monitor, Monitor::None);
         assert!(!plan.share_bar);
     }

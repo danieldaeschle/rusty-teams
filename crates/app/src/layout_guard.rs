@@ -244,7 +244,7 @@ pub(crate) mod frames {
     use crate::views::sidebar::chat_filter_bar::{
         FILTER_EMPTY_TAG, FILTER_INPUT_TAG, FILTER_PILLS_TAG, FILTER_TAG,
     };
-    use crate::views::sidebar::chat_row_selector;
+    use crate::views::sidebar::{chat_row_selector, section_header_selector};
     use crate::views::status_menu::{OWN_AVATAR_DISC, TITLE_AVATAR_SIZE};
     use crate::views::text_viewer::{
         TEXT_VIEWER_BODY_TAG, TEXT_VIEWER_CLOSE_TAG, TEXT_VIEWER_DOWNLOAD_TAG,
@@ -4633,6 +4633,7 @@ pub(crate) mod frames {
 
     const MENU_ITEMS_SCANNED: usize = 40;
     const MENU_CHAT: &str = "demo-chat-release";
+    const MENU_SECTION: &str = "demo-folder-atlas";
     const THEME_SELECT: &str = "settings-theme";
     const CALENDAR_DEFAULT_VIEW_SELECT: &str = "settings-calendar-default-view";
 
@@ -4926,6 +4927,25 @@ pub(crate) mod frames {
         );
         found.extend(menu_row_violations(
             &chat_rows,
+            f32::from(MENU_ICON_LABEL_GAP),
+        ));
+        visual.simulate_keystrokes("escape");
+        let header: &'static str =
+            Box::leak(section_header_selector(MENU_SECTION).into_boxed_str());
+        collect(&mut visual, Some(header));
+        let header = visual
+            .debug_bounds(header)
+            .expect("section header rendered");
+        visual.simulate_mouse_down(header.center(), MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(header.center(), MouseButton::Right, Default::default());
+        collect(&mut visual, Some(MENU));
+        let section_rows = menu_rows(&mut visual);
+        assert!(
+            section_rows.iter().any(|row| row.icon.is_some()),
+            "section menu shows icons"
+        );
+        found.extend(menu_row_violations(
+            &section_rows,
             f32::from(MENU_ICON_LABEL_GAP),
         ));
         let found: Vec<String> = found

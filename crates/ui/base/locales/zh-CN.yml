@@ -33,6 +33,7 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
+  open_in_app: "在桌面应用中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"
@@ -245,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "如果按 ⌘Q、在菜单栏中选择“退出”或关闭窗口会结束当前通话，先询问我"
     ask_where_to_save: 始终询问文件保存位置
     ask_where_to_save_detail: 每次下载文件时都显示保存对话框。关闭后，文件将保存到“下载”文件夹
+    away_after: "无操作多久后显示为离开"
+    away_after_detail: "没有键盘或鼠标输入多长时间后，你的状态变为“离开”。选择“从不”时，只要应用在运行，即使屏幕已锁定，也保持“有空”"
+    away_after_never: "从不"
     sign_in_browser: Teams 会话浏览器
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
@@ -925,16 +929,23 @@ calls:
     show_more_people: "显示更多人员"
     show_speaker_only: "仅显示当前发言人"
   health:
+    bitrate: "发送的比特率"
     cpu_banner: "计算机负载过高。可尝试关闭视频效果。"
     encryption: "加密"
+    frame_rate: "发送的帧速率"
+    limited_bandwidth: "带宽"
+    limited_by: "受限于"
     measuring: "正在测量…"
     network: "网络"
     network_banner: "网络不稳定。可尝试停止接收视频。"
     quality: "质量"
+    resolution: "发送的分辨率"
+    screen_sharing: "屏幕共享"
     secured: "受 Teams 加密保护"
     title: "通话运行状况"
     turn_off_effects: "关闭效果"
     turn_off_incoming: "停止接收视频"
+    video: "视频"
   hold:
     local_detail: "%{name} 听不到你的声音，你也听不到对方的声音。"
     remote_detail: "%{name} 已将通话置于保持状态。"
@@ -947,6 +958,7 @@ calls:
     without_video: "%{count} 人未开启视频"
   mini:
     back_to_call: "返回通话"
+    hide: "隐藏"
   options:
     attendee_camera: "允许与会者使用摄像头"
     attendee_mic: "允许与会者使用麦克风"
@@ -1242,6 +1254,11 @@ agents:
     no_cli_found: "没有可添加的 Claude、Copilot、Codex、Cursor 或 Antigravity 命令行工具。"
     agents_header: 智能体
     actions_header: 操作（按以下顺序显示在菜单中）
+    session_folders_header: "会话文件夹"
+    add_folder: "+ 添加文件夹"
+    session_folders_hint: "正在运行的智能体会话从 ~/.claude 和这些文件夹中读取。目前只有 Claude Code 以这种方式登记会话：请为每个通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件添加其配置文件夹。"
+    session_folder: "会话文件夹"
+    session_folder_hint: "智能体的配置文件夹，例如通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件对应的 ~/.claude-work。~ 和相对路径都从智能体的主文件夹开始。"
     write_with: 写作工具
     rewrite_hint: 在撰写框和聊天助手面板中改写内容。使用 Microsoft Copilot 需要许可证。
     answer_with: "使用 %{name} 回复"
@@ -1419,6 +1436,9 @@ sidebar:
   rename_section: 重命名分区
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自定义"
+  sort_most_recent: "最近"
   delete_section: 删除分区
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。

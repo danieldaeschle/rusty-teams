@@ -2263,6 +2263,7 @@ fn folder_record(folder: &Folder) -> FolderRecord {
         name: folder.name.clone(),
         kind: kind.to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
     }
 }
@@ -3074,6 +3075,7 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
+                    sort_type: Some("MostRecent".into()),
                 },
                 Folder {
                     id: "custom".into(),
@@ -3081,6 +3083,7 @@ mod tests {
                     kind: FolderKind::UserCreated,
                     expanded: false,
                     conversation_ids: vec!["19:proj-a@thread.v2".into()],
+                    sort_type: None,
                 },
                 Folder {
                     id: "recent".into(),
@@ -3088,11 +3091,19 @@ mod tests {
                     kind: FolderKind::Recent,
                     expanded: true,
                     conversation_ids: Vec::new(),
+                    sort_type: None,
                 },
             ],
         };
         assert!(store_personal_folders(&store, &folders));
         assert!(!store_personal_folders(&store, &folders));
+        let sort_types: Vec<_> = store
+            .folders()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.sort_type)
+            .collect();
+        assert_eq!(sort_types, [Some("MostRecent".to_owned()), None, None]);
         store.set_folder_expanded("fav", false).unwrap();
         assert!(!store_personal_folders(&store, &folders));
         let stored = store.folders().unwrap();
