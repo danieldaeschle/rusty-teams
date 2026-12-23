@@ -727,7 +727,9 @@ impl Render for Composer {
                 this.set_paragraph_style(Some(3), window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleCodeBlock, window, cx| {
-                this.toggle_code_block(window, cx)
+                if this.input.focus_handle(cx).is_focused(window) {
+                    this.toggle_code_block(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleQuote, window, cx| {
                 if !this.cell_has_focus(window, cx) {
