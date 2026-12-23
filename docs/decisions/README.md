@@ -82,5 +82,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0076](0076-turn-off-all-notifications.md) | A switch to turn off all notifications |
 | [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |
 | [0078](0078-windows-converts-call-audio-for-other-output-formats.md) | Windows converts the call audio for output formats WebRTC does not open |
+| [0079](0079-gpu-compositor-recovery.md) | GPU camera compositor recovery, overlap serialization and observability |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
