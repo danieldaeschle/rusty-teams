@@ -39,7 +39,34 @@ pub struct ChatFolder {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
+    pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
+}
+
+/// The sorts Teams offers for Favorites and custom sections (section menu > Sort).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderSort {
+    Custom,
+    MostRecent,
+}
+
+impl FolderSort {
+    pub fn server_value(self) -> &'static str {
+        match self {
+            FolderSort::Custom => "UserDefinedCustomOrder",
+            FolderSort::MostRecent => "MostRecent",
+        }
+    }
+
+    /// Teams remaps `UnreadThenMostRecent` to `MostRecent`; a missing or unknown value falls back
+    /// to Teams' default for the folder: custom order for Favorites and custom sections.
+    pub fn of(sort_type: Option<&str>) -> FolderSort {
+        match sort_type {
+            Some("MostRecent" | "UnreadThenMostRecent") => FolderSort::MostRecent,
+            _ => FolderSort::Custom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +84,10 @@ pub enum FolderChange {
     Move {
         folder_id: String,
         target_folder_id: String,
+    },
+    Sort {
+        folder_id: String,
+        sort: FolderSort,
     },
 }
 
@@ -399,6 +430,11 @@ impl FolderSource for ChatsvcFolderSource {
                     folder_id,
                     target_folder_id,
                 } => self.pins.move_folder(folder_id, target_folder_id).await?,
+                FolderChange::Sort { folder_id, sort } => {
+                    self.pins
+                        .set_folder_sort(folder_id, sort.server_value())
+                        .await?
+                }
             };
             Ok(convert(folders))
         })
@@ -420,6 +456,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
                 chatsvc::FolderKind::Muted => FolderKind::Muted,
             },
             expanded: folder.expanded,
+            sort_type: folder.sort_type,
             conversation_ids: folder.conversation_ids,
         })
         .collect()
@@ -569,6 +606,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         }
         .to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
     }
 }
@@ -585,6 +623,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
             _ => FolderKind::UserCreated,
         },
         expanded: record.expanded,
+        sort_type: record.sort_type,
         conversation_ids: record.conversation_ids,
     }
 }
@@ -646,11 +685,18 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn refresh_folders(&self) -> Result<()> {
+        let list = self.refresh_folder_list().await;
+        self.finish_folder_refresh(list).await
+    }
+
+    /// The first part of [`Self::refresh_folders`]: its answer says whether the login works now,
+    /// before the slower reads.
+    pub async fn refresh_folder_list(&self) -> Result<()> {
         let source = self.folder_source()?;
         // The reads below can wait a long time for a token. A section created while they are in
         // flight is newer than their answer, which would drop it from the list (issue #290).
         let mark = self.folder_writes.mark();
-        let folders = match tokio::try_join!(source.folders(), source.pinned_channels()) {
+        match tokio::try_join!(source.folders(), source.pinned_channels()) {
             Ok((folders, channels)) => {
                 let _guard = self.folder_write_lock.lock().await;
                 if self.folder_writes.none_since(mark) {
@@ -660,10 +706,18 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// The rest of [`Self::refresh_folders`], also after a failed `list`.
+    pub async fn finish_folder_refresh(&self, list: Result<()>) -> Result<()> {
+        let source = match self.folder_source() {
+            Ok(source) => source,
+            Err(error) => return list.and(Err(error)),
         };
         self.refresh_section_settings(source).await;
         let layout = self.refresh_team_layout(source, false).await;
-        match (folders, layout) {
+        match (list, layout) {
             (Err(folders_error), Err(layout_error)) => {
                 Err(Error::Folders(format!("{folders_error}; {layout_error}")))
             }

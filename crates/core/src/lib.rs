@@ -52,6 +52,7 @@ mod mapping;
 mod markdown;
 mod markdown_preview;
 mod meeting_join;
+mod member_changes;
 mod mentions;
 mod message_actions;
 mod message_link;
@@ -164,7 +165,7 @@ pub use error::{Error, Result};
 pub use events::CoreEvent;
 pub use external_image::external_image_url;
 pub use folders::{
-    BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSource,
+    BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSort, FolderSource,
     store_section_settings, stored_section_settings,
 };
 pub use forwarded::{

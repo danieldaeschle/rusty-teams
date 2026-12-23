@@ -17,6 +17,9 @@ pub struct GoogleEventDraft {
     /// Place shown instead of the join link, which is in the description too.
     pub location: Option<String>,
     pub join_url: Option<String>,
+    /// The iCal UID of the copies in other calendars. Without a join link nothing else tells
+    /// that they are one meeting.
+    pub ical_uid: Option<String>,
     pub repeat: Repeat,
     /// Shows the time as free. Google has no other Show as states for an event.
     pub transparent: bool,
@@ -56,6 +59,7 @@ impl From<&NewEvent> for GoogleEventDraft {
             details: event.details.clone(),
             location: event.location_line(),
             join_url: None,
+            ical_uid: None,
             repeat: event.repeat,
             transparent: event.show_as == ShowAs::Free,
             private: event.options.private,
@@ -180,6 +184,9 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
     if !description.is_empty() {
         body["description"] = json!(description);
     }
+    if let Some(uid) = &draft.ical_uid {
+        body["iCalUID"] = json!(uid);
+    }
     if draft.transparent {
         body["transparency"] = json!("transparent");
     }
@@ -236,6 +243,7 @@ mod tests {
             details: "Notes".into(),
             location: None,
             join_url: Some("https://teams.microsoft.com/l/meetup-join/x".into()),
+            ical_uid: None,
             repeat,
             transparent: false,
             private: false,

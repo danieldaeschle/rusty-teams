@@ -323,6 +323,10 @@ settings:
     channel_posts_detail: "チャネルの [投稿] フィードでの投稿の並び順"
     density: メッセージの表示間隔
     read_receipts: 開封確認メッセージ
+    status_icons: "メッセージの状態アイコン"
+    status_icons_detail: "自分のメッセージの送信済みと既読の表示方法"
+    status_icons_teams: "Teams (丸いチェックと目)"
+    status_icons_ticks: "チェック マーク"
     message_actions: 右クリックでメッセージ アクションを表示する
     muted_section: ミュートした項目を専用のセクションに表示する
     enter_to: "メッセージの入力中に Enter キーを押すと"
@@ -550,6 +554,7 @@ install:
 calls:
   notice:
     not_connected: まだ Teams に接続していません
+    already_in_call: "すでに通話中です"
     call_elsewhere: "別の組織ですでに通話中です"
     read_only: 読み取り専用モードでは通話はオフです
     not_callable: このチャットでは通話できません
@@ -1175,7 +1180,7 @@ agents:
     note: "エージェントには、メッセージ、その送信者、それ以前の最大 20 件のメッセージが渡されます。あなたの操作なしに Teams に送信されるものはありません。"
     on_this_computer: このコンピューター上
     scan_again: 再スキャン
-    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity の CLI はありません。"
+    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity、DeepSeek Harness、Hermes Agent の CLI はありません。"
     agents_header: エージェント
     actions_header: アクション - メニューにこの順で表示
     write_with: 文章作成に使う

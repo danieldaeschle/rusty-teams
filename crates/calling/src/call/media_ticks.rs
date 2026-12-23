@@ -13,6 +13,13 @@ const ICE_RESTART_ANSWER_LIMIT: Duration = Duration::from_secs(8);
 const RESTART_RETRY_AFTER: Duration = Duration::from_secs(5);
 const FOLLOW_RETRY_TICKS: u32 = 10;
 
+/// Drains queued GPU compositor lifecycle transitions into the call timeline.
+pub(crate) fn record_compositor_events(local_video: &LocalVideo, timeline: &Timeline) {
+    for event in local_video.drain_compositor_events() {
+        timeline.record("camera compositor", event);
+    }
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_stats(
     s: &mut DriveState,
@@ -273,6 +280,7 @@ pub(super) async fn on_stats(
             inbound_packets: snapshot.inbound_packets,
             outbound_packets: snapshot.outbound_packets,
         });
+        record_compositor_events(&s.local_video, timeline);
         timeline.record(
                         "stats",
                         format!(

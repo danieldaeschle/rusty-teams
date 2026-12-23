@@ -27,13 +27,22 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 2] = [
+const WORK_TEAMS_HOSTS: [HostRule; 2] = [
     HostRule::Domain("teams.microsoft.com"),
     HostRule::Domain("teams.microsoft.us"),
+];
+const PERSONAL_TEAMS_HOSTS: [HostRule; 3] = [
+    HostRule::Domain("teams.live.com"),
+    HostRule::Exact("api.flightproxy.skype.com"),
+    HostRule::Exact("edge.skype.com"),
 ];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
+/// Consumer calling flightproxy prefix used by personal Teams Free (`teams.live.com`).
+pub const FLIGHTPROXY_CP: &str = "https://api.flightproxy.skype.com/api/v2/cp";
+/// Consumer conversation-controller start URL (`POST` with `X-Skypetoken`).
+pub const PERSONAL_CPCONV_URL: &str = "https://api.flightproxy.skype.com/api/v2/cpconv";
 /// The parts of a conversation answer Teams applies like a conversationUpdate when the answer
 /// arrives (`processConversationServiceResponse` in the web client).
 const MEETING_STATE_KEYS: [&str; 2] = ["meetingDetails", "meetingStates"];
@@ -182,7 +191,11 @@ pub fn ensure_teams_url(url: &str) -> Result<()> {
 }
 
 fn trusted_teams_url(url: &str) -> Result<Url> {
-    trusted_https_url(url, &TEAMS_HOSTS).ok_or_else(|| {
+    trusted_url_for_hosts(url, &WORK_TEAMS_HOSTS)
+}
+
+fn trusted_url_for_hosts(url: &str, hosts: &[HostRule]) -> Result<Url> {
+    trusted_https_url(url, hosts).ok_or_else(|| {
         let host = Url::parse(url)
             .ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
@@ -191,9 +204,11 @@ fn trusted_teams_url(url: &str) -> Result<Url> {
     })
 }
 
-fn is_backend_host(host: &str) -> bool {
+fn is_backend_host(host: &str, personal: bool) -> bool {
     host.len() > BACKEND_SUFFIX.len()
         && host.ends_with(BACKEND_SUFFIX)
+        && !(personal
+            && (host == "api.flightproxy.skype.com" || host.ends_with(".flightproxy.skype.com")))
         && !host.starts_with('.')
         && !host.contains("..")
         && host.bytes().all(|byte| {
@@ -203,13 +218,24 @@ fn is_backend_host(host: &str) -> bool {
 
 /// Push links may name a backend host directly; the browser always reaches those through flightproxy.
 pub fn routed_url(url: &str) -> Result<String> {
+    routed_url_with_base(url, FLIGHTPROXY_EP)
+}
+
+/// Same as [`routed_url`], parameterized for work (`FLIGHTPROXY_EP`) vs personal (`FLIGHTPROXY_CP`).
+pub fn routed_url_with_base(url: &str, flightproxy_base: &str) -> Result<String> {
     let parsed = plain_https(url)?;
     let host = parsed.host_str().unwrap_or_default();
-    if !is_backend_host(host) {
-        return Ok(trusted_teams_url(url)?.into());
+    let personal = flightproxy_base == FLIGHTPROXY_CP;
+    if !is_backend_host(host, personal) {
+        let hosts: &[HostRule] = if personal {
+            &PERSONAL_TEAMS_HOSTS
+        } else {
+            &WORK_TEAMS_HOSTS
+        };
+        return Ok(trusted_url_for_hosts(url, hosts)?.into());
     }
     let path = &parsed[Position::BeforePath..];
-    Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
+    Ok(format!("{flightproxy_base}/{host}{path}"))
 }
 
 const FAILURE_BODY_CHARS: usize = 240;
@@ -274,6 +300,8 @@ pub struct Signaling {
     endpoint_state_sequence: std::sync::atomic::AtomicU32,
     state_sequence: std::sync::atomic::AtomicU32,
     epconv_url: String,
+    flightproxy_base: &'static str,
+    personal: bool,
 }
 
 pub struct Invitation<'a> {
@@ -343,6 +371,30 @@ impl Signaling {
             endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
             state_sequence: std::sync::atomic::AtomicU32::new(0),
             epconv_url: trusted_epconv_url(epconv_url.into()),
+            flightproxy_base: FLIGHTPROXY_EP,
+            personal: false,
+        }
+    }
+
+    /// Personal Teams Free (`teams.live.com`) signaling over `cpconv` / `/api/v2/cp/`
+    /// with `X-Skypetoken` injected inside the personal tab (`PersonalCookieTransport`).
+    pub fn with_personal(
+        session: Session,
+        poll_session: Session,
+        routing: TenantRouting,
+        timeline: Timeline,
+    ) -> Self {
+        Signaling {
+            session,
+            poll_session,
+            chain_id: uuid::Uuid::new_v4().to_string(),
+            routing,
+            timeline,
+            endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
+            state_sequence: std::sync::atomic::AtomicU32::new(0),
+            epconv_url: PERSONAL_CPCONV_URL.to_owned(),
+            flightproxy_base: FLIGHTPROXY_CP,
+            personal: true,
         }
     }
 
@@ -396,7 +448,15 @@ impl Signaling {
         mut request: Request,
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
-        request.url = routed_url(&request.url)?;
+        request.url = routed_url_with_base(&request.url, self.flightproxy_base)?;
+        if self.personal {
+            use chatsvc::messages::MessageTransport;
+            let response = chatsvc::personal::PersonalCookieTransport::new(session)
+                .send(request)
+                .await
+                .map_err(|error| Error::Signaling(format!("personal signaling: {error}")))?;
+            return Ok(response);
+        }
         let requests = [request];
         Ok(match trace {
             Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
@@ -1259,7 +1319,9 @@ impl InviteTarget {
     pub fn is_one_to_one(&self) -> bool {
         match self {
             InviteTarget::People { callees, thread_id } => {
-                callees.len() == 1 && thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
+                callees.len() == 1
+                    && (thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
+                        || thread_id.starts_with("19:uni01_"))
             }
             InviteTarget::Echo | InviteTarget::Meeting(_) => false,
         }
@@ -2004,6 +2066,18 @@ mod tests {
         assert_eq!(
             routed_url("https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y").unwrap(),
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y"
+        );
+        assert_eq!(
+            routed_url_with_base(PERSONAL_CPCONV_URL, FLIGHTPROXY_CP).unwrap(),
+            PERSONAL_CPCONV_URL
+        );
+        assert_eq!(
+            routed_url_with_base(
+                "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y",
+                FLIGHTPROXY_CP
+            )
+            .unwrap(),
+            "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
         assert_eq!(

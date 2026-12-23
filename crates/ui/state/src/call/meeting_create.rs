@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use chatsvc::caldav::new_event_uid;
 use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
 use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
@@ -122,12 +123,10 @@ pub async fn create_across_targets(
     };
     // What the notices call the event by: its link, or its title without one.
     let reference = join_url.clone().unwrap_or_else(|| event.subject.clone());
-    let targets = create_targets(&accounts);
-    let outlook_invites = targets
-        .iter()
-        .any(|target| target.provider == CalendarProvider::Outlook);
+    let targets = outlook_first(create_targets(&accounts));
     let mut failed = Vec::new();
     let mut first_id = String::new();
+    let mut uid = None;
     let mut invited = false;
     let mut caldav_save_only = false;
     let mut outlook_written = false;
@@ -140,11 +139,19 @@ pub async fn create_across_targets(
             &target,
             &event,
             join_url.as_deref(),
-            outlook_invites,
+            SharedCopy {
+                outlook_invites: outlook_written,
+                uid: join_url
+                    .is_none()
+                    .then(|| uid.get_or_insert_with(new_event_uid).clone()),
+            },
         )
         .await
         {
             Ok(written) => {
+                if target.provider == CalendarProvider::Outlook {
+                    uid = written.ical_uid;
+                }
                 if first_id.is_empty() {
                     first_id = written.id;
                 }
@@ -177,13 +184,28 @@ pub async fn create_across_targets(
                 first_id
             },
             join_url,
+            ical_uid: uid,
         },
         warning,
     })
 }
 
+/// Outlook goes first: only what it saved counts, for the guests in the other copies and for the
+/// UID they share.
+fn outlook_first(mut targets: Vec<CalendarRef>) -> Vec<CalendarRef> {
+    targets.sort_by_key(|target| target.provider != CalendarProvider::Outlook);
+    targets
+}
+
+/// What the copy in one calendar takes from the ones written before.
+struct SharedCopy {
+    outlook_invites: bool,
+    uid: Option<String>,
+}
+
 struct WrittenTarget {
     id: String,
+    ical_uid: Option<String>,
     invited: bool,
     caldav_save_only: bool,
 }
@@ -196,7 +218,10 @@ async fn write_target(
     target: &CalendarRef,
     event: &NewEvent,
     join_url: Option<&str>,
-    outlook_invites: bool,
+    SharedCopy {
+        outlook_invites,
+        uid,
+    }: SharedCopy,
 ) -> Result<WrittenTarget, String> {
     match target.provider {
         CalendarProvider::Outlook => {
@@ -205,6 +230,7 @@ async fn write_target(
                 .await
                 .map(|created| WrittenTarget {
                     id: created.id,
+                    ical_uid: created.ical_uid,
                     invited: true,
                     caldav_save_only: false,
                 })
@@ -222,6 +248,7 @@ async fn write_target(
                 draft.attendees.clone_from(&event.attendees);
             }
             draft.join_url = join_url.map(str::to_owned);
+            draft.ical_uid = uid;
             crate::google_calendar_sync::insert_google_event(
                 teams_account,
                 store,
@@ -234,6 +261,7 @@ async fn write_target(
             .map_err(|error| crate::google_calendar_sync::localize_error(&error))?;
             Ok(WrittenTarget {
                 id: format!("google:{}:{}", target.account_id, calendar_id),
+                ical_uid: None,
                 invited: true,
                 caldav_save_only: false,
             })
@@ -257,6 +285,9 @@ async fn write_target(
                 !outlook_invites,
                 event.repeat,
             );
+            if let Some(uid) = uid {
+                draft.uid = uid;
+            }
             draft.location = event.location_line();
             draft.transparent = event.show_as == ShowAs::Free;
             draft.all_day = event.options.all_day;
@@ -278,6 +309,7 @@ async fn write_target(
             .await?;
             Ok(WrittenTarget {
                 id: format!("caldav:{}:{}", target.account_id, target.calendar_id),
+                ical_uid: None,
                 invited: false,
                 caldav_save_only,
             })
@@ -316,6 +348,28 @@ mod tests {
         assert_eq!(
             create_targets(&accounts)[0].provider,
             CalendarProvider::Outlook
+        );
+    }
+
+    #[test]
+    fn outlook_is_written_before_the_other_calendars() {
+        let outlook = CalendarRef {
+            provider: CalendarProvider::Outlook,
+            ..CalendarRef::google("", "")
+        };
+        let ordered = outlook_first(vec![
+            CalendarRef::google("g1", "primary"),
+            outlook,
+            CalendarRef::caldav("c1", "/cal/"),
+        ]);
+        let providers: Vec<_> = ordered.iter().map(|target| target.provider).collect();
+        assert_eq!(
+            providers,
+            [
+                CalendarProvider::Outlook,
+                CalendarProvider::Google,
+                CalendarProvider::CalDav
+            ]
         );
     }
 
