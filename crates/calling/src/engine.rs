@@ -208,6 +208,7 @@ pub(crate) struct Inner {
     conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
+    realtime_retry: Option<Arc<tokio::sync::Notify>>,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
@@ -217,6 +218,7 @@ pub(crate) struct Inner {
     runtime: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<EngineEvent>,
     recovery: broadcast::Sender<&'static str>,
+    stopped: watch::Sender<bool>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -393,11 +395,11 @@ impl CallEngine {
     ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
         let endpoints = chatsvc::endpoints::resolve(&session).await;
         log_calling_endpoints(&endpoints);
-        let mut realtime = Realtime::start_with(
-            &session,
-            calling_realtime_config(config.ringable, config.instance.clone()),
-        )
-        .await?;
+        let realtime_retry = Arc::new(tokio::sync::Notify::new());
+        let mut realtime_config =
+            calling_realtime_config(config.ringable, config.instance.clone());
+        realtime_config.retry = Some(realtime_retry.clone());
+        let mut realtime = Realtime::start_with(&session, realtime_config).await?;
         let callbacks = realtime
             .take_callbacks()
             .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
@@ -444,6 +446,7 @@ impl CallEngine {
             identity,
             endpoint,
             realtime.liveness(),
+            Some(realtime_retry),
             endpoints.conversation_service_url,
         );
         let inner = &engine.inner;
@@ -465,6 +468,7 @@ impl CallEngine {
         identity: SelfIdentity,
         endpoint: TrouterEndpoint,
         liveness: Liveness,
+        realtime_retry: Option<Arc<tokio::sync::Notify>>,
         conversation_service_url: impl Into<String>,
     ) -> (
         Self,
@@ -482,6 +486,7 @@ impl CallEngine {
             conversation_service_url: conversation_service_url.into(),
             endpoint: CallbackEndpoint::new(endpoint),
             liveness,
+            realtime_retry,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -492,6 +497,7 @@ impl CallEngine {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(64),
+            stopped: watch::channel(false).0,
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
@@ -608,6 +614,7 @@ impl CallEngine {
 
     /// Stop the realtime transport. Call and ring tasks release their own routes.
     pub async fn stop(&self) {
+        self.inner.stopped.send_replace(true);
         let stop = self.inner.stop.lock().expect("stop lock").take();
         if let Some(stop) = stop {
             let _ = stop.send(());
@@ -617,6 +624,58 @@ impl CallEngine {
         for task in tasks {
             let _ = task.await;
         }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        *self.inner.stopped.borrow()
+    }
+
+    pub fn stopped(&self) -> watch::Receiver<bool> {
+        self.inner.stopped.subscribe()
+    }
+
+    pub fn has_active_call(&self) -> bool {
+        !self.inner.routes.lock().expect("routes lock").is_empty()
+            || !self.inner.rings.lock().expect("rings lock").is_empty()
+    }
+
+    /// Confirms the calling Trouter socket still delivers after system wake.
+    /// Forces a real round-trip frame so a paused monotonic clock cannot hide a half-open socket.
+    /// Active calls are untouched when the socket proves `Alive`; if it reconnects, the existing
+    /// callback-change watcher refreshes callback links and roster.
+    pub async fn probe_after_wake(&self, wait: Duration) -> Confirmed {
+        self.probe_after_wake_with(|| self.inner.liveness.confirm_after_wake(wait))
+            .await
+    }
+
+    async fn probe_after_wake_with<F>(&self, confirm: impl FnOnce() -> F) -> Confirmed
+    where
+        F: std::future::Future<Output = Confirmed>,
+    {
+        if self.is_stopped() {
+            return Confirmed::Unconfirmed;
+        }
+        let active_call = self.has_active_call();
+        let mut endpoints = self.inner.endpoint.announced.subscribe();
+        let mut stopped = self.stopped();
+        let outcome = tokio::select! {
+            outcome = confirm() => outcome,
+            _ = stopped.wait_for(|stopped| *stopped) => return Confirmed::Unconfirmed,
+        };
+        if outcome == Confirmed::Unsupported
+            && let Some(retry) = &self.inner.realtime_retry
+        {
+            retry.notify_one();
+        }
+        if outcome == Confirmed::Reconnected {
+            let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
+            self.inner.record_recovery(if active_call {
+                "wake probe reconnected during call"
+            } else {
+                "wake probe reconnected while idle"
+            });
+        }
+        outcome
     }
 }
 
@@ -1014,6 +1073,7 @@ mod tests {
             conversation_service_url: chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE.to_owned(),
             endpoint: CallbackEndpoint::new(endpoint_at("test")),
             liveness: Liveness::default(),
+            realtime_retry: None,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -1024,6 +1084,7 @@ mod tests {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(1),
+            stopped: watch::channel(false).0,
             stop: Mutex::new(None),
             tasks: Mutex::default(),
         });
@@ -1076,6 +1137,107 @@ mod tests {
             callbacks.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn wake_probe_checks_idle_engine_and_leaves_active_call_untouched_when_alive() {
+        let (engine, _events) = test_engine_with_events().await;
+        let mut recovery = engine.subscribe_recovery();
+        assert!(!engine.has_active_call());
+        // With the default unchecked liveness handle, probe_after_wake returns Unsupported cleanly
+        // and notifies `realtime_retry` so a page-backed socket probes via `confirmAlive()`.
+        let page_retry = Arc::new(tokio::sync::Notify::new());
+        let mut engine_with_retry = test_engine_with_events().await.0;
+        if let Some(inner) = Arc::get_mut(&mut engine_with_retry.inner) {
+            inner.realtime_retry = Some(page_retry.clone());
+        }
+        assert_eq!(
+            engine_with_retry
+                .probe_after_wake(Duration::from_millis(50))
+                .await,
+            Confirmed::Unsupported
+        );
+        timeout(Duration::from_millis(50), page_retry.notified())
+            .await
+            .expect("Unsupported wake probe notifies page realtime retry");
+        assert_eq!(
+            engine.probe_after_wake(Duration::from_millis(50)).await,
+            Confirmed::Unsupported
+        );
+
+        // Idle reconnect waits for endpoint update and records recovery.
+        let engine_for_announce = engine.clone();
+        let probe = tokio::spawn(async move {
+            engine_for_announce
+                .probe_after_wake_with(|| async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Confirmed::Reconnected
+                })
+                .await
+        });
+        let mut new_endpoint = engine.inner.endpoint();
+        new_endpoint.trouter_uri = "https://example.test/new/unifiedPresenceService".into();
+        engine.inner.announce_endpoint(new_endpoint);
+        assert_eq!(probe.await.unwrap(), Confirmed::Reconnected);
+        assert_eq!(
+            recovery.try_recv().unwrap(),
+            "wake probe reconnected while idle"
+        );
+
+        // Register an active call route: Alive probe leaves routes and engine untouched.
+        let links = engine.inner.callback_links();
+        let mut callbacks = engine.inner.register_route(&links);
+        assert!(engine.has_active_call());
+        assert_eq!(
+            engine
+                .probe_after_wake_with(|| async { Confirmed::Alive })
+                .await,
+            Confirmed::Alive
+        );
+        assert!(engine.has_active_call());
+        assert!(!engine.is_stopped());
+        assert!(recovery.try_recv().is_err());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        // Reconnect during an active call records the call label and preserves the route.
+        let engine_for_announce = engine.clone();
+        let probe = tokio::spawn(async move {
+            engine_for_announce
+                .probe_after_wake_with(|| async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Confirmed::Reconnected
+                })
+                .await
+        });
+        let mut newer_endpoint = engine.inner.endpoint();
+        newer_endpoint.trouter_uri = "https://example.test/newer/unifiedPresenceService".into();
+        engine.inner.announce_endpoint(newer_endpoint);
+        assert_eq!(probe.await.unwrap(), Confirmed::Reconnected);
+        assert_eq!(
+            recovery.try_recv().unwrap(),
+            "wake probe reconnected during call"
+        );
+        assert!(engine.has_active_call());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        engine.inner.unregister_route(links.call_id());
+        assert!(!engine.has_active_call());
+        let mut stopped = engine.stopped();
+        engine.stop().await;
+        assert!(engine.is_stopped());
+        assert!(*stopped.borrow_and_update());
+        assert_eq!(
+            engine
+                .probe_after_wake_with(|| async { Confirmed::Alive })
+                .await,
+            Confirmed::Unconfirmed
+        );
     }
 
     #[tokio::test]

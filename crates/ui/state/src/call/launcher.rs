@@ -584,6 +584,9 @@ async fn start_engine(
     };
     let (engine, events) = CallEngine::start(session, poll_session, config).await?;
     let mut recovery = engine.subscribe_recovery();
+    let wake_engine = engine.clone();
+    let mut wake_rx = crate::wake::subscribe();
+    let mut stopped_rx = wake_engine.stopped();
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
@@ -595,6 +598,34 @@ async fn start_engine(
                 Err(RecvError::Closed) => break,
             }
         }
+    });
+    tokio::spawn(async move {
+        let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+        loop {
+            let event = tokio::select! {
+                _ = stopped_rx.wait_for(|stopped| *stopped) => break,
+                wake = crate::wake::next(&mut wake_rx) => match wake {
+                    Some(event) => event,
+                    None => break,
+                },
+            };
+            if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                crate::diagnostics::record("wake: calling probe skipped (already in flight)");
+                continue;
+            }
+            let engine = wake_engine.clone();
+            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
+                let active = engine.has_active_call();
+                let started = Instant::now();
+                let outcome = engine.probe_after_wake(crate::wake::CONFIRM_WAIT).await;
+                crate::diagnostics::record(format!(
+                    "wake: calling probe {outcome:?} in {}ms (source={}, active_call={active})",
+                    started.elapsed().as_millis(),
+                    event.source
+                ));
+            })));
+        }
+        drop(probe_task);
     });
     Ok((engine, events))
 }

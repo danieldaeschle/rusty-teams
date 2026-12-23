@@ -118,6 +118,13 @@ impl PageScript {
         )
     }
 
+    fn confirm_alive_expression(&self) -> String {
+        format!(
+            "window.{name} ? window.{name}.confirmAlive() : null",
+            name = self.global_name
+        )
+    }
+
     fn stop_expression(&self) -> String {
         format!(
             "window.{name} ? window.{name}.stop() : null",
@@ -310,6 +317,7 @@ impl Runner {
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.tick().await;
         self.ensure_and_report().await;
+        let retry_signal = self.config.retry.clone();
         loop {
             tokio::select! {
                 event = attached.events.recv() => {
@@ -322,6 +330,16 @@ impl Runner {
                     }
                 }
                 _ = tick.tick() => self.ensure_and_report().await,
+                _ = async {
+                    match &retry_signal {
+                        Some(signal) => signal.notified().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    self.ensure_and_report().await;
+                    let expression = self.script.confirm_alive_expression();
+                    let _ = attached.control.evaluate(&expression).await;
+                }
                 _ = self.resend.notified() => {
                     let expression = self.script.resend_activity_expression();
                     let _ = attached.control.evaluate(&expression).await;
@@ -435,6 +453,13 @@ mod tests {
             script.resend_activity_expression(),
             "window.__chatsvcTrouter ? window.__chatsvcTrouter.resendActivity() : null"
         );
+        assert_eq!(
+            script.confirm_alive_expression(),
+            "window.__chatsvcTrouter ? window.__chatsvcTrouter.confirmAlive() : null"
+        );
+        assert!(script.worker_source.contains("PROOF_WAIT_MS = 4000"));
+        assert!(script.worker_source.contains("no_answer_to_probe"));
+        assert!(script.worker_source.contains("confirmAlive"));
     }
 
     #[test]
