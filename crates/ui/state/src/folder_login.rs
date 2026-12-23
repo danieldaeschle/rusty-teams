@@ -35,11 +35,14 @@ impl FolderLogin {
             return self.login_works(now);
         };
         if !session::text_asks_for_sign_in(error) {
-            return if service_answered(error) {
-                self.login_works(now)
-            } else {
-                FolderRead::default()
-            };
+            if service_answered(error) {
+                return self.login_works(now);
+            }
+            // Teams can not renew without a network, so its time starts over.
+            if !self.asked {
+                self.refused_since = None;
+            }
+            return FolderRead::default();
         }
         let Some(since) = self.refused_since else {
             self.refused_since = Some(now);
@@ -122,6 +125,22 @@ mod tests {
         assert!(!login.asks());
         let refused_again = login.read_ended(REFUSED, start + WAIT * 4);
         assert_eq!(refused_again.login, None, "a new refusal waits again");
+    }
+
+    #[test]
+    fn a_dead_network_before_the_prompt_starts_the_wait_again() {
+        let start = Instant::now();
+        let mut login = FolderLogin::default();
+        login.read_ended(REFUSED, start);
+        let offline = Some("folder service: HTTP 0: \"error sending request\" (csa)");
+        assert_eq!(
+            login.read_ended(offline, start + WAIT),
+            FolderRead::default()
+        );
+        let back = start + WAIT * 2;
+        assert_eq!(login.read_ended(REFUSED, back).login, None);
+        let asking = login.read_ended(REFUSED, back + WAIT);
+        assert_eq!(asking.login, Some(FolderAnswer::SignIn));
     }
 
     #[test]

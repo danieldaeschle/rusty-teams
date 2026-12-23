@@ -1068,24 +1068,10 @@ async fn refresh_loop(
                     continue;
                 }
                 let folders = engine.refresh_folders().await;
-                let folders_read = Instant::now();
-                let folder_chats = engine.fill_folder_chats().await;
-                if let Err(error) = &folder_chats {
-                    crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
-                }
-                // A transient folder-chat failure must shorten the next full read the same
-                // way a failed folder list does. Recording success here would wait out the
-                // live interval (ten minutes) before trying the missing chats again.
-                clock.record(
-                    resync,
-                    started,
-                    true,
-                    folders.is_ok() && matches!(folder_chats, Ok(true)),
-                );
                 // A guest org's refusal has its own sign-in window.
                 if open_guest.is_none() {
                     let error = folders.as_ref().err().map(ToString::to_string);
-                    let read = folder_login.read_ended(error.as_deref(), folders_read);
+                    let read = folder_login.read_ended(error.as_deref(), Instant::now());
                     if let Some(line) = read.line {
                         crate::diagnostics::record(line);
                     }
@@ -1101,6 +1087,19 @@ async fn refresh_loop(
                         let _ = events.send(BackendEvent::Connection(state));
                     }
                 }
+                let folder_chats = engine.fill_folder_chats().await;
+                if let Err(error) = &folder_chats {
+                    crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
+                }
+                // A transient folder-chat failure must shorten the next full read the same
+                // way a failed folder list does. Recording success here would wait out the
+                // live interval (ten minutes) before trying the missing chats again.
+                clock.record(
+                    resync,
+                    started,
+                    true,
+                    folders.is_ok() && matches!(folder_chats, Ok(true)),
+                );
                 match folders {
                     Ok(_) if resync == Resync::Full => {
                         let _ = events.send(BackendEvent::Synced {
