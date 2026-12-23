@@ -427,9 +427,13 @@ impl SessionEvents {
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
                     && !state.read_with(cx, |state, _| state.in_call())
-                    && browser.request_guest_sign_in(tenant_id)
                 {
-                    continue;
+                    // Another org's call needs the browser. The refusal comes again after it.
+                    if cx.update(|cx| crate::loaded_orgs::any_in_call(cx))
+                        || browser.request_guest_sign_in(tenant_id)
+                    {
+                        continue;
+                    }
                 }
                 state.update(cx, |state, cx| state.apply(event, cx));
                 app_base::diagnostics::record_if_slow(&kind, started.elapsed());

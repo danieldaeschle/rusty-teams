@@ -38,6 +38,13 @@ impl FolderLogin {
             if service_answered(error) {
                 return self.login_works(now);
             }
+            // The sign-in page is still open. Says so again: a lost network shows in between.
+            if self.asked && session::text_sign_in_pending(error) {
+                return FolderRead {
+                    login: Some(FolderAnswer::SignIn),
+                    line: None,
+                };
+            }
             self.sync_failed(error);
             return FolderRead::default();
         }
@@ -61,7 +68,7 @@ impl FolderLogin {
     /// Teams can not renew without a network, so its time starts over. Also for a sync that failed
     /// before it came to the folders.
     pub(crate) fn sync_failed(&mut self, error: &str) {
-        if !self.asked && !session::text_asks_for_sign_in(error) && !service_answered(error) {
+        if !self.asked && session::text_network_failed(error) {
             self.refused_since = None;
         }
     }
@@ -154,6 +161,7 @@ mod tests {
         for (error, answer) in [
             ("HTTP 0: \"error sending request\"", None),
             ("HTTP 503: busy", Some(FolderAnswer::SignIn)),
+            ("unexpected service answer: x", Some(FolderAnswer::SignIn)),
             (REFUSED.unwrap(), Some(FolderAnswer::SignIn)),
         ] {
             let mut login = FolderLogin::default();
@@ -168,6 +176,11 @@ mod tests {
         asking.sync_failed("HTTP 0: \"error sending request\"");
         let read = asking.read_ended(REFUSED, start + WAIT);
         assert_eq!(read.login, Some(FolderAnswer::SignIn), "it goes on asking");
+        let page_open = Some("Microsoft 365 login required: sign in in the browser window");
+        let read = asking.read_ended(page_open, start + WAIT);
+        assert_eq!(read.login, Some(FolderAnswer::SignIn));
+        let read = FolderLogin::default().read_ended(page_open, start);
+        assert_eq!(read.login, None, "no prompt from the open page alone");
     }
 
     #[test]

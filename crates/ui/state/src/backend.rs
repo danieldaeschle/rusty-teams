@@ -1075,6 +1075,9 @@ async fn refresh_loop(
                     if let Some(line) = read.line {
                         crate::diagnostics::record(line);
                     }
+                    if let Some(login) = read.login {
+                        renewal.folders_ask(login == FolderAnswer::SignIn);
+                    }
                     let state = match read.login {
                         Some(FolderAnswer::SignIn) => Some(ConnectionState::LoginRequired),
                         Some(FolderAnswer::Works) => Some(connection_after_sync(
