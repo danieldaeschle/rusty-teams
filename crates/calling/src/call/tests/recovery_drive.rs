@@ -1000,6 +1000,7 @@ async fn run_meeting_share_scenario_with_tab(
         },
         endpoint("before"),
         Liveness::default(),
+        None,
         crate::signaling::EPCONV_URL,
     );
     let options = CallOptions {
