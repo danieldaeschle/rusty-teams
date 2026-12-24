@@ -30,7 +30,7 @@ use super::switcher_rows::{
 };
 use super::switcher_server::{
     PersonResult, best_match_ids, confirmed_local, file_results, in_server_order, merge_messages,
-    server_message_results, server_person_results,
+    my_user_id, personal_person_results, server_message_results, server_person_results,
 };
 use super::widgets::icon;
 use crate::app_state::{AppState, MessageJump, Selection, chat_title};
@@ -516,31 +516,8 @@ impl Switcher {
         if generation != self.generation {
             return;
         }
-        let my_user_id = self
-            .app
-            .read(cx)
-            .directory
-            .me
-            .as_ref()
-            .map(|me| me.user_id.clone())
-            .or_else(|| self.app.read(cx).store.meta("me_user_id").ok().flatten());
-        self.found_people = people
-            .into_iter()
-            .filter(|person| Some(person.user_id.as_str()) != my_user_id.as_deref())
-            .map(|person| {
-                let subtitle = [person.email.as_deref(), person.organization.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                PersonResult {
-                    user_id: person.user_id,
-                    name: person.display_name,
-                    subtitle,
-                }
-            })
-            .collect();
+        let my_id = my_user_id(self.app.read(cx));
+        self.found_people = personal_person_results(people, my_id.as_deref());
         self.arrange(cx);
     }
 
@@ -609,7 +586,7 @@ impl Switcher {
             ordered
         };
         self.highlighted = match self.highlighted {
-            None if self.goes_to_first() => Some(0),
+            None => self.first_choice(),
             highlighted => highlighted,
         }
         .filter(|_| !self.rows.is_empty())
@@ -618,8 +595,18 @@ impl Switcher {
         cx.notify();
     }
 
-    fn goes_to_first(&self) -> bool {
-        self.goal == Goal::FirstResult && self.chosen_tab.is_none() && !self.query.is_empty()
+    /// What Enter opens before an arrow key was used: the first result, or the latest
+    /// conversation of an empty field.
+    fn first_choice(&self) -> Option<usize> {
+        if self.goal != Goal::FirstResult || self.chosen_tab.is_some() {
+            return None;
+        }
+        if !self.query.is_empty() {
+            return Some(0);
+        }
+        let latest = self.local_results.first()?.selection.conversation_id();
+        let mut rows = self.rows.iter();
+        rows.position(|entry| entry.row.id() == Some(latest))
     }
 
     fn load_photos(&self, cx: &mut Context<Self>) {
@@ -1644,7 +1631,7 @@ mod tests {
                         candidates,
                         "",
                         Some(open),
-                        Goal::FirstResult,
+                        Goal::AllResults,
                         window,
                         cx,
                     )
@@ -1673,6 +1660,11 @@ mod tests {
         switcher.update(cx, |switcher, cx| {
             assert_eq!(row_names(switcher), ["find", "Ann", "Group", "Robot"]);
             assert_eq!(switcher.highlighted, None, "Enter must not leave the chat");
+            switcher.goal = Goal::FirstResult;
+            switcher.refresh("", cx);
+            assert_eq!(switcher.highlighted, Some(2), "the latest conversation");
+            switcher.goal = Goal::AllResults;
+            switcher.refresh("", cx);
 
             switcher.apply_server(switcher.generation, answer, cx);
             assert_eq!(

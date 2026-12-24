@@ -14,7 +14,7 @@ use teams_core::substrate_search::{
 use super::switcher::{Candidate, MessageResult};
 use super::switcher_people::{PeopleIndex, member_subtitle};
 use super::switcher_rows::FileResult;
-use crate::app_state::{MessageJump, Selection};
+use crate::app_state::{AppState, MessageJump, Selection};
 use crate::format;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,35 @@ pub fn server_person_results(
             })
         })
         .filter(|person| Some(person.user_id.as_str()) != my_user_id)
+        .collect()
+}
+
+/// The user of this account, also before their profile has loaded.
+pub fn my_user_id(state: &AppState) -> Option<String> {
+    let me = state.directory.me.as_ref().map(|me| me.user_id.clone());
+    me.or_else(|| state.store.meta("me_user_id").ok().flatten())
+}
+
+pub fn personal_person_results(
+    people: Vec<chatsvc::personal::PersonalPerson>,
+    my_user_id: Option<&str>,
+) -> Vec<PersonResult> {
+    people
+        .into_iter()
+        .filter(|person| Some(person.user_id.as_str()) != my_user_id)
+        .map(|person| {
+            let subtitle = [person.email.as_deref(), person.organization.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            PersonResult {
+                user_id: person.user_id,
+                name: person.display_name,
+                subtitle,
+            }
+        })
         .collect()
 }
 

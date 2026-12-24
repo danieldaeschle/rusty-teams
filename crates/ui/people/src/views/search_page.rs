@@ -22,7 +22,8 @@ use super::switcher_parts::{
 use super::switcher_people::PeopleIndex;
 use super::switcher_rows::Row;
 use super::switcher_server::{
-    file_results, in_server_order, merge_messages, server_message_results, server_person_results,
+    PersonResult, file_results, in_server_order, merge_messages, my_user_id,
+    personal_person_results, server_message_results, server_person_results,
 };
 use crate::app_state::{AppState, Selection};
 use crate::i18n::{tr, tr_with};
@@ -39,8 +40,9 @@ const FILTERS_HEIGHT: f32 = 44.;
 const CHIP_HEIGHT: f32 = 26.;
 const PAGE_PADDING: f32 = 20.;
 const LIST_WIDTH: f32 = 760.;
-const LOCAL_MESSAGES: usize = 100;
-const LOCAL_ROWS: usize = 25;
+const CACHED_MESSAGES: usize = 500;
+/// Rows of the cache that show at first, and with each "More".
+const CACHED_PAGE: usize = 25;
 /// What the All tab shows of each kind, as Teams asks for it.
 const SECTION_ROWS: usize = 3;
 const PEOPLE_SECTION_ROWS: usize = 4;
@@ -63,6 +65,9 @@ pub struct SearchPageView {
     people_index: PeopleIndex,
     local: Vec<Candidate>,
     local_messages: Vec<MessageResult>,
+    cached_shown: usize,
+    /// Found by their address, for a personal account.
+    personal_people: Vec<PersonResult>,
     server: Suggestions,
     more_available: bool,
     next_from: usize,
@@ -110,6 +115,8 @@ impl SearchPageView {
             people_index,
             local: Vec::new(),
             local_messages: Vec::new(),
+            cached_shown: CACHED_PAGE,
+            personal_people: Vec::new(),
             server: Suggestions::default(),
             more_available: false,
             next_from: 0,
@@ -179,6 +186,8 @@ impl SearchPageView {
         self.server = Suggestions::default();
         self.local.clear();
         self.local_messages.clear();
+        self.cached_shown = CACHED_PAGE;
+        self.personal_people.clear();
         self.next_from = 0;
         self.more_available = false;
         self.scroll.set_offset(Default::default());
@@ -237,6 +246,7 @@ impl SearchPageView {
             self.server.files = crate::demo::found_files(&page.query);
         }
         let Some(engine) = self.app.read(cx).engine.clone() else {
+            self.ask_personal(page.query, cx);
             return;
         };
         self.status = Status::Loading;
@@ -251,7 +261,10 @@ impl SearchPageView {
             let answer = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |view, cx| {
                 if view.generation == generation {
-                    view.next_from += page_size;
+                    // A page that failed is asked for again.
+                    if answer.is_some() {
+                        view.next_from += page_size;
+                    }
                     view.apply_teams(answer, cx);
                 }
             })
@@ -259,6 +272,71 @@ impl SearchPageView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// A personal account finds people by their address only.
+    fn ask_personal(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(session) = self.app.read(cx).personal_session.clone() else {
+            return;
+        };
+        if !query.contains('@') || !matches!(self.tab(), SearchTab::All | SearchTab::People) {
+            return;
+        }
+        self.status = Status::Loading;
+        let generation = self.generation;
+        let receiver =
+            runtime::spawn(async move { chatsvc::personal::search_people(&session, &query).await });
+        cx.spawn(async move |this, cx| {
+            let found = receiver.await.ok().and_then(Result::ok);
+            this.update(cx, |view, cx| {
+                if view.generation != generation {
+                    return;
+                }
+                view.status = match found {
+                    Some(_) => Status::Ready,
+                    None => Status::Failed,
+                };
+                let my_id = my_user_id(view.app.read(cx));
+                view.personal_people =
+                    personal_person_results(found.unwrap_or_default(), my_id.as_deref());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Cached rows that are still hidden, or a next page of Teams.
+    fn has_more(&self) -> bool {
+        let cached = match self.tab() {
+            SearchTab::All | SearchTab::Files => 0,
+            SearchTab::Messages => self.local_messages.len(),
+            tab => {
+                let wanted = self.local.iter();
+                wanted
+                    .filter(|candidate| self.belongs_to(tab, &candidate.selection))
+                    .count()
+            }
+        };
+        self.more_available || cached > self.cached_shown
+    }
+
+    fn show_more(&mut self, cx: &mut Context<Self>) {
+        self.cached_shown += CACHED_PAGE;
+        if self.more_available {
+            self.ask_teams(cx);
+        }
+        cx.notify();
+    }
+
+    fn belongs_to(&self, tab: SearchTab, selection: &Selection) -> bool {
+        let one_on_one = self.people_index.is_one_on_one(selection);
+        match tab {
+            SearchTab::People => one_on_one,
+            SearchTab::GroupChats => matches!(selection, Selection::Chat(_)) && !one_on_one,
+            SearchTab::Channels => matches!(selection, Selection::Channel(_)),
+            _ => false,
+        }
     }
 
     fn apply_teams(&mut self, answer: Option<QueryResults>, cx: &mut Context<Self>) {
@@ -306,13 +384,7 @@ impl SearchPageView {
                 files.into_iter().map(Row::File).collect()
             }
             SearchTab::People => self.people(cx),
-            SearchTab::Channels => {
-                self.conversations_where(|selection| matches!(selection, Selection::Channel(_)))
-            }
-            SearchTab::GroupChats => self.conversations_where(|selection| {
-                matches!(selection, Selection::Chat(_))
-                    && !self.people_index.is_one_on_one(selection)
-            }),
+            SearchTab::Channels | SearchTab::GroupChats => self.conversations_of(tab),
         }
     }
 
@@ -323,15 +395,17 @@ impl SearchPageView {
             today(),
             app_base::format::Zone::Local,
         );
-        merge_messages(&self.local_messages, &server, &[], usize::MAX)
+        let shown = self.local_messages.len().min(self.cached_shown);
+        merge_messages(&self.local_messages[..shown], &server, &[], usize::MAX)
     }
 
-    fn conversations_where(&self, wanted: impl Fn(&Selection) -> bool) -> Vec<Row> {
+    fn conversations_of(&self, tab: SearchTab) -> Vec<Row> {
+        let wanted = |selection: &Selection| self.belongs_to(tab, selection);
         let local: Vec<Candidate> = self
             .local
             .iter()
             .filter(|candidate| wanted(&candidate.selection))
-            .take(LOCAL_ROWS)
+            .take(self.cached_shown)
             .cloned()
             .collect();
         in_server_order(
@@ -349,9 +423,10 @@ impl SearchPageView {
 
     fn people(&self, cx: &App) -> Vec<Row> {
         let me = self.app.read(cx).directory.me.as_ref();
-        let mut known =
-            self.conversations_where(|selection| self.people_index.is_one_on_one(selection));
-        let found = server_person_results(&self.server.people, me.map(|me| me.user_id.as_str()));
+        let mut known = self.conversations_of(SearchTab::People);
+        let mut found =
+            server_person_results(&self.server.people, me.map(|me| me.user_id.as_str()));
+        found.extend(self.personal_people.iter().cloned());
         for row in &mut known {
             let Row::Conversation(candidate) = row else {
                 continue;
@@ -747,14 +822,14 @@ impl SearchPageView {
                 ));
             }
         }
-        if self.more_available
+        if self.has_more()
             && self.status != Status::Loading
             && let Some(label) = more_label(self.tab())
         {
             list = list.child(self.link(
                 "search-load-more".to_owned(),
                 label,
-                |view, cx| view.ask_teams(cx),
+                |view, cx| view.show_more(cx),
                 cx,
             ));
         }
@@ -788,7 +863,7 @@ fn cached_messages(
     my_id: Option<&str>,
 ) -> Vec<SearchHit> {
     let mut hits = store
-        .best_messages(query, LOCAL_MESSAGES)
+        .best_messages(query, CACHED_MESSAGES)
         .unwrap_or_default();
     if filters.is_active() {
         hits.retain(|hit| {
@@ -803,7 +878,6 @@ fn cached_messages(
             filters.admits(hit, record.as_ref(), selection, my_id, today())
         });
     }
-    hits.truncate(LOCAL_ROWS);
     hits
 }
 
@@ -982,6 +1056,7 @@ mod tests {
         cx.run_until_parked();
         view.update(cx, |view, cx| {
             assert!(names(view, SearchTab::Messages, cx).is_empty());
+            assert!(!view.has_more());
             assert!(view.note(true).unwrap().contains("budget"));
         });
         app.update(cx, |state, cx| {
@@ -991,6 +1066,12 @@ mod tests {
         view.update(cx, |view, cx| {
             assert!(!view.filters.is_active());
             assert_eq!(view.rows(SearchTab::Messages, cx).len(), 2);
+            view.cached_shown = 1;
+            assert_eq!(view.rows(SearchTab::Messages, cx).len(), 1);
+            assert!(view.has_more(), "the cache holds another message");
+            view.show_more(cx);
+            assert_eq!(view.rows(SearchTab::Messages, cx).len(), 2);
+            assert!(!view.has_more());
         });
     }
 }
