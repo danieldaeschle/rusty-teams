@@ -2985,6 +2985,9 @@ impl AppState {
                     return;
                 }
                 self.live = live;
+                if matches!(live, LiveState::Live | LiveState::MessageLoss) {
+                    self.rediscover_meetings();
+                }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
             }
