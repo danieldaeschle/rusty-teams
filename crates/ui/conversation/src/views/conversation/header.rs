@@ -304,7 +304,7 @@ impl ConversationView {
         }
         let channel_note = match current.mode {
             ViewMode::Flat => None,
-            ViewMode::ThreadList => Some(tr("conversation.tab.posts")),
+            ViewMode::ThreadList => Some(self.posts_label(cx)),
             ViewMode::Thread(_) => Some(tr("conversation.header.conversation")),
         };
         if let Some(note) = channel_note {

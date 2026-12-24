@@ -263,12 +263,6 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
-            // The reply goes into the main composer: an edit still open there would take it.
-            self.composer.update(cx, |composer, cx| {
-                if composer.is_editing() {
-                    composer.cancel_edit(window, cx);
-                }
-            });
             self.open_thread(root_id, window, cx);
             if quote.is_some() {
                 self.composer
@@ -542,6 +536,14 @@ impl ConversationView {
     ) {
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
+        if self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
+            // The reply goes into the main composer: an edit still open there would take it.
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_editing() {
+                    composer.cancel_edit(window, cx);
+                }
+            });
+        }
         self.enter_thread_mode(root_id.clone(), cx);
         self.reload_pending(cx);
         self.rebuild(true, cx);

@@ -8,6 +8,7 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,6 +27,8 @@ use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
+pub const TOOLBAR_REPLY_TAG: &str = "message-toolbar-reply";
+pub const TOOLBAR_THREAD_TAG: &str = "message-toolbar-reply-in-thread";
 const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
@@ -51,6 +54,8 @@ pub struct MessageMenu {
     pub key: String,
     pub react: PickHandler,
     pub reply: Option<Action>,
+    /// A post of a Threads channel opens its thread without a quote.
+    pub open_thread: Option<Action>,
     pub forward: Option<Action>,
     pub forward_multiple: Option<Action>,
     pub copy_link: Option<Action>,
@@ -231,6 +236,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
 #[derive(Clone)]
 pub struct MenuActions {
     reply: Option<Action>,
+    open_thread: Option<Action>,
     forward: Option<Action>,
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
@@ -258,6 +264,7 @@ impl MenuActions {
     pub fn of(menu: &MessageMenu) -> Self {
         MenuActions {
             reply: menu.reply.clone(),
+            open_thread: menu.open_thread.clone(),
             forward: menu.forward.clone(),
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
@@ -310,6 +317,13 @@ impl MenuActions {
                 PopupMenuItem::new(tr("message_menu.reply"))
                     .icon(IconName::Reply)
                     .on_click(move |_, window, cx| reply(window, cx)),
+            );
+        }
+        if right_click && let Some(open_thread) = self.open_thread.clone() {
+            popup = popup.item(
+                PopupMenuItem::new(tr("composer.reply_in_thread"))
+                    .icon(IconName::MessageSquare)
+                    .on_click(move |_, window, cx| open_thread(window, cx)),
             );
         }
         if right_click && self.manage_agents.is_some() {
@@ -584,10 +598,26 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
     } else if let Some(reply) = menu.reply.clone() {
         children.push(
             bar_button(element_id("toolbar-reply", &menu.key))
+                .debug_selector(|| TOOLBAR_REPLY_TAG.into())
                 .child(icon(IconName::Reply, 16., theme::text_soft()))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     reply(window, cx);
+                })
+                .into_any_element(),
+        );
+    }
+    if let Some(open_thread) = menu.open_thread.clone() {
+        children.push(
+            bar_button(element_id("toolbar-reply-in-thread", &menu.key))
+                .debug_selector(|| TOOLBAR_THREAD_TAG.into())
+                .tooltip(|window, cx| {
+                    Tooltip::new(tr("composer.reply_in_thread")).build(window, cx)
+                })
+                .child(icon(IconName::MessageSquare, 16., theme::text_soft()))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    open_thread(window, cx);
                 })
                 .into_any_element(),
         );

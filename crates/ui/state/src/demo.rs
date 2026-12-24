@@ -3048,12 +3048,15 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
             at(0, 10, 20),
             "Please keep the refund list for the postmortem.",
         ),
-        mentioning_me(post(
-            "i4",
-            priya,
-            at(0, 11, 30),
-            "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
-        )),
+        mentioning_me(MessageRecord {
+            subject: Some("Postmortem".into()),
+            ..post(
+                "i4",
+                priya,
+                at(0, 11, 30),
+                "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
+            )
+        }),
         post("i5", me, at(0, 11, 45), "I will bring the timeline."),
     ]
 }
