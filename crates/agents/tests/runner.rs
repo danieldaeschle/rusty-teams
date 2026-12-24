@@ -165,6 +165,29 @@ async fn the_process_id_is_reported_before_its_start_is_looked_up() {
     assert_eq!(handle.await.unwrap().status, RunStatus::Stopped);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_stopped_while_its_start_is_recorded_does_not_get_its_question() {
+    let folder = tempfile::tempdir().unwrap();
+    let got = folder.path().join("got");
+    let script = format!("while IFS= read -r line; do : > '{}'; done", got.display());
+    for _ in 0..5 {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let (stop_sender, stop) = oneshot::channel();
+        let question = "What is new?\n";
+        let run = tokio::spawn(run(
+            plan("sh", &["-c", &script], Some(question)),
+            OutputFormat::ClaudeStreamJson,
+            sender,
+            stop,
+        ));
+        // Its process is known, and the system is asked when it started.
+        assert!(receiver.recv().await.is_some());
+        stop_sender.send(()).unwrap();
+        assert_eq!(run.await.unwrap().status, RunStatus::Stopped);
+        assert!(!got.exists());
+    }
+}
+
 #[tokio::test]
 async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
     let (sender, mut receiver) = mpsc::unbounded_channel();

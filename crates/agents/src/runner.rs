@@ -329,9 +329,18 @@ async fn run_plan(
         );
     };
 
+    // Stopped while the start was recorded: the agent must not get its question then.
+    let asked = stop.try_recv();
+    let stopped_at_start = asked.is_ok();
+    let mut stop_armed = asked == Err(oneshot::error::TryRecvError::Empty);
+
     let prompt = plan.run.stdin.clone();
     let stdin_task = tokio::spawn(async move {
         let mut stdin = stdin;
+        if stopped_at_start {
+            // Open until the agent is gone: it could take the end of its input for a question.
+            std::future::pending::<()>().await;
+        }
         if let Some(prompt) = prompt {
             let _ = stdin.write_all(prompt.as_bytes()).await;
         }
@@ -367,7 +376,6 @@ async fn run_plan(
     let mut stdout = BufReader::new(stdout);
     let mut line_buf = Vec::new();
     let mut turn = TurnReader::default();
-    let mut stop_armed = true;
 
     let mut session_reported = false;
     let mut handle_events = |parsed: Vec<RunEvent>| {
@@ -394,6 +402,9 @@ async fn run_plan(
     let drained = tokio::time::sleep(OUTPUT_GRACE);
     tokio::pin!(drained);
     let ended = loop {
+        if stopped_at_start {
+            break Ended::Stopped;
+        }
         tokio::select! {
             stop_result = &mut stop, if stop_armed => {
                 if stop_result.is_ok() {
