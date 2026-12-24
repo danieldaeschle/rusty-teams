@@ -2481,6 +2481,7 @@ state:
     today_time: "Hôm nay %{time}"
   outbox:
     unreadable: "Không đọc được tin nhắn đã lưu"
+    check_cloud_send: "Trước khi thử lại, hãy kiểm tra xem tin nhắn đã được gửi chưa và người nhận có mở được tệp không."
   org:
     not_saved: "Chưa lưu được %{file}"
   share:

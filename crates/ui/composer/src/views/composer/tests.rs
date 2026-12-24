@@ -4335,7 +4335,7 @@ two https://c.d"
         typist.press("secondary-end");
         typist.type_text(" _new_");
         let outgoing = typist.outgoing();
-        assert_eq!(outgoing.html(), "<b>bold</b> word <i>new</i>");
+        assert_eq!(outgoing.html(), "<p><b>bold</b> word <i>new</i></p>");
         assert_eq!(outgoing.files.len(), 1);
         assert_eq!(outgoing.files[0].reference.attachment_id, "guid");
     }
