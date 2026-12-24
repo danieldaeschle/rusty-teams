@@ -33,7 +33,7 @@ use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{platform_keys, tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -223,7 +223,7 @@ impl Composer {
                         .bg(theme::surface_raised())
                         .text_size(theme::text_caption())
                         .text_color(theme::text())
-                        .child("Ctrl+Z"),
+                        .child(platform_keys("Ctrl+Z")),
                 )
                 .child(tr("composer.render.plain_text")),
         )
