@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use app_base::format::Zone;
 use chatsvc::substrate_search::{MessageFilter, SearchMessage};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 use teams_core::search_message_preview;
 

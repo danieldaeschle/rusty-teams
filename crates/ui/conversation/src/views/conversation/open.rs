@@ -980,6 +980,7 @@ impl ConversationView {
             missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
+            channel_kind: self.channel_kind(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -1031,6 +1032,7 @@ impl ConversationView {
             current.loaded_count = records.len();
         }
         current.has_older = built.has_older;
+        self.last_feed_shape = (plan.channel_kind, plan.channel_post_order);
         current.more_cached = loaded.more_cached;
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
@@ -1047,7 +1049,7 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local, plan.channel_post_order);
+            place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
             rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
         }

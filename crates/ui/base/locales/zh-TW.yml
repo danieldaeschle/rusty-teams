@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} 已中斷連線，改用 %{detail2}。"
     stop_reason_macos: "macOS 已停止擷取"
     stop_reason_system: "系統已停止擷取"
+    stop_reason_no_picture: "系統未提供畫面"
   page:
     title: 通話
     history: 通話紀錄
@@ -2311,6 +2312,7 @@ state:
   replies:
     count_one: "%{count} 則回覆"
     count_other: "%{count} 則回覆"
+    last_reply: "最後回覆 %{time}"
     from_one: "來自 %{people} 的 %{count} 則回覆"
     from_other: "來自 %{people} 的 %{count} 則回覆"
     two: "%{first} 和 %{second}"

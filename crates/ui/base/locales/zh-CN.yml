@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} 已断开连接。正在使用 %{detail2}。"
     stop_reason_macos: "macOS 已停止捕获"
     stop_reason_system: "系统已停止捕获"
+    stop_reason_no_picture: "系统未提供画面"
   page:
     title: 通话
     history: 历史记录
@@ -2311,6 +2312,7 @@ state:
   replies:
     count_one: "%{count} 条回复"
     count_other: "%{count} 条回复"
+    last_reply: "最后回复 %{time}"
     from_one: "%{count} 条回复，来自 %{people}"
     from_other: "%{count} 条回复，来自 %{people}"
     two: "%{first} 和 %{second}"

@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "Dispositivo desconectado: %{detail}. Usando %{detail2}."
     stop_reason_macos: "o macOS interrompeu a captura"
     stop_reason_system: "o sistema interrompeu a captura"
+    stop_reason_no_picture: "o sistema não forneceu nenhuma imagem"
   page:
     title: Chamadas
     history: Histórico
@@ -2311,6 +2312,7 @@ state:
   replies:
     count_one: "%{count} resposta"
     count_other: "%{count} respostas"
+    last_reply: "Última resposta %{time}"
     from_one: "%{count} resposta de %{people}"
     from_other: "%{count} respostas de %{people}"
     two: "%{first} e %{second}"

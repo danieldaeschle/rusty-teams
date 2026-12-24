@@ -165,6 +165,8 @@ const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     (DEMO_HIDDEN_CHANNEL, mentions(1, 0, 0)),
     ("demo-channel-4-2", mentions(1, 0, 1)),
 ];
+/// The demo channel with the Threads layout: its posts have replies, and some are from the user.
+const DEMO_THREADS_CHANNEL: &str = "demo-channel-1-2";
 const PINNED_CHANNEL: &str = "demo-channel-1-1";
 const PINNED_POST: &str = "t3";
 
@@ -1258,6 +1260,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
+    let _ = store.upsert_messages(&threads_channel_messages());
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
     let _ = store.upsert_messages(&meeting_link_messages());
@@ -2715,10 +2718,10 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                 .filter(|channel| channel.team_id == *team_id)
                 .map(|channel| ChannelLayoutRecord {
                     substrate_group_id: None,
-                    threaded: false,
                     channel_id: channel.id.clone(),
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
+                    threaded: channel.id == DEMO_THREADS_CHANNEL,
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()
@@ -2881,6 +2884,124 @@ fn channel_messages() -> Vec<MessageRecord> {
         "Release 43 review",
     ));
     records
+}
+
+/// An incident channel in the Threads layout: each post has replies from several people, and the
+/// user starts and answers some.
+fn threads_channel_messages() -> Vec<MessageRecord> {
+    let channel = DEMO_THREADS_CHANNEL;
+    let me = (DEMO_USER_ID, DEMO_USER_NAME);
+    let mara = (MARA_ID, "Mara Lindqvist");
+    let jonas = (JONAS_ID, "Jonas Ortega");
+    let priya = (PRIYA_ID, "Priya Nair");
+    let lea = (LEA_ID, "Lea Schneider");
+    let post = |id: &str, sender, time, text: &str| {
+        message(
+            channel,
+            id,
+            None,
+            sender,
+            time,
+            &format!("<p>{text}</p>"),
+            "[]",
+            false,
+        )
+    };
+    let reply = |id: &str, root: &str, sender, time, text: &str| {
+        message(
+            channel,
+            id,
+            Some(root),
+            sender,
+            time,
+            &format!("<p>{text}</p>"),
+            "[]",
+            false,
+        )
+    };
+    vec![
+        post(
+            "i1",
+            mara,
+            at(1, 14, 5),
+            "Checkout latency is up since the 14:00 deploy. Looking at the payment service.",
+        ),
+        reply(
+            "i1r1",
+            "i1",
+            jonas,
+            at(1, 14, 12),
+            "Same on my side, p95 doubled.",
+        ),
+        reply(
+            "i1r2",
+            "i1",
+            priya,
+            at(1, 14, 20),
+            "Rolling back to the previous build.",
+        ),
+        reply(
+            "i1r3",
+            "i1",
+            me,
+            at(1, 14, 31),
+            "Thanks, I will update the status page.",
+        ),
+        post(
+            "i2",
+            me,
+            at(1, 15, 2),
+            "Status page is updated. Back to normal?",
+        ),
+        reply(
+            "i2r1",
+            "i2",
+            mara,
+            at(1, 15, 10),
+            "Latency is back under 300 ms.",
+        ),
+        post(
+            "i3",
+            lea,
+            at(0, 9, 15),
+            "Customers report double charges from yesterday. Can someone check the ledger?",
+        ),
+        reply(
+            "i3r1",
+            "i3",
+            priya,
+            at(0, 9, 40),
+            "Found 12 orders, refunding them now.",
+        ),
+        reply(
+            "i3r2",
+            "i3",
+            jonas,
+            at(0, 9, 52),
+            "I will add a duplicate check to the retry.",
+        ),
+        mentioning_me(reply(
+            "i3r3",
+            "i3",
+            lea,
+            at(0, 10, 3),
+            "<at id=\"0\">Dana</at> support has the list of orders.",
+        )),
+        reply(
+            "i3r4",
+            "i3",
+            me,
+            at(0, 10, 20),
+            "Please keep the refund list for the postmortem.",
+        ),
+        mentioning_me(post(
+            "i4",
+            priya,
+            at(0, 11, 30),
+            "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
+        )),
+        post("i5", me, at(0, 11, 45), "I will bring the timeline."),
+    ]
 }
 
 fn code_post(channel: &str, tobias: (&str, &str)) -> Vec<MessageRecord> {
@@ -3306,6 +3427,28 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_demo_channel_uses_the_threads_layout_and_has_replies_from_the_user() {
+        let store = Store::open_in_memory().unwrap();
+        seed(&store);
+        let sidebar = store.sidebar().unwrap();
+        let threaded: Vec<&str> = sidebar
+            .teams
+            .iter()
+            .flat_map(|team| team.threaded_channel_ids.iter().map(String::as_str))
+            .collect();
+        assert_eq!(threaded, [DEMO_THREADS_CHANNEL]);
+        let messages = threads_channel_messages();
+        let replies = |own: bool| {
+            messages
+                .iter()
+                .filter(|message| message.reply_to_id.is_some())
+                .filter(|message| (message.sender_id.as_deref() == Some(DEMO_USER_ID)) == own)
+                .count()
+        };
+        assert!(replies(true) > 0 && replies(false) > 0);
+    }
 
     /// Every demo Activity item that names a message opens one that exists and says what
     /// the item says. A reply item's message quotes the message it answers. A reaction item

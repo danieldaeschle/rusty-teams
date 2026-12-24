@@ -371,6 +371,13 @@ pub(super) async fn promote_escalation(
             }
         }
     }
+    // The mixer answered the offer the stop waited for. It takes a description, not an offer.
+    if !s.local_video.sharing()
+        && s.negotiator.path() == MediaPath::Mixer
+        && take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
+    {
+        commands::tell_mixer_share(s, timeline);
+    }
     if start_camera {
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
@@ -1477,14 +1484,15 @@ pub(super) async fn on_callback(
                                 );
                             } else if s.layout == Layout::OneToOne {
                                 s.local_video.forget_stopped_share_line();
-                                if s.glare_resend
-                                    .as_ref()
-                                    .is_some_and(|retry| retry.change == Change::Share(false))
-                                    && !s.local_video.has_share_line()
+                                if !s.local_video.has_share_line()
                                     && !s.local_video.share_sending()
                                     && sent.is_ok()
                                 {
-                                    s.glare_resend = None;
+                                    // Our answer already told them that we do not present.
+                                    s.glare_resend
+                                        .take_if(|retry| retry.change == Change::Share(false));
+                                    s.deferred_changes
+                                        .retain(|change| *change != Change::Share(false));
                                 }
                                 if let Err(error) = adopt_negotiated_share(
                                     &s.current.peer,
