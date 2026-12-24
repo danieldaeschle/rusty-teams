@@ -574,12 +574,12 @@ mod tests {
                             continue;
                         }
                         evaluations.fetch_add(1, Ordering::SeqCst);
+                        let script = command.params["expression"].to_string();
                         command.respond(Ok(if tokio::time::Instant::now() < loaded_at {
                             json!({"exceptionDetails": {"exception": {
                                 "description": format!("SecurityError: {LOADING_DOCUMENT_DENIAL}.")
                             }}})
                         } else {
-                            let script = command.params["expression"].to_string();
                             finished.lock().unwrap().push(script);
                             json!({"result": {"value": crate::test_tab::page_result(200, None)}})
                         }));
