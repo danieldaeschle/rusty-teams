@@ -11,7 +11,7 @@ use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, place_local_rows,
+    diff_keys, forward_sender_ids, latest_day, open_day, place_local_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -1057,7 +1057,15 @@ impl ConversationView {
         if in_feed {
             place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
-            rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
+            // Without the history nobody knows yet whether today already has its line.
+            let opens_days = !built.placeholders && !local.is_empty();
+            let mut last_day = opens_days.then(|| latest_day(&rows, &context)).flatten();
+            for mut row in local {
+                if opens_days && !matches!(row.delivery, Delivery::Scheduled(_)) {
+                    open_day(&mut last_day, &mut row, &context);
+                }
+                rows.push(Row::Message(Box::new(row)));
+            }
         }
         let (mut receipts, receipt_labels) = self.receipts(&records, cx);
         if self.track_receipt_fades(&mut receipts) {

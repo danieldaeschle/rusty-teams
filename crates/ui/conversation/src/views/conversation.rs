@@ -2826,7 +2826,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        DropTarget, HOVER_LEAVE_GRACE, HoverSlot, drop_overlay_text, typing_bottom_offset,
+        DropTarget, HOVER_LEAVE_GRACE, HoverSlot, ViewMode, drop_overlay_text, typing_bottom_offset,
     };
 
     use gpui_kit::test::TestWindowExt as _;
@@ -3073,6 +3073,61 @@ mod tests {
             assert!(!this.is_opening());
             assert!(this.rows.borrow().iter().any(|row| row.key() == "arrived"));
         });
+    }
+
+    /// The line used to come with the copy from the server and pushed the chat up a second time.
+    #[gpui_kit::test]
+    fn the_first_message_of_a_day_has_its_line_while_it_is_sent(cx: &mut TestAppContext) {
+        opens_its_day_while_it_is_sent(false, cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_first_reply_of_a_day_in_a_thread_has_its_line_while_it_is_sent(cx: &mut TestAppContext) {
+        opens_its_day_while_it_is_sent(true, cx);
+    }
+
+    fn opens_its_day_while_it_is_sent(in_thread: bool, cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let store = cx.update(|cx| view.read(cx).app.read(cx).store.clone());
+        let mut sent = store.messages(&chat_id, None, 1).unwrap().remove(0);
+        if in_thread {
+            let root = std::mem::take(&mut sent.message_id);
+            sent.reply_to_id = Some(root.clone());
+            view.update(cx, |view, cx| {
+                view.current.as_mut().unwrap().mode = ViewMode::Thread(root);
+                view.rebuild(false, cx);
+            });
+        }
+        sent.message_id = "sent".into();
+        sent.created_at += chrono::Duration::days(1);
+        let last_line = |cx: &mut TestAppContext| {
+            cx.update(|cx| match view.read(cx).rows.borrow().last() {
+                Some(Row::Message(row)) => (row.key.clone(), row.day_header.clone()),
+                other => panic!("{other:?}"),
+            })
+        };
+        view.update(cx, |view, cx| {
+            let last = view.rows.borrow().last().cloned();
+            let Some(Row::Message(mut sending)) = last else {
+                panic!("{last:?}");
+            };
+            sending.key = "pending-1".into();
+            sending.created_at = sent.created_at;
+            sending.day_header = None;
+            sending.delivery = crate::rows::Delivery::Sending;
+            view.pending.push(*sending);
+            view.rebuild(false, cx);
+        });
+        let (key, line) = last_line(cx);
+        assert_eq!(key, "pending-1");
+        assert!(line.is_some());
+
+        store.upsert_messages(&[sent]).unwrap();
+        view.update(cx, |view, cx| {
+            view.pending.clear();
+            view.rebuild(false, cx);
+        });
+        assert_eq!(last_line(cx), ("sent".into(), line));
     }
 
     #[gpui_kit::test]

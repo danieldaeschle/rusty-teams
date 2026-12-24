@@ -137,6 +137,7 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
                 categories: event.categories.clone(),
                 private: false,
                 repeat_until: None,
+                picked_zone: None,
             },
         },
         original_start: event.start,
@@ -322,6 +323,26 @@ mod tests {
             ..own_meeting()
         };
         assert!(!can_edit(&overnight, &plus_one()));
+    }
+
+    #[test]
+    fn an_edit_of_the_title_keeps_the_optional_people() {
+        let mut meeting = own_meeting();
+        meeting.attendees.push(EventAttendee {
+            name: "Jonas".into(),
+            address: Some("jonas@example.invalid".into()),
+            response: ResponseType::Accepted,
+            required: false,
+        });
+        let edit = edit_for(&meeting, &plus_one());
+        let values = FormValues {
+            subject: "Planning 2".into(),
+            ..edit.original.clone()
+        };
+        let draft = edit.draft_from_form(values, &plus_one(), None).unwrap();
+        assert_eq!(draft.people, edit.original.people);
+        assert_eq!(draft.optional_people, edit.original.optional_people);
+        assert_eq!(draft.optional_people.len(), 1);
     }
 
     #[test]

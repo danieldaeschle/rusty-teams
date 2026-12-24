@@ -362,6 +362,26 @@ pub fn assign_series(rows: &mut [Row]) {
     }
 }
 
+/// A message being sent opens a new day itself. Otherwise the line would only come with the copy
+/// from the server and push the chat up a second time.
+/// `last_day` is the latest day above it, from `latest_day`, and is moved on for the next one.
+pub fn open_day(last_day: &mut Option<NaiveDate>, sending: &mut MessageRow, context: &RowContext) {
+    let day = day_of(sending, context);
+    if last_day.is_none_or(|last_day| last_day < day) {
+        sending.day_header = Some(format::day_label(day, context.today));
+        *last_day = Some(day);
+    }
+}
+
+pub fn latest_day(rows: &[Row], context: &RowContext) -> Option<NaiveDate> {
+    let messages = rows.iter().flat_map(Row::messages);
+    messages.map(|row| day_of(row, context)).max()
+}
+
+fn day_of(row: &MessageRow, context: &RowContext) -> NaiveDate {
+    context.offset.at(row.created_at).date_naive()
+}
+
 impl Row {
     pub fn key(&self) -> &str {
         match self {
@@ -2045,6 +2065,52 @@ mod tests {
             message_row(&own, &translation_context(false)).translation,
             None
         );
+    }
+
+    #[test]
+    fn a_message_being_sent_shows_the_same_day_line_as_its_server_copy() {
+        let last_day_line = |rows: &[Row]| match rows.last() {
+            Some(Row::Message(message)) => message.day_header.clone(),
+            other => panic!("{other:?}"),
+        };
+        let (yesterday, today) = (record("a", None, 23, 6), record("b", None, 0, 7));
+        for (before, sent) in [
+            (vec![yesterday.clone()], today.clone()),
+            (
+                vec![yesterday.clone(), today.clone()],
+                record("c", None, 9, 7),
+            ),
+            (vec![], today.clone()),
+        ] {
+            let mut sending = message_row(&sent, &context());
+            sending.day_header = None;
+            let mut rows = flat_rows(&before, &context(), false);
+            open_day(&mut latest_day(&rows, &context()), &mut sending, &context());
+            rows.push(Row::Message(Box::new(sending)));
+            let delivered = [before, vec![sent]].concat();
+            let delivered = flat_rows(&delivered, &context(), false);
+            assert_eq!(last_day_line(&rows), last_day_line(&delivered));
+        }
+    }
+
+    #[test]
+    fn a_message_that_failed_yesterday_opens_no_day_below_the_ones_of_today() {
+        let rows = flat_rows(&[record("a", None, 9, 7)], &context(), false);
+        let mut failed = message_row(&record("b", None, 9, 6), &context());
+        failed.day_header = None;
+        open_day(&mut latest_day(&rows, &context()), &mut failed, &context());
+        assert_eq!(failed.day_header, None);
+    }
+
+    #[test]
+    fn a_failed_message_of_yesterday_in_between_opens_today_no_second_time() {
+        let (today, failed) = (record("a", None, 9, 7), record("b", None, 9, 6));
+        let mut rows = flat_rows(&[today], &context(), false);
+        rows.push(Row::Message(Box::new(message_row(&failed, &context()))));
+        let mut sending = message_row(&record("c", None, 10, 7), &context());
+        sending.day_header = None;
+        open_day(&mut latest_day(&rows, &context()), &mut sending, &context());
+        assert_eq!(sending.day_header, None);
     }
 
     #[test]

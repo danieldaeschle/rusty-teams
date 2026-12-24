@@ -581,9 +581,9 @@ pub(super) fn watch_cameras(
 /// Previews are taken at the same time by this many threads.
 const SHARE_THUMBNAIL_THREADS: usize = 4;
 
-pub(super) const SHARE_THUMBNAIL_WIDTH: u32 = 320;
+pub(super) const SHARE_THUMBNAIL_WIDTH: u32 = 640;
 
-pub(super) const SHARE_THUMBNAIL_HEIGHT: u32 = 180;
+pub(super) const SHARE_THUMBNAIL_HEIGHT: u32 = 360;
 
 pub(super) fn announce_share(control: &CallControl, source: &ShareSource) {
     control.send(CallUpdate::LocalShare(Some(source.clone())));
