@@ -307,15 +307,20 @@ fn demo_share_sources() -> Vec<ShareSource> {
 fn send_demo_share_sources(control: &CallControl) {
     let sources = demo_share_sources();
     control.send(CallUpdate::ShareSources(sources.clone()));
-    let apps = ["Firefox", "Rusty Teams", "Terminal"];
+    let apps = [
+        ("Firefox", (40, 110, 230)),
+        ("Rusty Teams", (60, 100, 200)),
+        ("Terminal", (90, 90, 90)),
+    ];
     control.send(CallUpdate::ShareApps(
         sources
             .iter()
             .filter(|source| source.kind == ShareKind::Window)
             .zip(apps)
-            .map(|(source, name)| {
+            .map(|(source, (name, (blue, green, red)))| {
                 let name = name.to_owned();
-                (source.id, calling::ShareApp { name, icon: None })
+                let icon = Some(VideoPicture::solid(32, 32, blue, green, red));
+                (source.id, calling::ShareApp { name, icon })
             })
             .collect(),
     ));

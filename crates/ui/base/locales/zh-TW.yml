@@ -764,6 +764,16 @@ calls:
     call_back: "回撥"
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
+  share:
+    entire_screen: "整個螢幕"
+    windows: "視窗"
+    screen_n: "螢幕 %{n}"
+    preview: "預覽"
+    options: "分享選項"
+    grid_view: "格線檢視"
+    list_view: "清單檢視"
+    minimize_preview: "縮小預覽"
+    expand_preview: "展開預覽"
   chrome:
     no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
@@ -778,9 +788,7 @@ calls:
     open_chat: 開啟聊天
     close_chat: 關閉聊天
     share_entire_screen: 分享整個螢幕
-    share_screen_n: "分享螢幕 %{n}"
     share_window: 分享視窗
-    share_window_ellipsis: 分享視窗...
     computer_sound_on: 電腦音效已開啟
     computer_sound_off: 電腦音效已關閉
     sharing_label: "您正在分享：%{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
-    optimize_motion: 針對動作最佳化
+    optimize_motion: "針對影片播放最佳化"
     show_me_over_content: 將我顯示於內容上方
     camera_on_first: 請先開啟攝影機
     noise_suppression: 雜音抑制

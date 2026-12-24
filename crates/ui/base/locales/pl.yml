@@ -764,6 +764,16 @@ calls:
     call_back: "Oddzwoń"
     open_chat: "Otwórz czat"
     remove_speed_dial: "Usuń z szybkiego wybierania"
+  share:
+    entire_screen: "Cały ekran"
+    windows: "Okna"
+    screen_n: "Ekran %{n}"
+    preview: "Podgląd"
+    options: "Opcje udostępniania"
+    grid_view: "Widok siatki"
+    list_view: "Widok listy"
+    minimize_preview: "Zmniejsz podgląd"
+    expand_preview: "Powiększ podgląd"
   chrome:
     video_call: Połączenie wideo
     audio_call: Połączenie audio
@@ -777,9 +787,7 @@ calls:
     open_chat: Otwórz czat
     close_chat: Zamknij czat
     share_entire_screen: Udostępnij cały ekran
-    share_screen_n: "Udostępnij ekran %{n}"
     share_window: Udostępnij okno
-    share_window_ellipsis: Udostępnij okno...
     computer_sound_on: Dźwięk komputera włączony
     computer_sound_off: Dźwięk komputera wyłączony
     sharing_label: "Udostępniasz: %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Nie znaleziono okien
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: Uwzględnij dźwięk komputera
-    optimize_motion: Optymalizuj pod kątem ruchu
+    optimize_motion: "Optymalizuj pod kątem odtwarzania wideo"
     show_me_over_content: Pokaż mnie na mojej zawartości
     camera_on_first: Najpierw włącz kamerę
     noise_suppression: Tłumienie szumów

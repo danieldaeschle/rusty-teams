@@ -764,6 +764,16 @@ calls:
     call_back: Richiama
     open_chat: Apri chat
     remove_speed_dial: Rimuovi dalla composizione rapida
+  share:
+    entire_screen: "Schermo intero"
+    windows: "Finestre"
+    screen_n: "Schermo %{n}"
+    preview: "Anteprima"
+    options: "Opzioni di condivisione"
+    grid_view: "Visualizzazione griglia"
+    list_view: "Visualizzazione elenco"
+    minimize_preview: "Riduci anteprima"
+    expand_preview: "Espandi anteprima"
   chrome:
     video_call: Videochiamata
     audio_call: Chiamata audio
@@ -777,9 +787,7 @@ calls:
     open_chat: Apri la chat
     close_chat: Chiudi la chat
     share_entire_screen: "Condividi l'intero schermo"
-    share_screen_n: "Condividi lo schermo %{n}"
     share_window: Condividi una finestra
-    share_window_ellipsis: Condividi una finestra...
     computer_sound_on: Audio del computer attivato
     computer_sound_off: Audio del computer disattivato
     sharing_label: "Stai condividendo: %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Nessuna finestra trovata
     lobby_waiting: Sei nella sala di attesa...
     include_computer_sound: "Includi l'audio del computer"
-    optimize_motion: Ottimizza per il movimento
+    optimize_motion: "Ottimizza per la riproduzione video"
     show_me_over_content: Mostrami sopra il contenuto
     camera_on_first: Attiva prima la fotocamera
     noise_suppression: Eliminazione del rumore

@@ -764,6 +764,16 @@ calls:
     call_back: "Rappeler"
     open_chat: "Ouvrir la conversation"
     remove_speed_dial: "Retirer de la numérotation rapide"
+  share:
+    entire_screen: "Écran entier"
+    windows: "Fenêtres"
+    screen_n: "Écran %{n}"
+    preview: "Aperçu"
+    options: "Options de partage"
+    grid_view: "Affichage en grille"
+    list_view: "Affichage en liste"
+    minimize_preview: "Réduire l'aperçu"
+    expand_preview: "Agrandir l'aperçu"
   chrome:
     video_call: Appel vidéo
     audio_call: Appel audio
@@ -777,9 +787,7 @@ calls:
     open_chat: Ouvrir la conversation
     close_chat: Fermer la conversation
     share_entire_screen: "Partager tout l'écran"
-    share_screen_n: "Partager l'écran %{n}"
     share_window: Partager une fenêtre
-    share_window_ellipsis: Partager une fenêtre…
     computer_sound_on: "Son de l'ordinateur activé"
     computer_sound_off: "Son de l'ordinateur désactivé"
     sharing_label: "Vous partagez : %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Aucune fenêtre trouvée
     lobby_waiting: En attente dans la salle d'attente…
     include_computer_sound: "Inclure le son de l'ordinateur"
-    optimize_motion: Optimiser pour le mouvement
+    optimize_motion: "Optimiser pour la lecture vidéo"
     show_me_over_content: "Afficher ma vidéo par-dessus mon contenu"
     camera_on_first: "Allumez d'abord votre caméra"
     noise_suppression: Suppression du bruit

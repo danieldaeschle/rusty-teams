@@ -764,6 +764,16 @@ calls:
     call_back: "回拨"
     open_chat: "打开聊天"
     remove_speed_dial: "从快速拨号中移除"
+  share:
+    entire_screen: "整个屏幕"
+    windows: "窗口"
+    screen_n: "屏幕 %{n}"
+    preview: "预览"
+    options: "共享选项"
+    grid_view: "网格视图"
+    list_view: "列表视图"
+    minimize_preview: "缩小预览"
+    expand_preview: "展开预览"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -777,9 +787,7 @@ calls:
     open_chat: 打开聊天
     close_chat: 关闭聊天
     share_entire_screen: 共享整个屏幕
-    share_screen_n: "共享屏幕 %{n}"
     share_window: 共享窗口
-    share_window_ellipsis: 共享窗口…
     computer_sound_on: 计算机声音已开启
     computer_sound_off: 计算机声音已关闭
     sharing_label: "你正在共享：%{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: 未找到窗口
     lobby_waiting: 正在大厅中等待…
     include_computer_sound: 包括计算机声音
-    optimize_motion: 针对动态画面进行优化
+    optimize_motion: "针对视频播放进行优化"
     show_me_over_content: 在共享内容上显示我
     camera_on_first: 请先开启摄像头
     noise_suppression: 噪音抑制

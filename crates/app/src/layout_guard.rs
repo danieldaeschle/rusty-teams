@@ -235,6 +235,9 @@ pub(crate) mod frames {
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
+    use crate::views::share_panel::{
+        SHARE_CONFIRM_TAG, SHARE_LIST_VIEW_TAG, SHARE_PANEL_TAG, SHARE_PREVIEW_TAG,
+    };
     use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
@@ -6895,6 +6898,126 @@ pub(crate) mod frames {
             .unwrap_or_else(|| panic!("{path} missing: the share menu closed"))
     }
 
+    /// Opens the share panel of a call whose sources the app lists itself.
+    fn open_share_panel(
+        cx: &mut TestAppContext,
+    ) -> (VisualTestContext, Entity<AppState>, calling::CallControl) {
+        let (mut call_window, app) = open_share_menu(cx, true);
+        let (handle, control) = call_channel();
+        let source = |id, kind, title: &str| calling::ShareSource {
+            id,
+            kind,
+            title: title.into(),
+        };
+        call_window.simulate_resize(size(px(1280.), px(800.)));
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let call = state.call.as_mut().unwrap();
+                call.commands = handle.commands.clone();
+                call.model
+                    .apply(CallUpdate::SharePicker(calling::SharePicker::List));
+                call.model.apply(CallUpdate::ShareSources(vec![
+                    source(1, calling::ShareKind::Screen, ""),
+                    source(2, calling::ShareKind::Window, "Release notes - Docs"),
+                    source(3, calling::ShareKind::Window, "Standup board"),
+                ]));
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, Some(SHARE_CONFIRM_TAG));
+        (call_window, app, control)
+    }
+
+    fn started_share(control: &mut calling::CallControl) -> Option<u64> {
+        std::iter::from_fn(|| control.try_recv_command()).find_map(|command| match command {
+            calling::CallCommand::StartShare(source) => Some(source.id),
+            _ => None,
+        })
+    }
+
+    const SHARE_WINDOW_CARD: &str = "call-share-panel/window-2";
+
+    /// As in Teams: a click picks, Share starts. The panel closes then.
+    #[gpui_kit::test]
+    fn the_share_panel_shares_the_picked_window(cx: &mut TestAppContext) {
+        let (mut call_window, app, mut control) = open_share_panel(cx);
+        let card = row(&mut call_window, SHARE_WINDOW_CARD);
+        call_window.simulate_click(card.center(), Default::default());
+        collect(&mut call_window, Some(SHARE_CONFIRM_TAG));
+        assert_eq!(started_share(&mut control), None);
+        let share = row(&mut call_window, SHARE_CONFIRM_TAG);
+        call_window.simulate_click(share.center(), Default::default());
+        assert_eq!(started_share(&mut control), Some(2));
+        let open = call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_menu_open);
+        assert!(!open);
+    }
+
+    #[gpui_kit::test]
+    fn the_share_panel_works_with_the_keyboard(cx: &mut TestAppContext) {
+        let (mut call_window, app, mut control) = open_share_panel(cx);
+        call_window.simulate_keystrokes("down right enter");
+        assert_eq!(started_share(&mut control), Some(3));
+        call_window.update(|_, cx| app.update(cx, |state, cx| state.set_call_share_menu(true, cx)));
+        collect(&mut call_window, Some(SHARE_CONFIRM_TAG));
+        call_window.simulate_keystrokes("escape");
+        let open = call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_menu_open);
+        assert!(!open);
+        assert_eq!(started_share(&mut control), None);
+    }
+
+    /// A window that was closed after it was picked must not turn into the screen.
+    #[gpui_kit::test]
+    fn the_share_panel_shares_nothing_when_the_picked_window_is_gone(cx: &mut TestAppContext) {
+        let (mut call_window, app, mut control) = open_share_panel(cx);
+        call_window.simulate_keystrokes("down");
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let call = state.call.as_mut().unwrap();
+                let mut sources = call.model.share_sources.clone();
+                sources.retain(|source| source.id != 2);
+                call.model.apply(CallUpdate::ShareSources(sources));
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, Some(SHARE_CONFIRM_TAG));
+        call_window.simulate_keystrokes("enter");
+        let share = row(&mut call_window, SHARE_CONFIRM_TAG);
+        call_window.simulate_click(share.center(), Default::default());
+        assert_eq!(started_share(&mut control), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_share_panel_stays_inside_a_narrow_call_window(cx: &mut TestAppContext) {
+        let (mut call_window, _app, _control) = open_share_panel(cx);
+        for width in [560., 760., 1280.] {
+            call_window.simulate_resize(size(px(width), px(800.)));
+            collect(&mut call_window, Some(SHARE_CONFIRM_TAG));
+            let panel = row(&mut call_window, SHARE_PANEL_TAG);
+            assert!(
+                panel.left() >= px(0.) && panel.right() <= px(width),
+                "{width}: {panel:?}"
+            );
+            for tag in [
+                SHARE_CONFIRM_TAG,
+                SHARE_PREVIEW_TAG,
+                SHARE_WINDOW_CARD,
+                SHARE_LIST_VIEW_TAG,
+            ] {
+                let part = row(&mut call_window, tag);
+                assert!(
+                    part.left() >= panel.left() && part.right() <= panel.right(),
+                    "{width} {tag}: {part:?} in {panel:?}"
+                );
+            }
+            let card = row(&mut call_window, SHARE_WINDOW_CARD);
+            let preview = row(&mut call_window, SHARE_PREVIEW_TAG);
+            assert!(
+                card.right() < preview.left(),
+                "{width}: {card:?} {preview:?}"
+            );
+        }
+    }
+
     /// A switch in the call's Share menu toggles in place: the menu stays
     /// open, and a second click flips the switch back from the live state.
     #[gpui_kit::test]
@@ -7469,7 +7592,7 @@ pub(crate) mod frames {
             &mut call_window,
             &[
                 "Include computer sound".into(),
-                "Optimize for motion".into(),
+                "Optimize for playing video".into(),
                 "Show me over my content".into(),
             ],
         );

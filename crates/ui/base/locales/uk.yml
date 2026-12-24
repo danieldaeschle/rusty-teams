@@ -764,6 +764,16 @@ calls:
     call_back: "Передзвонити"
     open_chat: "Відкрити чат"
     remove_speed_dial: "Видалити зі швидкого набору"
+  share:
+    entire_screen: "Увесь екран"
+    windows: "Вікна"
+    screen_n: "Екран %{n}"
+    preview: "Попередній перегляд"
+    options: "Параметри демонстрації"
+    grid_view: "Подання сіткою"
+    list_view: "Подання списком"
+    minimize_preview: "Зменшити попередній перегляд"
+    expand_preview: "Розгорнути попередній перегляд"
   chrome:
     video_call: Відеовиклик
     audio_call: Аудіовиклик
@@ -777,9 +787,7 @@ calls:
     open_chat: Відкрити чат
     close_chat: Закрити чат
     share_entire_screen: Демонструвати весь екран
-    share_screen_n: "Демонструвати екран %{n}"
     share_window: Демонструвати вікно
-    share_window_ellipsis: Демонструвати вікно...
     computer_sound_on: Звук комп’ютера ввімкнено
     computer_sound_off: Звук комп’ютера вимкнено
     sharing_label: "Ви демонструєте: %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Вікон не знайдено
     lobby_waiting: Ви у фойє...
     include_computer_sound: Передавати звук комп’ютера
-    optimize_motion: Оптимізувати для руху
+    optimize_motion: "Оптимізувати для відтворення відео"
     show_me_over_content: Показувати мене поверх вмісту
     camera_on_first: Спершу ввімкніть камеру
     noise_suppression: Придушення шуму

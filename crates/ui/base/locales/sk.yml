@@ -764,6 +764,16 @@ calls:
     call_back: "Zavolať späť"
     open_chat: "Otvoriť chat"
     remove_speed_dial: "Odstrániť z rýchlej voľby"
+  share:
+    entire_screen: "Celá obrazovka"
+    windows: "Okná"
+    screen_n: "Obrazovka %{n}"
+    preview: "Ukážka"
+    options: "Možnosti zdieľania"
+    grid_view: "Zobrazenie mriežky"
+    list_view: "Zobrazenie zoznamu"
+    minimize_preview: "Zmenšiť ukážku"
+    expand_preview: "Zväčšiť ukážku"
   chrome:
     video_call: Videohovor
     audio_call: Zvukový hovor
@@ -777,9 +787,7 @@ calls:
     open_chat: Otvoriť chat
     close_chat: Zavrieť chat
     share_entire_screen: Zdieľať celú obrazovku
-    share_screen_n: "Zdieľať obrazovku %{n}"
     share_window: Zdieľať okno
-    share_window_ellipsis: Zdieľať okno...
     computer_sound_on: Zvuk počítača zapnutý
     computer_sound_off: Zvuk počítača vypnutý
     sharing_label: "Zdieľate: %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Nenašli sa žiadne okná
     lobby_waiting: Čaká sa v čakárni...
     include_computer_sound: Zahrnúť zvuk počítača
-    optimize_motion: Optimalizovať pre pohyb
+    optimize_motion: "Optimalizovať na prehrávanie videa"
     show_me_over_content: Zobraziť ma nad zdieľaným obsahom
     camera_on_first: Najprv zapnite kameru
     noise_suppression: Potlačenie šumu
