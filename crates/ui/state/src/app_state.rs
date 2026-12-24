@@ -112,6 +112,8 @@ pub enum AppEvent {
     Sidebar,
     Activity,
     Selection,
+    /// The channel already open was picked again in the sidebar: its posts show again.
+    ChannelPicked(String),
     ChatRekeyed {
         old_id: String,
         new_id: String,
@@ -2676,6 +2678,17 @@ impl AppState {
         self.refresh_live_meeting(&conversation_id, cx);
         self.refresh_language_stamps(&conversation_id, cx);
         self.refresh_partner_absence(&conversation_id, cx);
+    }
+
+    /// A click on a channel in the sidebar. A click on the channel already open also leaves an
+    /// open post, as in Teams, where picking the same channel shows its posts again.
+    pub fn select_channel_from_sidebar(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let selection = Selection::Channel(channel_id.to_owned());
+        let again = !self.new_chat && self.selection.as_ref() == Some(&selection);
+        self.select(selection, cx);
+        if again {
+            cx.emit(AppEvent::ChannelPicked(channel_id.to_owned()));
+        }
     }
 
     fn rekey_chat(

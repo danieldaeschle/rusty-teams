@@ -1189,6 +1189,15 @@ impl ConversationView {
     ) {
         match event {
             AppEvent::Selection if self.pinned => {}
+            AppEvent::ChannelPicked(channel_id) => {
+                let in_post = self.current.as_ref().is_some_and(|current| {
+                    matches!(current.mode, ViewMode::Thread(_))
+                        && current.selection.conversation_id() == channel_id
+                });
+                if in_post && !self.pinned && self.pinned_thread.is_none() {
+                    self.back_to_threads(cx);
+                }
+            }
             AppEvent::ChatRekeyed {
                 old_id,
                 new_id,

@@ -1969,8 +1969,10 @@ impl SidebarView {
             )
             .when(live, |row| row.child(live_camera()))
             .on_click(move |_, _, cx| {
-                let selection = selection.clone();
-                state.update(cx, |state, cx| state.select(selection, cx));
+                let channel_id = selection.conversation_id();
+                state.update(cx, |state, cx| {
+                    state.select_channel_from_sidebar(channel_id, cx)
+                });
             })
             .context_menu(move |popup, window, cx| {
                 channel_menu(
@@ -2289,8 +2291,10 @@ impl SidebarView {
             .children(badge.map(mention_badge))
             .when(live, |row| row.child(live_camera()))
             .on_click(move |_, _, cx| {
-                let selection = selection.clone();
-                state.update(cx, |state, cx| state.select(selection, cx));
+                let channel_id = selection.conversation_id();
+                state.update(cx, |state, cx| {
+                    state.select_channel_from_sidebar(channel_id, cx)
+                });
             })
             .context_menu(move |popup, window, cx| {
                 channel_menu(
