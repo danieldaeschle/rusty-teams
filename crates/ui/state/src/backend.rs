@@ -1285,6 +1285,7 @@ async fn realtime_loop(
                                 }
                                 if action.refresh_presence {
                                     tokio::spawn(refresh_presence_until_done(
+                                        next_presence_pass(&presence_pass),
                                         presence_pass,
                                         "wake",
                                         move || {
@@ -1346,6 +1347,7 @@ async fn realtime_loop(
                                 // statuses pushed while we where down are gone, read them again
                                 let engine = engine.clone();
                                 tokio::spawn(refresh_presence_until_done(
+                                    next_presence_pass(&presence_pass),
                                     presence_pass.clone(),
                                     "reconnect",
                                     move || {
@@ -1647,6 +1649,12 @@ fn realtime_retry(failed_starts: u32) -> Duration {
     crate::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
 }
 
+/// The number of a new presence refresh pass, taken when it is spawned: a loop that ends before
+/// the task first runs still ends it.
+fn next_presence_pass(pass: &AtomicU64) -> u64 {
+    pass.fetch_add(1, Ordering::SeqCst) + 1
+}
+
 /// Ends every presence refresh retry of a realtime loop once that loop is gone.
 struct EndPresenceRetries(Arc<AtomicU64>);
 
@@ -1661,6 +1669,7 @@ impl Drop for EndPresenceRetries {
 /// that ended still red, until each person changes again: so it runs again, with a growing wait,
 /// until it works, a newer pass or the end of the realtime loop takes over, or the attempts run out.
 async fn refresh_presence_until_done<F, Fut>(
+    mine: u64,
     pass: Arc<AtomicU64>,
     after: &'static str,
     mut refresh: F,
@@ -1668,7 +1677,6 @@ async fn refresh_presence_until_done<F, Fut>(
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = teams_core::Result<()>>,
 {
-    let mine = pass.fetch_add(1, Ordering::SeqCst) + 1;
     let mut failures = 0u32;
     while pass.load(Ordering::SeqCst) == mine {
         let Err(error) = refresh().await else {
@@ -2698,7 +2706,7 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
         let started = Instant::now();
-        refresh_presence_until_done(Arc::new(AtomicU64::new(0)), "reconnect", move || {
+        refresh_presence_until_done(1, Arc::new(AtomicU64::new(1)), "reconnect", move || {
             let call = counted.fetch_add(1, Ordering::SeqCst);
             async move { if call < 2 { refused() } else { Ok(()) } }
         })
@@ -2713,6 +2721,7 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
         let older = tokio::spawn(refresh_presence_until_done(
+            next_presence_pass(&pass),
             pass.clone(),
             "reconnect",
             move || {
@@ -2724,7 +2733,8 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(pass.load(Ordering::SeqCst), 1);
-        refresh_presence_until_done(pass, "wake", || async { Ok(()) }).await;
+        refresh_presence_until_done(next_presence_pass(&pass), pass, "wake", || async { Ok(()) })
+            .await;
         older.await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
@@ -2735,10 +2745,15 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
         let guard = EndPresenceRetries(pass.clone());
-        let retry = tokio::spawn(refresh_presence_until_done(pass, "reconnect", move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-            async { refused() }
-        }));
+        let retry = tokio::spawn(refresh_presence_until_done(
+            next_presence_pass(&pass),
+            pass,
+            "reconnect",
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            },
+        ));
         while calls.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
@@ -2748,10 +2763,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_loop_that_ends_before_its_retry_first_runs_still_ends_it() {
+        let pass = Arc::new(AtomicU64::new(0));
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let guard = EndPresenceRetries(pass.clone());
+        let retry =
+            refresh_presence_until_done(next_presence_pass(&pass), pass, "reconnect", move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            });
+        drop(guard);
+        retry.await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_error_that_lasts_stops_the_retries() {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
-        refresh_presence_until_done(Arc::new(AtomicU64::new(0)), "reconnect", move || {
+        refresh_presence_until_done(1, Arc::new(AtomicU64::new(1)), "reconnect", move || {
             counted.fetch_add(1, Ordering::SeqCst);
             async { refused() }
         })
