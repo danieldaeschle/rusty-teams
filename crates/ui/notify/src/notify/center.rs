@@ -635,8 +635,9 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
-    pub fn forget_org(&mut self, state: &Entity<AppState>) {
+    pub fn forget_org(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.sources.retain(|source| source.state != *state);
+        self.refresh_badge(cx);
     }
 
     /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.
@@ -664,13 +665,13 @@ impl NotificationCenter {
                 // The quiet call banner warns while a call is in progress.
                 cx.notify();
             }
-            AppEvent::Sidebar if *source != self.app => self.on_listed_chats(source, cx),
-            _ if *source != self.app => {}
-            AppEvent::Selection => self.on_selection(cx),
+            // The dot of the tray also counts the mentions of the other orgs.
             AppEvent::Sidebar => {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
+            _ if *source != self.app => {}
+            AppEvent::Selection => self.on_selection(cx),
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
@@ -780,13 +781,9 @@ impl NotificationCenter {
             my_user_id.as_deref(),
             &state.late_arrivals,
         );
-        if found.is_empty() {
-            return;
-        }
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
-        self.refresh_badge(cx);
     }
 
     fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
@@ -3153,10 +3150,16 @@ mod tests {
 
     use std::collections::HashSet;
 
-    use gpui_kit::{WindowBackgroundAppearance, WindowKind};
+    use std::sync::Arc;
 
-    use super::{Slot, WorkArea, popup_options, preview_lines, unread_conversation_ids};
-    use store::Sidebar;
+    use gpui_kit::{App, AppContext as _, TestAppContext, WindowBackgroundAppearance, WindowKind};
+
+    use super::{
+        ActivityCenter, AppEvent, AppState, NotificationCenter, Slot, WorkArea, popup_options,
+        preview_lines, unread_conversation_ids,
+    };
+    use crate::app_state::Mode;
+    use store::{Sidebar, Store};
 
     #[test]
     fn toast_windows_ask_for_a_transparent_background() {
@@ -3350,6 +3353,46 @@ mod tests {
             unread_conversation_ids(&sidebar),
             HashSet::from(["a", "ch"])
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_tray_dot_goes_away_with_the_mentions_of_every_org(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let org = |cx: &mut App| {
+                let store = Arc::new(Store::open_in_memory().unwrap());
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                cx.new(|_| AppState::new(store, mode))
+            };
+            let (shown, other) = (org(cx), org(cx));
+            other.update(cx, |state, _| state.sidebar = sidebar());
+            let activity = cx.new(|cx| ActivityCenter::new(shown.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(shown, activity, window, cx));
+            center.update(cx, |center, cx| {
+                center.watch_org(&other, cx);
+                center.unread_mentions.insert("a".into());
+                center.refresh_badge(cx);
+                assert!(center.shown_mention_dot, "not read yet");
+            });
+            other.update(cx, |state, _| state.sidebar.chats[0].unread = false);
+            center.update(cx, |center, cx| {
+                center.on_app_event(&other, &AppEvent::Sidebar, cx);
+                assert!(!center.shown_mention_dot);
+            });
+
+            other.update(cx, |state, _| state.sidebar = sidebar());
+            center.update(cx, |center, cx| {
+                center.unread_mentions.insert("a".into());
+                center.refresh_badge(cx);
+                assert!(center.shown_mention_dot);
+                center.forget_org(&other, cx);
+                assert!(!center.shown_mention_dot, "the org is closed");
+            });
+        });
     }
 
     #[gpui_kit::test]

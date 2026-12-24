@@ -401,7 +401,7 @@ impl LoadedOrgs {
             self.show_state(self.home.clone(), None, cx);
         }
         if let Some(center) = crate::views::shell::notification_center(cx) {
-            center.update(cx, |center, _| center.forget_org(&guest.state));
+            center.update(cx, |center, cx| center.forget_org(&guest.state, cx));
         }
         cx.emit(LoadedOrgsEvent::Closed(guest.state.clone()));
         crate::views::shell::forget_org_parts(&guest.state, cx);
