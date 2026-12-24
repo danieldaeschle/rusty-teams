@@ -58,12 +58,26 @@ pub fn app_icon_image(icon: AppIcon) -> Arc<Image> {
     cached_icon(icon, false)
 }
 
+// Original, current account accent and its settings preview.
+type IconSlot = Option<(AppIcon, Arc<Image>)>;
+thread_local! {
+    static IMAGES: std::cell::RefCell<[IconSlot; 3]> = const { std::cell::RefCell::new([None,None,None]) };
+}
+
+/// GPUI caches decoded assets separately from the encoded images in these slots.
+pub(crate) fn discard_old_icons(accent: AppIcon, cx: &mut App) {
+    IMAGES.with_borrow_mut(|images| {
+        for slot in &mut images[1..] {
+            if slot.as_ref().is_some_and(|(key, _)| *key != accent)
+                && let Some((_, image)) = slot.take()
+            {
+                ImageSource::Image(image).remove_asset(cx);
+            }
+        }
+    });
+}
+
 fn cached_icon(icon: AppIcon, preview: bool) -> Arc<Image> {
-    // Keep only the original, the current accent and its settings preview.
-    type Slot = Option<(AppIcon, Arc<Image>)>;
-    thread_local! {
-        static IMAGES: std::cell::RefCell<[Slot; 3]> = const { std::cell::RefCell::new([None,None,None]) };
-    }
     IMAGES.with_borrow_mut(|images| {
         let slot = &mut images[if preview {
             2
@@ -76,11 +90,7 @@ fn cached_icon(icon: AppIcon, preview: bool) -> Arc<Image> {
             return image.clone();
         }
         let bytes = if preview {
-            let mut bytes = std::io::Cursor::new(Vec::new());
-            split_icon_preview(icon)
-                .write_to(&mut bytes, ::image::ImageFormat::Png)
-                .expect("encode app icon preview");
-            bytes.into_inner()
+            icon.preview_png().unwrap_or_else(|_| icon.png().to_vec())
         } else {
             icon.png().to_vec()
         };
@@ -93,26 +103,6 @@ fn cached_icon(icon: AppIcon, preview: bool) -> Arc<Image> {
 /// The diagonal bands are a settings illustration. The desktop uses one colour.
 pub fn app_icon_preview(icon: AppIcon) -> Arc<Image> {
     cached_icon(icon, true)
-}
-
-fn split_icon_preview(icon: AppIcon) -> ::image::RgbaImage {
-    let decode = |icon: AppIcon| {
-        ::image::load_from_memory(&icon.png())
-            .expect("app icon")
-            .into_rgba8()
-    };
-    let left = decode(AppIcon::Accent(0x1bb795));
-    let right = decode(AppIcon::Accent(0x8962e8));
-    let mut preview = decode(icon);
-    let width = preview.width();
-    for (x, y, pixel) in preview.enumerate_pixels_mut() {
-        if x + y < width * 3 / 4 {
-            *pixel = left[(x, y)];
-        } else if x + y >= width * 5 / 4 {
-            *pixel = right[(x, y)];
-        }
-    }
-    preview
 }
 
 fn mode_pill(label: String) -> Div {
@@ -522,14 +512,23 @@ impl RenderOnce for TitleBarRow {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn app_icon_preview_shows_the_account_accent_in_the_middle() {
-        let icon = AppIcon::Accent(0x1984eb);
-        let preview = super::split_icon_preview(icon);
-        let source = ::image::load_from_memory(&icon.png()).unwrap().into_rgba8();
-        assert_eq!(preview[(128, 90)], source[(128, 90)]);
-        assert_ne!(preview[(70, 70)], source[(70, 70)]);
-        assert_ne!(preview[(180, 180)], source[(180, 180)]);
+    #[gpui_kit::test]
+    fn app_icon_cache_releases_old_accents(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let a = AppIcon::Accent(0x1984eb);
+            let b = AppIcon::Accent(0xab341a);
+            let first = super::app_icon_image(a);
+            let preview = super::app_icon_preview(a);
+            super::discard_old_icons(a, cx);
+            assert!(std::sync::Arc::ptr_eq(&first, &super::app_icon_image(a)));
+            assert!(std::sync::Arc::ptr_eq(
+                &preview,
+                &super::app_icon_preview(a)
+            ));
+            super::discard_old_icons(b, cx);
+            assert_eq!(std::sync::Arc::strong_count(&first), 1);
+            assert_eq!(std::sync::Arc::strong_count(&preview), 1);
+        });
     }
 
     use crate::i18n::tr;

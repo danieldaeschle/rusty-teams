@@ -74,6 +74,7 @@ fn store_settings(settings: AppearanceSettings, store: &Store, cx: &mut App) {
 
 fn store_settings_in_memory(settings: AppearanceSettings, cx: &mut App) {
     let system = system(cx);
+    crate::views::title_bar::discard_old_icons(settings.scheme_icon(), cx);
     cx.set_global(ActiveAppearance { settings, system });
 }
 
