@@ -4096,6 +4096,8 @@ pub(super) mod tests {
 
     #[gpui_kit::test]
     fn requested_changes_that_waited_when_the_app_ended_are_sent_once(cx: &mut TestAppContext) {
+        // The agents it starts run on other threads.
+        cx.executor().allow_parking();
         // Waiting in its session, or in one whose terminal may have started; and that again, but
         // the draft waits for no changes any more, or an agent had them since.
         for (may_be_in_terminal, answered) in [
@@ -4137,7 +4139,7 @@ pub(super) mod tests {
             if answered == Some("replaced") {
                 store.set_meta("mcp.revisions", "{}").unwrap();
             }
-            cx.update(|cx| {
+            let runs = cx.update(|cx| {
                 crate::agent_api::init(store.clone(), false, cx);
                 let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
                 let runs = cx.new(|cx| AgentRuns::new(app, cx));
@@ -4168,7 +4170,9 @@ pub(super) mod tests {
                         assert_eq!(sent, Some(&vec![held]));
                     }
                 });
+                runs
             });
+            wait_for_agents(cx, &runs);
         }
     }
 
@@ -4176,6 +4180,8 @@ pub(super) mod tests {
     /// with the Teams tools may have acted on them before the app ended, or before it failed.
     #[gpui_kit::test]
     fn requested_changes_an_acp_agent_may_have_acted_on_wait_for_retry(cx: &mut TestAppContext) {
+        // The agents it starts run on other threads.
+        cx.executor().allow_parking();
         for case in [
             "starting", "failed", "stopped", "working", "no tools", "answered",
         ] {
@@ -4285,6 +4291,7 @@ pub(super) mod tests {
                     }
                 })
             });
+            wait_for_agents(cx, &runs);
         }
     }
 
@@ -6719,6 +6726,18 @@ pub(super) mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the run did not finish");
+    }
+
+    /// No agent goes on when the test ends: its task would wake a scheduler that is gone.
+    fn wait_for_agents(cx: &mut TestAppContext, runs: &Entity<AgentRuns>) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.update(|cx| runs.read(cx).stops.is_empty()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("an agent did not end");
     }
 
     #[cfg(unix)]
