@@ -81,6 +81,10 @@ impl System for Fake {
         BASE + self.started * SECOND
     }
 
+    fn now(&mut self) -> u64 {
+        BASE + 5_000 * SECOND
+    }
+
     fn hold(&mut self, process: &Seen) -> Option<Seen> {
         self.runs.contains(process).then_some(*process)
     }
@@ -468,10 +472,12 @@ fn a_windows_stop_goes_by_what_was_left_until_windows_started_again() {
     let saw = |process| LeftRunning {
         seen: vec![seen(process)],
         unseen_since: None,
+        not_looked_since: None,
     };
     let unseen = || LeftRunning {
         seen: Vec::new(),
         unseen_since: Some(BASE + 500 * SECOND),
+        not_looked_since: None,
     };
     type Case<'a> = (&'a [(u32, u32, u64)], u64, LeftRunning, bool, &'a [u32]);
     let cases: &[Case] = &[
@@ -518,6 +524,31 @@ fn a_windows_stop_goes_by_what_was_left_until_windows_started_again() {
             if left.unseen_since.is_some() && !stopped {
                 assert_eq!(result.unwrap_err().unseen_since, left.unseen_since);
             }
+        }
+    }
+}
+
+/// The launcher 100 and its child 200 exit after a stop that could not look, and 300 goes on.
+#[test]
+fn a_windows_stop_that_could_not_look_holds_the_next_one_once_the_process_is_gone() {
+    let tree = [(100, 4, 100), (200, 100, 200), (300, 200, 300)];
+    for (still_there, again) in [(false, false), (false, true), (true, false)] {
+        let mut fake = Fake::of(&tree);
+        fake.looks_fail = true;
+        assert!(!stop(&by_start(), 0, &mut fake));
+        fake.looks_fail = false;
+        if !still_there {
+            fake.runs.drain(..2);
+        }
+        assert_eq!(stop(&by_start(), 0, &mut fake), still_there);
+        // Found, all of the tree is ended. Not found, 300 may be anyone's.
+        assert_eq!(fake.ids(), if still_there { vec![] } else { vec![300] });
+        if again {
+            fake.runs.clear();
+            assert!(!stop(&by_start(), 0, &mut fake));
+            // Only a start of Windows since then tells that nothing is left.
+            fake.started = 6_000;
+            assert!(stop(&by_start(), 0, &mut fake));
         }
     }
 }

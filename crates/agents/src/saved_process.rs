@@ -67,6 +67,11 @@ pub struct LeftRunning {
     /// The file time at which a stop failed without seeing what was left. Only a start of Windows
     /// since then shows that nothing is.
     unseen_since: Option<u64>,
+    /// The file time at which a stop could not look at the system at all. One that finds the
+    /// process itself sees as much as that one would have. When the process is gone by then, what
+    /// it left cannot be found, and this counts as `unseen_since`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    not_looked_since: Option<u64>,
 }
 
 impl LeftRunning {
@@ -75,6 +80,7 @@ impl LeftRunning {
         Self {
             seen: Vec::new(),
             unseen_since: Some(crate::invocation::file_time(at)),
+            not_looked_since: None,
         }
     }
 }
@@ -97,6 +103,7 @@ pub(crate) fn left_among(ids: impl Fn() -> Option<Vec<u32>>) -> LeftRunning {
         |seen| LeftRunning {
             seen,
             unseen_since: None,
+            not_looked_since: None,
         },
     )
 }
@@ -187,6 +194,10 @@ trait System {
     fn look(&mut self) -> Option<Vec<Seen>>;
     /// When the system started, by its clock of now.
     fn started(&mut self) -> u64;
+    /// The time, by the same clock.
+    fn now(&mut self) -> u64 {
+        crate::invocation::file_time(SystemTime::now())
+    }
     /// `None` when `process` is gone or may not be ended by this app.
     fn hold(&mut self, process: &Seen) -> Option<Self::Held>;
     /// Whether the command line of `process` names `session_id`. `None` when it cannot be read.
@@ -203,7 +214,11 @@ impl SavedProcess {
     /// it. `Ok` once none of them runs, otherwise what the next stop has to know.
     fn end<S: System>(&self, left: &LeftRunning, system: &mut S) -> Result<(), LeftRunning> {
         let Some(all) = look_in_time(system) else {
-            return Err(left.clone());
+            let mut left = left.clone();
+            if left == LeftRunning::default() {
+                left.not_looked_since = Some(system.now());
+            }
+            return Err(left);
         };
         let app = system.app_id();
         // Nothing from before Windows last started runs, and its id says nothing now.
@@ -218,13 +233,28 @@ impl SavedProcess {
         let unseen_since = left
             .unseen_since
             .filter(|at| !before_last_start(*at, &all, system));
-        match (self.end_seen(&known, &all, system), unseen_since) {
-            (Ok(()), None) => Ok(()),
-            (ended, unseen_since) => Err(LeftRunning {
-                seen: ended.err().unwrap_or_default(),
-                unseen_since,
-            }),
+        let not_looked_since = left
+            .not_looked_since
+            .filter(|_| !self.is_found(&all, system))
+            .filter(|at| !before_last_start(*at, &all, system));
+        let ended = self.end_seen(&known, &all, system);
+        if ended.is_ok() && unseen_since.is_none() && not_looked_since.is_none() {
+            return Ok(());
         }
+        Err(LeftRunning {
+            seen: ended.err().unwrap_or_default(),
+            unseen_since,
+            not_looked_since,
+        })
+    }
+
+    /// The process itself runs, and nothing else can have its id.
+    fn is_found<S: System>(&self, all: &[Seen], system: &mut S) -> bool {
+        holder_of(self.process_id, all).is_some_and(|holder| match &self.mark {
+            SavedMark::Start(start) => holder.start == *start,
+            SavedMark::SessionId(session_id) => system.names(holder, session_id) == Some(true),
+            SavedMark::Unknown => false,
+        })
     }
 
     /// [`Self::end`] for what this stop sees, `all` at first, and for `known`. Otherwise those of

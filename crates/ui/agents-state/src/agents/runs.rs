@@ -2169,8 +2169,9 @@ impl AgentRuns {
             run.launch_session_id = Some(run.session_id.clone());
             run.launched_as = Some(launched_as);
         }
-        // Saved before the process exists, so a crash right after the start still knows how to
-        // stop it.
+        // Saved before the process exists: an agent in WSL is found by its marker, also after an
+        // app that ended right after the start. One on this computer is known once its id is
+        // saved, with its first report (ADR 0074 on what that leaves).
         if let Err(outcome) = self.persist_carried(run_id, cx) {
             self.finish(run_id, Some(outcome), cx);
             return;
