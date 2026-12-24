@@ -90,6 +90,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// Without a query the search field names the person whose messages the page shows.
+    pub fn set_search_person(&mut self, from: Option<(String, String)>, cx: &mut Context<Self>) {
+        if let Some(page) = &mut self.search_page {
+            page.from = from;
+            cx.notify();
+        }
+    }
+
     pub fn show_search_tab(&mut self, tab: SearchTab, cx: &mut Context<Self>) {
         if let Some(page) = &mut self.search_page {
             page.tab = tab;

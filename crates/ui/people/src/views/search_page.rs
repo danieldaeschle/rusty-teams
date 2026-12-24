@@ -32,7 +32,7 @@ use crate::runtime;
 use crate::theme;
 use app_ui_kit::channel_tabs::tab_label;
 use app_ui_kit::scroll_edge::with_top_edge;
-use app_widgets::search_filters::{DateRange, Sender};
+use app_widgets::search_filters::{DateRange, Sender, bare_user_id};
 use state::search_page::{SearchPage, SearchTab};
 
 pub const SEARCH_PAGE_TAG: &str = "shell/islands/main/search-page";
@@ -177,7 +177,20 @@ impl SearchPageView {
 
     fn change_filters(&mut self, change: impl FnOnce(&mut Filters), cx: &mut Context<Self>) {
         change(&mut self.filters);
+        self.name_sender_on_page(cx);
         self.search(cx);
+    }
+
+    /// The person in the search field follows the filter.
+    fn name_sender_on_page(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.page.as_mut().filter(|page| page.query.is_empty()) else {
+            return;
+        };
+        let sender = self.filters.from.clone();
+        page.from = sender.map(|sender| (sender.user_id, sender.name));
+        let from = page.from.clone();
+        self.app
+            .update(cx, |state, cx| state.set_search_person(from, cx));
     }
 
     /// The filter bar belongs to the messages tab, so the others search without it.
@@ -810,16 +823,23 @@ impl SearchPageView {
     }
 
     fn note(&self, is_empty: bool) -> Option<String> {
-        let query = self.page.as_ref().map_or("", |page| page.query.as_str());
         match self.status {
             Status::Loading => Some(tr("state.find.loading")),
             Status::Failed => Some(tr("state.find.load_error")),
-            Status::Ready if !is_empty => None,
-            Status::Ready if self.filters_in_use().is_active() => {
-                Some(tr_with("state.find.no_results_filters", &[("term", query)]))
-            }
-            Status::Ready if query.is_empty() => None,
-            Status::Ready => Some(tr_with("search_page.no_results", &[("term", query)])),
+            Status::Ready => is_empty.then(|| self.empty_note()),
+        }
+    }
+
+    fn empty_note(&self) -> String {
+        let query = self.page.as_ref().map_or("", |page| page.query.as_str());
+        let filters = self.filters_in_use();
+        let person = filters.from.as_ref().map_or("", |from| &from.name);
+        let term = if query.is_empty() { person } else { query };
+        match (term.is_empty(), filters.is_active()) {
+            (true, true) => tr("composer.slash.no_results"),
+            (true, false) => tr("switcher.placeholder"),
+            (false, true) => tr_with("state.find.no_results_filters", &[("term", term)]),
+            (false, false) => tr_with("search_page.no_results", &[("term", term)]),
         }
     }
 
@@ -891,18 +911,14 @@ fn cached_messages(
     conversations: &HashMap<String, (String, Selection)>,
     my_id: Option<&str>,
 ) -> Vec<SearchHit> {
-    let from = filters.from.as_ref().map_or("", |from| from.name.as_str());
-    let senders = from.split_whitespace().map(|word| format!("from:{word}"));
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(str::to_owned)
-        .chain(senders)
-        .collect();
-    let terms = words.join(" ");
-    let found = if query.is_empty() {
-        store.search_messages(&terms, None, CACHED_MESSAGES)
-    } else {
-        store.best_messages(&terms, CACHED_MESSAGES)
+    let sender = filters
+        .from
+        .as_ref()
+        .map(|from| bare_user_id(&from.user_id));
+    let found = match sender {
+        Some(sender) if query.is_empty() => store.messages_from(&sender, CACHED_MESSAGES),
+        Some(sender) => store.best_messages_from(&sender, query, CACHED_MESSAGES),
+        None => store.best_messages(query, CACHED_MESSAGES),
     };
     let mut hits = found.unwrap_or_default();
     if filters.is_active() {
@@ -917,6 +933,11 @@ fn cached_messages(
                 .and_then(|mut found| found.remove(&hit.message_id));
             filters.admits(hit, record.as_ref(), selection, my_id, today())
         });
+    }
+    if let Some(from) = &filters.from {
+        for hit in &mut hits {
+            hit.sender_name.get_or_insert_with(|| from.name.clone());
+        }
     }
     hits
 }
@@ -1128,5 +1149,125 @@ mod tests {
             assert_eq!(view.rows(SearchTab::Messages, cx).len(), 2);
             assert!(!view.has_more());
         });
+    }
+
+    fn person(name: &str) -> Sender {
+        Sender {
+            user_id: format!("8:orgid:{}", name.to_uppercase()),
+            name: name.into(),
+        }
+    }
+
+    fn open_person(app: &Entity<AppState>, name: &str, cx: &mut TestAppContext) {
+        let Sender { user_id, name } = person(name);
+        app.update(cx, |state, cx| {
+            state.open_messages_from(&user_id, &name, cx)
+        });
+    }
+
+    fn listed(view: &Entity<SearchPageView>, cx: &mut TestAppContext) -> Vec<String> {
+        cx.run_until_parked();
+        view.update(cx, |view, cx| names(view, view.tab(), cx))
+    }
+
+    fn page_label(app: &Entity<AppState>, cx: &mut TestAppContext) -> Option<String> {
+        app.read_with(cx, |state, _| state.search_page.as_ref()?.label())
+    }
+
+    #[gpui_kit::test]
+    fn cached_messages_of_a_person_need_no_matching_name(cx: &mut TestAppContext) {
+        let (app, view) = open_page(cx);
+        let minutes_ago = |minutes| chrono::Utc::now() - chrono::Duration::minutes(minutes);
+        let renamed = MessageRecord {
+            sender_name: Some("Annika Maiden".into()),
+            created_at: minutes_ago(5),
+            ..message("renamed", "Ann")
+        };
+        let nameless = MessageRecord {
+            sender_name: None,
+            created_at: minutes_ago(9),
+            ..message("nameless", "Ann")
+        };
+        let namesake = MessageRecord {
+            sender_name: Some("Ann".into()),
+            ..message("namesake", "Other")
+        };
+        let store = app.read_with(cx, |state, _| state.store.clone());
+        store
+            .upsert_messages(&[renamed, nameless, namesake])
+            .unwrap();
+        open_person(&app, "Ann", cx);
+        assert_eq!(listed(&view, cx), ["1", "renamed", "nameless"]);
+        view.read_with(cx, |view, _| {
+            let names = view.local_messages.iter().map(|hit| hit.author.as_str());
+            assert_eq!(names.collect::<Vec<_>>(), ["Ann", "Annika Maiden", "Ann"]);
+        });
+
+        app.update(cx, |state, cx| {
+            state.open_search_page("budget", SearchTab::Messages, cx)
+        });
+        assert_eq!(listed(&view, cx).len(), 5);
+        view.update(cx, |view, cx| {
+            view.change_filters(|filters| filters.from = Some(person("Ann")), cx)
+        });
+        let mut with_query = listed(&view, cx);
+        with_query.sort();
+        assert_eq!(with_query, ["1", "nameless", "renamed"]);
+        assert_eq!(page_label(&app, cx).as_deref(), Some("budget"));
+    }
+
+    #[gpui_kit::test]
+    fn the_search_field_names_the_person_of_the_filter(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (app, view) = open_page(cx);
+        open_person(&app, "Ben", cx);
+        assert_eq!(listed(&view, cx), ["2"]);
+        let change = |change: fn(&mut super::Filters), cx: &mut TestAppContext| {
+            view.update(cx, |view, cx| view.change_filters(change, cx));
+            let rows = listed(&view, cx);
+            let note = view.read_with(cx, |view, _| view.empty_note());
+            (rows, page_label(&app, cx), note)
+        };
+        let (rows, label, _) = change(|filters| filters.from = Some(person("Ann")), cx);
+        assert_eq!((rows, label), (vec!["1".into()], Some("from:Ann".into())));
+        let (rows, label, note) = change(|filters| filters.kind = Some(Kind::Channel), cx);
+        assert!(rows.is_empty() && note.contains("'Ann'"), "{note}");
+        assert_eq!(label.as_deref(), Some("from:Ann"));
+        let (_, label, note) = change(|filters| filters.from = None, cx);
+        assert_eq!((label, note.as_str()), (None, "No results"));
+        let (_, label, note) = change(|filters| *filters = Default::default(), cx);
+        assert_eq!(label, None);
+        assert!(note.starts_with("Look for people"), "{note}");
+
+        open_person(&app, "Ben", cx);
+        assert_eq!(
+            listed(&view, cx),
+            ["2"],
+            "the chip of the first person again"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_person_stays_between_tabs_and_goes_with_a_typed_search(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (app, view) = open_page(cx);
+        open_person(&app, "Ann", cx);
+        for (tab, rows) in [
+            (SearchTab::All, vec![]),
+            (SearchTab::People, vec![]),
+            (SearchTab::Messages, vec!["1"]),
+        ] {
+            app.update(cx, |state, cx| state.show_search_tab(tab, cx));
+            assert_eq!(listed(&view, cx), rows, "{tab:?}");
+            view.read_with(cx, |view, _| {
+                let nothing_searched = view.empty_note().starts_with("Look for people");
+                assert_eq!(nothing_searched, tab != SearchTab::Messages, "{tab:?}");
+            });
+        }
+        app.update(cx, |state, cx| {
+            state.open_search_page("budget", SearchTab::Messages, cx)
+        });
+        assert_eq!(listed(&view, cx).len(), 2);
+        view.read_with(cx, |view, _| assert!(!view.filters.is_active()));
     }
 }
