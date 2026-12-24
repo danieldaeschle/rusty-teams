@@ -845,14 +845,7 @@ impl AgentRuns {
             .filter(|run| run.carries_feedback())
             .map(|run| (run.id, run.pending_revisions.clone()))
             .collect();
-        // Changes no draft waits for any more are not offered again, so nothing has to tell that an
-        // agent had them. A run that Retry still sends them for keeps them, to say so.
-        for run in runs.iter_mut() {
-            if run.marks_sent() && !run.carries_feedback() {
-                run.pending_revisions
-                    .retain(|revision| wakeups::still_waits(revision, cx));
-            }
-        }
+        wakeups::forget_answered(&mut runs, cx);
         let sent_before = runs
             .iter()
             .filter(|run| run.marks_sent())
@@ -961,7 +954,7 @@ impl AgentRuns {
                 self.end_wakeup_of(run_id, cx);
             }
         }
-        self.prune_finished();
+        self.prune_finished(cx);
         self.persist(cx);
     }
 
@@ -2449,7 +2442,7 @@ impl AgentRuns {
         if !failed {
             self.end_wakeup_of(run_id, cx);
         }
-        self.prune_finished();
+        self.prune_finished(cx);
         self.persist(cx);
         if failed_or_done {
             cx.emit(AgentRunsEvent::Finished(run_id));
@@ -2493,7 +2486,8 @@ impl AgentRuns {
     /// with something left to do stays (`AgentRun::is_settled`), and so does one that keeps a
     /// saved wakeup for Retry, and neither takes a place: without its run that wakeup would have
     /// to run again by itself, and fail again while no one asked for it.
-    fn prune_finished(&mut self) {
+    fn prune_finished(&mut self, cx: &App) {
+        wakeups::forget_answered(&mut self.runs, cx);
         let carriers = self.wakeup_carriers();
         let counted = |run: &AgentRun| run.is_settled() && !carriers.contains(&run.id);
         let finished = self.runs.iter().filter(|&run| counted(run)).count();
@@ -4291,9 +4285,15 @@ pub(super) mod tests {
                 runs.update(cx, |runs, cx| {
                     let known = (!answered).then(|| held.clone());
                     assert_eq!(runs.sent_before, Vec::from_iter(known));
-                    runs.prune_finished();
+                    runs.prune_finished(cx);
                     assert_eq!(runs.get(1).is_none(), answered);
                     runs.persist(cx);
+                    if !answered {
+                        // Answered while the app runs, it goes with the next run that ends.
+                        crate::agent_api::mark_revision_delivered("19:chat", "p1", cx);
+                        runs.prune_finished(cx);
+                        assert!(runs.get(1).is_none());
+                    }
                 })
             });
         }
@@ -5687,7 +5687,7 @@ pub(super) mod tests {
                     });
                     runs.runs.extend((4..=limit + 5).map(finished_run));
                     runs.next_id = limit + 6;
-                    runs.prune_finished();
+                    runs.prune_finished(cx);
                     runs.persist(cx);
                     // A run that failed keeps it for Retry.
                     let failed = limit + 6;
@@ -5878,7 +5878,7 @@ pub(super) mod tests {
                         2 => runs.run_mut(5).unwrap().pending_prompt = Some("go on".to_owned()),
                         _ => {}
                     }
-                    runs.prune_finished();
+                    runs.prune_finished(cx);
                     assert!(runs.save_wakeups_with_runs(cx));
                     let saved = run_store::load_runs(&app.read(cx).store);
                     for kept in [&runs.runs, &saved] {

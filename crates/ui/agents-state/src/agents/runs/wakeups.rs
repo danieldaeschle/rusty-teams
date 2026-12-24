@@ -1512,6 +1512,17 @@ pub(super) fn still_waits(revision: &HeldRevision, cx: &App) -> bool {
         .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id && !waiting.delivered)
 }
 
+/// Changes no draft waits for any more are not offered again, so nothing has to tell that an agent
+/// had them. A run that Retry still sends them for keeps them, to say so.
+pub(super) fn forget_answered(runs: &mut [AgentRun], cx: &App) {
+    for run in runs {
+        if run.marks_sent() && !run.carries_feedback() {
+            run.pending_revisions
+                .retain(|revision| still_waits(revision, cx));
+        }
+    }
+}
+
 fn is_app_session(run: &AgentRun) -> bool {
     run.launched
         && run.launched_as.as_ref().is_none_or(|launched| {
