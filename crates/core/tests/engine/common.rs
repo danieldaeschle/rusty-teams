@@ -1376,6 +1376,10 @@ impl Remote for Handle {
         Ok(self.apps.lock().unwrap().clone())
     }
 
+    async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
+        Ok(self.apps.lock().unwrap().clone())
+    }
+
     async fn user_apps(&self) -> Result<Vec<chatsvc::ChatApp>> {
         *self.user_app_calls.lock().unwrap() += 1;
         let delay = *self.user_apps_delay.lock().unwrap();

@@ -1620,6 +1620,33 @@ async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_l
 }
 
 #[tokio::test]
+async fn channel_mentions_offer_the_bots_of_the_team() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![
+        chat_app("app-wiki", "Wiki helper", &["bot-1"]),
+        chat_app("app-tab", "Wiki tab", &[]),
+    ];
+    let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
+    let found = engine
+        .mention_candidates(CHANNEL, "@wiki", 8)
+        .await
+        .unwrap();
+    let bots: Vec<_> = found
+        .iter()
+        .filter(|found| matches!(found, MentionCandidate::Bot { .. }))
+        .collect();
+    let [bot] = bots.as_slice() else {
+        panic!("one bot: {found:?}");
+    };
+    assert_eq!(bot.display_name(), "Wiki helper");
+    assert!(matches!(
+        &bot.to_mention().target,
+        graph::MentionTarget::Bot { bot_id, app_id: Some(app) } if bot_id == "bot-1" && app == "app-wiki"
+    ));
+}
+
+#[tokio::test]
 async fn channel_mentions_use_the_parent_roster_only_for_standard_channels() {
     let mut fake = Fake::default();
     fake.missing_mention_scopes = true;
