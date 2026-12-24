@@ -484,29 +484,42 @@ impl ToastView {
             .top(px(CLOSE_SIZE))
             .pt(px(3.))
             .child(
-                h_flex()
+                v_flex()
                     .id("toast-reaction-buttons")
                     .debug_selector(|| "toast/reactions".into())
                     .p(px(4.))
-                    .gap(px(2.))
-                    .items_center()
+                    .gap(px(4.))
                     .rounded(px(9.))
                     .flyout_surface()
                     .on_hover(cx.listener(|this, hovered, _, cx| {
                         this.reaction_hover(*hovered, false, cx);
                     }))
-                    .children(glyphs.into_iter().enumerate().map(|(index, glyph)| {
-                        let message_id = message_id.clone();
-                        Self::reaction_button(("toast-reaction", index), mention)
-                            .debug_selector(move || format!("toast/reaction/{index}").into())
-                            .text_size(px(17.))
-                            .child(app_ui_kit::render::elements::emoji_text(glyph.clone()))
-                            .when(self.reaction_pending, |button| button.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.submit_reaction(&message_id, &glyph, cx);
-                            }))
-                    })),
+                    .child(h_flex().gap(px(2.)).items_center().children(
+                        glyphs.into_iter().enumerate().map(|(index, glyph)| {
+                            let message_id = message_id.clone();
+                            Self::reaction_button(("toast-reaction", index), mention)
+                                .debug_selector(move || format!("toast/reaction/{index}").into())
+                                .text_size(px(17.))
+                                .child(app_ui_kit::render::elements::emoji_text(glyph.clone()))
+                                .when(self.reaction_pending, |button| button.opacity(0.5))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.submit_reaction(&message_id, &glyph, cx);
+                                }))
+                        }),
+                    ))
+                    .when(self.reaction_failed, |menu| {
+                        menu.child(
+                            div()
+                                .debug_selector(|| "toast/reaction-error".into())
+                                .px(px(6.))
+                                .pb(px(2.))
+                                .max_w(px(260.))
+                                .text_size(px(11.5))
+                                .text_color(theme::red())
+                                .child(tr("calls.notice.reaction_failed")),
+                        )
+                    }),
             )
     }
 
@@ -549,6 +562,12 @@ impl ToastView {
                     .ok();
             }));
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_reaction_failed_for_test(&mut self, failed: bool, cx: &mut Context<Self>) {
+        self.reaction_failed = failed;
+        cx.notify();
     }
 
     fn set_reaction_active(&self, active: bool, cx: &mut Context<Self>) {

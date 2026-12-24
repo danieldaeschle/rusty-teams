@@ -3172,7 +3172,7 @@ mod tests {
         let notification = std::rc::Rc::new(std::cell::RefCell::new(None));
         let created = notification.clone();
         let toast_app = app.clone();
-        let (_, visual) = cx.add_window_view(move |window, cx| {
+        let (toast_view, visual) = cx.add_window_view(move |window, cx| {
             let app = toast_app.clone();
             let activity = cx.new(|cx| super::ActivityCenter::new(app.clone(), window, cx));
             let center =
@@ -3311,6 +3311,17 @@ mod tests {
         visual.simulate_mouse_move(trigger.center(), None, Modifiers::default());
         visual.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(visual.debug_bounds("toast/reaction/0"), Some(thumbs_up));
+        assert!(visual.debug_bounds("toast/reaction-error").is_none());
+        visual.update(|_, cx| {
+            toast_view.update(cx, |view, cx| view.set_reaction_failed_for_test(true, cx));
+        });
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let error = visual
+            .debug_bounds("toast/reaction-error")
+            .expect("reaction failure message shown");
+        let failed_popover = visual.debug_bounds("toast/reactions").unwrap();
+        assert!(error.top() >= thumbs_up.bottom() && error.bottom() <= failed_popover.bottom());
+        assert!(failed_popover.bottom() <= px(height));
         visual.simulate_click(thumbs_up.center(), Modifiers::default());
         visual.run_until_parked();
         visual.update(|_, cx| {
