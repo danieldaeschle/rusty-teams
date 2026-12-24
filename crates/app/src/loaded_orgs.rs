@@ -44,6 +44,8 @@ impl GuestSetup {
         let (org_unread, org_sign_in) = (home.org_unread.clone(), home.org_sign_in.clone());
         let org_live_blocked = home.org_live_blocked.clone();
         let home_store = home.store.clone();
+        // One account, one picture folder: the orgs share what an earlier run saved.
+        let saved_pictures = home.saved_pictures.clone();
         orgs.activate(org);
         let store = if self.mode.demo {
             let store = Store::open_in_memory().expect("in-memory store");
@@ -67,6 +69,7 @@ impl GuestSetup {
             let mut state = AppState::new(Arc::new(store), self.mode);
             state.account = self.account.clone();
             state.database = self.database.clone();
+            state.saved_pictures = saved_pictures;
             state.orgs = orgs;
             state.org_unread = org_unread;
             state.org_sign_in = org_sign_in;

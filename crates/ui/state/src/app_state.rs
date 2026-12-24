@@ -252,6 +252,11 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
+    /// The pictures an earlier run saved, drawn while nobody can download. Nothing saved until the app
+    /// names the account's folder.
+    pub saved_pictures: crate::saved_pictures::SavedPictures,
+    /// Pictures asked for while [`Self::saved_pictures`] is being read, by URL.
+    pub(crate) waiting_for_saved_pictures: HashSet<String>,
     custom_emoji_next_request: Option<Instant>,
     custom_emoji_task: Option<Task<()>>,
     custom_emoji_deferred: bool,
@@ -791,6 +796,8 @@ impl AppState {
             store,
             engine: None,
             custom_emoji,
+            saved_pictures: Default::default(),
+            waiting_for_saved_pictures: HashSet::new(),
             custom_emoji_next_request: None,
             custom_emoji_task: None,
             custom_emoji_deferred: false,
@@ -1710,6 +1717,8 @@ impl AppState {
                 self.request_demo_emoticons(images, cx);
             } else if let Some(session) = self.personal_session.clone() {
                 self.request_personal_images(session, images, cx);
+            } else {
+                self.saved_images(images.into_iter().map(|image| image.url), cx);
             }
             return;
         };
@@ -4588,6 +4597,97 @@ mod tests {
         assert!(!state.custom_emoji_loading());
         assert!(state.custom_emoji_engine(refresh + minute / 4).is_none());
         assert!(state.custom_emoji_engine(refresh + minute / 2).is_some());
+    }
+
+    /// An account before its engine is up, whose earlier run saved `saved` in `folder`.
+    fn before_the_engine_with_saved(
+        folder: &std::path::Path,
+        saved: &str,
+        cx: &mut TestAppContext,
+    ) -> gpui_kit::Entity<AppState> {
+        cx.update(gpui_kit::init);
+        store::ImageFileCache::open(folder, u64::MAX)
+            .unwrap()
+            .put(saved, b"png", "png")
+            .unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        cx.new(|_| {
+            let mut state = AppState::new(store, Mode::default());
+            state.saved_pictures =
+                crate::saved_pictures::SavedPictures::in_folder(folder.to_owned());
+            state
+        })
+    }
+
+    fn picture(url: &str) -> teams_core::ImageRef {
+        teams_core::ImageRef {
+            id: url.to_owned(),
+            url: url.to_owned(),
+            width: None,
+            height: None,
+            alt: None,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn before_the_engine_a_picture_saved_by_an_earlier_run_is_drawn(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let url = "https://example.test/emoji/party.png";
+        let app = before_the_engine_with_saved(folder.path(), url, cx);
+        let arrived = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = arrived.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if let AppEvent::Images(urls) = event {
+                    heard.borrow_mut().extend(urls.iter().cloned());
+                }
+            })
+            .detach()
+        });
+        app.update(cx, |state, cx| state.request_images(vec![picture(url)], cx));
+        cx.run_until_parked();
+        let path = app.read_with(cx, |state, _| {
+            state.directory.image(url).map(|entry| entry.path.clone())
+        });
+        assert!(path.is_some_and(|path| path.starts_with(folder.path())));
+        assert_eq!(*arrived.borrow(), [url], "the waiting views are told");
+    }
+
+    #[gpui_kit::test]
+    fn orgs_asking_while_their_shared_folder_is_read_all_draw_from_it(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let url = "https://example.test/emoji/party.png";
+        let home = before_the_engine_with_saved(folder.path(), url, cx);
+        let guest = cx.new(|cx| {
+            let mut state =
+                AppState::new(Arc::new(Store::open_in_memory().unwrap()), Mode::default());
+            state.saved_pictures = home.read(cx).saved_pictures.clone();
+            state
+        });
+        // Both ask before the read started by the first one finishes.
+        home.update(cx, |state, cx| state.request_images(vec![picture(url)], cx));
+        guest.update(cx, |state, cx| state.request_images(vec![picture(url)], cx));
+        cx.run_until_parked();
+        for org in [&home, &guest] {
+            let found = org.read_with(cx, |state, _| state.directory.image(url).is_some());
+            assert!(found, "every org that asked draws the saved picture");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn before_the_engine_a_picture_not_saved_is_left_for_the_engine(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = before_the_engine_with_saved(folder.path(), "https://example.test/a.png", cx);
+        let missing = "https://example.test/b.png";
+        app.update(cx, |state, cx| {
+            state.request_images(vec![picture(missing)], cx)
+        });
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| {
+            assert!(state.directory.image(missing).is_none());
+            assert!(!state.directory.images_requested.contains(missing));
+            assert!(!state.directory.image_in_cooldown(missing));
+        });
     }
 
     #[test]
