@@ -239,6 +239,13 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn chat_ids(&self) -> Result<HashSet<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached("SELECT id FROM chats")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn chat_count(&self) -> Result<usize> {
         let connection = self.read()?;
         let count: i64 =
@@ -254,14 +261,6 @@ impl Store {
         Ok(connection.execute(
             "DELETE FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
             [json_ids(chat_ids)],
-        )?)
-    }
-
-    pub fn remove_chats_except(&self, kept_chat_ids: &[String]) -> Result<usize> {
-        let connection = self.lock()?;
-        Ok(connection.execute(
-            "DELETE FROM chats WHERE id NOT IN (SELECT value FROM json_each(?1))",
-            [json_ids(kept_chat_ids)],
         )?)
     }
 

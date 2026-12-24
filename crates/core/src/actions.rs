@@ -835,6 +835,10 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
         self.remote.set_chat_muted(chat_id, muted).await?;
+        // A listing that is under way or cannot read the states takes them from here.
+        if let Some(state) = self.chat_states.lock().unwrap().get_mut(chat_id) {
+            state.muted = muted;
+        }
         self.store.set_chat_muted(chat_id, muted)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
