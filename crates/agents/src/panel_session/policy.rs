@@ -290,7 +290,24 @@ pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
     } else {
         std::path::PathBuf::from(root).join(joined)
     };
+    // A program may take `..` out of the path before it uses it, or leave that to the system, which
+    // follows a symlink first. A folder that is missing hides what comes after it from the walk.
     verify_host_symlinks(&full, &canon_root)
+        && verify_host_symlinks(&without_parent_parts(&full), &canon_root)
+}
+
+fn without_parent_parts(path: &std::path::Path) -> std::path::PathBuf {
+    let mut kept = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                kept.pop();
+            }
+            std::path::Component::CurDir => {}
+            part => kept.push(part),
+        }
+    }
+    kept
 }
 
 /// Walks upward from `path` using `symlink_metadata` (which does not follow symlinks) so a
@@ -575,6 +592,26 @@ mod tests {
         // With the blank in front, this is a path below whatever folder the agent is in.
         for altered in [format!(" {file}"), format!("{file} "), format!("\t{file}")] {
             assert!(!is_path_inside_root(&altered, &root), "{altered:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_folder_does_not_hide_a_symlink_behind_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        for (path, expected) in [
+            ("link/new.rs", false),
+            ("missing/../link/new.rs", false),
+            ("missing/../src/new.rs", true),
+            ("src/../new.rs", true),
+        ] {
+            assert_eq!(is_path_inside_root(path, &root), expected, "{path}");
+            let full = format!("{root}/{path}");
+            assert_eq!(is_path_inside_root(&full, &root), expected, "{full}");
         }
     }
 

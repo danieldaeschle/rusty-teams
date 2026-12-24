@@ -145,7 +145,9 @@ pub struct AgentRun {
     pub pending_prompt: Option<String>,
     /// The requested changes `pending_prompt` sends. In memory they are
     /// `AgentRuns::resuming_revisions`, which a restart loses: the Teams MCP server sends them
-    /// again then, and the run would send them too.
+    /// again then, and the run would send them too. An ACP run with the Teams tools keeps them
+    /// until it ends done or Retry sends them: its agent may have acted on them, so the app does
+    /// not send them again by itself (`AgentRuns::sent_before`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_revisions: Vec<HeldRevision>,
     #[serde(default)]
@@ -330,10 +332,24 @@ impl AgentRun {
     /// False when there was none.
     fn forget_unaccepted(&mut self) -> bool {
         let known = self.unaccepted_prompt.take().is_some();
-        if known {
+        if known && !self.writes_over_acp() {
             self.pending_revisions.clear();
         }
         known
+    }
+
+    /// Its agent was started over ACP with the Teams tools. It has them before it says that it has
+    /// its prompt.
+    fn writes_over_acp(&self) -> bool {
+        let launched_as = self.launched_as.as_ref();
+        launched_as.is_some_and(|launched_as| launched_as.acp && launched_as.teams_mcp)
+    }
+
+    /// The run brings its agent the requested changes in `pending_revisions`, or Retry of it does.
+    fn carries_feedback(&self) -> bool {
+        let failed = matches!(self.state, RunState::Failed { .. }) && !self.dismissed;
+        let sent = self.writes_over_acp() && (self.is_running() || failed);
+        !self.pending_revisions.is_empty() && (self.keeps_prompt() || sent)
     }
 
     /// The app ended before the agent had its prompt: the run waits in its session to be sent
@@ -445,6 +461,7 @@ impl AgentRun {
                     None => tr_with("agent_run.done_line", &[("line", line.as_str())]),
                 };
                 self.final_text = final_text;
+                self.pending_revisions.clear();
                 self.state = RunState::Done;
             }
             Some(RunStatus::Failed {
@@ -511,8 +528,7 @@ fn can_start_again(settings: &AgentSettings, run: &AgentRun) -> bool {
 /// prompt: it had the Teams tools before that. Sending the prompt again could write it twice, so
 /// only the user does (Retry).
 fn may_have_acted(run: &AgentRun) -> bool {
-    let had_tools = run.launched_as.as_ref().is_some_and(|as_| as_.teams_mcp);
-    run.unaccepted_prompt.is_some() && run.is_acp() && had_tools
+    run.unaccepted_prompt.is_some() && run.writes_over_acp()
 }
 
 /// The run's session can only be continued by the protocol, and on the system, that started it.
@@ -703,6 +719,11 @@ pub struct AgentRuns {
     /// wakeup, also when its agent has ended since (`wakeup_requested`).
     run_tokens: HashMap<u64, String>,
     /// The feedback each continuation sends. Kept after it failed, for Retry.
+    /// Requested changes the app does not send again when the Teams MCP server does so at the
+    /// start of the app: an ACP agent with the Teams tools was sent them before, and may have
+    /// acted on them. The user sends them again (Retry). Each is left out once: asked for anew
+    /// later, they go to the agent.
+    sent_before: Vec<HeldRevision>,
     resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
     /// The wakeup each continuation woke for. The saved wakeup goes only once the run's agent has
     /// the prompt (`accept`), and a run that failed keeps it for Retry. Saved with the runs: a
@@ -813,8 +834,13 @@ impl AgentRuns {
         let next_id = runs.iter().map(|run| run.id).max().map_or(1, |id| id + 1);
         let resuming_revisions = runs
             .iter()
-            .filter(|run| run.keeps_prompt() && !run.pending_revisions.is_empty())
+            .filter(|run| run.carries_feedback())
             .map(|run| (run.id, run.pending_revisions.clone()))
+            .collect();
+        let sent_before = runs
+            .iter()
+            .filter(|run| run.writes_over_acp() && !run.keeps_prompt())
+            .flat_map(|run| run.pending_revisions.clone())
             .collect();
         let mut agent_runs = AgentRuns {
             app,
@@ -844,6 +870,7 @@ impl AgentRuns {
             held_revisions: HashMap::new(),
             run_tokens: HashMap::new(),
             resuming_revisions,
+            sent_before,
             woke_for,
         };
         if carriers_unknown {
@@ -903,12 +930,16 @@ impl AgentRuns {
                 ended.resuming,
                 kill_pending,
             );
-            let keeps_wakeup = matches!(run.state, RunState::Failed { .. }) && !run.failed_by_stop;
+            let failed = matches!(run.state, RunState::Failed { .. });
+            let keeps_wakeup = failed && !run.failed_by_stop;
             let settled = !ended.writes_pending || run.stop_asked;
             if run.state == RunState::Done && settled {
                 for (conversation_id, proposal_id) in &ended.carried {
                     crate::agent_api::mark_revision_delivered(conversation_id, proposal_id, cx);
                 }
+            }
+            if !failed {
+                self.resuming_revisions.remove(&run_id);
             }
             if !keeps_wakeup {
                 self.end_wakeup_of(run_id, cx);
@@ -2668,6 +2699,7 @@ impl AgentRuns {
                 if let Some(old) = self.run_mut(run_id) {
                     old.dismissed = true;
                     old.pending_prompt = None;
+                    old.pending_revisions.clear();
                 }
                 self.persist(cx);
                 cx.notify();
@@ -4109,6 +4141,103 @@ pub(super) mod tests {
                         assert_eq!(sent, Some(&vec![held]));
                     }
                 });
+            });
+        }
+    }
+
+    /// The Teams MCP server sends changes that were not delivered again at the start. An ACP agent
+    /// with the Teams tools may have acted on them before the app ended, or before it failed.
+    #[gpui_kit::test]
+    fn requested_changes_an_acp_agent_may_have_acted_on_wait_for_retry(cx: &mut TestAppContext) {
+        for case in ["starting", "failed", "stopped", "working", "no tools"] {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let mut settings = fake_settings("definitely-not-a-program");
+            settings.agents[0].output = agents::OutputFormat::Acp;
+            run_store::save_settings(&store, &settings);
+            let profile = settings.agents[0].clone();
+            let ours = |id| {
+                let run = acp_run(id, case != "no tools", Some("native-1"));
+                AgentRun {
+                    session_id: "session-1".to_owned(),
+                    agent_id: profile.id.clone(),
+                    action_id: "ask".to_owned(),
+                    launched_as: run.launched_as.clone().map(|launched| LaunchedAs {
+                        environment: profile.environment.resolved(),
+                        destination: profile.destination(),
+                        ..launched
+                    }),
+                    ..run
+                }
+            };
+            let held = save_revision_of(&store, "session-1");
+            let start = |cx: &mut TestAppContext| {
+                cx.update(|cx| {
+                    crate::agent_api::init(store.clone(), false, cx);
+                    let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+                    cx.new(|cx| AgentRuns::new(app, cx))
+                })
+            };
+            let before = start(cx);
+            cx.update(|cx| {
+                before.update(cx, |runs, cx| {
+                    let sending = AgentRun {
+                        state: RunState::Running,
+                        ended_at: None,
+                        unaccepted_prompt: Some(held.prompt.clone()),
+                        pending_revisions: vec![held.clone()],
+                        ..ours(2)
+                    };
+                    runs.runs = vec![ours(1), sending];
+                    runs.next_id = 3;
+                    runs.resuming_revisions.insert(2, vec![held.clone()]);
+                    let ends = |status| agents::RunOutcome {
+                        status,
+                        exit_code: None,
+                        stop_unconfirmed: false,
+                    };
+                    match case {
+                        "failed" => {
+                            let failed = super::failed_outcome("session/load failed".to_owned());
+                            runs.finish(2, Some(failed), cx);
+                        }
+                        "stopped" => runs.finish(2, Some(ends(agents::RunStatus::Stopped)), cx),
+                        "working" => runs.apply_update(2, agents::RunUpdate::PromptSent, cx),
+                        _ => {}
+                    }
+                    runs.persist(cx);
+                })
+            });
+            // The app starts again.
+            let runs = start(cx);
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    let carried = runs.resuming_revisions.get(&2).cloned();
+                    runs.resume_when_idle("session-1", held.clone(), cx);
+                    assert!(runs.held_revisions.is_empty(), "{case}");
+                    assert!(runs.get(3).is_none(), "{case}: sent again by itself");
+                    let run = runs.get(2).unwrap();
+                    match case {
+                        // It still waits to be sent: nothing could act on it.
+                        "no tools" => assert!(run.is_queued()),
+                        // It goes on, and has the changes delivered once it is done.
+                        "working" => assert!(run.is_running() && !run.is_queued()),
+                        "stopped" => assert_eq!(run.state, RunState::Stopped),
+                        _ => assert!(matches!(run.state, RunState::Failed { .. })),
+                    }
+                    let kept = (case != "stopped").then(|| vec![held.clone()]);
+                    assert_eq!(carried, kept, "{case}");
+                    if case == "stopped" {
+                        // The user asks for the same once more.
+                        runs.resume_when_idle("session-1", held.clone(), cx);
+                        assert_eq!(runs.resuming_revisions.get(&3), Some(&vec![held.clone()]));
+                    }
+                    if matches!(case, "starting" | "failed") {
+                        runs.run_mut(2).unwrap().unconfirmed_stop = false;
+                        assert_eq!(runs.retry(2, cx), Ok(3), "{case}");
+                        assert_eq!(runs.resuming_revisions.get(&3), Some(&vec![held.clone()]));
+                        assert!(runs.get(2).unwrap().pending_revisions.is_empty());
+                    }
+                })
             });
         }
     }

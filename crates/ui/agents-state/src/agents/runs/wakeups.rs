@@ -1196,6 +1196,14 @@ impl AgentRuns {
         if carried {
             return;
         }
+        // Also sent again at that start, and an agent had it that may have acted on it.
+        let sent = self.sent_before.iter().position(|sent| {
+            sent.proposal_id == revision.proposal_id && sent.prompt == revision.prompt
+        });
+        if let Some(sent) = sent {
+            self.sent_before.swap_remove(sent);
+            return;
+        }
         let Some(run) = self
             .latest_run_of(session_id)
             .and_then(|run_id| self.get(run_id))
@@ -1435,10 +1443,7 @@ impl AgentRuns {
         });
         self.held_outdated |= carries;
         self.persist(cx);
-        let may_write = self.get(run_id).is_some_and(|run| {
-            let launched_as = run.launched_as.as_ref();
-            launched_as.is_some_and(|launched_as| launched_as.acp && launched_as.teams_mcp)
-        });
+        let may_write = self.get(run_id).is_some_and(AgentRun::writes_over_acp);
         if !(carries && self.held_outdated || may_write && self.progress_unsaved) {
             return Ok(());
         }

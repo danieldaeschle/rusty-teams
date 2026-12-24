@@ -561,9 +561,10 @@ pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc
 #[cfg(not(windows))]
 const RUNNING_BY_IDENTITY: &str = r#"running() { [ "$(identity "$1")" = "$2" ] || return 1; if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); s=${s##*) }; else s=$(ps -p "$1" -o stat= 2>/dev/null); fi; set -- $s; case "$1" in ""|Z*|X*|x*) return 1;; esac; }"#;
 
-/// Succeeds while the command line of process `$1` names `$2`. A zombie has none.
+/// Succeeds while the command line of process `$1` names `$2`. A zombie has none. One that runs
+/// and whose command line cannot be read ends the script as failed: it may be the process.
 #[cfg(not(windows))]
-const RUNNING_BY_COMMAND_LINE: &str = r#"running() { if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) return 1;; esac; }"#;
+const RUNNING_BY_COMMAND_LINE: &str = r#"running() { if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null) || { [ ! -r "/proc/$1/cmdline" ] || exit 1; }; else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) return 1;; esac; }"#;
 
 /// Ends process `$1`, with the process group it leads, and waits up to five seconds for `running`
 /// to say it has ended: `kill` returns once the signal is sent. Fails when it runs on. `-s KILL`,
@@ -2446,6 +2447,33 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(status.success(), "nothing is left to stop: {status}");
+        }
+
+        /// With `ps` alone the script sees that a process runs, but not whether it is the saved one.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn a_stop_that_cannot_read_the_command_line_is_not_confirmed() {
+            let found = std::process::Command::new("sh")
+                .args(["-c", "command -v ps"])
+                .output()
+                .unwrap();
+            let ps = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+            if ps.is_empty() {
+                return;
+            }
+            let bin = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(&ps, bin.path().join("ps")).unwrap();
+            let mut child = spawn_sleeper("fake-session-2");
+            let stop = unix_stop(child.id(), ProcessMark::SessionId("fake-session-2"));
+            let status = std::process::Command::new("/bin/sh")
+                .env("PATH", bin.path())
+                .args(stop.args)
+                .status()
+                .unwrap();
+            let runs = is_running(&mut child);
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(!status.success() && runs);
         }
 
         #[test]

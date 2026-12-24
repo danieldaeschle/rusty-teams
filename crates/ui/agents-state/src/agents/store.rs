@@ -1257,8 +1257,8 @@ fn load_unconfirmed_panel_sessions(store: &Store) -> Result<HashSet<(String, Str
         sessions.retain(|(agent_id, session_id)| {
             records.iter().any(|record| {
                 let named = [&record.session_id, &record.handoff_session_id];
-                record.agent_id == *agent_id
-                    && named.into_iter().flatten().any(|named| named == session_id)
+                let mut named = named.into_iter().flatten().chain(&record.earlier_handoffs);
+                record.agent_id == *agent_id && named.any(|named| named == session_id)
             })
         });
     }
@@ -1315,7 +1315,7 @@ pub fn load_panel_recovery(store: &Store) -> Result<PanelRecovery, String> {
         let fences = fences.into_iter().map(PanelGeneration::record);
         for record in sessions.into_iter().chain(fences) {
             let named = [record.session_id, record.handoff_session_id];
-            let named = named.into_iter().flatten();
+            let named = named.into_iter().flatten().chain(record.earlier_handoffs);
             let agent_id = &record.agent_id;
             recovery
                 .unconfirmed
@@ -2943,6 +2943,25 @@ mod tests {
         // A list that cannot be read may name them: every marker is kept.
         store.set_meta(PANEL_GENERATIONS_KEY, "{not json").unwrap();
         assert_eq!(load(), marked);
+    }
+
+    #[test]
+    fn a_session_handed_off_before_the_last_one_stays_marked() {
+        let store = Store::open_in_memory().unwrap();
+        for session_id in ["sid-1", "sid-2"] {
+            let started = write(0, SessionIdWrite::Set(session_id.to_owned()), &[], &[]);
+            upsert_panel_session(&store, started).unwrap();
+            commit_panel_handoff(&store, detach(session_id), session_id).unwrap();
+        }
+        let named = ["sid-1", "sid-2"].map(|id| ("claude".to_owned(), id.to_owned()));
+        let named = HashSet::from(named);
+        assert!(save_unconfirmed_panel_sessions(&store, &named));
+        assert_eq!(load_panel_recovery(&store).unwrap().unconfirmed, named);
+        store.set_meta(PANEL_PROCESSES_KEY, "{not json").unwrap();
+        store
+            .set_meta(UNCONFIRMED_PANEL_SESSIONS_KEY, "{not json")
+            .unwrap();
+        assert_eq!(load_panel_recovery(&store).unwrap().unconfirmed, named);
     }
 
     #[test]
