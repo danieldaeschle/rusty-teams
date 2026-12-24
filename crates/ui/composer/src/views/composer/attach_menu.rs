@@ -15,6 +15,7 @@ use teams_core::{CloudFile, FileKind, FileReference};
 
 use super::cloud_picker::{CloudPicker, CloudPickerEvent};
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
+use crate::active_locale::localized_input;
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -229,7 +230,7 @@ impl Composer {
         if let Some(input) = &self.attach_menu.search_input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
+        let input = localized_input(|| tr(SEARCH_PLACEHOLDER), window, cx);
         let subscription =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {

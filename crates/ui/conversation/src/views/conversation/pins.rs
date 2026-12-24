@@ -103,7 +103,7 @@ impl ConversationView {
         cx.notify();
     }
 
-    fn update_pin_previews(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn update_pin_previews(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
         let ids: Vec<String> = state
             .pinned_messages(conversation_id)

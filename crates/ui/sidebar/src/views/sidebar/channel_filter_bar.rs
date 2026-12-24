@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView};
+use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_filter::{channel_filter_placeholder, channel_unread_pill};
 use crate::chat_filter::{filter_close_box, filter_show_box};
@@ -50,8 +51,7 @@ impl SidebarView {
         if let Some(input) = &self.channel_filter_input {
             return input.clone();
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(channel_filter_placeholder()));
+        let input = localized_input(channel_filter_placeholder, window, cx);
         let subscription = cx.subscribe_in(&input, window, |this, input, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.channel_filter.text = input.read(cx).value().to_string();

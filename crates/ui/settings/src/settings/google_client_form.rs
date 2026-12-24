@@ -2,6 +2,7 @@ use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
+use crate::active_locale::ActiveLocale;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
@@ -17,6 +18,7 @@ pub struct GoogleClientForm {
     secret_present: bool,
     submits: u64,
     saving: bool,
+    _language: Subscription,
 }
 
 impl GoogleClientForm {
@@ -45,13 +47,7 @@ impl GoogleClientForm {
                         return;
                     }
                     form.secret_present = true;
-                    form.secret.update(cx, |input, cx| {
-                        input.set_placeholder(
-                            tr("settings.calendar.google_client_secret_kept"),
-                            window,
-                            cx,
-                        );
-                    });
+                    form.show_secret_kept(window, cx);
                     cx.notify();
                 })
                 .ok();
@@ -66,6 +62,15 @@ impl GoogleClientForm {
             secret_present: false,
             submits: 0,
             saving: false,
+            _language: cx.observe_global_in::<ActiveLocale>(window, Self::show_secret_kept),
+        }
+    }
+
+    fn show_secret_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.secret_present {
+            let kept = tr("settings.calendar.google_client_secret_kept");
+            self.secret
+                .update(cx, |input, cx| input.set_placeholder(kept, window, cx));
         }
     }
 
@@ -139,15 +144,7 @@ impl GoogleClientForm {
                     }
                     _ => tr("settings.calendar.google_client_save_failed"),
                 };
-                if form.secret_present {
-                    secret_field.update(cx, |input, cx| {
-                        input.set_placeholder(
-                            tr("settings.calendar.google_client_secret_kept"),
-                            window,
-                            cx,
-                        );
-                    });
-                }
+                form.show_secret_kept(window, cx);
                 app.update(cx, |state, cx| state.raise_notice(notice, None, cx));
                 cx.notify();
             })

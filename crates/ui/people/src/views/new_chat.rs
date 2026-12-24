@@ -18,6 +18,7 @@ use teams_core::{MentionCandidate, PersonCandidate};
 use super::avatar::person_avatar;
 use super::switcher::clamp_highlight;
 use super::widgets::icon;
+use crate::active_locale::localized_input;
 use crate::app_state::AppState;
 use crate::data::{self, Directory, Person};
 use crate::i18n::{tr, tr_with};
@@ -582,11 +583,8 @@ impl EventEmitter<NewChatEvent> for NewChatDraft {}
 
 impl NewChatDraft {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("new_chat.to_placeholder")));
-        let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr("new_chat.group_name_placeholder"))
-        });
+        let query = localized_input(|| tr("new_chat.to_placeholder"), window, cx);
+        let name = localized_input(|| tr("new_chat.group_name_placeholder"), window, cx);
         let subscriptions = vec![
             cx.subscribe_in(&query, window, Self::on_query_event),
             cx.subscribe_in(&name, window, Self::on_name_event),
@@ -1904,6 +1902,33 @@ mod tests {
             assert_eq!(click(PEOPLE_FIELD_TAG, 0.), (true, 1));
             visual.simulate_keystrokes("escape");
             draft.read_with(cx, |draft, _| assert!(!draft.popup_open));
+        }
+
+        #[gpui_kit::test]
+        fn both_placeholders_follow_the_language(cx: &mut TestAppContext) {
+            use app_base::ui_locale::{LocalePreference, tr};
+
+            let _guard = crate::i18n::locale_test_lock();
+            let (_, draft) = open(cx);
+            let mut shown_in = |language| {
+                cx.update(|cx| {
+                    let store = draft.read(cx).app.read(cx).store.clone();
+                    crate::active_locale::set_preference(
+                        LocalePreference::Fixed(language),
+                        &store,
+                        cx,
+                    );
+                });
+                cx.update(|cx| {
+                    let draft = draft.read(cx);
+                    let shown = [&draft.query, &draft.name]
+                        .map(|input| input.read(cx).presentation().placeholder().to_string());
+                    let translated = ["new_chat.to_placeholder", "new_chat.group_name_placeholder"];
+                    assert_eq!(shown, translated.map(tr));
+                    shown
+                })
+            };
+            assert_ne!(shown_in("de"), shown_in("en"));
         }
 
         #[gpui_kit::test]
