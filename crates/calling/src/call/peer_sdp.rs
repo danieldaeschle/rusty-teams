@@ -1071,15 +1071,12 @@ pub(super) fn take_share_stop_retry(
     deferred: &mut Vec<Change>,
     another_offer_pending: bool,
 ) -> bool {
-    if !another_offer_pending
-        && let Some(index) = deferred
-            .iter()
-            .position(|change| *change == Change::Share(false))
-    {
-        deferred.remove(index);
-        return true;
+    if another_offer_pending {
+        return false;
     }
-    false
+    let waiting = deferred.len();
+    deferred.retain(|change| *change != Change::Share(false));
+    deferred.len() < waiting
 }
 
 pub(super) fn offer_reply_tags(body: &serde_json::Value) -> Vec<String> {

@@ -123,8 +123,8 @@ const SOURCE_GONE_AFTER: Duration = Duration::from_secs(3);
 /// Without a first picture everybody, the user too, only sees "Loading".
 const FIRST_PICTURE_LIMIT: Duration = Duration::from_secs(10);
 
-/// How a capture gets to its first picture. Windows reports a dropped frame as a temporary error,
-/// so a capture that never works looks like one that is about to.
+/// How a capture gets to its first picture. A capture that never works can look like one that is
+/// about to: the system reports a dropped frame as a temporary error.
 struct CaptureStart {
     started: Instant,
     settled: bool,
@@ -157,8 +157,8 @@ impl CaptureStart {
     }
 
     /// The line for the call report when no picture came in time.
-    fn gave_up(&mut self, now: Instant) -> Option<String> {
-        (now.duration_since(self.started) >= FIRST_PICTURE_LIMIT)
+    fn gave_up(&mut self, now: Instant, limit: Duration) -> Option<String> {
+        (now.duration_since(self.started) >= limit)
             .then(|| self.ended(now))
             .flatten()
     }
@@ -179,6 +179,111 @@ impl CaptureStart {
         )
     }
 }
+
+/// What the capture callback and the loop around it know about one capture.
+struct CaptureWatch<R> {
+    start: Mutex<CaptureStart>,
+    gone_since: Mutex<Option<Instant>>,
+    report: R,
+}
+
+impl<R: Fn(String)> CaptureWatch<R> {
+    fn new(report: R) -> Self {
+        CaptureWatch {
+            start: Mutex::new(CaptureStart::new(Instant::now())),
+            gone_since: Mutex::default(),
+            report,
+        }
+    }
+
+    fn settle(&self, line: impl FnOnce(&mut CaptureStart) -> Option<String>) -> bool {
+        let line = self
+            .start
+            .lock()
+            .ok()
+            .and_then(|mut start| line(&mut start));
+        let settled = line.is_some();
+        if let Some(line) = line {
+            (self.report)(line);
+        }
+        settled
+    }
+
+    fn note_error(&self, error: CaptureError) {
+        if let Ok(mut start) = self.start.lock() {
+            start.note_error(error);
+        }
+        if matches!(error, CaptureError::Permanent | CaptureError::SourceGone)
+            && let Ok(mut since) = self.gone_since.lock()
+        {
+            since.get_or_insert_with(Instant::now);
+        }
+    }
+
+    fn note_frame(&self, has_picture: bool) {
+        if let Ok(mut since) = self.gone_since.lock() {
+            *since = None;
+        }
+        self.settle(|start| {
+            if has_picture {
+                return start.first_picture(Instant::now());
+            }
+            start.empty += 1;
+            None
+        });
+    }
+
+    fn failed_for(&self, limit: Duration) -> bool {
+        self.gone_since
+            .lock()
+            .is_ok_and(|since| since.is_some_and(|since| since.elapsed() >= limit))
+    }
+
+    /// Captures until `stop`, or until the capture turns out not to work. Returns why it ended.
+    fn run(
+        &self,
+        stop: &AtomicBool,
+        fps: &AtomicU32,
+        limits: CaptureLimits,
+        source_listed: impl Fn() -> bool,
+        mut capture: impl FnMut(),
+    ) -> Option<&'static str> {
+        let sleeper = HighResSleep::new();
+        while !stop.load(Ordering::SeqCst) {
+            let started = Instant::now();
+            if self.failed_for(limits.source_gone) {
+                let never_shown = self.settle(|start| start.ended(Instant::now()));
+                // Windows also calls a capture that cannot start a permanent error.
+                return Some(if never_shown && source_listed() {
+                    STOP_REASON_NO_PICTURE
+                } else {
+                    SOURCE_GONE
+                });
+            }
+            if self.settle(|start| start.gave_up(Instant::now(), limits.first_picture)) {
+                return Some(STOP_REASON_NO_PICTURE);
+            }
+            capture();
+            let period = Duration::from_secs(1) / fps.load(Ordering::Relaxed).max(1);
+            sleeper.sleep_until(started + period);
+        }
+        // Somebody who stops a share that only says "Loading" is the case the report is for.
+        self.settle(|start| start.ended(Instant::now()));
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CaptureLimits {
+    first_picture: Duration,
+    source_gone: Duration,
+}
+
+const CAPTURE_LIMITS: CaptureLimits = CaptureLimits {
+    first_picture: FIRST_PICTURE_LIMIT,
+    source_gone: SOURCE_GONE_AFTER,
+};
+const SOURCE_GONE: &str = "the shared source is gone";
 const THUMBNAIL_RETRY: Duration = Duration::from_millis(40);
 
 pub fn share_thumbnail(
@@ -434,76 +539,38 @@ pub(crate) fn start_screen_capture_frames(
             .find(|(source, _)| source.id == wanted.id)
             .map(|(_, raw)| raw)
         else {
-            return ended(Some("the shared source is gone".to_owned()));
+            report("not started, the source is not listed".to_owned());
+            return ended(Some(SOURCE_GONE.to_owned()));
         };
         let Some(mut capturer) = capturer(wanted.kind) else {
+            report("not started, no capturer".to_owned());
             return ended(Some("screen capture is not available".to_owned()));
         };
-        let gone_since: Arc<Mutex<Option<Instant>>> = Arc::default();
-        let gone_mark = gone_since.clone();
-        let start = Arc::new(Mutex::new(CaptureStart::new(Instant::now())));
-        let start_mark = start.clone();
-        let report = Arc::new(report);
-        let first_picture = report.clone();
+        let watch = Arc::new(CaptureWatch::new(report));
+        let frames = watch.clone();
         capturer.start_capture(Some(source), move |result| {
             let frame = match result {
                 Ok(frame) => frame,
-                Err(error) => {
-                    if let Ok(mut start) = start_mark.lock() {
-                        start.note_error(error);
-                    }
-                    if matches!(error, CaptureError::Permanent | CaptureError::SourceGone)
-                        && let Ok(mut since) = gone_mark.lock()
-                    {
-                        since.get_or_insert_with(Instant::now);
-                    }
-                    return;
-                }
+                Err(error) => return frames.note_error(error),
             };
-            if let Ok(mut since) = gone_mark.lock() {
-                *since = None;
-            }
             let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
             let picture = share_frame(frame.data(), width, height, frame.stride());
-            if let Ok(mut start) = start_mark.lock() {
-                if picture.is_none() {
-                    start.empty += 1;
-                } else if let Some(line) = start.first_picture(Instant::now()) {
-                    first_picture(line);
-                }
-            }
+            frames.note_frame(picture.is_some());
             if let Some(picture) = picture {
                 deliver(ScreenFrame::I420(picture));
             }
         });
-        let sleeper = HighResSleep::new();
-        while !stop.load(Ordering::SeqCst) {
-            let started = Instant::now();
-            let gone = gone_since
-                .lock()
-                .is_ok_and(|since| since.is_some_and(|since| since.elapsed() >= SOURCE_GONE_AFTER));
-            if gone {
-                let line = start
-                    .lock()
-                    .ok()
-                    .and_then(|mut start| start.ended(Instant::now()));
-                if let Some(line) = line {
-                    report(line);
-                }
-                return ended(Some("the shared source is gone".to_owned()));
-            }
-            let gave_up = start
-                .lock()
-                .ok()
-                .and_then(|mut start| start.gave_up(Instant::now()));
-            if let Some(line) = gave_up {
-                report(line);
-                return ended(Some(STOP_REASON_NO_PICTURE.to_owned()));
-            }
+        let listed = || {
+            sources_of(wanted.kind)
+                .iter()
+                .any(|(source, _)| source.id == wanted.id)
+        };
+        let reason = watch.run(&stop, &fps, CAPTURE_LIMITS, listed, || {
             pump_messages();
             capturer.capture_frame();
-            let period = Duration::from_secs(1) / fps.load(Ordering::Relaxed).max(1);
-            sleeper.sleep_until(started + period);
+        });
+        if let Some(reason) = reason {
+            ended(Some(reason.to_owned()));
         }
     })
     .map_err(|error| Error::Webrtc(format!("screen thread: {error}")))
@@ -843,12 +910,15 @@ mod tests {
         start.note_error(CaptureError::Permanent);
         start.empty += 1;
         let limit = started + FIRST_PICTURE_LIMIT;
-        assert_eq!(start.gave_up(limit - Duration::from_millis(1)), None);
         assert_eq!(
-            start.gave_up(limit).as_deref(),
+            start.gave_up(limit - Duration::from_millis(1), FIRST_PICTURE_LIMIT),
+            None
+        );
+        assert_eq!(
+            start.gave_up(limit, FIRST_PICTURE_LIMIT).as_deref(),
             Some("no picture after 10000 ms, captures before it: 2 temporary, 1 failed, 1 empty")
         );
-        assert_eq!(start.gave_up(limit), None);
+        assert_eq!(start.gave_up(limit, FIRST_PICTURE_LIMIT), None);
     }
 
     #[test]
@@ -863,7 +933,10 @@ mod tests {
         );
         assert_eq!(start.first_picture(first), None, "reported once");
         start.note_error(CaptureError::Temporary);
-        assert_eq!(start.gave_up(started + FIRST_PICTURE_LIMIT * 60), None);
+        assert_eq!(
+            start.gave_up(started + FIRST_PICTURE_LIMIT * 60, FIRST_PICTURE_LIMIT),
+            None
+        );
     }
 
     #[test]
@@ -878,7 +951,97 @@ mod tests {
         );
     }
 
-    /// `env -u WAYLAND_DISPLAY xvfb-run cargo t a_real_capture_reports -- --ignored`
+    const TEST_LIMITS: CaptureLimits = CaptureLimits {
+        first_picture: Duration::from_millis(60),
+        source_gone: Duration::from_millis(20),
+    };
+
+    /// Runs the capture loop over a fake capturer and returns why it ended and what it reported.
+    fn run_capture(
+        source_listed: bool,
+        mut capture: impl FnMut(&CaptureWatch<Box<dyn Fn(String)>>, &AtomicBool),
+    ) -> (Option<&'static str>, Vec<String>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let report: Box<dyn Fn(String)> = Box::new(move |line| sink.lock().unwrap().push(line));
+        let watch = CaptureWatch::new(report);
+        let stop = AtomicBool::new(false);
+        let reason = watch.run(
+            &stop,
+            &AtomicU32::new(500),
+            TEST_LIMITS,
+            || source_listed,
+            || capture(&watch, &stop),
+        );
+        let lines = lines.lock().unwrap().clone();
+        (reason, lines)
+    }
+
+    #[test]
+    fn a_capture_that_only_drops_frames_ends_with_a_reason() {
+        let (reason, lines) =
+            run_capture(true, |watch, _| watch.note_error(CaptureError::Temporary));
+        assert_eq!(reason, Some(STOP_REASON_NO_PICTURE));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("no picture after"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_capture_that_cannot_start_is_not_a_source_that_is_gone() {
+        let fail = |watch: &CaptureWatch<_>, _: &AtomicBool| {
+            watch.note_error(CaptureError::Permanent);
+        };
+        let (reason, lines) = run_capture(true, fail);
+        assert_eq!(reason, Some(STOP_REASON_NO_PICTURE));
+        assert_eq!(lines.len(), 1);
+        assert_eq!(run_capture(false, fail).0, Some(SOURCE_GONE));
+    }
+
+    #[test]
+    fn a_source_that_goes_after_a_picture_is_gone_even_if_it_is_still_listed() {
+        let mut shown = false;
+        let (reason, lines) = run_capture(true, |watch, _| {
+            if std::mem::replace(&mut shown, true) {
+                watch.note_error(CaptureError::Permanent);
+            } else {
+                watch.note_frame(true);
+            }
+        });
+        assert_eq!(reason, Some(SOURCE_GONE));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("first picture after"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_share_stopped_before_its_first_picture_is_reported() {
+        let (reason, lines) = run_capture(true, |watch, stop| {
+            watch.note_error(CaptureError::Temporary);
+            stop.store(true, Ordering::SeqCst);
+        });
+        assert_eq!(reason, None);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("1 temporary"), "{lines:?}");
+    }
+
+    #[test]
+    fn dropped_frames_after_a_picture_do_not_end_a_share() {
+        let begun = Instant::now();
+        let mut shown = false;
+        let (reason, lines) = run_capture(true, |watch, stop| {
+            if std::mem::replace(&mut shown, true) {
+                watch.note_error(CaptureError::Temporary);
+            } else {
+                watch.note_frame(true);
+            }
+            if begun.elapsed() > TEST_LIMITS.first_picture * 2 {
+                stop.store(true, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(reason, None);
+        assert_eq!(lines.len(), 1);
+    }
+
+    /// `env -u WAYLAND_DISPLAY xvfb-run -s -noreset cargo t a_real_capture_reports -- --ignored`
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs an X display"]

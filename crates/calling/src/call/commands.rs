@@ -200,6 +200,30 @@ async fn offer_hold(
     DriveStep::Stay
 }
 
+/// The capture is gone, so the share ends here at once. The drive loop tells the other side as soon
+/// as the running change is through.
+fn lose_share_during_change(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    s.local_video.stop_share();
+    // The start that is still open must neither go out again nor count as refused.
+    s.glare_resend
+        .take_if(|retry| retry.change == Change::Share(true));
+    if let Some(start) = s
+        .same_peer
+        .as_mut()
+        .filter(|offer| offer.change == Change::Share(true))
+    {
+        start.change = Change::Share(false);
+    }
+    end_share(s, options, live, control, timeline, ShareEnd::Stop);
+    s.deferred_changes.push(Change::Share(false));
+}
+
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
     if let Err(error) = on_heap(|| try_offer_share_stop(s, timeline, None)).await {
         timeline.record("share offer failed", error.to_string());
@@ -896,7 +920,10 @@ pub(super) async fn on_command(
                 sync_share_software_audio(s, options, live, control, timeline);
             }
         }
-        Some(CallCommand::StopShare) => {
+        Some(CallCommand::ShareLost(generation))
+            if generation != s.local_video.share_generation() => {}
+        Some(command @ (CallCommand::StopShare | CallCommand::ShareLost(_))) => {
+            let lost = matches!(command, CallCommand::ShareLost(_));
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
             s.share_pending = None;
             s.portal_pending = None;
@@ -917,7 +944,11 @@ pub(super) async fn on_command(
                 && s.local_video.sharing()
                 && (s.same_peer.is_some() || s.glare_resend.is_some())
             {
-                control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                if lost {
+                    lose_share_during_change(s, options, live, control, timeline);
+                } else {
+                    control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                }
             } else if direct && s.local_video.sharing() {
                 s.local_video.stop_share();
                 end_share(s, options, live, control, timeline, ShareEnd::Stop);

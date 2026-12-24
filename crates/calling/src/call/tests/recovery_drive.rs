@@ -2495,6 +2495,82 @@ async fn stop_works_while_a_direct_start_waits_to_go_out_again() {
     assert!(updates.contains(&CallUpdate::LocalShare(None)));
 }
 
+/// The capture can end while our own start still waits for its answer.
+#[tokio::test]
+async fn a_lost_capture_ends_a_direct_share_that_is_still_starting() {
+    let mut phase = 0u8;
+    let offers = |requests: &Arc<std::sync::Mutex<Vec<String>>>| {
+        let requests = requests.lock().unwrap();
+        requests.iter().filter(|line| line.contains(OFFER)).count()
+    };
+    let updates = run_direct_share_scenario(|s, offer, commands, updates, requests| {
+        match phase {
+            0 => {
+                offer("inactive");
+                phase = 1;
+            }
+            1 if answered(requests) == 1 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 2;
+            }
+            2 if s.same_peer.is_some() => {
+                assert!(s.local_video.share_live());
+                let generation = s.local_video.share_generation();
+                commands.send(CallCommand::ShareLost(generation)).unwrap();
+                phase = 3;
+            }
+            3 if !s.local_video.sharing() => {
+                assert!(updates.contains(&CallUpdate::LocalShare(None)));
+                assert_eq!(offers(requests), 1, "the start is still open");
+                offer("inactive");
+                phase = 4;
+            }
+            4 if offers(requests) == 2 => {
+                assert!(!s.local_video.sharing());
+                assert!(!s.deferred_changes.contains(&Change::Share(false)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+    for notice in [CHANGE_RUNNING_NOTICE, SHARE_REFUSED_NOTICE] {
+        assert!(!updates.contains(&CallUpdate::Notice(notice.into())));
+    }
+}
+
+#[tokio::test]
+async fn a_lost_capture_does_not_end_the_share_that_followed_it() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, _, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                let earlier = s.local_video.share_generation().wrapping_sub(1);
+                commands.send(CallCommand::ShareLost(earlier)).unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                s.share_sound_wanted = false;
+                phase = 2;
+            }
+            2 if s.share_sound_wanted => {
+                assert!(s.local_video.share_live());
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// A new link of the mixer must not swallow a stop it has not accepted yet.
 #[tokio::test]
 async fn a_stop_survives_a_new_link_of_the_mixer() {
