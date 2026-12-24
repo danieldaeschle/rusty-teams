@@ -185,6 +185,8 @@ pub enum CallUpdate {
     LocalShare(Option<ShareSource>),
     SharePicker(SharePicker),
     ShareSources(Vec<ShareSource>),
+    /// The apps of the listed windows, by window.
+    ShareApps(Vec<(u64, crate::share_app::ShareApp)>),
     ShareThumbnail {
         source: ShareSource,
         picture: Arc<VideoPicture>,

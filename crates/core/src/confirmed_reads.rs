@@ -19,6 +19,11 @@ impl ConfirmedReads {
         self.0.insert(chat_id.to_owned(), (read_up_to, now));
     }
 
+    /// The last message time of a read mark the server accepted lately.
+    pub(crate) fn read_up_to(&self, chat_id: &str) -> Option<DateTime<Utc>> {
+        self.0.get(chat_id).map(|(read_up_to, _)| *read_up_to)
+    }
+
     pub(crate) fn forget(&mut self, chat_id: &str) {
         self.0.remove(chat_id);
     }

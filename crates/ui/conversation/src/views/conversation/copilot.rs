@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::chat_header_actions::CHAT_HEADER_COPILOT_TAG;
 use crate::agents::message_context;
 use crate::app_state::Selection;
 use crate::i18n::{tr, tr_with};
@@ -81,8 +82,19 @@ impl ConversationView {
         }
     }
 
+    /// An open pane keeps its button, so an answer about the licence never takes a chat away.
+    /// The Agents button in its place needs no licence.
+    pub(super) fn copilot_offered(&self, cx: &App) -> bool {
+        self.copilot_chat_id().is_some()
+            && (self.copilot.open
+                || crate::agents::show_agents_instead_of_copilot(cx)
+                || crate::agents::writer_available(self.app.read(cx), cx))
+    }
+
     pub(super) fn copilot_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.copilot_chat_id()?;
+        if !self.copilot_offered(cx) {
+            return None;
+        }
         if crate::agents::show_agents_instead_of_copilot(cx) {
             return self.agents_chat_button(cx);
         }
@@ -91,6 +103,7 @@ impl ConversationView {
         let label = self.copilot_label(cx);
         Some(
             Button::new("copilot-toggle")
+                .debug_selector(|| CHAT_HEADER_COPILOT_TAG.into())
                 .child(identity_mark(local, LOGO_BUTTON, theme::text_muted()))
                 .ghost()
                 .size(px(BUTTON_SIZE))

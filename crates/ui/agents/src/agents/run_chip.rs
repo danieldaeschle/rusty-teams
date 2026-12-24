@@ -14,7 +14,7 @@ use crate::views::widgets::icon;
 
 const CHIP_HEIGHT: f32 = 28.;
 const CHIP_MAX_WIDTH: f32 = 310.;
-const BUTTON_HEIGHT: f32 = 22.;
+const BUTTON_HEIGHT: f32 = 24.;
 const STATUS_ICON: f32 = 12.;
 const STEP_TIME_WIDTH: f32 = 30.;
 

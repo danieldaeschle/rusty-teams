@@ -9,7 +9,7 @@ use gpui_kit::*;
 use super::widgets::icon;
 use crate::app_state::Mode;
 use crate::appearance::AppIcon;
-use crate::i18n::tr;
+use crate::i18n::{platform_keys, tr};
 use crate::nav_history::Direction;
 use crate::theme;
 use crate::updater::UpdateStatus;
@@ -370,7 +370,7 @@ fn search_box(span: SearchSpan, search: TitleSearch) -> impl IntoElement {
                     .rounded(px(4.))
                     .bg(theme::surface_raised())
                     .text_size(theme::text_caption())
-                    .child(SHORTCUT_HINT),
+                    .child(platform_keys(SHORTCUT_HINT)),
             )
         })
         .on_click(move |event, window, cx| on_open(event, window, cx))

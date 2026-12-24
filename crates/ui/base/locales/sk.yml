@@ -60,6 +60,7 @@ search_page:
   more_channels: "Ďalšie kanály"
   more_files: "Ďalšie súbory"
   more_group_chats: "Ďalšie skupinové konverzácie"
+  more_meetings: "Ďalšie schôdze"
   more_messages: "Ďalšie správy"
   more_people: "Ďalší ľudia"
   no_results: "Nenašli sme žiadne výsledky pre výraz %{term}"
@@ -68,9 +69,15 @@ search_page:
   to_day: "Do"
   type: "Typ"
 settings:
+  files:
+    office: "Súbory Word, PowerPoint a Excel vždy otvárať v"
+    office_detail: "Platí pre toto zariadenie. Z ponuky súboru ho možno stále otvoriť inde."
+    desktop_app: "Počítačová aplikácia"
+    browser: "Prehliadač"
   search:
     no_results: Nenašli sa žiadne nastavenia
   nav:
+    files: "Súbory a prepojenia"
     general: Všeobecné
     notifications: Upozornenia a aktivita
     appearance: Vzhľad a prístupnosť
@@ -541,6 +548,7 @@ app_menu:
   zoom_in: Priblížiť
   zoom_out: Oddialiť
   full_screen: Prejsť na celú obrazovku
+  exit_full_screen: Ukončiť režim celej obrazovky
   close: Zavrieť
   bring_all_to_front: Presunúť všetko do popredia
   help: "Pomocník aplikácie %{app}"
@@ -757,6 +765,16 @@ calls:
     call_back: "Zavolať späť"
     open_chat: "Otvoriť chat"
     remove_speed_dial: "Odstrániť z rýchlej voľby"
+  share:
+    entire_screen: "Celá obrazovka"
+    windows: "Okná"
+    screen_n: "Obrazovka %{n}"
+    preview: "Ukážka"
+    options: "Možnosti zdieľania"
+    grid_view: "Zobrazenie mriežky"
+    list_view: "Zobrazenie zoznamu"
+    minimize_preview: "Zmenšiť ukážku"
+    expand_preview: "Zväčšiť ukážku"
   chrome:
     video_call: Videohovor
     audio_call: Zvukový hovor
@@ -770,9 +788,7 @@ calls:
     open_chat: Otvoriť chat
     close_chat: Zavrieť chat
     share_entire_screen: Zdieľať celú obrazovku
-    share_screen_n: "Zdieľať obrazovku %{n}"
     share_window: Zdieľať okno
-    share_window_ellipsis: Zdieľať okno...
     computer_sound_on: Zvuk počítača zapnutý
     computer_sound_off: Zvuk počítača vypnutý
     sharing_label: "Zdieľate: %{label}"
@@ -787,7 +803,7 @@ calls:
     no_windows: Nenašli sa žiadne okná
     lobby_waiting: Čaká sa v čakárni...
     include_computer_sound: Zahrnúť zvuk počítača
-    optimize_motion: Optimalizovať pre pohyb
+    optimize_motion: "Optimalizovať na prehrávanie videa"
     show_me_over_content: Zobraziť ma nad zdieľaným obsahom
     camera_on_first: Najprv zapnite kameru
     noise_suppression: Potlačenie šumu
@@ -836,6 +852,10 @@ calls:
     speaker: Rečník
     join_now: Pripojiť sa teraz
     choose_av: "Vyberte nastavenia videa a zvuku a potom sa pripojte"
+    joined_one: "Pripojila sa 1 ďalšia osoba"
+    joined_many: "Počet ďalších pripojených osôb: %{count}"
+    joined_over_99: "Pripojilo sa viac ako 99 ďalších osôb"
+    in_meeting: "Na tejto schôdzi"
   join_dialog:
     title: Pripojiť sa pomocou ID schôdzky
     meeting_id: ID schôdzky
@@ -862,6 +882,7 @@ calls:
     rooms_none: "Nenašli sa žiadne miestnosti. Miesto môžete stále zadať."
     room_available: "Dostupná"
     room_unavailable: "Nedostupná"
+    you_unavailable: "Nie ste k dispozícii"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
     rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
     optional_people: "Voliteľní účastníci"
@@ -903,6 +924,21 @@ calls:
     repeat_daily: "Denne"
     repeat_weekdays: "V pracovné dni"
     repeat_weekly: "Týždenne"
+    repeat_monthly: "Mesačne"
+    repeat_yearly: "Ročne"
+    repeat_until: "Končí sa"
+    repeat_no_end: "Bez dátumu ukončenia"
+    err_repeat_until: "Séria sa nemôže skončiť pred prvou schôdzou."
+    scheduler: "Plánovač"
+    time_zone: "Časové pásmo"
+    back_to_form: "Späť"
+    required_people: "Povinní účastníci"
+    availability: "Dostupnosť"
+    suggestions: "Návrhy času"
+    suggestions_none: "Žiadny čas nevyhovuje všetkým"
+    suggestion_previous: "Predchádzajúci návrh"
+    suggestion_next: "Nasledujúci návrh"
+    show_as_unknown: "Neznáme"
   model:
     respond: "Odpovedať"
     size_small: "Malé"
@@ -1507,6 +1543,7 @@ status_menu:
   clear_work_location: Vymazať pracovisko
   build: "Zostavenie %{build_id}"
 sidebar:
+  syncing: "Synchronizácia %{done} z %{total}"
   pinned: Pripnuté
   quick_views: Rýchle zobrazenia
   teams: Teams
@@ -1533,6 +1570,10 @@ sidebar:
   sort: "Zoradiť"
   sort_custom: "Vlastné"
   sort_most_recent: "Najnovšie"
+  view: "Zobrazenie"
+  view_all: "Všetko"
+  view_unread_only: "Iba neprečítané"
+  see_read: "Zobraziť prečítané"
   delete_section: Odstrániť sekciu
   delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.
@@ -1889,6 +1930,7 @@ conversation:
     load_post_failed: "Príspevok sa nepodarilo načítať: %{error}"
     load_replies_failed: "Nepodarilo sa načítať všetky odpovede: %{error}"
     message_not_found: "Správu sa nepodarilo nájsť"
+    chat_or_channel_not_found: "Chat alebo kanál sa nepodarilo nájsť"
     link_unreadable: "Tento odkaz neotvorí správu v Teamse"
     link_other_org: "Táto správa je v %{name}. Prepnite na %{name} a otvorte odkaz znova"
     no_access: "Nemáte prístup k tomuto chatu"
@@ -2396,6 +2438,7 @@ state:
     turn_on_failed: "Nepodarilo sa zapnúť upozornenia"
     turn_off_failed: "Nepodarilo sa vypnúť upozornenia"
   presence:
+    last_seen: "Naposledy videné %{time}"
     notify_when_available: "Upozorniť, keď bude dostupný"
     manage_notifications: "Spravovať upozornenia na stav"
     notifications_description: "Sledujte stav používateľa a dostávajte upozornenia, keď bude dostupný alebo offline."
@@ -2659,6 +2702,8 @@ chat_menu:
   remove_history_title: "Odstrániť históriu chatu?"
   unmute: "Zapnúť zvuk"
 chat_pop_out:
+  new_window: "Otvoriť v novom okne"
+  new_window_thread: "Otvoriť konverzáciu v novom okne"
   pop_in: "Vrátiť chat do hlavného okna"
   pop_out: "Otvoriť chat v samostatnom okne"
 emoji_popup:
@@ -2714,6 +2759,7 @@ members:
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
 message_menu:
+  read_by: "Prečítalo %{count} z %{total}"
   agents: "Agenti"
   copy_text: "Kopírovať text"
   edit: "Upraviť"
@@ -2809,6 +2855,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Názov sekcie"
   rename: "Premenovať"
+  icon_add_tooltip: "Pridať ikonu sekcie"
+  icon_menu_header: "Ikona sekcie"
+  icon_change: "Zmeniť ikonu"
+  icon_remove: "Odstrániť ikonu"
 share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
@@ -2840,6 +2890,7 @@ switcher:
   group_chat_with_member: "Skupinový chat, v ktorom je %{name}, %{count} účastníkov"
   group_files: "Súbory"
   group_group_chats: "Skupinové konverzácie"
+  group_meetings: "Schôdze"
   group_people: "Ľudia"
   group_recent_messages: "Nedávne správy"
   group_suggestions: "Návrhy"

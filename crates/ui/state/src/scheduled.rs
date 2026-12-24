@@ -81,10 +81,12 @@ impl AppState {
             sync_drafts(&*engine, &store, write).await
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(synced)) = receiver.await {
-                this.update(cx, |state, cx| state.drafts_synced(synced, cx))
-                    .ok();
-            }
+            let synced = receiver.await;
+            this.update(cx, |state, cx| match synced {
+                Ok(Ok(synced)) => state.drafts_synced(synced, cx),
+                _ => state.retry_draft_sync(cx),
+            })
+            .ok();
         })
         .detach();
     }

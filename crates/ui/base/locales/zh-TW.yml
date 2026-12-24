@@ -60,6 +60,7 @@ search_page:
   more_channels: "更多頻道"
   more_files: "更多檔案"
   more_group_chats: "更多群組聊天"
+  more_meetings: "更多會議"
   more_messages: "更多訊息"
   more_people: "更多人員"
   no_results: "找不到搜尋「%{term}」的任何結果"
@@ -68,9 +69,15 @@ search_page:
   to_day: "結束日期"
   type: "類型"
 settings:
+  files:
+    office: "一律在以下位置開啟 Word、PowerPoint 和 Excel 檔案"
+    office_detail: "適用於此裝置。仍可從檔案的功能表在其他位置開啟。"
+    desktop_app: "桌面應用程式"
+    browser: "瀏覽器"
   search:
     no_results: 找不到設定
   nav:
+    files: "檔案與連結"
     general: 一般
     notifications: 通知和活動
     appearance: 外觀和協助工具
@@ -541,6 +548,7 @@ app_menu:
   zoom_in: 放大
   zoom_out: 縮小
   full_screen: 進入全螢幕
+  exit_full_screen: 離開全螢幕
   close: 關閉
   bring_all_to_front: 將此程式所有視窗移至最前
   help: "%{app} 說明"
@@ -757,6 +765,16 @@ calls:
     call_back: "回撥"
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
+  share:
+    entire_screen: "整個螢幕"
+    windows: "視窗"
+    screen_n: "螢幕 %{n}"
+    preview: "預覽"
+    options: "分享選項"
+    grid_view: "格線檢視"
+    list_view: "清單檢視"
+    minimize_preview: "縮小預覽"
+    expand_preview: "展開預覽"
   chrome:
     no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
@@ -771,9 +789,7 @@ calls:
     open_chat: 開啟聊天
     close_chat: 關閉聊天
     share_entire_screen: 分享整個螢幕
-    share_screen_n: "分享螢幕 %{n}"
     share_window: 分享視窗
-    share_window_ellipsis: 分享視窗...
     computer_sound_on: 電腦音效已開啟
     computer_sound_off: 電腦音效已關閉
     sharing_label: "您正在分享：%{label}"
@@ -787,7 +803,7 @@ calls:
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
-    optimize_motion: 針對動作最佳化
+    optimize_motion: "針對影片播放最佳化"
     show_me_over_content: 將我顯示於內容上方
     camera_on_first: 請先開啟攝影機
     noise_suppression: 雜音抑制
@@ -836,6 +852,10 @@ calls:
     speaker: 喇叭
     join_now: 立即加入
     choose_av: "請選擇您的視訊和音訊設定，然後加入"
+    joined_one: "另有 1 人加入"
+    joined_many: "另有 %{count} 人加入"
+    joined_over_99: "另有超過 99 人加入"
+    in_meeting: "在此會議中"
   join_dialog:
     title: 使用會議識別碼加入
     meeting_id: 會議識別碼
@@ -862,6 +882,7 @@ calls:
     rooms_none: "找不到會議室。您仍可輸入位置。"
     room_available: "可用"
     room_unavailable: "無法使用"
+    you_unavailable: "您沒有空"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
     rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
     optional_people: "選擇性出席者"
@@ -903,6 +924,21 @@ calls:
     repeat_daily: "每天"
     repeat_weekdays: "每個工作日"
     repeat_weekly: "每週"
+    repeat_monthly: "每月"
+    repeat_yearly: "每年"
+    repeat_until: "結束日期"
+    repeat_no_end: "無結束日期"
+    err_repeat_until: "系列不能在第一次會議之前結束。"
+    scheduler: "排程"
+    time_zone: "時區"
+    back_to_form: "返回"
+    required_people: "必要出席者"
+    availability: "可用性"
+    suggestions: "時間建議"
+    suggestions_none: "沒有適合所有人的時間"
+    suggestion_previous: "上一個建議"
+    suggestion_next: "下一個建議"
+    show_as_unknown: "未知"
   model:
     respond: "回覆"
     size_small: "小"
@@ -1507,6 +1543,7 @@ status_menu:
   clear_work_location: 清除工作地點
   build: "建置版本 %{build_id}"
 sidebar:
+  syncing: "正在同步 %{done}/%{total}"
   pinned: 已釘選
   quick_views: 快速檢視
   teams: 團隊
@@ -1533,6 +1570,10 @@ sidebar:
   sort: "排序"
   sort_custom: "自訂"
   sort_most_recent: "最近"
+  view: "檢視"
+  view_all: "全部"
+  view_unread_only: "僅未讀"
+  see_read: "查看已讀"
   delete_section: 刪除區段
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
@@ -1889,6 +1930,7 @@ conversation:
     load_post_failed: "無法載入貼文：%{error}"
     load_replies_failed: "無法載入所有回覆：%{error}"
     message_not_found: "找不到該訊息"
+    chat_or_channel_not_found: "找不到該聊天或頻道"
     link_unreadable: "此連結不會開啟 Teams 訊息"
     link_other_org: "該訊息位於 %{name}。請切換至 %{name} 後再次開啟連結"
     no_access: "沒有存取此聊天的權限"
@@ -2396,6 +2438,7 @@ state:
     turn_on_failed: "無法開啟通知"
     turn_off_failed: "無法關閉通知"
   presence:
+    last_seen: "上次上線 %{time}"
     notify_when_available: "在對方有空時通知我"
     manage_notifications: "管理狀態通知"
     notifications_description: "持續追蹤聯絡人的狀態，並在對方顯示為有空或離線時收到通知。"
@@ -2659,6 +2702,8 @@ chat_menu:
   remove_history_title: "要移除聊天記錄嗎？"
   unmute: "取消靜音"
 chat_pop_out:
+  new_window: "在新視窗中開啟"
+  new_window_thread: "在新視窗中開啟交談"
   pop_in: "收回主視窗"
   pop_out: "彈出聊天"
 emoji_popup:
@@ -2714,6 +2759,7 @@ members:
   remove_title: "要將 %{name} 從對話中移除嗎？"
   view_and_add: "檢視與新增參與者"
 message_menu:
+  read_by: "%{total} 人中有 %{count} 人已讀"
   agents: "代理程式"
   copy_text: "複製文字"
   edit: "編輯"
@@ -2809,6 +2855,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "區段名稱"
   rename: "重新命名"
+  icon_add_tooltip: "新增區段圖示"
+  icon_menu_header: "區段圖示"
+  icon_change: "變更圖示"
+  icon_remove: "移除圖示"
 share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
@@ -2840,6 +2890,7 @@ switcher:
   group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
   group_files: "檔案"
   group_group_chats: "群組聊天"
+  group_meetings: "會議"
   group_people: "人員"
   group_recent_messages: "最近的訊息"
   group_suggestions: "建議"

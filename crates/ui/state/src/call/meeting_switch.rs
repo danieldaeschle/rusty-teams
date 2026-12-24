@@ -4,14 +4,14 @@ use gpui_kit::Context;
 
 use super::actions::drop_stopped_media;
 use super::consult::send_to;
-use super::prejoin::{JoinOptions, PendingJoin};
+use super::prejoin::{ConfirmedJoin, JoinOptions};
 use super::{ActiveCall, CallKind};
 use crate::app_state::AppState;
 
 /// The destination must not open its microphone until the current media loop
 /// has acknowledged the hold. There is at most one switch in flight.
 pub(crate) enum MeetingSwitch {
-    Join(PendingJoin, JoinOptions),
+    Join(ConfirmedJoin, JoinOptions),
     Resume { id: u64, was_active: bool },
 }
 
@@ -108,7 +108,7 @@ impl AppState {
 
     pub(super) fn hold_for_meeting(
         &mut self,
-        join: PendingJoin,
+        join: ConfirmedJoin,
         options: JoinOptions,
         cx: &mut Context<Self>,
     ) {
@@ -229,6 +229,7 @@ mod tests {
 
     use super::*;
     use crate::app_state::Mode;
+    use crate::call::prejoin::PrejoinMic;
     use crate::call::{BackgroundPick, CallModel};
 
     fn connected() -> CallUpdate {
@@ -239,7 +240,7 @@ mod tests {
 
     fn join_preview(state: &mut AppState, cx: &mut Context<AppState>) {
         let id = state.prejoin.as_ref().unwrap().id;
-        state.confirm_prejoin(id, JoinOptions::default(), None, cx);
+        state.confirm_prejoin(id, JoinOptions::default(), PrejoinMic::Saved, None, cx);
     }
 
     fn in_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, CallControl) {
@@ -283,7 +284,7 @@ mod tests {
             state.save_call_input(calling::DeviceChoice::Device("preview-mic".into()));
             state.pick_camera_background(Some(id), BackgroundPick::Blur, cx);
             state.pick_camera_quality(Some(id), VideoQuality::P1080, cx);
-            assert!(state.cancel_pending_join(id, cx));
+            assert!(state.cancel_prejoin(id, cx));
             state.pick_camera_background(Some(id), BackgroundPick::Custom("late.jpg".into()), cx);
             assert_eq!(state.call_background, BackgroundPick::None);
             assert_eq!(state.call_video_quality, VideoQuality::Auto);

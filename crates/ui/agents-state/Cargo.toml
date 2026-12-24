@@ -15,7 +15,6 @@ doctest = false
 app-state = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [dependencies]
@@ -33,6 +32,7 @@ serde.workspace = true
 serde_json.workspace = true
 store.workspace = true
 teams-core.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true

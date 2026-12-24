@@ -4,6 +4,7 @@ use crate::app_state::Selection;
 use crate::i18n::tr;
 
 use super::switcher::{Candidate, MessageResult, SwitcherEvent};
+use super::switcher_meetings::MeetingResult;
 use super::switcher_server::PersonResult;
 use state::search_page::SearchTab;
 
@@ -17,6 +18,7 @@ pub enum Row {
     Message(MessageResult),
     MoreMessages(String),
     File(FileResult),
+    Meeting(MeetingResult),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +41,7 @@ pub enum Group {
     Files,
     GroupChats,
     Channels,
+    Meetings,
 }
 
 impl Group {
@@ -51,6 +54,7 @@ impl Group {
             Self::Files => "switcher.group_files",
             Self::GroupChats => "switcher.group_group_chats",
             Self::Channels => "switcher.group_channels",
+            Self::Meetings => "switcher.group_meetings",
         };
         Some(tr(key))
     }
@@ -75,6 +79,7 @@ impl Row {
             Self::Message(_) => "switch-message",
             Self::MoreMessages(_) => "switch-more",
             Self::File(_) => "switch-file",
+            Self::Meeting(_) => "switch-meeting",
         }
     }
 
@@ -95,6 +100,10 @@ impl Row {
             },
             Self::Message(message) => SwitcherEvent::PickMessage(message.jump.clone()),
             Self::File(file) => SwitcherEvent::OpenLink(file.url.clone()),
+            Self::Meeting(meeting) => SwitcherEvent::OpenMeeting {
+                start: meeting.start,
+                subject: meeting.subject.clone(),
+            },
         }
     }
 
@@ -107,6 +116,7 @@ impl Row {
             (Self::Message(one), Self::Message(two)) => one.key() == two.key(),
             (Self::MoreMessages(_), Self::MoreMessages(_)) => true,
             (Self::File(one), Self::File(two)) => one.url == two.url,
+            (Self::Meeting(one), Self::Meeting(two)) => one.is_same(two),
             _ => false,
         }
     }

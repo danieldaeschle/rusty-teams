@@ -22,7 +22,7 @@ use crate::views::attachments::ImageActions;
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
-use crate::views::message_appear::AppearKind;
+use crate::views::message_appear::Appear;
 use crate::views::message_context_menu::message_context_menu;
 use crate::views::message_row::{
     DeliveryActions, RightPress, RowActions, RowSelect, SharedRowAction,
@@ -44,7 +44,7 @@ pub(super) struct RenderEnv {
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
     pub right_press: RightPress,
-    pub appearing: HashMap<String, AppearKind>,
+    pub appearing: HashMap<String, Appear>,
 }
 
 fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
@@ -467,7 +467,7 @@ impl RenderEnv {
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
             compact: self.show_own_sender(cx),
             status_icons: self.app.read(cx).status_icons,
-            appear: self.appearing.get(&message.key).copied(),
+            appear: self.appearing.get(&message.key).cloned(),
         }
     }
 

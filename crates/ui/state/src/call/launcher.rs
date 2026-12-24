@@ -14,7 +14,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{Invitee, MeetingDraft, attendee_for, without_required};
+use super::schedule::{Invitee, MeetingDraft, attendee_for, invite_once};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -464,6 +464,33 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub(super) async fn watch_prejoin(
+        &self,
+        target: MeetingTarget,
+        live_url: Option<String>,
+        updates: watch::Sender<Arc<calling::call::prejoin::Attendance>>,
+    ) {
+        let started = std::time::Instant::now();
+        let report = |status: &str| {
+            crate::diagnostics::record(format!(
+                "calls: prejoin roster live_url={} {status} after {} ms",
+                live_url.is_some(),
+                started.elapsed().as_millis()
+            ));
+        };
+        let engine = tokio::select! {
+            _ = updates.closed() => return,
+            engine = self.ready_engine() => engine,
+        };
+        if let Ok(engine) = engine {
+            engine
+                .watch_prejoin(&target, live_url.as_deref(), updates, report)
+                .await;
+        } else {
+            report("engine unavailable");
+        }
+    }
+
     pub async fn create_meet_now(&self, subject: &str) -> Result<String, String> {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
@@ -486,8 +513,8 @@ impl CallLauncher {
             };
             attendees.push(attendee_for(invitee, looked_up)?);
         }
-        let optional_attendees = attendees.split_off(draft.people.len());
-        let optional_attendees = without_required(optional_attendees, &attendees);
+        let mut optional_attendees = attendees.split_off(draft.people.len());
+        invite_once(&mut attendees, &mut optional_attendees);
         Ok(chatsvc::NewEvent {
             subject: draft.subject,
             start: draft.start,
@@ -560,6 +587,18 @@ impl CallLauncher {
             .schedules(addresses, start, end)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    pub async fn mail_of(&self, invitee: &Invitee) -> Option<String> {
+        if invitee.mail.is_some() {
+            return invitee.mail.clone();
+        }
+        let session = self.engine()?.session();
+        graph::Graph::new(session)
+            .user_mail(&invitee.user_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn time_zone_name(&self, mail: &str) -> Option<String> {

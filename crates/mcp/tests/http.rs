@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
@@ -6,10 +6,10 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
     Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
-    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft,
-    MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability,
-    QuoteInfo, ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn,
+    FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee,
+    MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome,
+    PersonAvailability, QuoteInfo, ReactionInfo, SavedFile, ServerHandle, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -22,7 +22,7 @@ use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
     ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SavedRecording,
-    Store, TeamRecord,
+    Store, SyncState, TeamRecord,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -38,6 +38,10 @@ const HIDDEN_MEETING_CHAT: &str = "19:meeting_hidden@thread.v2";
 const NEW_MEETING_CHAT: &str = "19:meeting_new@thread.v2";
 const RICH_MESSAGE: &str = "m5";
 const RICH_IMAGE: &str = "0-1a2b3c4d";
+const RICH_FILE: &str = "F1";
+/// The text of the rich message once its sender took everything out of it.
+const WITHDRAWN: &str = "withdrawn";
+const RICH_PICTURE_FILE: &str = "F2";
 const PIXEL_PNG: [u8; 67] = [
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
@@ -49,11 +53,18 @@ const PIXEL_PNG: [u8; 67] = [
 /// A chat whose messages can't be fetched.
 const UNREACHABLE_CHAT: &str = "19:user_offline@unq.gbl.spaces";
 
+/// The older pages Teams still has: the time each one reaches back to, and its messages.
+type OlderPages = Arc<Mutex<VecDeque<(DateTime<Utc>, Vec<MessageRecord>)>>>;
+
 struct FakeSource {
     store: Arc<Store>,
     held: Option<HeldCall>,
+    older_pages: OlderPages,
     /// The longest calendar interval the fake serves; longer reads fail.
     calendar_limit: Option<chrono::Duration>,
+    files: tempfile::TempDir,
+    /// Runs while a file downloads, once.
+    during_download: DuringDownload,
 }
 
 /// Stops write_message at its first image, or a tool that `reads` at its first message, until the
@@ -73,6 +84,8 @@ impl FakeSource {
     }
 }
 
+type DuringDownload = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 impl TeamsSource for FakeSource {
     fn store(&self) -> Result<Arc<Store>, SourceError> {
         Ok(self.store.clone())
@@ -85,7 +98,7 @@ impl TeamsSource for FakeSource {
     fn message_extras(&self, message: &MessageRecord, _my_user_id: Option<&str>) -> MessageExtras {
         self.hold(true);
         let text = store::plain_text(&message.body_html);
-        if message.message_id != RICH_MESSAGE {
+        if message.message_id != RICH_MESSAGE || text == WITHDRAWN {
             return MessageExtras {
                 text,
                 ..MessageExtras::default()
@@ -107,12 +120,22 @@ impl TeamsSource for FakeSource {
                 name: "Bob Sample".to_owned(),
                 user_id: Some("user-bob".to_owned()),
             }],
-            files: vec![FileInfo {
-                name: "Plan.docx".to_owned(),
-                size: None,
-                file_type: Some("word".to_owned()),
-                link: "https://example.sharepoint.com/Plan.docx".to_owned(),
-            }],
+            files: vec![
+                FileInfo {
+                    file_id: Some(RICH_FILE.to_owned()),
+                    name: "Plan.docx".to_owned(),
+                    size: None,
+                    file_type: Some("word".to_owned()),
+                    link: "https://example.sharepoint.com/Plan.docx".to_owned(),
+                },
+                FileInfo {
+                    file_id: Some(RICH_PICTURE_FILE.to_owned()),
+                    name: "cat.png".to_owned(),
+                    size: None,
+                    file_type: Some("image".to_owned()),
+                    link: "https://example.sharepoint.com/cat.png".to_owned(),
+                },
+            ],
             quote: Some(QuoteInfo {
                 message_id: "m1".to_owned(),
                 sender: Some("Ada Example".to_owned()),
@@ -149,6 +172,36 @@ impl TeamsSource for FakeSource {
                 alt: Some("dancing cat".to_owned()),
                 width: 1,
                 height: 1,
+            })
+        })
+    }
+
+    fn file<'a>(
+        &'a self,
+        _message: &'a MessageRecord,
+        file_id: &'a str,
+        _max_edge: u32,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async move {
+            if let Some(change) = self.during_download.lock().unwrap().take() {
+                change();
+            }
+            let picture = file_id == RICH_PICTURE_FILE;
+            let path = self
+                .files
+                .path()
+                .join(if picture { "cat.png" } else { "Plan.docx" });
+            std::fs::write(&path, b"budget").unwrap();
+            Ok(SavedFile {
+                path,
+                size: 6,
+                text: (!picture).then(|| "budget".to_owned()),
+                picture: picture.then(|| FilePicture {
+                    bytes: PIXEL_PNG.to_vec(),
+                    mime_type: "image/png".to_owned(),
+                    width: 1,
+                    height: 1,
+                }),
             })
         })
     }
@@ -234,6 +287,24 @@ impl TeamsSource for FakeSource {
                     store.upsert_messages(&[msg]).unwrap();
                 }
             }
+            Ok(())
+        })
+    }
+
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            if conversation_id == SILENT_CHAT {
+                return Ok(());
+            }
+            let mut pages = self.older_pages.lock().unwrap();
+            let (oldest, messages) = pages.pop_front().ok_or(SourceError::NotConnected)?;
+            self.store.upsert_messages(&messages).unwrap();
+            let state = SyncState {
+                oldest_loaded: Some(oldest),
+                has_more: !pages.is_empty(),
+                ..SyncState::default()
+            };
+            self.store.set_sync_state(&conversation_id, &state).unwrap();
             Ok(())
         })
     }
@@ -427,10 +498,12 @@ fn with_details(meeting: Meeting) -> Meeting {
 
 struct Harness {
     store: Arc<Store>,
+    older_pages: OlderPages,
     hub: Arc<AgentHub>,
     server: ServerHandle,
     /// What the server tells the app.
     ui: tokio::sync::mpsc::UnboundedReceiver<mcp::UiEvent>,
+    during_download: DuringDownload,
 }
 
 impl Harness {
@@ -498,12 +571,17 @@ impl Harness {
         };
         let (events, ui) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), policy, events);
+        let older_pages = OlderPages::default();
+        let during_download = DuringDownload::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
                 store: store.clone(),
                 held,
+                older_pages: older_pages.clone(),
                 calendar_limit,
+                files: tempfile::tempdir().unwrap(),
+                during_download: during_download.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -512,9 +590,11 @@ impl Harness {
         .unwrap();
         Harness {
             store,
+            older_pages,
             hub,
             server,
             ui,
+            during_download,
         }
     }
 
@@ -829,7 +909,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
+async fn lists_all_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -870,6 +950,7 @@ async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
             "delete_message",
             "edit_message",
             "find_availability",
+            "get_file",
             "get_image",
             "get_transcript",
             "list_channels",
@@ -1282,6 +1363,190 @@ async fn read_messages_loads_a_known_chat_without_messages() {
         let (is_error, text) = read(UNREACHABLE_CHAT).await;
         assert!(is_error && text.contains("no network"), "{text}");
     }
+}
+
+const LONG_CHAT: &str = "19:long@thread.v2";
+/// A chat for which Teams returns nothing older, without saying that it is complete.
+const SILENT_CHAT: &str = "19:user_silent@unq.gbl.spaces";
+
+fn minute(minute: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 10, 1, 9, minute, 0).unwrap()
+}
+
+fn long_chat_message(at: u32) -> MessageRecord {
+    MessageRecord {
+        conversation_id: LONG_CHAT.to_owned(),
+        message_id: format!("m{at}"),
+        created_at: minute(at),
+        body_html: format!("message {at}"),
+        ..MessageRecord::default()
+    }
+}
+
+/// Messages 10 to 12 are cached, and 1 from before the gap. Teams has the pages of 2 to 9.
+async fn harness_with_a_long_chat(allowed: Access) -> Harness {
+    let harness = Harness::start(true).await;
+    let chat = ChatRecord {
+        id: LONG_CHAT.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let cached = [1, 10, 11, 12].map(long_chat_message);
+    harness.store.upsert_messages(&cached).unwrap();
+    let state = SyncState {
+        oldest_loaded: Some(minute(10)),
+        has_more: true,
+        ..SyncState::default()
+    };
+    harness.store.set_sync_state(LONG_CHAT, &state).unwrap();
+    let mut only_deleted = [6, 5].map(long_chat_message);
+    for message in &mut only_deleted {
+        message.deleted = true;
+    }
+    *harness.older_pages.lock().unwrap() = VecDeque::from([
+        (minute(7), [9, 8, 7].map(long_chat_message).into()),
+        (minute(5), only_deleted.into()),
+        // Nothing to show on this page, only events.
+        (minute(4), Vec::new()),
+        (minute(0), [3, 2].map(long_chat_message).into()),
+    ]);
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: allowed,
+        ..AgentPolicy::default()
+    });
+    harness
+}
+
+async fn read_long_chat(harness: &Harness, limit: usize, before: &Value) -> (bool, String) {
+    let client = harness.client().await;
+    let arguments = json!({
+        "conversation_id": LONG_CHAT,
+        "limit": limit,
+        "before_message_id": before,
+    });
+    call(&client, "read_messages", arguments).await
+}
+
+#[tokio::test]
+async fn read_messages_goes_back_to_the_first_message_without_a_gap() {
+    for limit in [1, 2, 3, 5, 200] {
+        let harness = harness_with_a_long_chat(Access::All).await;
+        let mut read = Vec::new();
+        let mut before = Value::Null;
+        for _ in 0..20 {
+            let (is_error, page) = read_long_chat(&harness, limit, &before).await;
+            assert!(!is_error, "{page}");
+            let page: Value = serde_json::from_str(&page).unwrap();
+            let messages = page["messages"].as_array().unwrap();
+            let ids = messages.iter().rev().map(|message| &message["message_id"]);
+            read.extend(ids.map(|id| id.as_str().unwrap().to_owned()));
+            before = page["next_before_message_id"].clone();
+            if before.is_null() {
+                break;
+            }
+        }
+        let expected = [12, 11, 10, 9, 8, 7, 3, 2, 1].map(|at| format!("m{at}"));
+        assert_eq!(read, expected, "limit {limit}");
+        assert!(before.is_null(), "limit {limit}");
+    }
+}
+
+#[tokio::test]
+async fn read_messages_keeps_the_cached_part_when_teams_is_out_of_reach() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    harness.older_pages.lock().unwrap().clear();
+    let (is_error, page) = read_long_chat(&harness, 30, &Value::Null).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(page["next_before_message_id"], "m10");
+
+    let (is_error, text) = read_long_chat(&harness, 30, &json!("m10")).await;
+    assert!(is_error && text.contains("not connected"), "{text}");
+}
+
+#[tokio::test]
+async fn read_messages_says_when_an_old_message_is_before_a_gap() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let more = [2, 3].map(long_chat_message);
+    harness.store.upsert_messages(&more).unwrap();
+    let (is_error, page) = read_long_chat(&harness, 30, &json!("m3")).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(page["may_have_gaps"], true);
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 4, "no load");
+
+    // With nothing cached there, the gap is filled first.
+    let (is_error, page) = read_long_chat(&harness, 30, &json!("m1")).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["next_before_message_id"], Value::Null);
+    assert!(harness.older_pages.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn read_messages_never_sends_an_agent_in_circles() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let client = harness.client().await;
+    let chat = ChatRecord {
+        id: SILENT_CHAT.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let new_chat = json!({"conversation_id": SILENT_CHAT});
+    let (is_error, page) = call(&client, "read_messages", new_chat).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"], json!([]));
+    assert_eq!(page["next_before_message_id"], Value::Null);
+
+    let only = MessageRecord {
+        conversation_id: SILENT_CHAT.to_owned(),
+        ..long_chat_message(1)
+    };
+    harness.store.upsert_messages(&[only]).unwrap();
+    let older = json!({"conversation_id": SILENT_CHAT, "before_message_id": "m1"});
+    let (is_error, text) = call(&client, "read_messages", older).await;
+    assert!(is_error && text.contains("no older messages"), "{text}");
+}
+
+#[tokio::test]
+async fn read_messages_does_not_call_many_pages_of_events_the_end() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let quiet = "19:quiet@thread.v2";
+    let chat = ChatRecord {
+        id: quiet.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let message = MessageRecord {
+        conversation_id: quiet.to_owned(),
+        ..long_chat_message(1)
+    };
+    let events = (2..12).rev().map(|at| (minute(at), Vec::new()));
+    *harness.older_pages.lock().unwrap() = events.chain([(minute(0), vec![message])]).collect();
+    let client = harness.client().await;
+    let newest = json!({"conversation_id": quiet});
+    let (is_error, text) = call(&client, "read_messages", newest.clone()).await;
+    assert!(is_error && text.contains("try again"), "{text}");
+    let (is_error, page) = call(&client, "read_messages", newest).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"][0]["message_id"], "m1");
+    assert_eq!(page["next_before_message_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn read_messages_loads_nothing_for_a_chat_that_is_not_allowed() {
+    let harness = harness_with_a_long_chat(Access::Selected(BTreeSet::new())).await;
+    let (is_error, text) = read_long_chat(&harness, 30, &Value::Null).await;
+    assert!(is_error && text.contains("not allowed"), "{text}");
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
@@ -2436,7 +2701,10 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
         Arc::new(FakeSource {
             store,
             held: None,
+            older_pages: OlderPages::default(),
             calendar_limit: None,
+            files: tempfile::tempdir().unwrap(),
+            during_download: DuringDownload::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -3000,6 +3268,7 @@ async fn read_messages_adds_rich_fields_only_where_present() {
     );
     assert_eq!(rich["files"][0]["name"], "Plan.docx");
     assert_eq!(rich["files"][0]["type"], "word");
+    assert_eq!(rich["files"][0]["file_id"], RICH_FILE);
     assert_eq!(rich["quote"]["message_id"], "m1");
     assert_eq!(rich["forwarded"][0]["sender"], "Cleo Example");
     assert_eq!(rich["forwarded"][0]["text"], "original words");
@@ -3235,6 +3504,120 @@ async fn get_image_refuses_foreign_hidden_and_unknown_targets() {
     .await;
     assert!(is_error);
     assert!(text.contains("unknown image_id"), "{text}");
+}
+
+#[tokio::test]
+async fn get_file_returns_the_path_and_the_content_that_fits() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let file = |file_id: &str| json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": file_id});
+    let result = call_raw(&client, "get_file", file(RICH_FILE)).await;
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(result.content.len(), 1);
+    let saved = json_of(&result.content[0].as_text().unwrap().text);
+    let path = std::path::Path::new(saved["path"].as_str().unwrap());
+    assert!(path.is_absolute());
+    assert_eq!(std::fs::read(path).unwrap(), b"budget");
+    assert_eq!(saved["name"], "Plan.docx");
+    assert_eq!(saved["size"], 6);
+    assert_eq!(saved["type"], "word");
+    assert_eq!(saved["text"], "budget");
+
+    let result = call_raw(&client, "get_file", file(RICH_PICTURE_FILE)).await;
+    let image = result.content[0].as_image().unwrap();
+    assert_eq!(image.mime_type, "image/png");
+    assert_eq!(STANDARD.decode(&image.data).unwrap(), PIXEL_PNG);
+    let saved = json_of(&result.content[1].as_text().unwrap().text);
+    assert_eq!(saved["name"], "cat.png");
+    assert_eq!(saved["width"], 1);
+    assert!(saved.get("text").is_none());
+}
+
+#[tokio::test]
+async fn get_file_refuses_foreign_hidden_deleted_and_unknown_targets() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let link = "https://example.sharepoint.com/Plan.docx";
+    for (conversation_id, message_id, file_id, expected) in [
+        (HIDDEN_CHAT, "m3", RICH_FILE, "not allowed"),
+        (HIDDEN_CHAT, RICH_MESSAGE, RICH_FILE, "not allowed"),
+        (ALLOWED_CHAT, "m3", RICH_FILE, "unknown message_id"),
+        (ALLOWED_CHAT, "m1", RICH_FILE, "unknown file_id"),
+        (ALLOWED_CHAT, RICH_MESSAGE, "F9", "unknown file_id"),
+        (ALLOWED_CHAT, RICH_MESSAGE, link, "unknown file_id"),
+    ] {
+        let (is_error, text) = call(
+            &client,
+            "get_file",
+            json!({"conversation_id": conversation_id, "message_id": message_id, "file_id": file_id}),
+        )
+        .await;
+        assert!(is_error);
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+
+    change_message(&harness.store, RICH_MESSAGE, |message| {
+        message.deleted = true;
+    });
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("unknown message_id"), "{text}");
+}
+
+fn change_message(store: &Store, message_id: &str, change: impl FnOnce(&mut MessageRecord)) {
+    let mut message = store
+        .messages_by_id(ALLOWED_CHAT, &[message_id.to_owned()])
+        .unwrap()
+        .remove(message_id)
+        .unwrap();
+    change(&mut message);
+    store.upsert_messages(&[message]).unwrap();
+}
+
+#[tokio::test]
+async fn get_file_gives_nothing_when_access_ends_during_the_download() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let hub = harness.hub.clone();
+    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(BTreeSet::new()),
+            ..hub.saved_policy()
+        });
+    }));
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("not allowed"), "{text}");
+}
+
+#[tokio::test]
+async fn get_file_gives_nothing_when_the_file_is_removed_during_the_download() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let store = harness.store.clone();
+    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+        change_message(&store, RICH_MESSAGE, |message| {
+            message.body_html = WITHDRAWN.to_owned();
+        });
+    }));
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("unknown file_id"), "{text}");
 }
 
 fn since_start_of_seed() -> Value {

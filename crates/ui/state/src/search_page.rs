@@ -12,16 +12,18 @@ pub enum SearchTab {
     People,
     Channels,
     GroupChats,
+    Meetings,
 }
 
 impl SearchTab {
-    pub const ALL: [SearchTab; 6] = [
+    pub const ALL: [SearchTab; 7] = [
         SearchTab::All,
         SearchTab::Messages,
         SearchTab::Files,
         SearchTab::People,
         SearchTab::Channels,
         SearchTab::GroupChats,
+        SearchTab::Meetings,
     ];
 
     pub fn label(self) -> String {
@@ -32,6 +34,7 @@ impl SearchTab {
             SearchTab::People => "switcher.group_people",
             SearchTab::Channels => "switcher.group_channels",
             SearchTab::GroupChats => "switcher.group_group_chats",
+            SearchTab::Meetings => "switcher.group_meetings",
         })
     }
 }
@@ -81,7 +84,9 @@ impl AppState {
     }
 
     fn show_search_page(&mut self, page: SearchPage, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.new_chat = false;
         self.quick_view = None;
         self.manage_team = None;

@@ -77,11 +77,11 @@ enum Choice {
 impl Composer {
     pub(super) fn rewrite_available(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
+        let can_answer = state.mode.demo || state.engine.is_some() || local_writer(cx).is_some();
         self.editing.is_none()
+            && can_answer
             // An open panel keeps its button while it says why Copilot does not answer.
-            && (state.mode.demo
-                || local_writer(cx).is_some()
-                || (state.engine.is_some() && (!state.copilot_refused || self.rewrite.open)))
+            && (self.rewrite.open || crate::agents::writer_available(state, cx))
             && self
                 .conversation_id
                 .as_deref()
@@ -247,7 +247,7 @@ impl Composer {
             };
             this.update(cx, |this, cx| {
                 if refused {
-                    this.app.update(cx, |state, _| state.copilot_refused = true);
+                    this.app.update(cx, |state, cx| state.refuse_copilot(cx));
                 }
                 if this.rewrite.generation == generation
                     && let Some(result) = this.rewrite.result.as_mut()

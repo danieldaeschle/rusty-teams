@@ -46,6 +46,7 @@ const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega
 const MEETING_KIND: &str = "meeting";
 const GROUP_CHAT_KIND: &str = "group";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
+const DEMO_GROUP_CALL: &str = "demo-chat-muted-lunch";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
 const DEMO_LIVE_MINUTES: i64 = 60;
@@ -1004,7 +1005,16 @@ impl AppState {
             CallUpdate::ShareSources(_) | CallUpdate::ShareThumbnail { .. }
         )
         .then(|| call.model.share_thumbnails.clone());
+        let app_icons = matches!(update, CallUpdate::ShareApps(_))
+            .then(|| std::mem::take(&mut call.model.share_apps));
         call.model.apply(update);
+        for image in app_icons
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, app)| app.icon)
+        {
+            cx.drop_image(image, None);
+        }
         for (_, image) in thumbnails.into_iter().flatten() {
             let kept = &call.model.share_thumbnails;
             if !kept.iter().any(|(_, shown)| Arc::ptr_eq(shown, &image)) {
@@ -1089,7 +1099,14 @@ impl AppState {
             .then(|| CallEndScreen::for_call(call, &reason))
             .flatten();
         call.pictures.clear(cx);
-        for (_, image) in call.model.share_thumbnails.drain(..) {
+        let icons = call.model.share_apps.drain(..);
+        let icons = icons.filter_map(|(_, app)| app.icon);
+        let thumbnails = call
+            .model
+            .share_thumbnails
+            .drain(..)
+            .map(|(_, image)| image);
+        for image in icons.chain(thumbnails) {
             cx.drop_image(image, None);
         }
         if let Some(thread) = call.chat_thread() {
@@ -2202,7 +2219,12 @@ impl AppState {
 
     pub fn demo_live_meetings(&mut self) {
         const CHANNEL: &str = "demo-channel-1-1";
-        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING, CHANNEL] {
+        for conversation_id in [
+            "demo-chat-meeting-standup",
+            DEMO_LOBBY_MEETING,
+            DEMO_GROUP_CALL,
+            CHANNEL,
+        ] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
@@ -2348,6 +2370,9 @@ impl AppState {
                         .and_then(|old| old.started_at)
                         .or_else(|| Some(now_unix()));
                 }
+                let people = meeting.attendance.people.iter();
+                let user_ids = people.filter_map(|person| person.user_id.clone()).collect();
+                self.request_avatars(user_ids, cx);
                 self.live_meetings
                     .insert(conversation_id.clone(), meeting.clone())
                     != Some(meeting)
@@ -4778,8 +4803,9 @@ mod tests {
                 let pending = state.prejoin.as_ref().unwrap();
                 assert_eq!(pending.join.target.message_id.as_deref(), Some("t3"));
                 assert_eq!(pending.join.target.thread_id, id);
+                let pending_id = pending.id;
                 assert!(state.meeting_banner().is_none());
-                state.cancel_prejoin(cx);
+                state.cancel_prejoin(pending_id, cx);
                 assert!(state.meeting_banner().is_some());
                 let now = chrono::Utc::now();
                 state.live_meetings.get_mut(&id).unwrap().expiration = Some(now.timestamp() + 3);

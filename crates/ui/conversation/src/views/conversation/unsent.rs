@@ -133,7 +133,7 @@ mod tests {
             let app = app.clone();
             let channel = Selection::Channel(CHANNEL.into());
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| ConversationView::popped_out(app, channel, window, cx))
+                cx.new(|cx| ConversationView::popped_out(app, channel, None, window, cx))
             })
             .unwrap()
         });

@@ -1,10 +1,12 @@
 use gpui_kit::*;
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::{StripLoader, StripSource, emoji_presentation, resolve, still_image_url};
 use crate::emoji::fluent;
+use crate::image_memory;
 use crate::render::paint_inline_frames;
 use crate::theme;
 
@@ -42,6 +44,38 @@ pub fn picture(glyph: &str, side: f32) -> impl IntoElement {
     )
     .size(px(side))
     .flex_none()
+}
+
+/// Where a Teams still stands in the app's picture cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Still {
+    /// On disk at this path.
+    Ready(PathBuf),
+    /// Asked for; the view that drew it is redrawn when it arrives.
+    Pending,
+    /// Failed, refused or nobody to ask: draw the bundled picture or the font.
+    Unavailable,
+}
+
+/// The app's picture cache, as [`picture`] sees it. The app registers one with [`set_still_source`].
+pub trait StillSource: 'static {
+    /// What the cache knows about `url` now. Asks for it when it is missing, and redraws `view` when it arrives.
+    fn still(&mut self, url: &str, view: EntityId, cx: &mut App) -> Still;
+}
+
+struct Stills(Box<dyn StillSource>);
+impl Global for Stills {}
+
+/// Makes [`picture`] take its Teams stills from `source`. Without one it never downloads: tests and previews fall back.
+pub fn set_still_source(source: impl StillSource, cx: &mut App) {
+    cx.set_global(Stills(Box::new(source)));
+}
+
+fn source_still(url: &str, view: EntityId, cx: &mut App) -> Still {
+    if !cx.has_global::<Stills>() {
+        return Still::Unavailable;
+    }
+    cx.update_global::<Stills, _>(|stills, cx| stills.0.still(url, view, cx))
 }
 
 // Picker eviction must leave the same emoji playing in a jumbo message alone.
@@ -121,10 +155,17 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
         Artwork::Unavailable
     };
     let artwork = animation.or_still(|| {
-        let source = still_image_url(glyph)
-            .map(|url| Resource::Uri(url.into()))
-            .or_else(|| fluent::picture_path(glyph).map(|path| Resource::Embedded(path.into())));
-        source.map_or(Artwork::Unavailable, |source| {
+        if let Some(url) = still_image_url(glyph) {
+            match source_still(&url, window.current_view(), cx) {
+                Still::Ready(path) => {
+                    return Artwork::from_asset(image_memory::bounded_path(&path, window, cx));
+                }
+                Still::Pending => return Artwork::Loading,
+                Still::Unavailable => {}
+            }
+        }
+        fluent::picture_path(glyph).map_or(Artwork::Unavailable, |path| {
+            let source = Resource::Embedded(path.into());
             Artwork::from_asset(load::<ImgResourceLoader, _, _>(&source, window, cx))
         })
     });
@@ -243,5 +284,46 @@ mod tests {
             Ready(2).or_still(|| panic!("unnecessary still request")),
             Ready(2)
         );
+    }
+
+    struct FakeSource(std::rc::Rc<std::cell::RefCell<Vec<(String, gpui_kit::EntityId)>>>);
+
+    impl super::StillSource for FakeSource {
+        fn still(
+            &mut self,
+            url: &str,
+            view: gpui_kit::EntityId,
+            _: &mut gpui_kit::App,
+        ) -> super::Still {
+            self.0.borrow_mut().push((url.to_owned(), view));
+            super::Still::Pending
+        }
+    }
+
+    #[gpui_kit::test]
+    fn no_source_means_no_still(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let view = cx.new(|_| ()).entity_id();
+        cx.update(|cx| {
+            assert_eq!(
+                super::source_still("https://x/a.png", view, cx),
+                super::Still::Unavailable
+            )
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_source_is_asked_with_the_url_and_the_view(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let view = cx.new(|_| ()).entity_id();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            super::set_still_source(FakeSource(asked.clone()), cx);
+            assert_eq!(
+                super::source_still("https://x/a.png", view, cx),
+                super::Still::Pending
+            );
+        });
+        assert_eq!(*asked.borrow(), vec![("https://x/a.png".to_owned(), view)]);
     }
 }

@@ -14,7 +14,7 @@ use super::mcp::McpView;
 use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::sign_in_browser_form::SignInBrowserForm;
-use super::{about, appearance, calendar, calls, chats, general, notifications};
+use super::{about, appearance, calendar, calls, chats, files, general, notifications};
 use crate::agents::AgentsSettings;
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -255,6 +255,7 @@ impl SettingsDialog {
             }
             SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
+            SettingsSection::Files => files::render(&self.app, cx).into_any_element(),
             SettingsSection::Calls => calls::render(&self.center, cx).into_any_element(),
             SettingsSection::Calendar => {
                 calendar::render_view(&self.calendar, cx).into_any_element()

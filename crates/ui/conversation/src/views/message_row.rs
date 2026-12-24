@@ -15,7 +15,7 @@ use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
-use super::message_appear::{AppearKind, appear};
+use super::message_appear::{Appear, appear};
 use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
@@ -71,6 +71,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
 const SERIES_START_GAP: f32 = 8.;
@@ -90,6 +91,10 @@ const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
 const SAVED_MARK_SIZE: f32 = 12.;
 const FORWARDED_SIZE: f32 = 11.;
+const MENTION_MARK_SIZE: f32 = 16.;
+const MENTION_MARK_GAP: f32 = 6.;
+/// Centres the mark on the first line of text, below the bubble's border and padding.
+const MENTION_MARK_DROP: f32 = 2.8;
 const IMPORTANCE_LABEL_SIZE: f32 = 12.;
 const IMPORTANCE_LINE_HEIGHT: f32 = 16.;
 const COMPACT_IMPORTANCE_LINE_HEIGHT: f32 = 14.;
@@ -152,7 +157,7 @@ pub struct RowActions {
     pub undo_delete: SharedRowAction,
     pub compact: bool,
     pub status_icons: StatusIcons,
-    pub appear: Option<AppearKind>,
+    pub appear: Option<Appear>,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -375,7 +380,13 @@ fn bubble_max_width(
         let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
         width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
     }
-    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let bubble_width = width.max(row_width.min(NARROW_BUBBLE_WIDTH));
+    let mark_width = if row.mentions_me {
+        MENTION_MARK_GAP + MENTION_MARK_SIZE
+    } else {
+        0.
+    };
+    px((bubble_width + mark_width).min(row_width)).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -440,6 +451,9 @@ fn bubble(
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
         })
+        .when(row.mentions_me, |bubble| {
+            bubble.border_1().border_color(theme::red_soft())
+        })
         .when(scheduled, |bubble| {
             bubble.border_1().border_color(
                 if row.delivery == Delivery::Scheduled(ScheduledState::DeliveryFailed) {
@@ -450,7 +464,7 @@ fn bubble(
             )
         });
     element = element.when(extras.highlighted, |bubble| {
-        bubble.child(jump_highlight(index, corners))
+        bubble.child(jump_highlight(&row.key, corners))
     });
     let has_reactions = !row.reactions.is_empty();
     let saved = extras.saved;
@@ -637,6 +651,31 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
     )
 }
 
+/// Teams: a red @ beside a message that mentions the signed-in user.
+pub(super) fn mention_mark() -> Div {
+    div()
+        .debug_selector(|| MENTION_MARK_TAG.into())
+        .flex_none()
+        .child(symbol(
+            "alternate_email",
+            MENTION_MARK_SIZE,
+            theme::red_soft(),
+        ))
+}
+
+fn with_mention_mark(bubble: Stateful<Div>, row: &MessageRow, compact: bool) -> AnyElement {
+    if !row.mentions_me {
+        return bubble.into_any_element();
+    }
+    h_flex()
+        .max_w_full()
+        .items_start()
+        .gap(px(MENTION_MARK_GAP))
+        .child(div().min_w_0().child(bubble))
+        .child(mention_mark().mt(px(bubble_padding_y(compact) + MENTION_MARK_DROP)))
+        .into_any_element()
+}
+
 pub(super) fn forwarded_header() -> Div {
     h_flex()
         .gap(px(4.))
@@ -730,7 +769,9 @@ fn pulse<E: IntoElement + Styled + 'static>(id: &'static str, element: E) -> Ani
     )
 }
 
-fn jump_highlight(index: usize, corners: Corners) -> AnimationElement<Div> {
+/// Keyed by the message: its row number changes when older messages load above it, and the fade
+/// would start again.
+pub(super) fn jump_highlight(key: &str, corners: Corners) -> AnimationElement<Div> {
     div()
         .absolute()
         .inset_0()
@@ -740,7 +781,7 @@ fn jump_highlight(index: usize, corners: Corners) -> AnimationElement<Div> {
         .rounded_bl(px(corners.bottom_left))
         .bg(theme::accent().opacity(HIGHLIGHT_TINT))
         .with_animation(
-            SharedString::from(format!("jump-highlight/{index}")),
+            SharedString::from(format!("jump-highlight/{key}")),
             Animation::new(JUMP_HIGHLIGHT_PERIOD),
             |highlight, delta| highlight.opacity(highlight_opacity(delta)),
         )
@@ -955,7 +996,9 @@ fn left_row(
             ),
         );
     }
-    column = column.child(bubble(row, index, own, directory, extras, cx));
+    let compact = extras.compact;
+    let bubble = bubble(row, index, own, directory, extras, cx);
+    column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));
@@ -1080,7 +1123,7 @@ pub fn render_message_row(
         undo_delete,
         compact,
         status_icons,
-        appear: appear_kind,
+        appear: entering,
     } = actions;
     let extras = BubbleExtras {
         hover: hovered,
@@ -1114,30 +1157,28 @@ pub fn render_message_row(
     } else {
         left_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
-    let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
-        Some(kind) => appear(body, &row.key, kind).into_any_element(),
-        None => body.into_any_element(),
-    };
     let checked = select.as_ref().is_some_and(|select| select.checked);
     let body = match select {
         Some(select) => selectable_body(select, index, body).into_any_element(),
-        None => body,
+        None => body.into_any_element(),
     };
-    container
-        .child(
-            div()
-                .id(ElementId::Name(format!("row-{index}").into()))
-                .mx(px(-ROW_PADDING))
-                .px(px(ROW_PADDING))
-                .pt(spacing)
-                .when(checked && !highlighted, |element| {
-                    element.bg(theme::accent().opacity(SELECTED_TINT))
-                })
-                .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
-                .children(context_menu)
-                .child(body),
-        )
-        .into_any_element()
+    let container = container.child(
+        div()
+            .id(ElementId::Name(format!("row-{index}").into()))
+            .mx(px(-ROW_PADDING))
+            .px(px(ROW_PADDING))
+            .pt(spacing)
+            .when(checked && !highlighted, |element| {
+                element.bg(theme::accent().opacity(SELECTED_TINT))
+            })
+            .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
+            .children(context_menu)
+            .child(body),
+    );
+    match entering.filter(|_| !cx.reduce_motion()) {
+        Some(entering) => appear(container, &row.key, entering).into_any_element(),
+        None => container.into_any_element(),
+    }
 }
 
 fn selectable_body(select: RowSelect, index: usize, body: impl IntoElement) -> Stateful<Div> {
@@ -1289,6 +1330,7 @@ mod density_tests {
             time: "09:00".to_owned(),
             day_header: None,
             blocks: Vec::new(),
+            mentions_me: false,
             jumbo: None,
             edited: false,
             deleted: false,

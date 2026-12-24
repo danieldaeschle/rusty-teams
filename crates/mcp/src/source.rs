@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -147,6 +148,9 @@ pub struct MentionInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileInfo {
+    /// For `get_file`; none when the entry is no file that can be fetched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
     pub name: String,
     pub size: Option<u64>,
     #[serde(rename = "type")]
@@ -200,6 +204,24 @@ pub struct EncodedImage {
     pub height: u32,
 }
 
+/// A file of a message that `get_file` saved on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    pub path: PathBuf,
+    pub size: u64,
+    /// The content of a small text file.
+    pub text: Option<String>,
+    pub picture: Option<FilePicture>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePicture {
+    pub bytes: Vec<u8>,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
@@ -213,6 +235,17 @@ pub trait TeamsSource: Send + Sync + 'static {
         image_id: &'a str,
         max_edge: u32,
     ) -> SourceFuture<'a, EncodedImage>;
+
+    /// Downloads a file of `message` into a folder of the app. A picture also comes back itself,
+    /// scaled down to `max_edge`.
+    fn file<'a>(
+        &'a self,
+        _message: &'a MessageRecord,
+        _file_id: &'a str,
+        _max_edge: u32,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async { Err(SourceError::Unsupported("get_file")) })
+    }
 
     fn reaction_supported(&self, emoji: &str) -> bool;
 
@@ -230,6 +263,9 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
+
+    /// Loads the next older page of a conversation into the store, as scrolling up does.
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
 
     /// The meetings that overlap `start..end`, including one that began before `start` or ends
     /// after `end`, as the Teams calendar view returns them. `list_meetings` relies on this to see

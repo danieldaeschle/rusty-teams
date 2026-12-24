@@ -300,6 +300,13 @@ pub struct ReactionChip {
     pub serial: u64,
 }
 
+/// The app of a window in the share menu.
+#[derive(Debug, Clone)]
+pub struct ListedApp {
+    pub name: String,
+    pub icon: Option<Arc<gpui_kit::RenderImage>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CallModel {
     pub title: String,
@@ -335,6 +342,10 @@ pub struct CallModel {
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
+    pub share_apps: Vec<(u64, ListedApp)>,
+    /// A click on a person while content is shared: the people fill the stage and the content is
+    /// small above them, until a click on it.
+    content_aside: bool,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
@@ -410,6 +421,8 @@ impl CallModel {
             local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
+            share_apps: Vec::new(),
+            content_aside: false,
             last_sample: None,
             share_sound: false,
             own_hand: None,
@@ -550,7 +563,10 @@ impl CallModel {
             }
             CallUpdate::Lobby(lobby) => self.lobby = lobby,
             CallUpdate::OwnIdentity { mri } => self.own_mri = Some(mri),
-            CallUpdate::ScreenShare(sharer) => self.screen_sharer = sharer,
+            CallUpdate::ScreenShare(sharer) => {
+                self.screen_sharer = sharer;
+                self.content_aside &= self.has_content();
+            }
             CallUpdate::VideoReady | CallUpdate::VideoStopped(_) | CallUpdate::Notice(_) => {}
             CallUpdate::Camera(on) => self.camera_on = on,
             CallUpdate::Cameras(cameras) => self.cameras = cameras,
@@ -565,6 +581,16 @@ impl CallModel {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
                 self.share_sources = sources;
+            }
+            CallUpdate::ShareApps(apps) => {
+                self.share_apps = apps
+                    .into_iter()
+                    .map(|(window, app)| {
+                        let icon = app.icon.and_then(crate::pictures::render_image);
+                        let name = app.name;
+                        (window, ListedApp { name, icon })
+                    })
+                    .collect();
             }
             CallUpdate::ShareThumbnail { source, picture } => {
                 if let Some(image) = crate::pictures::render_image((*picture).clone()) {
@@ -601,7 +627,10 @@ impl CallModel {
             }
             CallUpdate::Health(health) => self.health.apply(health),
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
-            CallUpdate::Whiteboard(share) => self.whiteboard = share,
+            CallUpdate::Whiteboard(share) => {
+                self.whiteboard = share;
+                self.content_aside &= self.has_content();
+            }
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -1048,6 +1077,14 @@ impl CallModel {
         self.screen_sharer.is_some() || self.whiteboard.is_some()
     }
 
+    pub fn set_content_aside(&mut self, aside: bool) {
+        self.content_aside = aside && self.has_content();
+    }
+
+    pub fn content_is_aside(&self) -> bool {
+        self.content_aside && self.effective_layout() != CallLayout::Content
+    }
+
     pub fn effective_layout(&self) -> CallLayout {
         match self.view.layout {
             CallLayout::Content if self.has_content() => CallLayout::Content,
@@ -1116,7 +1153,7 @@ impl CallModel {
 
     fn rotation_capacity(&self, others: usize) -> usize {
         let cells = match self.effective_layout() {
-            _ if self.has_content() => return others,
+            _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
             CallLayout::Gallery | CallLayout::Content => {
                 return first_page_size(others, self.own_cells());
@@ -1443,6 +1480,14 @@ impl CallModel {
             .rev()
             .find(|(known, _)| known.id == source.id && known.kind == source.kind)
             .map(|(_, image)| image.clone())
+    }
+
+    /// The app of a listed window.
+    pub fn share_app(&self, window: u64) -> Option<&ListedApp> {
+        self.share_apps
+            .iter()
+            .find(|(known, _)| *known == window)
+            .map(|(_, app)| app)
     }
 
     pub fn windows(&self) -> Vec<&ShareSource> {

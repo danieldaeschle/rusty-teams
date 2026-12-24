@@ -312,7 +312,7 @@ fn call_action<A: Action>(
 fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut App) -> bool {
     app.update(cx, |state, cx| {
         if let Some(id) = pending_id {
-            return state.cancel_pending_join(id, cx);
+            return state.cancel_prejoin(id, cx);
         }
         if state
             .prejoin
@@ -353,6 +353,7 @@ impl Render for CallWindowView {
                 .call
                 .as_ref()
                 .is_some_and(|call| call.options_dialog.is_some()),
+            state.call.as_ref().is_some_and(super::share_panel::is_open),
             state
                 .call
                 .as_ref()

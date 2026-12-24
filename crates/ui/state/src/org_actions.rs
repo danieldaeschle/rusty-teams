@@ -3,6 +3,16 @@ use gpui_kit::Context;
 
 use crate::app_state::{AppEvent, AppState};
 
+/// A chat or channel the command line opens, at the start or in the running app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTarget {
+    /// The chat at this place by newest message, from 0.
+    Chat(usize),
+    Channel(usize),
+    /// A chat or channel by id; waits until a sync has brought it into the sidebar.
+    Conversation(String),
+}
+
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrgRequest {
@@ -11,6 +21,8 @@ pub enum OrgRequest {
         org: Org,
         open_conversation: Option<String>,
     },
+    /// Open the target in the org that knows it.
+    Open(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
     Refused(String),
     /// The guest org removed the account: close it if it is open, and drop it from the list.
@@ -152,6 +164,19 @@ impl AppState {
         let text = app_base::ui_locale::tr(key).replace("%{name}", &org.name);
         self.raise_notice(text, None, cx);
         cx.emit(AppEvent::Status);
+    }
+
+    /// The window stays where it is, because the org's cache cannot be opened.
+    pub fn announce_unopened_org(
+        &mut self,
+        org: &Org,
+        error: &store::Error,
+        cx: &mut Context<Self>,
+    ) {
+        let error = crate::notice::errors::describe_store(error);
+        let detail = format!("{}: {error}", org.name);
+        let text = app_base::ui_locale::tr_with("notice.generic_detail", &[("detail", &detail)]);
+        self.raise_notice(text, None, cx);
     }
 
     /// Marks this state as the one the window shows, and remembers its org for the next start.

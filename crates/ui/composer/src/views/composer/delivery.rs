@@ -53,7 +53,7 @@ impl Composer {
         self.delivery_menu = false;
     }
 
-    fn choose_importance(
+    pub(super) fn choose_importance(
         &mut self,
         importance: MessageImportance,
         window: &mut Window,
@@ -61,6 +61,7 @@ impl Composer {
     ) {
         self.importance = importance;
         self.delivery_menu = false;
+        self.schedule_draft_save(cx);
         self.focus(window, cx);
         cx.notify();
     }

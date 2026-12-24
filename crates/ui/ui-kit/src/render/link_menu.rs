@@ -13,7 +13,8 @@ use crate::widgets::menu_icon;
 
 const WINDOW_MARGIN: f32 = 8.;
 
-fn fill_link_menu(
+/// The entries for a link: where to open it, and Copy link.
+pub fn fill_link_menu(
     popup: PopupMenu,
     url: String,
     window: &mut Window,

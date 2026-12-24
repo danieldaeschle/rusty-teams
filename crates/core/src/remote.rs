@@ -516,6 +516,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("team apps"))
+    }
+
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("user apps"))
     }
@@ -555,6 +559,11 @@ pub trait Remote {
         _page_size: usize,
     ) -> Result<Vec<MessageLanguage>> {
         Err(Error::Unsupported("message languages"))
+    }
+
+    /// Whether the licence includes Copilot; `None` when Teams did not say.
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Err(Error::Unsupported("Copilot"))
     }
 
     async fn ask_copilot(&self, _ask: &CopilotAsk) -> Result<String> {
@@ -1579,6 +1588,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session())
+            .team_apps(team_thread_id)
+            .await?)
+    }
+
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session()).user_apps().await?)
     }
@@ -1630,6 +1645,10 @@ impl Remote for Graph {
         Ok(Messages::new(self.session())
             .list_language_stamps(conversation, page_size)
             .await?)
+    }
+
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Ok(chatsvc::endpoints::copilot_licence(self.session()).await)
     }
 
     async fn ask_copilot(&self, ask: &CopilotAsk) -> Result<String> {

@@ -9,7 +9,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::app::App;
 use crate::error::{Error, Result};
-use crate::events::TabControl;
+use crate::events::{CallReason, TabControl};
 use crate::native::NativeHttp;
 use crate::personal_account::OS_SSO_TOOK_PERSONAL_ACCOUNT;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
@@ -684,7 +684,7 @@ impl Session {
         let has_write = requests.iter().any(|request| request.method != Method::Get);
         for app in self.config.apps.iter().copied() {
             let outcome = match self
-                .evaluate_request(app, &expression, Duration::ZERO, has_write)
+                .evaluate_in_allowing(app, &expression, Duration::ZERO, has_write)
                 .await
             {
                 Ok(Some(value)) => value,
@@ -826,16 +826,17 @@ impl Session {
         extra: Duration,
         has_write: bool,
     ) -> Result<Option<Value>> {
-        self.evaluate_request(app, expression, extra, has_write)
+        self.evaluate_in_allowing_with_reason(app, expression, extra, has_write, CallReason::Normal)
             .await
     }
 
-    async fn evaluate_request(
+    pub(crate) async fn evaluate_in_allowing_with_reason(
         &self,
         app: App,
         expression: &str,
         extra: Duration,
         has_write: bool,
+        reason: CallReason,
     ) -> Result<Option<Value>> {
         let Some(tab) = self.tabs.get(&app) else {
             return Ok(None);
@@ -859,10 +860,11 @@ impl Session {
         self.ensure_live()?;
         let control = slot.as_ref().expect("connection set above");
         let mut outcome = control
-            .evaluate_request(
+            .evaluate_request_with_reason(
                 expression.clone(),
                 self.config.evaluate_timeout + extra,
                 has_write,
+                reason,
             )
             .await;
         if outcome.is_err() {
@@ -876,10 +878,11 @@ impl Session {
                     Ok(Some((control, _))) => {
                         self.ensure_live()?;
                         outcome = control
-                            .evaluate_request(
+                            .evaluate_request_with_reason(
                                 expression,
                                 self.config.evaluate_timeout + extra,
                                 has_write,
+                                reason,
                             )
                             .await;
                         if outcome.is_ok() {

@@ -44,9 +44,15 @@ notice:
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
   refused_org: "El inicio de sesión en %{name} no ha terminado, así que tu organización principal está abierta. Cambia otra vez a %{name} para reintentarlo."
 settings:
+  files:
+    office: "Abrir siempre los archivos de Word, PowerPoint y Excel en"
+    office_detail: "Se aplica a este dispositivo. El menú de un archivo permite abrirlo en otro lugar."
+    desktop_app: "Aplicación de escritorio"
+    browser: "Navegador"
   search:
     no_results: No se han encontrado ajustes
   nav:
+    files: "Archivos y vínculos"
     general: General
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
@@ -337,6 +343,7 @@ app_menu:
   zoom_in: Acercar
   zoom_out: Alejar
   full_screen: Entrar en pantalla completa
+  exit_full_screen: Salir de pantalla completa
   close: Cerrar
   bring_all_to_front: Traer todo al frente
   help: "Ayuda de %{app}"
@@ -517,9 +524,7 @@ calls:
     open_chat: Abrir el chat
     close_chat: Cerrar el chat
     share_entire_screen: Compartir toda la pantalla
-    share_screen_n: "Compartir pantalla %{n}"
     share_window: Compartir una ventana
-    share_window_ellipsis: Compartir una ventana...
     computer_sound_on: Sonido del equipo activado
     computer_sound_off: Sonido del equipo desactivado
     sharing_label: "Estás compartiendo: %{label}"
@@ -841,6 +846,10 @@ sidebar:
   sort: Ordenar
   sort_custom: Personalizado
   sort_most_recent: Más recientes
+  view: "Vista"
+  view_all: "Todo"
+  view_unread_only: "Solo no leídos"
+  see_read: "Ver leídos"
   delete_section: Eliminar sección
   delete_section_title: "¿Eliminar la sección «%{name}»?"
   delete_section_detail: Los chats que contiene vuelven a Chats.
@@ -929,3 +938,6 @@ proposal:
 conversation:
   agents:
     models_stop_unconfirmed: "No se ha podido confirmar que el agente iniciado para cargar sus modelos se haya detenido; puede que siga en ejecución."
+chat_pop_out:
+  new_window: "Abrir en una ventana nueva"
+  new_window_thread: "Abrir la conversación en una ventana nueva"

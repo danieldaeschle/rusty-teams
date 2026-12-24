@@ -666,6 +666,8 @@ pub struct AgentHub {
     /// Told each time a call counted in `writes` has been handled.
     write_done: Notify,
     proposal_permits: Arc<Semaphore>,
+    /// Held while older messages load.
+    older_loads: Arc<tokio::sync::Mutex<()>>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
     tokens: AgentTokens,
@@ -704,6 +706,7 @@ impl AgentHub {
             wake: Notify::new(),
             write_done: Notify::new(),
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
+            older_loads: Arc::default(),
             store,
             ui,
             tokens: AgentTokens::default(),
@@ -819,6 +822,10 @@ impl AgentHub {
             .get(session_id)
             .and_then(|calls| calls.first())
             .is_some_and(|first| *first < mark)
+    }
+
+    pub(crate) fn older_loads(&self) -> &Arc<tokio::sync::Mutex<()>> {
+        &self.older_loads
     }
 
     /// The credential a run the app starts presents instead of the global token; it proves its session.

@@ -306,7 +306,7 @@ async fn send_message_converts_markdown_and_caches_the_answer() {
         .unwrap();
     assert_eq!(
         fake.chatsvc_posts.lock().unwrap()[0].1,
-        "hi <b>there</b> &lt;x&gt;"
+        "<p>hi <b>there</b> &lt;x&gt;</p>"
     );
     assert_eq!(record.message_id, "1727203440000");
     assert_eq!(engine.store().message_count(CHAT).unwrap(), 4);
@@ -620,7 +620,7 @@ async fn chat_actions_call_the_remote_with_the_right_ids() {
     assert!(calls[0].starts_with(&format!("read horizon {CHAT} ")));
     assert!(calls.contains(&"set_reaction m0001 like".to_owned()));
     assert!(calls.contains(&"unset_reaction m0001 like".to_owned()));
-    assert!(calls.contains(&"edit m0002 new <b>text</b>".to_owned()));
+    assert!(calls.contains(&"edit m0002 <p>new <b>text</b></p>".to_owned()));
     assert!(calls.contains(&format!("soft_delete {ME} m0003")));
     assert!(calls.contains(&format!("undo_soft_delete {ME} m0003")));
     assert!(!engine.sidebar().unwrap().chats[0].unread);
@@ -688,7 +688,7 @@ async fn editing_a_reply_keeps_its_reference_before_and_after_sync() {
         assert_eq!(html.matches("<blockquote").count(), 1);
         assert!(html.contains(r#"itemprop="preview">n1</p>"#));
         assert!(!html.contains("<attachment"));
-        assert!(html.ends_with("changed"));
+        assert!(html.ends_with("<p>changed</p>"));
         let quoted: serde_json::Value = serde_json::from_str(&quoted.unwrap()).unwrap();
         assert_eq!(quoted[0]["messageId"], "m0001");
         assert_eq!(quoted[0]["sender"], "8:orgid:user-ada");
@@ -775,8 +775,10 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     let calls = fake.calls();
     assert!(calls.contains(&"set_reaction channel:-:m0030 like".to_owned()));
     assert!(calls.contains(&format!("unset_reaction channel:m0030:{reply_id} like")));
-    assert!(calls.contains(&format!("edit channel:m0030:{reply_id} new <b>text</b>")));
-    assert!(calls.contains(&"edit channel:-:m0030 root".to_owned()));
+    assert!(calls.contains(&format!(
+        "edit channel:m0030:{reply_id} <p>new <b>text</b></p>"
+    )));
+    assert!(calls.contains(&"edit channel:-:m0030 <p>root</p>".to_owned()));
     assert!(calls.contains(&format!("soft_delete {ME} channel:m0030:{reply_id}")));
     assert!(calls.contains(&format!("soft_delete {ME} channel:-:m0030")));
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
@@ -860,7 +862,7 @@ async fn chat_mentions_become_at_tags_and_a_mentions_array() {
         .unwrap();
     let posts = fake.chatsvc_posts.lock().unwrap().clone();
     assert!(posts[0].1.contains("Ada Example</span>"), "{}", posts[0].1);
-    assert!(posts[0].1.ends_with(" &amp; co"), "{}", posts[0].1);
+    assert!(posts[0].1.ends_with(" &amp; co</p>"), "{}", posts[0].1);
     let mentions: serde_json::Value =
         serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
     assert_eq!(mentions.as_array().unwrap().len(), 1);
@@ -1620,6 +1622,33 @@ async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_l
 }
 
 #[tokio::test]
+async fn channel_mentions_offer_the_bots_of_the_team() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![
+        chat_app("app-wiki", "Wiki helper", &["bot-1"]),
+        chat_app("app-tab", "Wiki tab", &[]),
+    ];
+    let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
+    let found = engine
+        .mention_candidates(CHANNEL, "@wiki", 8)
+        .await
+        .unwrap();
+    let bots: Vec<_> = found
+        .iter()
+        .filter(|found| matches!(found, MentionCandidate::Bot { .. }))
+        .collect();
+    let [bot] = bots.as_slice() else {
+        panic!("one bot: {found:?}");
+    };
+    assert_eq!(bot.display_name(), "Wiki helper");
+    assert!(matches!(
+        &bot.to_mention().target,
+        graph::MentionTarget::Bot { bot_id, app_id: Some(app) } if bot_id == "bot-1" && app == "app-wiki"
+    ));
+}
+
+#[tokio::test]
 async fn channel_mentions_use_the_parent_roster_only_for_standard_channels() {
     let mut fake = Fake::default();
     fake.missing_mention_scopes = true;
@@ -2094,10 +2123,7 @@ async fn forward_converts_the_comment_and_fetches_the_target() {
     assert_eq!(result.message_id, "99");
     assert_eq!(
         fake.calls().last().unwrap(),
-        &format!(
-            "forward 19:source@thread.v2 {CHAT} m0001,m0002 {}",
-            teams_core::markdown_to_html("**fyi**")
-        )
+        &format!("forward 19:source@thread.v2 {CHAT} m0001,m0002 <p><b>fyi</b></p>")
     );
     assert_eq!(engine.open_conversation(CHAT).unwrap().len(), 1);
     engine
@@ -2892,7 +2918,7 @@ async fn a_reply_to_an_unknown_message_is_sent_without_a_quote() {
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
     engine.reply_to(CHAT, "m7777", "hi").await.unwrap();
-    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].1, "hi");
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].1, "<p>hi</p>");
 }
 #[tokio::test]
 async fn a_quoted_channel_reply_is_written_through_chatsvc_in_the_teams_quote_shape() {
@@ -2912,7 +2938,7 @@ async fn a_quoted_channel_reply_is_written_through_chatsvc_in_the_teams_quote_sh
     let quote = format!(
         "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"m0030\"><strong itemprop=\"mri\" itemid=\"8:orgid:user-ada\">Ada Example</strong><span itemprop=\"time\" itemid=\"{time}\"></span><p itemprop=\"preview\">root</p></blockquote>"
     );
-    assert_eq!(html, format!("{quote}answer"));
+    assert_eq!(html, format!("{quote}<p>answer</p>"));
     let quoted: serde_json::Value =
         serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
     assert_eq!(

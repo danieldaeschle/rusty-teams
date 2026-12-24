@@ -12,6 +12,7 @@ test-support = []
 doctest = false
 
 [dev-dependencies]
+app-agents-state = { workspace = true, features = ["test-support"] }
 app-composer = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-viewers = { workspace = true, features = ["test-support"] }

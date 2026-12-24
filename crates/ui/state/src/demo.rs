@@ -1314,6 +1314,43 @@ pub fn room_schedules(
         .collect()
 }
 
+/// A day for the Scheduler: meetings that differ from person to person, one calendar unknown.
+pub fn day_lanes(
+    owners: Vec<crate::call::scheduler::LaneOwner>,
+    day: DateTime<Utc>,
+) -> Vec<crate::call::scheduler::Lane> {
+    const DAYS: [&[(i64, i64, &str)]; 4] = [
+        &[(9 * 60, 30, "busy"), (13 * 60, 90, "busy")],
+        &[(8 * 60, 60, "tentative"), (10 * 60, 60, "busy")],
+        &[(11 * 60, 120, "oof"), (15 * 60, 60, "busy")],
+        &[(8 * 60, 9 * 60, "workingElsewhere"), (14 * 60, 45, "busy")],
+    ];
+    owners
+        .into_iter()
+        .enumerate()
+        .map(|(index, owner)| {
+            let entries = DAYS[index % DAYS.len()];
+            let known = !owner.invitee.name.contains('@');
+            crate::call::scheduler::Lane {
+                busy: known.then(|| {
+                    entries
+                        .iter()
+                        .map(|(start, length, status)| {
+                            let start = day + Duration::minutes(*start);
+                            chatsvc::BusyTime {
+                                start,
+                                end: start + Duration::minutes(*length),
+                                status: (*status).to_owned(),
+                            }
+                        })
+                        .collect()
+                }),
+                owner,
+            }
+        })
+        .collect()
+}
+
 fn photo(palette: &Palette) -> AvatarState {
     crate::data::avatar_state_from("image/png", encode_png(palette), false)
 }
@@ -1357,8 +1394,10 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::Favorites,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             // Teams keeps a favorite channel in Favorites next to the chats.
             conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
+            emoji: None,
         },
         FolderInfo {
             id: CUSTOMERS_FOLDER.to_owned(),
@@ -1366,12 +1405,14 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::UserCreated,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids(&[
                 "demo-chat-customer-1",
                 "demo-chat-customer-2",
                 "demo-chat-customer-3",
                 "demo-chat-customer-4",
             ]),
+            emoji: Some("handshake".to_owned()),
         },
         FolderInfo {
             id: ATLAS_FOLDER.to_owned(),
@@ -1380,7 +1421,9 @@ pub fn seed_directory(state: &mut AppState) {
             expanded: None,
             // Sorted by recency; switching to Custom shows the saved order.
             sort: FolderSort::MostRecent,
+            unread_only: false,
             conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
+            emoji: Some(CUSTOM_REACTIONS[1].to_owned()),
         },
         FolderInfo {
             id: TODO_FOLDER.to_owned(),
@@ -1388,7 +1431,9 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::UserCreated,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: Vec::new(),
+            emoji: None,
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
@@ -1538,6 +1583,15 @@ fn seed_message_actions(state: &mut AppState) {
         })
         .collect();
     state.saved.replace(saved);
+}
+
+/// Two people have read the own messages of a demo group.
+pub fn read_by(chat_id: &str) -> Option<crate::rows::ReadBy> {
+    let names = ["Mara Lindqvist", "Jonas Ortega"].map(str::to_owned);
+    (chat_id == "demo-chat-release").then(|| crate::rows::ReadBy {
+        names: names.to_vec(),
+        total: 4,
+    })
 }
 
 pub fn forwarded_message(

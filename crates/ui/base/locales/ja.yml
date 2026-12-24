@@ -63,9 +63,15 @@ search_page:
   to_day: "終了日"
   type: "種類"
 settings:
+  files:
+    office: "Word、PowerPoint、Excel ファイルを常に開く場所"
+    office_detail: "このデバイスに適用されます。ファイルのメニューから別の場所でも開けます。"
+    desktop_app: "デスクトップ アプリ"
+    browser: "ブラウザー"
   search:
     no_results: 設定が見つかりません
   nav:
+    files: "ファイルとリンク"
     general: 全般
     notifications: 通知とアクティビティ
     appearance: 外観とアクセシビリティ
@@ -483,6 +489,7 @@ app_menu:
   zoom_in: 拡大
   zoom_out: 縮小
   full_screen: 全画面表示にする
+  exit_full_screen: 全画面表示を終了
   close: 閉じる
   bring_all_to_front: すべてを手前に移動
   help: "%{app} ヘルプ"
@@ -705,9 +712,7 @@ calls:
     open_chat: チャットを開く
     close_chat: チャットを閉じる
     share_entire_screen: 画面全体を共有
-    share_screen_n: "画面 %{n} を共有"
     share_window: ウィンドウを共有
-    share_window_ellipsis: ウィンドウを共有...
     computer_sound_on: コンピューター サウンド オン
     computer_sound_off: コンピューター サウンド オフ
     sharing_label: "共有中: %{label}"
@@ -822,6 +827,20 @@ calls:
     repeat_daily: "毎日"
     repeat_weekdays: "平日"
     repeat_weekly: "毎週"
+    repeat_monthly: "毎月"
+    repeat_yearly: "毎年"
+    repeat_until: "終了日"
+    repeat_no_end: "終了日なし"
+    err_repeat_until: "定期的な会議は最初の会議より前に終了できません。"
+    scheduler: "スケジューラ"
+    back_to_form: "戻る"
+    required_people: "必須出席者"
+    availability: "空き状況"
+    suggestions: "時間の候補"
+    suggestions_none: "全員に合う時間がありません"
+    suggestion_previous: "前の候補"
+    suggestion_next: "次の候補"
+    show_as_unknown: "不明"
   model:
     respond: "出欠確認"
     size_small: "小"
@@ -1373,6 +1392,10 @@ status_menu:
   clear_work_location: 勤務場所を消去
   build: "ビルド %{build_id}"
 sidebar:
+  view: "表示"
+  view_all: "すべて"
+  view_unread_only: "未読のみ"
+  see_read: "既読を表示"
   pinned: ピン留め
   quick_views: クイック ビュー
   teams: チーム
@@ -2139,6 +2162,7 @@ state:
     turn_on_failed: "通知をオンにできませんでした"
     turn_off_failed: "通知をオフにできませんでした"
   presence:
+    last_seen: "最終確認 %{time}"
     notify_when_available: "連絡可能になったら通知"
     manage_notifications: "ステータスの通知を管理"
     notifications_description: "ユーザーのステータスを追跡し、連絡可能またはオフラインになったときに通知を受け取ります。"
@@ -2397,6 +2421,8 @@ chat_menu:
   remove_history_title: "チャット履歴を削除しますか?"
   unmute: "ミュート解除"
 chat_pop_out:
+  new_window: "新しいウィンドウで開く"
+  new_window_thread: "会話を新しいウィンドウで開く"
   pop_in: "メイン ウィンドウに戻す"
   pop_out: "チャットをポップアウト"
 emoji_popup:
@@ -2451,6 +2477,7 @@ members:
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
 message_menu:
+  read_by: "%{total} 人中 %{count} 人が既読"
   agents: "エージェント"
   copy_text: "テキストをコピー"
   edit: "編集"
@@ -2545,6 +2572,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "セクション名"
   rename: "名前を変更"
+  icon_add_tooltip: "セクションのアイコンを追加"
+  icon_menu_header: "セクションのアイコン"
+  icon_change: "アイコンを変更"
+  icon_remove: "アイコンを削除"
 share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"

@@ -46,6 +46,8 @@ const CALLBACK_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longer than the wait for a token, which is part of a registration.
 const REGISTER_TIMEOUT: Duration = Duration::from_secs(75);
+/// A lookup in a browser that stopped answering never ends by itself.
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(75);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 const CALLBACK_PREFIX: &str = "callAgent/";
@@ -524,7 +526,11 @@ impl NativeTrouter {
             self.host = host;
             self.registrar = registrar;
         }
-        let token = match self.token().await {
+        let Ok(token) = timeout(TOKEN_TIMEOUT, self.token()).await else {
+            self.forward(&status_payload("disconnected", "token_failed: timed out"));
+            return Err(ConnectStop::Retry);
+        };
+        let token = match token {
             Ok(token) => token,
             Err(error) => {
                 let auth_refused =
@@ -1481,6 +1487,44 @@ mod tests {
                 .await
                 .expect("run exited promptly");
             assert!(joined.is_ok(), "run must not panic: {joined:?}");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_token_lookup_that_never_ends_is_tried_again() {
+            let entered = Arc::new(Notify::new());
+            let session = Session::with_transport(
+                Arc::new(StuckBrowser {
+                    entered: entered.clone(),
+                }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            let (output, mut events) = mpsc::unbounded_channel();
+            let (callback_output, _callbacks) = mpsc::unbounded_channel();
+            let (_replies_sender, replies) = mpsc::unbounded_channel();
+            let (_activity_sender, activity) = watch::channel(true);
+            let trouter = NativeTrouter::new(
+                session,
+                RealtimeConfig::default(),
+                "127.0.0.1:0".to_owned(),
+                String::new(),
+                output,
+                CallbackPipes {
+                    output: callback_output,
+                    replies,
+                },
+                activity,
+                Arc::new(Notify::new()),
+                Liveness::checked(),
+            );
+            let (_stop_sender, stop_receiver) = oneshot::channel();
+            let _task = tokio::spawn(trouter.run(stop_receiver));
+            entered.notified().await;
+            timeout(TOKEN_TIMEOUT + MAX_BACKOFF, entered.notified())
+                .await
+                .expect("a second lookup");
+            assert!(events.try_recv().is_ok(), "the app hears about the failure");
         }
 
         /// Refuses every token lookup and counts them.

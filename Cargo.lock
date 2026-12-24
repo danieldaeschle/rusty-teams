@@ -297,6 +297,7 @@ dependencies = [
  "app-ui-kit",
  "app-viewers",
  "app-widgets",
+ "block2 0.6.2",
  "browser",
  "calling",
  "chatsvc",
@@ -1667,6 +1668,7 @@ dependencies = [
  "wgpu",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "x11rb",
  "zbus 5.19.0",
  "zune-core 0.5.5",
  "zune-jpeg 0.5.17",
@@ -9315,6 +9317,7 @@ name = "session"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "futures-util",
  "log",
  "reqwest 0.13.5",

@@ -208,6 +208,10 @@ mod tests {
             Box::pin(async { Err(SourceError::Unsupported("image")) })
         }
 
+        fn load_older(&self, _conversation_id: String) -> SourceFuture<'_, ()> {
+            Box::pin(async { Err(SourceError::Unsupported("load_older")) })
+        }
+
         fn reaction_supported(&self, _emoji: &str) -> bool {
             false
         }

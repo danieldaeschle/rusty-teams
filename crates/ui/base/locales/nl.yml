@@ -34,9 +34,15 @@ notice:
   refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
   refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
 settings:
+  files:
+    office: "Word-, PowerPoint- en Excel-bestanden altijd openen in"
+    office_detail: "Geldt voor dit apparaat. Via het menu van een bestand kan het ook ergens anders."
+    desktop_app: "Bureaublad-app"
+    browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
   nav:
+    files: "Bestanden en koppelingen"
     general: Algemeen
     notifications: Meldingen en activiteit
     appearance: Uiterlijk en toegankelijkheid
@@ -327,6 +333,7 @@ app_menu:
   zoom_in: Inzoomen
   zoom_out: Uitzoomen
   full_screen: Schermvullende weergave
+  exit_full_screen: Schermvullende weergave uitzetten
   close: Sluiten
   bring_all_to_front: Alles naar voren brengen
   help: "Help voor %{app}"
@@ -507,9 +514,7 @@ calls:
     open_chat: Chat openen
     close_chat: Chat sluiten
     share_entire_screen: Heel scherm delen
-    share_screen_n: "Scherm %{n} delen"
     share_window: Een venster delen
-    share_window_ellipsis: Een venster delen...
     computer_sound_on: Computergeluid aan
     computer_sound_off: Computergeluid uit
     sharing_label: "Je deelt: %{label}"
@@ -832,6 +837,10 @@ sidebar:
   sort: Sorteren
   sort_custom: Aangepast
   sort_most_recent: Meest recent
+  view: "Weergave"
+  view_all: "Alles"
+  view_unread_only: "Alleen ongelezen"
+  see_read: "Gelezen weergeven"
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.
@@ -916,3 +925,6 @@ attachments:
 conversation:
   agents:
     models_stop_unconfirmed: "Er kon niet worden bevestigd dat de agent die is gestart om zijn modellen te laden, is gestopt; hij draait mogelijk nog."
+chat_pop_out:
+  new_window: "Openen in nieuw venster"
+  new_window_thread: "Gesprek openen in nieuw venster"

@@ -2,6 +2,7 @@ pub mod body;
 pub mod bridge;
 mod demo;
 pub mod extras;
+pub mod files;
 pub mod image_scale;
 pub mod meetings;
 pub mod pending;
@@ -21,7 +22,6 @@ use mcp::{
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
-use crate::backend::Engine;
 use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
@@ -220,15 +220,9 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
 
 /// Follows one org: its session and the captions of its calls.
 pub fn watch(app: &Entity<AppState>, cx: &mut App) {
-    if let Some(engine) = app.read(cx).engine.clone() {
-        engine_ready(engine, cx);
-    }
+    engine_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
-        AppEvent::EngineReady => {
-            if let Some(engine) = app.read(cx).engine.clone() {
-                engine_ready(engine, cx);
-            }
-        }
+        AppEvent::EngineReady => engine_ready(&app, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
@@ -236,12 +230,17 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     .detach();
 }
 
-fn engine_ready(engine: Arc<Engine>, cx: &mut App) {
+fn engine_ready(app: &Entity<AppState>, cx: &mut App) {
+    let state = app.read(cx);
+    let Some(engine) = state.engine.clone() else {
+        return;
+    };
+    let files_folder = files::folder(&state.account, state.database.as_deref());
     let Some(api) = handle(cx) else {
         return;
     };
     let api = api.read(cx);
-    if api.source.set_engine(engine.clone()) {
+    if api.source.set_engine(engine.clone(), files_folder) {
         bridge::spawn_message_bridge(engine, api.hub.clone(), api.source.clone());
     }
 }

@@ -31,9 +31,18 @@ impl TabEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CallReason {
+    #[default]
+    Normal,
+    /// Native HTTP path asking the browser solely for an access token.
+    BackgroundTokenLookup,
+}
+
 pub struct TabCommand {
     pub method: String,
     pub params: Value,
+    pub reason: CallReason,
     dispatch: Option<oneshot::Sender<()>>,
     reply: oneshot::Sender<Result<Value>>,
 }
@@ -105,19 +114,21 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        Self::answer(self.enqueue(method, params, None)?).await
+        Self::answer(self.enqueue(method, params, CallReason::Normal, None)?).await
     }
 
     fn enqueue(
         &self,
         method: &str,
         params: Value,
+        reason: CallReason,
         dispatch: Option<oneshot::Sender<()>>,
     ) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
             params,
+            reason,
             dispatch,
             reply,
         };
@@ -159,9 +170,20 @@ impl TabControl {
         timeout: Duration,
         has_write: bool,
     ) -> Result<Value> {
+        self.evaluate_request_with_reason(expression, timeout, has_write, CallReason::Normal)
+            .await
+    }
+
+    pub(crate) async fn evaluate_request_with_reason(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+        reason: CallReason,
+    ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
         let (dispatch, started) = has_write.then(oneshot::channel).unzip();
-        let answer = self.enqueue("Runtime.evaluate", params, dispatch)?;
+        let answer = self.enqueue("Runtime.evaluate", params, reason, dispatch)?;
         Self::evaluation_result(answer, timeout)
             .await
             .map_err(|error| {

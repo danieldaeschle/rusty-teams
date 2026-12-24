@@ -19,14 +19,17 @@ use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
     ActiveCall, CallLayout, CallModel, GRID_PADDING, PAGER_HEIGHT, STRIP_GAP, SpeakerSplit,
-    StripSplit, TILE_GAP, Tile, TileSize, gallery_page, gallery_page_grid, measured_stage,
-    shown_bubbles, speaker_split, strip_split,
+    StripSplit, TILE_GAP, Tile, TileSize, beside_content, gallery_page, gallery_page_grid,
+    measured_stage, own_on_top_width, shown_bubbles, speaker_split, strip_split,
 };
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const MEASURE_TOLERANCE: f32 = 0.5;
 const OVERLAY_INSET: f32 = 16.;
+const OWN_ON_TOP_INSET: f32 = 12.;
+pub const OWN_ON_TOP_TAG: &str = "shell/islands/main/call-stage/own-on-top";
+pub const CONTENT_ASIDE_TAG: &str = "shell/islands/main/call-stage/content-aside";
 const CHIP_TOP: f32 = 12.;
 const TILE_RADIUS: f32 = 12.;
 const HIDDEN_LIST_WIDTH: f32 = 260.;
@@ -439,6 +442,15 @@ fn gallery_pager(app: &Entity<AppState>, page: usize, pages: usize) -> AnyElemen
         .into_any_element()
 }
 
+/// From the stage's right and bottom edge, so that the small picture lies in the corner of the
+/// other person's.
+fn own_on_top_insets(stage: (f32, f32), other: TileSize) -> (f32, f32) {
+    (
+        (stage.0 - other.width) / 2. + OWN_ON_TOP_INSET,
+        (stage.1 - other.height) / 2. + OWN_ON_TOP_INSET,
+    )
+}
+
 fn gallery_body(
     app: &Entity<AppState>,
     state: &AppState,
@@ -461,6 +473,18 @@ fn gallery_body(
             own_tile(app, state, model, size, now),
         );
     }
+    let own_on_top = page.own_on_top.then(|| {
+        let (right, bottom) = own_on_top_insets(stage, size);
+        let size = TileSize::sixteen_by_nine(own_on_top_width(stage));
+        div()
+            .absolute()
+            .right(px(right))
+            .bottom(px(bottom))
+            .debug_selector(|| OWN_ON_TOP_TAG.into())
+            .rounded(px(TILE_RADIUS))
+            .shadow_lg()
+            .child(own_tile(app, state, model, size, now))
+    });
     v_flex()
         .absolute()
         .inset_0()
@@ -471,6 +495,7 @@ fn gallery_body(
         .when(paged, |body| {
             body.child(gallery_pager(app, page.page, page.pages))
         })
+        .children(own_on_top)
         .into_any_element()
 }
 
@@ -552,7 +577,19 @@ fn people_strip(
     let shown = &others[..plan.overflow.shown];
     let mut cells: Vec<AnyElement> = shown
         .iter()
-        .map(|remote| person_tile(app, state, model, remote, size, now))
+        .map(|remote| {
+            let tile = person_tile(app, state, model, remote, size, now);
+            let app = app.clone();
+            div()
+                .id(SharedString::from(format!("call-strip-{}", remote.mri)))
+                .flex_none()
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| state.set_call_content_aside(true, cx))
+                })
+                .child(tile)
+                .into_any_element()
+        })
         .collect();
     if model.own_cells() > 0 {
         let own_index = model.own_cell_index(cells.len());
@@ -598,6 +635,44 @@ fn share_body(
         .into_any_element()
 }
 
+/// The shared content small on top, the people below it in the gallery or with their speaker.
+fn content_aside_body(
+    app: &Entity<AppState>,
+    share: AnyElement,
+    people: AnyElement,
+    stage: (f32, f32),
+) -> AnyElement {
+    let (width, height) = beside_content(stage).content;
+    let app = app.clone();
+    v_flex()
+        .absolute()
+        .inset_0()
+        .pt(px(GRID_PADDING))
+        .child(
+            h_flex().flex_none().w_full().justify_center().child(
+                h_flex()
+                    .relative()
+                    .debug_selector(|| CONTENT_ASIDE_TAG.into())
+                    .w(px(width))
+                    .h(px(height))
+                    .child(share)
+                    .child(
+                        div()
+                            .id("call-content-back")
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| {
+                                app.update(cx, |state, cx| state.set_call_content_aside(false, cx))
+                            }),
+                    ),
+            ),
+        )
+        .child(div().relative().flex_1().min_h_0().w_full().child(people))
+        .into_any_element()
+}
+
 pub(super) fn stage_region(
     app: &Entity<AppState>,
     state: &AppState,
@@ -609,14 +684,39 @@ pub(super) fn stage_region(
     let model = &call.model;
     let layout = model.effective_layout();
     let stage = measured_stage(call);
+    let aside = model.content_is_aside() && share_stage.is_some();
+    let people_stage = if aside {
+        beside_content(stage).people
+    } else {
+        stage
+    };
+    let page = gallery_page(model);
+    let own_on_top = hold.is_none()
+        && (share_stage.is_none() || aside)
+        && layout == CallLayout::Gallery
+        && page.own_on_top;
+    let bubbles_bottom = if own_on_top {
+        let other =
+            TileSize::sixteen_by_nine(gallery_page_grid(&page, people_stage).tile_width.floor());
+        let own = TileSize::sixteen_by_nine(own_on_top_width(people_stage));
+        own_on_top_insets(people_stage, other).1 + own.height + BUBBLE_GAP
+    } else {
+        OVERLAY_INSET
+    };
     let shows_people = hold.is_none() && !(share_stage.is_some() && layout == CallLayout::Content);
     let body = match (hold, share_stage) {
         (Some(hold), _) => v_flex().absolute().inset_0().child(hold).into_any_element(),
-        (None, Some(share)) => share_body(app, state, model, now, share, layout, stage),
-        (None, None) if layout == CallLayout::Speaker => {
-            speaker_body(app, state, model, now, stage)
+        (None, Some(share)) if !aside => share_body(app, state, model, now, share, layout, stage),
+        (None, share) => {
+            let people = match layout {
+                CallLayout::Speaker => speaker_body(app, state, model, now, people_stage),
+                _ => gallery_body(app, state, model, now, people_stage),
+            };
+            match share {
+                Some(share) => content_aside_body(app, share, people, stage),
+                None => people,
+            }
         }
-        (None, None) => gallery_body(app, state, model, now, stage),
     };
     div()
         .relative()
@@ -631,7 +731,7 @@ pub(super) fn stage_region(
                 .filter(|_| shows_people)
                 .into_iter()
                 .chain(show_me_pill(app, model, OVERLAY_INSET).filter(|_| shows_people))
-                .chain(chat_bubbles(app, state, call, now, OVERLAY_INSET))
+                .chain(chat_bubbles(app, state, call, now, bubbles_bottom))
                 .chain(fullscreen_hint(call, now, OVERLAY_INSET)),
         )
         .into_any_element()

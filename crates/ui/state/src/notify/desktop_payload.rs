@@ -275,6 +275,7 @@ mod tests {
             id: 7,
             conversation_id: "chat-a".into(),
             message_id: "m1".into(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: String::new(),
             sender_id: Some("u1".into()),

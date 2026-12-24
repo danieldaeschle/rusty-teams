@@ -407,7 +407,9 @@ impl CallWindows {
         let wanted = self.stage_wanted(cx);
         let current_call = self.app.read(cx).call.as_ref().map(|call| call.id);
         let another_call = current_call.is_some() && current_call != self.stage_closed_call;
-        if self.stage_closed_by_user && !another_call {
+        // Closing a preview cancels its pending join synchronously. Any
+        // preview still requested at the next tick belongs to a new join.
+        if self.stage_closed_by_user && !another_call && self.app.read(cx).prejoin.is_none() {
             if !wanted {
                 self.stage_closed_by_user = false;
             } else if current_call.is_none() {
@@ -501,7 +503,7 @@ impl CallWindows {
             Err(error) => {
                 app_base::diagnostics::record(format!("meeting preview window: {error}"));
                 self.app.update(cx, |state, cx| {
-                    state.cancel_pending_join(id, cx);
+                    state.cancel_prejoin(id, cx);
                     let text = app_base::ui_locale::tr("calls.notice.meeting_unavailable");
                     state.raise_notice(text, None, cx);
                 });
@@ -1060,6 +1062,38 @@ mod tests {
     use gpui_kit::{App, AppContext as _, Bounds, Pixels, TestAppContext, point, px, size};
 
     #[gpui_kit::test]
+    fn a_replacement_preview_reopens_the_stage_after_a_close(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let visual = cx.add_empty_window();
+        visual.update(|window, cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| {
+                AppState::new(
+                    store,
+                    crate::app_state::Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            let windows = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
+            app.update(cx, |state, cx| {
+                state.demo_live_meetings();
+                state.join_meeting_call("demo-chat-meeting-standup", cx);
+                let id = state.prejoin.as_ref().unwrap().id;
+                assert!(state.cancel_prejoin(id, cx));
+                state.join_meeting_call("demo-chat-meeting-standup", cx);
+                assert_ne!(state.prejoin.as_ref().unwrap().id, id);
+            });
+            windows.update(cx, |windows, cx| {
+                windows.stage_closed_by_user = true;
+                windows.sync_stage(cx);
+                assert!(windows.stage_opening);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_x_hides_the_mini_window_until_you_return_to_the_call(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         // The test call answers from its own network thread.
@@ -1132,9 +1166,9 @@ mod tests {
                 app: guest.clone(),
                 id,
             };
-            home.update(cx, |state, cx| assert!(state.cancel_pending_join(id, cx)));
+            home.update(cx, |state, cx| assert!(state.cancel_prejoin(id, cx)));
             assert!(owner.pending(cx));
-            guest.update(cx, |state, cx| assert!(state.cancel_pending_join(id, cx)));
+            guest.update(cx, |state, cx| assert!(state.cancel_prejoin(id, cx)));
             assert!(!owner.pending(cx));
         });
     }

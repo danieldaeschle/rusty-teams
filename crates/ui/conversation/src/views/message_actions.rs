@@ -18,18 +18,19 @@ use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
 use crate::app_state::AppState;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::post_follow::follow_label;
-use crate::rows::reaction_glyph;
+use crate::rows::{ReadBy, reaction_glyph};
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
-const BAR_BUTTON: f32 = 30.;
+const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
 const QUICK_REACTION_SIZE: f32 = 18.;
+const READ_BY_HEIGHT: f32 = 320.;
 const DELEGATE_ITEM_WIDTH: f32 = 188.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
 const ADD_REACTION_ICON: f32 = 15.;
@@ -67,6 +68,9 @@ pub struct MessageMenu {
     pub delete: Option<Action>,
     pub mark_unread: Option<Action>,
     pub refresh_card: Option<Action>,
+    pub read_by: Option<ReadBy>,
+    /// Only on a channel post: its thread in a window of its own.
+    pub pop_out: Option<Action>,
     pub delegate: Vec<DelegateEntry>,
     pub manage_agents: Option<Action>,
     pub pin: OpenChange,
@@ -243,6 +247,8 @@ pub struct MenuActions {
     delete: Option<Action>,
     mark_unread: Option<Action>,
     refresh_card: Option<Action>,
+    read_by: Option<ReadBy>,
+    pop_out: Option<Action>,
     share_to_outlook: Option<Action>,
     delegate: Vec<DelegateEntry>,
     manage_agents: Option<Action>,
@@ -268,6 +274,8 @@ impl MenuActions {
             delete: menu.delete.clone(),
             mark_unread: menu.mark_unread.clone(),
             refresh_card: menu.refresh_card.clone(),
+            read_by: menu.read_by.clone(),
+            pop_out: menu.pop_out.clone(),
             share_to_outlook: menu.share_to_outlook.clone(),
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
@@ -356,6 +364,13 @@ impl MenuActions {
             }
             (None, _) => {}
         }
+        if let Some(pop_out) = self.pop_out.clone() {
+            popup = popup.item(item(
+                tr("chat_pop_out.new_window_thread"),
+                IconName::ExternalLink,
+                pop_out,
+            ));
+        }
         if let Some(copy_link) = self.copy_link.clone() {
             popup = popup.item(item(tr("common.copy_link"), IconName::Link, copy_link));
         }
@@ -422,6 +437,27 @@ impl MenuActions {
                     submenu.item(
                         PopupMenuItem::new(translate_label.clone())
                             .on_click(move |_, window, cx| translate(window, cx)),
+                    )
+                },
+            );
+        }
+        if let Some(read_by) = self.read_by.clone() {
+            let label = tr_with(
+                "message_menu.read_by",
+                &[
+                    ("count", &read_by.names.len().to_string()),
+                    ("total", &read_by.total.to_string()),
+                ],
+            );
+            popup = popup.submenu_with_icon(
+                Some(IconName::Eye.into()),
+                label,
+                window,
+                cx,
+                move |submenu, _, _| {
+                    read_by.names.iter().fold(
+                        submenu.scrollable(true).max_h(px(READ_BY_HEIGHT)),
+                        |submenu, name| submenu.item(PopupMenuItem::new(name.clone())),
                     )
                 },
             );

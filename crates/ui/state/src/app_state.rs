@@ -110,8 +110,11 @@ pub enum CalendarRequest {
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
+    SyncProgress,
     Activity,
     Selection,
+    /// The channel already open was picked again in the sidebar: its posts show again.
+    ChannelPicked(String),
     ChatRekeyed {
         old_id: String,
         new_id: String,
@@ -267,9 +270,13 @@ pub struct AppState {
     pub sign_in_host: Option<String>,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
+    pub sync_progress: Option<crate::backend::SyncProgress>,
     pub mode: Mode,
-    /// Copilot answered that this account may not write with it.
+    /// Copilot answered that this account may not write with it. Counts only while
+    /// `copilot_licence` is unknown.
     pub copilot_refused: bool,
+    /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
+    pub copilot_licence: Option<bool>,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -325,6 +332,7 @@ pub struct AppState {
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
     pub(crate) draft_sync_timer: Option<Task<()>>,
+    pub(crate) draft_sync_retry: Option<Task<()>>,
     pub(crate) drafts_changed_in_teams: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
@@ -460,6 +468,16 @@ pub struct AppHandle(pub Entity<AppState>);
 
 impl Global for AppHandle {}
 
+/// Opens a file where the user wants Office files: in the browser or in its desktop app.
+pub fn open_file(url: &str, cx: &mut App) {
+    use app_base::open_link::{desktop_app_opens_links, file_target, load_office_open, open_url};
+    let open = cx
+        .try_global::<AppHandle>()
+        .map(|handle| load_office_open(&handle.0.read(cx).store))
+        .unwrap_or_default();
+    open_url(cx, &file_target(url, open, desktop_app_opens_links()));
+}
+
 impl EventEmitter<AppEvent> for AppState {}
 
 pub fn selection_for(sidebar: &Sidebar, conversation_id: &str) -> Option<Selection> {
@@ -549,6 +567,16 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
     }
 }
 
+/// `TEAMS_DEMO_SYNC=3/8` shows a sync that has read 3 of 8 chats.
+fn demo_sync_progress(demo: bool) -> Option<crate::backend::SyncProgress> {
+    let value = std::env::var("TEAMS_DEMO_SYNC").ok().filter(|_| demo)?;
+    let (done, total) = value.split_once('/')?;
+    Some(crate::backend::SyncProgress {
+        done: done.parse().ok()?,
+        total: total.parse().ok()?,
+    })
+}
+
 impl AppState {
     /// Emit [`AppEvent::Refresh`] and notify observers.
     ///
@@ -574,6 +602,7 @@ impl AppState {
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
+        let copilot_licence = crate::copilot_licence::load(&store);
         let mut state = AppState {
             account: Account::default(),
             database: None,
@@ -619,8 +648,10 @@ impl AppState {
             sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
+            sync_progress: demo_sync_progress(mode.demo),
             mode,
             copilot_refused: false,
+            copilot_licence,
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -664,6 +695,7 @@ impl AppState {
             scheduled_polling: false,
             draft_sync: Default::default(),
             draft_sync_timer: None,
+            draft_sync_retry: None,
             drafts_changed_in_teams: false,
             saved: SavedSet::default(),
             downloads: Default::default(),
@@ -1274,15 +1306,17 @@ impl AppState {
             .detach();
             true
         } else {
-            for user_id in &keys {
-                if matches!(
-                    self.directory.avatars.get(user_id),
-                    Some(data::AvatarState::Pending)
-                ) {
-                    self.directory.avatars.remove(user_id);
+            if self.mode.demo {
+                for user_id in &keys {
+                    if matches!(
+                        self.directory.avatars.get(user_id),
+                        Some(data::AvatarState::Pending)
+                    ) {
+                        self.directory.avatars.remove(user_id);
+                    }
                 }
-            }
-            if !self.mode.demo {
+            } else {
+                // They stay pending, so nothing asks for them a second time before the queue does.
                 self.directory.queue_avatars_for_refresh(keys);
             }
             false
@@ -1317,6 +1351,12 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Whether [`Self::request_images`] has anyone to download with now: the engine, a personal
+    /// session or the demo. Before sign-in finishes it drops what it is asked for.
+    pub fn can_request_images(&self) -> bool {
+        self.engine.is_some() || self.mode.demo || self.personal_session.is_some()
     }
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
@@ -2616,7 +2656,9 @@ impl AppState {
     }
 
     pub fn open_quick_view(&mut self, view: QuickView, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.new_chat = false;
         self.search_page = None;
         self.quick_view = Some(view);
@@ -2653,7 +2695,9 @@ impl AppState {
     }
 
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.call_end = None;
         let was_drafting = std::mem::take(&mut self.new_chat);
         let left_page = self.close_pages();
@@ -2676,6 +2720,19 @@ impl AppState {
         self.refresh_live_meeting(&conversation_id, cx);
         self.refresh_language_stamps(&conversation_id, cx);
         self.refresh_partner_absence(&conversation_id, cx);
+    }
+
+    /// A click on a channel in the sidebar. A click on the channel already open also leaves an
+    /// open post, as in Teams, where picking the same channel shows its posts again.
+    pub fn select_channel_from_sidebar(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let selection = Selection::Channel(channel_id.to_owned());
+        let again = !self.new_chat && self.selection.as_ref() == Some(&selection);
+        self.select(selection, cx);
+        if again {
+            // A post still opening from Activity or search must not open after this click.
+            self.pending_jump = None;
+            cx.emit(AppEvent::ChannelPicked(channel_id.to_owned()));
+        }
     }
 
     fn rekey_chat(
@@ -2963,6 +3020,7 @@ impl AppState {
                 self.refresh_translation_settings(cx);
                 self.refresh_recording_policy(cx);
                 self.refresh_messaging_policy(cx);
+                self.refresh_copilot_licence(cx);
                 self.refresh_sound_settings(cx);
                 self.refresh_chat_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
@@ -3091,6 +3149,8 @@ impl AppState {
                 self.live = live;
                 if matches!(live, LiveState::Live | LiveState::MessageLoss) {
                     self.rediscover_meetings();
+                } else {
+                    self.rediscover_sooner(Utc::now());
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
@@ -3100,6 +3160,7 @@ impl AppState {
                     return;
                 }
                 self.apply_recording_rights();
+                self.changed(cx);
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Opener(opener) => {
@@ -3153,6 +3214,10 @@ impl AppState {
                         }
                     });
                 }
+                if full {
+                    // Teams may not have answered before the sign-in; an answer it gave is reused.
+                    self.refresh_copilot_licence(cx);
+                }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
                 if !first {
@@ -3160,6 +3225,12 @@ impl AppState {
                 }
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
+            }
+            BackendEvent::SyncProgress(progress) => {
+                if self.sync_progress != progress {
+                    self.sync_progress = progress;
+                    cx.emit(AppEvent::SyncProgress);
+                }
             }
             BackendEvent::SwitchToPersonal { account } => {
                 if self.relaunching {
@@ -3751,11 +3822,57 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
         }
     }
 
+    test_engine_in(Arc::new(NoBrowser), store)
+}
+
+/// Whose AppState a test looks at.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TestAccount {
+    Work,
+    MemberOrg,
+    Guest,
+    Personal,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl AppState {
+    pub fn set_test_account(&mut self, account: TestAccount) {
+        use app_base::orgs::{Org, Orgs};
+
+        self.mode.context = match account {
+            TestAccount::Personal => crate::account_context::TeamsContext::Personal,
+            _ => crate::account_context::TeamsContext::Work,
+        };
+        self.orgs = match account {
+            TestAccount::MemberOrg | TestAccount::Guest => {
+                let org = Org {
+                    id: "00000000-0000-0000-0000-000000000002".into(),
+                    name: "Fabrikam".into(),
+                    guest: true,
+                    member: account == TestAccount::MemberOrg,
+                };
+                Orgs {
+                    active: Some(org.id.clone()),
+                    list: vec![org],
+                }
+            }
+            _ => Orgs::default(),
+        };
+    }
+}
+
+/// An engine whose Teams page is `browser`.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn test_engine_in(
+    browser: Arc<dyn session::Transport>,
+    store: Arc<Store>,
+) -> Arc<Engine> {
     let session = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
         .block_on(session::Session::with_transport(
-            Arc::new(NoBrowser),
+            browser,
             session::SessionConfig::default(),
         ))
         .unwrap();
