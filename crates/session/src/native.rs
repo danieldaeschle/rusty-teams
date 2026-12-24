@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 
 use crate::app::{App, is_on_origin};
@@ -343,14 +343,7 @@ impl NativeHttp {
         if let Some(trace) = current() {
             trace.set_phase(Phase::Answer);
         }
-        let mut answers = Vec::with_capacity(requests.len());
-        for chunk in requests.chunks(CONCURRENCY) {
-            let mut pending = Vec::with_capacity(chunk.len());
-            for request in chunk {
-                pending.push(self.execute(request, credential.as_ref()));
-            }
-            answers.extend(join_all(pending).await);
-        }
+        let answers = self.execute_all(requests, credential.as_ref()).await;
         if requests
             .iter()
             .zip(&answers)
@@ -359,6 +352,27 @@ impl NativeHttp {
             self.forget(scope);
         }
         Some(answers)
+    }
+
+    /// Sends `requests` and gives the answers in their order. The next request starts as soon as one
+    /// of the [`CONCURRENCY`] under way is answered.
+    async fn execute_all(
+        &self,
+        requests: &[&Request],
+        credential: Option<&(App, String)>,
+    ) -> Vec<ApiResponse> {
+        let mut pending = Vec::with_capacity(requests.len());
+        for (index, request) in requests.iter().enumerate() {
+            let answer = self.execute(request, credential);
+            pending.push(async move { (index, answer.await) });
+        }
+        // Not `buffered`: there an answer that waits for a slow one before it still takes a place.
+        let mut answers: Vec<_> = stream::iter(pending)
+            .buffer_unordered(CONCURRENCY)
+            .collect()
+            .await;
+        answers.sort_unstable_by_key(|(index, _)| *index);
+        answers.into_iter().map(|(_, answer)| answer).collect()
     }
 
     async fn token(
@@ -933,6 +947,70 @@ mod tests {
         );
         assert_eq!(native.token(&session, &scope, false).await, None);
         assert_eq!(tab.expressions().len(), 2, "each caller looks it up");
+    }
+
+    /// Answers `/<name>/<milliseconds>` with the name after that time and counts how many requests
+    /// were open at once.
+    async fn answer_after_a_while(
+        listener: tokio::net::TcpListener,
+        most: Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let open = Arc::new(AtomicUsize::new(0));
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (open, most) = (open.clone(), most.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await.unwrap());
+                }
+                most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let head = String::from_utf8(head).unwrap();
+                let path = head.split(' ').nth(1).unwrap();
+                let (name, wait) = path[1..].split_once('/').unwrap();
+                tokio::time::sleep(Duration::from_millis(wait.parse().unwrap())).await;
+                open.fetch_sub(1, Ordering::SeqCst);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{name}",
+                    name.len()
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_does_not_hold_back_the_rest_of_a_batch() {
+        const SLOW: Duration = Duration::from_millis(1000);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server = tokio::spawn(answer_after_a_while(listener, most.clone()));
+        // One slow request in each of the three groups of six.
+        let requests: Vec<Request> = (0..18)
+            .map(|index| {
+                let wait = if index % CONCURRENCY == 0 {
+                    SLOW.as_millis()
+                } else {
+                    20
+                };
+                Request::get(format!("http://{address}/n{index}/{wait}"))
+            })
+            .collect();
+        let http = NativeHttp::new(Duration::from_secs(10), 1024).unwrap();
+        let started = Instant::now();
+        let answers = http
+            .execute_all(&requests.iter().collect::<Vec<_>>(), None)
+            .await;
+        let took = started.elapsed();
+        server.abort();
+        let names: Vec<_> = answers.iter().map(|answer| answer.body.clone()).collect();
+        let expected: Vec<_> = (0..18).map(|index| json!(format!("n{index}"))).collect();
+        assert_eq!(names, expected);
+        assert!(most.load(std::sync::atomic::Ordering::SeqCst) <= CONCURRENCY);
+        assert!(took < SLOW * 2, "{took:?}");
     }
 
     fn token_expiring_at(exp: u64) -> String {

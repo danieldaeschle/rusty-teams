@@ -2122,3 +2122,225 @@ async fn a_listed_departure_or_rename_keeps_the_chat_at_its_last_message() {
         assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
     }
 }
+
+fn squad_with_an_unread_channel(fake: &Fake) {
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    fake.read_states.lock().unwrap().push((
+        CHANNEL.to_owned(),
+        chatsvc::ReadHorizon {
+            consumed_until_ms: 5,
+            last_message_ms: 9,
+            last_message_from: Some("8:orgid:user-ada".to_owned()),
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+}
+
+fn sidebar_changes(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> usize {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| *event == CoreEvent::SidebarChanged)
+        .count()
+}
+
+/// Fails instead of waiting forever when the change only comes at the end of the sync.
+async fn next_sidebar_change(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while events.recv().await.unwrap() != CoreEvent::SidebarChanged {}
+    })
+    .await
+    .expect("the window hears of the chats before the sync ends");
+}
+
+fn pages_of_two() -> SyncConfig {
+    SyncConfig {
+        chat_page_size: 2,
+        ..SyncConfig::default()
+    }
+}
+
+#[tokio::test]
+async fn the_first_sync_shows_the_first_page_with_its_states_while_the_rest_loads() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push(("19:c005@thread.v2".to_owned(), true));
+    fake.hidden_states
+        .lock()
+        .unwrap()
+        .push(("19:c004@thread.v2".to_owned(), true));
+    squad_with_an_unread_channel(&fake);
+    let (channels_asked, release_channels) = read_gate();
+    *fake.pause_channels.lock().unwrap() = Some((channels_asked.clone(), release_channels.clone()));
+    let (entered, release) = read_gate();
+    *fake.pause_chats_at.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, pages_of_two());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        channels_asked.notified().await;
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        let sidebar = engine.sidebar().unwrap();
+        // Not a team without its channels.
+        assert!(sidebar.teams.is_empty());
+        let shown: Vec<(&str, bool)> = sidebar
+            .chats
+            .iter()
+            .map(|chat| (chat.id.as_str(), chat.muted))
+            .collect();
+        assert_eq!(shown, [("19:c005@thread.v2", true)]);
+
+        // The teams end while the next page still loads.
+        release_channels.notify_one();
+        next_sidebar_change(&mut events).await;
+        let sidebar = engine.sidebar().unwrap();
+        assert_eq!(sidebar.chats.len(), 1);
+        assert!(sidebar.teams[0].channels[0].unread);
+        release.notify_one();
+    });
+
+    assert_eq!(summary.unwrap().chat_pages, 3);
+    assert!(sidebar_changes(&mut events) > 0);
+    let sidebar = engine.sidebar().unwrap();
+    assert!(
+        !sidebar
+            .chats
+            .iter()
+            .any(|chat| chat.id == "19:c004@thread.v2")
+    );
+    assert!(sidebar.chats.len() >= 4);
+}
+
+#[tokio::test]
+async fn slow_notes_do_not_hold_back_the_chats() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(1);
+    fake.read_states.lock().unwrap().push((
+        teams_core::NOTES_CHAT_ID.to_owned(),
+        chatsvc::ReadHorizon {
+            last_message_ms: 9,
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+    let (entered, release) = read_gate();
+    *fake.pause_newest_chat_fetch.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        assert!(engine.store().chat("19:c001@thread.v2").unwrap().is_some());
+        release.notify_one();
+    });
+    summary.unwrap();
+}
+
+#[tokio::test]
+async fn slow_teams_do_not_hold_back_the_chats() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(1);
+    squad_with_an_unread_channel(&fake);
+    let (entered, release) = read_gate();
+    *fake.pause_channels.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        let sidebar = engine.sidebar().unwrap();
+        assert!(
+            sidebar
+                .chats
+                .iter()
+                .any(|chat| chat.id == "19:c001@thread.v2")
+        );
+        release.notify_one();
+    });
+
+    summary.unwrap();
+    assert!(sidebar_changes(&mut events) > 0);
+    assert!(engine.sidebar().unwrap().teams[0].channels[0].unread);
+}
+
+#[tokio::test]
+async fn a_first_sync_that_breaks_off_shows_what_it_read_and_the_next_one_reads_all() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    *fake.chats_fail.lock().unwrap() = true;
+    let engine = engine_with(&fake, pages_of_two());
+    let mut events = engine.subscribe();
+
+    engine.refresh_sidebar().await.unwrap_err();
+    assert!(sidebar_changes(&mut events) > 0);
+    assert_eq!(engine.sidebar().unwrap().chats.len(), 2);
+
+    *fake.chats_fail.lock().unwrap() = false;
+    let summary = engine.refresh_sidebar().await.unwrap();
+    assert!(summary.full_chat_refresh);
+    assert_eq!(summary.chat_pages, 3);
+}
+
+#[tokio::test]
+async fn a_sync_without_news_tells_the_window_once() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    let engine = engine_with(&fake, pages_of_two());
+    engine.refresh_sidebar().await.unwrap();
+    let mut events = engine.subscribe();
+
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(sidebar_changes(&mut events), 1);
+}
+
+#[tokio::test]
+async fn what_the_user_does_during_the_first_sync_outlives_it() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push(("19:c005@thread.v2".to_owned(), false));
+    let (entered, release) = read_gate();
+    *fake.pause_chats_at.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, pages_of_two());
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        engine
+            .set_chat_muted("19:c005@thread.v2", true)
+            .await
+            .unwrap();
+        // A chat started now is on no page of the listing.
+        let mut started = engine.store().chat("19:c005@thread.v2").unwrap().unwrap();
+        started.id = "19:started@thread.v2".to_owned();
+        engine.store().upsert_chats(&[started]).unwrap();
+        release.notify_one();
+    });
+
+    summary.unwrap();
+    let store = engine.store();
+    assert!(store.chat("19:c005@thread.v2").unwrap().unwrap().muted);
+    assert!(store.chat("19:started@thread.v2").unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_muted_chat_stays_muted_when_the_next_states_cannot_be_read() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push((CHAT.to_owned(), false));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.set_chat_muted(CHAT, true).await.unwrap();
+
+    *fake.muted_fails.lock().unwrap() = true;
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.store().chat(CHAT).unwrap().unwrap().muted);
+}

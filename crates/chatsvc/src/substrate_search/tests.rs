@@ -304,3 +304,37 @@ fn a_null_where_a_list_is_expected_keeps_the_other_results() {
     );
     assert!(!suggestions.people.is_empty());
 }
+
+#[test]
+fn meetings_are_read_from_a_query_in_every_way_exchange_writes_a_time() {
+    let results = parse_query_results(&json!({"EntitySets": [{
+        "EntityType": "Event",
+        "ResultSets": [{"Total": 9, "MoreResultsAvailable": true, "Results": [
+            {"Source": {"Subject": "A", "Start": "2026-12-24T09:00:00Z", "OrganizerName": "Mara"}},
+            {"Source": {"Subject": "B", "Start": "2026-12-24T10:00:00"}},
+            {"Source": {
+                "Subject": "C",
+                "Start": {"DateTime": "2026-12-24T11:00:00.0000000", "TimeZone": "UTC"},
+                "Organizer": {"EmailAddress": {"Name": "Jonas"}},
+            }},
+        ]}],
+    }]}));
+    assert!(results.events.more_available);
+    let read: Vec<_> = results
+        .events
+        .items
+        .iter()
+        .map(|event| {
+            let start = event.start.unwrap().format("%H:%M").to_string();
+            (start, event.organizer_name.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("09:00".to_owned(), Some("Mara")),
+            ("10:00".to_owned(), None),
+            ("11:00".to_owned(), Some("Jonas")),
+        ]
+    );
+}

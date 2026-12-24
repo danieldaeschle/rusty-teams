@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const ORGS_FILE: &str = "orgs.json";
-/// Start flag that opens one chat once the app has loaded it.
+/// Start flag that opens one chat once the app has loaded it, also in an app that already runs.
 pub const OPEN_CONVERSATION_FLAG: &str = "--open-conversation";
 /// Start flag older versions passed when they restarted after a refused guest org; it is dropped.
 pub const REFUSED_ORG_FLAG: &str = "--refused-org";

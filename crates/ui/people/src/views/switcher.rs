@@ -22,6 +22,9 @@ use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
 use super::avatar::{collect_missing_faces, spec_avatar, team_avatar};
 use super::shortcuts::keys_for_label;
+use super::switcher_meetings::{
+    MeetingResult, found_meetings, in_order, known_meetings, meeting_row,
+};
 use super::switcher_parts::{
     AVATAR_SIZE, ROW_INSET, file_row, group_header, icon_frame, icon_row, message_row,
     person_photo, row_frame, row_id, row_text,
@@ -52,6 +55,7 @@ const MAX_CONTACTS: usize = 8;
 const MAX_RECENT_SEARCHES: usize = 3;
 const MAX_RECENT_CONVERSATIONS: usize = 6;
 const MAX_FILES: usize = 3;
+const MAX_MEETINGS: usize = 3;
 /// `TextSuggestionType` of a text that Teams made up and nobody searched for.
 const MADE_UP_SEARCH: &str = "PeopleAsText";
 const SAVED_ANSWER_META_KEY: &str = "search.last_answer";
@@ -63,11 +67,12 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 580.;
 const CARD_TOP: f32 = 6.;
-const CHIPS: [SearchTab; 4] = [
+const CHIPS: [SearchTab; 5] = [
     SearchTab::Messages,
     SearchTab::Files,
     SearchTab::Channels,
     SearchTab::GroupChats,
+    SearchTab::Meetings,
 ];
 const ROWS_EDGES: EdgeTags = EdgeTags {
     start: "shell/switcher/divider-scroll",
@@ -78,11 +83,24 @@ const ROWS_EDGES: EdgeTags = EdgeTags {
 pub enum SwitcherEvent {
     Pick(Selection),
     PickMessage(MessageJump),
-    PickPerson { user_id: String },
+    PickPerson {
+        user_id: String,
+    },
     FindInConversation,
-    ShowResults { query: String, tab: SearchTab },
-    ShowMessagesFrom { user_id: String, name: String },
+    ShowResults {
+        query: String,
+        tab: SearchTab,
+    },
+    ShowMessagesFrom {
+        user_id: String,
+        name: String,
+    },
     OpenLink(String),
+    /// Shows the meeting in the calendar.
+    OpenMeeting {
+        start: chrono::DateTime<chrono::Utc>,
+        subject: String,
+    },
     Close,
 }
 
@@ -196,6 +214,8 @@ pub struct Switcher {
     last_answer: Option<Suggestions>,
     connected: bool,
     found_people: Vec<PersonResult>,
+    /// Of the calendar the app has loaded.
+    known_meetings: Vec<MeetingResult>,
     local_messages: Vec<MessageResult>,
     queried_messages: Vec<MessageResult>,
     message_search: Option<Task<()>>,
@@ -361,6 +381,7 @@ impl Switcher {
             last_answer,
             connected,
             found_people: Vec::new(),
+            known_meetings: Vec::new(),
             local_messages: Vec::new(),
             queried_messages: Vec::new(),
             message_search: None,
@@ -381,6 +402,7 @@ impl Switcher {
         let wants_messages = query.trim().chars().count() >= MIN_MESSAGE_QUERY_CHARS;
         self.query = folded_name(query.trim());
         self.typed = query.trim().to_owned();
+        self.known_meetings = known_meetings(self.app.read(cx), &self.typed);
         self.local_results = self
             .people_index
             .search(query, &self.candidates, usize::MAX);
@@ -772,6 +794,15 @@ impl Switcher {
             .map(Row::File)
     }
 
+    fn found_meetings(&self) -> impl Iterator<Item = Row> {
+        let events = self.suggestions.as_ref().map(|answer| &answer.events);
+        let found = found_meetings(events.map_or(&[], Vec::as_slice));
+        in_order(self.known_meetings.clone(), found, chrono::Utc::now())
+            .into_iter()
+            .take(MAX_MEETINGS)
+            .map(Row::Meeting)
+    }
+
     fn ordered_rows(&self) -> Vec<Entry> {
         let conversations = self.ordered_conversations();
         let shown = self.people_index.shown_in(&conversations);
@@ -804,6 +835,7 @@ impl Switcher {
         rows.extend(entries(Group::Files, self.files()));
         rows.extend(in_group(Group::GroupChats));
         rows.extend(in_group(Group::Channels));
+        rows.extend(entries(Group::Meetings, self.found_meetings()));
         rows
     }
 
@@ -1228,6 +1260,7 @@ impl Switcher {
             Row::FindInConversation(open) => icon_row(frame, IconName::Search, find_label(open)),
             Row::RecentSearch(text) => icon_row(frame, IconName::Clock, text.clone()),
             Row::File(file) => file_row(frame, file),
+            Row::Meeting(meeting) => meeting_row(frame, meeting),
             Row::MoreMessages(query) => more_messages_row(frame, query),
             Row::Conversation(candidate) => frame
                 .child(candidate_avatar(
@@ -1554,6 +1587,7 @@ mod tests {
             Row::Message(message) => message.key().1,
             Row::RecentSearch(text) => text.as_str(),
             Row::File(file) => file.name.as_str(),
+            Row::Meeting(meeting) => meeting.subject.as_str(),
             Row::FindInConversation(_) => "find",
             Row::MoreMessages(_) => "more",
         })

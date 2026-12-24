@@ -60,6 +60,7 @@ search_page:
   more_channels: "Altri canali"
   more_files: "Altri file"
   more_group_chats: "Altre chat di gruppo"
+  more_meetings: "Altre riunioni"
   more_messages: "Altri messaggi"
   more_people: "Altre persone"
   no_results: "Impossibile trovare risultati per '%{term}'"
@@ -764,6 +765,16 @@ calls:
     call_back: Richiama
     open_chat: Apri chat
     remove_speed_dial: Rimuovi dalla composizione rapida
+  share:
+    entire_screen: "Schermo intero"
+    windows: "Finestre"
+    screen_n: "Schermo %{n}"
+    preview: "Anteprima"
+    options: "Opzioni di condivisione"
+    grid_view: "Visualizzazione griglia"
+    list_view: "Visualizzazione elenco"
+    minimize_preview: "Riduci anteprima"
+    expand_preview: "Espandi anteprima"
   chrome:
     video_call: Videochiamata
     audio_call: Chiamata audio
@@ -777,9 +788,7 @@ calls:
     open_chat: Apri la chat
     close_chat: Chiudi la chat
     share_entire_screen: "Condividi l'intero schermo"
-    share_screen_n: "Condividi lo schermo %{n}"
     share_window: Condividi una finestra
-    share_window_ellipsis: Condividi una finestra...
     computer_sound_on: Audio del computer attivato
     computer_sound_off: Audio del computer disattivato
     sharing_label: "Stai condividendo: %{label}"
@@ -794,7 +803,7 @@ calls:
     no_windows: Nessuna finestra trovata
     lobby_waiting: Sei nella sala di attesa...
     include_computer_sound: "Includi l'audio del computer"
-    optimize_motion: Ottimizza per il movimento
+    optimize_motion: "Ottimizza per la riproduzione video"
     show_me_over_content: Mostrami sopra il contenuto
     camera_on_first: Attiva prima la fotocamera
     noise_suppression: Eliminazione del rumore
@@ -873,6 +882,7 @@ calls:
     rooms_none: "Nessuna sala trovata. Puoi comunque digitare un luogo."
     room_available: "Disponibile"
     room_unavailable: "Non disponibile"
+    you_unavailable: "Non sei disponibile"
     rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
     rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
     optional_people: "Partecipanti facoltativi"
@@ -920,6 +930,7 @@ calls:
     repeat_no_end: "Nessuna data di fine"
     err_repeat_until: "La serie non può terminare prima della prima riunione."
     scheduler: "Pianificazione"
+    time_zone: "Fuso orario"
     back_to_form: "Indietro"
     required_people: "Partecipanti obbligatori"
     availability: "Disponibilità"
@@ -1867,6 +1878,7 @@ conversation:
     load_post_failed: "Impossibile caricare il post: %{error}"
     load_replies_failed: "Impossibile caricare tutte le risposte: %{error}"
     message_not_found: Impossibile trovare il messaggio
+    chat_or_channel_not_found: "Impossibile trovare la chat o il canale"
     link_unreadable: Questo link non apre un messaggio di Teams
     link_other_org: "Il messaggio è in %{name}. Passa a %{name} e apri di nuovo il link"
     no_access: Nessun accesso a questa chat
@@ -2826,6 +2838,7 @@ switcher:
   group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
   group_files: "File"
   group_group_chats: "Chat di gruppo"
+  group_meetings: "Riunioni"
   group_people: Persone
   group_recent_messages: "Messaggi recenti"
   group_suggestions: "Suggerimenti"
