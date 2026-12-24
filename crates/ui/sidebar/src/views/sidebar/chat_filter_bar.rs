@@ -264,6 +264,7 @@ impl SidebarView {
             .items_center()
             .child(
                 div()
+                    .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(filter_no_matches()),

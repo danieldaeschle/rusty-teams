@@ -232,6 +232,7 @@ pub(crate) mod frames {
         POST_AVATAR_TAG, POST_BODY_TAG, POST_CARD_TAG, POST_FOOTER_AVATAR_TAG,
     };
     use crate::views::proposal_card::{PROPOSAL_BUTTON_AREA, PROPOSAL_CARD, PROPOSAL_VIEW};
+    use crate::views::quick_view_pane::QUICK_VIEW_EMPTY;
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
@@ -7887,6 +7888,51 @@ pub(crate) mod frames {
             "Enter on the blocked noise switch closed the microphone menu"
         );
     }
+
+    /// Shows an empty quick view and returns the height of its hint.
+    fn empty_quick_view_height(
+        visual: &mut VisualTestContext,
+        app: &Entity<AppState>,
+        view: QuickView,
+        window_width: f32,
+    ) -> f32 {
+        visual.simulate_resize(size(px(window_width), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.saved.replace(Vec::new());
+                state.quick_view = Some(view);
+                cx.notify();
+            })
+        });
+        collect(visual, None);
+        let hint = visual.debug_bounds(QUICK_VIEW_EMPTY).expect("empty hint");
+        f32::from(hint.size.height)
+    }
+
+    /// The hint of an empty list goes on in the next line instead of being cut
+    /// at both sides.
+    #[gpui_kit::test]
+    fn the_hint_of_an_empty_quick_view_wraps(cx: &mut TestAppContext) {
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        app_base::ui_locale::apply_locale("en");
+        let one_line = empty_quick_view_height(&mut visual, &app, QuickView::Drafts, 1920.);
+        app_base::ui_locale::apply_locale("de");
+        for (view, window_width) in [
+            (QuickView::Drafts, 640.),
+            (QuickView::Saved, 640.),
+            (QuickView::Saved, 1200.),
+        ] {
+            let height = empty_quick_view_height(&mut visual, &app, view, window_width);
+            assert!(
+                height > one_line + 10.,
+                "{view:?} at {window_width} px stays on one line: {height} px, one line is {one_line} px"
+            );
+        }
+    }
+
     #[gpui_kit::test]
     fn collapsed_quick_view_shortcut_opens_without_expanding(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);

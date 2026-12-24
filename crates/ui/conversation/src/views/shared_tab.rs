@@ -392,12 +392,14 @@ fn centered() -> Div {
         .flex()
         .items_center()
         .justify_center()
+        .px(px(SIDE_PADDING))
+        .text_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
 }
 
 fn centered_note(text: String) -> Div {
-    centered().child(text)
+    centered().child(div().min_w_0().child(text))
 }
 
 fn new_folder_row(input: &Entity<InputState>) -> Div {
