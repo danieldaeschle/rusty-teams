@@ -62,11 +62,12 @@ pub fn active_mention(
 fn candidate_subtitle(candidate: &MentionCandidate) -> String {
     match candidate {
         MentionCandidate::Person(person) => {
-            let detail = person
-                .job_title
-                .clone()
-                .filter(|title| !title.trim().is_empty())
-                .or_else(|| person.mail.clone())
+            // Teams shows the address; it tells people with the same name apart.
+            let detail = [&person.mail, &person.job_title]
+                .into_iter()
+                .flatten()
+                .find(|text| !text.trim().is_empty())
+                .cloned()
                 .unwrap_or_default();
             if !candidate.is_not_in_chat() {
                 return detail;

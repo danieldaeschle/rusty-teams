@@ -645,6 +645,7 @@ async fn drive(
         #[cfg(test)]
         before_tick(&mut session, state);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
+        commands::settle_share_pause(&mut session, control, timeline);
         match on_heap(|| {
             signaling_loop::promote_escalation(
                 &mut session,
@@ -675,6 +676,13 @@ async fn drive(
                 commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
             })
             .await
+        {
+            break;
+        }
+        if (session.hold_requested.is_some() || session.camera_stop_untold)
+            && let setup::DriveStep::Stop =
+                on_heap(|| commands::sync_direct_hold(&mut session, live, control, timeline, state))
+                    .await
         {
             break;
         }

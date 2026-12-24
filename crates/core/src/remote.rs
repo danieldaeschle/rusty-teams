@@ -159,6 +159,11 @@ pub trait Remote {
         share: HistoryShare,
     ) -> Result<()>;
     async fn chat_states(&self) -> Result<Vec<ConversationState>>;
+
+    /// The states of the conversations with the latest activity only.
+    async fn recent_chat_states(&self) -> Result<Vec<ConversationState>> {
+        self.chat_states().await
+    }
     async fn clear_chat_history(&self, _chat_id: &str, _cleared_until_ms: i64) -> Result<()> {
         Err(Error::Unsupported("removing chat history"))
     }
@@ -929,6 +934,12 @@ impl Remote for Graph {
     async fn chat_states(&self) -> Result<Vec<ConversationState>> {
         Ok(Conversations::new(self.session())
             .conversation_states()
+            .await?)
+    }
+
+    async fn recent_chat_states(&self) -> Result<Vec<ConversationState>> {
+        Ok(Conversations::new(self.session())
+            .recent_conversation_states()
             .await?)
     }
 

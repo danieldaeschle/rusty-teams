@@ -175,6 +175,8 @@ pub(crate) struct Fake {
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
+    /// Conversations too old for the first page of the states.
+    pub(crate) old_states: Mutex<Vec<String>>,
     pub(crate) notes_placeholder: Mutex<bool>,
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
@@ -907,6 +909,13 @@ impl Remote for Handle {
                 ..chatsvc::ConversationState::default()
             });
         }
+        Ok(states)
+    }
+
+    async fn recent_chat_states(&self) -> Result<Vec<chatsvc::ConversationState>> {
+        let mut states = self.chat_states().await?;
+        let old = self.old_states.lock().unwrap().clone();
+        states.retain(|state| !old.contains(&state.id));
         Ok(states)
     }
 
