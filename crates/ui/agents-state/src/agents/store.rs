@@ -99,6 +99,14 @@ pub struct SavedPanelSession {
     pub updated_at: DateTime<Utc>,
 }
 
+impl SavedPanelSession {
+    /// A terminal has the session: it was handed over, last or before, and not taken back.
+    pub fn is_handed_off(&self, session_id: &str) -> bool {
+        self.handoff_session_id.as_deref() == Some(session_id)
+            || self.earlier_handoffs.iter().any(|id| id == session_id)
+    }
+}
+
 /// What a write says about `handoff_session_id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum HandoffWrite {
@@ -504,8 +512,8 @@ pub struct PanelHandoffCommit {
     /// Prior handoff marker on the same generation before this commit replaced it, so rollback can
     /// restore that fence instead of erasing an earlier completed handoff.
     pub previous_handoff_session_id: Option<String>,
-    /// Another view replaced `expected` with a different active session, ran New chat or moved the
-    /// key to another destination: nothing was written, and the caller must not launch `expected`.
+    /// Another view replaced `expected` with a different active session, handed it to a terminal
+    /// already, ran New chat or moved the key to another destination: nothing was written, and the caller must not launch `expected`.
     /// `saved` is the stored record, or what the write would have made of it.
     pub superseded: bool,
 }
@@ -577,6 +585,20 @@ pub fn commit_panel_handoff(
         )),
         (None, None) => None,
     };
+    if let Some(saved) = stored.as_ref().filter(|stored| {
+        stored.generation == write.generation
+            && stored.destination == write.destination
+            && stored.is_handed_off(expected_session_id)
+    }) {
+        // Another terminal has it: two must not write the same session.
+        return Ok(PanelHandoffCommit {
+            saved: saved.clone(),
+            detached_session: false,
+            fenced: false,
+            previous_handoff_session_id: None,
+            superseded: true,
+        });
+    }
     let stored_number = stored.as_ref().map_or(0, |stored| stored.handoff_number);
     // A marker of another recipient is not one a rollback may put back.
     let previous_handoff_session_id = stored

@@ -1403,24 +1403,21 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         // The answer may come late: another pane can take the session back too and open it in a
-        // terminal again first. The store holds that later handoff now, and it stays.
+        // terminal again first, and even start and hand off another one. The store holds that later
+        // handoff now, and it stays.
         let store = self.app.read(cx).store.clone();
         let saved = find_panel_session(&store, &key.0, &key.1)
-            .filter(|current| {
-                current.generation == generation
-                    && current.handoff_session_id.as_deref() == Some(session_id)
-            })
+            .filter(|current| current.generation == generation && current.is_handed_off(session_id))
             .or(saved);
-        let still_fenced = saved.as_ref().is_some_and(|saved| {
-            saved.generation != generation
-                || saved.handoff_session_id.as_deref() == Some(session_id)
-        });
+        let still_fenced = saved
+            .as_ref()
+            .is_some_and(|saved| saved.generation != generation || saved.is_handed_off(session_id));
         if still_fenced {
             // Another pane took the session back and opened it in a terminal again since this
-            // pane loaded the marker: the store kept that handoff. The pane shows it now, and the
-            // user confirms again that this terminal is closed.
+            // pane loaded the marker: the store kept that handoff. The pane shows it now, or the
+            // session that replaced it, and the user confirms again that this terminal is closed.
             let pane = &mut self.agents_chat;
-            if let Some(saved) = &saved
+            if let Some(saved) = saved
                 && saved.generation == generation
                 && pane.loaded_key.as_ref() == Some(key)
                 && pane.store_generation == generation
@@ -1428,6 +1425,13 @@ impl ConversationView {
                 && pane.handoff_number != saved.handoff_number
             {
                 pane.handoff_number = saved.handoff_number;
+                pane.handoff_session_id = saved.handoff_session_id;
+                if pane.session_id.is_none() && saved.session_id.is_some() {
+                    pane.stored_session_id.clone_from(&saved.session_id);
+                    pane.session_id = saved.session_id;
+                    pane.sent_initial_context = saved.context_sent;
+                    pane.given_messages.clear();
+                }
                 self.app.update(cx, |state, cx| {
                     state.raise_notice(tr(SESSION_ALREADY_HANDED_OFF_KEY), None, cx)
                 });
@@ -7681,6 +7685,92 @@ mod tests {
                 );
             });
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_late_take_back_answer_leaves_a_session_that_was_handed_off_and_replaced_since(
+        cx: &mut TestAppContext,
+    ) {
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let key = ("chat".to_owned(), "mine".to_owned());
+        let write = |session_id: SessionIdWrite, handoff: HandoffWrite| PanelSessionWrite {
+            conversation_id: key.0.clone(),
+            agent_id: key.1.clone(),
+            generation: 4,
+            session_id,
+            context_sent: true,
+            handoff,
+            destination: None,
+            destination_version: 0,
+            turns: Vec::new(),
+        };
+        let start = |session_id: &str| {
+            let started = SessionIdWrite::Set(session_id.to_owned());
+            upsert_panel_session(&store, write(started, HandoffWrite::Keep)).unwrap();
+        };
+        let hand_off = |session_id: &str| {
+            let expected = session_id.to_owned();
+            let write = write(
+                SessionIdWrite::Detach { expected },
+                HandoffWrite::Set(session_id.to_owned()),
+            );
+            let commit = crate::agents::store::commit_panel_handoff(&store, write, session_id);
+            commit.unwrap()
+        };
+        let take_back = |session_id: &str, number: u64| {
+            let write = write(
+                SessionIdWrite::Set(session_id.to_owned()),
+                HandoffWrite::Keep,
+            );
+            crate::agents::store::take_back_panel_session(&store, write, session_id, number)
+                .unwrap()
+        };
+        start("sid-1");
+        let first = hand_off("sid-1").saved.handoff_number;
+        let late = take_back("sid-1", first);
+        // Before this pane applies the answer, another one opens the session in a terminal again,
+        // then starts another session and opens that in a terminal too.
+        assert!(hand_off("sid-1").fenced);
+        start("sid-2");
+        let last = hand_off("sid-2").saved.handoff_number;
+        let apply = |answer: Option<SavedPanelSession>, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                view.update(cx, |this, cx| {
+                    this.agents_chat.loaded_key = Some(key.clone());
+                    this.agents_chat.store_generation = 4;
+                    this.agents_chat.session_id = None;
+                    this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                    this.agents_chat.handoff_number = first;
+                    let fence = super::PanelSessionRegistry::key("mine", "sid-1");
+                    cx.default_global::<super::PanelSessionRegistry>()
+                        .handed_off
+                        .insert(fence.clone());
+                    this.apply_take_back(&key, 4, "sid-1", answer, cx);
+                    let registry = cx.default_global::<super::PanelSessionRegistry>();
+                    assert!(registry.handed_off.contains(&fence));
+                    let chats = this.panel_chats_mut(cx);
+                    assert!(!chats.rolled_back_handoffs.contains_key(&key));
+                    let pane = &this.agents_chat;
+                    (
+                        pane.session_id.clone(),
+                        pane.handoff_session_id.clone(),
+                        pane.handoff_number,
+                    )
+                })
+            })
+        };
+        // The pane shows the last handoff, also when the store knew of it before it answered.
+        let shown = (None, Some("sid-2".to_owned()), last);
+        assert_eq!(apply(late.clone(), cx), shown);
+        assert_eq!(apply(take_back("sid-1", first), cx), shown);
+        // Nor does the store give it to another terminal.
+        let refused = hand_off("sid-1");
+        assert!(refused.superseded && !refused.fenced);
+        // Once the session after it is the panel's again, the pane goes on with that one.
+        take_back("sid-2", last);
+        let shown = (Some("sid-2".to_owned()), None, last);
+        assert_eq!(apply(late, cx), shown);
+        assert!(hand_off("sid-1").superseded);
     }
 
     #[gpui_kit::test]
