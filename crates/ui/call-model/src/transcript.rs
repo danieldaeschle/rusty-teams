@@ -184,9 +184,21 @@ impl Transcript {
                 .rposition(|(user, id, _)| user == &entry.user_id && id == &entry.id)
         {
             let row = self.superseded[index].2;
+            let saved = &self.entries[row];
             if entry.is_final != Some(true)
-                || self.entries[row].is_final != Some(false)
                 || row < start
+                || (saved.is_final == Some(true) && {
+                    // A later final can add words through a previous ID. Don't
+                    // let an identical or shorter replay undo that correction.
+                    let stem = entry.text.trim_end_matches(['.', '?', '!', '…']);
+                    saved
+                        .text
+                        .trim_end_matches(['.', '?', '!', '…'])
+                        .strip_prefix(stem)
+                        .is_some_and(|tail| {
+                            tail.is_empty() || tail.starts_with(char::is_whitespace)
+                        })
+                })
             {
                 return None;
             }
@@ -404,6 +416,13 @@ mod tests {
         assert_eq!(t.note(done).unwrap().0, 0);
         assert_eq!(t.entries[0].text, "We should go now.");
         assert!(t.note(entry("b", "Ana", "we should go", 5)).is_none());
+        let mut longer = entry("b", "Ana", "We should go now please.", 6);
+        longer.is_final = Some(true);
+        assert_eq!(t.note(longer).unwrap().0, 0);
+        let mut replay = entry("a", "Ana", "We should go now.", 7);
+        replay.is_final = Some(true);
+        assert!(t.note(replay).is_none());
+        assert_eq!(t.entries[0].text, "We should go now please.");
     }
 
     #[test]
