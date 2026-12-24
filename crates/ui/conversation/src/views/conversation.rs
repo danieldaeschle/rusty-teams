@@ -83,7 +83,7 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
-use super::toolbar_placement::{TimelineBounds, record_bounds};
+use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
@@ -361,6 +361,7 @@ pub struct ConversationView {
     context_menu: Option<OpenContextMenu>,
     context_serial: u64,
     timeline_bounds: TimelineBounds,
+    post_message_bounds: PostMessageBounds,
     typing_offset: Cell<f32>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
@@ -1061,6 +1062,7 @@ impl ConversationView {
             context_menu: None,
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
+            post_message_bounds: PostMessageBounds::default(),
             typing_offset: Cell::new(TYPING_BOTTOM_GAP),
             typing_measure,
             typing_pulse,
@@ -1959,7 +1961,7 @@ impl ConversationView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             ),
@@ -1982,7 +1984,7 @@ impl ConversationView {
                 .py(px(4.))
                 .gap(px(8.))
                 .items_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::red_soft())
                 .child(message)
                 .child(
@@ -2067,6 +2069,7 @@ impl Render for ConversationView {
             drafting,
             reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
             timeline: self.timeline_bounds.clone(),
+            post_message_bounds: self.post_message_bounds.clone(),
             agent_runs: self.agent_runs.clone(),
             reaction_proposals: self.reaction_proposals.clone(),
             forward_selection: forward_selection.clone(),
@@ -2138,7 +2141,7 @@ impl Render for ConversationView {
                                 .py_2()
                                 .gap(px(6.))
                                 .justify_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(icon(IconName::Loader, 12., theme::text_muted()))
                                 .child(tr("conversation.loading_older"))
@@ -2157,7 +2160,7 @@ impl Render for ConversationView {
                                 .py_2()
                                 .gap(px(6.))
                                 .justify_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(icon(IconName::Loader, 12., theme::text_muted()))
                                 .child(tr("conversation.loading_newer"))
@@ -2189,14 +2192,14 @@ impl Render for ConversationView {
                                 })
                                 .child(
                                     div()
-                                        .text_size(px(16.))
+                                        .text_size(theme::text_heading())
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme::text())
                                         .child(start.title.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(tr("conversation.beginning")),
                                 )
@@ -2319,7 +2322,7 @@ impl Render for ConversationView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(tr("conversation.no_posts"))
                 .into_any_element()

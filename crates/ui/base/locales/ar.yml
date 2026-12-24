@@ -135,6 +135,8 @@ settings:
     copy_button: نسخ
     open_logs: مجلد السجلات
     open_logs_detail: "diagnostics.log وملفات تفريغ المكالمات"
+    third_party: "إشعار الجهة الخارجية"
+    third_party_detail: "تراخيص الشيفرة والخطوط والصور في هذا التطبيق"
   caption:
     system: النظام
     browser: المتصفح

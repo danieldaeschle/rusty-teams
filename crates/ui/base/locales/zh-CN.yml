@@ -135,6 +135,8 @@ settings:
     copy_button: 复制
     open_logs: 日志文件夹
     open_logs_detail: diagnostics.log 和通话转储文件
+    third_party: "第三方声明"
+    third_party_detail: "此应用中的代码、字体和图片的许可证"
   caption:
     system: 系统
     browser: 浏览器

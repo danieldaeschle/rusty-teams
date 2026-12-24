@@ -135,6 +135,8 @@ settings:
     copy_button: Kopieren
     open_logs: Log-Ordner
     open_logs_detail: diagnostics.log und Anruf-Dumps
+    third_party: "Hinweis zu Drittanbietern"
+    third_party_detail: "Die Lizenzen von Code, Schriften und Bildern in dieser App"
   caption:
     system: SYSTEM
     browser: BROWSER

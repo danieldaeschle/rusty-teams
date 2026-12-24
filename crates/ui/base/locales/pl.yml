@@ -135,6 +135,8 @@ settings:
     copy_button: Kopiuj
     open_logs: Folder logów
     open_logs_detail: diagnostics.log i zrzuty połączeń
+    third_party: "Powiadomienia dotyczące innych firm"
+    third_party_detail: "Licencje kodu, czcionek i obrazów w tej aplikacji"
   caption:
     system: SYSTEM
     browser: PRZEGLĄDARKA

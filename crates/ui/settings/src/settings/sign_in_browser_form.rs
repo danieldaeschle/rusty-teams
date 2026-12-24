@@ -320,7 +320,7 @@ fn error_line(error: FormError) -> Div {
     div()
         .px(px(ROW_INSET))
         .pb(px(4.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::red_soft())
         .child(message)
 }

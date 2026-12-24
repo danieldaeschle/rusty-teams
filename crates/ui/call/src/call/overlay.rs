@@ -498,9 +498,13 @@ impl CallWindows {
                     handle,
                 ))
             }
-            Err(_) => {
-                self.app
-                    .update(cx, |state, cx| state.cancel_pending_join(id, cx));
+            Err(error) => {
+                app_base::diagnostics::record(format!("meeting preview window: {error}"));
+                self.app.update(cx, |state, cx| {
+                    state.cancel_pending_join(id, cx);
+                    let text = app_base::ui_locale::tr("calls.notice.meeting_unavailable");
+                    state.raise_notice(text, None, cx);
+                });
             }
         }
     }
