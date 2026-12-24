@@ -1,5 +1,5 @@
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -22,7 +22,7 @@ use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
     ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SavedRecording,
-    Store, TeamRecord,
+    Store, SyncState, TeamRecord,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -49,8 +49,12 @@ const PIXEL_PNG: [u8; 67] = [
 /// A chat whose messages can't be fetched.
 const UNREACHABLE_CHAT: &str = "19:user_offline@unq.gbl.spaces";
 
+/// The older pages Teams still has: the time each one reaches back to, and its messages.
+type OlderPages = Arc<Mutex<VecDeque<(DateTime<Utc>, Vec<MessageRecord>)>>>;
+
 struct FakeSource {
     store: Arc<Store>,
+    older_pages: OlderPages,
     /// The longest calendar interval the fake serves; longer reads fail.
     calendar_limit: Option<chrono::Duration>,
 }
@@ -211,6 +215,24 @@ impl TeamsSource for FakeSource {
                     store.upsert_messages(&[msg]).unwrap();
                 }
             }
+            Ok(())
+        })
+    }
+
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            if conversation_id == SILENT_CHAT {
+                return Ok(());
+            }
+            let mut pages = self.older_pages.lock().unwrap();
+            let (oldest, messages) = pages.pop_front().ok_or(SourceError::NotConnected)?;
+            self.store.upsert_messages(&messages).unwrap();
+            let state = SyncState {
+                oldest_loaded: Some(oldest),
+                has_more: !pages.is_empty(),
+                ..SyncState::default()
+            };
+            self.store.set_sync_state(&conversation_id, &state).unwrap();
             Ok(())
         })
     }
@@ -401,6 +423,7 @@ fn with_details(meeting: Meeting) -> Meeting {
 
 struct Harness {
     store: Arc<Store>,
+    older_pages: OlderPages,
     hub: Arc<AgentHub>,
     server: ServerHandle,
 }
@@ -449,10 +472,12 @@ impl Harness {
         };
         let (ui, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), policy, ui);
+        let older_pages = OlderPages::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
                 store: store.clone(),
+                older_pages: older_pages.clone(),
                 calendar_limit,
             }),
             0,
@@ -460,7 +485,12 @@ impl Harness {
         )
         .await
         .unwrap();
-        Harness { store, hub, server }
+        Harness {
+            store,
+            older_pages,
+            hub,
+            server,
+        }
     }
 
     fn url(&self) -> String {
@@ -1203,6 +1233,190 @@ async fn read_messages_loads_a_known_chat_without_messages() {
     }
 }
 
+const LONG_CHAT: &str = "19:long@thread.v2";
+/// A chat for which Teams returns nothing older, without saying that it is complete.
+const SILENT_CHAT: &str = "19:user_silent@unq.gbl.spaces";
+
+fn minute(minute: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 10, 1, 9, minute, 0).unwrap()
+}
+
+fn long_chat_message(at: u32) -> MessageRecord {
+    MessageRecord {
+        conversation_id: LONG_CHAT.to_owned(),
+        message_id: format!("m{at}"),
+        created_at: minute(at),
+        body_html: format!("message {at}"),
+        ..MessageRecord::default()
+    }
+}
+
+/// Messages 10 to 12 are cached, and 1 from before the gap. Teams has the pages of 2 to 9.
+async fn harness_with_a_long_chat(allowed: Access) -> Harness {
+    let harness = Harness::start(true).await;
+    let chat = ChatRecord {
+        id: LONG_CHAT.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let cached = [1, 10, 11, 12].map(long_chat_message);
+    harness.store.upsert_messages(&cached).unwrap();
+    let state = SyncState {
+        oldest_loaded: Some(minute(10)),
+        has_more: true,
+        ..SyncState::default()
+    };
+    harness.store.set_sync_state(LONG_CHAT, &state).unwrap();
+    let mut only_deleted = [6, 5].map(long_chat_message);
+    for message in &mut only_deleted {
+        message.deleted = true;
+    }
+    *harness.older_pages.lock().unwrap() = VecDeque::from([
+        (minute(7), [9, 8, 7].map(long_chat_message).into()),
+        (minute(5), only_deleted.into()),
+        // Nothing to show on this page, only events.
+        (minute(4), Vec::new()),
+        (minute(0), [3, 2].map(long_chat_message).into()),
+    ]);
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: allowed,
+        ..AgentPolicy::default()
+    });
+    harness
+}
+
+async fn read_long_chat(harness: &Harness, limit: usize, before: &Value) -> (bool, String) {
+    let client = harness.client().await;
+    let arguments = json!({
+        "conversation_id": LONG_CHAT,
+        "limit": limit,
+        "before_message_id": before,
+    });
+    call(&client, "read_messages", arguments).await
+}
+
+#[tokio::test]
+async fn read_messages_goes_back_to_the_first_message_without_a_gap() {
+    for limit in [1, 2, 3, 5, 200] {
+        let harness = harness_with_a_long_chat(Access::All).await;
+        let mut read = Vec::new();
+        let mut before = Value::Null;
+        for _ in 0..20 {
+            let (is_error, page) = read_long_chat(&harness, limit, &before).await;
+            assert!(!is_error, "{page}");
+            let page: Value = serde_json::from_str(&page).unwrap();
+            let messages = page["messages"].as_array().unwrap();
+            let ids = messages.iter().rev().map(|message| &message["message_id"]);
+            read.extend(ids.map(|id| id.as_str().unwrap().to_owned()));
+            before = page["next_before_message_id"].clone();
+            if before.is_null() {
+                break;
+            }
+        }
+        let expected = [12, 11, 10, 9, 8, 7, 3, 2, 1].map(|at| format!("m{at}"));
+        assert_eq!(read, expected, "limit {limit}");
+        assert!(before.is_null(), "limit {limit}");
+    }
+}
+
+#[tokio::test]
+async fn read_messages_keeps_the_cached_part_when_teams_is_out_of_reach() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    harness.older_pages.lock().unwrap().clear();
+    let (is_error, page) = read_long_chat(&harness, 30, &Value::Null).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(page["next_before_message_id"], "m10");
+
+    let (is_error, text) = read_long_chat(&harness, 30, &json!("m10")).await;
+    assert!(is_error && text.contains("not connected"), "{text}");
+}
+
+#[tokio::test]
+async fn read_messages_says_when_an_old_message_is_before_a_gap() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let more = [2, 3].map(long_chat_message);
+    harness.store.upsert_messages(&more).unwrap();
+    let (is_error, page) = read_long_chat(&harness, 30, &json!("m3")).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(page["may_have_gaps"], true);
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 4, "no load");
+
+    // With nothing cached there, the gap is filled first.
+    let (is_error, page) = read_long_chat(&harness, 30, &json!("m1")).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["next_before_message_id"], Value::Null);
+    assert!(harness.older_pages.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn read_messages_never_sends_an_agent_in_circles() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let client = harness.client().await;
+    let chat = ChatRecord {
+        id: SILENT_CHAT.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let new_chat = json!({"conversation_id": SILENT_CHAT});
+    let (is_error, page) = call(&client, "read_messages", new_chat).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"], json!([]));
+    assert_eq!(page["next_before_message_id"], Value::Null);
+
+    let only = MessageRecord {
+        conversation_id: SILENT_CHAT.to_owned(),
+        ..long_chat_message(1)
+    };
+    harness.store.upsert_messages(&[only]).unwrap();
+    let older = json!({"conversation_id": SILENT_CHAT, "before_message_id": "m1"});
+    let (is_error, text) = call(&client, "read_messages", older).await;
+    assert!(is_error && text.contains("no older messages"), "{text}");
+}
+
+#[tokio::test]
+async fn read_messages_does_not_call_many_pages_of_events_the_end() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let quiet = "19:quiet@thread.v2";
+    let chat = ChatRecord {
+        id: quiet.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let message = MessageRecord {
+        conversation_id: quiet.to_owned(),
+        ..long_chat_message(1)
+    };
+    let events = (2..12).rev().map(|at| (minute(at), Vec::new()));
+    *harness.older_pages.lock().unwrap() = events.chain([(minute(0), vec![message])]).collect();
+    let client = harness.client().await;
+    let newest = json!({"conversation_id": quiet});
+    let (is_error, text) = call(&client, "read_messages", newest.clone()).await;
+    assert!(is_error && text.contains("try again"), "{text}");
+    let (is_error, page) = call(&client, "read_messages", newest).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"][0]["message_id"], "m1");
+    assert_eq!(page["next_before_message_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn read_messages_loads_nothing_for_a_chat_that_is_not_allowed() {
+    let harness = harness_with_a_long_chat(Access::Selected(BTreeSet::new())).await;
+    let (is_error, text) = read_long_chat(&harness, 30, &Value::Null).await;
+    assert!(is_error && text.contains("not allowed"), "{text}");
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 4);
+}
+
 #[tokio::test]
 async fn read_messages_respects_scope_and_paging() {
     let harness = Harness::start(true).await;
@@ -1639,6 +1853,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
         hub,
         Arc::new(FakeSource {
             store,
+            older_pages: OlderPages::default(),
             calendar_limit: None,
         }),
         harness.server.addr.port(),

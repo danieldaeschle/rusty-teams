@@ -568,6 +568,8 @@ pub struct AgentHub {
     state: Mutex<HubState>,
     wake: Notify,
     proposal_permits: Arc<Semaphore>,
+    /// Held while older messages load.
+    older_loads: Arc<tokio::sync::Mutex<()>>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
     /// Identifies this process's event sequence so cursors from an earlier run are detected.
@@ -583,6 +585,7 @@ impl AgentHub {
             }),
             wake: Notify::new(),
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
+            older_loads: Arc::default(),
             store,
             ui,
             epoch: uuid::Uuid::new_v4().simple().to_string(),
@@ -591,6 +594,10 @@ impl AgentHub {
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
         self.proposal_permits.clone()
+    }
+
+    pub(crate) fn older_loads(&self) -> &Arc<tokio::sync::Mutex<()>> {
+        &self.older_loads
     }
 
     /// The credential a run the app starts presents instead of the global token; it proves its session.

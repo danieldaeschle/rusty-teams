@@ -1,5 +1,6 @@
 mod auth;
 mod events;
+mod history;
 mod hub;
 pub mod install;
 mod meetings;

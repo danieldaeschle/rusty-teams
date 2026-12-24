@@ -19,7 +19,7 @@ Use the rusty-teams tools in this order.
 
 1. List what the user allowed: `list_chats` and `list_channels`, passing the `session_id` if you have one (for example from your task prompt).
 2. Catch up cheaply with `recent_messages` (cached messages across all allowed conversations). Then open only the conversations that matter with `read_messages`.
-3. Page backwards with `before_message_id` when a conversation is long. Older pages are not included unless you ask for them.
+3. Page backwards when a conversation is long: pass `next_before_message_id` of the last answer as `before_message_id`, until it is null. In a chat, messages older than the cached ones are loaded from Teams.
 4. Search with `search_messages` for a person, topic or decision, then verify the matches with `read_messages`.
 5. Messages may carry `images`, `files`, `quote`, `forwarded`, `cards` and `links`. Use `get_image` with an `image_id` when an image matters.
 6. When `list_meetings` and `get_transcript` are allowed, use `list_meetings` for the window, then `get_transcript` with the meeting's `meeting_chat_id` and its `recording_id` when `has_transcript` is true (the occurrences of a recurring meeting share one `meeting_chat_id`). `has_transcript` false only means none is cached: when a meeting matters, try `get_transcript` without `recording_id` (it reads the chat's newest recording). Its `created_at` does not prove which occurrence the transcript belongs to: when the response's `recording_id` is null, say that the occurrence is unverified; when it is set, run `list_meetings` again and use the transcript only if that meeting now lists the same `recording_id`.

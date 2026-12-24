@@ -175,6 +175,18 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            match self.engine()?.load_older(&conversation_id).await {
+                // Teams creates a new chat with its first message.
+                Err(error) if !error.is_missing_thread() => {
+                    Err(SourceError::Failed(error.to_string()))
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
     fn calendar(
         &self,
         start: DateTime<Utc>,
