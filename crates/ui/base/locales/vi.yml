@@ -1867,6 +1867,7 @@ conversation:
     load_post_failed: "Không tải được bài đăng: %{error}"
     load_replies_failed: "Không tải được tất cả phản hồi: %{error}"
     message_not_found: "Không tìm thấy tin nhắn"
+    chat_or_channel_not_found: "Không tìm thấy cuộc trò chuyện hoặc kênh"
     link_unreadable: "Liên kết này không mở tin nhắn Teams"
     link_other_org: "Tin nhắn đó nằm trong %{name}. Chuyển sang %{name} rồi mở lại liên kết"
     no_access: "Không có quyền truy nhập cuộc trò chuyện này"

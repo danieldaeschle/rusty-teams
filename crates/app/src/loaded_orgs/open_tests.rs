@@ -1,0 +1,445 @@
+//! `--open-conversation` and its siblings, forwarded to the app that already runs.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use app_base::orgs::Org;
+use gpui_kit::base::Root;
+use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowOptions};
+use store::Store;
+use store::account::Account;
+
+use super::{GuestSetup, LoadedOrgs, MainRoot, install};
+use crate::app_state::{AppEvent, AppState, Mode, Selection};
+use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
+use crate::demo;
+use crate::main_window;
+use crate::org_actions::OpenTarget;
+use crate::user_activity::UserInput;
+use crate::views::shell::{Startup, install_globals};
+use crate::views::sidebar::SidebarTab;
+
+const OPEN_CHAT: &str = "demo-chat-priya";
+const CHANNEL: &str = "demo-channel-1-1";
+const NOTES: &str = "48:notes";
+const GUEST_CHAT: &str = "19:demo-host-fab1@thread.v2";
+const NEW_CHAT: &str = "19:new@thread.v2";
+
+struct Running {
+    orgs: Entity<LoadedOrgs>,
+    home: Entity<AppState>,
+    guest: Entity<AppState>,
+}
+
+/// The demo with the home org on screen, `OPEN_CHAT` open in it, and a guest org behind it.
+fn running_app(cx: &mut TestAppContext) -> Running {
+    cx.update(gpui_kit::init);
+    let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+    let home_org = org("home", "Contoso", false);
+    let mode = Mode {
+        demo: true,
+        ..Mode::default()
+    };
+    let (orgs, home) = cx.update(|cx| {
+        crate::theme::apply(cx);
+        let store = Store::open_in_memory().unwrap();
+        demo::seed(&store);
+        let home = cx.new(|_| AppState::new(Arc::new(store), mode));
+        home.update(cx, |state, _| {
+            state.orgs.list = vec![home_org.clone(), guest.clone()];
+        });
+        install_globals(&home, UserInput::new(), cx);
+        crate::agents::install(home.clone(), cx);
+        demo::start_session(&home, cx);
+        let orgs = install(home.clone(), guest_setup(mode), cx);
+        main_window::install(
+            |cx| {
+                let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| MainRoot::new(None, Startup::default(), window, cx))
+                });
+                Some(opened.expect("open the main window").0)
+            },
+            cx,
+        );
+        cx.on_window_closed(|cx, closed| {
+            main_window::note_closed(closed, cx);
+        })
+        .detach();
+        (orgs, home)
+    });
+    cx.run_until_parked();
+    switch_to(&home, &guest, cx);
+    let guest_state = orgs.read_with(cx, |orgs, _| orgs.shown().clone());
+    switch_to(&guest_state, &home_org, cx);
+    home.update(cx, |state, cx| {
+        state.select(Selection::Chat(OPEN_CHAT.into()), cx)
+    });
+    cx.run_until_parked();
+    Running {
+        orgs,
+        home,
+        guest: guest_state,
+    }
+}
+
+fn org(id: &str, name: &str, guest: bool) -> Org {
+    Org {
+        id: id.into(),
+        name: name.into(),
+        guest,
+        member: false,
+    }
+}
+
+fn guest_setup(mode: Mode) -> GuestSetup {
+    GuestSetup {
+        account: Account::named("open-target-test").unwrap(),
+        mode,
+        database: None,
+        start_org: None,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        browser: None,
+        #[cfg(windows)]
+        task_dialog_host: None,
+    }
+}
+
+fn switch_to(from: &Entity<AppState>, org: &Org, cx: &mut TestAppContext) {
+    from.update(cx, |state, cx| state.switch_org(org, None, cx));
+    cx.run_until_parked();
+}
+
+/// What the notification center does with a command of a second process.
+fn forward(running: &Running, target: OpenTarget, cx: &mut TestAppContext) {
+    let command = RemoteCommand::Open(target).encode();
+    running
+        .home
+        .update(cx, |state, cx| state.run_remote_command(&command, cx));
+    cx.run_until_parked();
+}
+
+fn conversation(id: &str) -> OpenTarget {
+    OpenTarget::Conversation(id.to_owned())
+}
+
+fn shown_conversation(running: &Running, cx: &TestAppContext) -> Option<String> {
+    running.orgs.read_with(cx, |orgs, cx| {
+        let selection = orgs.shown().read(cx).selection.as_ref();
+        selection.map(|selection| selection.conversation_id().to_owned())
+    })
+}
+
+fn with_main_root<R>(
+    cx: &mut TestAppContext,
+    run: impl FnOnce(&MainRoot, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update(|cx| {
+        let window = main_window::current(cx).expect("the main window is open");
+        window
+            .update(cx, |_, window, cx| {
+                let root = window.root::<Root>().flatten().expect("a mounted window");
+                let view = root.read(cx).view().clone().downcast::<MainRoot>();
+                let main = view.expect("the main root is the main view");
+                main.update(cx, |main, cx| run(main, cx))
+            })
+            .expect("the main window lives")
+    })
+}
+
+fn shown_tab(cx: &mut TestAppContext) -> SidebarTab {
+    with_main_root(cx, |root, cx| root.shown.read(cx).sidebar().read(cx).tab())
+}
+
+fn sync_new_chat(state: &Entity<AppState>, cx: &mut TestAppContext) {
+    sync_chat(state, NEW_CHAT, cx);
+}
+
+fn sync_chat(state: &Entity<AppState>, id: &str, cx: &mut TestAppContext) {
+    state.update(cx, |state, cx| {
+        let mut chat = state.sidebar.chats[0].clone();
+        chat.id = id.to_owned();
+        state.sidebar.chats.push(chat);
+        cx.emit(AppEvent::Sidebar);
+    });
+    cx.run_until_parked();
+}
+
+fn notice(state: &Entity<AppState>, cx: &TestAppContext) -> Option<String> {
+    state.read_with(cx, |state, _| {
+        state.notice.as_ref().map(|notice| notice.text.clone())
+    })
+}
+
+#[gpui_kit::test]
+fn a_forwarded_target_opens_in_the_org_that_has_it(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let (third_chat, second_channel) = running.home.read_with(cx, |state, _| {
+        let mut channels = state.sidebar.teams.iter().flat_map(|team| &team.channels);
+        (
+            state.sidebar.chats[2].id.clone(),
+            channels.nth(1).expect("a second channel").id.clone(),
+        )
+    });
+    for (target, opened, org) in [
+        (conversation(CHANNEL), CHANNEL, &running.home),
+        (conversation(OPEN_CHAT), OPEN_CHAT, &running.home),
+        (OpenTarget::Chat(2), &third_chat, &running.home),
+        (OpenTarget::Channel(1), &second_channel, &running.home),
+        (conversation(GUEST_CHAT), GUEST_CHAT, &running.guest),
+        (conversation(CHANNEL), CHANNEL, &running.home),
+    ] {
+        forward(&running, target.clone(), cx);
+        assert_eq!(
+            shown_conversation(&running, cx).as_deref(),
+            Some(opened),
+            "{target:?}"
+        );
+        let shown = running.orgs.read_with(cx, |orgs, _| orgs.shown().clone());
+        assert!(shown == *org, "{target:?} shows the wrong org");
+    }
+}
+
+/// Every org has its own notes chat under one id.
+#[gpui_kit::test]
+fn a_chat_both_orgs_have_opens_in_the_shown_one(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    running.guest.update(cx, |state, _| {
+        let mut notes = state.sidebar.chats[0].clone();
+        notes.id = NOTES.to_owned();
+        state.sidebar.chats.push(notes);
+    });
+    forward(&running, conversation(GUEST_CHAT), cx);
+    forward(&running, conversation(NOTES), cx);
+    let shown = running.orgs.read_with(cx, |orgs, _| orgs.shown().clone());
+    assert!(shown == running.guest);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NOTES));
+}
+
+#[gpui_kit::test]
+fn a_forwarded_chat_leaves_the_page_that_covers_it(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    // The chat behind the page is the one asked for, then another one.
+    for id in [OPEN_CHAT, NOTES] {
+        for page in [SidebarTab::Calendar, SidebarTab::Calls] {
+            running.home.update(cx, |state, cx| {
+                state.select(Selection::Chat(OPEN_CHAT.into()), cx)
+            });
+            cx.run_until_parked();
+            with_main_root(cx, |root, cx| {
+                let sidebar = root.shown.read(cx).sidebar().clone();
+                sidebar.update(cx, |sidebar, cx| match page {
+                    SidebarTab::Calendar => sidebar.show_calendar(cx),
+                    _ => sidebar.show_calls(cx),
+                });
+            });
+            cx.run_until_parked();
+            assert!(shown_tab(cx) == page);
+            forward(&running, conversation(id), cx);
+            assert_eq!(shown_conversation(&running, cx).as_deref(), Some(id));
+            assert!(shown_tab(cx) == SidebarTab::Chats, "{id} stays covered");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_hidden_chat_opens_from_the_cache(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    running.home.update(cx, |state, _| {
+        state.sidebar.chats.retain(|chat| chat.id != NOTES);
+    });
+    forward(&running, conversation(NOTES), cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NOTES));
+}
+
+#[gpui_kit::test]
+fn a_chat_that_is_not_synced_yet_opens_when_it_arrives(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    forward(&running, conversation(NEW_CHAT), cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+    sync_new_chat(&running.home, cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NEW_CHAT));
+    cx.executor().advance_clock(LINK_WAIT);
+    cx.run_until_parked();
+    assert_eq!(notice(&running.home, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_chat_that_never_arrives_says_so_and_no_longer_opens(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for target in [conversation(NEW_CHAT), OpenTarget::Chat(9999)] {
+        forward(&running, target, cx);
+        cx.executor()
+            .advance_clock(LINK_WAIT + Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(
+            notice(&running.home, cx),
+            Some(crate::i18n::tr(
+                "conversation.notice.chat_or_channel_not_found"
+            ))
+        );
+    }
+    sync_new_chat(&running.home, cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+}
+
+/// Forwards a chat that is not synced yet, runs `meanwhile`, then lets the chat arrive.
+fn arrives_after(
+    running: &Running,
+    id: &str,
+    cx: &mut TestAppContext,
+    meanwhile: impl FnOnce(&Running, &mut TestAppContext),
+) {
+    forward(running, conversation(id), cx);
+    meanwhile(running, cx);
+    cx.run_until_parked();
+    sync_chat(&running.home, id, cx);
+}
+
+fn select(state: &Entity<AppState>, id: &str, cx: &mut TestAppContext) {
+    state.update(cx, |state, cx| state.select(Selection::Chat(id.into()), cx));
+    cx.run_until_parked();
+}
+
+fn show_calendar(cx: &mut TestAppContext) {
+    with_main_root(cx, |root, cx| {
+        let sidebar = root.shown.read(cx).sidebar().clone();
+        sidebar.update(cx, |sidebar, cx| sidebar.show_calendar(cx));
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_late_chat_leaves_what_the_user_opened_since(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let home = running.home.clone();
+
+    arrives_after(&running, "19:late-1@thread.v2", cx, |running, cx| {
+        select(&running.home, NOTES, cx)
+    });
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NOTES));
+
+    arrives_after(&running, "19:late-2@thread.v2", cx, |_, cx| {
+        show_calendar(cx)
+    });
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NOTES));
+    assert!(shown_tab(cx) == SidebarTab::Calendar);
+
+    select(&home, OPEN_CHAT, cx);
+    arrives_after(&running, "19:late-3@thread.v2", cx, |running, cx| {
+        running
+            .home
+            .update(cx, |state, cx| state.start_new_chat(cx))
+    });
+    assert!(home.read_with(cx, |state, _| state.new_chat));
+
+    select(&home, OPEN_CHAT, cx);
+    arrives_after(&running, "19:late-4@thread.v2", cx, |running, cx| {
+        running
+            .home
+            .update(cx, |state, cx| state.start_meet_now(cx))
+    });
+    assert!(home.read_with(cx, |state, _| state.prejoin.is_some()));
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+
+    cx.executor()
+        .advance_clock(LINK_WAIT + Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(notice(&home, cx), None, "a chat that arrived was found");
+}
+
+/// The selection event of a click just before the command still waits in the queue.
+#[gpui_kit::test]
+fn a_chat_opened_just_before_the_command_does_not_stop_it(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let command = RemoteCommand::Open(conversation(NEW_CHAT)).encode();
+    running.home.update(cx, |state, cx| {
+        state.select(Selection::Chat(NOTES.into()), cx);
+        state.run_remote_command(&command, cx);
+    });
+    cx.run_until_parked();
+    sync_new_chat(&running.home, cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NEW_CHAT));
+}
+
+#[gpui_kit::test]
+fn a_later_command_replaces_one_that_waits(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    // Asked from the chat that is open, so only the replacing keeps the first one away.
+    for (later, first) in [
+        (conversation(OPEN_CHAT), "19:first-1@thread.v2"),
+        (conversation(NEW_CHAT), "19:first-2@thread.v2"),
+    ] {
+        forward(&running, conversation(first), cx);
+        forward(&running, later, cx);
+        sync_chat(&running.home, first, cx);
+        assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+    }
+    sync_new_chat(&running.home, cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NEW_CHAT));
+}
+
+#[gpui_kit::test]
+fn a_late_chat_does_not_open_unseen_in_an_org_the_user_left(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    arrives_after(&running, NEW_CHAT, cx, |running, cx| {
+        forward(running, conversation(GUEST_CHAT), cx)
+    });
+    assert_eq!(
+        shown_conversation(&running, cx).as_deref(),
+        Some(GUEST_CHAT)
+    );
+    let behind = running
+        .home
+        .read_with(cx, |state, _| state.selection.clone());
+    assert_eq!(behind, Some(Selection::Chat(OPEN_CHAT.into())));
+}
+
+/// The chat of the command line that started the app waits as long as it takes.
+#[gpui_kit::test]
+fn a_chat_of_the_start_still_opens_late(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    with_main_root(cx, |root, cx| {
+        root.shown
+            .update(cx, |shell, cx| shell.open_later(conversation(NEW_CHAT), cx));
+    });
+    select(&running.home, NOTES, cx);
+    cx.executor()
+        .advance_clock(LINK_WAIT + Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(notice(&running.home, cx), None);
+    sync_new_chat(&running.home, cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NEW_CHAT));
+}
+
+/// On Linux and macOS a window in the tray is closed: the command arrives with the request to
+/// open a new one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui_kit::test]
+fn a_window_in_the_tray_comes_back_with_the_chat(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for id in [GUEST_CHAT, CHANNEL, NOTES] {
+        cx.update(main_window::hide);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| main_window::is_hidden(cx)));
+        cx.update(|cx| {
+            main_window::show(cx);
+            let command = RemoteCommand::Open(conversation(id)).encode();
+            running
+                .home
+                .update(cx, |state, cx| state.run_remote_command(&command, cx));
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| main_window::is_hidden(cx)));
+        assert_eq!(shown_conversation(&running, cx).as_deref(), Some(id));
+        let drawn = with_main_root(cx, |root, cx| {
+            let mut shells = root.shells.iter();
+            let shown = shells.find(|(_, shell)| *shell == root.shown);
+            shown.and_then(|(state, _)| state.read(cx).selection.clone())
+        });
+        assert_eq!(
+            drawn.as_ref().map(Selection::conversation_id),
+            Some(id),
+            "the window shows another org"
+        );
+    }
+}

@@ -1867,6 +1867,7 @@ conversation:
     load_post_failed: "無法載入貼文：%{error}"
     load_replies_failed: "無法載入所有回覆：%{error}"
     message_not_found: "找不到該訊息"
+    chat_or_channel_not_found: "找不到該聊天或頻道"
     link_unreadable: "此連結不會開啟 Teams 訊息"
     link_other_org: "該訊息位於 %{name}。請切換至 %{name} 後再次開啟連結"
     no_access: "沒有存取此聊天的權限"

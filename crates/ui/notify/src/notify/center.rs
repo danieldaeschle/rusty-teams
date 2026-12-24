@@ -2047,11 +2047,13 @@ impl NotificationCenter {
             cx.notify();
         }
         self.poll_tray(cx);
+        // Before the activation, so a command never runs without the window it came with.
+        let commands = single_instance::take_commands();
         if single_instance::take_activation() {
             let token = single_instance::take_activation_token();
             self.raise_main_window_for_launch(token, cx);
         }
-        for command in single_instance::take_commands() {
+        for command in commands {
             self.calls
                 .update(cx, |state, cx| state.run_remote_command(&command, cx));
         }

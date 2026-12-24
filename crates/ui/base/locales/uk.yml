@@ -1867,6 +1867,7 @@ conversation:
     load_post_failed: "Не вдалося завантажити допис: %{error}"
     load_replies_failed: "Не вдалося завантажити всі відповіді: %{error}"
     message_not_found: "Не вдалося знайти повідомлення"
+    chat_or_channel_not_found: "Не вдалося знайти чат або канал"
     link_unreadable: "Це посилання не відкриває повідомлення Teams"
     link_other_org: "Це повідомлення в %{name}. Перейдіть до %{name} і відкрийте посилання знову"
     no_access: "Немає доступу до цього чату"
