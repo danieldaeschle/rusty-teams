@@ -218,6 +218,7 @@ pub(crate) struct Fake {
     pub(crate) pause_activity_feed:
         Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     pub(crate) pause_chats_at: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_channels: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -430,6 +431,11 @@ impl Remote for Handle {
     }
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
+        let gate = self.pause_channels.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         let failing = self.failing_team.lock().unwrap().clone();
         Ok(team_ids
             .iter()

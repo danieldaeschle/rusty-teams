@@ -949,7 +949,9 @@ fn chats_can_be_pruned_and_marked_read() {
     assert_eq!(times["c"], None);
 
     assert_eq!(store.remove_chats(&["a".to_owned()]).unwrap(), 1);
-    assert_eq!(store.remove_chats_except(&["b".to_owned()]).unwrap(), 1);
+    let left = store.chat_ids().unwrap();
+    assert_eq!(left, ["b".to_owned(), "c".to_owned()].into());
+    assert_eq!(store.remove_chats(&["c".to_owned()]).unwrap(), 1);
     assert_eq!(store.chat_count().unwrap(), 1);
 
     store.mark_chat_read("b", at(30)).unwrap();
@@ -1718,7 +1720,7 @@ fn search_skips_removed_chats_before_the_limit_and_recovers_on_return() {
         ["old"]
     );
 
-    store.remove_chats_except(&[]).unwrap();
+    store.remove_chats(&scope).unwrap();
     assert!(newest().is_empty());
     store.upsert_chats(&[chat("c1", "Alpha", None)]).unwrap();
     assert_eq!(ids_of(&newest()), ["new"]);
