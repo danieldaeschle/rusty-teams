@@ -34,10 +34,9 @@ pub(super) struct AgentChild {
     /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
     pub(super) wsl_stop: Option<Invocation>,
     /// Ends what the agent started on the host and left running when it exited by itself.
+    /// An ACP message action that succeeded takes it out first: it may leave something running
+    /// on purpose.
     pub(super) tree: Option<ProcessTree>,
-    /// What it started may go on once it exited by itself without an error: an ACP message action
-    /// that succeeded may leave something running on purpose, on the host or in its distro.
-    pub(super) may_leave: bool,
     pub(super) process: PanelProcess,
     /// Hears what a failed stop left. Only a message action stops that again; a panel session is
     /// not used any more then.
@@ -79,7 +78,6 @@ impl AgentChild {
             stderr_task,
             wsl_stop,
             tree,
-            may_leave: false,
             updates: None,
         };
         Ok((agent, stdin, stdout))
@@ -89,13 +87,6 @@ impl AgentChild {
     /// killed. Returns whether the stop is confirmed (see [`stop_in_distro`]).
     pub(super) async fn finish(mut self, sessions: &[&str]) -> bool {
         match tokio::time::timeout(EXIT_GRACE, self.child.wait()).await {
-            // The code of `wsl.exe` is that of the agent in the distro: with another one the agent
-            // may still be there.
-            Ok(Ok(status)) if self.may_leave && status.success() => {
-                self.process.ended(true);
-                self.stderr_task.abort();
-                true
-            }
             Ok(Ok(_)) => self.stop_leftovers(sessions, true).await,
             // Still there, or not known to be gone.
             _ => self.kill(sessions).await,

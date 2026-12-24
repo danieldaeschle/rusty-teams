@@ -3874,13 +3874,7 @@ async fn act_through_launcher(
     stop: bool,
 ) -> (agents::RunOutcome, String) {
     let dir = tempfile::tempdir().unwrap();
-    let launcher_fails = prompt.contains("LAUNCHER_FAILS");
-    let script = if launcher_fails {
-        FAKE_ACP_LAUNCHER_SCRIPT.replace("os._exit(0)", "os._exit(1)")
-    } else {
-        FAKE_ACP_LAUNCHER_SCRIPT.to_owned()
-    };
-    let shim = write_shim(dir.path(), "acp-launcher", python, &script);
+    let shim = write_shim(dir.path(), "acp-launcher", python, FAKE_ACP_LAUNCHER_SCRIPT);
     let profile = AgentProfile {
         id: "acp-launcher".to_owned(),
         name: "ACP launcher".to_owned(),
@@ -3932,8 +3926,8 @@ async fn act_through_launcher(
         worker.chars().all(|character| character.is_ascii_digit()) && !worker.is_empty(),
         "{worker}"
     );
-    let completed = matches!(outcome.status, RunStatus::Completed { .. });
-    assert_eq!(distro_stop.exists(), !completed || launcher_fails);
+    // Also after a success: the adapter may still hold the session there.
+    assert!(distro_stop.exists());
     (outcome, worker)
 }
 
@@ -3985,9 +3979,4 @@ async fn an_acp_action_ends_what_its_launcher_left_running_unless_it_succeeded()
     );
     assert!(!completed.stop_unconfirmed);
     assert!(still_runs, "what a successful action left running stays");
-
-    // With a launcher that broke, the agent itself may still run in its distro.
-    let (completed, worker) = act_through_launcher(&python, "LAUNCHER_FAILS", false).await;
-    kill_worker(&worker);
-    assert!(matches!(completed.status, RunStatus::Completed { .. }));
 }

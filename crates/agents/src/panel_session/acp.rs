@@ -2501,7 +2501,6 @@ pub(crate) async fn run_oneshot_action(
             // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
             wsl_stop: plan.stop.clone(),
             tree: Some(tree),
-            may_leave: false,
             process: PanelProcess::default(),
             updates: Some(events.clone()),
         }
@@ -2708,10 +2707,10 @@ pub(crate) async fn run_oneshot_action(
     // A message action that succeeded does not end its tree, as in the CLI runner, so a server it
     // built and left running stays once the adapter exits on its own. An adapter that has to be
     // killed takes its process group (Linux, macOS) or its tree (Windows) with it. In the chat
-    // panel the next question may use the same session.
+    // panel the next question may use the same session. In a WSL distro everything it started is
+    // still ended: nothing there tells a server it built from an adapter that holds the session.
     if !in_panel_session() && matches!(outcome, PanelTurnOutcome::Completed { .. }) {
         proc.agent.tree = None;
-        proc.agent.may_leave = true;
     }
     let stopped = if keep_process {
         proc.shutdown().await
