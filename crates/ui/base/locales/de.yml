@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "Benachrichtigungen konnten nicht eingeschaltet werden"
     turn_off_failed: "Benachrichtigungen konnten nicht ausgeschaltet werden"
   presence:
+    last_seen: "Zuletzt gesehen %{time}"
     notify_when_available: "Benachrichtigen, wenn verfügbar"
     manage_notifications: "Statusbenachrichtigungen verwalten"
     notifications_description: "Verfolgen Sie den Status einer Person und lassen Sie sich benachrichtigen, wenn sie verfügbar oder offline erscheint."

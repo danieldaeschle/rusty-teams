@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "Impossible d'activer les notifications"
     turn_off_failed: "Impossible de désactiver les notifications"
   presence:
+    last_seen: "Vu pour la dernière fois %{time}"
     notify_when_available: "Notifier quand la personne est disponible"
     manage_notifications: "Gérer les notifications d'état"
     notifications_description: "Suivez l'état d'une personne et soyez averti(e) lorsqu'elle apparaît disponible ou hors connexion."

@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: Impossibile attivare le notifiche
     turn_off_failed: Impossibile disattivare le notifiche
   presence:
+    last_seen: "Ultimo accesso %{time}"
     notify_when_available: Avvisa quando disponibile
     manage_notifications: Gestisci notifiche di stato
     notifications_description: Monitora lo stato di una persona e ricevi una notifica quando risulta disponibile o offline.

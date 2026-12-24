@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "Nepodarilo sa zapnúť upozornenia"
     turn_off_failed: "Nepodarilo sa vypnúť upozornenia"
   presence:
+    last_seen: "Naposledy videné %{time}"
     notify_when_available: "Upozorniť, keď bude dostupný"
     manage_notifications: "Spravovať upozornenia na stav"
     notifications_description: "Sledujte stav používateľa a dostávajte upozornenia, keď bude dostupný alebo offline."

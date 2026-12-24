@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "無法開啟通知"
     turn_off_failed: "無法關閉通知"
   presence:
+    last_seen: "上次上線 %{time}"
     notify_when_available: "在對方有空時通知我"
     manage_notifications: "管理狀態通知"
     notifications_description: "持續追蹤聯絡人的狀態，並在對方顯示為有空或離線時收到通知。"

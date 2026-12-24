@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "Không bật được thông báo"
     turn_off_failed: "Không tắt được thông báo"
   presence:
+    last_seen: "Nhìn thấy lần cuối %{time}"
     notify_when_available: "Thông báo khi sẵn sàng"
     manage_notifications: "Quản lý thông báo trạng thái"
     notifications_description: "Theo dõi trạng thái của ai đó và nhận thông báo khi họ sẵn sàng hoặc ngoại tuyến."

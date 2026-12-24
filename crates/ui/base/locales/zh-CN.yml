@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "无法开启通知"
     turn_off_failed: "无法关闭通知"
   presence:
+    last_seen: "上次在线 %{time}"
     notify_when_available: "有空时通知我"
     manage_notifications: "管理状态通知"
     notifications_description: "关注某人的状态，在对方显示为有空或脱机时收到通知。"

@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "알림을 켤 수 없습니다"
     turn_off_failed: "알림을 끌 수 없습니다"
   presence:
+    last_seen: "마지막 접속 %{time}"
     notify_when_available: "대화 가능할 때 알림"
     manage_notifications: "상태 알림 관리"
     notifications_description: "다른 사람의 상태를 추적하고, 대화 가능 또는 오프라인으로 표시될 경우 알림을 받으세요."

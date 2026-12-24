@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "تعذر تفعيل الإشعارات"
     turn_off_failed: "تعذر إيقاف الإشعارات"
   presence:
+    last_seen: "آخر ظهور %{time}"
     notify_when_available: "إشعار عند التوفر"
     manage_notifications: "إدارة إشعارات الحالة"
     notifications_description: "تتبع حالة شخص ما واحصل على إشعار عند ظهوره متوفراً أو غير متصل."

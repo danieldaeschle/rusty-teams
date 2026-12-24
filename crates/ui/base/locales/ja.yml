@@ -2139,6 +2139,7 @@ state:
     turn_on_failed: "通知をオンにできませんでした"
     turn_off_failed: "通知をオフにできませんでした"
   presence:
+    last_seen: "最終確認 %{time}"
     notify_when_available: "連絡可能になったら通知"
     manage_notifications: "ステータスの通知を管理"
     notifications_description: "ユーザーのステータスを追跡し、連絡可能またはオフラインになったときに通知を受け取ります。"

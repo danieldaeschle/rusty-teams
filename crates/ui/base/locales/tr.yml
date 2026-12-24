@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: Bildirimler açılamadı
     turn_off_failed: Bildirimler kapatılamadı
   presence:
+    last_seen: "Son görülme %{time}"
     notify_when_available: Uygun olduğunda bildir
     manage_notifications: Durum bildirimlerini yönet
     notifications_description: Birinin durumunu takip edin ve uygun veya çevrimdışı göründüğünde bildirim alın.

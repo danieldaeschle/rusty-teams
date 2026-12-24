@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "Nie udało się włączyć powiadomień"
     turn_off_failed: "Nie udało się wyłączyć powiadomień"
   presence:
+    last_seen: "Ostatnio widziano %{time}"
     notify_when_available: "Powiadom, gdy będzie dostępny"
     manage_notifications: "Zarządzaj powiadomieniami o stanie"
     notifications_description: "Śledź stan wybranej osoby i otrzymuj powiadomienia, gdy będzie dostępna lub offline."

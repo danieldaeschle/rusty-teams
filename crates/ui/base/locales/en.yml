@@ -2352,6 +2352,7 @@ state:
     turn_on_failed: "Couldn't turn on notifications"
     turn_off_failed: "Couldn't turn off notifications"
   presence:
+    last_seen: "Last seen %{time}"
     notify_when_available: "Notify when available"
     manage_notifications: "Manage status notifications"
     notifications_description: "Keep track of someone's status and get notified when they appear available or offline."
