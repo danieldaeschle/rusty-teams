@@ -2215,6 +2215,31 @@ async fn the_first_sync_shows_the_first_page_with_its_states_while_the_rest_load
 }
 
 #[tokio::test]
+async fn slow_notes_do_not_hold_back_the_chats() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(1);
+    fake.read_states.lock().unwrap().push((
+        teams_core::NOTES_CHAT_ID.to_owned(),
+        chatsvc::ReadHorizon {
+            last_message_ms: 9,
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+    let (entered, release) = read_gate();
+    *fake.pause_newest_chat_fetch.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        assert!(engine.store().chat("19:c001@thread.v2").unwrap().is_some());
+        release.notify_one();
+    });
+    summary.unwrap();
+}
+
+#[tokio::test]
 async fn slow_teams_do_not_hold_back_the_chats() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = many_chats(1);

@@ -192,6 +192,11 @@ impl<R: Remote> SyncEngine<R> {
             kept_ids.extend(records.iter().map(|record| record.id.clone()));
             let wants_more = full || any_changed;
             let within_limit = refresh.fetched < self.config.chat_limit;
+            let is_last = page.next_link.is_none() || !wants_more || !within_limit;
+            // After the last page of a full read the notes chat may take a request of its own.
+            if any_changed && (full || !is_last) {
+                self.show_chats_so_far(steps).await;
+            }
             let Some(link) = page.next_link.clone() else {
                 complete = true;
                 break;
@@ -199,9 +204,6 @@ impl<R: Remote> SyncEngine<R> {
             if !wants_more || !within_limit {
                 continuation = Some(link);
                 break;
-            }
-            if any_changed {
-                self.show_chats_so_far(steps).await;
             }
             page = self.remote.chats_at(&link).await?;
         }
