@@ -87,7 +87,7 @@ mod tests {
 
     use super::*;
     use crate::app_state::{Mode, TestAccount, test_engine_in};
-    use crate::backend::{BackendEvent, ConnectionState, Engine};
+    use crate::backend::{BackendEvent, Engine};
 
     #[test]
     fn copilot_follows_the_account_and_its_licence() {
@@ -260,11 +260,17 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_licence_is_asked_again_when_the_connection_is_back(cx: &mut TestAppContext) {
+    fn the_licence_is_asked_again_with_a_full_sync(cx: &mut TestAppContext) {
         for licensed in [false, true] {
             let button = button_after(licensed, cx, |state, engine, cx| {
                 state.engine = Some(engine);
-                state.apply(BackendEvent::Connection(ConnectionState::Online), cx)
+                state.apply(
+                    BackendEvent::Synced {
+                        at: chrono::Utc::now(),
+                        full: true,
+                    },
+                    cx,
+                )
             });
             assert_eq!(button, licensed);
         }
