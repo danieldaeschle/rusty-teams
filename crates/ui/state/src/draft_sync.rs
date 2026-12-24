@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use gpui_kit::Context;
+use gpui_kit::{AppContext as _, Context};
 use store::{DraftRecord, DraftSync, Store};
 use teams_core::{
     ComposeContent, ComposeDraft, ScheduledDraft, compose_content, compose_draft_record,
@@ -147,7 +147,7 @@ fn remote_draft<'a>(
         .iter()
         .filter(|draft| draft.message.is_some() && draft.inner_thread_id == conversation_id)
         .max_by_key(|draft| draft.version);
-    live.or_else(|| drafts.iter().find(|draft| is_draft_of(sync?, draft)))
+    live.or_else(|| drafts.iter().find(|draft| sync.is_some_and(|sync| is_draft_of(sync, draft))))
 }
 
 fn local_drafts(store: &Store) -> store::Result<Vec<DraftRecord>> {

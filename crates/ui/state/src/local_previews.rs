@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
+use app_base::ui_locale::tr;
 use gpui_kit::Context;
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState};
-use crate::i18n::tr;
 use crate::notice::truncated;
 use crate::outgoing::Outgoing;
 
