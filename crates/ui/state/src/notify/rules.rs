@@ -73,6 +73,11 @@ impl Corner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
+    pub all_off: bool,
+    /// Toasts, ring and meeting cards show inside the main window, never as windows of their own
+    /// or as desktop notifications.
+    pub in_app_only: bool,
     pub account: NotificationAccountSettings,
     pub corner: Corner,
     pub flash: bool,
@@ -85,6 +90,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            all_off: false,
+            in_app_only: false,
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
             flash: true,
@@ -178,6 +185,11 @@ pub struct Incoming {
     pub sender_name: String,
     pub preview: Preview,
     pub mentions_me: bool,
+    /// The mention is @everyone in a chat, with no personal mention beside it.
+    pub everyone_only: bool,
+    /// The message has an @everyone in a chat that counts for me, with or without a personal
+    /// mention beside it.
+    pub mentions_everyone: bool,
     pub muted: bool,
     pub signals: ChannelSignals,
     pub chat: ChatSignals,
@@ -229,6 +241,13 @@ pub struct Decision {
     pub toast: bool,
     pub sound: bool,
     pub urgent_sound: bool,
+}
+
+/// Whether a mention of me counts toward the unread mention dot: an @everyone only while
+/// "Everyone in chat @mentions" still puts it in the feed.
+pub fn unread_mention(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
+    incoming.mentions_me
+        && !(incoming.everyone_only && account.everyone_mentions == ActivityAlert::Off)
 }
 
 pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
@@ -304,7 +323,11 @@ fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
         return false;
     }
     if incoming.mentions_me {
-        return account.personal_mentions.shows_banner();
+        // Like a channel's @channel beside a personal mention: either setting can ask for the
+        // banner. @everyone has its own "Everyone in chat @mentions".
+        let personal = !incoming.everyone_only && account.personal_mentions.shows_banner();
+        let everyone = incoming.mentions_everyone && account.everyone_mentions.shows_banner();
+        return personal || everyone;
     }
     let meeting_muted = chat.meeting
         && match account.meeting_chats {
@@ -329,7 +352,8 @@ const SILENT: Decision = Decision {
 /// Teams lets urgent messages through Do not disturb ("You'll only get notifications for urgent messages and from your priority contacts").
 pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment) -> Decision {
     let urgent = incoming.is_urgent();
-    let suppressed = !alerts(&settings.account, incoming)
+    let suppressed = settings.all_off
+        || !alerts(&settings.account, incoming)
         || !channel_toasts(&settings.account, incoming)
         || environment.chat_in_foreground
         || environment.system_quiet
@@ -354,7 +378,8 @@ pub fn decide_proposal(
     desktop: DesktopNotifications,
     environment: Environment,
 ) -> Decision {
-    let suppressed = desktop == DesktopNotifications::Off
+    let suppressed = settings.all_off
+        || desktop == DesktopNotifications::Off
         || environment.chat_in_foreground
         || environment.system_quiet
         || environment.own_do_not_disturb
@@ -376,7 +401,9 @@ fn busy_allows_sound(settings: &Settings, busy: bool) -> bool {
 }
 
 pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ringtone> {
-    let audible = settings.sounds.call_and_meeting_sound && busy_allows_sound(settings, busy);
+    let audible = !settings.all_off
+        && settings.sounds.call_and_meeting_sound
+        && busy_allows_sound(settings, busy);
     audible.then_some(if in_call {
         Ringtone::Beep
     } else {
@@ -385,7 +412,7 @@ pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ri
 }
 
 pub fn meeting_start_sound(settings: &Settings, busy: bool) -> bool {
-    settings.sounds.call_and_meeting_sound && busy_allows_sound(settings, busy)
+    !settings.all_off && settings.sounds.call_and_meeting_sound && busy_allows_sound(settings, busy)
 }
 
 #[derive(Default)]
@@ -407,7 +434,7 @@ impl SoundThrottle {
 }
 
 pub fn should_flash(settings: &Settings, toast_shown: bool, window_active: bool) -> bool {
-    settings.flash && toast_shown && !window_active
+    !settings.all_off && settings.flash && toast_shown && !window_active
 }
 
 #[cfg(test)]
@@ -427,6 +454,8 @@ mod tests {
             sender_name: "Mara".into(),
             preview: Preview::Text("Hello".into()),
             mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: ChannelSignals::default(),
             chat: ChatSignals::default(),
@@ -503,6 +532,38 @@ mod tests {
             ..Environment::default()
         };
         assert_eq!(decide(&Settings::default(), &incoming, paused), SILENT);
+    }
+
+    #[test]
+    fn turning_every_notification_off_silences_everything() {
+        let off = Settings {
+            all_off: true,
+            ..Settings::default()
+        };
+        let mut urgent = incoming(ChatKind::Direct);
+        urgent.importance = MessageImportance::Urgent;
+        assert_eq!(decide(&off, &urgent, Environment::default()), SILENT);
+        assert_eq!(decide(&off, &group(), Environment::default()), SILENT);
+        assert_eq!(
+            decide_proposal(&off, DesktopNotifications::On, Environment::default()),
+            SILENT
+        );
+        assert_eq!(ringtone_for(&off, false, false), None);
+        assert!(!meeting_start_sound(&off, false));
+        assert!(!should_flash(&off, true, false));
+        assert!(should_flash(&Settings::default(), true, false));
+    }
+
+    #[test]
+    fn keeping_notifications_in_the_app_still_shows_and_sounds_them() {
+        let in_app = Settings {
+            in_app_only: true,
+            ..Settings::default()
+        };
+        assert_eq!(
+            decide(&in_app, &group(), Environment::default()),
+            decide(&Settings::default(), &group(), Environment::default())
+        );
     }
 
     #[test]
@@ -858,6 +919,60 @@ mod tests {
         assert!(!toasts(&settings, &mention(group())));
         assert!(!toasts(&settings, &mention(channel())));
         assert!(toasts(&settings, &group()));
+    }
+
+    #[test]
+    fn everyone_in_a_chat_follows_its_own_setting() {
+        let everyone = |mut incoming: Incoming| {
+            incoming.mentions_me = true;
+            incoming.everyone_only = true;
+            incoming.mentions_everyone = true;
+            incoming
+        };
+        let only_everyone = with_account(|account| {
+            account.personal_mentions = ActivityAlert::Off;
+            account.everyone_mentions = ActivityAlert::BannerAndFeed;
+        });
+        assert!(toasts(&only_everyone, &everyone(group())));
+        assert!(!toasts(&only_everyone, &mention(group())));
+        // A personal mention beside @everyone: either setting asks for the banner.
+        let mut both = everyone(group());
+        both.everyone_only = false;
+        assert!(toasts(&only_everyone, &both));
+        let only_personal = with_account(|account| {
+            account.personal_mentions = ActivityAlert::BannerAndFeed;
+            account.everyone_mentions = ActivityAlert::OnlyFeed;
+            account.chat_messages = ActivityAlert::Off;
+        });
+        assert!(!toasts(&only_personal, &everyone(group())));
+        assert!(toasts(&only_personal, &mention(group())));
+        assert!(toasts(&only_personal, &both));
+    }
+
+    #[test]
+    fn an_everyone_lights_the_mention_dot_unless_its_setting_is_off() {
+        let mut everyone = group();
+        everyone.mentions_me = true;
+        everyone.everyone_only = true;
+        everyone.mentions_everyone = true;
+        for (alert, dot) in [
+            (ActivityAlert::BannerAndFeed, true),
+            (ActivityAlert::OnlyFeed, true),
+            (ActivityAlert::Off, false),
+        ] {
+            let account = NotificationAccountSettings {
+                everyone_mentions: alert,
+                ..NotificationAccountSettings::default()
+            };
+            assert_eq!(unread_mention(&account, &everyone), dot, "{alert:?}");
+        }
+        let mut both = everyone.clone();
+        both.everyone_only = false;
+        let off = NotificationAccountSettings {
+            everyone_mentions: ActivityAlert::Off,
+            ..NotificationAccountSettings::default()
+        };
+        assert!(unread_mention(&off, &both));
     }
 
     #[test]

@@ -6,8 +6,8 @@
 //! profile and the account's files before it opens anything, then shows the sign-in as on a
 //! first start. During a call the app hangs up first, like quitting does.
 //!
-//! The cold-start prompt asks for a sign-out too when another work email than the signed-in
-//! account's was typed (ADR 0031). That one removes the work account alone and then signs in with
+//! The cold-start prompt asks for a sign-out too when an email starts in the work window and
+//! another account is signed in there (ADR 0031). That one removes the work account alone and then signs in with
 //! the typed email.
 
 use std::path::{Path, PathBuf};
@@ -28,7 +28,8 @@ use crate::app_state::{AppState, ColdStartAccountChange};
 /// Count-only, so an older build that parses the whole file as an integer still retries a full
 /// wipe instead of treating leftover profile paths as attempt zero.
 const MARKER_FILE: &str = "sign-out-pending";
-/// Leftover Flatpak/snap profile paths still to stop and erase. Older builds ignore this file.
+/// What is left of the old session: Flatpak/snap profiles still to stop and erase, and WebView2
+/// folders renamed aside. Older builds ignore this file.
 const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
@@ -60,8 +61,10 @@ const BOTH_CONTEXTS: &[TeamsContext] = &[TeamsContext::Work, TeamsContext::Perso
 const WORK_ALONE: &[TeamsContext] = &[TeamsContext::Work];
 /// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
 /// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WEBVIEW_FOLDERS: [&str; 2] = ["WebView2", "WebView2-personal"];
+/// `WebView2.removing`: a WebView2 folder renamed aside by a sign-out, which no sign-in uses again.
+const SET_ASIDE_EXTENSION: &str = "removing";
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
@@ -72,8 +75,12 @@ const CUSTOM_SESSION_FLAGS: [&str; 2] = ["--database", "--endpoint"];
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
 /// Files of the previous process may stay locked a moment after it exits (WebView2 on Windows).
-/// One budget for all files, so a locked folder cannot hold the start for long.
+/// One budget for all files, so a locked file cannot hold the start for long. On Windows the
+/// WebView2 folders have one of their own before that.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
+/// A scanner may hold a folder a moment right after its rename.
+#[cfg(any(windows, test))]
+const PUT_BACK_WAIT: Duration = Duration::from_secs(2);
 const REMOVE_POLL: Duration = Duration::from_millis(250);
 /// The OS keyring may wait on an unlock prompt; the start does not wait longer than this.
 const KEYRING_WAIT: Duration = Duration::from_secs(5);
@@ -92,7 +99,7 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     confirm_with(state, None, window, cx);
 }
 
-/// Asks before the work email typed at the cold-start prompt replaces the account that is signed
+/// Asks before the email typed at the cold-start prompt replaces the account that is signed
 /// in on this device. The personal context stays signed in either way.
 pub fn confirm_account_change(
     state: &Entity<AppState>,
@@ -270,9 +277,9 @@ fn leftover_path(account: &Account) -> Option<PathBuf> {
 /// removes the session and the account's files of both contexts. Linux and macOS find their
 /// sign-in browser profiles themselves, Windows the WebView2 folders.
 ///
-/// Account-file retries stay in the count-only marker. Leftover snap/Flatpak profiles stay in
-/// a sidecar so an older build cannot replay them as a full wipe. Returns the text key of the
-/// notice the window shows then.
+/// Account-file retries stay in the count-only marker. Leftover snap/Flatpak profiles and
+/// WebView2 folders set aside stay in a sidecar, so neither an older build nor a sign-in made
+/// since then turns them into a full wipe. Returns the text key of the notice the window shows then.
 pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let marker = marker_path(account).filter(|path| path.exists());
     let leftover_file = leftover_path(account).filter(|path| path.exists());
@@ -319,15 +326,16 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         app_base::diagnostics::record(
             "sign-out: leftover profiles skipped, a later sign-in is using this account",
         );
-        RemovalOutcome {
-            errors: Vec::new(),
-            remaining: Vec::new(),
-            aborted: false,
-        }
+        let set_aside: Vec<PathBuf> = leftover
+            .iter()
+            .filter(|path| is_set_aside(path))
+            .cloned()
+            .collect();
+        remove_remaining(&set_aside)
     } else if marker.is_none() {
         remove_remaining(&leftover)
     } else {
-        remove_account(account, data_dir, true)
+        remove_account(account, data_dir)
     };
 
     let mut remaining = outcome.remaining;
@@ -345,14 +353,14 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         }
     }
 
-    let (account_remaining, mut leftover_remaining) = split_outside_data_dir(remaining, data_dir);
+    let (account_remaining, mut leftover_remaining) = split_leftover(remaining, data_dir);
     if outcome.aborted {
         leftover_remaining.extend(leftover);
         leftover_remaining.sort();
         leftover_remaining.dedup();
     }
     let needs_account_retry = !successor && (outcome.aborted || !account_remaining.is_empty());
-    let needs_leftover_retry = !successor && !leftover_remaining.is_empty();
+    let needs_leftover_retry = !leftover_remaining.is_empty();
 
     if !needs_account_retry && !needs_leftover_retry {
         if let Some(path) = leftover_path(account) {
@@ -402,7 +410,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
 }
 
 /// Runs after [`finish_pending`] found nothing left to do: removes the work account that another
-/// work email replaces, then saves that email for this start to sign in with.
+/// email replaces, then saves that email for this start to sign in with.
 pub fn finish_account_change(account: &Account) -> Option<&'static str> {
     let request = WorkSignOut::path(account)?;
     let context_path = AccountContext::path(account)?;
@@ -605,13 +613,16 @@ fn leftover_profiles(
     paths
 }
 
-fn split_outside_data_dir(
-    remaining: Vec<PathBuf>,
-    data_dir: &Path,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
+/// The account's own files, which take a full wipe to retry, and what is left of its session.
+fn split_leftover(remaining: Vec<PathBuf>, data_dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     remaining
         .into_iter()
-        .partition(|path| path.starts_with(data_dir))
+        .partition(|path| path.starts_with(data_dir) && !is_set_aside(path))
+}
+
+fn is_set_aside(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == SET_ASIDE_EXTENSION)
 }
 
 /// With the marker still there the saved context is the one of the account to remove.
@@ -642,58 +653,46 @@ fn attempts(marker_text: &str) -> u32 {
 struct RemovalOutcome {
     errors: Vec<String>,
     remaining: Vec<PathBuf>,
-    /// Current browser still running: nothing was removed, next start is a full wipe.
+    /// The session is still held: the account's files were left alone, next start is a full wipe.
     aborted: bool,
 }
 
 /// Removes the session and the account's files of both contexts.
-fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> RemovalOutcome {
-    #[cfg(windows)]
-    let _ = (account, stop_leftover);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let mut held_profiles = Vec::new();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let running = stop_sign_in_browsers(account, BOTH_CONTEXTS);
-        if !running.is_empty() {
-            // A running browser keeps the old session and signs the app back in, so removing
-            // the caches now would only lose them again: leave everything for the next start.
-            return RemovalOutcome {
-                errors: running
-                    .into_iter()
-                    .map(|error| format!("sign-in browser still running: {error}"))
-                    .collect(),
-                remaining: Vec::new(),
-                aborted: true,
-            };
-        }
-        // A leftover Flatpak/snap holder defers only that profile. Account caches still go so a
-        // later sign-in is not wiped when the sidecar retries the held profile alone.
-        if stop_leftover {
-            held_profiles = stop_leftover_profile_browsers(account, BOTH_CONTEXTS);
-        }
+#[cfg(windows)]
+fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
+    remove_webview_account(
+        data_dir,
+        AccountContext::path(account),
+        REMOVE_WAIT,
+        remove_calendar_credentials,
+    )
+}
+
+/// Removes the session and the account's files of both contexts.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
+    let running = stop_sign_in_browsers(account, BOTH_CONTEXTS);
+    if !running.is_empty() {
+        // A running browser keeps the old session and signs the app back in, so removing
+        // the caches now would only lose them again: leave everything for the next start.
+        return RemovalOutcome {
+            errors: running
+                .into_iter()
+                .map(|error| format!("sign-in browser still running: {error}"))
+                .collect(),
+            remaining: Vec::new(),
+            aborted: true,
+        };
     }
-    remove_calendar_credentials(&account_paths(data_dir));
-    // Listed after the caches were read: opening one may have left its journal files.
-    let mut targets = account_paths(data_dir);
-    if let Some(path) = AccountContext::path(account)
-        && !targets.iter().any(|target| target == &path)
-    {
-        targets.push(path);
-    }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        targets.extend(browser_profiles(account, BOTH_CONTEXTS));
-        targets.retain(|path| !held_profiles.iter().any(|(held, _)| held == path));
-        if !stop_leftover {
-            targets.retain(|path| path.starts_with(data_dir));
-        }
-    }
-    #[cfg(windows)]
-    targets.extend(WEBVIEW_FOLDERS.map(|name| data_dir.join(name)));
+    // A leftover Flatpak/snap holder defers only that profile. Account caches still go so a
+    // later sign-in is not wiped when the sidecar retries the held profile alone.
+    let held_profiles = stop_leftover_profile_browsers(account, BOTH_CONTEXTS);
+    let mut others: Vec<PathBuf> = AccountContext::path(account).into_iter().collect();
+    others.extend(browser_profiles(account, BOTH_CONTEXTS));
+    others.retain(|path| !held_profiles.iter().any(|(held, _)| held == path));
+    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_calendar_credentials);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     for (path, error) in held_profiles {
         errors.push(format!(
             "leftover profile browser still running ({}): {error}",
@@ -703,10 +702,126 @@ fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> Re
             remaining.push(path);
         }
     }
-    for (path, error) in remove_all(&targets, Instant::now() + REMOVE_WAIT) {
-        errors.push(format!("{}: {error}", path.display()));
-        remaining.push(path);
+    errors.extend(files.errors);
+    remaining.extend(files.remaining);
+    RemovalOutcome {
+        errors,
+        remaining,
+        aborted: false,
     }
+}
+
+/// The Windows removal. A sign-in folder still in use signs the app back in, so then the session
+/// stays whole and the account's files stay with it for the next start.
+#[cfg(any(windows, test))]
+fn remove_webview_account(
+    data_dir: &Path,
+    context_path: Option<PathBuf>,
+    wait: Duration,
+    remove_credentials: impl FnOnce(&[PathBuf]),
+) -> RemovalOutcome {
+    let folders = webview_folders(data_dir);
+    if let Err(errors) = set_all_aside(&folders, wait) {
+        return RemovalOutcome {
+            errors,
+            remaining: Vec::new(),
+            aborted: true,
+        };
+    }
+    let mut others: Vec<PathBuf> = context_path.into_iter().collect();
+    others.extend(folders.iter().map(|folder| set_aside_path(folder)));
+    remove_account_files(data_dir, others, wait, remove_credentials)
+}
+
+#[cfg(any(windows, test))]
+fn webview_folders(data_dir: &Path) -> [PathBuf; 2] {
+    WEBVIEW_FOLDERS.map(|name| data_dir.join(name))
+}
+
+#[cfg(any(windows, test))]
+fn set_aside_path(folder: &Path) -> PathBuf {
+    folder.with_extension(SET_ASIDE_EXTENSION)
+}
+
+/// Renames all folders aside or, when one stays in use for `wait`, none. Unlike a removal, a
+/// rename fails before it touches anything in the folder. Returns why it failed.
+#[cfg(any(windows, test))]
+fn set_all_aside(folders: &[PathBuf], wait: Duration) -> Result<(), Vec<String>> {
+    let deadline = Instant::now() + wait;
+    let mut renamed = Vec::new();
+    loop {
+        let mut errors = Vec::new();
+        for folder in folders {
+            match set_aside(folder) {
+                Ok(true) => renamed.push(folder.clone()),
+                Ok(false) => {}
+                Err(error) => {
+                    errors.push(format!(
+                        "sign-in folder in use: {}: {error}",
+                        folder.display()
+                    ));
+                }
+            }
+        }
+        if errors.is_empty() {
+            return Ok(());
+        }
+        // Before the wait, so that a start killed meanwhile does not leave half a session.
+        let stuck = retry_until(&renamed, Instant::now() + PUT_BACK_WAIT, put_back);
+        errors.extend(stuck.iter().map(|(folder, error)| {
+            format!("sign-in folder not put back: {}: {error}", folder.display())
+        }));
+        if Instant::now() >= deadline {
+            return Err(errors);
+        }
+        renamed = stuck.into_iter().map(|(folder, _)| folder).collect();
+        std::thread::sleep(REMOVE_POLL);
+    }
+}
+
+/// Whether there was a folder to rename.
+#[cfg(any(windows, test))]
+fn set_aside(folder: &Path) -> std::io::Result<bool> {
+    if !folder.try_exists()? {
+        return Ok(false);
+    }
+    let target = set_aside_path(folder);
+    if target.is_dir() {
+        // Left by an earlier sign-out; the folder is of a later sign-in.
+        remove(&target)?;
+    }
+    std::fs::rename(folder, target)?;
+    Ok(true)
+}
+
+#[cfg(any(windows, test))]
+fn put_back(folder: &Path) -> std::io::Result<()> {
+    std::fs::rename(set_aside_path(folder), folder)
+}
+
+/// Removes the calendar credentials, then the account's files in `data_dir`, then `others`.
+fn remove_account_files(
+    data_dir: &Path,
+    others: Vec<PathBuf>,
+    wait: Duration,
+    remove_credentials: impl FnOnce(&[PathBuf]),
+) -> RemovalOutcome {
+    remove_credentials(&account_paths(data_dir));
+    // Listed after the caches were read: opening one may have left its journal files.
+    let mut targets = account_paths(data_dir);
+    for path in others {
+        if !targets.contains(&path) {
+            targets.push(path);
+        }
+    }
+    // The keyring may have taken its time, so the files get all of `wait`.
+    let (remaining, errors) = remove_all(&targets, Instant::now() + wait)
+        .into_iter()
+        .map(|(path, error)| {
+            let message = format!("{}: {error}", path.display());
+            (path, message)
+        })
+        .unzip();
     RemovalOutcome {
         errors,
         remaining,
@@ -981,11 +1096,20 @@ fn stop_leftover_profile_browsers(
 
 /// Removes every path, retrying the ones that fail until `deadline`. Returns what is left.
 fn remove_all(targets: &[PathBuf], deadline: Instant) -> Vec<(PathBuf, std::io::Error)> {
+    retry_until(targets, deadline, remove)
+}
+
+/// Runs `action` on every path, again on the ones that fail until `deadline`. Returns those.
+fn retry_until(
+    targets: &[PathBuf],
+    deadline: Instant,
+    action: impl Fn(&Path) -> std::io::Result<()>,
+) -> Vec<(PathBuf, std::io::Error)> {
     let mut remaining: Vec<PathBuf> = targets.to_vec();
     loop {
         let failed: Vec<(PathBuf, std::io::Error)> = remaining
             .into_iter()
-            .filter_map(|path| remove(&path).err().map(|error| (path, error)))
+            .filter_map(|path| action(&path).err().map(|error| (path, error)))
             .collect();
         if failed.is_empty() || Instant::now() >= deadline {
             return failed;
@@ -1009,15 +1133,15 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     #[cfg(unix)]
     use super::remove_all;
     use super::{
         account_paths, attempts, custom_session, is_account_entry, later_sign_in,
-        leftover_profiles, parse_marker, remove, split_outside_data_dir, successor_session_present,
+        leftover_profiles, parse_marker, remove, split_leftover, successor_session_present,
     };
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn counts_the_starts_that_tried() {
@@ -1041,8 +1165,7 @@ mod tests {
         let data_dir = PathBuf::from("/home/joe/.local/share/RustyTeams");
         let profile = PathBuf::from("/home/joe/snap/firefox/common/rusty-teams-firefox");
         let cache = data_dir.join("cache.sqlite3");
-        let (account, leftover) =
-            split_outside_data_dir(vec![cache.clone(), profile.clone()], &data_dir);
+        let (account, leftover) = split_leftover(vec![cache.clone(), profile.clone()], &data_dir);
         assert_eq!(account, [cache]);
         assert_eq!(leftover, [profile.clone()]);
         let from_sidecar =
@@ -1278,6 +1401,7 @@ mod tests {
 
     use state::account_context::{AccountContext, TeamsContext};
     use state::work_sign_out::WorkSignOut;
+    use store::account::Account;
 
     /// A data folder where another work email was confirmed.
     struct Change {
@@ -1493,6 +1617,280 @@ mod tests {
         let (request, earlier) = ask().unwrap();
         super::take_back(&request, earlier).unwrap();
         assert!(!request.exists());
+    }
+
+    /// Something else still uses a sign-in folder: on Windows a file in it is open.
+    #[cfg(windows)]
+    struct FolderLock(std::fs::File);
+
+    #[cfg(windows)]
+    impl FolderLock {
+        fn hold(folder: &Path) -> Self {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).share_mode(0);
+            Self(options.open(folder.join("Cookies")).unwrap())
+        }
+
+        fn release(self) {
+            drop(self.0);
+        }
+    }
+
+    /// No open file stops a rename here and root ignores permissions. A plain file at the new
+    /// name does stop it, for that one folder.
+    #[cfg(unix)]
+    struct FolderLock(PathBuf);
+
+    #[cfg(unix)]
+    impl FolderLock {
+        fn hold(folder: &Path) -> Self {
+            let blocker = super::set_aside_path(folder);
+            std::fs::write(&blocker, b"").unwrap();
+            Self(blocker)
+        }
+
+        fn release(self) {
+            std::fs::remove_file(self.0).unwrap();
+        }
+    }
+
+    /// How a start finds the sign-in folder of one context.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum SignInFolder {
+        Missing,
+        Free,
+        Locked,
+        /// Set aside by a start that stopped before it removed the folder.
+        SetAside,
+        /// The same, and someone signed in again since.
+        FreeAndSetAside,
+    }
+
+    impl SignInFolder {
+        const ALL: [Self; 5] = [
+            Self::Missing,
+            Self::Free,
+            Self::Locked,
+            Self::SetAside,
+            Self::FreeAndSetAside,
+        ];
+
+        fn is_in_place(self) -> bool {
+            matches!(self, Self::Free | Self::Locked | Self::FreeAndSetAside)
+        }
+
+        fn is_set_aside(self) -> bool {
+            matches!(self, Self::SetAside | Self::FreeAndSetAside)
+        }
+    }
+
+    /// The data folder of someone who is signed in, about to finish a sign-out.
+    struct SignedIn {
+        root: tempfile::TempDir,
+        folders: [PathBuf; 2],
+        locks: Vec<FolderLock>,
+    }
+
+    impl SignedIn {
+        const FILES: [&str; 5] = [
+            "account-context.json",
+            "cache.sqlite3",
+            "cache-personal.sqlite3",
+            "images",
+            "orgs.json",
+        ];
+
+        fn new(states: [SignInFolder; 2]) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let folders = super::webview_folders(root.path());
+            let mut locks = Vec::new();
+            for (folder, state) in folders.iter().zip(states) {
+                if state.is_in_place() {
+                    write_cookies(folder);
+                }
+                if state.is_set_aside() {
+                    write_cookies(&super::set_aside_path(folder));
+                }
+                if state == SignInFolder::Locked {
+                    locks.push(FolderLock::hold(folder));
+                }
+            }
+            for name in Self::FILES.iter().chain(&["diagnostics.log"]) {
+                std::fs::write(root.path().join(name), b"x").unwrap();
+            }
+            Self {
+                root,
+                folders,
+                locks,
+            }
+        }
+
+        /// The outcome of one start, and whether it removed the calendar credentials.
+        fn start(&self) -> (super::RemovalOutcome, bool) {
+            let mut credentials_removed = false;
+            let outcome = super::remove_webview_account(
+                self.root.path(),
+                Some(self.root.path().join("account-context.json")),
+                Duration::ZERO,
+                |_| credentials_removed = true,
+            );
+            (outcome, credentials_removed)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(self.root.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    fn write_cookies(folder: &Path) {
+        std::fs::create_dir_all(folder.join("Default")).unwrap();
+        std::fs::write(folder.join("Cookies"), b"session").unwrap();
+        std::fs::write(folder.join("Default/History"), b"x").unwrap();
+    }
+
+    fn has_whole_session(folder: &Path) -> bool {
+        folder.join("Cookies").exists() && folder.join("Default/History").exists()
+    }
+
+    #[test]
+    fn a_locked_sign_in_folder_keeps_the_whole_account_until_a_start_can_remove_it() {
+        for work in SignInFolder::ALL {
+            for personal in SignInFolder::ALL {
+                let states = [work, personal];
+                let mut device = SignedIn::new(states);
+                let locked = device.locks.len();
+                if locked > 0 {
+                    let (outcome, credentials_removed) = device.start();
+                    assert!(outcome.aborted, "{states:?}");
+                    assert_eq!(outcome.errors.len(), locked, "{:?}", outcome.errors);
+                    assert!(outcome.remaining.is_empty(), "{states:?}");
+                    assert!(!credentials_removed, "{states:?}");
+                    for (folder, state) in device.folders.iter().zip(states) {
+                        assert_eq!(has_whole_session(folder), state.is_in_place(), "{states:?}");
+                    }
+                    let names = device.names();
+                    for file in SignedIn::FILES {
+                        assert!(names.iter().any(|name| name == file), "{states:?}: {file}");
+                    }
+                }
+                device.locks.drain(..).for_each(FolderLock::release);
+
+                let (outcome, credentials_removed) = device.start();
+                assert!(!outcome.aborted, "{states:?}");
+                assert!(
+                    outcome.errors.is_empty(),
+                    "{states:?}: {:?}",
+                    outcome.errors
+                );
+                assert!(credentials_removed, "{states:?}");
+                assert_eq!(device.names(), ["diagnostics.log"], "{states:?}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_account_file_that_stays_is_tried_again_without_an_abort() {
+        let device = SignedIn::new([SignInFolder::Free; 2]);
+        // A path below a file: removing it fails, for root too.
+        let stuck = device.root.path().join("diagnostics.log").join("stuck");
+        let outcome = super::remove_webview_account(
+            device.root.path(),
+            Some(stuck.clone()),
+            Duration::ZERO,
+            |_| {},
+        );
+        assert_eq!(outcome.remaining, [stuck]);
+        assert!(!outcome.aborted);
+        assert_eq!(device.names(), ["diagnostics.log"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_set_aside_folder_that_is_opened_again_is_left_for_the_next_start() {
+        let device = SignedIn::new([SignInFolder::Free; 2]);
+        let set_aside = super::set_aside_path(&device.folders[0]);
+        let mut lock = None;
+        let outcome =
+            super::remove_webview_account(device.root.path(), None, Duration::ZERO, |_| {
+                lock = Some(FolderLock::hold(&set_aside))
+            });
+        drop(lock);
+        assert_eq!(outcome.remaining, [set_aside]);
+        assert!(!outcome.aborted);
+        assert_eq!(device.names(), ["WebView2.removing", "diagnostics.log"]);
+    }
+
+    #[test]
+    fn a_set_aside_folder_is_retried_alone_and_not_with_the_account_files() {
+        let data_dir = PathBuf::from("/data/RustyTeams");
+        let set_aside =
+            super::webview_folders(&data_dir).map(|folder| super::set_aside_path(&folder));
+        let names = ["WebView2.removing", "WebView2-personal.removing"];
+        assert_eq!(set_aside, names.map(|name| data_dir.join(name)));
+        let cache = data_dir.join("cache.sqlite3");
+        let mut remaining = vec![cache.clone()];
+        remaining.extend(set_aside.clone());
+        let (account, leftover) = split_leftover(remaining, &data_dir);
+        assert_eq!(account, [cache]);
+        assert_eq!(leftover, set_aside);
+    }
+
+    /// A named account with a data folder of its own, removed at the end of the test.
+    struct NamedAccount {
+        account: Account,
+        folder: PathBuf,
+    }
+
+    impl NamedAccount {
+        fn new(name: &str) -> Self {
+            let account = Account::named(&format!("{name}-{}", std::process::id())).unwrap();
+            let folder = account.data_local_dir().unwrap();
+            std::fs::create_dir_all(&folder).unwrap();
+            Self { account, folder }
+        }
+    }
+
+    impl Drop for NamedAccount {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    #[test]
+    fn the_next_start_removes_a_set_aside_folder_and_keeps_a_later_sign_in() {
+        for signed_in_again in [false, true] {
+            let device = NamedAccount::new("sign-out-set-aside");
+            let [folder, _] = super::webview_folders(&device.folder);
+            let set_aside = super::set_aside_path(&folder);
+            write_cookies(&set_aside);
+            assert!(super::write_leftover(
+                &device.account,
+                1,
+                std::slice::from_ref(&set_aside)
+            ));
+            let later_files = ["account-context.json", "cache.sqlite3"];
+            if signed_in_again {
+                write_cookies(&folder);
+                for name in later_files {
+                    std::fs::write(device.folder.join(name), b"{}").unwrap();
+                }
+            }
+
+            assert_eq!(super::finish_pending(&device.account), None);
+            assert!(!set_aside.exists());
+            assert!(!device.folder.join(super::LEFTOVER_FILE).exists());
+            assert_eq!(has_whole_session(&folder), signed_in_again);
+            for name in later_files {
+                assert_eq!(device.folder.join(name).exists(), signed_in_again, "{name}");
+            }
+        }
     }
 
     #[test]

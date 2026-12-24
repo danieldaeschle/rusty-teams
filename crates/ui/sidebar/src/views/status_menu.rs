@@ -98,6 +98,20 @@ struct MenuContext {
     summary: StateSummary,
 }
 
+fn out_of_office_line(status: &PresenceStatus) -> Option<String> {
+    status.out_of_office.then(|| {
+        match status
+            .out_of_office_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            Some(text) => text.to_owned(),
+            None => app_base::ui_locale::tr("state.presence.out_of_office"),
+        }
+    })
+}
+
 pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
     let person = state.directory.me.clone()?;
     let presence = state.directory.presence_of(&person.user_id);
@@ -197,7 +211,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
         div()
             .w_full()
             .truncate()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(color)
             .child(text)
     };
@@ -222,7 +236,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(14.))
+                                .text_size(theme::text_body())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(context.person.display_name.clone()),
@@ -236,12 +250,16 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .gap(px(4.))
                         .items_center()
                         .cursor_pointer()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_soft())
                         .hover(|link| link.text_color(theme::accent_text()))
                         .child(tr("status_menu.view_account"))
                         .child(menu_icon(IconName::ExternalLink).size(px(12.)))
                         .on_click(|_, _, cx| app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)),
+                )
+                .children(
+                    out_of_office_line(&state.own_status)
+                        .map(|text| line(text, theme::out_of_office())),
                 )
                 .children(
                     context
@@ -261,7 +279,7 @@ fn sign_out_link(app: Entity<AppState>) -> impl IntoElement {
         .child(
             Button::new("status-menu-sign-out")
                 .text()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_soft())
                 .label(tr("status_menu.sign_out"))
                 .on_click(move |_, window, cx| {

@@ -6,7 +6,7 @@
 //! consumer account (`session::user_realm::lookup_realm`); the app then relaunches onto the
 //! right path with no browser/backend ever started for the wrong one. On Linux and macOS a work
 //! or school email also names the first sign-in, as the `login_hint` of the Teams start URL.
-//! A work email of another account than the one still signed in on this device asks first: that
+//! An email that starts in the work window while another account is signed in there asks first: that
 //! account has to be signed out, which removes its data from the device.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -126,7 +126,7 @@ impl Render for ColdStartEmailPrompt {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .max_w(px(FORM_WIDTH))
                     .child(tr("auth.email_prompt.hint")),

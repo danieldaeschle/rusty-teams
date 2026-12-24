@@ -1,0 +1,328 @@
+//! What an invited person can do with a meeting besides answering it: change their own copy
+//! (Show as, reminder, categories) and propose another time.
+
+use chatsvc::{CalendarEvent, EventChange, ProposedTime, Reply};
+use chrono::{DateTime, NaiveDate, NaiveTime, TimeZone, Utc};
+use gpui_kit::Context;
+use tokio::sync::oneshot;
+
+use crate::CalendarState;
+use crate::call::schedule::{can_forward, response_for, utc_of};
+use crate::runtime;
+
+/// Own meetings are left out: a change to the organizer's event can reach the guests. The same
+/// meetings Teams offers Forward on.
+pub fn can_change_own_copy(event: &CalendarEvent) -> bool {
+    can_forward(event)
+}
+
+/// Unknown `allow_time_proposals` hides it until the details are read. The form has one date, so
+/// all-day meetings and those that cross midnight are left out, and so are meetings already over.
+pub fn can_propose_time(event: &CalendarEvent, zone: &impl TimeZone, now: DateTime<Utc>) -> bool {
+    let day = |moment: DateTime<Utc>| moment.with_timezone(zone).date_naive();
+    can_change_own_copy(event)
+        && event.allow_time_proposals == Some(true)
+        && !event.all_day
+        && event.end > now
+        && day(event.start) == day(event.end)
+}
+
+pub fn proposed_time(
+    date: Option<NaiveDate>,
+    start: NaiveTime,
+    end: NaiveTime,
+    zone: &impl TimeZone,
+) -> Result<ProposedTime, String> {
+    let error = |key: &str| app_base::ui_locale::tr(key);
+    let date = date.ok_or_else(|| error("calls.meeting.err_date"))?;
+    let start = utc_of(zone, date, start).ok_or_else(|| error("calls.meeting.err_start"))?;
+    let end = utc_of(zone, date, end).ok_or_else(|| error("calls.meeting.err_end"))?;
+    if end <= start {
+        return Err(error("calls.meeting.err_order"));
+    }
+    Ok(ProposedTime { start, end })
+}
+
+/// `names` with `name` added at the end, or taken out when it is there.
+pub fn toggled_category(names: &[String], name: &str) -> Vec<String> {
+    let mut toggled: Vec<String> = names.iter().filter(|old| *old != name).cloned().collect();
+    if toggled.len() == names.len() {
+        toggled.push(name.to_owned());
+    }
+    toggled
+}
+
+/// The iCalUId of an occurrence is the one of its series, so looking it up would find the series.
+fn lookup_uid(event: &CalendarEvent) -> Option<String> {
+    let occurrence = event.series || event.series_master_id.is_some();
+    event.ical_uid.clone().filter(|_| !occurrence)
+}
+
+impl CalendarState {
+    pub(crate) fn edit_calendar_event(
+        &mut self,
+        event_id: &str,
+        edit: impl Fn(&mut CalendarEvent),
+        cx: &mut Context<Self>,
+    ) {
+        let week = &mut self.calendar_week;
+        week.events
+            .iter_mut()
+            .chain(week.source_events.iter_mut())
+            .chain(week.restored_events.iter_mut())
+            .filter(|event| event.object_id == event_id)
+            .for_each(&edit);
+        self.save_calendar_cache();
+        self.update_app(cx, |state, cx| state.edit_agenda_event(event_id, &edit, cx));
+        self.report_grid(cx);
+        cx.notify();
+    }
+
+    fn calendar_change_ended(&mut self, event_id: &str) {
+        self.calendar_changes_in_flight.remove(event_id);
+        *self
+            .calendar_changes_ended
+            .entry(event_id.to_owned())
+            .or_default() += 1;
+    }
+
+    pub(crate) fn calendar_changes_ended(&self, event_id: &str) -> u64 {
+        self.calendar_changes_ended
+            .get(event_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Shows the change at once and takes it back when Outlook refuses it.
+    pub fn change_calendar_event(
+        &mut self,
+        event: &CalendarEvent,
+        change: EventChange,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode.read_only {
+            self.raise_notice(
+                app_base::ui_locale::tr("calendar.actions.err_read_only"),
+                cx,
+            );
+            return;
+        }
+        let launcher = self.launcher(cx);
+        if launcher.is_none() && !self.mode.demo {
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.not_connected"), cx);
+            return;
+        }
+        let event_id = event.object_id.clone();
+        // A second change waits for the first: crossing answers would undo the newer one.
+        if !self.calendar_changes_in_flight.insert(event_id.clone()) {
+            return;
+        }
+        let (old_show_as, old_reminder, old_categories) =
+            (event.show_as, event.reminder, event.categories.clone());
+        self.edit_calendar_event(&event_id, |event| change.apply(event), cx);
+        let Some(launcher) = launcher else {
+            self.calendar_change_ended(&event_id);
+            return;
+        };
+        let ical_uid = lookup_uid(event);
+        let saved = runtime::spawn({
+            let (event_id, change) = (event_id.clone(), change.clone());
+            async move {
+                launcher
+                    .change_calendar_event(&event_id, ical_uid.as_deref(), &change)
+                    .await
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = saved.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |state, cx| {
+                state.calendar_change_ended(&event_id);
+                let Err(error) = outcome else {
+                    // Details read while the change was on its way may have put the old value back.
+                    state.edit_calendar_event(&event_id, |event| change.apply(event), cx);
+                    state.refresh_calendar(cx);
+                    return;
+                };
+                crate::diagnostics::record(format!("calendar: event not changed: {error}"));
+                state.edit_calendar_event(
+                    &event_id,
+                    |event| match &change {
+                        EventChange::ShowAs(_) => event.show_as = old_show_as,
+                        EventChange::Reminder(_) => event.reminder = old_reminder,
+                        EventChange::Categories(_) => event.categories = old_categories.clone(),
+                    },
+                    cx,
+                );
+                state.raise_notice(app_base::ui_locale::tr("calendar.actions.err_failed"), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Answers with `reply` (Tentative or Decline) and a new time for the organizer to look at.
+    pub fn propose_new_time(
+        &mut self,
+        event: &CalendarEvent,
+        reply: Reply,
+        time: ProposedTime,
+        comment: String,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.read_only {
+            let _ = sender.send(Err(app_base::ui_locale::tr(
+                "calendar.actions.err_read_only",
+            )));
+            return receiver;
+        }
+        let event_id = event.object_id.clone();
+        let answered = move |state: &mut CalendarState, cx: &mut Context<CalendarState>| {
+            state.edit_calendar_event(&event_id, |event| event.response = response_for(reply), cx);
+        };
+        if self.mode.demo {
+            answered(self, cx);
+            let _ = sender.send(Ok(()));
+            return receiver;
+        }
+        let Some(launcher) = self.launcher(cx) else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        let (event_id, ical_uid) = (event.object_id.clone(), lookup_uid(event));
+        let sent = runtime::spawn(async move {
+            launcher
+                .propose_new_time(&event_id, ical_uid.as_deref(), reply, time, &comment)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = sent.await.unwrap_or_else(|error| Err(error.to_string()));
+            if outcome.is_ok() {
+                this.update(cx, |state, cx| {
+                    answered(state, cx);
+                    state.refresh_calendar(cx);
+                })
+                .ok();
+            }
+            let _ = sender.send(outcome);
+        })
+        .detach();
+        receiver
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chatsvc::{CalendarSource, ResponseType};
+    use chrono::FixedOffset;
+
+    use super::*;
+
+    fn invited() -> CalendarEvent {
+        let start = Utc.with_ymd_and_hms(2026, 10, 14, 9, 0, 0).unwrap();
+        CalendarEvent {
+            object_id: "event".into(),
+            start,
+            end: start + chrono::Duration::hours(1),
+            response: ResponseType::NotResponded,
+            allow_time_proposals: Some(true),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_an_invited_outlook_meeting_has_the_actions() {
+        assert!(can_change_own_copy(&invited()));
+        for event in [
+            CalendarEvent {
+                response: ResponseType::Organizer,
+                ..invited()
+            },
+            CalendarEvent {
+                source: CalendarSource::Google,
+                ..invited()
+            },
+            CalendarEvent {
+                cancelled: true,
+                ..invited()
+            },
+        ] {
+            assert!(!can_change_own_copy(&event));
+            assert!(!can_propose_time(&event, &Utc, event.start));
+        }
+    }
+
+    #[test]
+    fn a_new_time_needs_the_organizers_leave_and_a_single_day() {
+        let before = invited().start - chrono::Duration::days(1);
+        assert!(can_propose_time(&invited(), &Utc, before));
+        assert!(!can_propose_time(&invited(), &Utc, invited().end));
+        for allow_time_proposals in [None, Some(false)] {
+            assert!(!can_propose_time(
+                &CalendarEvent {
+                    allow_time_proposals,
+                    ..invited()
+                },
+                &Utc,
+                before
+            ));
+        }
+        // 09:00-10:00 UTC crosses midnight fourteen and a half hours further east.
+        let east = FixedOffset::east_opt(14 * 3600 + 1800).unwrap();
+        assert!(!can_propose_time(&invited(), &east, before));
+        assert!(!can_propose_time(
+            &CalendarEvent {
+                all_day: true,
+                ..invited()
+            },
+            &Utc,
+            before
+        ));
+    }
+
+    #[test]
+    fn the_proposed_time_is_read_in_the_users_zone() {
+        let zone = FixedOffset::east_opt(2 * 3600).unwrap();
+        let date = NaiveDate::from_ymd_opt(2026, 10, 14);
+        let time = |hour| NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+        assert_eq!(
+            proposed_time(date, time(11), time(12), &zone),
+            Ok(ProposedTime {
+                start: Utc.with_ymd_and_hms(2026, 10, 14, 9, 0, 0).unwrap(),
+                end: Utc.with_ymd_and_hms(2026, 10, 14, 10, 0, 0).unwrap(),
+            })
+        );
+        assert!(proposed_time(date, time(12), time(12), &zone).is_err());
+        assert!(proposed_time(None, time(11), time(12), &zone).is_err());
+    }
+
+    #[test]
+    fn a_category_toggles_and_the_others_stay() {
+        let names = ["Blue".to_owned(), "Green".to_owned()];
+        assert_eq!(toggled_category(&names, "Blue"), ["Green"]);
+        assert_eq!(toggled_category(&names, "Red"), ["Blue", "Green", "Red"]);
+    }
+
+    #[test]
+    fn an_occurrence_is_not_looked_up_by_the_series_uid() {
+        let event = CalendarEvent {
+            ical_uid: Some("uid".into()),
+            ..invited()
+        };
+        assert_eq!(lookup_uid(&event).as_deref(), Some("uid"));
+        assert_eq!(
+            lookup_uid(&CalendarEvent {
+                series: true,
+                ..event.clone()
+            }),
+            None
+        );
+        assert_eq!(
+            lookup_uid(&CalendarEvent {
+                series_master_id: Some("master".into()),
+                ..event
+            }),
+            None
+        );
+    }
+}

@@ -133,7 +133,7 @@ pub fn collect(
             conversation_id: entry.proposal.conversation_id.clone(),
             agent: agent_label(entry.proposal.agent.as_deref()),
             kind: PendingKind::Reply {
-                text: entry.proposal.text.clone(),
+                text: entry.proposal.summary(),
             },
             created_at: entry.proposal.created_at,
             seen: seen.contains(&entry.proposal.id),
@@ -231,6 +231,7 @@ mod tests {
                 text: "Looks\n good  to me".into(),
                 mentions: Vec::new(),
                 images: Vec::new(),
+                files: Vec::new(),
                 free_writing_ask: None,
                 agent: Some("claude".into()),
                 writer: None,

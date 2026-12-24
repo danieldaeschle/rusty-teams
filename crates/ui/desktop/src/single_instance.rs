@@ -108,7 +108,13 @@ fn received(message: &[u8]) {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(token.to_owned());
     }
-    queue_command(command.trim());
+    deliver(command.trim());
+}
+
+/// Runs `command` in this instance and raises its main window, as if a second process had
+/// forwarded it. macOS hands links opened with the app to the running process this way.
+pub fn deliver(command: &str) {
+    queue_command(command);
     ACTIVATION.store(true, Ordering::Release);
     WAKER.wake();
 }
@@ -121,12 +127,19 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
             queue_command(command);
             return Claim::Primary;
         }
+        let timed_out = started.elapsed() >= RETRY_TIMEOUT;
+        #[cfg(windows)]
+        if (!wait_for_previous || timed_out) && platform::held_by_another_user(name) {
+            platform::listen_beside(name);
+            queue_command(command);
+            return Claim::Primary;
+        }
         if !wait_for_previous {
             let token = launch_activation_token(command);
             platform::notify_primary(name, &encode(command, token.as_deref()));
             return Claim::Forwarded;
         }
-        if started.elapsed() >= RETRY_TIMEOUT {
+        if timed_out {
             return Claim::Primary;
         }
         std::thread::sleep(RETRY_INTERVAL);
@@ -148,23 +161,30 @@ mod platform {
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
     use std::mem::ManuallyDrop;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use std::time::Duration;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-        ERROR_SEM_TIMEOUT, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, ERROR_SEM_TIMEOUT, GENERIC_ALL, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE,
     };
     use windows::Win32::Security::{
-        GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, GetLengthSid,
+        GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
+        PSID, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl, TOKEN_QUERY,
+        TOKEN_USER, TokenUser,
     };
     use windows::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_INBOUND,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_READ_ATTRIBUTES, FlushFileBuffers, PIPE_ACCESS_INBOUND,
+        SECURITY_IDENTIFICATION,
     };
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
     };
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -176,25 +196,144 @@ mod platform {
     const CONNECT_ATTEMPTS: u32 = 20;
     const CONNECT_INTERVAL: Duration = Duration::from_millis(100);
 
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+    /// Windows user names cannot contain it, so no other account's normal pipe starts like this.
+    const BESIDE: char = '+';
+    const PIPE_FOLDER: &str = r"\\.\pipe\";
+
     /// Waits for a free pipe instance without connecting, so the running instance is not activated.
     pub fn is_running(name: &str) -> bool {
-        let wide_path: Vec<u16> = pipe_path(name)
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        if !pipes_beside(name).is_empty() {
+            return true;
+        }
+        let wide_path = wide(&pipe_path(name));
         unsafe { WaitNamedPipeW(PCWSTR(wide_path.as_ptr()), 1) }.as_bool()
             || unsafe { GetLastError() } == ERROR_SEM_TIMEOUT
     }
 
     fn pipe_path(name: &str) -> String {
-        format!(r"\\.\pipe\{name}-{}", user_name())
+        format!("{PIPE_FOLDER}{name}-{}", user_name())
+    }
+
+    fn wide(path: &str) -> Vec<u16> {
+        path.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     pub fn try_become_primary(name: &str) -> bool {
-        let wide_path: Vec<u16> = pipe_path(name)
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        own_pipe_beside(name).is_none() && listen(&pipe_path(name))
+    }
+
+    /// Another account can take the predictable pipe name to keep the app from starting. The app then
+    /// listens on a name that account could not know in advance.
+    pub fn listen_beside(name: &str) -> bool {
+        let started = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        listen(&format!(
+            "{}{BESIDE}{}-{started}",
+            pipe_path(name),
+            std::process::id()
+        ))
+    }
+
+    /// The pipes of [`listen_beside`] whose name carries a process of this user.
+    fn pipes_beside(name: &str) -> Vec<String> {
+        let prefix = format!("{}{BESIDE}", pipe_path(name));
+        std::fs::read_dir(PIPE_FOLDER)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .map(|file| format!("{PIPE_FOLDER}{file}"))
+            .filter(|path| {
+                path.strip_prefix(&prefix)
+                    .and_then(|rest| rest.split_once('-')?.0.parse().ok())
+                    .is_some_and(is_own_process)
+            })
+            .collect()
+    }
+
+    fn own_pipe_beside(name: &str) -> Option<String> {
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        pipes_beside(name)
+            .into_iter()
+            .find(|path| matches!(server_of(path, deadline), Server::Ours))
+    }
+
+    enum Server {
+        Ours,
+        Foreign,
+        Gone,
+    }
+
+    pub fn held_by_another_user(name: &str) -> bool {
+        own_pipe_beside(name).is_none()
+            && matches!(
+                server_of(&pipe_path(name), Instant::now() + CONNECT_TIMEOUT),
+                Server::Foreign
+            )
+    }
+
+    fn server_of(path: &str, deadline: Instant) -> Server {
+        loop {
+            // Everyone may read the attributes of a pipe that an older version made, also when it
+            // runs as administrator. A pipe that refuses even that is not this app's.
+            match pipe_client().access_mode(FILE_READ_ATTRIBUTES.0).open(path) {
+                Ok(pipe) if server_process(&pipe).is_some_and(is_own_process) => {
+                    return Server::Ours;
+                }
+                Ok(_) => return Server::Foreign,
+                Err(error) if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND.0 as i32) => {
+                    return Server::Gone;
+                }
+                Err(error)
+                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(CONNECT_INTERVAL);
+                }
+                Err(_) => return Server::Foreign,
+            }
+        }
+    }
+
+    /// The server must not act as this user, whoever it is.
+    fn pipe_client() -> OpenOptions {
+        let mut options = OpenOptions::new();
+        options.security_qos_flags(SECURITY_IDENTIFICATION.0);
+        options
+    }
+
+    /// An access list with only this user, so no other account can keep the pipe busy.
+    fn only_this_user() -> Option<Vec<u64>> {
+        let sid = this_user()?;
+        let size = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() + sid.len();
+        let mut buffer = vec![0_u64; size.div_ceil(8)];
+        let list = buffer.as_mut_ptr().cast::<ACL>();
+        let sid = PSID(sid.as_ptr().cast_mut().cast());
+        unsafe {
+            InitializeAcl(list, (buffer.len() * 8) as u32, ACL_REVISION).ok()?;
+            AddAccessAllowedAce(list, ACL_REVISION, GENERIC_ALL.0, sid).ok()?;
+        }
+        Some(buffer)
+    }
+
+    fn listen(path: &str) -> bool {
+        let wide_path = wide(path);
+        let list = only_this_user();
+        let mut descriptor = SECURITY_DESCRIPTOR::default();
+        let pointer = PSECURITY_DESCRIPTOR((&raw mut descriptor).cast());
+        let restricted = list.as_ref().is_some_and(|list| unsafe {
+            InitializeSecurityDescriptor(pointer, SECURITY_DESCRIPTOR_REVISION).is_ok()
+                && SetSecurityDescriptorDacl(pointer, true, Some(list.as_ptr().cast()), false)
+                    .is_ok()
+        });
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: pointer.0,
+            bInheritHandle: false.into(),
+        };
         let handle = unsafe {
             CreateNamedPipeW(
                 PCWSTR(wide_path.as_ptr()),
@@ -204,7 +343,7 @@ mod platform {
                 0,
                 0,
                 0,
-                None,
+                restricted.then_some(&raw const attributes),
             )
         };
         if handle == INVALID_HANDLE_VALUE {
@@ -235,10 +374,10 @@ mod platform {
     }
 
     pub fn notify_primary(name: &str, command: &str) {
-        let path = pipe_path(name);
+        let path = own_pipe_beside(name).unwrap_or_else(|| pipe_path(name));
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(mut pipe) = OpenOptions::new().write(true).open(&path) {
+            if let Ok(mut pipe) = pipe_client().write(true).open(&path) {
                 // Another account can create this pipe name first: it gets no command.
                 if !server_is_this_user(&pipe) {
                     return;
@@ -252,20 +391,45 @@ mod platform {
     }
 
     fn server_is_this_user(pipe: &File) -> bool {
-        let mut process_id = 0_u32;
-        let pipe = HANDLE(pipe.as_raw_handle());
-        if unsafe { GetNamedPipeServerProcessId(pipe, &mut process_id) }.is_err() {
-            return false;
+        let theirs = server_process(pipe).and_then(process_user);
+        theirs.is_some() && theirs == this_user()
+    }
+
+    /// The app started as administrator hides its account from this process, but shares its session.
+    fn is_own_process(process_id: u32) -> bool {
+        match process_user(process_id) {
+            Some(user) => Some(user) == this_user(),
+            None => {
+                let theirs = session_of(process_id);
+                theirs.is_some() && theirs == session_of(std::process::id())
+            }
         }
-        let Ok(server) =
-            (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
-        else {
-            return false;
-        };
-        let theirs = token_user(server);
-        let _ = unsafe { CloseHandle(server) };
-        let ours = token_user(unsafe { GetCurrentProcess() });
-        theirs.is_some() && theirs == ours
+    }
+
+    fn session_of(process_id: u32) -> Option<u32> {
+        let mut session = 0_u32;
+        unsafe { ProcessIdToSessionId(process_id, &mut session) }
+            .ok()
+            .map(|()| session)
+    }
+
+    fn server_process(pipe: &File) -> Option<u32> {
+        let mut process_id = 0_u32;
+        unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut process_id) }
+            .ok()
+            .map(|()| process_id)
+    }
+
+    fn this_user() -> Option<Vec<u8>> {
+        token_user(unsafe { GetCurrentProcess() })
+    }
+
+    fn process_user(process_id: u32) -> Option<Vec<u8>> {
+        let process =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }.ok()?;
+        let user = token_user(process);
+        let _ = unsafe { CloseHandle(process) };
+        user
     }
 
     /// The SID of the account `process` runs as, as bytes.
@@ -525,6 +689,59 @@ mod tests {
         for leftover in [&name, &stale_name] {
             let _ = std::fs::remove_file(platform::socket_path(leftover));
         }
+    }
+
+    /// A pipe that lets nobody in stands for one of another account.
+    #[cfg(windows)]
+    #[test]
+    fn a_pipe_name_taken_by_another_account_does_not_stop_the_start() {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::Security::{
+            ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
+            SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl,
+        };
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+        use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
+        use windows::core::HSTRING;
+
+        let name = format!("rusty-teams-squat-{}", std::process::id());
+        let squat = || -> HANDLE {
+            let mut nobody = ACL::default();
+            let mut descriptor = SECURITY_DESCRIPTOR::default();
+            let pointer = PSECURITY_DESCRIPTOR((&raw mut descriptor).cast());
+            unsafe {
+                InitializeAcl(&mut nobody, size_of::<ACL>() as u32, ACL_REVISION).unwrap();
+                InitializeSecurityDescriptor(pointer, 1).unwrap();
+                SetSecurityDescriptorDacl(pointer, true, Some(&nobody), false).unwrap();
+            }
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: pointer.0,
+                bInheritHandle: false.into(),
+            };
+            let path = HSTRING::from(format!(r"\\.\pipe\{name}-{}", user_name()));
+            let pipe = unsafe {
+                CreateNamedPipeW(
+                    &path,
+                    PIPE_ACCESS_INBOUND,
+                    PIPE_TYPE_BYTE,
+                    1,
+                    0,
+                    0,
+                    0,
+                    Some(&attributes),
+                )
+            };
+            assert!(!pipe.is_invalid());
+            pipe
+        };
+
+        let squatter = squat();
+        assert_eq!(claim(&name, false, ""), Claim::Primary);
+        assert!(is_running(&name));
+        assert_eq!(claim(&name, false, ""), Claim::Forwarded);
+        unsafe { CloseHandle(squatter) }.unwrap();
+        assert_eq!(claim(&name, false, ""), Claim::Forwarded);
     }
 
     #[test]

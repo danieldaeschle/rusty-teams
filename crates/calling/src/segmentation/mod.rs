@@ -1,7 +1,8 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod embedded;
 pub mod model;
 pub mod runtime;
+pub mod vision;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -269,6 +270,53 @@ impl MaskInference for LadderSegmenter {
     }
 }
 
+/// The best mask this computer can compute: Apple Vision on macOS while it
+/// keeps up, the ONNX ladder everywhere and after that.
+pub enum PreferredSegmenter {
+    #[cfg(target_os = "macos")]
+    Vision(vision::VisionSegmenter),
+    Ladder(LadderSegmenter),
+}
+
+impl PreferredSegmenter {
+    pub fn new(ladder: LadderSegmenter) -> PreferredSegmenter {
+        #[cfg(target_os = "macos")]
+        {
+            PreferredSegmenter::Vision(vision::VisionSegmenter::new(ladder))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            PreferredSegmenter::Ladder(ladder)
+        }
+    }
+}
+
+impl MaskInference for PreferredSegmenter {
+    fn infer(&mut self, frame: I420Buffer) -> Result<Mask> {
+        match self {
+            #[cfg(target_os = "macos")]
+            PreferredSegmenter::Vision(vision) => vision.infer(frame),
+            PreferredSegmenter::Ladder(ladder) => ladder.infer(frame),
+        }
+    }
+
+    fn accelerated(&self) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            PreferredSegmenter::Vision(vision) => vision.accelerated(),
+            PreferredSegmenter::Ladder(ladder) => ladder.accelerated(),
+        }
+    }
+
+    fn model(&self) -> &'static str {
+        match self {
+            #[cfg(target_os = "macos")]
+            PreferredSegmenter::Vision(vision) => vision.model(),
+            PreferredSegmenter::Ladder(ladder) => ladder.model(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::model::Network;
@@ -442,6 +490,25 @@ mod tests {
             devices(true, false),
             [start, (PP_HUMANSEG, Device::Cpu { threads: 2 })]
         );
+    }
+
+    #[test]
+    #[cfg(embedded_onnxruntime)]
+    fn the_embedded_onnx_runtime_loads_and_offers_the_portrait_model() {
+        let path = embedded::onnxruntime_path().expect("embedded onnxruntime extracts");
+        assert!(
+            ort::util::probe(&path).is_some_and(|version| version >= ort::MINOR_VERSION),
+            "{} is too old for API {}",
+            path.display(),
+            ort::MINOR_VERSION
+        );
+        let available = rungs(runtime::environment().is_some(), false);
+        let portrait = available
+            .iter()
+            .find(|rung| rung.spec == model::PP_HUMANSEG)
+            .expect("the portrait model is offered");
+        let loaded = runtime::runner(&portrait.spec, portrait.device);
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
     }
 
     #[test]

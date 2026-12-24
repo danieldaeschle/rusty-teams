@@ -183,6 +183,7 @@ pub(crate) mod frames {
     use crate::user_activity::UserInput;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
+    use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -230,27 +231,29 @@ pub(crate) mod frames {
     use crate::views::post_card::{
         POST_AVATAR_TAG, POST_BODY_TAG, POST_CARD_TAG, POST_FOOTER_AVATAR_TAG,
     };
-    use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
+    use crate::views::proposal_card::{PROPOSAL_BUTTON_AREA, PROPOSAL_CARD, PROPOSAL_VIEW};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
     use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
-        ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
-        OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenSaved,
+        ClearChatFilters, FilterMutedChats, FindInChat, GoBack, GoForward, OpenActivity,
+        OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
+        OpenSaved,
     };
     use crate::views::sidebar::SIDEBAR_SCROLL_DIVIDER;
     use crate::views::sidebar::chat_filter_bar::{
         FILTER_EMPTY_TAG, FILTER_INPUT_TAG, FILTER_PILLS_TAG, FILTER_TAG,
     };
-    use crate::views::sidebar::chat_row_selector;
+    use crate::views::sidebar::{chat_row_selector, section_header_selector};
     use crate::views::status_menu::{OWN_AVATAR_DISC, TITLE_AVATAR_SIZE};
     use crate::views::text_viewer::{
         TEXT_VIEWER_BODY_TAG, TEXT_VIEWER_CLOSE_TAG, TEXT_VIEWER_DOWNLOAD_TAG,
         TEXT_VIEWER_HEADER_TAG, TEXT_VIEWER_NAME_TAG, TEXT_VIEWER_OPEN_TAG, open_text_viewer,
         open_with_text_for_test,
     };
+    use crate::views::thread_post::THREAD_FOOTER_TAG;
     use crate::views::widgets::{
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
@@ -292,10 +295,12 @@ pub(crate) mod frames {
     ];
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
-    use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
+    use crate::views::calendar_picker::{
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
+    };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_SPAN_BUTTON_TAG,
+        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -350,8 +355,8 @@ pub(crate) mod frames {
     const IMPORTANCE_LABEL_INSET_X: f32 = 12.;
     const AGENT_TAGS: [&str; 4] = [
         PROPOSAL_CARD,
-        PROPOSAL_THUMBNAILS,
-        PROPOSAL_BUTTONS,
+        PROPOSAL_VIEW,
+        PROPOSAL_BUTTON_AREA,
         REACTION_PILL,
     ];
     const SETTINGS_TAGS: &[&str] = &[
@@ -808,6 +813,10 @@ pub(crate) mod frames {
         prepare: impl FnOnce(&Entity<AppState>, &mut App),
     ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         cx.update(gpui_kit::init);
+        if agent_api {
+            // The demo's agent server answers from the network thread.
+            cx.executor().allow_parking();
+        }
         cx.update(|cx| {
             crate::theme::apply(cx);
             bind_keys(cx);
@@ -975,6 +984,168 @@ pub(crate) mod frames {
             (kept.tab.as_str(), kept.conversation_id),
             ("activity", None)
         );
+    }
+
+    #[gpui_kit::test]
+    fn back_and_forward_walk_the_visited_places(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let open = |visual: &mut VisualTestContext, selection: Selection| {
+            state.update(visual, |state, cx| state.select(selection, cx));
+            visual.run_until_parked();
+        };
+        let shown = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            let store = state.read_with(visual, |state, _| state.store.clone());
+            let view = reopen_view::load(&store).expect("saved view");
+            (view.tab, view.conversation_id)
+        };
+        let chat = "demo-chat-priya";
+        let channel = "demo-channel-1-1";
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        let at_chat = shown(&mut visual);
+        open(&mut visual, Selection::Channel(channel.to_owned()));
+        let at_channel = shown(&mut visual);
+        assert_eq!(at_channel.1.as_deref(), Some(channel));
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_channel);
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_chat);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual), at_channel);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).0, "calendar");
+        // A new place after going back drops the places ahead.
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        // Saved is not a place: Back closes it and stays on the chat.
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_some()));
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_none()));
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        // Activity without an item opened is no place, as in the Teams web client: Calendar,
+        // Activity, Calendar again, then Back returns to the chat, not to Activity.
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+        visual.simulate_keystrokes("ctrl-1");
+        assert_eq!(shown(&mut visual).0, "activity");
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+        visual.dispatch_action(GoBack);
+        let back = shown(&mut visual);
+        assert_ne!(back.0, "activity");
+        assert_eq!(back.1.as_deref(), Some(chat));
+        // An item for another chat makes Activity a place, also when a later item opens the chat
+        // Activity was entered with: Back returns to the other chat.
+        let other = "demo-chat-jonas";
+        visual.simulate_keystrokes("ctrl-1");
+        assert_eq!(shown(&mut visual).0, "activity");
+        open(&mut visual, Selection::Chat(other.to_owned()));
+        let at_other = shown(&mut visual);
+        assert_eq!(
+            (at_other.0.as_str(), at_other.1.as_deref()),
+            ("activity", Some(other))
+        );
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_other);
+    }
+
+    /// Back that only closes a view on top: the arrow is on with nothing behind, and the channel
+    /// thread below stays open with Forward kept.
+    #[gpui_kit::test]
+    fn back_closes_a_view_on_top_and_keeps_the_thread_below(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let root = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            let posts = store.messages(channel, None, 50).expect("demo posts");
+            let root = posts.iter().find(|post| post.reply_to_id.is_none());
+            root.expect("a demo post").message_id.clone()
+        };
+        let saved = last_view("channels", channel, Some(&root));
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.selection = None;
+                reopen_view::save(&state.store, &saved);
+            })
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let shown = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            let store = state.read_with(visual, |state, _| state.store.clone());
+            reopen_view::load(&store).expect("saved view")
+        };
+        // The start reopened the thread; the saved view is written on the next change.
+        assert_eq!(
+            state.read_with(&visual, |state, _| state.selection.clone()),
+            Some(Selection::Channel(channel.to_owned()))
+        );
+
+        // Nothing behind the thread: the Back arrow still closes Saved.
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        let back = visual
+            .debug_bounds("shell/title-bar/back")
+            .expect("back arrow rendered");
+        visual.simulate_click(back.center(), Default::default());
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_none()));
+
+        let chat = "demo-chat-priya";
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat(chat.to_owned()), cx)
+        });
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        assert_eq!(shown(&mut visual), saved);
+        // Back closes a new chat and keeps the thread, with Forward still to the chat.
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoBack);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual), saved);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        // A new chat opened over Calendar: Back closes it and Calendar stays.
+        visual.dispatch_action(OpenCalendar);
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoBack);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        // Forward with nowhere to go leaves the new chat open.
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoForward);
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.new_chat));
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        // Forward over a new chat closes it and lands on the next place, Calendar.
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoForward);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual).tab, "calendar");
     }
 
     #[gpui_kit::test]
@@ -1667,6 +1838,7 @@ pub(crate) mod frames {
     const TITLE_SEARCH: &str = "shell/title-bar/search";
     const TITLE_NEIGHBOURS: &[&str] = &[
         "shell/title-bar/leading",
+        "shell/title-bar/navigation",
         "shell/title-bar/mode-pill",
         "shell/title-bar/trailing",
         "shell/title-bar/update",
@@ -1723,8 +1895,36 @@ pub(crate) mod frames {
                     describe(search)
                 ));
             }
+            // A narrow title bar may hide the arrows so the search keeps its room.
+            let arrows = visual.debug_bounds("shell/title-bar/navigation");
+            if centered && arrows.is_none() {
+                found.push(format!(
+                    "@{width}x{height}: back and forward were not rendered"
+                ));
+            }
+            if let Some(arrows) = arrows {
+                let leading = visual
+                    .debug_bounds("shell/title-bar/leading")
+                    .expect("leading rendered");
+                if overlaps(arrows, leading) {
+                    found.push(format!(
+                        "@{width}x{height}: arrows {} overlap the leading items {}",
+                        describe(arrows),
+                        describe(leading)
+                    ));
+                }
+                // Teams puts Back and Forward right before the search field.
+                let arrows_to_search = f32::from(search.left() - arrows.right());
+                if !(0. ..=12.).contains(&arrows_to_search) {
+                    found.push(format!(
+                        "@{width}x{height}: arrows end {arrows_to_search:.1} px before the search"
+                    ));
+                }
+            }
             for neighbour in TITLE_NEIGHBOURS {
                 match visual.debug_bounds(neighbour) {
+                    // Checked above: a narrow title bar may hide the arrows.
+                    None if *neighbour == "shell/title-bar/navigation" => {}
                     None => found.push(format!("@{width}x{height}: {neighbour} was not rendered")),
                     Some(bounds) if overlaps(search, bounds) => found.push(format!(
                         "@{width}x{height}: search {} overlaps {neighbour} {}",
@@ -4637,6 +4837,7 @@ pub(crate) mod frames {
 
     const MENU_ITEMS_SCANNED: usize = 40;
     const MENU_CHAT: &str = "demo-chat-release";
+    const MENU_SECTION: &str = "demo-folder-atlas";
     const THEME_SELECT: &str = "settings-theme";
     const CALENDAR_DEFAULT_VIEW_SELECT: &str = "settings-calendar-default-view";
 
@@ -4932,6 +5133,25 @@ pub(crate) mod frames {
             &chat_rows,
             f32::from(MENU_ICON_LABEL_GAP),
         ));
+        visual.simulate_keystrokes("escape");
+        let header: &'static str =
+            Box::leak(section_header_selector(MENU_SECTION).into_boxed_str());
+        collect(&mut visual, Some(header));
+        let header = visual
+            .debug_bounds(header)
+            .expect("section header rendered");
+        visual.simulate_mouse_down(header.center(), MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(header.center(), MouseButton::Right, Default::default());
+        collect(&mut visual, Some(MENU));
+        let section_rows = menu_rows(&mut visual);
+        assert!(
+            section_rows.iter().any(|row| row.icon.is_some()),
+            "section menu shows icons"
+        );
+        found.extend(menu_row_violations(
+            &section_rows,
+            f32::from(MENU_ICON_LABEL_GAP),
+        ));
         let found: Vec<String> = found
             .into_iter()
             .map(|(key, message)| format!("{key}: {message}"))
@@ -5103,6 +5323,170 @@ pub(crate) mod frames {
             f32::from(button.size.width) >= needed,
             "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
         );
+    }
+
+    /// A colleague's calendar stands beside the own one. Both keep readable days in a narrow
+    /// window: the row of calendars scrolls sideways and stays inside the calendar.
+    #[gpui_kit::test]
+    fn a_ticked_colleague_makes_the_calendar_scroll_sideways(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1024.), px(640.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        let bounds = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            visual.debug_bounds(tag).expect(tag)
+        };
+        let panels = bounds(&mut visual, CALENDAR_PANELS_TAG);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width, "one calendar fits");
+
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let person =
+            visual.update(|_, cx| state.read(cx).people_calendars.list.people[0].id.clone());
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(bounds(&mut visual, CALENDAR_PANELS_TAG), panels);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert!(
+            days.size.width > panels.size.width,
+            "{days:?} in {panels:?}"
+        );
+
+        // Merged, everyone shares one grid, which fits.
+        let merge = |visual: &mut VisualTestContext, on: bool| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.update_calendar_prefs(|prefs| prefs.merge_people = on, cx)
+                })
+            });
+            visual.run_until_parked();
+        };
+        merge(&mut visual, true);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+        merge(&mut visual, false);
+
+        // "Show this only" leaves one calendar, which fits again.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.show_only_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert!(!visual.update(|_, cx| state.read(cx).own_calendars_shown()));
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+
+        // The own calendars stay on for the agenda and the reminders. A click on one shows them
+        // again, with the ticks they had.
+        let stored = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let app = cx.global::<AppHandle>().0.clone();
+                store::load_calendar_accounts(&app.read(cx).store)
+            })
+        };
+        let kept = stored(&mut visual);
+        assert!(kept.outlook_selected);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(stored(&mut visual), kept);
+        assert!(visual.update(|_, cx| state.read(cx).calendar_accounts() == kept));
+    }
+
+    /// A list of people that did not load says so in the calendar list, also when there is no
+    /// earlier list to show.
+    #[gpui_kit::test]
+    fn a_failed_list_of_people_shows_in_the_calendar_list(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PEOPLE_FAILED_TAG).is_none());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.people_calendars.list = Default::default();
+                state.people_calendars.list_failed = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_FAILED_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let failed = visual.debug_bounds(PEOPLE_FAILED_TAG).expect("notice");
+        assert!(
+            failed.left() >= pane.left() && failed.right() <= pane.right(),
+            "{failed:?} in {pane:?}"
+        );
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_none());
+
+        // The narrow calendar has no list, so the grid says it.
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// A colleague whose entries are still on their way is marked in every layout: an empty
+    /// calendar would look like free time.
+    #[gpui_kit::test]
+    fn a_colleagues_calendar_says_that_it_is_loading(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PERSON_LOADING_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_none());
+
+        // Ticked, but nothing was loaded for this id.
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let unread = |visual: &mut VisualTestContext, id: &str| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    let person = &mut state.people_calendars.list.people[0];
+                    person.id = id.to_owned();
+                    person.selected = true;
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+        };
+        unread(&mut visual, "unread");
+        collect(&mut visual, Some(PERSON_LOADING_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let row = visual.debug_bounds(PERSON_LOADING_TAG).expect("row mark");
+        assert!(row.left() >= pane.left() && row.right() <= pane.right());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
+
+        // One grid without the list has neither a title nor a row to mark.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.update_calendar_prefs(|prefs| prefs.merge_people = true, cx)
+            })
+        });
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        // The change loaded the demo people again.
+        unread(&mut visual, "unread-again");
+        collect(&mut visual, Some(PEOPLE_LOADING_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each
@@ -5434,6 +5818,62 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_join_button_becomes_back_to_meeting_after_joining(cx: &mut TestAppContext) {
+        use crate::views::call_controls::{HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG};
+        const JOINED: &str = "demo-chat-meeting-standup";
+        const OTHER: &str = "demo-chat-meeting-retro";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (call_handle, _control) = calling::call_channel();
+        for width in [1280., 760.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            for (joined, chat, shown, hidden) in [
+                (false, JOINED, HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG),
+                (true, OTHER, HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG),
+                (true, JOINED, HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG),
+            ] {
+                visual.update(|_, cx| {
+                    state.update(cx, |state, cx| {
+                        state.call = joined.then(|| {
+                            crate::call::ActiveCall::new(
+                                1,
+                                crate::call::CallModel::meeting("Standup", false),
+                                call_handle.commands.clone(),
+                                Some(JOINED.into()),
+                                call_handle.video.clone(),
+                            )
+                        });
+                        state.select(Selection::Chat(chat.to_owned()), cx);
+                        cx.notify();
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                assert!(visual.debug_bounds(shown).is_some(), "{chat} at {width}");
+                assert!(visual.debug_bounds(hidden).is_none(), "{chat} at {width}");
+            }
+            // The same chat stays open while the call ends and starts again.
+            let mut away = None;
+            for shown in [HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG] {
+                visual.update(|_, cx| {
+                    state.update(cx, |state, cx| {
+                        std::mem::swap(&mut state.call, &mut away);
+                        cx.emit(crate::app_state::AppEvent::Call);
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                assert!(visual.debug_bounds(shown).is_some(), "at {width}");
+            }
+            let button = visual.debug_bounds(HEADER_BACK_TO_MEETING_TAG).unwrap();
+            assert!(button.right() <= px(width));
+            visual.simulate_click(button.center(), Default::default());
+            visual.update(|_, cx| {
+                let raised = state.read(cx).raise_call_window;
+                assert!(raised, "at {width}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn channels_show_no_pin_banner_like_teams(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -5458,6 +5898,49 @@ pub(crate) mod frames {
         });
         collect(&mut visual, Some(awaited));
         visual
+    }
+
+    #[gpui_kit::test]
+    fn a_threads_channel_keeps_its_composer_below_the_posts_whatever_the_order(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::NewestFirst, cx);
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.top() >= timeline.bottom());
+    }
+
+    #[gpui_kit::test]
+    fn the_footer_of_a_threads_post_opens_its_thread(cx: &mut TestAppContext) {
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        assert!(visual.debug_bounds(POST_CARD_TAG).is_none());
+        assert!(visual.debug_bounds(composer_tag).is_some());
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
+        visual.simulate_click(footer.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
+        assert!(visual.debug_bounds(composer_tag).is_none());
     }
 
     #[gpui_kit::test]
@@ -6073,6 +6556,106 @@ pub(crate) mod frames {
         call_window.update(|_, cx| app.update(cx, |state, cx| state.set_call_share_menu(true, cx)));
         collect(&mut call_window, Some(SHARE_SOUND_ROW));
         (call_window, app)
+    }
+
+    const SHARE_ENTIRE_SCREEN_ROW: &str = "popup-menu/item-4/label";
+
+    /// How the user answers whether to present in place of somebody else.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Reply {
+        Click(&'static str),
+        Enter,
+        /// Clicks "present" after somebody else took over, and again on the new question.
+        ClickAfterAChange,
+    }
+
+    /// Picks "entire screen" while `presenter` shares, answers the question with `answer`, and
+    /// returns whether a share started.
+    fn share_over(cx: &mut TestAppContext, presenter: Option<&str>, answer: Option<Reply>) -> bool {
+        let (mut call_window, app) = open_share_menu(cx, false);
+        let (handle, mut control) = call_channel();
+        call_window.update(|_, cx| {
+            app.update(cx, |state, _| {
+                let call = state.call.as_mut().unwrap();
+                call.commands = handle.commands.clone();
+                call.model
+                    .apply(CallUpdate::ScreenShare(presenter.map(str::to_owned)));
+            })
+        });
+        let mut started = || {
+            std::iter::from_fn(|| control.try_recv_command())
+                .any(|command| matches!(command, calling::CallCommand::StartPortalShare(_)))
+        };
+        let screen = row(&mut call_window, SHARE_ENTIRE_SCREEN_ROW);
+        call_window.simulate_click(screen.center(), Default::default());
+        collect(&mut call_window, answer.map(|_| PRESENT_INSTEAD_TAG));
+        let asked = call_window.debug_bounds(PRESENT_INSTEAD_TAG).is_some();
+        assert_eq!(asked, answer.is_some());
+        if let Some(answer) = answer {
+            assert!(!started(), "the share started before the answer");
+            let click = |window: &mut VisualTestContext, tag| {
+                let button = row(window, tag);
+                window.simulate_click(button.center(), Default::default());
+            };
+            match answer {
+                Reply::Click(tag) => click(&mut call_window, tag),
+                Reply::Enter => call_window.simulate_keystrokes("enter"),
+                Reply::ClickAfterAChange => {
+                    call_window.update(|_, cx| {
+                        app.update(cx, |state, _| {
+                            let call = state.call.as_mut().unwrap();
+                            call.model
+                                .apply(CallUpdate::ScreenShare(Some("8:orgid:unknown-2".into())));
+                        })
+                    });
+                    click(&mut call_window, PRESENT_INSTEAD_TAG);
+                    collect(&mut call_window, Some(PRESENT_INSTEAD_TAG));
+                    assert!(!started(), "nobody asked about the new presenter");
+                    click(&mut call_window, PRESENT_INSTEAD_TAG);
+                }
+            }
+            collect(&mut call_window, None);
+            assert!(call_window.debug_bounds(PRESENT_INSTEAD_TAG).is_none());
+        }
+        started()
+    }
+
+    #[gpui_kit::test]
+    fn sharing_starts_at_once_while_nobody_presents(cx: &mut TestAppContext) {
+        assert!(share_over(cx, None, None));
+    }
+
+    #[gpui_kit::test]
+    fn sharing_over_a_presenter_starts_after_a_yes(cx: &mut TestAppContext) {
+        assert!(share_over(
+            cx,
+            Some("8:orgid:guard-1"),
+            Some(Reply::Click(PRESENT_INSTEAD_TAG))
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn enter_says_yes_to_sharing_over_a_presenter(cx: &mut TestAppContext) {
+        assert!(share_over(cx, Some("8:orgid:guard-1"), Some(Reply::Enter)));
+    }
+
+    #[gpui_kit::test]
+    fn a_new_presenter_is_asked_about_again(cx: &mut TestAppContext) {
+        assert!(share_over(
+            cx,
+            // Not in the roster, so both presenters are called "Someone".
+            Some("8:orgid:unknown-1"),
+            Some(Reply::ClickAfterAChange)
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn sharing_over_a_presenter_can_be_cancelled(cx: &mut TestAppContext) {
+        assert!(!share_over(
+            cx,
+            Some("8:orgid:guard-1"),
+            Some(Reply::Click(PRESENT_CANCEL_TAG))
+        ));
     }
 
     fn row(window: &mut VisualTestContext, path: &'static str) -> Bounds<Pixels> {
@@ -7095,6 +7678,198 @@ pub(crate) mod frames {
             .map(|(key, message)| format!("compact:{key}: {message}"))
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn out_of_office_opens_from_status_dialog_and_general_settings(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.request_status_message(cx));
+        });
+        collect(&mut visual, Some("status-message-schedule-oof"));
+        let schedule_link = visual
+            .debug_bounds("status-message-schedule-oof")
+            .expect("schedule out of office link in status message dialog");
+        visual.simulate_click(schedule_link.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+        assert!(
+            visual.debug_bounds("out-of-office-form").is_some(),
+            "out of office dialog opened from status message dialog"
+        );
+        let cancel = visual
+            .debug_bounds("out-of-office-cancel")
+            .expect("cancel button");
+        visual.simulate_click(cancel.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::General, cx)
+            });
+        });
+        collect(&mut visual, Some(SETTINGS_BODY));
+        let settings_body = visual.debug_bounds(SETTINGS_BODY).expect("settings body");
+        visual.simulate_event(ScrollWheelEvent {
+            position: settings_body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+            ..Default::default()
+        });
+        collect(&mut visual, Some("settings-out-of-office"));
+        let settings_button = visual
+            .debug_bounds("settings-out-of-office")
+            .expect("out of office button in General settings");
+        visual.simulate_click(settings_button.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+        assert!(
+            visual.debug_bounds("out-of-office-form").is_some(),
+            "out of office dialog opened from General settings"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds("out-of-office-error").is_none(),
+            "Save is off while there is no reply to send"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        visual.simulate_input("Out for vacation");
+
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+        let saved = state.read_with(&visual, |state, _| {
+            (
+                state.out_of_office.clone(),
+                state.own_status.out_of_office,
+                state.own_status.out_of_office_note.clone(),
+            )
+        });
+        assert!(
+            saved
+                .0
+                .as_ref()
+                .is_some_and(|oof| oof.enabled && !oof.scheduled)
+        );
+        assert!(saved.1);
+        assert_eq!(saved.2.as_deref(), Some("Out for vacation"));
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let entry = state
+                    .profiles
+                    .entry(crate::demo::DEMO_USER_ID.to_owned())
+                    .or_default();
+                entry.fetching = true;
+                entry.profile =
+                    crate::demo_profiles::profile(crate::demo::DEMO_USER_ID).map(Arc::new);
+                state.open_profile_card(crate::demo::DEMO_USER_ID, point(px(600.), px(200.)), cx);
+            });
+        });
+        collect(&mut visual, Some("profile-status"));
+        assert!(visual.debug_bounds("profile-status").is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("profile-status").is_none());
+
+        let future_start = chrono::Utc::now() + chrono::Duration::hours(24);
+        let future_end = future_start + chrono::Duration::hours(24);
+        visual.update(|_, cx| {
+            state.update(cx, |state, _| {
+                if let Some(oof) = &mut state.out_of_office {
+                    oof.start = future_start;
+                    oof.end = future_end;
+                }
+            });
+        });
+        let settings_button = visual
+            .debug_bounds("settings-out-of-office")
+            .expect("out of office button still reachable in General settings");
+        visual.simulate_click(settings_button.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+
+        let outside_org = visual
+            .debug_bounds("out-of-office-outside-org")
+            .expect("outside organization checkbox");
+        let scheduled = visual
+            .debug_bounds("out-of-office-scheduled")
+            .expect("scheduled checkbox");
+        assert!(
+            outside_org.top() < scheduled.top(),
+            "outside organization ({outside_org:?}) must appear above scheduled ({scheduled:?})"
+        );
+        visual.simulate_click(outside_org.center(), Default::default());
+        collect(&mut visual, None);
+        let scheduled = visual
+            .debug_bounds("out-of-office-scheduled")
+            .expect("scheduled checkbox");
+        visual.simulate_click(scheduled.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-all-outside"));
+
+        visual.simulate_resize(size(px(640.), px(480.)));
+        let compact_tags = collect(&mut visual, Some("out-of-office-all-outside"));
+        let compact_window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(640.), px(480.)),
+        };
+        let found: Vec<_> = violations(&compact_tags, compact_window, &GUARDED)
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("title-bar"))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "layout violations at 640x480 with expanded out of office dialog: {found:?}"
+        );
+        let dialog0 = visual.debug_bounds("dialog-0").expect("dialog bounds");
+        assert!(
+            dialog0.right() <= compact_window.right() + px(TOLERANCE)
+                && dialog0.bottom() <= compact_window.bottom() + px(TOLERANCE),
+            "dialog {dialog0:?} overflows 640x480 window {compact_window:?}"
+        );
+
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+        let scheduled_saved = state.read_with(&visual, |state, _| {
+            (
+                state.out_of_office.clone(),
+                state.own_status.out_of_office,
+                state.own_status.out_of_office_note.clone(),
+            )
+        });
+        assert!(scheduled_saved.0.as_ref().is_some_and(|oof| {
+            oof.enabled
+                && oof.send_outside_org
+                && oof.scheduled
+                && oof.internal_message == "Out for vacation"
+        }));
+        assert!(!scheduled_saved.1);
+        assert_eq!(scheduled_saved.2, None);
     }
 }
 

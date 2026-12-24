@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Image, ImageFormat};
 use store::{ChatRecord, MessageImportance, Store, is_bot_id};
 
-use teams_core::{Activity, Availability, ChatSectionSettings, FolderChange, is_notes_chat};
+use teams_core::{
+    Activity, Availability, ChatSectionSettings, FolderChange, FolderSort, is_notes_chat,
+};
 use tokio::sync::oneshot;
 
 use crate::avatar_image::AvatarPhoto;
@@ -44,6 +46,8 @@ pub struct FolderInfo {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: Option<bool>,
+    /// Section menu > Sort. Only Favorites and custom sections offer it.
+    pub sort: FolderSort,
     pub conversation_ids: Vec<String>,
 }
 
@@ -145,6 +149,7 @@ pub struct Directory {
     pub activity: HashMap<String, Activity>,
     pub off_work: HashSet<String>,
     pub hide_offline_badge: HashSet<String>,
+    pub device_types: HashMap<String, String>,
     pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
@@ -424,6 +429,22 @@ impl Directory {
         }
     }
 
+    pub fn set_device_type(&mut self, user_id: &str, device_type: Option<String>) -> bool {
+        match device_type {
+            Some(device_type) if !device_type.is_empty() => {
+                self.device_types
+                    .insert(user_id.to_owned(), device_type.clone())
+                    .as_deref()
+                    != Some(device_type.as_str())
+            }
+            _ => self.device_types.remove(user_id).is_some(),
+        }
+    }
+
+    pub fn device_type(&self, user_id: &str) -> Option<&str> {
+        self.device_types.get(user_id).map(String::as_str)
+    }
+
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
         let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
             "Teams is off".to_owned()
@@ -697,6 +718,7 @@ impl Directory {
                         name: name.clone(),
                         kind: FolderKind::UserCreated,
                         expanded: None,
+                        sort: FolderSort::Custom,
                         conversation_ids: Vec::new(),
                     },
                 );
@@ -721,11 +743,19 @@ impl Directory {
                     self.folders.insert(target, moved);
                 }
             }
+            FolderChange::Sort { folder_id, sort } => {
+                if let Some(index) = position(&self.folders, folder_id) {
+                    self.folders[index].sort = *sort;
+                }
+            }
         }
     }
 }
 
 pub const PENDING_FOLDER_PREFIX: &str = "pending-section:";
+
+/// The empty Favorites shown before the first folder read; it is not a folder on the server.
+pub const FAVORITES_PLACEHOLDER_ID: &str = "favorites";
 
 pub fn is_pending_folder(folder_id: &str) -> bool {
     folder_id.starts_with(PENDING_FOLDER_PREFIX)
@@ -842,6 +872,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         .map(|record| FolderInfo {
             kind: folder_kind(&record.kind),
             expanded: Some(record.expanded),
+            sort: FolderSort::of(record.sort_type.as_deref()),
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
@@ -851,10 +882,11 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         return stored;
     }
     vec![FolderInfo {
-        id: "favorites".to_owned(),
+        id: FAVORITES_PLACEHOLDER_ID.to_owned(),
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
+        sort: FolderSort::Custom,
         conversation_ids: Vec::new(),
     }]
 }
@@ -1280,6 +1312,7 @@ mod tests {
             name: id.into(),
             kind,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
         }
     }
@@ -1381,6 +1414,12 @@ mod tests {
         };
         directory.apply_folder_change(&rename, "");
         assert_eq!(directory.folders[2].name, "Job");
+        let sort = FolderChange::Sort {
+            folder_id: "work".into(),
+            sort: FolderSort::MostRecent,
+        };
+        directory.apply_folder_change(&sort, "");
+        assert_eq!(directory.folders[2].sort, FolderSort::MostRecent);
         let delete = FolderChange::Delete {
             folder_id: "work".into(),
         };

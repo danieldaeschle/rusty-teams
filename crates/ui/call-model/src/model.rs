@@ -31,6 +31,13 @@ use super::view_settings::{CallLayout, ViewSettings};
 pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
+const LIVE_PREFIX: &str = "8:live:";
+
+pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
+    mri.strip_prefix(ORGID_PREFIX)
+        .or_else(|| mri.strip_prefix(LIVE_PREFIX))
+        .map(str::to_owned)
+}
 const BOT_PREFIX: &str = "28:";
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
@@ -218,7 +225,7 @@ impl Tile {
     pub fn invited(mri: &str, name: &str) -> Tile {
         Tile {
             mri: mri.to_owned(),
-            user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+            user_id: user_id_from_mri(mri),
             name: name.to_owned(),
             muted: false,
             on_hold: false,
@@ -868,6 +875,31 @@ impl CallModel {
         ahead.min(remote_cells)
     }
 
+    fn rename_tile_mri(&mut self, old: &str, new: &str) {
+        if self.pinned.as_deref() == Some(old) {
+            self.pinned = Some(new.to_owned());
+        }
+        if self.fitted.remove(old) {
+            self.fitted.insert(new.to_owned());
+        }
+        if self.screen_sharer.as_deref() == Some(old) {
+            self.screen_sharer = Some(new.to_owned());
+        }
+        if self.stage_speaker.as_deref() == Some(old) {
+            self.stage_speaker = Some(new.to_owned());
+        }
+        for mri in &mut self.speaking_mris {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+        for mri in &mut self.recent_speakers {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+    }
+
     fn apply_roster(&mut self, entries: &[RosterEntry]) {
         let own_entry = entries
             .iter()
@@ -881,17 +913,25 @@ impl CallModel {
             self.organizer = entry.organizer;
             self.own_role = entry.role;
         }
+        let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
-            .filter(|entry| Some(&entry.mri) != self.own_mri.as_ref())
+            .filter(|entry| Some(&entry.mri) != own_mri.as_ref())
         {
             let state = if entry.in_lobby {
                 TileState::InLobby
             } else {
                 TileState::Present
             };
-            match self.tiles.iter_mut().find(|tile| tile.mri == entry.mri) {
-                Some(tile) => {
+            let entry_user_id = user_id_from_mri(&entry.mri);
+            let matched_index = self.tiles.iter().position(|tile| {
+                tile.mri == entry.mri || (entry_user_id.is_some() && tile.user_id == entry_user_id)
+            });
+            match matched_index {
+                Some(index) => {
+                    let tile = &mut self.tiles[index];
+                    let old_mri = (tile.mri != entry.mri)
+                        .then(|| std::mem::replace(&mut tile.mri, entry.mri.clone()));
                     tile.state = state;
                     tile.muted = entry.muted;
                     tile.on_hold = entry.on_hold;
@@ -903,11 +943,14 @@ impl CallModel {
                     if tile.name.is_empty() {
                         tile.name = entry.display_name.clone();
                     }
+                    if let Some(old_mri) = old_mri {
+                        self.rename_tile_mri(&old_mri, &entry.mri);
+                    }
                 }
                 None if entry.mri.starts_with(BOT_PREFIX) => {}
                 None => self.tiles.push(Tile {
                     mri: entry.mri.clone(),
-                    user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+                    user_id: user_id_from_mri(&entry.mri),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
                     on_hold: entry.on_hold,
@@ -924,8 +967,12 @@ impl CallModel {
         if self.kind == CallKind::Direct && self.present_others() > 1 {
             self.kind = CallKind::Group;
         }
-        let own_mri = self.own_mri.clone();
-        let listed = |mri: &str| entries.iter().any(|entry| entry.mri == mri);
+        let listed = |mri: &str| {
+            let mri_user = user_id_from_mri(mri);
+            entries.iter().any(|entry| {
+                entry.mri == mri || (mri_user.is_some() && user_id_from_mri(&entry.mri) == mri_user)
+            })
+        };
         if self
             .pinned
             .as_deref()
@@ -1130,18 +1177,43 @@ impl CallModel {
         })
     }
 
-    pub fn sharing_label(&self) -> Option<String> {
-        let sharer = self.screen_sharer.as_ref()?;
-        let name = self
-            .tiles
+    /// The name of [`Self::presenter_to_replace_mri`]. Two people can have the same one.
+    pub fn presenter_to_replace(&self) -> Option<String> {
+        self.presenter_to_replace_mri()
+            .map(|presenter| self.presenter_name(presenter))
+    }
+
+    /// Whoever a share started now would replace. `None` while nobody else presents, and while we
+    /// present ourselves: then it only switches the source.
+    pub fn presenter_to_replace_mri(&self) -> Option<&str> {
+        if self.local_share_source.is_some() {
+            return None;
+        }
+        let content = self
+            .whiteboard
+            .as_ref()
+            .and_then(|share| share.presenter.as_ref())
+            .filter(|presenter| Some(*presenter) != self.own_mri.as_ref());
+        self.screen_sharer.as_ref().or(content).map(String::as_str)
+    }
+
+    fn presenter_name(&self, presenter: &str) -> String {
+        let user = user_id_from_mri(presenter);
+        self.tiles
             .iter()
-            .find(|tile| &tile.mri == sharer)
+            .find(|tile| {
+                tile.mri == presenter || (user.is_some() && user_id_from_mri(&tile.mri) == user)
+            })
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
             .map_or_else(
                 || app_base::ui_locale::tr("calls.model.someone"),
                 str::to_owned,
-            );
+            )
+    }
+
+    pub fn sharing_label(&self) -> Option<String> {
+        let name = self.presenter_name(self.screen_sharer.as_ref()?);
         Some(app_base::ui_locale::tr_with(
             "calls.model.is_sharing",
             &[("name", name.as_str())],
@@ -2680,6 +2752,55 @@ mod tests {
         assert_eq!(model.whiteboard_url(), None);
         model.apply(CallUpdate::Whiteboard(None));
         assert_eq!(model.whiteboard_label(), None);
+    }
+
+    #[test]
+    fn only_a_share_of_somebody_else_is_replaced() {
+        let mut model = meeting_with_me();
+        let own = model.own_mri.clone().expect("own identity");
+        model.apply(CallUpdate::Roster(vec![entry(
+            "8:orgid:ana",
+            "Ana",
+            false,
+            false,
+        )]));
+        assert_eq!(model.presenter_to_replace(), None, "nobody presents");
+
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:ana".into())));
+        assert_eq!(model.presenter_to_replace().as_deref(), Some("Ana"));
+        model.apply(CallUpdate::LocalShare(Some(ShareSource {
+            id: 1,
+            kind: calling::ShareKind::Screen,
+            title: "Screen".into(),
+        })));
+        assert_eq!(
+            model.presenter_to_replace(),
+            None,
+            "only the source changes"
+        );
+        model.apply(CallUpdate::LocalShare(None));
+        model.apply(CallUpdate::ScreenShare(None));
+        assert_eq!(model.presenter_to_replace(), None, "Ana stopped");
+
+        let content = |presenter: Option<&str>| {
+            CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s".into(),
+                presenter: presenter.map(str::to_owned),
+                subject: "Whiteboard".into(),
+                url: None,
+                whiteboard: true,
+            }))
+        };
+        model.apply(content(Some("8:orgid:ana")));
+        assert_eq!(model.presenter_to_replace().as_deref(), Some("Ana"));
+        model.apply(content(Some(&own)));
+        assert_eq!(model.presenter_to_replace(), None, "our own whiteboard");
+        model.apply(content(None));
+        assert_eq!(
+            model.presenter_to_replace(),
+            None,
+            "the call would not replace it"
+        );
     }
 
     #[test]

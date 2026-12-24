@@ -17,9 +17,13 @@ Options were: sign out inside the page (Teams' own sign-out or the Microsoft log
 
 - "Sign out" sits at the top right of the account card, where Teams has it. It asks first, because it also removes things only this device has (drafts, local settings).
 - Confirming hangs up a call, leaves a `sign-out-pending` marker in the data folder and restarts.
-- The next start sees the marker before it opens the store, the org list or the sign-in browser. It reads the CalDAV accounts of every org cache and removes their passwords from the OS keyring. It stops a sign-in browser that is still running, killing it when it does not close. Then it removes both browser profiles (`rusty-teams-chrome`, `rusty-teams-firefox`) with their mode and MCAS files, the WebView2 folder on Windows, every org's cache database, `orgs.json`, and the image and banner caches, and starts like a first start with the sign-in.
-- When the browser does not stop, nothing is removed. When the browser does not stop or a file cannot be removed within 10 seconds, the marker stays, the window says the sign-out did not finish, and the next start tries again, for at most three starts. Failures go to the diagnostics log.
+- The next start sees the marker before it opens the store, the org list or the sign-in browser, and removes the account in this order:
+  1. It ends the session. On Linux and macOS it stops a sign-in browser that is still running, killing it when it does not close. On Windows it renames the WebView2 folders of both contexts (`WebView2.removing`), all or none, which Windows refuses while a file in them is open. When this fails, nothing is removed, because the session would sign the app back in without its local data.
+  2. It reads the CalDAV accounts of every org cache and removes their passwords from the OS keyring.
+  3. It removes every org's cache database, `orgs.json`, the image and banner caches, and what held the session: both browser profiles (`rusty-teams-chrome`, `rusty-teams-firefox`) with their mode and MCAS files, or the renamed WebView2 folders. Then it starts like a first start with the sign-in.
+- When the session does not end or a file cannot be removed within 10 seconds, the marker stays, the window says the sign-out did not finish, and the next start tries again, for at most three starts. When only a renamed WebView2 folder is left, the next starts remove that folder alone, so a sign-in made since then stays. Failures go to the diagnostics log.
 - The cold-start prompt asks for a narrower sign-out when another work email than the signed-in account's was typed. It keeps the personal context and then signs in with the typed email ([ADR 0031](0031-teams-free-path.md)).
+- Since 2026-12-23 a personal email that starts in the work window asks for it too (ADR 0031).
 - Sign out is refused with a notice in demo mode and when the app runs with `--database` or `--endpoint`, whose cache or browser it does not own.
 
 ## Consequences

@@ -29,8 +29,10 @@ pub mod demo;
 pub mod demo_meetings;
 pub mod demo_profiles;
 pub mod download_actions;
+mod draft_sync;
 pub mod emoji;
 pub mod external_browser;
+mod folder_login;
 pub mod forward_selection;
 pub mod google_calendar_sync;
 pub mod google_oauth_client;
@@ -44,6 +46,7 @@ pub mod notice;
 pub mod notify;
 pub mod org_actions;
 pub mod org_watch;
+pub mod out_of_office;
 pub mod outbox;
 pub mod outgoing;
 pub mod own_status;
@@ -64,6 +67,7 @@ pub mod restorable_deletes;
 pub mod rows;
 pub mod scheduled;
 pub mod scheduled_rows;
+pub mod search_page;
 pub mod section_actions;
 pub mod settings_section;
 pub mod share_outlook;
@@ -88,7 +92,7 @@ pub mod webview_sign_in;
 pub mod work_sign_out;
 
 use app_base::{
-    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support,
+    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support, wake,
 };
 use app_demo::{demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap};
 #[cfg(windows)]

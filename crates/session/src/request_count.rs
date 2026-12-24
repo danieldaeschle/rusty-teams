@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Checked in order: the first marker found in the URL names the family.
-const FAMILIES: [(&str, &str); 9] = [
+const FAMILIES: [(&str, &str); 16] = [
     ("/conversationFolders", "csa folders"),
     ("/pinnedChannels", "csa pinned channels"),
     ("/api/csa/", "csa other"),
@@ -13,6 +13,13 @@ const FAMILIES: [(&str, &str); 9] = [
     ("/users/ME/properties", "chatsvc user properties"),
     ("/messages", "messages"),
     ("/users/ME/conversations?", "chatsvc chat list"),
+    ("/users/ME/drafts", "chatsvc drafts"),
+    ("/consumptionhorizons", "chatsvc read receipts"),
+    ("/v1/threads/", "chatsvc threads"),
+    ("/properties?name=consumptionhorizon", "chatsvc read marks"),
+    ("/rcmetadata", "chatsvc post metadata"),
+    ("/properties?name=", "chatsvc conversation settings"),
+    ("/v1/users/ME/conversations/", "chatsvc conversations"),
     ("/api/chatsvc/", "chatsvc other"),
     ("graph.microsoft.com", "graph other"),
 ];
@@ -101,7 +108,23 @@ mod tests {
             family(&format!(
                 "{CHATSVC}/conversations/19%3Aa%40thread.v2/properties?name=favorite"
             )),
-            "chatsvc other"
+            "chatsvc conversation settings"
+        );
+        assert_eq!(
+            family(&format!(
+                "{CHATSVC}/conversations/19%3Aa%40thread.v2?view=msnp24Equivalent"
+            )),
+            "chatsvc conversations"
+        );
+        assert_eq!(
+            family(
+                "https://teams.cloud.microsoft/api/chatsvc/emea/v1/threads/19%3Aa/consumptionhorizons"
+            ),
+            "chatsvc read receipts"
+        );
+        assert_eq!(
+            family(&format!("{CHATSVC}/drafts?pageSize=200")),
+            "chatsvc drafts"
         );
         assert_eq!(family("https://graph.microsoft.com/v1.0/me"), "graph other");
         assert_eq!(

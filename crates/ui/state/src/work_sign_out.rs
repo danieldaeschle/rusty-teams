@@ -1,4 +1,4 @@
-//! The sign-out of the work account that another work email at the cold-start prompt asks for
+//! The sign-out of the work account that another email at the cold-start prompt asks for
 //! (ADR 0031). It has a file of its own beside `sign-out-pending`: a build that does not know the
 //! file ignores it, where it would read any other text in that marker as a sign-out of both
 //! contexts (ADR 0058).

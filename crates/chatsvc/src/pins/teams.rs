@@ -12,6 +12,7 @@ const TEAMS_QUERY: &str = "isPrefetch=false&enableMembershipSummary=true";
 const WIKI_DEFINITION_ID: &str = "com.microsoft.teamspace.tab.wiki";
 const TAB_URL_KEYS: [&str; 3] = ["websiteUrl", "componentUrl", "url"];
 const OWNER_ROLE: i64 = 2;
+const THREADS_MODALITY: &str = "Conversational";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelTab {
@@ -30,6 +31,8 @@ pub struct ChannelLayout {
     pub notifications: Option<ChannelNotifications>,
     pub followed: bool,
     pub substrate_group_id: Option<String>,
+    /// From Teams' `modality`, not Graph's `layoutType`, which comes back empty.
+    pub threaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -248,6 +251,8 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
                             .get("substrateGroupId")
                             .and_then(Value::as_str)
                             .map(str::to_owned),
+                        threaded: channel.get("modality").and_then(Value::as_str)
+                            == Some(THREADS_MODALITY),
                     })
                 })
                 .collect()
@@ -403,6 +408,7 @@ mod tests {
                     notifications: None,
                     followed: false,
                     substrate_group_id: None,
+                    threaded: false,
                 },
                 ChannelLayout {
                     channel_id: "19:b@thread.tacv2".into(),
@@ -412,6 +418,7 @@ mod tests {
                     notifications: None,
                     followed: false,
                     substrate_group_id: None,
+                    threaded: false,
                 },
             ]
         );
@@ -495,6 +502,24 @@ mod tests {
     #[test]
     fn a_channel_without_tabs_has_none() {
         assert!(parse_channel_tabs(&json!({"id": "19:a@thread.tacv2"})).is_empty());
+    }
+
+    #[test]
+    fn a_conversational_modality_marks_a_threads_channel() {
+        let body = json!({"teams": [
+            {"id": "19:a@thread.tacv2", "channels": [
+                {"id": "19:a1", "modality": "Conversational"},
+                {"id": "19:a2"},
+                {"id": "19:a3", "modality": "Other"},
+                {"id": "19:a4", "modality": null}
+            ]}
+        ]});
+        let threaded: Vec<bool> = parse_team_layout(&body).unwrap()[0]
+            .channels
+            .iter()
+            .map(|channel| channel.threaded)
+            .collect();
+        assert_eq!(threaded, [true, false, false, false]);
     }
 
     #[test]

@@ -161,6 +161,7 @@ mod tests {
         let end = start + Duration::minutes(30);
         let schedule = |email: &str, offset: i64, error: Option<&str>| PersonSchedule {
             email: email.into(),
+            items: Vec::new(),
             busy: vec![BusyTime {
                 start: start + Duration::minutes(offset),
                 end: end + Duration::minutes(offset),

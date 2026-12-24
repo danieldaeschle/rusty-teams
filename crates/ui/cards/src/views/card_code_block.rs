@@ -12,7 +12,6 @@ use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const COLLAPSED_LINES: usize = 10;
-const CODE_TEXT_SIZE: f32 = 12.5;
 const CODE_LINE_HEIGHT: f32 = 1.45;
 const CODE_RADIUS: f32 = 6.;
 const CODE_PADDING: f32 = 8.;
@@ -71,7 +70,7 @@ pub(super) fn code_block_view(
                 .py(px(HEADER_PADDING_Y))
                 .border_b_1()
                 .border_color(theme::code_header_border())
-                .text_size(px(11.5))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(block.language.clone().unwrap_or_default())
                 .child(
@@ -94,7 +93,7 @@ pub(super) fn code_block_view(
                 .w_full()
                 .p(px(CODE_PADDING))
                 .font_family(context.cx.theme().mono_font_family.clone())
-                .text_size(px(CODE_TEXT_SIZE))
+                .text_size(theme::text_small())
                 .line_height(relative(CODE_LINE_HEIGHT))
                 .children(lines.iter().take(shown).enumerate().map(
                     |(offset, (line, line_highlights))| {
@@ -138,7 +137,7 @@ pub(super) fn code_block_view(
                     .py(px(HEADER_PADDING_Y))
                     .border_t_1()
                     .border_color(theme::code_header_border())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::accent_text())
                     .cursor_pointer()
                     .hover(|footer| footer.bg(theme::row_hover()))

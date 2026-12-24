@@ -32,6 +32,7 @@ use super::call_organizer::{
     spotlight_chip, with_tile_menu,
 };
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
+use super::call_share_prompt::{ShareStart, start_share};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, on_tool_click,
@@ -139,7 +140,7 @@ fn hand_badge(position: usize, own: bool) -> Div {
         .rounded_full()
         .bg(theme::amber())
         .text_color(hsla(0., 0., 0.08, 1.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .child(if own {
             tr("calls.chrome.hand_raised")
@@ -163,7 +164,7 @@ fn compact_hand_badge(position: usize, own: bool) -> Div {
         .rounded_full()
         .bg(theme::amber())
         .text_color(text)
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(IconName::Hand, 11., text))
         .when(!own, |badge| badge.child(position.to_string()))
@@ -482,7 +483,7 @@ fn tile(
                 div()
                     .max_w_full()
                     .truncate()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name.to_owned()),
             )
@@ -721,7 +722,7 @@ fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
             .when(!camera_on, |row| {
                 row.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(tr("calls.chrome.camera_on_first")),
                 )
@@ -854,7 +855,7 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
                     .rounded_full()
                     .bg(hsla(0., 0., 0., NAME_PLATE_BACKGROUND))
                     .text_color(theme::white())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .child(push_to_talk_hint()),
             )
             .into_any_element()
@@ -894,19 +895,27 @@ fn share_items(
         return popup
             .item(
                 PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
-                    move |_, _, cx| {
-                        screen_app.update(cx, |state, cx| {
-                            state.start_portal_share(ShareKind::Screen, cx)
-                        })
+                    move |_, window, cx| {
+                        start_share(
+                            &screen_app,
+                            ShareStart::Portal(ShareKind::Screen),
+                            window,
+                            cx,
+                        )
                     },
                 ),
             )
             .item(
-                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(move |_, _, cx| {
-                    window_app.update(cx, |state, cx| {
-                        state.start_portal_share(ShareKind::Window, cx)
-                    })
-                }),
+                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(
+                    move |_, window, cx| {
+                        start_share(
+                            &window_app,
+                            ShareStart::Portal(ShareKind::Window),
+                            window,
+                            cx,
+                        )
+                    },
+                ),
             );
     }
     let screens = model.screens();
@@ -923,8 +932,8 @@ fn share_items(
         let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        popup = popup.item(item.on_click(move |_, window, cx| {
+            start_share(&app, ShareStart::Source(source.clone()), window, cx)
         }));
     }
     popup = popup.separator().item(PopupMenuItem::label(tr(
@@ -939,8 +948,8 @@ fn share_items(
         let item = share_source_item(label, app, source, IconName::AppWindow, WINDOW_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        popup = popup.item(item.on_click(move |_, window, cx| {
+            start_share(&app, ShareStart::Source(source.clone()), window, cx)
         }));
     }
     popup
@@ -1069,7 +1078,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
             .justify_center()
             .bg(theme::accent())
             .text_color(theme::on_accent())
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon(IconName::ScreenShare, 16., theme::on_accent()))
             .child(tr_args(
@@ -1210,7 +1219,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                             theme::text()
                         },
                     ))
-                    .child(div().text_size(px(13.)).child(if raised {
+                    .child(div().text_size(theme::text_label()).child(if raised {
                         tr("calls.chrome.lower_hand")
                     } else {
                         tr("calls.chrome.raise_hand")
@@ -1472,7 +1481,7 @@ fn person_tile_body(
     );
     let caption = model.tile_caption(remote).map(|text| {
         let label = div()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(text);
         if waiting {
@@ -1680,14 +1689,14 @@ pub fn render_call_view(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(16.))
+                .text_size(theme::text_heading())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(model.title.clone()),
         )
         .child(
             div()
                 .flex_none()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(status_color)
                 .child(status),
         )
@@ -1794,7 +1803,7 @@ pub fn render_call_view(
                         .justify_center()
                         .bg(theme::surface_raised())
                         .text_color(theme::text())
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)),
                 )
