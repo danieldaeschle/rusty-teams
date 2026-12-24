@@ -1211,8 +1211,12 @@ mod tests {
             // Nothing but the launcher's own words may stand before it.
             ("npx --dangerously-skip-permissions claude", "claude"),
             (
-                "npx --cache /tmp/x -y @anthropic-ai/claude-code -p",
+                "npx --userconfig /tmp/x -y @anthropic-ai/claude-code -p",
                 "-y @anthropic-ai/claude-code",
+            ),
+            (
+                "npx --cache /tmp/x -y @anthropic-ai/claude-code -p",
+                "--cache /tmp/x -y @anthropic-ai/claude-code",
             ),
             // A wrapper keeps its plain words, never an option.
             ("ccr code --model claude-haiku-4-5", "code"),
