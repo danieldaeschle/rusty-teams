@@ -2956,6 +2956,7 @@ fn migration_to_v45_adds_the_threads_flag_and_asks_for_the_team_layout_again() {
             .unwrap()
             .execute_batch(
                 "ALTER TABLE channel_layout DROP COLUMN threaded;
+                 ALTER TABLE folders DROP COLUMN emoji;
                  PRAGMA user_version = 44;",
             )
             .unwrap();
@@ -3011,7 +3012,7 @@ fn migration_to_v39_forgets_outsiders_and_the_caches_that_would_skip_relearning_
 }
 
 #[test]
-fn migration_to_v45_keeps_existing_folders_without_an_icon() {
+fn migration_to_v47_keeps_existing_folders_without_an_icon() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("old.sqlite3");
     {
@@ -3033,7 +3034,7 @@ fn migration_to_v45_keeps_existing_folders_without_an_icon() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE folders DROP COLUMN emoji; PRAGMA user_version = 44")
+            .execute_batch("ALTER TABLE folders DROP COLUMN emoji; PRAGMA user_version = 46")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
