@@ -71,7 +71,7 @@ impl ActivityCenter {
     }
 
     /// Marks entries whose message the user has on screen. A refused mark is tried again only
-    /// when the entry changes, a message arrives in the open chat or the connection comes back.
+    /// when the entry changes or the connection comes back.
     pub fn mark_read_on_screen(&mut self, ids: &[String], cx: &mut Context<Self>) {
         let state = self.app.read(cx);
         if state.mode.read_only || (state.engine.is_none() && !state.mode.demo) {
@@ -141,7 +141,6 @@ impl ActivityCenter {
             AppEvent::Selection => self.on_selection(cx),
             AppEvent::Messages(conversation_id) if self.in_foreground(conversation_id, cx) => {
                 let conversation_id = conversation_id.clone();
-                self.tried_on_screen.clear();
                 // A reaction can be on a message far above the new one: it is read once the
                 // conversation view shows that message (`mark_read_on_screen`).
                 self.mark_read_where(
