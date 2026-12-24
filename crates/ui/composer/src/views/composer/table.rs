@@ -12,8 +12,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Deserialize;
 use teams_core::{
-    CUSTOM_EMOJI_MARK, Cell, Draft, DraftLine, LineKind, MarkKind, PICKER_COLUMNS, PICKER_ROWS,
-    TABLE_MARK, Table, TableEdit, TypingStyle,
+    CUSTOM_EMOJI_MARK, Cell, CellPlace, Draft, DraftLine, LineKind, MarkKind, MergedCell,
+    PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit, TypingStyle,
 };
 
 use super::{Composer, DraftDecorations, StepKind, custom_emoji, emoji_pictures};
@@ -42,6 +42,7 @@ pub(super) struct TableView {
     cells: Vec<Vec<Entity<TextareaState>>>,
     styles: Vec<Vec<DraftDecorations>>,
     header_rows: usize,
+    merged: Vec<MergedCell>,
     context_press: Rc<std::cell::Cell<Option<Cell>>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -314,6 +315,7 @@ impl Composer {
             }
             if let Some(view) = self.tables.get_mut(token_id) {
                 view.header_rows = table.header_rows();
+                view.merged = table.merged().to_vec();
             }
             self.style_cells(token_id, table, cx);
             return;
@@ -396,6 +398,7 @@ impl Composer {
                 cells,
                 styles,
                 header_rows: table.header_rows(),
+                merged: table.merged().to_vec(),
                 _subscriptions: subscriptions,
             },
         );
@@ -610,6 +613,11 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let cell = self
+            .tables
+            .get(token_id)
+            .and_then(|view| view.merged.iter().find(|merged| merged.covers(cell)))
+            .map_or(cell, |merged| Cell::new(merged.row, merged.column));
         let Some(input) = self.cell_input(token_id, cell) else {
             return;
         };
@@ -725,7 +733,7 @@ impl Composer {
             TableKey::Previous => table.previous_cell(cell),
             TableKey::Down if !caret_on_last_line(input.read(cx)) => return false,
             TableKey::Up if !caret_on_first_line(input.read(cx)) => return false,
-            TableKey::Down if cell.row + 1 == table.row_count() => {
+            TableKey::Down if table.row_below(cell) >= table.row_count() => {
                 self.leave_table(&token_id, true, window, cx);
                 return true;
             }
@@ -733,7 +741,7 @@ impl Composer {
                 self.leave_table(&token_id, false, window, cx);
                 return true;
             }
-            TableKey::Down => Cell::new(cell.row + 1, cell.column),
+            TableKey::Down => Cell::new(table.row_below(cell), cell.column),
             TableKey::Up => Cell::new(cell.row - 1, cell.column),
         };
         self.focus_cell(&token_id, target, window, cx);
@@ -1124,7 +1132,25 @@ impl Composer {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                 })
-                .children(inputs.iter().enumerate().map(|(column, input)| {
+                .children(inputs.iter().enumerate().filter_map(|(column, input)| {
+                    let place = CellPlace::of(&view.merged, Cell::new(row, column));
+                    let share = relative(place.columns() as f32 / inputs.len() as f32);
+                    let frame = div()
+                        .map(|cell| match view.merged.is_empty() {
+                            true => cell.flex_1(),
+                            false => cell.flex_none().w(share),
+                        })
+                        .min_w_0()
+                        .px(px(CELL_PADDING_X))
+                        .py(px(CELL_PADDING_Y))
+                        .border_r_1()
+                        .when(!place.open(), |cell| cell.border_b_1())
+                        .border_color(theme::border_strong());
+                    match place {
+                        CellPlace::Covered => return None,
+                        CellPlace::Below { .. } => return Some(frame),
+                        CellPlace::Single | CellPlace::Start { .. } => {}
+                    }
                     let token_id = token_id.to_owned();
                     let focus_input = input.clone();
                     let cell = Cell::new(row, column);
@@ -1136,7 +1162,7 @@ impl Composer {
                     let press = view.context_press.clone();
                     let release = press.clone();
                     let cell_selected = selected || line.is_some_and(|line| line.includes(cell));
-                    div()
+                    let cell_view = frame
                         .capture_any_mouse_down(move |event, window, cx| {
                             if event.button != MouseButton::Right {
                                 return;
@@ -1183,13 +1209,6 @@ impl Composer {
                                 focus_input.update(cx, |state, cx| state.focus(window, cx));
                             }
                         })
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(CELL_PADDING_X))
-                        .py(px(CELL_PADDING_Y))
-                        .border_r_1()
-                        .border_b_1()
-                        .border_color(theme::border_strong())
                         .when(cell_selected, |cell| cell.bg(theme::selection()))
                         .when(cell_selected && !selected, |cell| {
                             cell.debug_selector(move || {
@@ -1220,7 +1239,8 @@ impl Composer {
                                 .context_menu(move |menu, _, _| {
                                     table_menu(menu, &token_id, row, column)
                                 }),
-                        )
+                        );
+                    Some(cell_view)
                 }))
         });
         let release_inside = view.context_press.clone();

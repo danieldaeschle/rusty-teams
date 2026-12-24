@@ -286,16 +286,41 @@ const CAPTURE_LIMITS: CaptureLimits = CaptureLimits {
 const SOURCE_GONE: &str = "the shared source is gone";
 const THUMBNAIL_RETRY: Duration = Duration::from_millis(40);
 
-pub fn share_thumbnail(
-    wanted: &ShareSource,
+/// Takes a picture of every source `next` hands out. The sources are listed once, not for each
+/// picture.
+pub fn share_thumbnails(
+    next: impl Fn() -> Option<ShareSource>,
+    max_width: u32,
+    max_height: u32,
+    taken: impl Fn(ShareSource, VideoPicture),
+) {
+    let mut listed: Vec<(ShareSource, CaptureSource)> = Vec::new();
+    let mut kinds = Vec::new();
+    while let Some(wanted) = next() {
+        if !kinds.contains(&wanted.kind) {
+            kinds.push(wanted.kind);
+            listed.extend(sources_of(wanted.kind));
+        }
+        let Some(index) = listed
+            .iter()
+            .position(|(source, _)| source.id == wanted.id && source.kind == wanted.kind)
+        else {
+            continue;
+        };
+        let (_, raw) = listed.swap_remove(index);
+        if let Some(picture) = share_thumbnail(wanted.kind, raw, max_width, max_height) {
+            taken(wanted, picture);
+        }
+    }
+}
+
+fn share_thumbnail(
+    kind: ShareKind,
+    source: CaptureSource,
     max_width: u32,
     max_height: u32,
 ) -> Option<VideoPicture> {
-    let source = sources_of(wanted.kind)
-        .into_iter()
-        .find(|(source, _)| source.id == wanted.id)
-        .map(|(_, raw)| raw)?;
-    let mut capturer = capturer(wanted.kind)?;
+    let mut capturer = capturer(kind)?;
     let captured: Arc<Mutex<Option<VideoPicture>>> = Arc::default();
     let sink = captured.clone();
     capturer.start_capture(Some(source), move |result| {

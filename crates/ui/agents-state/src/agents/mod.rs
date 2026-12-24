@@ -56,6 +56,12 @@ pub fn local_writer(cx: &App) -> Option<AgentProfile> {
         .cloned()
 }
 
+/// Whether somebody can answer in the chat's Copilot pane and "Write with": the user's own
+/// agent, or Copilot when the account has it.
+pub fn writer_available(state: &AppState, cx: &App) -> bool {
+    local_writer(cx).is_some() || state.copilot_available()
+}
+
 pub fn agents_enabled(cx: &App) -> bool {
     runs_handle(cx).is_some_and(|runs| !runs.read(cx).settings().actions.is_empty())
 }

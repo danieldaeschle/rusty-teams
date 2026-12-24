@@ -454,6 +454,16 @@ pub fn calendar_color(index: usize) -> Hsla {
     }
 }
 
+/// Outline of the Join button of a running group call: purple to blue like Teams, plain in high
+/// contrast.
+pub fn running_call_outline() -> Background {
+    let (from, to) = match shade() {
+        Shade::HighContrast => (text(), text()),
+        Shade::Dark | Shade::Light => (color(0x8B5CF6), color(0x2F80ED)),
+    };
+    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
+}
+
 /// Outlook's category presets in order (`preset0` Red .. `preset24` DarkCranberry).
 const CATEGORY_PRESETS: [u32; 25] = [
     0xd13438, 0xf7630c, 0x8e562e, 0xffb900, 0x107c10, 0x00b7c3, 0x498205, 0x0078d4, 0x8764b8,

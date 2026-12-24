@@ -109,7 +109,8 @@ impl EventPeek {
             meeting.push(self.forward_button(cx));
         }
         meeting.extend(self.duplicate_button(cx));
-        [answers, meeting, self.own_copy_actions(cx)]
+        let file = vec![self.save_file_button(cx)];
+        [answers, meeting, self.own_copy_actions(cx), file]
             .into_iter()
             .filter(|group| !group.is_empty())
             .enumerate()
@@ -267,6 +268,42 @@ impl EventPeek {
             actions.extend(self.categories_button(busy, cx));
         }
         actions
+    }
+
+    /// Teams' "Save as .ics".
+    fn save_file_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-save-file")
+            .ghost()
+            .icon(IconName::Download)
+            .tooltip(tr("calendar.actions.save_file"))
+            .on_click(cx.listener(|this, _, _, cx| this.save_file(cx)))
+            .into_any_element()
+    }
+
+    fn save_file(&self, cx: &mut Context<Self>) {
+        let text = chatsvc::ical::event_file(&self.event, &Local, Utc::now());
+        let folder = app_base::downloads::downloads_directory();
+        let name = format!("{}.ics", self.subject_label());
+        let name = app_base::downloads::free_name(&folder, &name);
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        let state = self.state.clone();
+        // The card may be closed before the file is written.
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(path, text) })
+                .await;
+            if let Err(error) = written {
+                state.update(cx, |state, cx| {
+                    let detail = error.to_string();
+                    let text = tr_with("notice.generic_detail", &[("detail", &detail)]);
+                    state.raise_notice(text, None, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn propose_time_button(&self, cx: &mut Context<Self>) -> AnyElement {

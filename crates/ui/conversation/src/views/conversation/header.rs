@@ -312,6 +312,7 @@ impl ConversationView {
             subline_device_icon = None;
         }
         self.header_in_meeting.set(self.is_in_meeting(app));
+        self.header_has_copilot.set(self.copilot_offered(cx));
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
         } else {
@@ -461,13 +462,11 @@ impl ConversationView {
             .children(fit.map(HeaderFit::content_end_marker))
     }
     pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
-        let Selection::Chat(chat_id) = &current.selection else {
-            return None;
-        };
         if !self.popped_out {
             return None;
         }
-        let (app, chat_id) = (self.app.clone(), chat_id.clone());
+        let app = self.app.clone();
+        let (selection, thread_root) = (current.selection.clone(), self.pinned_thread.clone());
         Some(
             Button::new("chat-pop-in")
                 .icon(IconName::SquareArrowDownLeft)
@@ -476,7 +475,8 @@ impl ConversationView {
                 .rounded(px(8.))
                 .tooltip(chat_pop_out::pop_in_tooltip())
                 .on_click(move |_, window, cx| {
-                    chat_pop_out::return_to_main_window(&app, &chat_id, window, cx)
+                    let (selection, thread_root) = (selection.clone(), thread_root.clone());
+                    chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx)
                 })
                 .into_any_element(),
         )

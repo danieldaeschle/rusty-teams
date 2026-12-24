@@ -51,22 +51,33 @@ notice:
 search_page:
   all: "Tout"
   channel: "Canal"
+  clear: "Effacer"
   clear_all: "Effacer tout"
+  from_day: "Du"
   hide_apps: "Masquer des applications et des robots"
   in: "Dans"
   messages: "Messages"
   more_channels: "Autres canaux"
   more_files: "Autres fichiers"
   more_group_chats: "Autres conversations de groupe"
+  more_meetings: "Plus de réunions"
   more_messages: "Autres messages"
   more_people: "Plus de personnes"
   no_results: "Aucun résultat pour « %{term} »"
   person: "Personne"
+  select_date: "Sélectionner une date"
+  to_day: "Au"
   type: "Type"
 settings:
+  files:
+    office: "Toujours ouvrir les fichiers Word, PowerPoint et Excel dans"
+    office_detail: "Valable sur cet appareil. Le menu d'un fichier permet toujours de l'ouvrir ailleurs."
+    desktop_app: "Application de bureau"
+    browser: "Navigateur"
   search:
     no_results: Aucun paramètre trouvé
   nav:
+    files: "Fichiers et liens"
     general: Général
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
@@ -334,6 +345,9 @@ settings:
     position_detail: "Coin de l'écran principal"
     test: Notification de test
     test_detail: Affiche une notification avec les paramètres ci-dessus
+    system_notifications: Utiliser les notifications système pour les messages
+    system_notifications_detail: Autorisez les notifications dans les réglages système, puis envoyez un test ci-dessous.
+    unread_badge: Afficher le nombre de messages non lus sur l’icône
     send_test: Envoyer une notification de test
     notification_sound: Son de notification
     urgent_sound: Son urgent
@@ -503,10 +517,8 @@ settings:
 rail:
   activity: Activité
   chat: Conversation
-  chat_short: Tchat
   teams: Teams
   calendar: Calendrier
-  calendar_short: Agenda
   calls: Appels
   agents: Agents
   shortcut_activity: Ouvrir Activité
@@ -538,6 +550,7 @@ app_menu:
   zoom_in: Zoom avant
   zoom_out: Zoom arrière
   full_screen: Passer en plein écran
+  exit_full_screen: Quitter le plein écran
   close: Fermer
   bring_all_to_front: Tout ramener au premier plan
   help: "Aide de %{app}"
@@ -569,6 +582,17 @@ tray:
   notifications: Notifications
   mute_sound: Couper le son
 notify:
+  delivery_app: "Bannières dans l’application."
+  delivery_system: "Notifications système activées. Envoyez un test pour vérifier."
+  delivery_off: "Notifications désactivées. Le test ignore les règles de messages."
+  delivery_bundle: "Ouvrez Rusty Teams.app installée pour les notifications système."
+  delivery_denied: "Notifications bloquées. Autorisez Rusty Teams dans Réglages Système → Notifications."
+  delivery_accepted: "macOS a accepté la notification. Concentration peut masquer les bannières."
+  delivery_error: "Échec de la notification macOS. Vérifiez Réglages Système → Notifications."
+  badge_test: "Pastille de l’icône"
+  badge_button: "Tester la pastille"
+  badge_running: "Test de quatre secondes…"
+  badge_detail: "Affiche 1 pendant quatre secondes si possible, sans modifier les messages non lus."
   mark_read: Marquer comme lu
   reply: Répondre
   decline: Refuser
@@ -743,6 +767,16 @@ calls:
     call_back: "Rappeler"
     open_chat: "Ouvrir la conversation"
     remove_speed_dial: "Retirer de la numérotation rapide"
+  share:
+    entire_screen: "Écran entier"
+    windows: "Fenêtres"
+    screen_n: "Écran %{n}"
+    preview: "Aperçu"
+    options: "Options de partage"
+    grid_view: "Affichage en grille"
+    list_view: "Affichage en liste"
+    minimize_preview: "Réduire l'aperçu"
+    expand_preview: "Agrandir l'aperçu"
   chrome:
     video_call: Appel vidéo
     audio_call: Appel audio
@@ -756,9 +790,7 @@ calls:
     open_chat: Ouvrir la conversation
     close_chat: Fermer la conversation
     share_entire_screen: "Partager tout l'écran"
-    share_screen_n: "Partager l'écran %{n}"
     share_window: Partager une fenêtre
-    share_window_ellipsis: Partager une fenêtre…
     computer_sound_on: "Son de l'ordinateur activé"
     computer_sound_off: "Son de l'ordinateur désactivé"
     sharing_label: "Vous partagez : %{label}"
@@ -773,7 +805,7 @@ calls:
     no_windows: Aucune fenêtre trouvée
     lobby_waiting: En attente dans la salle d'attente…
     include_computer_sound: "Inclure le son de l'ordinateur"
-    optimize_motion: Optimiser pour le mouvement
+    optimize_motion: "Optimiser pour la lecture vidéo"
     show_me_over_content: "Afficher ma vidéo par-dessus mon contenu"
     camera_on_first: "Allumez d'abord votre caméra"
     noise_suppression: Suppression du bruit
@@ -822,6 +854,10 @@ calls:
     speaker: Haut-parleur
     join_now: Rejoindre maintenant
     choose_av: Choisissez vos paramètres vidéo et audio, puis rejoignez la réunion
+    joined_one: "1 autre personne a rejoint la réunion"
+    joined_many: "%{count} autres personnes ont rejoint la réunion"
+    joined_over_99: "Plus de 99 autres personnes ont rejoint la réunion"
+    in_meeting: "Dans cette réunion"
   join_dialog:
     title: Rejoindre avec un ID de réunion
     meeting_id: ID de réunion
@@ -848,6 +884,7 @@ calls:
     rooms_none: "Aucune salle trouvée. Vous pouvez toujours saisir un lieu."
     room_available: "Disponible"
     room_unavailable: "Non disponible"
+    you_unavailable: "Vous n'êtes pas disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
     optional_people: "Participants facultatifs"
@@ -881,6 +918,21 @@ calls:
     repeat_daily: "Tous les jours"
     repeat_weekdays: "Jours ouvrés"
     repeat_weekly: "Toutes les semaines"
+    repeat_monthly: "Tous les mois"
+    repeat_yearly: "Tous les ans"
+    repeat_until: "Se termine le"
+    repeat_no_end: "Sans date de fin"
+    err_repeat_until: "La série ne peut pas se terminer avant la première réunion."
+    scheduler: "Planificateur"
+    time_zone: "Fuseau horaire"
+    back_to_form: "Retour"
+    required_people: "Participants obligatoires"
+    availability: "Disponibilité"
+    suggestions: "Suggestions d'heure"
+    suggestions_none: "Aucune heure ne convient à tous"
+    suggestion_previous: "Suggestion précédente"
+    suggestion_next: "Suggestion suivante"
+    show_as_unknown: "Inconnu"
     show_as: "Afficher comme"
     show_as_free: "Libre"
     show_as_working_elsewhere: "Travaille ailleurs"
@@ -1272,6 +1324,7 @@ calendar:
   dialog:
     request_cancelled: "La demande a été annulée."
   actions:
+    save_file: "Enregistrer au format .ics"
     reminder: "Rappel"
     reminder_off: "Ne pas me le rappeler"
     propose_time: "Proposer un nouvel horaire"
@@ -1483,6 +1536,7 @@ status_menu:
   clear_work_location: Effacer le lieu de travail
   build: "Compilation %{build_id}"
 sidebar:
+  syncing: "Synchronisation : %{done} sur %{total}"
   pinned: Épinglés
   quick_views: Affichages rapides
   teams: Teams
@@ -1509,6 +1563,10 @@ sidebar:
   sort: Trier
   sort_custom: Personnalisé
   sort_most_recent: Les plus récents
+  view: "Affichage"
+  view_all: "Tout"
+  view_unread_only: "Non lus uniquement"
+  see_read: "Voir les éléments lus"
   delete_section: Supprimer la section
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
@@ -1562,6 +1620,7 @@ sidebar:
     recording_ready: "L'enregistrement est prêt"
     transcript: "La transcription est disponible"
     user_added: "Utilisateur ajouté"
+    bot_added: "Bot ajouté"
     user_joined: "Un utilisateur a rejoint"
 shortcuts:
   search: "Rechercher une action ou des touches"
@@ -1822,6 +1881,7 @@ conversation:
     load_post_failed: "Impossible de charger la publication : %{error}"
     load_replies_failed: "Impossible de charger toutes les réponses : %{error}"
     message_not_found: "Message introuvable"
+    chat_or_channel_not_found: "Conversation ou canal introuvable"
     link_unreadable: "Ce lien n'ouvre pas un message Teams"
     link_other_org: "Ce message est dans %{name}. Passez à %{name} et ouvrez à nouveau le lien"
     no_access: "Aucun accès à cette conversation"
@@ -2329,6 +2389,7 @@ state:
     turn_on_failed: "Impossible d'activer les notifications"
     turn_off_failed: "Impossible de désactiver les notifications"
   presence:
+    last_seen: "Vu pour la dernière fois %{time}"
     notify_when_available: "Notifier quand la personne est disponible"
     manage_notifications: "Gérer les notifications d'état"
     notifications_description: "Suivez l'état d'une personne et soyez averti(e) lorsqu'elle apparaît disponible ou hors connexion."
@@ -2592,6 +2653,8 @@ chat_menu:
   remove_history_title: "Supprimer l'historique de la conversation ?"
   unmute: "Réactiver le son"
 chat_pop_out:
+  new_window: "Ouvrir dans une nouvelle fenêtre"
+  new_window_thread: "Ouvrir la conversation dans une nouvelle fenêtre"
   pop_in: "Rétablir dans la fenêtre principale"
   pop_out: "Ouvrir la conversation dans une fenêtre"
 emoji_popup:
@@ -2647,6 +2710,7 @@ members:
   remove_title: "Retirer %{name} de la conversation ?"
   view_and_add: "Afficher et ajouter des participants"
 message_menu:
+  read_by: "Lu par %{count} sur %{total}"
   agents: "Agents"
   copy_text: "Copier le texte"
   edit: "Modifier"
@@ -2742,6 +2806,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Nom de la section"
   rename: "Renommer"
+  icon_add_tooltip: "Ajouter une icône de section"
+  icon_menu_header: "Icône de section"
+  icon_change: "Changer d’icône"
+  icon_remove: "Supprimer l’icône"
 share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
@@ -2773,6 +2841,7 @@ switcher:
   group_chat_with_member: "Conversation de groupe avec %{name}, %{count} participants"
   group_files: "Fichiers"
   group_group_chats: "Conversations de groupe"
+  group_meetings: "Réunions"
   group_people: "Personnes"
   group_recent_messages: "Messages récents"
   group_suggestions: "Suggestions"

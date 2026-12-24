@@ -15,7 +15,7 @@ pub(crate) mod syntax;
 
 pub use blocks::{
     Block, TableCell, layout_blocks, layout_card_blocks, layout_message_blocks,
-    strip_image_placeholders, table_images,
+    mark_mentions_of_me, strip_image_placeholders, table_images,
 };
 pub use elements::{
     CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, CODE_ROW_HEIGHT,
@@ -23,4 +23,5 @@ pub use elements::{
     render_blocks_in_full, render_blocks_with_images, render_code_row, render_table,
     table_preferred_width,
 };
+pub(crate) use selectable::paint_inline_frames;
 pub use selectable::paint_inline_image;

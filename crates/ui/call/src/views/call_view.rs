@@ -40,6 +40,7 @@ use super::call_toolbar::{
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
+use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
@@ -56,7 +57,7 @@ use crate::rows::reaction_glyph as chat_reaction_glyph;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
 
-const HEADER_HEIGHT: f32 = 60.;
+pub(super) const HEADER_HEIGHT: f32 = 60.;
 const RING_WIDTH: f32 = 3.;
 const RING_GAP: f32 = 4.;
 pub(super) const CONTROL_SIZE: f32 = 44.;
@@ -87,11 +88,6 @@ const HEADER_MENU_FLOOR_HEIGHT: f32 = 200.;
 const HEADER_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
 /// Outside full screen the title bar and the island padding sit around the header too.
 const HEADER_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
-pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
-const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
-const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
-const THUMBNAIL_RADIUS: f32 = 6.;
-const THUMBNAIL_ICON: f32 = 22.;
 pub const SIDE_PANEL_HANDLE_TAG: &str = "shell/islands/main/call-side-panel-handle";
 const HEADER_END_PADDING: f32 = 8.;
 const HEADER_START_PADDING: f32 = 20.;
@@ -199,7 +195,11 @@ fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
         .rounded_full()
         .bg(theme::popup())
         .text_size(px(if emoji { 20. } else { 13. }))
-        .child(glyph)
+        .child(if emoji {
+            crate::emoticons::picture(&glyph, 20.).into_any_element()
+        } else {
+            glyph.into_any_element()
+        })
         .with_animation(
             ("call-reaction", serial as usize),
             Animation::new(REACTION_SHOWN),
@@ -688,7 +688,7 @@ fn camera_action(
     })
 }
 
-fn camera_on(state: &AppState) -> bool {
+pub(super) fn camera_on(state: &AppState) -> bool {
     state.call.as_ref().is_some_and(|call| call.model.camera_on)
 }
 
@@ -744,7 +744,7 @@ fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
 }
 
 /// Whether the standout switch shows on: it needs the camera.
-fn standout_on(state: &AppState) -> bool {
+pub(super) fn standout_on(state: &AppState) -> bool {
     state.call_share_standout && camera_on(state)
 }
 
@@ -874,135 +874,21 @@ pub(super) fn header_menu_max_height(window_height: f32, fullscreen: bool) -> f3
     (window_height - chrome - HEADER_MENU_RESERVED_HEIGHT).max(HEADER_MENU_FLOOR_HEIGHT)
 }
 
-fn share_items(
-    popup: PopupMenu,
-    app: &Entity<AppState>,
-    model: &CallModel,
-    window_height: f32,
-    fullscreen: bool,
-) -> PopupMenu {
-    let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
-    for item in share_switch_items(app) {
-        popup = popup.item(item);
-    }
-    popup = popup
-        .max_h(px(header_menu_max_height(window_height, fullscreen)))
-        .scrollable(true)
-        .separator();
-    if model.uses_portal_picker() {
-        let screen_app = app.clone();
-        let window_app = app.clone();
-        return popup
-            .item(
-                PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
-                    move |_, window, cx| {
-                        start_share(
-                            &screen_app,
-                            ShareStart::Portal(ShareKind::Screen),
-                            window,
-                            cx,
-                        )
-                    },
-                ),
-            )
-            .item(
-                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(
-                    move |_, window, cx| {
-                        start_share(
-                            &window_app,
-                            ShareStart::Portal(ShareKind::Window),
-                            window,
-                            cx,
-                        )
-                    },
-                ),
-            );
-    }
-    let screens = model.screens();
-    let single_screen = screens.len() == 1;
-    for (index, source) in screens.into_iter().enumerate() {
-        let label = if single_screen {
-            tr("calls.chrome.share_entire_screen")
-        } else {
-            tr_args(
-                "calls.chrome.share_screen_n",
-                &HashMap::from([("n".to_owned(), (index + 1).to_string())]),
-            )
-        };
-        let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
-        let source = source.clone();
+/// The menu before the system's own picker, which shows the screens and windows itself.
+fn portal_share_items(app: &Entity<AppState>) -> Vec<PopupMenuItem> {
+    let start = |label: &str, kind: ShareKind| {
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, window, cx| {
-            start_share(&app, ShareStart::Source(source.clone()), window, cx)
-        }));
-    }
-    popup = popup.separator().item(PopupMenuItem::label(tr(
-        "calls.chrome.share_window_ellipsis",
-    )));
-    let windows = model.windows();
-    if windows.is_empty() {
-        return popup.item(PopupMenuItem::new(tr("calls.chrome.no_windows")).disabled(true));
-    }
-    for source in windows {
-        let label = source.label();
-        let item = share_source_item(label, app, source, IconName::AppWindow, WINDOW_THUMBNAIL);
-        let source = source.clone();
-        let app = app.clone();
-        popup = popup.item(item.on_click(move |_, window, cx| {
-            start_share(&app, ShareStart::Source(source.clone()), window, cx)
-        }));
-    }
-    popup
-}
-
-/// The dropdown builds its items once per opening, before the thumbnails taken on opening
-/// arrive, so each item reads its thumbnail from the call when it is drawn.
-fn share_source_item(
-    label: String,
-    app: &Entity<AppState>,
-    source: &ShareSource,
-    fallback: IconName,
-    (width, height): (f32, f32),
-) -> PopupMenuItem {
-    let app = app.clone();
-    let source = source.clone();
-    PopupMenuItem::element(move |_, cx| {
-        let thumbnail = app
-            .read(cx)
-            .call
-            .as_ref()
-            .and_then(|call| call.model.share_thumbnail(&source));
-        let preview = div()
-            .debug_selector(|| SHARE_THUMBNAIL_TAG.into())
-            .flex_none()
-            .w(px(width))
-            .h(px(height))
-            .rounded(px(THUMBNAIL_RADIUS))
-            .bg(theme::popup_hover())
-            .flex()
-            .items_center()
-            .justify_center();
-        let preview = match &thumbnail {
-            Some(image) => preview.child(
-                img(ImageSource::Render(image.clone()))
-                    .size_full()
-                    .object_fit(ObjectFit::Contain)
-                    .rounded(px(THUMBNAIL_RADIUS)),
-            ),
-            None => preview.child(
-                gpui_kit::component::Icon::new(fallback.clone())
-                    .size(px(THUMBNAIL_ICON))
-                    .text_color(theme::text_muted()),
-            ),
-        };
-        h_flex()
-            .w_full()
-            .py(px(4.))
-            .gap(px(12.))
-            .items_center()
-            .child(preview)
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-    })
+        PopupMenuItem::new(tr(label))
+            .on_click(move |_, window, cx| start_share(&app, ShareStart::Portal(kind), window, cx))
+    };
+    share_switch_items(app)
+        .into_iter()
+        .chain([
+            PopupMenuItem::separator(),
+            start("calls.chrome.share_entire_screen", ShareKind::Screen),
+            start("calls.chrome.share_window", ShareKind::Window),
+        ])
+        .collect()
 }
 
 fn share_button(
@@ -1044,16 +930,30 @@ fn share_button(
             .tooltip(move |window, cx| Tooltip::new(tr(tooltip_key)).build(window, cx))
             .into_any_element();
     }
+    if !model.uses_portal_picker() {
+        let app = app.clone();
+        return on_tool_click(
+            face.when(menu_open, |face| face.bg(theme::row_hover())),
+            tr("calls.chrome.share").into(),
+            move |_, _, cx| {
+                cx.stop_propagation();
+                app.update(cx, |state, cx| state.set_call_share_menu(true, cx));
+            },
+        )
+        .into_any_element();
+    }
     let app = app.clone();
     let open_app = app.clone();
     tool_trigger("call-share", face)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
-            let state = app.read(cx);
-            let Some(call) = state.call.as_ref() else {
-                return popup;
-            };
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
             let window_height = f32::from(window.viewport_size().height);
-            share_items(popup, &app, &call.model, window_height, fullscreen)
+            let popup = popup
+                .min_w(px(SHARE_MENU_WIDTH))
+                .max_h(px(header_menu_max_height(window_height, fullscreen)))
+                .scrollable(true);
+            portal_share_items(&app)
+                .into_iter()
+                .fold(popup, PopupMenu::item)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1188,7 +1088,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                         .text_size(px(24.))
                         .cursor_pointer()
                         .hover(|cell| cell.bg(theme::border_strong()))
-                        .child(reaction_glyph(&reaction))
+                        .child(crate::emoticons::picture(&reaction_glyph(&reaction), 24.))
                         .on_click(move |_, window, cx| {
                             app.update(cx, |state, cx| {
                                 state.send_call_reaction(reaction.clone(), cx)
@@ -1278,7 +1178,7 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
     Button::new("call-leave-menu")
         .ghost()
         .p_0()
-        .w(px(SPLIT_CHEVRON_WIDTH + 4.))
+        .w(px(SPLIT_CHEVRON_WIDTH))
         .h(px(LEAVE_HEIGHT))
         .rounded_r(px(LEAVE_RADIUS))
         .child(
@@ -1937,6 +1837,7 @@ pub fn render_call_view(
         .child(row)
         // Dialogs cover the whole call, the toolbar included.
         .children(state.transfer_picker.clone())
+        .children(share_panel(app, call, call_width))
         .children(options_dialog(app, call))
         .children(consent_overlay(app, model));
     Some(call_view.into_any_element())

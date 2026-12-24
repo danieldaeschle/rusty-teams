@@ -23,6 +23,7 @@ mod linux_idle;
 pub mod linux_mic_mute;
 #[cfg(locales_from_disk)]
 mod locale_catalogs;
+pub mod month_grid;
 pub mod native_dumps;
 pub mod open_link;
 pub mod orgs;

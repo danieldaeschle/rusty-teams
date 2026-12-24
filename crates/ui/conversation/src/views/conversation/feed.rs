@@ -686,7 +686,7 @@ mod tests {
         app.update(cx, |state, cx| state.jump_to(jump("cached"), cx));
         view.update(cx, |view, cx| {
             assert_eq!(view.open_thread_root().as_deref(), Some("root"));
-            assert_eq!(view.highlighted_message.as_deref(), Some("cached"));
+            assert_eq!(view.highlighted_key(), Some("cached"));
             view.back_to_threads(cx);
         });
 
@@ -702,7 +702,7 @@ mod tests {
                 replies_loaded: true,
             };
             view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            assert_eq!(view.highlighted_key(), Some("first"));
             view.back_to_threads(cx);
         });
 
@@ -719,7 +719,7 @@ mod tests {
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
             store.upsert_messages(&[reply("second")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("second"));
+            assert_eq!(view.highlighted_key(), Some("second"));
         });
 
         // A newer pick supersedes the missing reply even in the same thread.
@@ -728,7 +728,86 @@ mod tests {
         view.update(cx, |view, cx| {
             store.upsert_messages(&[reply("late")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            assert_eq!(view.highlighted_key(), Some("first"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn picking_the_open_channel_again_leaves_the_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let channel = "19:reviews@thread.tacv2";
+        store
+            .upsert_messages(&[MessageRecord {
+                conversation_id: channel.into(),
+                message_id: "root".into(),
+                body_html: "<p>Review</p>".into(),
+                created_at: chrono::Utc::now(),
+                ..Default::default()
+            }])
+            .unwrap();
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Default::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        cx.run_until_parked();
+        let open_post = |cx: &mut TestAppContext| {
+            app.update(cx, |state, cx| {
+                state.jump_to(
+                    MessageJump {
+                        selection: Selection::Channel(channel.into()),
+                        message_id: "root".into(),
+                        root_message_id: Some("root".into()),
+                    },
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                assert_eq!(view.open_thread_root().as_deref(), Some("root"));
+            });
+        };
+
+        open_post(cx);
+        app.update(cx, |state, cx| {
+            state.select_channel_from_sidebar(channel, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.open_thread_root(), None));
+
+        // A post that is still opening stays closed.
+        app.update(cx, |state, cx| {
+            state.jump_to(
+                MessageJump {
+                    selection: Selection::Channel(channel.into()),
+                    message_id: "root".into(),
+                    root_message_id: Some("root".into()),
+                },
+                cx,
+            );
+            state.select_channel_from_sidebar(channel, cx);
+            assert!(state.pending_jump.is_none());
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.open_thread_root(), None));
+
+        // Picking another channel's row does not touch this post.
+        open_post(cx);
+        app.update(cx, |_, cx| {
+            cx.emit(crate::app_state::AppEvent::ChannelPicked("19:other".into()))
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.open_thread_root().as_deref(), Some("root"));
         });
     }
 }

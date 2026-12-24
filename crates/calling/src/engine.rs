@@ -220,7 +220,7 @@ pub(crate) struct Inner {
     pub(crate) identity: SelfIdentity,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
-    conversation_service_url: String,
+    pub(crate) conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
     realtime_retry: Option<Arc<tokio::sync::Notify>>,

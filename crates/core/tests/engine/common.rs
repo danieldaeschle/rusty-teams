@@ -162,6 +162,7 @@ pub(crate) struct Fake {
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
+    pub(crate) bot_profiles_fail: Mutex<bool>,
     pub(crate) apps_fail: Mutex<bool>,
     pub(crate) apps_delay: Mutex<std::time::Duration>,
     /// Only this chat answers with `apps_delay`; `None` delays every chat.
@@ -196,6 +197,7 @@ pub(crate) struct Fake {
     pub(crate) window_answer: Mutex<Option<chatsvc::MessageWindow>>,
     pub(crate) window_requests: Mutex<Vec<(String, chatsvc::WindowDirection)>>,
     pub(crate) search_identities: Mutex<Vec<substrate_search::SearchIdentity>>,
+    pub(crate) suggested_people: Mutex<Vec<substrate_search::SearchPerson>>,
     pub(crate) omit_member_email: Mutex<bool>,
     pub(crate) delete_status: Mutex<Option<u16>>,
     pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
@@ -216,6 +218,7 @@ pub(crate) struct Fake {
     pub(crate) pause_activity_feed:
         Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     pub(crate) pause_chats_at: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_channels: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -310,7 +313,10 @@ impl Remote for Handle {
             .unwrap()
             .push(identity.clone());
         self.record(format!("server_suggestions:{text}"));
-        Ok(substrate_search::Suggestions::default())
+        Ok(substrate_search::Suggestions {
+            people: self.suggested_people.lock().unwrap().clone(),
+            ..Default::default()
+        })
     }
 
     async fn me(&self) -> Result<User> {
@@ -425,6 +431,11 @@ impl Remote for Handle {
     }
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
+        let gate = self.pause_channels.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         let failing = self.failing_team.lock().unwrap().clone();
         Ok(team_ids
             .iter()
@@ -1371,6 +1382,10 @@ impl Remote for Handle {
         Ok(self.apps.lock().unwrap().clone())
     }
 
+    async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
+        Ok(self.apps.lock().unwrap().clone())
+    }
+
     async fn user_apps(&self) -> Result<Vec<chatsvc::ChatApp>> {
         *self.user_app_calls.lock().unwrap() += 1;
         let delay = *self.user_apps_delay.lock().unwrap();
@@ -1382,6 +1397,14 @@ impl Remote for Handle {
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {
+        if *self.bot_profiles_fail.lock().unwrap() {
+            return Err(chatsvc::Error::Session(session::Error::api(
+                503,
+                "bot_profiles",
+                serde_json::Value::Null,
+            ))
+            .into());
+        }
         Ok(self.bot_profiles.lock().unwrap().clone())
     }
 

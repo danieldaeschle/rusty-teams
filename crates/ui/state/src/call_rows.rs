@@ -710,6 +710,7 @@ mod tests {
             participant_ids: Vec::new(),
             participant_names: Vec::new(),
             recording: None,
+            huddle: false,
         }
     }
 

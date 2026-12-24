@@ -51,22 +51,33 @@ notice:
 search_page:
   all: "Alle"
   channel: "Kanal"
+  clear: "Löschen"
   clear_all: "Alle löschen"
+  from_day: "Von"
   hide_apps: "Ausblenden von Apps und Bots"
   in: "In"
   messages: "Nachrichten"
   more_channels: "Weitere Kanäle"
   more_files: "Weitere Dateien"
   more_group_chats: "Weitere Gruppenchats"
+  more_meetings: "Weitere Besprechungen"
   more_messages: "Weitere Nachrichten"
   more_people: "Weitere Personen"
   no_results: "Es wurden keine Ergebnisse für „%{term}“ gefunden."
   person: "Person"
+  select_date: "Datum auswählen"
+  to_day: "Bis"
   type: "Typ"
 settings:
+  files:
+    office: "Word-, PowerPoint- und Excel-Dateien immer öffnen in"
+    office_detail: "Gilt für dieses Gerät. Über das Menü einer Datei geht es weiterhin auch woanders."
+    desktop_app: "Desktop-App"
+    browser: "Browser"
   search:
     no_results: Keine Einstellungen gefunden
   nav:
+    files: "Dateien und Links"
     general: Allgemein
     notifications: Benachrichtigungen und Aktivität
     appearance: Darstellung und Barrierefreiheit
@@ -334,6 +345,9 @@ settings:
     position_detail: Ecke des Hauptbildschirms
     test: Testbenachrichtigung
     test_detail: Zeigt einen Toast mit den obigen Einstellungen
+    system_notifications: Systembenachrichtigungen für Nachrichten verwenden
+    system_notifications_detail: Erlaube Benachrichtigungen in den Systemeinstellungen und sende unten einen Test.
+    unread_badge: Anzahl ungelesener Nachrichten am App-Symbol anzeigen
     send_test: Testbenachrichtigung senden
     notification_sound: Benachrichtigungston
     urgent_sound: Dringlichkeitston
@@ -503,10 +517,8 @@ settings:
 rail:
   activity: Aktivität
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Kalender
-  calendar_short: Kalender
   calls: Anrufe
   agents: Agents
   shortcut_activity: Aktivität öffnen
@@ -538,6 +550,7 @@ app_menu:
   zoom_in: Vergrössern
   zoom_out: Verkleinern
   full_screen: Vollbildmodus aktivieren
+  exit_full_screen: Vollbildmodus deaktivieren
   close: Schliessen
   bring_all_to_front: Alle nach vorne bringen
   help: "%{app}-Hilfe"
@@ -569,6 +582,17 @@ tray:
   notifications: Benachrichtigungen
   mute_sound: Ton stumm schalten
 notify:
+  delivery_app: "Nachrichten erscheinen als Banner in der App."
+  delivery_system: "Systemmitteilungen ausgewählt. Zum Prüfen einen Test senden."
+  delivery_off: "Mitteilungen aus. Der Test umgeht Nachrichtenregeln."
+  delivery_bundle: "Für Systemmitteilungen die installierte Rusty Teams.app öffnen."
+  delivery_denied: "Mitteilungen blockiert. Rusty Teams unter Systemeinstellungen → Mitteilungen erlauben."
+  delivery_accepted: "macOS hat die Mitteilung angenommen. Fokus kann Banner ausblenden."
+  delivery_error: "macOS konnte die Mitteilung nicht annehmen. Systemeinstellungen → Mitteilungen prüfen."
+  badge_test: "Kennzeichen am App-Symbol"
+  badge_button: "Kennzeichen testen"
+  badge_running: "Test für vier Sekunden…"
+  badge_detail: "Auf unterstützten Systemen erscheint vier Sekunden lang eine 1. Der Lesestatus bleibt erhalten."
   mark_read: Als gelesen markieren
   reply: Antworten
   decline: Ablehnen
@@ -743,6 +767,16 @@ calls:
     call_back: "Zurückrufen"
     open_chat: "Chat öffnen"
     remove_speed_dial: "Aus Kurzwahl entfernen"
+  share:
+    entire_screen: "Gesamter Bildschirm"
+    windows: "Fenster"
+    screen_n: "Bildschirm %{n}"
+    preview: "Vorschau"
+    options: "Freigabeoptionen"
+    grid_view: "Rasteransicht"
+    list_view: "Listenansicht"
+    minimize_preview: "Vorschau verkleinern"
+    expand_preview: "Vorschau vergrössern"
   chrome:
     video_call: Videoanruf
     audio_call: Audioanruf
@@ -756,9 +790,7 @@ calls:
     open_chat: Chat öffnen
     close_chat: Chat schliessen
     share_entire_screen: Gesamten Bildschirm freigeben
-    share_screen_n: "Bildschirm %{n} freigeben"
     share_window: Fenster freigeben
-    share_window_ellipsis: Fenster freigeben...
     computer_sound_on: Computerton ein
     computer_sound_off: Computerton aus
     sharing_label: "Sie geben frei: %{label}"
@@ -773,7 +805,7 @@ calls:
     no_windows: Keine Fenster gefunden
     lobby_waiting: Warten in der Lobby...
     include_computer_sound: Computerton einbeziehen
-    optimize_motion: Für Bewegung optimieren
+    optimize_motion: "Für Videowiedergabe optimieren"
     show_me_over_content: Mich über meinen Inhalt anzeigen
     camera_on_first: Kamera zuerst einschalten
     noise_suppression: Rauschunterdrückung
@@ -822,6 +854,10 @@ calls:
     speaker: Lautsprecher
     join_now: Jetzt beitreten
     choose_av: "Video- und Audioeinstellungen wählen, dann beitreten"
+    joined_one: "1 weitere Person ist beigetreten"
+    joined_many: "%{count} weitere sind beigetreten"
+    joined_over_99: "Mehr als 99 weitere sind beigetreten"
+    in_meeting: "In dieser Besprechung"
   join_dialog:
     title: Mit Besprechungs-ID beitreten
     meeting_id: Besprechungs-ID
@@ -848,6 +884,7 @@ calls:
     rooms_none: "Keine Räume gefunden. Sie können trotzdem einen Ort eingeben."
     room_available: "Verfügbar"
     room_unavailable: "Nicht verfügbar"
+    you_unavailable: "Sie sind nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     optional_people: "Optionale Teilnehmer"
@@ -889,6 +926,21 @@ calls:
     repeat_daily: "Täglich"
     repeat_weekdays: "Werktags"
     repeat_weekly: "Wöchentlich"
+    repeat_monthly: "Monatlich"
+    repeat_yearly: "Jährlich"
+    repeat_until: "Endet am"
+    repeat_no_end: "Kein Enddatum"
+    err_repeat_until: "Die Serie darf nicht vor der ersten Besprechung enden."
+    scheduler: "Terminplaner"
+    time_zone: "Zeitzone"
+    back_to_form: "Zurück"
+    required_people: "Erforderliche Teilnehmer"
+    availability: "Verfügbarkeit"
+    suggestions: "Zeitvorschläge"
+    suggestions_none: "Keine Zeit passt für alle"
+    suggestion_previous: "Vorheriger Vorschlag"
+    suggestion_next: "Nächster Vorschlag"
+    show_as_unknown: "Unbekannt"
   model:
     respond: "Antworten"
     size_small: "Klein"
@@ -1272,6 +1324,7 @@ calendar:
   dialog:
     request_cancelled: "Die Anfrage wurde abgebrochen."
   actions:
+    save_file: "Als .ics speichern"
     reminder: "Erinnerung"
     reminder_off: "Nicht erinnern"
     propose_time: "Neue Zeit vorschlagen"
@@ -1483,6 +1536,7 @@ status_menu:
   clear_work_location: Arbeitsort löschen
   build: "Build %{build_id}"
 sidebar:
+  syncing: "%{done} von %{total} synchronisiert"
   pinned: Angepinnt
   quick_views: Schnellansichten
   teams: Teams
@@ -1509,6 +1563,10 @@ sidebar:
   sort: Sortieren
   sort_custom: Benutzerdefiniert
   sort_most_recent: Neueste
+  view: "Ansicht"
+  view_all: "Alle"
+  view_unread_only: "Nur ungelesene"
+  see_read: "Gelesene anzeigen"
   delete_section: Abschnitt löschen
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
@@ -1562,6 +1620,7 @@ sidebar:
     recording_ready: "Die Aufzeichnung ist bereit"
     transcript: "Das Transkript ist verfügbar"
     user_added: "Benutzer hinzugefügt"
+    bot_added: "Bot hinzugefügt"
     user_joined: "Benutzer beigetreten"
 shortcuts:
   search: "Aktion oder Tastenkombination suchen"
@@ -1822,6 +1881,7 @@ conversation:
     load_post_failed: "Beitrag konnte nicht geladen werden: %{error}"
     load_replies_failed: "Nicht alle Antworten konnten geladen werden: %{error}"
     message_not_found: "Nachricht nicht gefunden"
+    chat_or_channel_not_found: "Chat oder Kanal nicht gefunden"
     link_unreadable: "Dieser Link öffnet keine Teams-Nachricht"
     link_other_org: "Diese Nachricht ist in %{name}. Wechseln Sie zu %{name} und öffnen Sie den Link erneut"
     no_access: "Kein Zugriff auf diesen Chat"
@@ -2329,6 +2389,7 @@ state:
     turn_on_failed: "Benachrichtigungen konnten nicht eingeschaltet werden"
     turn_off_failed: "Benachrichtigungen konnten nicht ausgeschaltet werden"
   presence:
+    last_seen: "Zuletzt gesehen %{time}"
     notify_when_available: "Benachrichtigen, wenn verfügbar"
     manage_notifications: "Statusbenachrichtigungen verwalten"
     notifications_description: "Verfolgen Sie den Status einer Person und lassen Sie sich benachrichtigen, wenn sie verfügbar oder offline erscheint."
@@ -2592,6 +2653,8 @@ chat_menu:
   remove_history_title: "Chatverlauf entfernen?"
   unmute: "Stummschaltung aufheben"
 chat_pop_out:
+  new_window: "In neuem Fenster öffnen"
+  new_window_thread: "Unterhaltung in neuem Fenster öffnen"
   pop_in: "Zurück ins Hauptfenster holen"
   pop_out: "Chat in eigenem Fenster öffnen"
 emoji_popup:
@@ -2647,6 +2710,7 @@ members:
   remove_title: "%{name} aus der Unterhaltung entfernen?"
   view_and_add: "Teilnehmende anzeigen und hinzufügen"
 message_menu:
+  read_by: "Gelesen von %{count} von %{total}"
   agents: "Agenten"
   copy_text: "Text kopieren"
   edit: "Bearbeiten"
@@ -2742,6 +2806,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Name des Abschnitts"
   rename: "Umbenennen"
+  icon_add_tooltip: "Abschnittssymbol hinzufügen"
+  icon_menu_header: "Symbol des Abschnitts"
+  icon_change: "Symbol ändern"
+  icon_remove: "Symbol entfernen"
 share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
@@ -2773,6 +2841,7 @@ switcher:
   group_chat_with_member: "Gruppenchat mit %{name}, %{count} Teilnehmende"
   group_files: "Dateien"
   group_group_chats: "Gruppenchats"
+  group_meetings: "Besprechungen"
   group_people: "Personen"
   group_recent_messages: "Nachrichtenverlauf"
   group_suggestions: "Vorschläge"

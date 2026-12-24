@@ -24,9 +24,10 @@ use crate::call_rows::{CallClock, CallNames, CallSource, CallTimeline, call_card
 use crate::card_state::CardOverride;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::format;
+use crate::notify::incoming::mentions_me;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
-use crate::render::{Block, layout_blocks, layout_message_blocks};
+use crate::render::{Block, layout_blocks, layout_message_blocks, mark_mentions_of_me};
 use crate::sidebar_model::ChannelKind;
 use crate::translation::{TranslationContext, TranslationLine};
 
@@ -104,7 +105,7 @@ pub struct Series {
     pub has_next: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Corners {
     pub top_left: f32,
     pub top_right: f32,
@@ -164,6 +165,27 @@ pub fn receipt_label(state: &teams_core::ReceiptState) -> Option<String> {
     }
 }
 
+/// Who read an own message in a group chat, for its "Read by" menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadBy {
+    pub names: Vec<String>,
+    pub total: usize,
+}
+
+/// `None` in a 1:1 chat, where the tick says it all, and while nobody has read the message.
+pub fn read_by(state: teams_core::ReceiptState) -> Option<ReadBy> {
+    match state {
+        teams_core::ReceiptState::Read {
+            readers,
+            total_others,
+        } if total_others > 1 => Some(ReadBy {
+            names: readers.into_iter().map(|reader| reader.name).collect(),
+            total: total_others,
+        }),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduledState {
     Waiting,
@@ -198,6 +220,7 @@ pub struct MessageRow {
     pub time: String,
     pub day_header: Option<String>,
     pub blocks: Vec<Block>,
+    pub mentions_me: bool,
     pub jumbo: Option<Vec<JumboEmoji>>,
     pub edited: bool,
     pub deleted: bool,
@@ -337,6 +360,26 @@ pub fn assign_series(rows: &mut [Row]) {
         }
         previous = Some(index);
     }
+}
+
+/// A message being sent opens a new day itself. Otherwise the line would only come with the copy
+/// from the server and push the chat up a second time.
+/// `last_day` is the latest day above it, from `latest_day`, and is moved on for the next one.
+pub fn open_day(last_day: &mut Option<NaiveDate>, sending: &mut MessageRow, context: &RowContext) {
+    let day = day_of(sending, context);
+    if last_day.is_none_or(|last_day| last_day < day) {
+        sending.day_header = Some(format::day_label(day, context.today));
+        *last_day = Some(day);
+    }
+}
+
+pub fn latest_day(rows: &[Row], context: &RowContext) -> Option<NaiveDate> {
+    let messages = rows.iter().flat_map(Row::messages);
+    messages.map(|row| day_of(row, context)).max()
+}
+
+fn day_of(row: &MessageRow, context: &RowContext) -> NaiveDate {
+    context.offset.at(row.created_at).date_naive()
 }
 
 impl Row {
@@ -890,6 +933,7 @@ fn event_row(
             context.today,
         )),
         blocks: Vec::new(),
+        mentions_me: false,
         jumbo: None,
         edited: false,
         deleted: false,
@@ -1039,11 +1083,16 @@ fn message_row_with(
         rename_quoted_senders(&mut spans, |id| quoted.senders.get(id).copied());
         layout_message_blocks(&spans)
     };
-    let blocks = if images.is_empty() {
+    let mut blocks = if images.is_empty() {
         blocks
     } else {
         strip_image_placeholders(blocks)
     };
+    let my_user_id = context.my_user_id.as_deref();
+    let mentions_me = !own && !record.deleted && mentions_me(record, my_user_id);
+    if let Some(me) = my_user_id.filter(|_| mentions_me) {
+        mark_mentions_of_me(&mut blocks, me);
+    }
     let parsed_attachments = attachments(record);
     let forwarded = is_forwarded(record);
     MessageRow {
@@ -1057,6 +1106,7 @@ fn message_row_with(
         time: clock_label(record.created_at, context.offset),
         day_header: Some(format::day_label(local.date_naive(), context.today)),
         blocks,
+        mentions_me,
         jumbo: (!record.deleted && !forwarded)
             .then(|| jumbo_emoji(&record.body_html))
             .flatten(),
@@ -1560,6 +1610,21 @@ mod tests {
         assert_eq!(receipt_label(&teams_core::ReceiptState::Unknown), None);
     }
 
+    #[test]
+    fn a_group_message_names_its_readers_and_a_direct_one_does_not() {
+        let state = |total_others| teams_core::ReceiptState::Read {
+            readers: vec![teams_core::ReceiptReader {
+                name: "Bea".into(),
+                at: Utc::now(),
+            }],
+            total_others,
+        };
+        let shown = read_by(state(3)).unwrap();
+        assert_eq!((shown.names, shown.total), (vec!["Bea".to_owned()], 3));
+        assert_eq!(read_by(state(1)), None);
+        assert_eq!(read_by(teams_core::ReceiptState::Sent), None);
+    }
+
     fn record(id: &str, reply_to: Option<&str>, hour: u32, day: u32) -> MessageRecord {
         MessageRecord {
             conversation_id: "c".into(),
@@ -1861,7 +1926,7 @@ mod tests {
         assert_eq!(draft.text(), "Plan for today\n1. one\n2. two");
         assert_eq!(
             draft.to_html(),
-            "<b>Plan</b> for <a href=\"https://x.test\">today</a><ol><li>one</li><li>two</li></ol>"
+            "<p><b>Plan</b> for <a href=\"https://x.test\">today</a></p><ol><li>one</li><li>two</li></ol>"
         );
     }
 
@@ -1901,6 +1966,34 @@ mod tests {
 
     fn keys(rows: &[Row]) -> Vec<String> {
         rows.iter().map(|row| row.key().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_message_that_mentions_me_is_marked() {
+        let mentioning = |user: &str| {
+            let mut record = record("a", None, 8, 6);
+            record.body_html = r#"<p>Can you look, <at id="0">Dana</at>?</p>"#.into();
+            record.mentions_json =
+                serde_json::json!([{"id": 0, "name": "Dana", "user_id": user}]).to_string();
+            record
+        };
+        let mut me = context();
+        me.my_user_id = Some("me".into());
+        assert!(message_row(&mentioning("me"), &me).mentions_me);
+        assert!(message_row(&mentioning("8:orgid:ME"), &me).mentions_me);
+        assert!(!message_row(&mentioning("ada"), &me).mentions_me);
+        assert!(!message_row(&mentioning("me"), &context()).mentions_me);
+
+        let mut own = mentioning("me");
+        own.sender_id = Some("me".into());
+        assert!(!message_row(&own, &me).mentions_me, "sent by me");
+        let mut deleted = mentioning("me");
+        deleted.deleted = true;
+        assert!(!message_row(&deleted, &me).mentions_me, "deleted");
+
+        let translated = message_row(&mentioning("me"), &translation_context(true));
+        assert!(translated.translation.is_some());
+        assert!(translated.mentions_me, "translated, without its <at>");
     }
 
     fn translation_context(shown: bool) -> RowContext {
@@ -1972,6 +2065,52 @@ mod tests {
             message_row(&own, &translation_context(false)).translation,
             None
         );
+    }
+
+    #[test]
+    fn a_message_being_sent_shows_the_same_day_line_as_its_server_copy() {
+        let last_day_line = |rows: &[Row]| match rows.last() {
+            Some(Row::Message(message)) => message.day_header.clone(),
+            other => panic!("{other:?}"),
+        };
+        let (yesterday, today) = (record("a", None, 23, 6), record("b", None, 0, 7));
+        for (before, sent) in [
+            (vec![yesterday.clone()], today.clone()),
+            (
+                vec![yesterday.clone(), today.clone()],
+                record("c", None, 9, 7),
+            ),
+            (vec![], today.clone()),
+        ] {
+            let mut sending = message_row(&sent, &context());
+            sending.day_header = None;
+            let mut rows = flat_rows(&before, &context(), false);
+            open_day(&mut latest_day(&rows, &context()), &mut sending, &context());
+            rows.push(Row::Message(Box::new(sending)));
+            let delivered = [before, vec![sent]].concat();
+            let delivered = flat_rows(&delivered, &context(), false);
+            assert_eq!(last_day_line(&rows), last_day_line(&delivered));
+        }
+    }
+
+    #[test]
+    fn a_message_that_failed_yesterday_opens_no_day_below_the_ones_of_today() {
+        let rows = flat_rows(&[record("a", None, 9, 7)], &context(), false);
+        let mut failed = message_row(&record("b", None, 9, 6), &context());
+        failed.day_header = None;
+        open_day(&mut latest_day(&rows, &context()), &mut failed, &context());
+        assert_eq!(failed.day_header, None);
+    }
+
+    #[test]
+    fn a_failed_message_of_yesterday_in_between_opens_today_no_second_time() {
+        let (today, failed) = (record("a", None, 9, 7), record("b", None, 9, 6));
+        let mut rows = flat_rows(&[today], &context(), false);
+        rows.push(Row::Message(Box::new(message_row(&failed, &context()))));
+        let mut sending = message_row(&record("c", None, 10, 7), &context());
+        sending.day_header = None;
+        open_day(&mut latest_day(&rows, &context()), &mut sending, &context());
+        assert_eq!(sending.day_header, None);
     }
 
     #[test]
@@ -2779,6 +2918,7 @@ mod tests {
             participant_ids: participants.iter().map(|id| (*id).to_owned()).collect(),
             participant_names: Vec::new(),
             recording: None,
+            huddle: false,
         }
     }
 

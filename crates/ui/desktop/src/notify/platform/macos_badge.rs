@@ -40,7 +40,7 @@ impl Drop for LauncherBadge {
     }
 }
 
-fn is_bundled() -> bool {
+pub fn is_bundled() -> bool {
     NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 

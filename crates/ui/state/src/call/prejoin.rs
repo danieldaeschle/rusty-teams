@@ -1,10 +1,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use calling::call::prejoin::{Attendance, Attendee};
 use calling::camera::{CameraBinding, CameraStart};
 use calling::running_camera::RunningCamera;
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand, PreparedCall};
 use gpui_kit::Context;
+use tokio::sync::watch;
 
 use super::BackgroundPick;
 use super::demo::{DemoCall, demo_guests};
@@ -13,6 +16,32 @@ use super::model::CallModel;
 use crate::app_state::{AppEvent, AppState};
 
 const OPTIONS_META_KEY: &str = "prejoin_options";
+const MUTE_AT_OTHER_ATTENDEES: usize = 3;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PrejoinMic {
+    #[default]
+    Saved,
+    AutoMuted,
+    Manual(bool),
+}
+
+impl PrejoinMic {
+    pub fn observe_attendance(&mut self, count: usize) {
+        // A falling count or a lost roster must never turn the microphone back on.
+        if *self == Self::Saved && count >= MUTE_AT_OTHER_ATTENDEES {
+            *self = Self::AutoMuted;
+        }
+    }
+
+    pub fn is_on(self, saved: bool) -> bool {
+        match self {
+            Self::Saved => saved,
+            Self::AutoMuted => false,
+            Self::Manual(on) => on,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AudioChoice {
@@ -123,9 +152,22 @@ pub struct PendingJoin {
     pub separate_window: bool,
     pub background: BackgroundPick,
     pub quality: calling::VideoQuality,
+    attendance: watch::Receiver<Arc<Attendance>>,
+}
+
+pub(crate) struct ConfirmedJoin {
+    prepared: Option<PreparedCall>,
+    camera: CameraStart,
+    devices: PreviewDevices,
+    join: MeetingJoin,
+    video: Option<(BackgroundPick, calling::VideoQuality)>,
 }
 
 impl PendingJoin {
+    pub fn attendance(&self) -> Arc<Attendance> {
+        self.attendance.borrow().clone()
+    }
+
     fn camera_start(&self, camera_on: bool) -> CameraStart {
         if !camera_on {
             return CameraStart::Off;
@@ -176,6 +218,30 @@ impl AppState {
             .and_then(|launcher| launcher.prepare_meeting(join.target.clone()));
         self.prejoin_count += 1;
         self.call_end = None;
+        let (updates, attendance) = watch::channel(Arc::default());
+        if self.mode.demo {
+            let people: Vec<_> = demo_guests(join.demo.guests)
+                .into_iter()
+                .map(|(mri, name)| Attendee {
+                    user_id: mri.strip_prefix("8:orgid:").map(str::to_owned),
+                    name,
+                })
+                .collect();
+            updates.send_replace(Arc::new(Attendance {
+                count: people.len(),
+                people,
+            }));
+        } else if !self.mode.read_only
+            && let Some(launcher) = self.call_launcher.clone()
+        {
+            let target = join.target.clone();
+            let live_url = self
+                .running_meeting(&target.thread_id)
+                .and_then(|meeting| meeting.prejoin_url(&target));
+            crate::runtime::handle().spawn(async move {
+                launcher.watch_prejoin(target, live_url, updates).await;
+            });
+        }
         self.prejoin = Some(PendingJoin {
             id: self.prejoin_count,
             join,
@@ -187,6 +253,7 @@ impl AppState {
                 input: self.call_input.clone(),
                 output: self.call_output.clone(),
             },
+            attendance,
             background: self.call_background.clone(),
             quality: self.call_video_quality,
         });
@@ -226,15 +293,33 @@ impl AppState {
     pub fn confirm_prejoin(
         &mut self,
         id: u64,
-        options: JoinOptions,
+        mut options: JoinOptions,
+        mut mic: PrejoinMic,
         running: Option<RunningCamera>,
         cx: &mut Context<Self>,
     ) {
         let Some(pending) = self.prejoin.take_if(|pending| pending.id == id) else {
             return;
         };
+        // The roster can arrive between the last preview frame and Join now.
+        mic.observe_attendance(pending.attendance().count);
+        let camera = pending.camera_start(options.camera_on);
+        drop(pending.attendance);
+        let pending = ConfirmedJoin {
+            prepared: pending.prepared.take(),
+            camera,
+            devices: pending.devices,
+            join: pending.join,
+            video: pending
+                .separate_window
+                .then_some((pending.background, pending.quality)),
+        };
+        if let PrejoinMic::Manual(on) = mic {
+            options.mic_on = on;
+        }
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
         self.join_options = options.clone();
+        options.mic_on = mic.is_on(options.mic_on);
         if self.call.is_some() {
             if self.can_join_target(&pending.join.target) {
                 self.hold_for_meeting(pending, options, cx);
@@ -246,45 +331,36 @@ impl AppState {
         }
     }
 
-    pub fn cancel_pending_join(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+    pub fn cancel_prejoin(&mut self, pending_id: u64, cx: &mut Context<Self>) -> bool {
         if self
             .prejoin
-            .as_ref()
-            .is_some_and(|pending| pending.id == id)
+            .take_if(|pending| pending.id == pending_id)
+            .is_none()
         {
-            self.cancel_prejoin(cx);
-            return true;
+            return false;
         }
-        false
-    }
-
-    pub fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
-        if self.prejoin.take().is_some() {
-            cx.notify();
-        }
+        cx.notify();
+        true
     }
 
     pub(super) fn connect_pending(
         &mut self,
-        pending: PendingJoin,
+        pending: ConfirmedJoin,
         options: &JoinOptions,
         running: Option<RunningCamera>,
         cx: &mut Context<Self>,
     ) {
         // Apply the devices shown in this preview only after Hold is acknowledged.
         // The live meeting may have changed the defaults in the meantime.
-        let camera = match (pending.camera_start(options.camera_on), running) {
+        let camera = match (pending.camera, running) {
             (CameraStart::Saved, Some(running)) => CameraStart::Running(running),
             (camera, _) => camera,
         };
         self.save_call_camera(pending.devices.camera);
         self.save_call_input(pending.devices.input);
         self.save_call_output(pending.devices.output);
-        let video = pending
-            .separate_window
-            .then_some((pending.background, pending.quality));
-        let prepared = pending.prepared.take();
-        self.connect_meeting(pending.join, options, video, camera, prepared, cx);
+        let prepared = pending.prepared;
+        self.connect_meeting(pending.join, options, pending.video, camera, prepared, cx);
     }
 
     pub(super) fn connect_meeting(
@@ -316,7 +392,11 @@ impl AppState {
         let Ok((handle, click)) = placed else {
             return;
         };
-        let model = CallModel::meeting(&join.title, join.organizer);
+        let mut model = CallModel::meeting(&join.title, join.organizer);
+        model.audio_off = options.audio == AudioChoice::NoAudio;
+        model.muted = model.audio_off || !options.mic_on;
+        // Live meetings start muted; the demo audio loop starts unmuted.
+        let mute_demo = self.mode.demo && model.muted && !model.audio_off;
         if let Some(tone) = join_tone(model.kind) {
             cx.emit(AppEvent::CallTone(tone));
         }
@@ -331,7 +411,9 @@ impl AppState {
         self.begin_call_with_camera(handle, model, join.conversation_id, preview_bound, cx);
         if let Some(call) = self.call.as_mut() {
             call.meeting_target = Some(join.target);
-            call.model.audio_off = options.audio == AudioChoice::NoAudio;
+        }
+        if mute_demo {
+            self.send_call_command(CallCommand::Mute(MuteCommand::Mute));
         }
         for command in options.commands_after_join() {
             self.send_call_command(command);
@@ -344,29 +426,101 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
-    fn live_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, calling::CallControl) {
+    use super::*;
+    use crate::app_state::Mode;
+
+    fn demo_app(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<AppState> {
         cx.update(gpui_kit::init);
-        let app = cx.update(|cx| {
-            cx.new(|_| {
-                AppState::new(
-                    std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
-                    crate::app_state::Mode {
-                        demo: true,
-                        ..Default::default()
-                    },
-                )
-            })
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        cx.update(|cx| cx.new(|_| AppState::new(store, mode)))
+    }
+
+    #[test]
+    fn a_third_attendee_mutes_the_preview_but_only_the_user_can_unmute() {
+        let mut mic = PrejoinMic::default();
+        mic.observe_attendance(2);
+        assert!(mic.is_on(true));
+        assert!(!mic.is_on(false));
+        mic.observe_attendance(3);
+        assert!(!mic.is_on(true));
+        mic.observe_attendance(0);
+        assert!(!mic.is_on(true));
+        mic = PrejoinMic::Manual(true);
+        mic.observe_attendance(4);
+        assert!(mic.is_on(false));
+    }
+
+    #[gpui_kit::test]
+    fn a_stale_preview_cannot_join_or_cancel_its_replacement(cx: &mut gpui_kit::TestAppContext) {
+        let app = demo_app(cx);
+        app.update(cx, |state, cx| {
+            state.start_meet_now(cx);
+            let first = state.prejoin.as_ref().unwrap();
+            let stale_id = first.id;
+            let mut replacement = first.join.clone();
+            replacement.target.thread_id = "demo-replacement".into();
+            state.stage_meeting_join(replacement, cx);
+            let current_id = state.prejoin.as_ref().unwrap().id;
+            assert_ne!(stale_id, current_id);
+
+            let options = JoinOptions {
+                camera_on: true,
+                ..JoinOptions::default()
+            };
+            state.confirm_prejoin(stale_id, options, PrejoinMic::Manual(true), None, cx);
+            assert!(state.call.is_none());
+            assert_eq!(state.join_options, JoinOptions::default());
+            assert_eq!(state.store.meta(OPTIONS_META_KEY).unwrap(), None);
+            assert!(!state.cancel_prejoin(stale_id, cx));
+            assert_eq!(state.prejoin.as_ref().unwrap().id, current_id);
+            assert!(state.cancel_prejoin(current_id, cx));
+            assert!(state.prejoin.is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn join_checks_the_latest_count_without_saving_an_automatic_mute(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let app = demo_app(cx);
+        let (handle, mut control) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.start_meet_now(cx);
+            let pending = state.prejoin.as_ref().unwrap();
+            assert!(pending.attendance().count >= 3);
+            state.confirm_prejoin(
+                pending.id,
+                JoinOptions::default(),
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            assert!(state.call.as_ref().unwrap().model.muted);
+            assert!(state.join_options.mic_on);
+            assert!(load_join_options(&state.store).mic_on);
+        });
+        let mute_commands: Vec<_> = std::iter::from_fn(|| control.try_recv_command())
+            .filter(|command| matches!(command, CallCommand::Mute(_)))
+            .collect();
+        assert_eq!(mute_commands, [CallCommand::Mute(MuteCommand::Mute)]);
+    }
+
+    fn live_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, calling::CallControl) {
+        let app = demo_app(cx);
         let (handle, mut control) = calling::call_channel();
         app.update(cx, |state, cx| {
             state.next_demo_call = Some(handle);
             state.demo_live_meetings();
             state.join_meeting_call("demo-chat-meeting-standup", cx);
             let id = state.prejoin.as_ref().unwrap().id;
-            state.confirm_prejoin(id, JoinOptions::default(), None, cx);
+            state.confirm_prejoin(id, JoinOptions::default(), PrejoinMic::Saved, None, cx);
             state.apply_call_update(
                 1,
                 calling::CallUpdate::State(calling::CallState::Connected {
@@ -438,19 +592,16 @@ mod tests {
                     camera_on: true,
                     ..Default::default()
                 },
+                PrejoinMic::Saved,
                 None,
                 cx,
             );
             assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
             state.save_call_camera(DeviceChoice::Device("replacement".into()));
-            let Some(MeetingSwitch::Join(pending, options)) = &state.meeting_switch else {
+            let Some(MeetingSwitch::Join(pending, _)) = &state.meeting_switch else {
                 panic!("waiting for Hold")
             };
-            assert_eq!(
-                pending.camera_start(options.camera_on),
-                CameraStart::Preview(binding)
-            );
-            assert_eq!(pending.camera_start(false), CameraStart::Off);
+            assert_eq!(pending.camera, CameraStart::Preview(binding));
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
             state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             assert_eq!(state.call_camera, preference);
@@ -458,6 +609,31 @@ mod tests {
                 !std::iter::from_fn(|| second.try_recv_command())
                     .any(|cmd| matches!(cmd, CallCommand::SelectCamera(_)))
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn prepared_join_respects_auto_mute_without_changing_the_saved_choice(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        app.update(cx, |state, cx| {
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let pending = state.prejoin.as_ref().unwrap();
+            assert!(pending.attendance().count >= 3);
+            let (prepared, mut control) = PreparedCall::new();
+            pending.prepared.replace(Some(prepared));
+            state.confirm_prejoin(
+                pending.id,
+                JoinOptions::default(),
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            assert!(state.call.as_ref().unwrap().model.muted);
+            assert!(load_join_options(&state.store).mic_on);
+            let commands: Vec<_> = std::iter::from_fn(|| control.try_recv_command()).collect();
+            assert!(commands.contains(&CallCommand::Mute(MuteCommand::Mute)));
+            assert!(!commands.contains(&CallCommand::Mute(MuteCommand::Unmute)));
         });
     }
 
@@ -477,7 +653,7 @@ mod tests {
         });
         app.update(cx, |state, cx| {
             state.demo_live_meetings();
-            let mut open = |state: &mut AppState, cx: &mut Context<AppState>| {
+            let open = |state: &mut AppState, cx: &mut Context<AppState>| {
                 state.join_meeting_call("demo-chat-meeting-standup", cx);
                 let (prepared, control) = PreparedCall::new();
                 let pending = state.prejoin.as_ref().unwrap();
@@ -485,12 +661,19 @@ mod tests {
                 pending.prepared.replace(Some(prepared));
                 (pending.id, control)
             };
-            let (_, mut cancelled) = open(state, cx);
-            state.cancel_prejoin(cx);
+            let (cancel_id, mut cancelled) = open(state, cx);
+            assert!(state.cancel_prejoin(cancel_id, cx));
             assert_eq!(cancelled.try_recv_command(), Some(CallCommand::Hangup));
 
             let (id, mut joined) = open(state, cx);
-            state.confirm_prejoin(id, JoinOptions::default(), None, cx);
+            assert!(state.prejoin.as_ref().unwrap().attendance().count >= 3);
+            state.confirm_prejoin(
+                id,
+                JoinOptions::default(),
+                PrejoinMic::Manual(true),
+                None,
+                cx,
+            );
             assert!(state.call.is_some());
             let commands: Vec<_> = std::iter::from_fn(|| joined.try_recv_command()).collect();
             assert!(!commands.contains(&CallCommand::Hangup));

@@ -51,22 +51,33 @@ notice:
 search_page:
   all: "All"
   channel: "Channel"
+  clear: "Clear"
   clear_all: "Clear all"
+  from_day: "From"
   hide_apps: "Hide apps & bots"
   in: "In"
   messages: "Messages"
   more_channels: "More channels"
   more_files: "More files"
   more_group_chats: "More group chats"
+  more_meetings: "More meetings"
   more_messages: "More messages"
   more_people: "More people"
   no_results: "We couldn't find any results for '%{term}'"
   person: "Person"
+  select_date: "Select a date"
+  to_day: "To"
   type: "Type"
 settings:
+  files:
+    office: "Always open Word, PowerPoint, and Excel files in"
+    office_detail: "Counts for this device. A file can still be opened elsewhere from its menu."
+    desktop_app: "Desktop app"
+    browser: "Browser"
   search:
     no_results: No settings found
   nav:
+    files: "Files and links"
     general: General
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -334,6 +345,9 @@ settings:
     position_detail: Corner of the main screen
     test: Test notification
     test_detail: Shows a toast with the settings above
+    system_notifications: Use system notifications for messages
+    system_notifications_detail: Allow notifications in your system settings, then send a test below.
+    unread_badge: Show the unread count on the app icon
     send_test: Send test notification
     notification_sound: Notification sound
     urgent_sound: Urgent sound
@@ -503,10 +517,8 @@ settings:
 rail:
   activity: Activity
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Calendar
-  calendar_short: Calendar
   calls: Calls
   agents: Agents
   shortcut_activity: Open Activity
@@ -538,6 +550,7 @@ app_menu:
   zoom_in: Zoom In
   zoom_out: Zoom Out
   full_screen: Enter Full Screen
+  exit_full_screen: Exit Full Screen
   close: Close
   bring_all_to_front: Bring All to Front
   help: "%{app} Help"
@@ -569,6 +582,17 @@ tray:
   notifications: Notifications
   mute_sound: Mute sound
 notify:
+  delivery_app: "Messages use in-app banners."
+  delivery_system: "System notifications selected. Send a test to check delivery."
+  delivery_off: "Notifications are off. A test bypasses message rules."
+  delivery_bundle: "Open the installed Rusty Teams.app to use system notifications."
+  delivery_denied: "Notifications blocked. Allow Rusty Teams in System Settings → Notifications."
+  delivery_accepted: "macOS accepted the last notification. Focus may silence banners."
+  delivery_error: "macOS could not accept the last notification. Check System Settings → Notifications."
+  badge_test: "App icon badge"
+  badge_button: "Test badge"
+  badge_running: "Testing for four seconds…"
+  badge_detail: "Show 1 for four seconds on supported desktops. Your unread messages stay unchanged."
   mark_read: Mark as read
   reply: Reply
   decline: Decline
@@ -743,6 +767,16 @@ calls:
     call_back: "Call back"
     open_chat: "Open chat"
     remove_speed_dial: "Remove from speed dial"
+  share:
+    entire_screen: "Entire screen"
+    windows: "Windows"
+    screen_n: "Screen %{n}"
+    preview: "Preview"
+    options: "Sharing options"
+    grid_view: "Grid view"
+    list_view: "List view"
+    minimize_preview: "Minimize preview"
+    expand_preview: "Expand preview"
   chrome:
     video_call: Video call
     audio_call: Audio call
@@ -756,9 +790,7 @@ calls:
     open_chat: Open the chat
     close_chat: Close the chat
     share_entire_screen: Share entire screen
-    share_screen_n: "Share screen %{n}"
     share_window: Share a window
-    share_window_ellipsis: Share a window...
     computer_sound_on: Computer sound on
     computer_sound_off: Computer sound off
     sharing_label: "You are sharing: %{label}"
@@ -773,7 +805,7 @@ calls:
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
-    optimize_motion: Optimize for motion
+    optimize_motion: "Optimize for playing video"
     show_me_over_content: Show me over my content
     camera_on_first: Turn your camera on first
     noise_suppression: Noise suppression
@@ -822,6 +854,10 @@ calls:
     speaker: Speaker
     join_now: Join now
     choose_av: "Choose your video and audio settings, then join"
+    joined_one: "1 other joined"
+    joined_many: "%{count} others joined"
+    joined_over_99: "Over 99 others joined"
+    in_meeting: "In this meeting"
   join_dialog:
     title: Join with a meeting ID
     meeting_id: Meeting ID
@@ -848,6 +884,7 @@ calls:
     rooms_none: "No rooms found. You can still type a location."
     room_available: "Available"
     room_unavailable: "Unavailable"
+    you_unavailable: "You are unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
     optional_people: "Optional attendees"
@@ -889,6 +926,21 @@ calls:
     repeat_daily: "Daily"
     repeat_weekdays: "Weekdays"
     repeat_weekly: "Weekly"
+    repeat_monthly: "Monthly"
+    repeat_yearly: "Yearly"
+    repeat_until: "Ends on"
+    repeat_no_end: "No end date"
+    err_repeat_until: "The series cannot end before its first meeting."
+    scheduler: "Scheduler"
+    time_zone: "Time zone"
+    back_to_form: "Back"
+    required_people: "Required attendees"
+    availability: "Availability"
+    suggestions: "Time suggestions"
+    suggestions_none: "No time suits everybody"
+    suggestion_previous: "Previous suggestion"
+    suggestion_next: "Next suggestion"
+    show_as_unknown: "Unknown"
   model:
     respond: "Respond"
     size_small: "Small"
@@ -1272,6 +1324,7 @@ calendar:
   dialog:
     request_cancelled: "The request was cancelled."
   actions:
+    save_file: "Save as .ics"
     reminder: "Reminder"
     reminder_off: "Don't remind me"
     propose_time: "Propose new time"
@@ -1483,6 +1536,7 @@ status_menu:
   clear_work_location: Clear work location
   build: "Build %{build_id}"
 sidebar:
+  syncing: "Syncing %{done} of %{total}"
   pinned: Pinned
   quick_views: Quick views
   teams: Teams
@@ -1509,6 +1563,10 @@ sidebar:
   sort: Sort
   sort_custom: Custom
   sort_most_recent: Most recent
+  view: "View"
+  view_all: "All"
+  view_unread_only: "Unread only"
+  see_read: "See read"
   delete_section: Delete section
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
@@ -1562,6 +1620,7 @@ sidebar:
     recording_ready: "Recording is ready"
     transcript: "Transcript is available"
     user_added: "User added"
+    bot_added: "Bot added"
     user_joined: "User joined"
 shortcuts:
   search: "Search by action or keys"
@@ -1822,6 +1881,7 @@ conversation:
     load_post_failed: "Could not load the post: %{error}"
     load_replies_failed: "Could not load all replies: %{error}"
     message_not_found: "Could not find the message"
+    chat_or_channel_not_found: "Could not find the chat or channel"
     link_unreadable: "This link does not open a Teams message"
     link_other_org: "That message is in %{name}. Switch to %{name} and open the link again"
     no_access: "No access to this chat"
@@ -2329,6 +2389,7 @@ state:
     turn_on_failed: "Couldn't turn on notifications"
     turn_off_failed: "Couldn't turn off notifications"
   presence:
+    last_seen: "Last seen %{time}"
     notify_when_available: "Notify when available"
     manage_notifications: "Manage status notifications"
     notifications_description: "Keep track of someone's status and get notified when they appear available or offline."
@@ -2592,6 +2653,8 @@ chat_menu:
   remove_history_title: "Remove chat history?"
   unmute: "Unmute"
 chat_pop_out:
+  new_window: "Open in new window"
+  new_window_thread: "Open conversation in new window"
   pop_in: "Pop in back to the main window"
   pop_out: "Pop out chat"
 emoji_popup:
@@ -2647,6 +2710,7 @@ members:
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
 message_menu:
+  read_by: "Read by %{count} of %{total}"
   agents: "Agents"
   copy_text: "Copy text"
   edit: "Edit"
@@ -2742,6 +2806,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Section name"
   rename: "Rename"
+  icon_add_tooltip: "Add section icon"
+  icon_menu_header: "Section icon"
+  icon_change: "Change icon"
+  icon_remove: "Remove icon"
 share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
@@ -2773,6 +2841,7 @@ switcher:
   group_chat_with_member: "Group chat with %{name}, %{count} participants"
   group_files: "Files"
   group_group_chats: "Group chats"
+  group_meetings: "Meetings"
   group_people: "People"
   group_recent_messages: "Recent messages"
   group_suggestions: "Suggestions"

@@ -32,6 +32,7 @@ use crate::sidebar_model::{AvatarSpec, avatar_for, chat_is_group, chat_presence_
 use crate::theme;
 
 const QUICK_VIEW_SCROLL_DIVIDER: &str = "shell/islands/main/quick-view-divider-scroll";
+pub const QUICK_VIEW_EMPTY: &str = "shell/islands/main/quick-view-empty";
 const HEADER_HEIGHT: f32 = 60.;
 const HEADER_PADDING: f32 = 20.;
 const AVATAR_SIZE: f32 = 32.;
@@ -682,15 +683,15 @@ impl QuickViewPane {
         view: QuickView,
         mut list: Vec<AnyElement>,
         count: usize,
-        max_row_width: Option<f32>,
+        mut max_row_width: Option<f32>,
     ) -> Div {
         if list.is_empty() {
+            max_row_width = None;
             list.push(
                 div()
+                    .debug_selector(|| QUICK_VIEW_EMPTY.into())
                     .py(px(32.))
                     .px(px(24.))
-                    .flex()
-                    .justify_center()
                     .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())

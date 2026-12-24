@@ -51,22 +51,33 @@ notice:
 search_page:
   all: "الكل"
   channel: "قناة"
+  clear: "مسح"
   clear_all: "إلغاء تحديد الكل"
+  from_day: "من"
   hide_apps: "إخفاء التطبيقات والروبوتات"
   in: "في"
   messages: "الرسائل"
   more_channels: "مزيد من القنوات"
   more_files: "الملفات الإضافية"
   more_group_chats: "المزيد من الدردشات الجماعية"
+  more_meetings: "المزيد من الاجتماعات"
   more_messages: "الرسائل الإضافية"
   more_people: "مزيد من الأشخاص"
   no_results: "تعذر العثور على أي نتائج لـ '%{term}'"
   person: "شخص"
+  select_date: "حدد تاريخًا"
+  to_day: "إلى"
   type: "النوع"
 settings:
+  files:
+    office: "فتح ملفات Word وPowerPoint وExcel دائمًا في"
+    office_detail: "ينطبق على هذا الجهاز. لا يزال من الممكن فتح الملف في مكان آخر من قائمته."
+    desktop_app: "تطبيق سطح المكتب"
+    browser: "المتصفح"
   search:
     no_results: لم يتم العثور على أي إعدادات
   nav:
+    files: "الملفات والارتباطات"
     general: عام
     notifications: الإشعارات والنشاط
     appearance: المظهر وإمكانية الوصول
@@ -332,6 +343,9 @@ settings:
     position_detail: زاوية الشاشة الرئيسية
     test: إشعار اختبار
     test_detail: يعرض رسالة منبثقة بالإعدادات أعلاه
+    system_notifications: استخدام إشعارات النظام للرسائل
+    system_notifications_detail: اسمح بالإشعارات في إعدادات النظام ثم أرسل اختبارًا أدناه.
+    unread_badge: إظهار عدد الرسائل غير المقروءة على أيقونة التطبيق
     send_test: إرسال إشعار اختبار
     notification_sound: صوت الإشعار
     urgent_sound: صوت عاجل
@@ -503,10 +517,8 @@ settings:
 rail:
   activity: النشاط
   chat: المحادثات
-  chat_short: محادثات
   teams: الفرق
   calendar: التقويم
-  calendar_short: تقويم
   calls: المكالمات
   agents: الوكلاء
   shortcut_activity: فتح النشاط
@@ -538,6 +550,7 @@ app_menu:
   zoom_in: تكبير
   zoom_out: تصغير
   full_screen: الدخول إلى ملء الشاشة
+  exit_full_screen: الخروج من ملء الشاشة
   close: إغلاق
   bring_all_to_front: إحضار الكل إلى المقدمة
   help: "مساعدة %{app}"
@@ -569,6 +582,17 @@ tray:
   notifications: الإشعارات
   mute_sound: كتم الصوت
 notify:
+  delivery_app: "تظهر الرسائل في لافتات داخل التطبيق."
+  delivery_system: "تم اختيار إشعارات النظام. أرسل اختبارًا للتحقق."
+  delivery_off: "الإشعارات متوقفة. يتجاوز الاختبار قواعد الرسائل."
+  delivery_bundle: "افتح تطبيق Rusty Teams.app المثبت لاستخدام إشعارات النظام."
+  delivery_denied: "الإشعارات محظورة. اسمح بها لتطبيق Rusty Teams في إعدادات النظام ← الإشعارات."
+  delivery_accepted: "قبل macOS الإشعار. قد يخفي التركيز اللافتات."
+  delivery_error: "تعذر قبول الإشعار في macOS. تحقق من إعدادات النظام ← الإشعارات."
+  badge_test: "شارة أيقونة التطبيق"
+  badge_button: "اختبار الشارة"
+  badge_running: "اختبار لأربع ثوانٍ…"
+  badge_detail: "يظهر الرقم 1 لأربع ثوانٍ على الأنظمة المدعومة دون تغيير الرسائل غير المقروءة."
   mark_read: تحديد كمقروء
   reply: رد
   decline: رفض
@@ -743,6 +767,16 @@ calls:
     call_back: "إعادة الاتصال"
     open_chat: "فتح المحادثة"
     remove_speed_dial: "إزالة من الاتصال السريع"
+  share:
+    entire_screen: "الشاشة بأكملها"
+    windows: "النوافذ"
+    screen_n: "الشاشة %{n}"
+    preview: "معاينة"
+    options: "خيارات المشاركة"
+    grid_view: "عرض الشبكة"
+    list_view: "عرض القائمة"
+    minimize_preview: "تصغير المعاينة"
+    expand_preview: "توسيع المعاينة"
   chrome:
     video_call: مكالمة فيديو
     audio_call: مكالمة صوتية
@@ -756,9 +790,7 @@ calls:
     open_chat: فتح المحادثة
     close_chat: إغلاق المحادثة
     share_entire_screen: مشاركة الشاشة بالكامل
-    share_screen_n: "مشاركة الشاشة %{n}"
     share_window: مشاركة نافذة
-    share_window_ellipsis: مشاركة نافذة...
     computer_sound_on: صوت الحاسوب مفعّل
     computer_sound_off: صوت الحاسوب معطّل
     sharing_label: "أنت تشارك: %{label}"
@@ -773,7 +805,7 @@ calls:
     no_windows: لم يتم العثور على نوافذ
     lobby_waiting: "في ساحة الانتظار..."
     include_computer_sound: تضمين صوت الحاسوب
-    optimize_motion: تحسين للحركة
+    optimize_motion: "تحسين لتشغيل الفيديو"
     show_me_over_content: إظهاري فوق المحتوى الخاص بي
     camera_on_first: شغّل كاميرتك أولاً
     noise_suppression: كبت الضوضاء
@@ -822,6 +854,10 @@ calls:
     speaker: مكبر صوت
     join_now: انضم الآن
     choose_av: "اختر إعدادات الفيديو والصوت، ثم انضم"
+    joined_one: "انضم شخص آخر"
+    joined_many: "عدد الآخرين الذين انضموا: %{count}"
+    joined_over_99: "انضم أكثر من 99 شخصًا آخر"
+    in_meeting: "في هذا الاجتماع"
   join_dialog:
     title: انضم بمعرّف اجتماع
     meeting_id: معرّف الاجتماع
@@ -848,6 +884,7 @@ calls:
     rooms_none: "لم يتم العثور على غرف. لا يزال بإمكانك كتابة موقع."
     room_available: "متاحة"
     room_unavailable: "غير متاحة"
+    you_unavailable: "أنت غير متاح"
     rooms_series_hint: "يُعرض التوفر للاجتماع الأول فقط. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
     rooms_not_booked: "تم إنشاء الاجتماع، لكن لم يحفظه أي تقويم Outlook، لذا قد لا تكون الغرف محجوزة. %{url}"
     optional_people: "الحضور الاختياريون"
@@ -889,6 +926,21 @@ calls:
     repeat_daily: "يومي"
     repeat_weekdays: "أيام الأسبوع"
     repeat_weekly: "أسبوعي"
+    repeat_monthly: "شهري"
+    repeat_yearly: "سنوي"
+    repeat_until: "ينتهي في"
+    repeat_no_end: "بلا نهاية"
+    err_repeat_until: "يجب ألا ينتهي التكرار قبل الاجتماع الأول."
+    scheduler: "المجدول"
+    time_zone: "المنطقة الزمنية"
+    back_to_form: "رجوع"
+    required_people: "الحضور المطلوبون"
+    availability: "التوفر"
+    suggestions: "اقتراحات الوقت"
+    suggestions_none: "لا يوجد وقت يناسب الجميع"
+    suggestion_previous: "الاقتراح السابق"
+    suggestion_next: "الاقتراح التالي"
+    show_as_unknown: "غير معروف"
   model:
     respond: "رد"
     size_small: "صغير"
@@ -1272,6 +1324,7 @@ calendar:
   dialog:
     request_cancelled: "تم إلغاء الطلب."
   actions:
+    save_file: "حفظ بتنسيق .ics"
     reminder: "تذكير"
     reminder_off: "عدم تذكيري"
     propose_time: "اقتراح وقت جديد"
@@ -1483,6 +1536,7 @@ status_menu:
   clear_work_location: مسح موقع العمل
   build: "الإصدار %{build_id}"
 sidebar:
+  syncing: "مزامنة %{done} من %{total}"
   pinned: مثبّتة
   quick_views: عروض سريعة
   teams: الفرق
@@ -1509,6 +1563,10 @@ sidebar:
   sort: "فرز"
   sort_custom: "مخصص"
   sort_most_recent: "الأحدث"
+  view: "العرض"
+  view_all: "الكل"
+  view_unread_only: "غير المقروءة فقط"
+  see_read: "عرض المقروءة"
   delete_section: حذف القسم
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
@@ -1562,6 +1620,7 @@ sidebar:
     recording_ready: "التسجيل جاهز"
     transcript: "النص متاح"
     user_added: "تمت إضافة مستخدم"
+    bot_added: "تمت إضافة روبوت"
     user_joined: "انضم مستخدم"
 shortcuts:
   search: "البحث حسب الإجراء أو المفاتيح"
@@ -1822,6 +1881,7 @@ conversation:
     load_post_failed: "تعذّر تحميل المنشور: %{error}"
     load_replies_failed: "تعذّر تحميل جميع الردود: %{error}"
     message_not_found: "تعذّر العثور على الرسالة"
+    chat_or_channel_not_found: "تعذّر العثور على هذه الدردشة أو القناة"
     link_unreadable: "هذا الرابط لا يفتح رسالة Teams"
     link_other_org: "تلك الرسالة موجودة في %{name}. انتقل إلى %{name} وافتح الرابط مرة أخرى"
     no_access: "لا يوجد وصول إلى هذه المحادثة"
@@ -2329,6 +2389,7 @@ state:
     turn_on_failed: "تعذر تفعيل الإشعارات"
     turn_off_failed: "تعذر إيقاف الإشعارات"
   presence:
+    last_seen: "آخر ظهور %{time}"
     notify_when_available: "إشعار عند التوفر"
     manage_notifications: "إدارة إشعارات الحالة"
     notifications_description: "تتبع حالة شخص ما واحصل على إشعار عند ظهوره متوفراً أو غير متصل."
@@ -2592,6 +2653,8 @@ chat_menu:
   remove_history_title: "إزالة سجل الدردشة؟"
   unmute: "إلغاء الكتم"
 chat_pop_out:
+  new_window: "فتح في نافذة جديدة"
+  new_window_thread: "فتح المحادثة في نافذة جديدة"
   pop_in: "إرجاع إلى النافذة الرئيسية"
   pop_out: "فصل الدردشة"
 emoji_popup:
@@ -2647,6 +2710,7 @@ members:
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
 message_menu:
+  read_by: "قرأها %{count} من %{total}"
   agents: "الوكلاء"
   copy_text: "نسخ النص"
   edit: "تحرير"
@@ -2740,6 +2804,10 @@ rsvp:
 scheduled_toolbar:
   edit: "تحرير"
 section_dialog:
+  icon_add_tooltip: "إضافة رمز للقسم"
+  icon_change: "تغيير الرمز"
+  icon_menu_header: "رمز القسم"
+  icon_remove: "إزالة الرمز"
   name_placeholder: "اسم القسم"
   rename: "إعادة تسمية"
 share_bar:
@@ -2773,6 +2841,7 @@ switcher:
   group_chat_with_member: "دردشة جماعية مع %{name}، %{count} مشاركين"
   group_files: "الملفات"
   group_group_chats: "دردشات جماعية"
+  group_meetings: "الاجتماعات"
   group_people: "أشخاص"
   group_recent_messages: "الرسائل الأخيرة"
   group_suggestions: "الاقتراحات"

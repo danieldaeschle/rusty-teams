@@ -33,7 +33,7 @@ use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{platform_keys, tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -223,7 +223,7 @@ impl Composer {
                         .bg(theme::surface_raised())
                         .text_size(theme::text_caption())
                         .text_color(theme::text())
-                        .child("Ctrl+Z"),
+                        .child(platform_keys("Ctrl+Z")),
                 )
                 .child(tr("composer.render.plain_text")),
         )
@@ -782,7 +782,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.move_schedule_highlight(-1, window, cx);
                     cx.stop_propagation();
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_up(cx) {
                     this.move_highlight(-1, cx);
                     cx.stop_propagation();
                 } else if this.editing.is_none()
@@ -849,7 +849,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.activate_schedule_row(window, cx);
                     cx.stop_propagation();
-                } else if this.popup_takes_enter() {
+                } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if !action.secondary && this.break_line(action.shift, window, cx) {
@@ -882,7 +882,7 @@ impl Render for Composer {
                 if this.table_key(TableKey::Next, window, cx) {
                     cx.stop_propagation();
                 } else if this.link_editor.is_some() {
-                } else if this.popup_takes_enter() {
+                } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if this.indent(false, window, cx) {

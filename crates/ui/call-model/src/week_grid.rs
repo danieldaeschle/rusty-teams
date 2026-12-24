@@ -1,12 +1,12 @@
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
+pub use app_base::month_grid::{MONTH_GRID_DAYS, first_of_month, month_grid_start, week_start};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
-pub const MONTH_GRID_DAYS: i64 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeekBlock {
@@ -71,11 +71,6 @@ impl WeekLayout {
             current
         })
     }
-}
-
-pub fn week_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    let back = (7 + date.weekday().num_days_from_monday() - first_day.num_days_from_monday()) % 7;
-    date - Duration::days(i64::from(back))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -166,14 +161,6 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
                 .collect()
         }
     }
-}
-
-pub fn first_of_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
-}
-
-pub fn month_grid_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    week_start(first_of_month(date), first_day)
 }
 
 /// The grid starts up to six days before the 1st, so a week in is always inside the shown month.
@@ -410,8 +397,8 @@ pub fn all_day_dates<Tz: TimeZone + Copy>(
     zone: Tz,
 ) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
-        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
-        (nearest_midnight(event.start), nearest_midnight(event.end))
+        let date = |midnight| chatsvc::all_day_date(event, midnight, &zone);
+        (date(event.start), date(event.end))
     } else {
         let end = event.end.with_timezone(&zone);
         let end_day = end.date_naive();
@@ -1077,6 +1064,19 @@ mod tests {
         holiday.end -= Duration::hours(2);
         holiday.all_day = true;
         assert_eq!(all_day_dates(&holiday, warsaw), (nov(9), nov(10)));
+    }
+
+    #[test]
+    fn a_new_zealand_all_day_event_keeps_its_day() {
+        let auckland = chrono_tz::Pacific::Auckland;
+        let berlin = chrono_tz::Europe::Berlin;
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(13);
+        holiday.end -= Duration::hours(13);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, auckland), (nov(9), nov(10)));
+        holiday.time_zone = Some("New Zealand Standard Time".into());
+        assert_eq!(all_day_dates(&holiday, berlin), (nov(9), nov(10)));
     }
 
     #[test]

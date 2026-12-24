@@ -155,7 +155,7 @@ struct MentionPopup {
     candidates: Vec<MentionCandidate>,
     /// Offers "Add someone to the chat" as the row below the candidates.
     add_someone: bool,
-    /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
+    /// `None` while nobody matches: Enter then sends the message, unless a row was `displaced`.
     highlighted: Option<usize>,
     /// The user moved the highlight, so an answer for the same text keeps it.
     moved: bool,
@@ -281,6 +281,10 @@ pub struct Composer {
     draft_save: Option<Task<()>>,
     draft_writes: drafts::DraftWrites,
     saved_images: Option<drafts::ImageFingerprint>,
+    /// The draft as this composer last loaded or stored it, `None` while that is not known.
+    synced_draft: Option<drafts::DraftContent>,
+    /// When that draft was saved, in milliseconds.
+    synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
     scheduling: Option<String>,
     scheduling_for: Option<String>,
@@ -438,6 +442,8 @@ impl Composer {
             draft_save: None,
             draft_writes: drafts::DraftWrites::default(),
             saved_images: None,
+            synced_draft: None,
+            synced_at: None,
             schedule: None,
             scheduling: None,
             scheduling_for: None,
@@ -963,6 +969,7 @@ impl Composer {
             return;
         }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.paste_html_without_text(true, window, cx);
             return;
         };
         let text = text
@@ -1135,7 +1142,7 @@ impl Composer {
         })
     }
 
-    fn popup_takes_enter(&self) -> bool {
+    fn popup_row_is_highlighted(&self) -> bool {
         self.popup_is_open()
             && (self.slash_popup.is_some()
                 || self.emoji_popup.is_some()
@@ -1143,6 +1150,20 @@ impl Composer {
                     .popup
                     .as_ref()
                     .is_some_and(|popup| popup.highlighted.is_some()))
+    }
+
+    /// Whether Up moves in the open list. A mention list without a picked row closes: the key
+    /// belongs to the caret then, as in "@nobody".
+    fn popup_takes_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let displaced = self.popup.as_ref().is_some_and(|popup| popup.displaced);
+        if displaced || self.popup_row_is_highlighted() {
+            return true;
+        }
+        if self.popup.is_some() {
+            self.close_mention_popup();
+            cx.notify();
+        }
+        false
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message
@@ -1230,6 +1251,7 @@ impl Composer {
             self.preserve_stored_draft = None;
             self.draft_save = None;
             self.saved_images = None;
+            self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
@@ -1652,6 +1674,7 @@ impl Composer {
         self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
+            self.importance = outgoing.importance;
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
                 cx.emit(ComposerEvent::RestorePost(outgoing.subject.clone()));

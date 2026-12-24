@@ -9,11 +9,12 @@ use super::attachments::{attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
+use super::jump_highlight::jump_tint;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    on_right_click,
+    mention_mark, on_right_click,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -27,7 +28,7 @@ use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
 use crate::data::Directory;
 use crate::i18n::tr;
-use crate::rows::{Delivery, MessageRow, PostRow};
+use crate::rows::{Corners, Delivery, MessageRow, PostRow};
 use crate::theme;
 
 const ROOT_AVATAR: f32 = 32.;
@@ -81,7 +82,7 @@ fn edited_marker() -> Div {
         .child(tr("message_row.edited"))
 }
 
-fn pinned_marker() -> Div {
+pub(super) fn pinned_marker() -> Div {
     h_flex()
         .gap(px(3.))
         .items_center()
@@ -211,6 +212,7 @@ fn message_header(
         .when(row.delivery == Delivery::Sending, |line| {
             line.child(symbol("schedule", 13., theme::text_muted()))
         })
+        .when(row.mentions_me, |line| line.child(mention_mark()))
 }
 
 fn author_name(index: usize, author: String, profile_user: Option<&str>) -> Stateful<Div> {
@@ -280,7 +282,7 @@ fn message_block(
         hovered,
         menu,
         scheduled_menu,
-        highlighted,
+        highlight,
         translation: translation_actions,
         timeline,
         agent_run,
@@ -373,7 +375,9 @@ fn message_block(
         .when(role == Role::Reply, |block| {
             block.bg(theme::reply_surface())
         })
-        .when(highlighted, |block| block.bg(theme::accent().opacity(0.2)))
+        .when_some(highlight, |block, highlight| {
+            block.child(jump_tint(div(), highlight, cx))
+        })
         .when_some(hovered, |block, hovered| {
             block.on_hover(move |is_hovered, _, cx| hovered(*is_hovered, cx))
         })

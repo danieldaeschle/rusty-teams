@@ -1,10 +1,12 @@
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
 use crate::notify::sounds::{Ringtone, RingtoneCallType};
-use crate::views::settings_rows::{Choice, caption, control_row, select, text_button};
+use crate::views::settings_rows::{
+    Choice, caption, control_group, control_row, select, text_button,
+};
 
 pub fn render(center: &Entity<NotificationCenter>, cx: &App) -> Div {
     let ringtones = center.read(cx).settings().sounds.ringtones;
@@ -44,9 +46,7 @@ fn ringtone_row(
     control_row(
         call_type_label(call_type),
         "",
-        h_flex()
-            .gap(px(8.))
-            .items_center()
+        control_group()
             .child(select(id, ringtone_label(current), false, choices))
             .child(
                 text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {

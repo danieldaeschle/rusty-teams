@@ -819,7 +819,11 @@ mod tests {
         );
         assert_eq!(outgoing.images.len(), 2);
         assert_eq!(outgoing.extras().images.len(), 2);
-        assert!(outgoing.html().starts_with("Thanks @Ada Example and @Bo"));
+        assert!(
+            outgoing
+                .html()
+                .starts_with("<p>Thanks @Ada Example and @Bo")
+        );
         assert_eq!(
             outgoing
                 .html()
@@ -835,7 +839,7 @@ mod tests {
         let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None, Destination::Chat);
         assert!(outgoing.mentions.is_empty());
         assert!(outgoing.images.is_empty());
-        assert_eq!(outgoing.html(), "hello");
+        assert_eq!(outgoing.html(), "<p>hello</p>");
     }
 
     #[test]

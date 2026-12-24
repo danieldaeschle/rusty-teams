@@ -2,7 +2,6 @@ mod agent_toast;
 mod center;
 #[cfg(target_os = "linux")]
 mod desktop_history;
-#[cfg(target_os = "linux")]
 mod desktop_targets;
 mod in_app;
 mod meeting_view;

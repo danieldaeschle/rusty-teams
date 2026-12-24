@@ -13,7 +13,8 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_meeting_dialog::{DATE_FIELD_WIDTH, DATE_FORMAT, TIME_FIELD_WIDTH, labeled};
+use super::new_meeting_dialog::{DATE_FIELD_WIDTH, TIME_FIELD_WIDTH, labeled};
+use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
 use crate::calendar;
 use crate::event_change::proposed_time;
@@ -60,20 +61,9 @@ impl ProposeForm {
     ) -> Self {
         let start_moment = event.start.with_timezone(&Local).naive_local();
         let end_moment = event.end.with_timezone(&Local).naive_local();
-        let date = cx.new(|cx| {
-            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
-            picker.set_date(start_moment.date(), window, cx);
-            picker
-        });
-        let mut time_field = |time| {
-            cx.new(|cx| {
-                let mut field = TimeFieldState::new(window, cx);
-                field.set_time(time, window, cx);
-                field
-            })
-        };
-        let start = time_field(start_moment.time());
-        let end = time_field(end_moment.time());
+        let date = date_field(Some(start_moment.date()), window, cx);
+        let start = time_field(start_moment.time(), window, cx);
+        let end = time_field(end_moment.time(), window, cx);
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(NOTE_MIN_ROWS, NOTE_MAX_ROWS)

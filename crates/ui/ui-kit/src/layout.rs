@@ -1,6 +1,9 @@
 pub const ISLAND_GAP: f32 = 6.;
-pub const RAIL_ITEM_WIDTH: f32 = 48.;
-pub const RAIL_WIDTH: f32 = RAIL_ITEM_WIDTH + 2. * ISLAND_GAP;
+/// The app bar and its entries have the sizes of Teams: 8 px beside an entry, where the bar of the
+/// open one stands.
+pub const RAIL_ITEM_WIDTH: f32 = 52.;
+pub const RAIL_ITEM_HEIGHT: f32 = 48.;
+pub const RAIL_WIDTH: f32 = 68.;
 pub const SIDEBAR_WIDTH: f32 = 300.;
 /// Below this window width the rail folds into a menu button in the title bar, as Teams does,
 /// so the chat list and the conversation get its room.

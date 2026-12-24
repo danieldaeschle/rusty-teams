@@ -184,6 +184,7 @@ mod tests {
             id: 1,
             conversation_id: "a".into(),
             message_id: "m".into(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: "T".into(),
             sender_id: None,

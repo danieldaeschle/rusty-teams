@@ -56,17 +56,25 @@ impl SectionChanges {
 }
 
 impl AppState {
-    pub fn create_section(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub fn create_section(&mut self, name: &str, emoji: Option<&str>, cx: &mut Context<Self>) {
         let change = FolderChange::Create {
             name: name.to_owned(),
+            emoji: emoji.filter(|id| !id.is_empty()).map(str::to_owned),
         };
         self.change_sections(change, "sidebar.new_section", cx);
     }
 
-    pub fn rename_section(&mut self, folder_id: &str, name: &str, cx: &mut Context<Self>) {
+    pub fn rename_section(
+        &mut self,
+        folder_id: &str,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
+        cx: &mut Context<Self>,
+    ) {
         let change = FolderChange::Rename {
             folder_id: folder_id.to_owned(),
-            name: name.to_owned(),
+            name: name.map(str::to_owned),
+            emoji: emoji.map(|emoji| emoji.filter(|id| !id.is_empty()).map(str::to_owned)),
         };
         self.change_sections(change, "sidebar.rename_section", cx);
     }
@@ -105,6 +113,28 @@ impl AppState {
             sort,
         };
         self.change_sections(change, "sidebar.sort", cx);
+    }
+
+    pub fn show_section_unread_only(
+        &mut self,
+        folder_id: &str,
+        unread_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.expanded_lists.remove(folder_id);
+        let unchanged = self
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == folder_id && folder.unread_only == unread_only);
+        if unchanged {
+            return;
+        }
+        let change = FolderChange::View {
+            folder_id: folder_id.to_owned(),
+            unread_only,
+        };
+        self.change_sections(change, "sidebar.view", cx);
     }
 
     fn change_sections(
@@ -178,7 +208,10 @@ mod tests {
     use teams_core::FolderSort;
 
     fn create(name: &str) -> FolderChange {
-        FolderChange::Create { name: name.into() }
+        FolderChange::Create {
+            name: name.into(),
+            emoji: None,
+        }
     }
 
     #[test]
@@ -215,7 +248,9 @@ mod tests {
                 kind: FolderKind::Recent,
                 expanded: None,
                 sort: FolderSort::MostRecent,
+                unread_only: false,
                 conversation_ids: Vec::new(),
+                emoji: None,
             }],
             ..Default::default()
         };

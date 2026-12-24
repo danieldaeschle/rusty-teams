@@ -1,6 +1,4 @@
-use std::ops::Range;
-
-use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
@@ -32,14 +30,19 @@ pub enum Repeat {
     Daily,
     Weekdays,
     Weekly,
+    /// On the same day of each month.
+    Monthly,
+    Yearly,
 }
 
 impl Repeat {
-    pub const ALL: [Repeat; 4] = [
+    pub const ALL: [Repeat; 6] = [
         Repeat::Never,
         Repeat::Daily,
         Repeat::Weekdays,
         Repeat::Weekly,
+        Repeat::Monthly,
+        Repeat::Yearly,
     ];
 
     pub fn label(self) -> &'static str {
@@ -48,6 +51,8 @@ impl Repeat {
             Repeat::Daily => "Daily",
             Repeat::Weekdays => "Weekdays",
             Repeat::Weekly => "Weekly",
+            Repeat::Monthly => "Monthly",
+            Repeat::Yearly => "Yearly",
         }
     }
 }
@@ -91,6 +96,10 @@ pub struct EventOptions {
     /// Outlook category names.
     pub categories: Vec<String>,
     pub private: bool,
+    /// The last day of a series. `None` goes on without an end.
+    pub repeat_until: Option<NaiveDate>,
+    /// IANA name of the zone the user picked for the times, `None` for their own.
+    pub picked_zone: Option<String>,
 }
 
 impl Default for EventOptions {
@@ -101,6 +110,8 @@ impl Default for EventOptions {
             reminder: None,
             categories: Vec::new(),
             private: false,
+            repeat_until: None,
+            picked_zone: None,
         }
     }
 }
@@ -260,31 +271,44 @@ fn set_locations(body: &mut Value, event: &NewEvent) {
     }
 }
 
-fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Value> {
-    let (pattern_type, days): (&str, Vec<Weekday>) = match repeat {
+fn recurrence(event: &NewEvent) -> Option<Value> {
+    let start = event.local_start;
+    let (pattern_type, days): (&str, Vec<Weekday>) = match event.repeat {
         Repeat::Never => return None,
         Repeat::Daily => ("daily", Vec::new()),
         Repeat::Weekdays => (
             "weekly",
             WORK_WEEK
                 .iter()
-                .map(|day| shift_weekday(*day, day_shift))
+                .map(|day| shift_weekday(*day, event.day_shift))
                 .collect(),
         ),
         Repeat::Weekly => ("weekly", vec![start.weekday()]),
+        Repeat::Monthly => ("absoluteMonthly", Vec::new()),
+        Repeat::Yearly => ("absoluteYearly", Vec::new()),
     };
     let mut pattern = json!({"type": pattern_type, "interval": 1});
     if !days.is_empty() {
         pattern["daysOfWeek"] = days.into_iter().map(day_name).collect();
         pattern["firstDayOfWeek"] = json!("monday");
     }
-    Some(json!({
-        "pattern": pattern,
-        "range": {
-            "type": "noEnd",
-            "startDate": start.format(GRAPH_DATE_FORMAT).to_string(),
-        },
-    }))
+    if matches!(event.repeat, Repeat::Monthly | Repeat::Yearly) {
+        pattern["dayOfMonth"] = json!(start.day());
+    }
+    if event.repeat == Repeat::Yearly {
+        pattern["month"] = json!(start.month());
+    }
+    let mut range = json!({
+        "type": "noEnd",
+        "startDate": start.format(GRAPH_DATE_FORMAT).to_string(),
+    });
+    if let Some(until) = event.options.repeat_until {
+        // The user picked the day on their own calendar, like the first one.
+        let until = until + chrono::Duration::days(event.day_shift);
+        range["type"] = json!("endDate");
+        range["endDate"] = json!(until.format(GRAPH_DATE_FORMAT).to_string());
+    }
+    Some(json!({"pattern": pattern, "range": range}))
 }
 
 fn set_reminder(body: &mut Value, reminder: Option<EventReminder>) {
@@ -319,7 +343,7 @@ fn common_body(event: &NewEvent) -> Value {
     if options.private {
         body["sensitivity"] = json!("private");
     }
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
+    if let Some(recurrence) = recurrence(event) {
         body["recurrence"] = recurrence;
     }
     body
@@ -527,25 +551,50 @@ fn split_bare_join_link(text: &str) -> Option<(&str, &str)> {
 /// The elements that stand on lines of their own.
 const LINE_TAGS: [&str; 10] = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"];
 
-/// The first `open` in `html` up to and with its `close`.
-fn enclosed_part(html: &str, open: &str, close: &str) -> Option<Range<usize>> {
-    let start = html.find(open)?;
-    let end = start + html[start..].find(close)? + close.len();
-    Some(start..end)
+/// What a page never shows, from the start of each part to its end.
+const HIDDEN_PARTS: [(&str, &str); 3] = [
+    ("<head", "</head>"),
+    ("<style", "</style>"),
+    ("<!--", "-->"),
+];
+
+fn starts_part(html: &str, open: &str) -> bool {
+    html.strip_prefix(open).is_some_and(|rest| {
+        open == "<!--" || rest.starts_with(|next: char| next == '>' || next.is_ascii_whitespace())
+    })
 }
 
-/// `html` without its head, styles and comments, which are never shown.
-fn without_hidden_parts(html: &str) -> String {
-    let mut shown = html.to_owned();
-    for (open, close) in [
-        ("<head", "</head>"),
-        ("<style", "</style>"),
-        ("<!--", "-->"),
-    ] {
-        while let Some(part) = enclosed_part(&shown, open, close) {
-            shown.replace_range(part, "");
-        }
+/// Where the hidden part that starts at `start` ends. `lowercase` is the whole text.
+fn hidden_end(
+    lowercase: &str,
+    start: usize,
+    last_closes: &[Option<usize>; HIDDEN_PARTS.len()],
+) -> Option<usize> {
+    let rest = &lowercase[start..];
+    let part = HIDDEN_PARTS
+        .iter()
+        .position(|(open, _)| starts_part(rest, open))?;
+    // Parts that are never closed would each search the rest of a long text.
+    last_closes[part].filter(|last| *last > start)?;
+    let (_, close) = HIDDEN_PARTS[part];
+    Some(start + rest.find(close)? + close.len())
+}
+
+/// `html` without its head, styles and comments.
+pub(super) fn without_hidden_parts(html: &str) -> String {
+    let lowercase = html.to_ascii_lowercase();
+    let last_closes = HIDDEN_PARTS.map(|(_, close)| lowercase.rfind(close));
+    let mut shown = String::with_capacity(html.len());
+    let mut position = 0;
+    while let Some(offset) = html[position..].find('<') {
+        let tag = position + offset;
+        shown.push_str(&html[position..tag]);
+        position = hidden_end(&lowercase, tag, &last_closes).unwrap_or_else(|| {
+            shown.push('<');
+            tag + 1
+        });
     }
+    shown.push_str(&html[position..]);
     shown
 }
 
@@ -768,8 +817,7 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
         patch["body"] = json!({"contentType": "html", "content": content});
     }
     if edited.repeat != original.repeat {
-        patch["recurrence"] =
-            recurrence(edited.repeat, edited.local_start, edited.day_shift).unwrap_or(Value::Null);
+        patch["recurrence"] = recurrence(edited).unwrap_or(Value::Null);
     }
     Some(patch)
 }
@@ -1546,6 +1594,27 @@ mod tests {
             weekdays["recurrence"]["pattern"]["daysOfWeek"],
             json!(["monday", "tuesday", "wednesday", "thursday", "friday"])
         );
+        let monthly = new_event_body(&zoned(Repeat::Monthly, local(2026, 10, 14, 9, 0), 2));
+        assert_eq!(
+            monthly["recurrence"]["pattern"],
+            json!({"type": "absoluteMonthly", "interval": 1, "dayOfMonth": 14})
+        );
+        let yearly = new_event_body(&zoned(Repeat::Yearly, local(2026, 10, 14, 9, 0), 2));
+        assert_eq!(
+            yearly["recurrence"]["pattern"],
+            json!({"type": "absoluteYearly", "interval": 1, "dayOfMonth": 14, "month": 10})
+        );
+        let ending = NewEvent {
+            day_shift: 1,
+            options: EventOptions {
+                repeat_until: NaiveDate::from_ymd_opt(2027, 1, 31),
+                ..EventOptions::default()
+            },
+            ..event(Repeat::Daily)
+        };
+        let range = &new_event_body(&ending)["recurrence"]["range"];
+        assert_eq!(range["type"], "endDate");
+        assert_eq!(range["endDate"], "2027-02-01");
         let weekly = new_event_body(&event(Repeat::Weekly));
         assert_eq!(
             weekly["recurrence"]["pattern"]["daysOfWeek"],

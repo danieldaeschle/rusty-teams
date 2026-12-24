@@ -307,6 +307,23 @@ fn demo_share_sources() -> Vec<ShareSource> {
 fn send_demo_share_sources(control: &CallControl) {
     let sources = demo_share_sources();
     control.send(CallUpdate::ShareSources(sources.clone()));
+    let apps = [
+        ("Firefox", (40, 110, 230)),
+        ("Rusty Teams", (60, 100, 200)),
+        ("Terminal", (90, 90, 90)),
+    ];
+    control.send(CallUpdate::ShareApps(
+        sources
+            .iter()
+            .filter(|source| source.kind == ShareKind::Window)
+            .zip(apps)
+            .map(|(source, (name, (blue, green, red)))| {
+                let name = name.to_owned();
+                let icon = Some(VideoPicture::solid(32, 32, blue, green, red));
+                (source.id, calling::ShareApp { name, icon })
+            })
+            .collect(),
+    ));
     for (index, source) in sources.into_iter().take(DEMO_THUMBNAILS).enumerate() {
         control.send(CallUpdate::ShareThumbnail {
             source,
@@ -966,10 +983,11 @@ fn demo_caption(people: &[Person], tick: usize) -> Option<CaptionEntry> {
     let (mri, name) = people.get(speaker % people.len().max(1))?;
     Some(CaptionEntry {
         id: format!("demo-caption-{}", tick / (CAPTION_HOLD_TICKS * 2)),
+        id_source: calling::captions::CaptionIdSource::Utterance,
         user_id: mri.clone(),
         display_name: name.clone(),
         text: words[..shown].join(" "),
-        is_final: shown == words.len(),
+        is_final: Some(shown == words.len()),
     })
 }
 

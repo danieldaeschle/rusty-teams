@@ -263,8 +263,7 @@ fn member_row(member: &TeamMember, directory: &Directory) -> Div {
 fn notice(text: String) -> Div {
     div()
         .py(px(32.))
-        .flex()
-        .justify_center()
+        .text_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
         .child(text)

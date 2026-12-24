@@ -34,9 +34,15 @@ notice:
   refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
   refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
 settings:
+  files:
+    office: "Word-, PowerPoint- en Excel-bestanden altijd openen in"
+    office_detail: "Geldt voor dit apparaat. Via het menu van een bestand kan het ook ergens anders."
+    desktop_app: "Bureaublad-app"
+    browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
   nav:
+    files: "Bestanden en koppelingen"
     general: Algemeen
     notifications: Meldingen en activiteit
     appearance: Uiterlijk en toegankelijkheid
@@ -232,6 +238,9 @@ settings:
     position_detail: Hoek van het hoofdscherm
     test: Testmelding
     test_detail: Toont een melding met de instellingen hierboven
+    system_notifications: Systeemmeldingen gebruiken voor berichten
+    system_notifications_detail: Sta meldingen toe in de systeeminstellingen en stuur hieronder een test.
+    unread_badge: Aantal ongelezen berichten op het pictogram tonen
     send_test: Testmelding verzenden
     notification_sound: Meldingsgeluid
     urgent_sound: Urgent geluid
@@ -293,10 +302,8 @@ settings:
 rail:
   activity: Activiteit
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Agenda
-  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -328,6 +335,7 @@ app_menu:
   zoom_in: Inzoomen
   zoom_out: Uitzoomen
   full_screen: Schermvullende weergave
+  exit_full_screen: Schermvullende weergave uitzetten
   close: Sluiten
   bring_all_to_front: Alles naar voren brengen
   help: "Help voor %{app}"
@@ -355,6 +363,17 @@ tray:
   notifications: Meldingen
   mute_sound: Geluid dempen
 notify:
+  delivery_app: "Banners in de app."
+  delivery_system: "Systeemmeldingen gekozen. Stuur een test."
+  delivery_off: "Meldingen staan uit. De test negeert berichtregels."
+  delivery_bundle: "Open de geïnstalleerde Rusty Teams.app voor systeemmeldingen."
+  delivery_denied: "Meldingen geblokkeerd. Sta Rusty Teams toe in Systeeminstellingen → Meldingen."
+  delivery_accepted: "macOS heeft de melding geaccepteerd. Focus kan banners verbergen."
+  delivery_error: "macOS weigerde de melding. Controleer Systeeminstellingen → Meldingen."
+  badge_test: "Badge op appicoon"
+  badge_button: "Badge testen"
+  badge_running: "Test van vier seconden…"
+  badge_detail: "Toont vier seconden lang 1 op ondersteunde desktops zonder de leesstatus te wijzigen."
   mark_read: Markeren als gelezen
   reply: Beantwoorden
   decline: Weigeren
@@ -497,9 +516,7 @@ calls:
     open_chat: Chat openen
     close_chat: Chat sluiten
     share_entire_screen: Heel scherm delen
-    share_screen_n: "Scherm %{n} delen"
     share_window: Een venster delen
-    share_window_ellipsis: Een venster delen...
     computer_sound_on: Computergeluid aan
     computer_sound_off: Computergeluid uit
     sharing_label: "Je deelt: %{label}"
@@ -821,6 +838,10 @@ sidebar:
   sort: Sorteren
   sort_custom: Aangepast
   sort_most_recent: Meest recent
+  view: "Weergave"
+  view_all: "Alles"
+  view_unread_only: "Alleen ongelezen"
+  see_read: "Gelezen weergeven"
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.
@@ -902,3 +923,6 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+chat_pop_out:
+  new_window: "Openen in nieuw venster"
+  new_window_thread: "Gesprek openen in nieuw venster"

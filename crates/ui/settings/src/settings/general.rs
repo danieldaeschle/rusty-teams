@@ -95,7 +95,6 @@ pub fn render(
             ))
         })
         .child(confirm_quit_row(app, cx))
-        .child(ask_where_row(app, cx))
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
         })
@@ -251,7 +250,6 @@ fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)
@@ -307,23 +305,6 @@ fn reopen_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     )
     .on_click(move |_, window, _| {
         crate::reopen_view::save_reopen(&store, !enabled);
-        window.refresh();
-    })
-}
-
-/// Local database, like the quit question. Teams has it under Files and links.
-fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
-    let store = app.read(cx).store.clone();
-    let enabled = app_base::downloads::load_ask_where(&store);
-    toggle_row(
-        "settings-ask-where-to-save",
-        tr("settings.general.ask_where_to_save"),
-        tr("settings.general.ask_where_to_save_detail"),
-        theme::text_muted(),
-        enabled,
-    )
-    .on_click(move |_, window, _| {
-        app_base::downloads::save_ask_where(&store, !enabled);
         window.refresh();
     })
 }
@@ -390,7 +371,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
 
         use crate::i18n::tr_args;
         use crate::linux_install::{self, Installation};
-        use crate::views::settings_rows::{control_row, text_button};
+        use crate::views::settings_rows::{control_group, control_row, text_button};
 
         let with = |key: &str, name: &str, value: String| {
             let mut args = HashMap::new();
@@ -410,7 +391,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             Installation::OtherCopy => with("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
-        let mut buttons = h_flex().gap(px(8.)).flex_none();
+        let mut buttons = control_group();
         if installation != Installation::Running && !packaged {
             let label = match installation {
                 Installation::OtherCopy => tr("install.replace"),
@@ -700,7 +681,6 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)

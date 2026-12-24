@@ -75,7 +75,7 @@ pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
     CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
     NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply, ResponseType,
-    ScheduleItem, ShowAs, all_day_zone, apply_event_details, apply_event_schedule,
+    ScheduleItem, ShowAs, all_day_date, all_day_zone, apply_event_details, apply_event_schedule,
     event_update_body, join_info_text, meet_now_join_url, merge_calendar_events,
     missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
     parse_calendar_events, parse_created_event, parse_graph_events, reusable_event_text,
@@ -138,7 +138,7 @@ pub use presence::{
 };
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
-    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys,
+    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys, reaction_keys_to_send,
 };
 pub use read_horizon::ReadHorizon;
 pub use realtime::{

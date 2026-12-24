@@ -9,10 +9,11 @@ use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
 
-pub const TEAMS_GROUP: [SettingsSection; 8] = [
+pub const TEAMS_GROUP: [SettingsSection; 9] = [
     SettingsSection::General,
     SettingsSection::Notifications,
     SettingsSection::Appearance,
+    SettingsSection::Files,
     SettingsSection::Chats,
     SettingsSection::Calls,
     SettingsSection::Calendar,
@@ -61,7 +62,6 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
-            tr("settings.general.ask_where_to_save"),
             tr("settings.general.away_after"),
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -93,6 +93,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.position"),
             tr("settings.notifications.turn_off_all"),
             tr("settings.notifications.in_app_only"),
+            tr("settings.notifications.system_notifications"),
+            tr("settings.notifications.unread_badge"),
             tr("settings.notifications.flash_taskbar"),
             tr("settings.notifications.hide_in_calls"),
             tr("settings.notifications.send_test"),
@@ -106,6 +108,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
             tr("settings.appearance.app_icon"),
+        ],
+        SettingsSection::Files => vec![
+            tr("settings.files.office"),
+            tr("settings.general.ask_where_to_save"),
         ],
         SettingsSection::Chats => vec![
             tr("settings.chats.viewing_chats_channels"),
@@ -193,6 +199,7 @@ pub fn label(section: SettingsSection) -> String {
         SettingsSection::Notifications => tr("settings.nav.notifications"),
         SettingsSection::Appearance => tr("settings.nav.appearance"),
         SettingsSection::Chats => tr("settings.nav.chats"),
+        SettingsSection::Files => tr("settings.nav.files"),
         SettingsSection::Calls => tr("settings.nav.calls"),
         SettingsSection::Calendar => tr("settings.nav.calendar"),
         SettingsSection::CalendarAccounts => tr("settings.nav.calendar_accounts"),
@@ -210,6 +217,7 @@ fn icon_name(section: SettingsSection) -> IconName {
         SettingsSection::Notifications => IconName::Bell,
         SettingsSection::Appearance => IconName::Palette,
         SettingsSection::Chats => IconName::MessageSquare,
+        SettingsSection::Files => IconName::File,
         SettingsSection::Calls => IconName::Phone,
         SettingsSection::Calendar => IconName::Calendar,
         SettingsSection::CalendarAccounts => IconName::Calendar,
@@ -235,6 +243,7 @@ fn element_id(section: SettingsSection) -> &'static str {
         SettingsSection::Notifications => "settings-nav-notifications",
         SettingsSection::Appearance => "settings-nav-appearance",
         SettingsSection::Chats => "settings-nav-chats",
+        SettingsSection::Files => "settings-nav-files",
         SettingsSection::Calls => "settings-nav-calls",
         SettingsSection::Calendar => "settings-nav-calendar",
         SettingsSection::CalendarAccounts => "settings-nav-calendar-accounts",
@@ -486,7 +495,6 @@ mod tests {
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
-                "settings.general.ask_where_to_save",
                 "settings.general.away_after",
                 "settings.general.sign_in_browser",
                 "settings.general.up_arrow",
@@ -514,6 +522,8 @@ mod tests {
                 "settings.notifications.position",
                 "settings.notifications.turn_off_all",
                 "settings.notifications.in_app_only",
+                "settings.notifications.system_notifications",
+                "settings.notifications.unread_badge",
                 "settings.notifications.flash_taskbar",
                 "settings.notifications.hide_in_calls",
                 "settings.notifications.send_test",
@@ -523,6 +533,10 @@ mod tests {
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
                 "settings.appearance.app_icon",
+            ],
+            SettingsSection::Files => &[
+                "settings.files.office",
+                "settings.general.ask_where_to_save",
             ],
             SettingsSection::Chats => &[
                 "settings.chats.density",
@@ -581,6 +595,7 @@ mod tests {
                 include_str!("notifications.rs"),
             ),
             (SettingsSection::Appearance, include_str!("appearance.rs")),
+            (SettingsSection::Files, include_str!("files.rs")),
             (SettingsSection::Chats, include_str!("chats.rs")),
             (SettingsSection::Devices, include_str!("devices.rs")),
             (SettingsSection::Calendar, include_str!("calendar.rs")),

@@ -160,7 +160,7 @@ impl AppShell {
     }
 
     /// Saved, drafts, mentions, a new chat, Manage team or the search results are open on top of the place.
-    fn transient_open(&self, cx: &App) -> bool {
+    pub(super) fn transient_open(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
         state.quick_view.is_some()
             || state.new_chat

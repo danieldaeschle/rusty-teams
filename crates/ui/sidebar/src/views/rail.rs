@@ -1,4 +1,5 @@
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,12 +13,15 @@ use crate::app_state::{AppEvent, AppState};
 use crate::i18n::tr;
 use crate::sidebar_model::{any_unread_channel, unread_chat_count};
 use crate::theme;
-use app_ui_kit::layout::{RAIL_ITEM_WIDTH, RAIL_WIDTH};
+use app_ui_kit::layout::{RAIL_ITEM_HEIGHT, RAIL_ITEM_WIDTH, RAIL_WIDTH};
 
-const ITEM_HEIGHT: f32 = 52.;
+const ITEM_GAP: f32 = 2.;
+const ITEM_RADIUS: f32 = 8.;
 const ICON_SIZE: f32 = 20.;
-const LABEL_INSET: f32 = 2.;
-const LABEL_HEIGHT: f32 = 12.;
+/// The bar beside the open entry, as in Teams.
+const OPEN_BAR: (f32, f32) = (4., 24.);
+const ORDER_META_KEY: &str = "appearance.rail_order";
+pub const RAIL_OPEN_BAR_TAG: &str = "shell/islands/rail/open-bar";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RailBadge {
@@ -117,11 +121,79 @@ fn rail_items(
     items
 }
 
-fn display_label(item: &RailItem) -> String {
-    match item.tab {
-        SidebarTab::Chats => tr("rail.chat_short"),
-        SidebarTab::Calendar => tr("rail.calendar_short"),
-        _ => item.label.clone(),
+/// The names in the saved order. Not the labels: those change with the language.
+const TAB_KEYS: [(SidebarTab, &str); 6] = [
+    (SidebarTab::Activity, "activity"),
+    (SidebarTab::Chats, "chat"),
+    (SidebarTab::Channels, "teams"),
+    (SidebarTab::Calendar, "calendar"),
+    (SidebarTab::Calls, "calls"),
+    (SidebarTab::Agents, "agents"),
+];
+
+/// Every tab in the saved order. A tab the saved order does not know comes at its usual place.
+fn order_from(saved: &str) -> Vec<SidebarTab> {
+    let mut order: Vec<SidebarTab> = Vec::new();
+    for name in saved.split(',') {
+        let known = TAB_KEYS.iter().find(|(_, key)| *key == name);
+        if let Some((tab, _)) = known.filter(|(tab, _)| !order.contains(tab)) {
+            order.push(*tab);
+        }
+    }
+    for (index, (tab, _)) in TAB_KEYS.iter().enumerate() {
+        if !order.contains(tab) {
+            order.insert(index.min(order.len()), *tab);
+        }
+    }
+    order
+}
+
+fn order_text(order: &[SidebarTab]) -> String {
+    let keys = order.iter().filter_map(|tab| {
+        let (_, key) = TAB_KEYS.iter().find(|(known, _)| known == tab)?;
+        Some(*key)
+    });
+    keys.collect::<Vec<_>>().join(",")
+}
+
+/// `tab` at place `to` of the shown ones. The hidden ones keep their neighbours.
+fn moved(
+    order: &[SidebarTab],
+    shown: &[SidebarTab],
+    tab: SidebarTab,
+    to: usize,
+) -> Vec<SidebarTab> {
+    let mut others: Vec<SidebarTab> = shown.iter().copied().filter(|one| *one != tab).collect();
+    others.insert(to.min(others.len()), tab);
+    let place = others.iter().position(|one| *one == tab).unwrap_or(0);
+    let mut order: Vec<SidebarTab> = order.iter().copied().filter(|one| *one != tab).collect();
+    let index = match place.checked_sub(1).map(|before| others[before]) {
+        Some(before) => order.iter().position(|one| *one == before).map(|at| at + 1),
+        None => others
+            .get(1)
+            .and_then(|after| order.iter().position(|one| one == after)),
+    };
+    order.insert(index.unwrap_or(order.len()), tab);
+    order
+}
+
+/// An entry on its way to another place.
+struct DraggedTab(SidebarTab);
+
+struct TabGhost(IconName);
+
+impl Render for TabGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(RAIL_ITEM_WIDTH))
+            .h(px(RAIL_ITEM_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(ITEM_RADIUS))
+            .bg(theme::surface_raised())
+            .opacity(0.9)
+            .child(icon(self.0, ICON_SIZE, theme::text()))
     }
 }
 
@@ -137,10 +209,13 @@ pub struct RailView {
     activity: Entity<ActivityCenter>,
     sidebar: Entity<SidebarView>,
     runs: Option<Entity<AgentRuns>>,
+    order: Vec<SidebarTab>,
+    menu_open: bool,
     _observations: Vec<Subscription>,
 }
 
-fn item_element(item: &RailItem, active: bool) -> Stateful<Div> {
+/// `names`: hovering shows the name, which would cover an open menu.
+fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
     let tooltip = tooltip_text(item);
     let color = if active {
         theme::accent_text()
@@ -149,40 +224,32 @@ fn item_element(item: &RailItem, active: bool) -> Stateful<Div> {
     };
     div()
         .id(SharedString::from(format!("rail-{}", item.label)))
+        .debug_selector({
+            let tab = item.tab;
+            move || format!("rail/{}", order_text(&[tab]))
+        })
         .relative()
         .w(px(RAIL_ITEM_WIDTH))
-        .h(px(ITEM_HEIGHT))
+        .h(px(RAIL_ITEM_HEIGHT))
         .flex()
-        .flex_col()
         .flex_none()
         .items_center()
         .justify_center()
-        .pt(px(2.))
-        .gap(px(4.))
-        .rounded(px(10.))
+        .rounded(px(ITEM_RADIUS))
         .cursor_pointer()
-        .when(active, |button| button.bg(theme::surface_raised()))
-        .when(!active, |button| {
-            button.hover(|button| button.bg(theme::row_hover()))
-        })
+        .role(Role::Button)
+        .aria_label(item.label.clone())
+        .aria_selected(active)
+        .hover(|button| button.bg(theme::row_hover()))
         .child(if active {
             filled_icon(item.icon, ICON_SIZE, color)
         } else {
             icon(item.icon, ICON_SIZE, color)
         })
-        .child(
-            div()
-                .max_w(px(RAIL_ITEM_WIDTH - 2. * LABEL_INSET))
-                .truncate()
-                .h(px(LABEL_HEIGHT))
-                .text_size(px(9.))
-                .line_height(px(LABEL_HEIGHT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color)
-                .child(display_label(item)),
-        )
         .children(badge(item.badge))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .when(names, |button| {
+            button.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        })
 }
 
 impl RailView {
@@ -205,7 +272,10 @@ impl RailView {
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
         }
+        let saved = state.read(cx).store.meta(ORDER_META_KEY).ok().flatten();
         RailView {
+            order: order_from(&saved.unwrap_or_default()),
+            menu_open: false,
             state,
             activity,
             sidebar,
@@ -214,13 +284,81 @@ impl RailView {
         }
     }
 
-    fn item(&self, item: &RailItem, active: bool) -> AnyElement {
-        let tab = item.tab;
+    fn move_tab(
+        &mut self,
+        tab: SidebarTab,
+        shown: &[SidebarTab],
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let order = moved(&self.order, shown, tab, to);
+        if order == self.order {
+            return;
+        }
+        self.order = order;
+        let text = order_text(&self.order);
+        let _ = self.state.read(cx).store.set_meta(ORDER_META_KEY, &text);
+        cx.notify();
+    }
+
+    fn item(
+        &self,
+        index: usize,
+        item: &RailItem,
+        shown: &[SidebarTab],
+        active: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (tab, glyph) = (item.tab, item.icon);
         let sidebar = self.sidebar.clone();
-        item_element(item, active)
+        let rail = cx.weak_entity();
+        let shown = shown.to_vec();
+        let entry = item_element(item, active, !self.menu_open)
             .on_click(move |_, _, cx| {
                 sidebar.update(cx, |sidebar, cx| sidebar.open_tab(tab, cx));
             })
+            .on_drag(DraggedTab(tab), move |_, _, _, cx| {
+                cx.new(|_| TabGhost(glyph))
+            })
+            .context_menu(move |menu, _, cx| {
+                let tell = |open: bool| {
+                    let rail = rail.clone();
+                    move |cx: &mut App| {
+                        rail.update(cx, |rail, cx| {
+                            rail.menu_open = open;
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                };
+                cx.defer(tell(true));
+                let closed = tell(false);
+                cx.subscribe(&cx.entity(), move |_, _, _: &DismissEvent, cx| closed(cx))
+                    .detach();
+                let entry = |label: &str, to: usize| {
+                    let (rail, shown) = (rail.clone(), shown.clone());
+                    PopupMenuItem::new(tr(label)).on_click(move |_, _, cx| {
+                        rail.update(cx, |rail, cx| rail.move_tab(tab, &shown, to, cx))
+                            .ok();
+                    })
+                };
+                let menu = match index.checked_sub(1) {
+                    Some(up) => menu.item(entry("sidebar.move_up", up)),
+                    None => menu,
+                };
+                if index + 1 < shown.len() {
+                    menu.item(entry("sidebar.move_down", index + 1))
+                } else {
+                    menu
+                }
+            });
+        div()
+            .relative()
+            .w_full()
+            .flex()
+            .justify_center()
+            .children(active.then(open_bar))
+            .child(entry)
             .into_any_element()
     }
 
@@ -243,21 +381,35 @@ fn rail_event(event: &AppEvent) -> bool {
     )
 }
 
+/// Beside the entry, not on it: hovering colours only the entry.
+fn open_bar() -> Div {
+    let (width, height) = OPEN_BAR;
+    div()
+        .debug_selector(|| RAIL_OPEN_BAR_TAG.into())
+        .absolute()
+        .left(px((RAIL_WIDTH - RAIL_ITEM_WIDTH) / 2. - width))
+        .top(px((RAIL_ITEM_HEIGHT - height) / 2.))
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .bg(theme::accent())
+}
+
 fn badge(badge: RailBadge) -> Option<Div> {
     Some(match badge {
         RailBadge::None => return None,
         RailBadge::Dot => div()
             .absolute()
-            .top(px(8.))
-            .left(px(31.))
+            .top(px(13.))
+            .left(px(33.))
             .size(px(7.))
             .rounded_full()
             .bg(theme::accent()),
         RailBadge::Count(count) => {
             badge_pill(count, RAIL_BADGE, theme::accent(), theme::on_accent())
                 .absolute()
-                .top(px(5.))
-                .left(px(28.))
+                .top(px(10.))
+                .left(px(30.))
         }
     })
 }
@@ -284,7 +436,7 @@ impl Render for RailView {
         } else {
             None
         };
-        let items = rail_items(
+        let mut items = rail_items(
             activity_unread,
             unread_chats as usize,
             channel_dot,
@@ -293,15 +445,32 @@ impl Render for RailView {
             calls,
             agents,
         );
+        let place = |item: &RailItem| self.order.iter().position(|tab| *tab == item.tab);
+        items.sort_by_key(place);
+        let shown: Vec<SidebarTab> = items.iter().map(|item| item.tab).collect();
+        let entries: Vec<AnyElement> = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| self.item(index, item, &shown, item.tab == active, cx))
+            .collect();
         v_flex()
+            .id("rail")
             .debug_selector(|| "shell/islands/rail".into())
+            // The others make room while the entry is on its way.
+            .on_drag_move(
+                cx.listener(move |rail, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    let tab = event.drag(cx).0;
+                    let below = f32::from(event.event.position.y - event.bounds.top()).max(0.);
+                    let to = (below / (RAIL_ITEM_HEIGHT + ITEM_GAP)) as usize;
+                    rail.move_tab(tab, &shown, to, cx);
+                }),
+            )
             .w(px(RAIL_WIDTH))
             .h_full()
             .flex_none()
             .items_center()
-            .gap(px(2.))
-            .pt(px(0.))
-            .children(items.iter().map(|item| self.item(item, item.tab == active)))
+            .gap(px(ITEM_GAP))
+            .children(entries)
     }
 }
 
@@ -309,7 +478,9 @@ impl Render for RailView {
 mod tests {
     use app_base::ui_locale::apply_locale;
 
-    use super::{RailBadge, count_badge_for, display_label, rail_items, tooltip_text};
+    use super::{
+        RailBadge, count_badge_for, moved, order_from, order_text, rail_items, tooltip_text,
+    };
     use crate::i18n::tr;
     use crate::views::sidebar::SidebarTab;
 
@@ -334,24 +505,41 @@ mod tests {
     }
 
     #[test]
-    fn french_rail_uses_short_labels_and_preserves_full_tooltips() {
-        let _guard = crate::i18n::locale_test_lock();
-        apply_locale("fr");
-        let items = rail_items(0, 0, false, true, true, true, None);
-        let chat = items
-            .iter()
-            .find(|item| item.tab == SidebarTab::Chats)
-            .unwrap();
-        let calendar = items
-            .iter()
-            .find(|item| item.tab == SidebarTab::Calendar)
-            .unwrap();
-        assert_eq!(display_label(chat), "Tchat");
-        assert_eq!(display_label(calendar), "Agenda");
-        assert_eq!(chat.label, "Conversation");
-        assert_eq!(calendar.label, "Calendrier");
-        assert!(tooltip_text(chat).starts_with("Conversation"));
-        assert!(tooltip_text(calendar).starts_with("Calendrier"));
+    fn a_saved_order_keeps_every_entry_once() {
+        assert_eq!(
+            order_text(&order_from("")),
+            "activity,chat,teams,calendar,calls,agents"
+        );
+        assert_eq!(
+            order_text(&order_from("calls,chat,calls,unknown,activity")),
+            "calls,chat,teams,calendar,activity,agents"
+        );
+    }
+
+    #[test]
+    fn an_entry_moves_past_the_ones_that_show() {
+        let order = order_from("");
+        // Teams and Calendar are not there for a personal account.
+        let shown = [
+            SidebarTab::Activity,
+            SidebarTab::Chats,
+            SidebarTab::Calls,
+            SidebarTab::Agents,
+        ];
+        let after = |tab, to| order_text(&moved(&order, &shown, tab, to));
+        assert_eq!(
+            after(SidebarTab::Calls, 0),
+            "calls,activity,chat,teams,calendar,agents"
+        );
+        assert_eq!(
+            after(SidebarTab::Activity, 1),
+            "chat,activity,teams,calendar,calls,agents"
+        );
+        assert_eq!(
+            after(SidebarTab::Chats, 9),
+            "activity,teams,calendar,calls,agents,chat"
+        );
+        assert_eq!(after(SidebarTab::Chats, 1), order_text(&order));
     }
 
     #[test]

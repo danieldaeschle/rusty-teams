@@ -599,6 +599,7 @@ impl AgentsSettings {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
                                     .text_size(theme::text_body())
@@ -693,6 +694,7 @@ pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> S
         .child(
             v_flex()
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
                         .text_size(theme::text_body())

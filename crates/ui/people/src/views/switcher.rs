@@ -22,6 +22,9 @@ use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
 use super::avatar::{collect_missing_faces, spec_avatar, team_avatar};
 use super::shortcuts::keys_for_label;
+use super::switcher_meetings::{
+    MeetingResult, found_meetings, in_order, known_meetings, meeting_row,
+};
 use super::switcher_parts::{
     AVATAR_SIZE, ROW_INSET, file_row, group_header, icon_frame, icon_row, message_row,
     person_photo, row_frame, row_id, row_text,
@@ -52,6 +55,7 @@ const MAX_CONTACTS: usize = 8;
 const MAX_RECENT_SEARCHES: usize = 3;
 const MAX_RECENT_CONVERSATIONS: usize = 6;
 const MAX_FILES: usize = 3;
+const MAX_MEETINGS: usize = 3;
 /// `TextSuggestionType` of a text that Teams made up and nobody searched for.
 const MADE_UP_SEARCH: &str = "PeopleAsText";
 const SAVED_ANSWER_META_KEY: &str = "search.last_answer";
@@ -63,11 +67,12 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 580.;
 const CARD_TOP: f32 = 6.;
-const CHIPS: [SearchTab; 4] = [
+const CHIPS: [SearchTab; 5] = [
     SearchTab::Messages,
     SearchTab::Files,
     SearchTab::Channels,
     SearchTab::GroupChats,
+    SearchTab::Meetings,
 ];
 const ROWS_EDGES: EdgeTags = EdgeTags {
     start: "shell/switcher/divider-scroll",
@@ -78,11 +83,24 @@ const ROWS_EDGES: EdgeTags = EdgeTags {
 pub enum SwitcherEvent {
     Pick(Selection),
     PickMessage(MessageJump),
-    PickPerson { user_id: String },
+    PickPerson {
+        user_id: String,
+    },
     FindInConversation,
-    ShowResults { query: String, tab: SearchTab },
-    ShowMessagesFrom { user_id: String, name: String },
+    ShowResults {
+        query: String,
+        tab: SearchTab,
+    },
+    ShowMessagesFrom {
+        user_id: String,
+        name: String,
+    },
     OpenLink(String),
+    /// Shows the meeting in the calendar.
+    OpenMeeting {
+        start: chrono::DateTime<chrono::Utc>,
+        subject: String,
+    },
     Close,
 }
 
@@ -196,6 +214,8 @@ pub struct Switcher {
     last_answer: Option<Suggestions>,
     connected: bool,
     found_people: Vec<PersonResult>,
+    /// Of the calendar the app has loaded.
+    known_meetings: Vec<MeetingResult>,
     local_messages: Vec<MessageResult>,
     queried_messages: Vec<MessageResult>,
     message_search: Option<Task<()>>,
@@ -361,6 +381,7 @@ impl Switcher {
             last_answer,
             connected,
             found_people: Vec::new(),
+            known_meetings: Vec::new(),
             local_messages: Vec::new(),
             queried_messages: Vec::new(),
             message_search: None,
@@ -381,6 +402,7 @@ impl Switcher {
         let wants_messages = query.trim().chars().count() >= MIN_MESSAGE_QUERY_CHARS;
         self.query = folded_name(query.trim());
         self.typed = query.trim().to_owned();
+        self.known_meetings = known_meetings(self.app.read(cx), &self.typed);
         self.local_results = self
             .people_index
             .search(query, &self.candidates, usize::MAX);
@@ -772,6 +794,15 @@ impl Switcher {
             .map(Row::File)
     }
 
+    fn found_meetings(&self) -> impl Iterator<Item = Row> {
+        let events = self.suggestions.as_ref().map(|answer| &answer.events);
+        let found = found_meetings(events.map_or(&[], Vec::as_slice));
+        in_order(self.known_meetings.clone(), found, chrono::Utc::now())
+            .into_iter()
+            .take(MAX_MEETINGS)
+            .map(Row::Meeting)
+    }
+
     fn ordered_rows(&self) -> Vec<Entry> {
         let conversations = self.ordered_conversations();
         let shown = self.people_index.shown_in(&conversations);
@@ -804,6 +835,7 @@ impl Switcher {
         rows.extend(entries(Group::Files, self.files()));
         rows.extend(in_group(Group::GroupChats));
         rows.extend(in_group(Group::Channels));
+        rows.extend(entries(Group::Meetings, self.found_meetings()));
         rows
     }
 
@@ -1228,6 +1260,7 @@ impl Switcher {
             Row::FindInConversation(open) => icon_row(frame, IconName::Search, find_label(open)),
             Row::RecentSearch(text) => icon_row(frame, IconName::Clock, text.clone()),
             Row::File(file) => file_row(frame, file),
+            Row::Meeting(meeting) => meeting_row(frame, meeting),
             Row::MoreMessages(query) => more_messages_row(frame, query),
             Row::Conversation(candidate) => frame
                 .child(candidate_avatar(
@@ -1318,6 +1351,7 @@ impl Render for Switcher {
             .justify_center()
             .items_start()
             .pt(px(CARD_TOP))
+            .occlude()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SwitcherEvent::Close)))
             .child(
                 v_flex()
@@ -1328,6 +1362,7 @@ impl Render for Switcher {
                     .rounded(px(10.))
                     .flyout_surface()
                     .overflow_hidden()
+                    .occlude()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .on_key_down(cx.listener(Self::on_key_down))
                     .capture_action(
@@ -1554,6 +1589,7 @@ mod tests {
             Row::Message(message) => message.key().1,
             Row::RecentSearch(text) => text.as_str(),
             Row::File(file) => file.name.as_str(),
+            Row::Meeting(meeting) => meeting.subject.as_str(),
             Row::FindInConversation(_) => "find",
             Row::MoreMessages(_) => "more",
         })
@@ -1756,6 +1792,98 @@ mod tests {
             .unwrap()
         });
         switcher
+    }
+
+    /// The window with the search open. What lies behind counts what the mouse does to it.
+    struct Behind {
+        switcher: gpui_kit::Entity<Switcher>,
+        reached: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl gpui_kit::Render for Behind {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+                Styled as _, div,
+            };
+            let count = || {
+                let reached = self.reached.clone();
+                move || reached.set(reached.get() + 1)
+            };
+            let (moved, clicked) = (count(), count());
+            let rows = div().h(gpui_kit::px(5000.)).w_full();
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("behind")
+                        .absolute()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .on_mouse_move(move |_, _, _| moved())
+                        .on_click(move |_, _, _| clicked())
+                        .child(rows.on_scroll_wheel({
+                            let scrolled = count();
+                            move |_, _, _| scrolled()
+                        })),
+                )
+                .child(self.switcher.clone())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_mouse_does_not_reach_what_lies_behind_the_search(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{
+            AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, VisualTestContext,
+            WindowOptions, point, px,
+        };
+        cx.update(gpui_kit::init);
+        let reached = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = reached.clone();
+        let (handle, behind) = cx.update(|cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| crate::app_state::AppState::new(store, Default::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let goal = Goal::AllResults;
+                let switcher =
+                    cx.new(|cx| Switcher::new(app, Vec::new(), "", None, goal, window, cx));
+                cx.new(|_| Behind {
+                    switcher,
+                    reached: counted,
+                })
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let switcher = behind.read_with(cx, |behind, _| behind.switcher.clone());
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let closes = closed.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&switcher, move |_, event: &SwitcherEvent, _| {
+                if matches!(event, SwitcherEvent::Close) {
+                    closes.set(closes.get() + 1);
+                }
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let width = visual.update(|window, _| window.viewport_size().width);
+        // Over the card, then beside it.
+        for place in [point(width / 2., px(24.)), point(px(8.), px(300.))] {
+            visual.simulate_mouse_move(place, None, Modifiers::default());
+            visual.simulate_event(ScrollWheelEvent {
+                position: place,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                ..Default::default()
+            });
+            assert_eq!(reached.get(), 0, "{place:?}");
+        }
+        assert_eq!(closed.get(), 0);
+        visual.simulate_click(point(px(8.), px(300.)), Modifiers::default());
+        assert_eq!((reached.get(), closed.get()), (0, 1));
     }
 
     fn answer_for_an_empty_field() -> Suggestions {

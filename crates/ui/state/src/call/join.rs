@@ -419,7 +419,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use crate::app_state::{AppState, Mode, selection_for, selection_title};
-    use crate::call::prejoin::JoinOptions;
+    use crate::call::prejoin::{JoinOptions, PrejoinMic};
 
     const SHORT_LINK: &str = "https://teams.microsoft.com/meet/234567890123?p=demo";
     const PLANNING: &str = "19:meeting_planning@thread.v2";
@@ -540,7 +540,7 @@ mod tests {
             state.next_demo_call = Some(handle);
             state.join_meeting_link(&thread_link(thread_id), cx);
             let id = state.prejoin.as_ref().unwrap().id;
-            state.confirm_prejoin(id, JoinOptions::default(), None, cx);
+            state.confirm_prejoin(id, JoinOptions::default(), PrejoinMic::Saved, None, cx);
             let connected = CallState::Connected {
                 since: std::time::Instant::now(),
             };
@@ -661,7 +661,7 @@ mod tests {
                 let (handle, _control) = call_channel();
                 state.next_demo_call = Some(handle);
                 let id = state.prejoin.as_ref().unwrap().id;
-                state.confirm_prejoin(id, JoinOptions::default(), None, cx);
+                state.confirm_prejoin(id, JoinOptions::default(), PrejoinMic::Saved, None, cx);
                 let title = &state.call.as_ref().unwrap().model.title;
                 assert_eq!(title, "Planning", "{button}");
             });

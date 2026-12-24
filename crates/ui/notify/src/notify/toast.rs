@@ -29,7 +29,7 @@ use crate::views::shortcuts::display_keys;
 use crate::views::submitted_text::submitted_text;
 use crate::views::widgets::symbol;
 
-const CLOSE_SIZE: f32 = 24.;
+const CLOSE_SIZE: f32 = 28.;
 
 pub struct ToastView {
     center: Entity<NotificationCenter>,
