@@ -180,7 +180,7 @@ pub(super) async fn on_stats(
     {
         let router = s.video.router();
         if let Some(line) = s.video_receive_log.line(
-            &snapshot.inbound_video,
+            &snapshot.video_decodes,
             f64::from(VIDEO_RECEIVE_LOG_SECONDS),
             |mid| router.key_for(mid).map(|key| router.width_for(&key)),
         ) {

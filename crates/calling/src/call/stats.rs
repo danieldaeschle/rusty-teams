@@ -37,13 +37,13 @@ pub(super) struct StatsSnapshot {
     /// All packets the transport received (RTP, RTCP, DTLS), before any stream demux.
     pub(super) transport_packets_received: u64,
     /// Each inbound video line that decoded a frame, cameras and shared screen.
-    pub(super) inbound_video: Vec<InboundVideo>,
+    pub(super) video_decodes: Vec<VideoDecode>,
     pub(super) audio: AudioCounters,
     pub(super) collected: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(super) struct InboundVideo {
+pub(super) struct VideoDecode {
     pub(super) mid: String,
     pub(super) width: u32,
     pub(super) height: u32,
@@ -63,7 +63,7 @@ pub(super) struct VideoReceiveLog {
 impl VideoReceiveLog {
     pub(super) fn line(
         &mut self,
-        streams: &[InboundVideo],
+        streams: &[VideoDecode],
         seconds: f64,
         display_width: impl Fn(&str) -> Option<u32>,
     ) -> Option<String> {
@@ -310,7 +310,7 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                     });
                 }
                 if inbound.inbound.frames_decoded > 0 {
-                    snapshot.inbound_video.push(InboundVideo {
+                    snapshot.video_decodes.push(VideoDecode {
                         mid: inbound.inbound.mid.clone(),
                         width: inbound.inbound.frame_width,
                         height: inbound.inbound.frame_height,
@@ -442,7 +442,7 @@ fn codec_text(stats: &[RtcStats], codec_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        InboundVideo, IntervalLevel, SourceEnergy, StatsSnapshot, StreamLevels, VideoReceiveLog,
+        IntervalLevel, SourceEnergy, StatsSnapshot, StreamLevels, VideoDecode, VideoReceiveLog,
     };
 
     fn reading(energy: f64, duration: f64) -> Option<SourceEnergy> {
@@ -563,8 +563,8 @@ mod tests {
         assert!((rms - 0.3).abs() < 1e-9, "{rms}");
     }
 
-    fn inbound(mid: &str, width: u32, frames: u32, decode_seconds: f64) -> InboundVideo {
-        InboundVideo {
+    fn inbound(mid: &str, width: u32, frames: u32, decode_seconds: f64) -> VideoDecode {
+        VideoDecode {
             mid: mid.into(),
             width,
             height: width * 9 / 16,
