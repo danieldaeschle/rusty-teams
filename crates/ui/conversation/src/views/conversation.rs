@@ -1311,6 +1311,7 @@ impl ConversationView {
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
+            | AppEvent::SyncProgress
             | AppEvent::Calendar(_)
             | AppEvent::EngineReady
             | AppEvent::Caption(_)
