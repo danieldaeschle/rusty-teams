@@ -330,12 +330,10 @@ impl PanelSessionRegistry {
         })
     }
 
-    /// Changes what is known of a live actor, and saves it when that matters after a crash: only a
-    /// process that runs, on a session that can be opened again.
+    /// Changes what is known of a live actor, and saves it when that matters after a crash: while a
+    /// process runs, also before its agent has named the session.
     fn note_actor(&mut self, actor: &str, change: impl FnOnce(&mut PanelProcesses)) {
-        let lasting = |known: &PanelProcesses| {
-            (!known.processes.is_empty() && !known.session_ids.is_empty()).then(|| known.clone())
-        };
+        let lasting = |known: &PanelProcesses| (!known.processes.is_empty()).then(|| known.clone());
         let known = self.actors.entry(actor.to_owned()).or_default();
         let before = lasting(known);
         change(known);
@@ -366,7 +364,6 @@ impl PanelSessionRegistry {
                 .chain(&self.left_unmarked)
                 .filter(|(actor, known)| {
                     !known.processes.is_empty()
-                        && !known.session_ids.is_empty()
                         && self
                             .home_of(actor)
                             .is_some_and(|home| Arc::ptr_eq(home, store))
@@ -6815,6 +6812,11 @@ mod tests {
                 // Saved only while a process runs.
                 assert!(crate::agents::store::load_panel_processes(&store).is_empty());
                 let process = agents::PanelProcess::default();
+                // This one's agent has not named its session yet.
+                registry.note_actor("first turn", |known| {
+                    known.agent_id = "mine".to_owned();
+                    known.processes = vec![process.clone()];
+                });
                 registry.note_actor("actor", |known| known.processes = vec![process]);
                 // The app starts again: only the store remembers.
                 cx.set_global(PanelSessionRegistry::default());
@@ -6826,13 +6828,14 @@ mod tests {
                 assert!(!registry.is_retired("mine", "sid-forgotten"));
                 // The process the app left behind is stopped first. The session is not lost.
                 assert!(registry.is_recovering("mine", "sid-running"));
+                assert!(registry.recovering.contains_key("first turn"));
                 assert!(!registry.is_retired("mine", "sid-running"));
             })
         });
         cx.run_until_parked();
         cx.update(|cx| {
             let registry = cx.global::<PanelSessionRegistry>();
-            assert!(!registry.is_recovering("mine", "sid-running"));
+            assert!(registry.recovering.is_empty());
             assert!(!registry.is_retired("mine", "sid-running"));
             assert!(crate::agents::store::load_panel_processes(&store).is_empty());
             // One that cannot be stopped is not opened again.

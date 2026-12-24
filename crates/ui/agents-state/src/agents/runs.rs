@@ -864,8 +864,8 @@ impl AgentRuns {
     ///
     /// The feedback a run sent counts as delivered when it ended Done, as in `finish`, but only
     /// when no write of its session was pending: that write may have been the new draft, which
-    /// the end of the app cut off. When one was, and for a run that did not end Done, the
-    /// feedback stays undelivered and goes to the session again. The Teams MCP server is set up
+    /// the end of the app cut off. When one was, and the user had not stopped the run, and for a
+    /// run that did not end Done, the feedback stays undelivered and goes to the session again. The Teams MCP server is set up
     /// before the runs (`agent_api::init`) and has already sent again all feedback not delivered
     /// (`restore_revisions`); what is marked delivered here is dropped when it arrives
     /// (`forward_revision`). Feedback that came in while the run went on (`held_revisions`) was
@@ -894,7 +894,8 @@ impl AgentRuns {
                 kill_pending,
             );
             let keeps_wakeup = matches!(run.state, RunState::Failed { .. }) && !run.failed_by_stop;
-            if run.state == RunState::Done && !ended.writes_pending {
+            let settled = !ended.writes_pending || run.stop_asked;
+            if run.state == RunState::Done && settled {
                 for (conversation_id, proposal_id) in &ended.carried {
                     crate::agent_api::mark_revision_delivered(conversation_id, proposal_id, cx);
                 }
@@ -6100,6 +6101,7 @@ pub(super) mod tests {
     fn restart_after_feedback_was_answered(
         cx: &mut TestAppContext,
         write_under_way: bool,
+        stopped: bool,
     ) -> (Entity<AppState>, Entity<AgentRuns>) {
         let (app, runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
         let origin = AgentRun {
@@ -6163,8 +6165,12 @@ pub(super) mod tests {
                     stop_unconfirmed: false,
                 };
                 // The app ends during the wait: `finish` never comes, and the write is cut off.
-                drop(runs.agent_ended(2, Some(answered), cx));
-                drop(write);
+                runs.stops.insert(2, tokio::sync::oneshot::channel().0);
+                let waits = runs.agent_ended(2, Some(answered), cx);
+                if stopped {
+                    runs.stop(2, cx);
+                }
+                drop((waits, write));
             })
         });
         cx.update(|cx| {
@@ -6202,7 +6208,7 @@ pub(super) mod tests {
     fn feedback_a_run_answered_is_not_sent_again_by_a_restart_while_it_waited_for_no_write(
         cx: &mut TestAppContext,
     ) {
-        let (app, runs) = restart_after_feedback_was_answered(cx, false);
+        let (app, runs) = restart_after_feedback_was_answered(cx, false, false);
         cx.update(|cx| {
             // Delivered, as `finish` would have marked it, also for the start after this one.
             assert!(crate::agent_api::revision("19:chat", cx).unwrap().delivered);
@@ -6218,10 +6224,19 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
+    fn feedback_a_stopped_run_answered_is_not_sent_again_by_a_restart(cx: &mut TestAppContext) {
+        let (_app, runs) = restart_after_feedback_was_answered(cx, true, true);
+        cx.update(|cx| {
+            assert!(crate::agent_api::revision("19:chat", cx).unwrap().delivered);
+            assert!(runs.read(cx).get(3).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn feedback_is_sent_again_by_a_restart_that_cut_off_a_write_of_the_run_that_answered_it(
         cx: &mut TestAppContext,
     ) {
-        let (_app, runs) = restart_after_feedback_was_answered(cx, true);
+        let (_app, runs) = restart_after_feedback_was_answered(cx, true, false);
         cx.update(|cx| {
             // The write may have been the new draft: the feedback still waits for it.
             assert!(!crate::agent_api::revision("19:chat", cx).unwrap().delivered);
