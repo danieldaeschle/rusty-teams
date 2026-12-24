@@ -188,7 +188,7 @@ fn cell_content(table: &Table, cell: Cell) -> InputContent {
                 .unwrap_or(content);
         }
     }
-    emoji_pictures::with_pictures(content)
+    emoji_pictures::with_pictures(content, &table.cell_draft(cell))
 }
 
 fn needs_tokens(text: &str) -> bool {
@@ -196,6 +196,29 @@ fn needs_tokens(text: &str) -> bool {
 }
 
 impl Composer {
+    pub(super) fn cell_inputs(&self) -> impl Iterator<Item = &Entity<TextareaState>> {
+        self.tables
+            .values()
+            .flat_map(|view| view.cells.iter().flatten())
+    }
+
+    /// Each cell's input with what it holds.
+    pub(super) fn cell_drafts(&self, cx: &App) -> Vec<(Entity<TextareaState>, Draft)> {
+        let mut drafts = Vec::new();
+        for (id, view) in &self.tables {
+            let line = self.table_line(id, cx);
+            let Some(table) = line.and_then(|line| self.draft.table(line)) else {
+                continue;
+            };
+            for (row, inputs) in view.cells.iter().enumerate() {
+                for (column, input) in inputs.iter().enumerate() {
+                    drafts.push((input.clone(), table.cell_draft(Cell::new(row, column))));
+                }
+            }
+        }
+        drafts
+    }
+
     fn table_tokens(&self, cx: &App) -> Vec<(Range<usize>, String)> {
         self.input
             .read(cx)
@@ -498,7 +521,6 @@ impl Composer {
                 let Some(mut table) = self.draft.table(index).cloned() else {
                     return;
                 };
-                emoji_pictures::add_pictures(&input, |_| false, window, cx);
                 if table.cell(cell) == Some(text.as_str()) {
                     return;
                 }
@@ -513,6 +535,7 @@ impl Composer {
                 table.set_cell_draft(cell, &draft);
                 self.draft.set_table(index, table.clone());
                 self.style_cells(token_id, &table, cx);
+                self.sync_cell_pictures(&input, &draft, window, cx);
                 self.record(
                     StepKind::CellTyping {
                         table: token_number(token_id),

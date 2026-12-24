@@ -494,7 +494,7 @@ impl Composer {
         }
         if matches!(event, InputEvent::Change) {
             self.on_change(window, cx);
-            self.sync_emoji_pictures(window, cx);
+            self.sync_text_pictures(window, cx);
             self.update_emoji(cx);
             self.update_mention(cx);
             self.update_slash(cx);

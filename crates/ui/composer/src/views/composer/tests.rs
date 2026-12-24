@@ -998,6 +998,62 @@ mod keys {
         typist.press("secondary-a");
         typist.act(|window, cx| window.input(&"🎉".repeat(300), cx));
         assert!(picture_ranges(&mut typist).is_empty(), "a wall stays text");
+        typist.press("secondary-a");
+        typist.act(|window, cx| window.input(&"🎉".repeat(200), cx));
+        assert_eq!(picture_ranges(&mut typist).len(), 200);
+        typist.act(|window, cx| window.input("🎉", cx));
+        assert!(picture_ranges(&mut typist).is_empty(), "also once it grows");
+    }
+
+    #[gpui_kit::test]
+    fn emoji_in_a_table_cell_show_their_picture_but_not_as_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 2);
+        typist.type_text("a");
+        typist.act(|window, cx| window.input("🎉", cx));
+        let shown = |typist: &mut Typist<'_>| {
+            let composer = typist.composer.clone();
+            typist.cx.update(|cx| {
+                let composer = composer.read(cx);
+                (
+                    composer.shows_emoji_pictures(cx),
+                    composer.outgoing(cx).unwrap().html().contains("🎉"),
+                )
+            })
+        };
+        assert_eq!(shown(&mut typist), (true, true));
+        typist.press("secondary-a");
+        let composer = typist.composer.clone();
+        typist.act(move |window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+            })
+        });
+        assert_eq!(shown(&mut typist), (false, true));
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_follows_the_emoji_and_its_format(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.act(|window, cx| window.input("👍", cx));
+        typist.act(|window, cx| window.input("🏽", cx));
+        assert_eq!(typist.value(), "👍🏽");
+        assert_eq!(picture_ranges(&mut typist), [0..8]);
+
+        typist.press("secondary-a");
+        let composer = typist.composer.clone();
+        let mut toggle_code = |typist: &mut Typist<'_>| {
+            let composer = composer.clone();
+            typist.act(move |window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+                })
+            });
+        };
+        toggle_code(&mut typist);
+        assert!(picture_ranges(&mut typist).is_empty());
+        toggle_code(&mut typist);
+        assert_eq!(picture_ranges(&mut typist), [0..8]);
     }
 
     #[gpui_kit::test]

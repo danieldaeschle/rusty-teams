@@ -45,15 +45,12 @@ fn overlaps(one: &Range<usize>, two: &Range<usize>) -> bool {
     one.start < two.end && two.start < one.end
 }
 
-/// The content with a token over each emoji that has none yet.
-pub(super) fn with_pictures(mut content: InputContent) -> InputContent {
+/// The content of `draft` with a token over each emoji that has none yet.
+pub(super) fn with_pictures(mut content: InputContent, draft: &Draft) -> InputContent {
     let text = content.text().to_owned();
-    for range in pictures(&text) {
-        let taken = content
-            .tokens()
-            .iter()
-            .any(|span| overlaps(&span.range(), &range));
-        if !taken
+    for range in wanted(draft) {
+        let mut spans = content.tokens().iter();
+        if !spans.any(|span| overlaps(&span.range(), &range))
             && let Ok(next) = content
                 .clone()
                 .with_token(range.clone(), token(&text[range]))
@@ -64,26 +61,54 @@ pub(super) fn with_pictures(mut content: InputContent) -> InputContent {
     content
 }
 
-pub(super) fn add_pictures(
+/// Code is sent as it is, so its emoji stay glyphs.
+fn wanted(draft: &Draft) -> Vec<Range<usize>> {
+    let mut ranges = pictures(draft.text());
+    ranges.retain(|range| !is_code(draft, range));
+    ranges
+}
+
+/// Makes the pictures in `input` follow its text and formats, which are those of `draft`.
+fn sync(
     input: &Entity<TextareaState>,
-    skip: impl Fn(&Range<usize>) -> bool,
+    draft: &Draft,
     window: &mut Window,
     cx: &mut Context<Composer>,
 ) {
     let state = input.read(cx);
-    let text = state.value().to_string();
-    let missing: Vec<Range<usize>> = pictures(&text)
+    let text = draft.text();
+    if state.value().as_ref() != text {
+        return;
+    }
+    let wanted = wanted(draft);
+    let is_right = |range: &Range<usize>, glyph: &str| {
+        wanted.contains(range) && text.get(range.clone()) == Some(glyph)
+    };
+    let mut kept = Vec::new();
+    let mut stale = Vec::new();
+    for span in state.tokens() {
+        let range = span.range();
+        match glyph(span.token()) {
+            Some(glyph) if !is_right(&range, glyph) => {
+                let plain = text[range.clone()].to_owned();
+                stale.push((range, plain));
+            }
+            _ => kept.push(range),
+        }
+    }
+    let missing: Vec<Range<usize>> = wanted
         .into_iter()
-        .filter(|range| {
-            let mut spans = state.tokens().iter();
-            !skip(range) && !spans.any(|span| overlaps(&span.range(), range))
-        })
+        .filter(|range| !kept.iter().any(|kept| overlaps(kept, range)))
         .collect();
-    if missing.is_empty() {
+    if stale.is_empty() && missing.is_empty() {
         return;
     }
     input.update(cx, |state, cx| {
         let selection = state.selected_range();
+        if !stale.is_empty() {
+            // Text that replaces a token has none.
+            state.apply_edits(&stale, window, cx);
+        }
         for range in missing {
             let token = token(&text[range.clone()]);
             // While an input method composes there are no tokens. The next change brings them.
@@ -113,39 +138,46 @@ pub(super) fn render(context: &InlineTokenContext, directory: &Directory) -> Opt
 }
 
 impl Composer {
-    pub(super) fn sync_emoji_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.input.read(cx).value().as_ref() != self.draft.text() {
-            return;
-        }
-        self.drop_pictures_in_code(window, cx);
-        let draft = &self.draft;
-        add_pictures(&self.input, |range| is_code(draft, range), window, cx);
+    /// The text around the tables.
+    pub(super) fn sync_text_pictures(&self, window: &mut Window, cx: &mut Context<Self>) {
+        sync(&self.input, &self.draft, window, cx);
         self.request_glyph_pictures(cx);
     }
 
-    /// Text can become code after its emoji got their pictures. Code is sent as it is.
-    fn drop_pictures_in_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.input.read(cx);
-        let in_code: Vec<(Range<usize>, String)> = state
-            .tokens()
-            .iter()
-            .filter(|span| is_code(&self.draft, &span.range()))
-            .filter_map(|span| Some((span.range(), glyph(span.token())?.to_owned())))
-            .collect();
-        if in_code.is_empty() {
-            return;
+    /// The text and every table cell.
+    pub(super) fn sync_emoji_pictures(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for (input, draft) in self.cell_drafts(cx) {
+            sync(&input, &draft, window, cx);
         }
-        self.input.update(cx, |state, cx| {
-            let selection = state.selected_range();
-            state.apply_edits(&in_code, window, cx);
-            state.set_selected_range(selection, cx);
-        });
+        self.sync_text_pictures(window, cx);
+    }
+
+    pub(super) fn sync_cell_pictures(
+        &self,
+        input: &Entity<TextareaState>,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        sync(input, draft, window, cx);
+        self.request_glyph_pictures(cx);
     }
 
     pub(super) fn request_glyph_pictures(&self, cx: &mut Context<Self>) {
-        let text = self.draft.text();
-        let glyphs = pictures(text).into_iter().map(|range| &text[range]);
-        self.request_pictures_of(glyphs, cx);
+        let glyphs = self.shown_glyphs(cx);
+        self.request_pictures_of(glyphs.iter().map(String::as_str), cx);
+    }
+
+    pub(super) fn shows_emoji_pictures(&self, cx: &App) -> bool {
+        !self.shown_glyphs(cx).is_empty()
+    }
+
+    fn shown_glyphs(&self, cx: &App) -> HashSet<String> {
+        std::iter::once(&self.input)
+            .chain(self.cell_inputs())
+            .flat_map(|input| input.read(cx).tokens())
+            .filter_map(|span| Some(glyph(span.token())?.to_owned()))
+            .collect()
     }
 
     pub(super) fn request_pictures_of<'a>(
@@ -171,10 +203,5 @@ impl Composer {
         let images = urls.into_iter().map(image).collect();
         self.app
             .update(cx, |state, cx| state.request_images(images, cx));
-    }
-
-    pub(super) fn shows_emoji_pictures(&self, cx: &App) -> bool {
-        let mut tokens = self.input.read(cx).tokens().iter();
-        tokens.any(|span| glyph(span.token()).is_some())
     }
 }
