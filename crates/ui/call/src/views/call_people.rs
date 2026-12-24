@@ -13,10 +13,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_banner::{banner_text, call_banner};
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::{counted_tool_face, on_tool_click};
-use super::call_view::BANNER_HEIGHT;
 use super::camera_menu::MENU_WIDTH;
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
@@ -105,20 +105,8 @@ pub fn lock_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEleme
     }
     let app = app.clone();
     Some(
-        h_flex()
-            .id("call-lock-banner")
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::surface_raised())
-            .text_color(theme::text())
-            .text_size(theme::text_label())
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(tr("calls.people.locked_detail"))
+        call_banner("call-lock-banner", theme::surface_raised(), theme::text())
+            .child(banner_text(tr("calls.people.locked_detail")))
             .child(
                 pill("call-lock-unlock", tr("calls.people.unlock"), false).on_click(
                     move |_, _, cx| app.update(cx, |state, cx| state.set_call_lock(false, cx)),

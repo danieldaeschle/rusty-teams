@@ -1643,6 +1643,43 @@ pub(crate) mod frames {
         assert!(!drag(&mut visual, from, to).is_empty(), "scope restored");
     }
 
+    /// French writes "Conversation" where English writes "Chat".
+    #[gpui_kit::test]
+    fn the_buttons_of_a_person_card_stay_inside_it_in_every_language(cx: &mut TestAppContext) {
+        const PERSON: &str = "demo-mara";
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    let entry = state.profiles.entry(PERSON.to_owned()).or_default();
+                    entry.fetching = true;
+                    let profile = crate::demo_profiles::profile(PERSON).unwrap();
+                    entry.profile = Some(Arc::new(profile));
+                    state.open_profile_card(PERSON, point(px(600.), px(200.)), cx);
+                })
+            });
+            collect(&mut visual, Some("profile-copy-email"));
+            let card = row(&mut visual, "profile-card");
+            for button in [
+                "profile-follow-presence",
+                "profile-email",
+                "profile-copy-email",
+            ] {
+                let button = row(&mut visual, button);
+                assert!(
+                    button.right() < card.right() && button.bottom() < card.bottom(),
+                    "{locale}: {button:?} in {card:?}"
+                );
+            }
+            visual.simulate_keystrokes("escape");
+        }
+    }
+
     #[gpui_kit::test]
     fn own_avatar_matches_the_teams_me_control(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
@@ -7046,6 +7083,130 @@ pub(crate) mod frames {
                 card.right() < preview.left(),
                 "{width}: {card:?} {preview:?}"
             );
+        }
+    }
+
+    /// The title of a shared window can be as long as a web page wants.
+    fn warn_and_share_a_long_title(app: &Entity<AppState>, cx: &mut App) {
+        app.update(cx, |state, cx| {
+            let model = &mut state.call.as_mut().expect("a call").model;
+            model.apply(CallUpdate::LocalShare(Some(calling::ShareSource {
+                id: 1,
+                kind: calling::ShareKind::Window,
+                title: "Quarterly numbers and what they mean ".repeat(12),
+            })));
+            model.health.apply(calling::CallHealth {
+                level: calling::NetworkLevel::Bad,
+                cpu_limited: false,
+                sample: Default::default(),
+                transport: Default::default(),
+                path: calling::MediaPath::Mixer,
+            });
+            cx.notify();
+        });
+    }
+
+    fn banner_buttons_stay_inside(call_window: &mut VisualTestContext, case: &str) {
+        use crate::views::call_health::{HEALTH_ACTION_TAG, HEALTH_BANNER_TAG, HEALTH_CLOSE_TAG};
+        use crate::views::call_view::{SHARING_BANNER_TAG, SHARING_STOP_TAG};
+        for (banner, button) in [
+            (SHARING_BANNER_TAG, SHARING_STOP_TAG),
+            (HEALTH_BANNER_TAG, HEALTH_ACTION_TAG),
+            (HEALTH_BANNER_TAG, HEALTH_CLOSE_TAG),
+        ] {
+            let banner = row(call_window, banner);
+            let bounds = row(call_window, button);
+            assert!(
+                banner.contains(&bounds.origin) && banner.contains(&bounds.bottom_right()),
+                "{case} {button}: {bounds:?} in {banner:?}"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_buttons_of_the_call_banners_fit_the_narrowest_call_window(cx: &mut TestAppContext) {
+        use crate::views::call_view::SHARING_STOP_TAG;
+        use crate::views::call_window::CALL_WINDOW_MIN_SIZE;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            visual.update(|_, cx| {
+                app.update(cx, |state, _| state.call = Some(gallery_call()));
+                warn_and_share_a_long_title(&app, cx);
+            });
+            let mut call_window = call_window_context(&mut visual);
+            call_window
+                .simulate_resize(size(px(CALL_WINDOW_MIN_SIZE.0), px(CALL_WINDOW_MIN_SIZE.1)));
+            collect(&mut call_window, Some(SHARING_STOP_TAG));
+            banner_buttons_stay_inside(&mut call_window, locale);
+            end_guard_call(&mut visual, &app);
+        }
+    }
+
+    /// The chat can take four fifths of the call, which leaves the banners a narrow column.
+    #[gpui_kit::test]
+    fn call_banners_beside_a_wide_chat_keep_their_buttons_and_the_stage(cx: &mut TestAppContext) {
+        use crate::views::call_view::SHARING_STOP_TAG;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            let mut call_window =
+                call_with_chat_panel(&mut visual, &app, 5000, (1180., 800.), false);
+            visual.update(|_, cx| warn_and_share_a_long_title(&app, cx));
+            collect(&mut call_window, Some(SHARING_STOP_TAG));
+            banner_buttons_stay_inside(&mut call_window, locale);
+            let stage = row(&mut call_window, CALL_STAGE);
+            assert!(stage.size.height > px(400.), "{locale}: {stage:?}");
+            end_guard_call(&mut visual, &app);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn call_banners_with_enough_room_stay_on_one_line(cx: &mut TestAppContext) {
+        use crate::views::call_health::HEALTH_BANNER_TAG;
+        use crate::views::call_view::{SHARING_BANNER_TAG, SHARING_STOP_TAG};
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, _| state.call = Some(gallery_call()));
+            warn_and_share_a_long_title(&app, cx);
+        });
+        let mut call_window = call_window_context(&mut visual);
+        call_window.simulate_resize(size(px(1180.), px(800.)));
+        collect(&mut call_window, Some(SHARING_STOP_TAG));
+        for banner in [SHARING_BANNER_TAG, HEALTH_BANNER_TAG] {
+            let height = row(&mut call_window, banner).size.height;
+            assert_eq!(height, px(40.), "{banner}");
+        }
+        end_guard_call(&mut visual, &app);
+    }
+
+    /// The chat beside a call is the narrowest place for the card of a finished meeting.
+    #[gpui_kit::test]
+    fn view_recap_stays_inside_its_card_in_every_language(cx: &mut TestAppContext) {
+        use crate::views::call_notice::{RECAP_CARD_TAG, RECAP_VIEW_TAG};
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            let mut call_window =
+                call_with_chat_panel(&mut visual, &app, 320, (1180., 3000.), false);
+            collect(&mut call_window, Some(RECAP_VIEW_TAG));
+            let card = row(&mut call_window, RECAP_CARD_TAG);
+            let button = row(&mut call_window, RECAP_VIEW_TAG);
+            assert!(
+                button.left() > card.left() && button.right() < card.right(),
+                "{locale}: {button:?} in {card:?}"
+            );
+            end_guard_call(&mut visual, &app);
         }
     }
 

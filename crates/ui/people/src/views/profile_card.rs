@@ -405,6 +405,7 @@ impl ProfileCard {
         let followed = self.app.read(cx).is_presence_followed(&user_id);
         let (follow_id, follow_name) = (user_id.clone(), name.clone());
         h_flex()
+            .flex_wrap()
             .gap(px(8.))
             .when(!is_me, |row| {
                 row.child(
@@ -755,10 +756,11 @@ impl ProfileCard {
 
     fn failure(&self, cx: &mut Context<Self>) -> Div {
         h_flex()
+            .flex_wrap()
             .gap(px(6.))
             .text_size(theme::text_small())
             .text_color(theme::red_soft())
-            .child(tr("profile_card.load_failed"))
+            .child(div().min_w_0().child(tr("profile_card.load_failed")))
             .child(
                 div()
                     .id("profile-retry")
@@ -839,6 +841,7 @@ pub fn audio_call_tooltip(name: &str) -> String {
 fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .size(px(ACTION_HEIGHT))
         .flex()
         .flex_none()
@@ -922,6 +925,7 @@ impl Render for ProfileCard {
         });
         let card = v_flex()
             .id("profile-card")
+            .debug_selector(|| "profile-card".into())
             .when(self.anchor.is_some(), |card| {
                 card.track_focus(&self.focus_handle)
             })
