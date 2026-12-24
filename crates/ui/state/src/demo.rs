@@ -3441,6 +3441,16 @@ pub fn user_id_for_address(address: &str) -> Option<&'static str> {
         .map(|(user_id, ..)| *user_id)
 }
 
+pub fn member_for_address(address: &str) -> Option<store::MemberRecord> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, _, _, email)| email.eq_ignore_ascii_case(address))
+        .map(|(user_id, name, ..)| store::MemberRecord {
+            user_id: Some((*user_id).to_owned()),
+            display_name: (*name).to_owned(),
+        })
+}
+
 /// The demo person's email address for a display name, so demo meetings carry one like real ones.
 pub fn address_for_name(name: &str) -> Option<String> {
     PEOPLE_DIRECTORY
