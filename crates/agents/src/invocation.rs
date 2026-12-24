@@ -720,6 +720,13 @@ pub fn supports_resume(profile: &AgentProfile) -> bool {
         && (profile.command.contains(SESSION_FLAG) || profile.output == OutputFormat::Acp)
 }
 
+/// Whether a run of this agent can ask for a wake-up, which takes its own MCP token, and be
+/// continued by it. A chat API gets a new request with the wake-up's own text instead. An ACP
+/// adapter must also be able to load a session, which only its run shows.
+pub fn can_be_woken(profile: &AgentProfile) -> bool {
+    profile.is_chat() || (supports_resume(profile) && profile.uses_teams_mcp())
+}
+
 /// `session_id` is the app's id of the session, which a CLI agent shares unless the app has
 /// another session of that id: then `native_session_id` is what the CLI calls this one. An ACP
 /// adapter always chooses its own, which only travels inside JSON-RPC.
@@ -2915,6 +2922,41 @@ time.sleep(300)
         };
         let plan = build_invocation(&named_env, &action, "p", "sid-6", None, None).unwrap();
         assert_eq!(wsl_tracked_stop(&plan.run), plan.stop);
+    }
+
+    #[test]
+    fn commands_without_a_resume_or_an_own_token_cannot_be_woken() {
+        for profile in [
+            AgentProfile::claude_wsl(),
+            AgentProfile::claude_host(),
+            AgentProfile::copilot_wsl(),
+            AgentProfile::copilot_host(),
+            AgentProfile::ollama(),
+            AgentProfile::anthropic(),
+        ] {
+            assert!(can_be_woken(&profile), "{}", profile.id);
+        }
+        for profile in [
+            AgentProfile::codex_host(),
+            AgentProfile::cursor_host(),
+            AgentProfile::agy_host(),
+            AgentProfile::dsh_host(),
+            AgentProfile::hermes_host(),
+        ] {
+            assert!(!can_be_woken(&profile), "{}", profile.id);
+        }
+        let mut without_own_token = AgentProfile::claude_host();
+        without_own_token.mcp_config_flag.clear();
+        assert!(!can_be_woken(&without_own_token));
+        // An ACP agent gets its token over the protocol, by its switch and not by the flag.
+        for teams_tools in [true, false] {
+            let acp = AgentProfile {
+                acp_teams_tools: Some(teams_tools),
+                mcp_config_flag: String::new(),
+                ..acp_profile(Environment::Host)
+            };
+            assert_eq!(can_be_woken(&acp), teams_tools);
+        }
     }
 
     #[test]

@@ -90,6 +90,6 @@ pub fn end_run(
     crate::agent_api::end_run(credentials, session_ids, cx)
 }
 
-pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
+pub fn set_app_sessions(sessions: HashMap<String, mcp::AppSession>, cx: &App) {
     crate::agent_api::set_app_sessions(sessions, cx);
 }

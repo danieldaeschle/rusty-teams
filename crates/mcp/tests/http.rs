@@ -5,10 +5,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome,
-    MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo,
-    ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
+    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft,
+    MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability,
+    QuoteInfo, ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -1561,7 +1562,7 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "app-run".to_owned(),
-            None,
+            AppSession::default(),
         )]));
     harness.hub.grant_free_writing(
         ALLOWED_CHAT,
@@ -1589,14 +1590,26 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     assert!(free_until(body).is_string());
 }
 
+fn session_of(agent: &str) -> AppSession {
+    AppSession {
+        agent: Some(agent.to_owned()),
+        ..AppSession::default()
+    }
+}
+
 #[tokio::test]
 async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     let harness = Harness::start(true).await;
+    let wakeable = AppSession {
+        can_be_woken: true,
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), None),
-            ("second".to_owned(), None),
+            ("first".to_owned(), wakeable.clone()),
+            ("second".to_owned(), wakeable),
+            ("no-resume".to_owned(), AppSession::default()),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))
@@ -1610,7 +1623,18 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     for session in ["second", "first"] {
         let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
         assert!(error, "{body}");
-        assert!(body.contains("your client's own scheduling"), "{body}");
+        assert!(
+            body.contains("If your client has its own scheduling"),
+            "{body}"
+        );
+    }
+    let no_resume = harness
+        .client_with_token(&harness.hub.session_token("no-resume"))
+        .await;
+    for session in ["no-resume", "first"] {
+        let (error, body) = call(&no_resume, "schedule_wakeup", args(session, "check")).await;
+        assert!(error, "{body}");
+        assert!(body.contains("can't be woken"), "{body}");
     }
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");
@@ -1620,9 +1644,16 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
 #[tokio::test]
 async fn a_wakeup_is_answered_and_its_call_counted_until_the_app_has_saved_it() {
     let mut harness = Harness::start(true).await;
+    let wakeable = AppSession {
+        can_be_woken: true,
+        ..AppSession::default()
+    };
     harness
         .hub
-        .set_app_sessions(std::collections::HashMap::from([("mine".to_owned(), None)]));
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            wakeable,
+        )]));
     let token = harness.hub.tokens().for_run("acp", "mine");
     let run = Arc::new(harness.run_client(&token).await);
     let ask = || {
@@ -1674,11 +1705,12 @@ async fn a_wakeup_is_answered_and_its_call_counted_until_the_app_has_saved_it() 
 #[tokio::test]
 async fn a_claimed_session_id_never_borrows_another_runs_window() {
     let harness = Harness::start(true).await;
+    let claude = session_of("claude");
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), Some("claude".to_owned())),
-            ("second".to_owned(), Some("claude".to_owned())),
+            ("first".to_owned(), claude.clone()),
+            ("second".to_owned(), claude),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))
@@ -1755,8 +1787,8 @@ async fn a_run_token_writes_as_its_own_session_whatever_the_agent_claims() {
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("mine".to_owned(), Some("copilot".to_owned())),
-            ("other".to_owned(), Some("claude".to_owned())),
+            ("mine".to_owned(), session_of("copilot")),
+            ("other".to_owned(), session_of("claude")),
         ]));
     // The other session may write in this chat without review.
     harness.hub.grant_free_writing(
@@ -1796,7 +1828,7 @@ async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "mine".to_owned(),
-            Some("copilot".to_owned()),
+            session_of("copilot"),
         )]));
     let global = harness.client().await;
     let run = harness
@@ -1887,9 +1919,11 @@ async fn a_run_writes_as_its_own_session_also_while_the_app_cannot_resume_it() {
     // later and when it no longer can.
     harness.hub.dismiss_revision(ALLOWED_CHAT);
     let app_sessions = |ids: &[&str]| {
-        harness
-            .hub
-            .set_app_sessions(ids.iter().map(|id| ((*id).to_owned(), None)).collect());
+        harness.hub.set_app_sessions(
+            ids.iter()
+                .map(|id| ((*id).to_owned(), AppSession::default()))
+                .collect(),
+        );
     };
     for (text, registered) in [("One", &[][..]), ("Two", &["mine"]), ("Three", &[])] {
         app_sessions(registered);
@@ -1922,7 +1956,7 @@ async fn a_change_the_prompt_carries_does_not_come_again_with_a_call_of_its_agen
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "mine".to_owned(),
-            Some("copilot".to_owned()),
+            session_of("copilot"),
         )]));
     let run = harness
         .run_client(&harness.hub.tokens().for_run("acp", "mine"))
@@ -1985,7 +2019,7 @@ async fn a_wait_of_a_run_that_has_ended_leaves_the_requested_change_to_the_next_
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "mine".to_owned(),
-            Some("claude".to_owned()),
+            session_of("claude"),
         )]));
     let long = std::time::Duration::from_secs(10);
     // A command run writes a draft and waits for what the user makes of it, as it is told to.
@@ -2065,7 +2099,10 @@ async fn what_a_tool_read_is_not_sent_once_the_token_of_its_call_is_taken_back()
             let harness = Harness::start_holding(true, false, false, Some(held)).await;
             harness
                 .hub
-                .set_app_sessions(std::collections::HashMap::from([("mine".to_owned(), None)]));
+                .set_app_sessions(std::collections::HashMap::from([(
+                    "mine".to_owned(),
+                    AppSession::default(),
+                )]));
             let token = match path {
                 mcp::RUN_PATH => harness.hub.tokens().for_run("acp", "mine"),
                 mcp::READ_ONLY_PATH => harness.hub.tokens().read_only("acp"),
@@ -2127,7 +2164,7 @@ async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "mine".to_owned(),
-            Some("copilot".to_owned()),
+            session_of("copilot"),
         )]));
     let token = harness.hub.tokens().for_run("acp", "mine");
     let run = harness.run_client(&token).await;
@@ -2238,7 +2275,7 @@ async fn a_write_sent_by_a_run_that_has_ended_does_not_replace_the_next_runs_dra
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "mine".to_owned(),
-            Some("claude".to_owned()),
+            session_of("claude"),
         )]));
     let long = std::time::Duration::from_secs(10);
     let write = |text: &str| {
@@ -2307,7 +2344,7 @@ async fn a_write_let_in_before_its_run_ended_does_not_replace_the_next_runs_draf
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "mine".to_owned(),
-            Some("claude".to_owned()),
+            session_of("claude"),
         )]));
     let long = std::time::Duration::from_secs(10);
     // A command run's agent opens its MCP session with the session's token.
@@ -4301,8 +4338,8 @@ async fn a_pending_reaction_is_replaced_only_by_the_run_that_proposed_it() {
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("mine".to_owned(), Some("claude".to_owned())),
-            ("other".to_owned(), Some("claude".to_owned())),
+            ("mine".to_owned(), session_of("claude")),
+            ("other".to_owned(), session_of("claude")),
         ]));
     let mine = harness
         .run_client(&harness.hub.tokens().for_run("acp", "mine"))
@@ -4438,8 +4475,8 @@ async fn a_meeting_result_reaches_only_the_run_that_proposed_it() {
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("mine".to_owned(), None),
-            ("other".to_owned(), None),
+            ("mine".to_owned(), AppSession::default()),
+            ("other".to_owned(), AppSession::default()),
         ]));
     let mut policy = harness.hub.policy();
     policy.meetings = true;

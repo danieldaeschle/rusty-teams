@@ -611,14 +611,23 @@ impl AgentRuns {
         self.app_sessions().into_keys().collect()
     }
 
-    /// The sessions the Teams MCP server treats as started by the app: they may schedule wakeups,
-    /// a draft written in them is attributed to them, and feedback on it resumes them. An ACP run
-    /// is one of them when it was given Teams tools and its adapter can load the session again.
-    pub(super) fn app_sessions(&self) -> HashMap<String, Option<String>> {
+    /// The sessions the Teams MCP server treats as started by the app: a draft written in them is
+    /// attributed to them, and feedback on it resumes them. An ACP run is one of them when it was
+    /// given Teams tools and its adapter can load the session again. Whether one may schedule
+    /// wakeups also goes by its agent as it is set up now.
+    pub(super) fn app_sessions(&self) -> HashMap<String, mcp::AppSession> {
         self.runs
             .iter()
             .filter(|run| is_app_session(run))
-            .map(|run| (run.session_id.clone(), launched_agent(run)))
+            .map(|run| {
+                let session = mcp::AppSession {
+                    agent: launched_agent(run),
+                    can_be_woken: self.profile_of(run).is_some_and(|agent| {
+                        agents::can_be_woken(agent) && launched_like(run, agent)
+                    }),
+                };
+                (run.session_id.clone(), session)
+            })
             .collect()
     }
 
@@ -1327,13 +1336,15 @@ impl AgentRuns {
     fn uses_mcp(&self, session_id: &str) -> bool {
         self.latest_run_of(session_id)
             .and_then(|run_id| self.get(run_id))
-            .and_then(|run| {
-                self.settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == run.agent_id)
-            })
+            .and_then(|run| self.profile_of(run))
             .is_some_and(|agent| agent.uses_teams_mcp())
+    }
+
+    fn profile_of(&self, run: &AgentRun) -> Option<&AgentProfile> {
+        self.settings
+            .agents
+            .iter()
+            .find(|agent| agent.id == run.agent_id)
     }
 
     fn latest_run_of(&self, session_id: &str) -> Option<u64> {

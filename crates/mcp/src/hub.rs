@@ -31,13 +31,22 @@ const FREE_WRITING_KEY: &str = "mcp.free_writing";
 const SESSION_NOT_SAVED: &str = "rusty-teams could not save this session yet; try again shortly";
 const REVISIONS_KEY: &str = "mcp.revisions";
 const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
-pub(crate) const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a run rusty-teams started and can resume (Answer, Build this or a send to a session), and passing the session_id of one does not help; anywhere else use your client's own scheduling";
+pub(crate) const NOT_AN_APP_SESSION: &str = "no wake-up was scheduled: this call doesn't come from a session rusty-teams can wake. If your client has its own scheduling, use that; otherwise finish now, or tell the user what to check later";
+const CANNOT_BE_WOKEN: &str = "no wake-up was scheduled: this session can't be woken, because rusty-teams can't resume it with the agent's settings (a command needs \"--session-id {session_id}\"). Don't wait for one: finish now, or tell the user what to check later";
 const WAKEUP_NOT_TAKEN: &str =
     "rusty-teams did not take the wake-up, it may be closing; nothing is scheduled";
 /// How [`AgentHub::writer_identity`] starts the writer of a caller whose token proves an app session.
 const SESSION_WRITER: &str = "session:";
 const OTHER_WRITERS_CHANGE: &str = "another agent's reaction or change to this message is still pending; wait for its reaction_resolved or message_change_resolved event";
 const OTHER_WRITERS_DRAFT: &str = "another agent's draft, or the changes the user asked it for, is still waiting for the user in this conversation; write again once the user has sent or discarded it";
+
+/// A session rusty-teams started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppSession {
+    /// The agent launched in it (claude, codex, copilot), if known.
+    pub agent: Option<String>,
+    pub can_be_woken: bool,
+}
 
 /// When and with what `prompt` a run wants its session resumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -629,7 +638,7 @@ struct HubState {
     pending_meetings: Vec<MeetingProposal>,
     /// Who proposed each meeting that waits for review, by proposal id.
     meeting_writers: HashMap<String, String>,
-    app_sessions: HashMap<String, Option<String>>,
+    app_sessions: HashMap<String, AppSession>,
     session_tokens: HashMap<String, String>,
     /// The id a session goes on under, by the one it had ([`AgentHub::rename_session`]): a call
     /// that was being handled meanwhile still writes as the old one.
@@ -1004,8 +1013,8 @@ impl AgentHub {
         }
     }
 
-    /// Session id to the agent rusty-teams launched in it (claude, codex, copilot), if known.
-    pub fn set_app_sessions(&self, sessions: HashMap<String, Option<String>>) {
+    /// The sessions rusty-teams started, by session id.
+    pub fn set_app_sessions(&self, sessions: HashMap<String, AppSession>) {
         self.lock().app_sessions = sessions;
     }
 
@@ -1025,7 +1034,7 @@ impl AgentHub {
     }
 
     pub fn app_session_agent(&self, session_id: &str) -> Option<String> {
-        self.lock().app_sessions.get(session_id).cloned().flatten()
+        self.lock().app_sessions.get(session_id)?.agent.clone()
     }
 
     /// Has the app save a wakeup for the run whose call `write` counts, and returns once it is
@@ -1045,8 +1054,10 @@ impl AgentHub {
                 .writes
                 .iter()
                 .find_map(|(id, calls)| calls.contains(&write.number).then_some(id));
-            if !session.is_some_and(|id| state.app_sessions.contains_key(id)) {
-                return Err(NOT_AN_APP_SESSION.to_owned());
+            match session.and_then(|id| state.app_sessions.get(id)) {
+                None => return Err(NOT_AN_APP_SESSION.to_owned()),
+                Some(session) if !session.can_be_woken => return Err(CANNOT_BE_WOKEN.to_owned()),
+                Some(_) => {}
             }
         }
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
@@ -3294,7 +3305,7 @@ mod tests {
         let (hub, _receiver, _store) = hub_with(open_policy());
         hub.set_app_sessions(HashMap::from([(
             "app-run".to_owned(),
-            Some("claude".to_owned()),
+            wakeable_session("claude"),
         )]));
         assert_eq!(
             AgentHub::writer_identity(Some("app-run"), "c-1"),
@@ -3602,7 +3613,7 @@ mod tests {
         let (hub, _ui, _store) = hub_with(open_policy());
         hub.set_app_sessions(HashMap::from([(
             "s1".to_owned(),
-            Some("claude".to_owned()),
+            wakeable_session("claude"),
         )]));
         let proposal = hub
             .add_proposal(NewProposal {
@@ -4743,7 +4754,7 @@ mod tests {
     #[test]
     fn a_session_replaces_only_its_own_pending_change() {
         let (hub, _ui, store) = hub_with(open_policy());
-        hub.set_app_sessions(HashMap::from([("s1".to_owned(), None)]));
+        hub.set_app_sessions(HashMap::from([("s1".to_owned(), AppSession::default())]));
         let change = |message_id: &str, writer: Option<&str>, action| NewReactionProposal {
             conversation_id: "c1".to_owned(),
             message_id: message_id.to_owned(),
@@ -4978,6 +4989,64 @@ mod tests {
         assert_eq!(hub.authenticate_session(&joined), None);
     }
 
+    fn wakeable_session(agent: &str) -> AppSession {
+        AppSession {
+            agent: Some(agent.to_owned()),
+            can_be_woken: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_cannot_be_resumed_is_refused_a_wakeup_on_every_call() {
+        let (hub, mut events, _store) = hub_with(open_policy());
+        let write_of = |session: &str| {
+            hub.begin_write(session, &hub.session_token(session))
+                .unwrap()
+        };
+        let (codex, claude) = (write_of("codex-run"), write_of("claude-run"));
+        let soon = Duration::from_secs(600);
+        let schedule = |write| hub.schedule_wakeup(write, soon, "check", "PR");
+        let sessions = |codex_can_be_woken: bool| {
+            HashMap::from([
+                (
+                    "codex-run".to_owned(),
+                    AppSession {
+                        agent: Some("codex".to_owned()),
+                        can_be_woken: codex_can_be_woken,
+                    },
+                ),
+                ("claude-run".to_owned(), wakeable_session("claude")),
+            ])
+        };
+        assert_eq!(schedule(&codex).await.unwrap_err(), NOT_AN_APP_SESSION);
+        hub.set_app_sessions(sessions(false));
+        for _ in 0..2 {
+            assert_eq!(schedule(&codex).await.unwrap_err(), CANNOT_BE_WOKEN);
+        }
+        // Also under the id it gets while the call is being handled.
+        hub.rename_session("codex-run", "named-by-cli", true);
+        assert_eq!(schedule(&codex).await.unwrap_err(), CANNOT_BE_WOKEN);
+        hub.rename_session("named-by-cli", "codex-run", true);
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, UiEvent::WakeupRequested(_)));
+        }
+        let mut accepted = async |write| {
+            let app = async {
+                loop {
+                    if let UiEvent::WakeupRequested(request) = events.recv().await.unwrap() {
+                        return request.answer(Ok(()));
+                    }
+                }
+            };
+            tokio::join!(schedule(write), app).0.is_ok()
+        };
+        for _ in 0..2 {
+            assert!(accepted(&claude).await);
+        }
+        hub.set_app_sessions(sessions(true));
+        assert!(accepted(&codex).await);
+    }
+
     #[test]
     fn a_renamed_session_is_stored_under_its_old_id_until_the_app_saved_its_run() {
         let (hub, _ui, store) = hub_with(open_policy());
@@ -5127,7 +5196,7 @@ mod tests {
         assert!(events.try_recv().is_err());
         hub.set_app_sessions(HashMap::from([(
             "app-run".to_owned(),
-            Some("claude".to_owned()),
+            wakeable_session("claude"),
         )]));
         let before = Utc::now();
         let app = async {

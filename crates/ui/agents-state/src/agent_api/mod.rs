@@ -444,7 +444,7 @@ pub(crate) fn call_brings(session_id: &str, cx: &App) -> Vec<String> {
         .collect()
 }
 
-pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
+pub fn set_app_sessions(sessions: HashMap<String, mcp::AppSession>, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.set_app_sessions(sessions);
     }
@@ -1243,13 +1243,15 @@ impl AgentApi {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
+    use futures_util::FutureExt as _;
     use gpui_kit::{AppContext as _, TestAppContext};
     use mcp::{NewProposal, Proposal, ProposalFile};
     use store::Store;
 
     use super::{
-        ProposalStatus, agent_label, begin_upload, demo_port, handle, init, proposal,
+        ProposalStatus, agent_label, begin_upload, begin_write, demo_port, handle, init, proposal,
         take_for_edit, update_policy, upload_failed, watch,
     };
     use crate::app_state::{AppEvent, AppState, CaptionLine, Mode};
@@ -1379,6 +1381,36 @@ mod tests {
             assert_ne!(read_only("claude", cx), claude);
             assert_eq!(read_only("codex", cx), codex);
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_edited_command_decides_at_once_whether_its_session_can_be_woken(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let run = crate::agents::fixtures::finished_run(1);
+        crate::agents::store::save_runs(&store, std::slice::from_ref(&run), &Default::default());
+        start_demo(store.clone(), cx);
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            crate::agents::install(app, cx);
+        });
+        let session_id = &run.session_id;
+        // What the server refuses, or nothing when it asks the app to save the wakeup.
+        let refusal_with = |command: &str| {
+            cx.update(|cx| {
+                let runs = crate::agents::runs_handle(cx).unwrap();
+                runs.update(cx, |runs, cx| {
+                    runs.update_settings(|settings| settings.agents[0].command = command.into(), cx)
+                });
+                let write = begin_write(session_id, cx);
+                let hub = handle(cx).unwrap().read(cx).hub.clone();
+                let asked = hub.schedule_wakeup(&write, Duration::from_secs(600), "check", "PR");
+                asked.now_or_never().map(Result::unwrap_err)
+            })
+        };
+        assert_eq!(refusal_with("claude -p --session-id {session_id}"), None);
+        let refusal = refusal_with("codex exec {prompt}").unwrap();
+        assert!(refusal.contains("can't be woken"), "{refusal}");
+        assert_eq!(refusal_with("claude -p --session-id {session_id}"), None);
     }
 
     #[gpui_kit::test]

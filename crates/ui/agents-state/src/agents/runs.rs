@@ -1220,6 +1220,8 @@ impl AgentRuns {
                 })
                 .detach();
         }
+        // An edited command can gain or lose its resume.
+        mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         cx.notify();
     }
 
@@ -1546,8 +1548,7 @@ impl AgentRuns {
             }
             None => {
                 let session_id = agents::new_session_id();
-                let prompt =
-                    agents::build_prompt(&action, &context, extra, &session_id, &profile.id);
+                let prompt = agents::build_prompt(&action, &context, extra, &session_id, &profile);
                 (session_id, prompt)
             }
         };
@@ -2827,8 +2828,9 @@ pub(super) mod tests {
 
     use super::super::fixtures::finished_run;
     use super::{
-        AgentRun, AgentRuns, LaunchedAs, PendingWakeup, RunState, SessionTarget, StartOptions, Utc,
-        api_retry_text, format_elapsed, launched_like, needs_dialog, run_store, tr,
+        AgentRun, AgentRuns, LaunchedAs, PendingWakeup, RunEvent, RunState, RunUpdate,
+        SessionTarget, StartOptions, Utc, api_retry_text, format_elapsed, launched_like,
+        needs_dialog, run_store, tr,
     };
     use crate::app_state::{AppState, Mode};
 
@@ -6818,8 +6820,8 @@ pub(super) mod tests {
 
         use super::super::InboxTarget;
         use super::{
-            AgentRun, AgentRuns, Entity, RunState, SessionTarget, StartOptions, TestAppContext,
-            run_store, setup, wait_until_finished,
+            AgentAction, AgentProfile, AgentRun, AgentRuns, Entity, RunState, SessionTarget,
+            StartOptions, TestAppContext, run_store, setup, wait_until_finished,
         };
 
         const SESSION_COMMAND: &str = "sh -c 'sleep 1' --session-id {session_id}";
@@ -6992,6 +6994,7 @@ pub(super) mod tests {
                 crate::agent_api::pretend_server_runs(cx);
                 cx.set_global(super::super::AgentRunsHandle(runs.clone()));
                 runs.update(cx, |runs, cx| {
+                    runs.settings.agents[0].mcp_config_flag = "--mcp-config".to_owned();
                     let first = runs
                         .start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
                         .unwrap();
@@ -7451,6 +7454,36 @@ pub(super) mod tests {
                 in_session_folder: false,
             });
             options
+        }
+
+        #[gpui_kit::test]
+        fn build_this_with_codex_is_sent_without_the_wakeup_hint(cx: &mut TestAppContext) {
+            for (command, offers_wakeup) in [
+                ("echo {prompt}", false),
+                ("echo {prompt} --session-id {session_id}", true),
+            ] {
+                let (_, runs) = setup(cx, command);
+                let run_id = runs.update(cx, |runs, cx| {
+                    let codex = AgentProfile {
+                        command: command.to_owned(),
+                        ..AgentProfile::codex_host()
+                    };
+                    let build = AgentAction {
+                        working_dir: std::env::temp_dir().to_string_lossy().into_owned(),
+                        ..AgentAction::build_this(&codex.id)
+                    };
+                    let id = build.id.clone();
+                    (runs.settings.agents, runs.settings.actions) = (vec![codex], vec![build]);
+                    runs.start_with(&id, "19:chat", "m1", "", StartOptions::default(), cx)
+                        .unwrap()
+                });
+                wait_until_finished(cx, &runs, run_id);
+                runs.read_with(cx, |runs, _| {
+                    let sent = &runs.get(run_id).unwrap().final_text;
+                    assert!(sent.contains("agent \"codex\"."), "{sent}");
+                    assert_eq!(sent.contains("schedule_wakeup"), offers_wakeup, "{sent}");
+                });
+            }
         }
 
         #[gpui_kit::test]
@@ -8201,6 +8234,86 @@ pub(super) mod tests {
                 assert_eq!(stored[0].state, run.state);
             });
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_launched_session_can_be_woken_when_its_agent_can_resume(cx: &mut TestAppContext) {
+        for (profile, can_be_woken) in [
+            (AgentProfile::claude_host(), true),
+            (AgentProfile::copilot_host(), true),
+            (AgentProfile::ollama(), true),
+            (AgentProfile::codex_host(), false),
+        ] {
+            let (_, runs) = setup(cx, "true");
+            let update = |update, cx: &mut TestAppContext| {
+                runs.update(cx, |runs, cx| runs.apply_update(5, update, cx))
+            };
+            let can_be_woken_as = |session_id: &str, cx: &mut TestAppContext| {
+                runs.read_with(cx, |runs, _| {
+                    let session = runs.app_sessions().get(session_id).cloned();
+                    session.map(|session| session.can_be_woken)
+                })
+            };
+            let started_as = runs.update(cx, |runs, _| {
+                let mut run = running_run(5);
+                (run.agent_id, run.launched) = (profile.id.clone(), false);
+                let session_id = run.session_id.clone();
+                runs.settings.agents = vec![profile.clone()];
+                runs.runs.push(run);
+                session_id
+            });
+            assert_eq!(can_be_woken_as(&started_as, cx), None, "not started yet");
+            let started = RunUpdate::Started {
+                process_id: 1,
+                identity: None,
+            };
+            update(started, cx);
+            assert_eq!(can_be_woken_as(&started_as, cx), Some(can_be_woken));
+            let named = RunEvent::SessionId("named-by-cli".to_owned());
+            update(RunUpdate::Event(named), cx);
+            assert_eq!(can_be_woken_as(&started_as, cx), None);
+            assert_eq!(can_be_woken_as("named-by-cli", cx), Some(can_be_woken));
+            runs.update(cx, |runs, _| runs.settings.agents.clear());
+            assert_eq!(can_be_woken_as("named-by-cli", cx), Some(false));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_acp_session_can_be_woken_while_its_agent_is_the_one_that_started_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, runs) = setup(cx, "true");
+        runs.update(cx, |runs, _| {
+            let profile = AgentProfile {
+                id: "acp".to_owned(),
+                command: "agent acp".to_owned(),
+                output: agents::OutputFormat::Acp,
+                acp_teams_tools: Some(true),
+                ..AgentProfile::default()
+            };
+            let mut run = acp_run(5, true, Some("native"));
+            run.launched = true;
+            if let Some(launched) = &mut run.launched_as {
+                launched.environment = profile.environment.resolved();
+                launched.destination = profile.destination();
+            }
+            let session_id = run.session_id.clone();
+            runs.runs.push(run);
+            let mut can_be_woken_with = |profile: AgentProfile| {
+                runs.settings.agents = vec![profile];
+                runs.app_sessions()[&session_id].can_be_woken
+            };
+            assert!(can_be_woken_with(profile.clone()));
+            assert!(!can_be_woken_with(AgentProfile {
+                acp_teams_tools: Some(false),
+                ..profile.clone()
+            }));
+            // As Settings leaves it when the user edits the command.
+            assert!(!can_be_woken_with(AgentProfile {
+                destination_revision: 1,
+                ..profile
+            }));
+        });
     }
 
     #[gpui_kit::test]
