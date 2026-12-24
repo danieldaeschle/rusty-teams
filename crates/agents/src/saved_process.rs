@@ -67,7 +67,8 @@ pub struct LeftRunning {
     /// The file time at which a stop failed without seeing what was left. Only a start of Windows
     /// since then shows that nothing is.
     unseen_since: Option<u64>,
-    /// The file time at which a stop could not look at the system at all. One that finds the
+    /// The file time at which a stop could not look at the system at all, or not tell whether the
+    /// process with the id is the saved one, and knew nothing of what that started. One that finds the
     /// process itself sees as much as that one would have. When the process is gone by then, what
     /// it left cannot be found, and this counts as `unseen_since`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,11 +234,14 @@ impl SavedProcess {
         let unseen_since = left
             .unseen_since
             .filter(|at| !before_last_start(*at, &all, system));
+        let is_saved = self.is_saved(&all, system);
         let not_looked_since = left
             .not_looked_since
-            .filter(|_| !self.is_found(&all, system))
-            .filter(|at| !before_last_start(*at, &all, system));
-        let ended = self.end_seen(&known, &all, system);
+            .filter(|_| is_saved != Some(true))
+            .filter(|at| !before_last_start(*at, &all, system))
+            // It may run, and nothing is known of what it started.
+            .or_else(|| (is_saved.is_none() && known.is_empty()).then(|| system.now()));
+        let ended = self.end_seen(is_saved, &known, &all, system);
         if ended.is_ok() && unseen_since.is_none() && not_looked_since.is_none() {
             return Ok(());
         }
@@ -248,38 +252,32 @@ impl SavedProcess {
         })
     }
 
-    /// The process itself runs, and nothing else can have its id.
-    fn is_found<S: System>(&self, all: &[Seen], system: &mut S) -> bool {
-        holder_of(self.process_id, all).is_some_and(|holder| match &self.mark {
-            SavedMark::Start(start) => holder.start == *start,
-            SavedMark::SessionId(session_id) => system.names(holder, session_id) == Some(true),
-            SavedMark::Unknown => false,
-        })
+    /// Whether the process itself runs. `None` when its id is in use and nothing tells by what.
+    fn is_saved<S: System>(&self, all: &[Seen], system: &mut S) -> Option<bool> {
+        let Some(holder) = holder_of(self.process_id, all) else {
+            return Some(false);
+        };
+        let named = match &self.mark {
+            SavedMark::Start(start) => Some(holder.start == *start),
+            SavedMark::SessionId(session_id) => system.names(holder, session_id),
+            SavedMark::Unknown => None,
+        };
+        named.or_else(|| (holder.start < self.since()).then_some(false))
     }
 
     /// [`Self::end`] for what this stop sees, `all` at first, and for `known`. Otherwise those of
     /// them that may still run or have started something this one did not see.
     fn end_seen<S: System>(
         &self,
+        is_saved: Option<bool>,
         known: &[Seen],
         all: &[Seen],
         system: &mut S,
     ) -> Result<(), Vec<Seen>> {
-        let holder = holder_of(self.process_id, all);
-        let is_saved = match (&self.mark, holder) {
-            (_, None) => false,
-            (SavedMark::Start(start), Some(holder)) => holder.start == *start,
-            (SavedMark::SessionId(session_id), Some(holder)) => {
-                match system.names(holder, session_id) {
-                    Some(named) => named,
-                    None if holder.start < self.since() => false,
-                    // It may be the saved one.
-                    None => return Err(known.to_vec()),
-                }
-            }
-            (SavedMark::Unknown, Some(_)) => return Err(known.to_vec()),
-        };
-        let saved = holder.copied().filter(|_| is_saved);
+        let is_saved = is_saved.ok_or(known)?;
+        let saved = holder_of(self.process_id, all)
+            .copied()
+            .filter(|_| is_saved);
         end_tree(saved, known, all, system).map_err(|mut left| {
             // Also those that were gone before this stop: what they left is looked for only once
             // the rest has ended.

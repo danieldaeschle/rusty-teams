@@ -125,7 +125,7 @@ while True:
 
     if "ANSWER_THEN_FAIL" in text:
         # The answer comes as a whole message, without stream events.
-        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done answer."}]}})
+        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done"}, {"type": "text", "text": " answer."}]}})
         if "EXIT" in text:
             sys.exit(1)
         emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "429 overloaded", "session_id": session_id})

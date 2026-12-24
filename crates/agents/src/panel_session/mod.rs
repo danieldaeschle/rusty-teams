@@ -573,7 +573,8 @@ const LAUNCHER_FLAGS: [&str; 13] = [
 /// Launcher flags that consume the following token as their own argument. Those that say where
 /// the program comes from (`uvx --from kimi-cli kimi`) are among them: without them the launcher
 /// would fetch whatever package has the program's name.
-const LAUNCHER_VALUE_FLAGS: [&str; 14] = [
+const LAUNCHER_VALUE_FLAGS: [&str; 15] = [
+    "--cache",
     "-p",
     "--package",
     "-u",
@@ -1866,6 +1867,7 @@ mod tests {
                 Some("local"),
             ),
             ("npx --cache /tmp/x @openai/codex exec {prompt}", None),
+            ("npx --cache my-tool @openai/codex exec {prompt}", None),
             // A folder with an `@` in its name.
             (
                 "env A=1 /opt/agents@work/codex exec -plocal {prompt}",
@@ -1933,7 +1935,7 @@ mod tests {
             config
         };
         let (inv, _) = codex::build_codex_app_server_invocation(&commanded(
-            "npx --cache /tmp/x -y @openai/codex exec -s danger-full-access {prompt}",
+            "npx --userconfig /tmp/x -y @openai/codex exec -s danger-full-access {prompt}",
         ));
         assert_eq!(inv.program, "npx");
         assert_eq!(
@@ -1944,6 +1946,7 @@ mod tests {
         assert!(!inv.args.iter().any(|arg| arg.contains("/tmp/x")));
         for command in [
             "npx --prefer-offline some-tool {prompt}",
+            "npx --cache codex some-tool {prompt}",
             "npx --prefer-offline some-tool --model codex",
             "node run.js {prompt} codex",
         ] {

@@ -1107,6 +1107,7 @@ fn handle_assistant_message(
     let Some(blocks) = value.pointer("/message/content").and_then(Value::as_array) else {
         return;
     };
+    let mut message_text = String::new();
     for block in blocks {
         match block.get("type").and_then(Value::as_str) {
             Some("tool_use") => {
@@ -1123,12 +1124,14 @@ fn handle_assistant_message(
                     && !text.trim().is_empty()
                 {
                     *had_output = true;
-                    assistant_text.clear();
-                    assistant_text.push_str(text);
+                    message_text.push_str(text);
                 }
             }
             _ => {}
         }
+    }
+    if !message_text.is_empty() {
+        *assistant_text = message_text;
     }
 }
 

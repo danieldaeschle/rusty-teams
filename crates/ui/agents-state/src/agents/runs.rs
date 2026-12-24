@@ -1511,7 +1511,6 @@ impl AgentRuns {
         // Another run left this id and what it wrote is still stored under it: a new run of the
         // id would get that at the next start, and the other one what this run writes.
         if let Some(target) = &options.session
-            && (self.rename_unsaved || self.rename_unstored)
             && self
                 .runs
                 .iter()
@@ -4407,7 +4406,25 @@ pub(super) mod tests {
         cx.update(|cx| {
             crate::agent_api::init(store.clone(), false, cx);
             let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
-            cx.new(|cx| AgentRuns::new(app, cx));
+            let runs = cx.new(|cx| AgentRuns::new(app, cx));
+            runs.update(cx, |runs, cx| {
+                runs.persist(cx);
+                assert!(!runs.rename_unsaved && !runs.rename_unstored);
+                // What a new run of the old id leaves there would go to the renamed session.
+                let options = StartOptions {
+                    session: Some(SessionTarget {
+                        session_id: "launched".to_owned(),
+                        working_dir: String::new(),
+                        inbox: None,
+                    }),
+                    ..StartOptions::default()
+                };
+                let action = runs.settings.actions[0].id.clone();
+                assert_eq!(
+                    runs.start_with(&action, "19:chat", "m1", "", options, cx),
+                    Err(super::tr("agent_run.still_working"))
+                );
+            });
         });
         assert!(store.meta("mcp.unseen_outcomes").is_err());
         assert_eq!(store.meta("mcp.revisions").unwrap(), revisions);

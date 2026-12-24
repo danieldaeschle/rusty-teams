@@ -1028,8 +1028,10 @@ fn merge_panel_write(
     let mut turns = existing.turns;
     for incoming in write.turns {
         if let Some(stored) = turns.iter_mut().find(|turn| turn.id == incoming.turn.id) {
-            // A view can still hold what there was of the answer when another one stored it all.
-            if stored.cut_short.is_some() || incoming.turn.cut_short.is_none() {
+            // A view can still hold what there was of the answer when another one stored more.
+            let has_more =
+                stored.cut_short.is_none() || stored.answer.len() > incoming.turn.answer.len();
+            if incoming.turn.cut_short.is_none() || !has_more {
                 *stored = incoming.turn;
             }
         } else if !incoming.committed {
@@ -1834,11 +1836,17 @@ mod tests {
             cut_short: Some(PanelCutShort::Stopped),
             ..turn("a", "Q", "Half")
         };
+        let more = SavedPanelTurn {
+            cut_short: Some(PanelCutShort::Stopped),
+            ..turn("a", "Q", "Half and more")
+        };
         let whole = turn("a", "Q", "Half and the rest");
         // One view stores what there is, then all of it. Another one loaded the part, and saves
         // that again with its own next question.
         for (committed, started, expected) in [
             (&[][..], &[part.clone()][..], "Half"),
+            (&[], &[more], "Half and more"),
+            (&[part.clone()], &[], "Half and more"),
             (&[], &[whole], "Half and the rest"),
             (&[part], &[turn("b", "Next", "B")], "Half and the rest"),
         ] {

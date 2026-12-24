@@ -50,11 +50,14 @@ impl OutputParser {
         if !self.text_whole || self.format != OutputFormat::Text {
             return Vec::new();
         }
-        // It may end in the middle of a character.
-        let line = String::from_utf8_lossy(line);
-        match line.trim_end_matches(char::REPLACEMENT_CHARACTER) {
-            "" => Vec::new(),
-            line => self.feed(line),
+        // It may end in the middle of a character, which is at most four bytes long.
+        let cut = (line.len().saturating_sub(3)..line.len()).find(|start| {
+            std::str::from_utf8(&line[*start..])
+                .is_err_and(|error| error.valid_up_to() == 0 && error.error_len().is_none())
+        });
+        match &line[..cut.unwrap_or(line.len())] {
+            [] => Vec::new(),
+            line => self.feed(&String::from_utf8_lossy(line)),
         }
     }
 
@@ -97,5 +100,29 @@ mod tests {
         assert_eq!(truncate("abc", 3), "abc");
         assert_eq!(truncate("abcd", 3), "abc...");
         assert_eq!(truncate("äöüß", 2), "äö...");
+    }
+
+    #[test]
+    fn only_the_half_of_a_character_at_the_end_of_a_cut_line_goes() {
+        let kept = |line: &[u8]| {
+            let mut parser = OutputParser::new(OutputFormat::Text).with_whole_text();
+            match parser.feed_unfinished(line).as_slice() {
+                [] => String::new(),
+                [RunEvent::Text(text)] => text.trim_end().to_owned(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(kept("value\u{fffd}".as_bytes()), "value\u{fffd}");
+        for character in ["ä", "€", "🙂"] {
+            let whole = format!("value{character}");
+            assert_eq!(kept(whole.as_bytes()), whole);
+            for missing in 1..character.len() {
+                let cut = &whole.as_bytes()[..whole.len() - missing];
+                assert_eq!(kept(cut), "value", "{character} without {missing}");
+            }
+        }
+        assert_eq!(kept(b"\xf0\x9f"), "");
+        // A byte that belongs to no character is shown as one that is not valid.
+        assert_eq!(kept(b"value\xff"), "value\u{fffd}");
     }
 }
