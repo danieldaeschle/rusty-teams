@@ -55,6 +55,11 @@ pub trait Transport: Send + Sync {
     /// While held the host must not navigate the app on its own (no parking).
     fn hold(&self, _app: App, _held: bool) {}
 
+    /// The host stopped the browser on purpose. Page calls must not start it again.
+    fn resting(&self) -> bool {
+        false
+    }
+
     /// The account name the signed-in Personal page names, when that same account is ready.
     /// Defaults to opening the Personal tab and evaluating the shared page probe.
     fn personal_account(&self) -> BoxFuture<'_, Option<String>> {

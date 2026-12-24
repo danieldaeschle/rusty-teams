@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use app_base::account_context::{AccountContext, TeamsContext};
+use state::{account_context::AccountContext, account_context::TeamsContext};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use store::account::Account;
@@ -415,6 +415,7 @@ impl BrowserHost {
         browser: browser::Browser,
         headless_notify: Arc<Notify>,
         expected_personal_account: Option<String>,
+        park: Arc<ParkClock>,
     ) {
         let mut tracker = HideAfterLogin::default();
         let mut follow = PersonalFollow::default();
@@ -507,10 +508,14 @@ impl BrowserHost {
                 }
                 log::info!("Teams sign-in finished: moving Chrome to the background");
                 self.publish_sign_in(BrowserSignInState::Finishing);
-                let hidden = if let Some(realm) = guest.as_deref() {
-                    browser.headless_on_tenant(realm).await
-                } else {
-                    browser.headless().await
+                let hidden = match hide_headless(
+                    guest.as_deref(),
+                    self.0.context == TeamsContext::Personal,
+                    browser.behind_mcas(),
+                ) {
+                    HideHeadless::Guest(realm) => browser.headless_on_tenant(realm).await,
+                    HideHeadless::Parked => browser.headless_parked().await,
+                    HideHeadless::Teams => browser.headless().await,
                 };
                 if let Err(error) = hidden {
                     log::error!("Failed to switch Chrome to headless: {error}");
@@ -521,6 +526,7 @@ impl BrowserHost {
                     if let Some(realm) = guest {
                         self.set_guest_session_tenant(Some(realm));
                     }
+                    park.touch();
                     headless_notify.notify_waiters();
                     self.trigger_live_retry();
                 }
@@ -559,21 +565,14 @@ impl BrowserHost {
             None
         };
         let typed_email = self.0.typed_email.clone();
-        let saved_personal_account = personal
-            .then(|| {
-                AccountContext::path(&self.0.account)
-                    .map(|path| AccountContext::load(&path))
-                    .and_then(|context| personal_login_hint_account(&context))
-            })
+        let personal_context = personal
+            .then(|| AccountContext::path(&self.0.account).map(|path| AccountContext::load(&path)))
             .flatten();
         browser.set_login_hint({
             let store = store.clone();
-            move || {
-                login_hint(
-                    &|key: &str| store.meta(key),
-                    &typed_email,
-                    saved_personal_account.as_deref(),
-                )
+            move || match &personal_context {
+                Some(context) => state::personal_sync::login_hint(&store, context),
+                None => login_hint(&|key: &str| store.meta(key), &typed_email),
             }
         });
         let meta = move |key: &str| {
@@ -595,6 +594,8 @@ impl BrowserHost {
         let _ = meta;
         let (init_done_tx, init_done_rx) = watch::channel(false);
         let headless_notify = Arc::new(Notify::new());
+        let park = ParkClock::new();
+        let hide_park = park.clone();
         let supervisor_browser = browser.clone();
         let supervisor_notify = headless_notify.clone();
         let supervisor_expected_account = expected_personal_account.clone();
@@ -641,6 +642,7 @@ impl BrowserHost {
                         supervisor_browser.clone(),
                         supervisor_notify.clone(),
                         supervisor_expected_account,
+                        hide_park.clone(),
                     ),
             );
             let mut watchdog = browser::Watchdog::spawn(
@@ -689,6 +691,11 @@ impl BrowserHost {
                         log::info!(
                             "Chrome process closed, watchdog will restart headless if needed"
                         );
+                        // the sign-in window is gone with it, else the next sign-in never
+                        // opens a window again and waits for one that is not there
+                        if host.login_launch() == LoginLaunch::Shown {
+                            host.set_login_launch(LoginLaunch::Idle);
+                        }
                     }
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
@@ -708,12 +715,16 @@ impl BrowserHost {
                 }
             }
         });
-        let park = ParkClock::new();
         // Parking navigates over a raw CDP transport, so Chromium Work browsers only.
         if browser.bidi().is_none() && !personal {
             let host = self.clone();
             let on_guest_tenant = move || host.guest_session_tenant().is_some();
             linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
+        }
+        if !personal {
+            let host = self.clone();
+            let on_guest_tenant = move || host.guest_session_tenant().is_some();
+            linux_park::spawn_sleep(park.clone(), browser.clone(), personal, on_guest_tenant);
         }
         Arc::new(LinuxTransport::new(
             endpoint,
@@ -1072,6 +1083,10 @@ fn discard_personal_profile(profile: &str) {
     }
 }
 
+fn is_guest_upn(value: &str) -> bool {
+    value.to_ascii_lowercase().contains("#ext#@")
+}
+
 /// Whose sign-in the Teams start URLs name: the account the app is signed in as. Until the first
 /// sign-in it is the email typed at the cold-start prompt, so Microsoft does not ask for it again.
 /// A cache that knows its user means the app has signed in, perhaps as another account, and a
@@ -1079,37 +1094,23 @@ fn discard_personal_profile(profile: &str) {
 fn login_hint<E>(
     meta: &impl Fn(&str) -> Result<Option<String>, E>,
     typed_email: &TypedEmail,
-    saved_account: Option<&str>,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
-    if let Ok(Some(upn)) = known(META_UPN) {
-        return Some(upn);
+    let upn = known(META_UPN).ok().flatten();
+    if upn.as_deref().is_some_and(|name| !is_guest_upn(name)) {
+        return upn;
     }
     match known(META_EMAIL) {
-        Ok(Some(email)) => return Some(email),
+        Ok(Some(email)) => return (!is_guest_upn(&email)).then_some(email),
+        // A guest UPN identifies a known account, even if its mailbox is missing.
+        Ok(None) if upn.is_some() => return None,
         Ok(None) => {}
-        Err(_) => return saved_login_hint(saved_account),
+        Err(_) => return None,
     }
     match known(META_USER_ID) {
-        Ok(None) => typed_email
-            .get()
-            .or_else(|| saved_login_hint(saved_account)),
-        Ok(Some(_)) | Err(_) => saved_login_hint(saved_account),
+        Ok(None) => typed_email.get(),
+        Ok(Some(_)) | Err(_) => None,
     }
-}
-
-/// Personal path: the handoff name, else the cold-start mail. Work passes `None`.
-fn personal_login_hint_account(context: &AccountContext) -> Option<String> {
-    context
-        .personal_account
-        .as_deref()
-        .and_then(|account| saved_login_hint(Some(account)))
-        .or_else(|| context.typed_email().map(str::to_owned))
-}
-
-fn saved_login_hint(account: Option<&str>) -> Option<String> {
-    let account = account?.trim();
-    account.contains('@').then(|| account.to_owned())
 }
 
 /// How [`LinuxTransport::check`] treats a personal-account look after the browser answered.
@@ -1144,8 +1145,8 @@ struct TypedEmail {
 }
 
 impl TypedEmail {
-    /// Empty outside the work path's home org: nobody has checked that Teams Free passes a
-    /// `login_hint` on to its sign-in, and the app enters a guest org only after it has signed in.
+    /// Empty outside the work path's home org: a personal start has its own rule
+    /// (`personal_sync::login_hint`), and the app enters a guest org only after it has signed in.
     fn new(context_path: Option<PathBuf>, context: TeamsContext, in_guest_org: bool) -> TypedEmail {
         let context_path = context_path.filter(|_| context == TeamsContext::Work && !in_guest_org);
         let email = context_path.as_deref().and_then(|path| {
@@ -1176,6 +1177,24 @@ impl TypedEmail {
         {
             log::warn!("Could not forget the email typed at the first start: {error}");
         }
+    }
+}
+
+/// Where the hidden browser opens after the sign-in window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HideHeadless<'a> {
+    Guest(&'a str),
+    Parked,
+    Teams,
+}
+
+fn hide_headless(guest: Option<&str>, personal: bool, behind_mcas: bool) -> HideHeadless<'_> {
+    if let Some(realm) = guest {
+        HideHeadless::Guest(realm)
+    } else if personal || behind_mcas {
+        HideHeadless::Teams
+    } else {
+        HideHeadless::Parked
     }
 }
 
@@ -1441,6 +1460,9 @@ fn with_own_port(
         // port to share out, and none to probe. A port a developer asked for stays theirs.
         return config;
     }
+    if let Some(port) = browser::firefox_port(&config) {
+        return config.with_port(port);
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
@@ -1524,6 +1546,19 @@ impl LinuxTransport {
             reason: browser::BrowserError::PortTaken(port).to_string(),
         })
     }
+
+    async fn wake_if_asleep(&self, parked: bool) -> session::Result<()> {
+        if !self.browser.is_asleep() {
+            return Ok(());
+        }
+        self.browser
+            .wake_from_sleep(parked)
+            .await
+            .map_err(|error| session::Error::NoBrowser {
+                endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                reason: error.to_string(),
+            })
+    }
 }
 
 impl session::Transport for LinuxTransport {
@@ -1543,6 +1578,16 @@ impl session::Transport for LinuxTransport {
         Box::pin(async move {
             let mut init_done = self.init_done.clone();
             let _ = tokio::time::timeout(STARTUP_WAIT, init_done.wait_for(|done| *done)).await;
+            if self.browser.is_asleep() {
+                let profile = std::path::Path::new(&self.browser.config().profile);
+                if profile.exists() {
+                    return Ok(());
+                }
+                return Err(session::Error::NoBrowser {
+                    endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                    reason: "the sleeping browser profile is missing".into(),
+                });
+            }
             let mut down_since: Option<tokio::time::Instant> = None;
             let mut unverified_since: Option<tokio::time::Instant> = None;
             let mut logged_unverified = false;
@@ -1612,6 +1657,8 @@ impl session::Transport for LinuxTransport {
             if self.browser.is_visible_managed() {
                 return Ok(None);
             }
+            // Parked wake: token lookup on robots.txt. MCAS cannot use the park page.
+            self.wake_if_asleep(!self.browser.behind_mcas()).await?;
             self.park.touch();
             self.inner.open(app, with_events).await
         })
@@ -1624,6 +1671,7 @@ impl session::Transport for LinuxTransport {
             if self.browser.is_visible_managed() {
                 return Ok(());
             }
+            self.wake_if_asleep(false).await?;
             self.park.touch();
             self.inner.wake(app).await
         })
@@ -1640,6 +1688,12 @@ impl session::Transport for LinuxTransport {
                 return Ok(session::Diagnosis {
                     login_pending: true,
                     app_tab_open: false,
+                });
+            }
+            if self.browser.is_asleep() {
+                return Ok(session::Diagnosis {
+                    login_pending: false,
+                    app_tab_open: true,
                 });
             }
             let diagnosis = self.inner.diagnose(apps).await?;
@@ -1661,6 +1715,10 @@ impl session::Transport for LinuxTransport {
     fn hold(&self, app: session::App, held: bool) {
         self.park.hold(held);
         self.inner.hold(app, held)
+    }
+
+    fn resting(&self) -> bool {
+        self.browser.is_asleep()
     }
 }
 
@@ -1699,7 +1757,7 @@ mod tests {
             let found = cache.iter().find(|(name, _)| *name == key);
             Ok::<_, ()>(found.map(|(_, value)| (*value).to_owned()))
         };
-        login_hint(&meta, typed_email, None)
+        login_hint(&meta, typed_email)
     }
 
     fn typed_context() -> AccountContext {
@@ -1707,6 +1765,29 @@ mod tests {
             context: TeamsContext::Work,
             account_key: "ada@contoso.example".to_owned(),
             personal_account: None,
+        }
+    }
+
+    #[test]
+    fn guest_sign_in_uses_only_the_guests_mailbox() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("account-context.json");
+        typed_context().save(&path).unwrap();
+        let typed = TypedEmail::new(Some(path), TeamsContext::Work, false);
+        for upn in [
+            "guest_other.example#EXT#@org.example",
+            "guest_other.example#ext#@org.example",
+        ] {
+            assert_eq!(
+                hint(
+                    &[(META_UPN, upn), (META_EMAIL, "guest@other.example")],
+                    &typed
+                )
+                .as_deref(),
+                Some("guest@other.example")
+            );
+            assert_eq!(hint(&[(META_UPN, upn)], &typed), None);
+            assert_eq!(hint(&[(META_UPN, upn), (META_EMAIL, upn)], &typed), None);
         }
     }
 
@@ -1758,43 +1839,6 @@ mod tests {
     }
 
     #[test]
-    fn a_personal_start_names_the_handoff_account_when_the_cache_is_empty() {
-        let typed_email = TypedEmail::new(None, TeamsContext::Personal, false);
-        let meta = |_: &str| Ok::<Option<String>, ()>(None);
-        assert_eq!(login_hint(&meta, &typed_email, None), None);
-        assert_eq!(
-            login_hint(&meta, &typed_email, Some("ada@example.test")).as_deref(),
-            Some("ada@example.test")
-        );
-        assert_eq!(
-            personal_login_hint_account(&AccountContext {
-                context: TeamsContext::Personal,
-                account_key: String::new(),
-                personal_account: Some("ada@example.test".to_owned()),
-            })
-            .as_deref(),
-            Some("ada@example.test")
-        );
-        assert_eq!(
-            personal_login_hint_account(&AccountContext {
-                context: TeamsContext::Personal,
-                account_key: "grace@example.test".to_owned(),
-                personal_account: None,
-            })
-            .as_deref(),
-            Some("grace@example.test")
-        );
-        assert_eq!(
-            personal_login_hint_account(&AccountContext {
-                context: TeamsContext::Personal,
-                account_key: "not-a-mail".to_owned(),
-                personal_account: None,
-            }),
-            None
-        );
-    }
-
-    #[test]
     fn unverified_waits_until_startup_wait_and_mismatch_stops_at_once() {
         use session::PersonalAccountCheck::{Match, Mismatch, Unverified};
         assert_eq!(personal_check_wait(Match, None), PersonalCheckWait::Ready);
@@ -1824,12 +1868,12 @@ mod tests {
         let typed_email = TypedEmail::new(Some(context_path), TeamsContext::Work, false);
 
         let unreadable = |_: &str| Err::<Option<String>, ()>(());
-        assert_eq!(login_hint(&unreadable, &typed_email, None), None);
+        assert_eq!(login_hint(&unreadable, &typed_email), None);
         let only_the_email_reads = |key: &str| match key {
             META_EMAIL => Ok::<Option<String>, ()>(None),
             _ => Err(()),
         };
-        assert_eq!(login_hint(&only_the_email_reads, &typed_email, None), None);
+        assert_eq!(login_hint(&only_the_email_reads, &typed_email), None);
         assert_eq!(typed_email.get().as_deref(), Some("ada@contoso.example"));
     }
 
@@ -2215,6 +2259,17 @@ mod tests {
         for _ in 0..HIDE_STABLE_CHECKS + 2 {
             assert!(!tracker.step(Some(&teams), false));
         }
+    }
+
+    #[test]
+    fn hide_after_login_parks_work_and_keeps_guest_and_mcas_on_teams() {
+        assert_eq!(hide_headless(None, false, false), HideHeadless::Parked);
+        assert_eq!(hide_headless(None, true, false), HideHeadless::Teams);
+        assert_eq!(hide_headless(None, false, true), HideHeadless::Teams);
+        assert_eq!(
+            hide_headless(Some("guest-tenant"), false, false),
+            HideHeadless::Guest("guest-tenant")
+        );
     }
 
     #[test]

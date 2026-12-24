@@ -1,6 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 
-use crate::attachment_images::{OUTBOX_OWNER, delete_images, load_images, replace_images};
+use crate::attachment_images::{
+    OUTBOX_OWNER, PROPOSAL_OWNER, delete_images, load_images, replace_images,
+};
 use crate::error::Result;
 use crate::models::{OutboxRecord, OutboxState, OutboxTarget};
 use crate::store::Store;
@@ -11,8 +13,28 @@ const OUTBOX_COLUMNS: &str =
 
 impl Store {
     pub fn put_outbox(&self, record: &OutboxRecord) -> Result<()> {
+        self.save_outbox(record, None).map(|_| ())
+    }
+
+    /// A restart must see either the pending draft or the queued message, never both.
+    pub fn queue_agent_proposal(&self, id: &str, record: &OutboxRecord) -> Result<bool> {
+        self.save_outbox(record, Some(id))
+    }
+
+    fn save_outbox(&self, record: &OutboxRecord, proposal_id: Option<&str>) -> Result<bool> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
+        if let Some(id) = proposal_id {
+            let changed = transaction.execute(
+                "UPDATE agent_proposals SET state = 'sent', resolved_at = ?3
+                 WHERE id = ?1 AND conversation_id = ?2 AND state = 'pending'",
+                params![id, record.conversation_id, to_millis(record.created_at)],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            delete_images(&transaction, PROPOSAL_OWNER, id)?;
+        }
         transaction.execute(
             &format!(
                 "INSERT INTO outbox ({OUTBOX_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -34,7 +56,19 @@ impl Store {
             ],
         )?;
         replace_images(&transaction, OUTBOX_OWNER, &record.id, &record.images)?;
-        Ok(transaction.commit()?)
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    pub fn outbox_conversation(&self, id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT conversation_id FROM outbox WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn outbox_for_conversation(&self, conversation_id: &str) -> Result<Vec<OutboxRecord>> {

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -89,6 +90,18 @@ impl AuthzCache {
 }
 
 static CACHE: LazyLock<AuthzCache> = LazyLock::new(AuthzCache::default);
+/// Part of the key, so a token asked for before the sign-in ran out is never used after it.
+static SIGN_INS: AtomicU64 = AtomicU64::new(0);
+
+fn cache_key(session: &Session) -> CacheKey {
+    let (id, epoch) = session.cache_key();
+    (id, epoch + SIGN_INS.load(Ordering::Acquire))
+}
+
+/// The app needs a new sign-in, which can be another user on the same browser.
+pub fn forget_skype_tokens() {
+    SIGN_INS.fetch_add(1, Ordering::AcqRel);
+}
 
 /// Returns `(skype_token, chat_service)` for AMS and pinned-post requests, posting only
 /// to the validated `authz_urls` of the session's Teams cloud.
@@ -96,7 +109,7 @@ pub(crate) async fn skype_token(
     session: &Session,
     authz_urls: &[String],
 ) -> Result<(String, Option<String>)> {
-    let key = session.cache_key();
+    let key = cache_key(session);
     let info = CACHE
         .get_or_fetch(key, Instant::now(), || fetch_authz(session, authz_urls))
         .await?;
@@ -104,7 +117,7 @@ pub(crate) async fn skype_token(
 }
 
 pub(crate) async fn invalidate(session: &Session, rejected_token: &str) {
-    CACHE.invalidate(session.cache_key(), rejected_token).await;
+    CACHE.invalidate(cache_key(session), rejected_token).await;
 }
 
 async fn fetch_authz(session: &Session, authz_urls: &[String]) -> Result<AuthzInfo> {
@@ -232,7 +245,7 @@ fn parse_authz(body: &Value, now: Instant) -> Result<AuthzInfo> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use serde_json::json;
 

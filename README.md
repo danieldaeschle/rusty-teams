@@ -113,7 +113,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Supported | x64 and ARM64 | x86_64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
+| Supported | x64 and ARM64 | x86_64 and ARM64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
 | Download | `.exe` | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
@@ -122,7 +122,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 <details>
 <summary><b>Sign-in on Linux and macOS</b></summary>
 
-- Uses your default browser if it is Chromium- or Firefox-based, else the first one installed: Chrome, Chromium, Edge, Brave, Helium, Vivaldi, Firefox, Zen, LibreWolf, Floorp.
+- Uses your default browser if it is Chromium- or Firefox-based, else the first one installed: Chrome, Chromium, Edge, Brave, Brave Origin, Helium, Vivaldi, Firefox, Zen, LibreWolf, Floorp.
 - Settings > General > Teams session browser picks another one.
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
@@ -215,6 +215,8 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | Write | Sends, edits and reactions go out through Graph or the chat service, then the cache updates |
 | Search | Local FTS5 index over cached messages |
 
+The SQLite cache migrates forward only. A newer build can raise its schema version (for example schema 44 adds section icons) and an older build then refuses that database with a schema-too-new error. To go back to an older build, keep using the newer build for that data folder, or restore a copy of `cache.sqlite3` (with its `-wal` and `-shm` files, if present) taken before the newer build started; deleting the database also starts signed out and loses local-only cached state.
+
 </details>
 
 <details>
@@ -223,12 +225,14 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | Crate | Job |
 |---|---|
 | `app` | Binary `teams`: main window, sign-in, loaded orgs, quitting |
+| `app-agents-state` | Agent runs, MCP server state, proposals, activity center |
 | `app-state` | Session the window reads and writes: chats, rows, call actions |
 | `app-call-model` | Call window state: tiles, roster, stage, captions |
 | `app-conversation` | The open chat or channel: messages, posts, reactions, proposals |
 | `app-composer` | Message composer, toolbars, attachments |
 | `app-call` | Call and meeting windows, pre-join, calls page |
 | `app-calendar` | Calendar views, event dialog, meeting proposals |
+| `app-calendar-state` | Calendar grid, preferences, accounts, changes to events |
 | `app-sidebar` | Rail, chat and channel list, activity panel, status menu |
 | `app-notify` | Notification center, toasts and call cards |
 | `app-settings` | Settings dialog |
@@ -237,8 +241,10 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | `app-viewers` | Image, video and text viewer, Mermaid diagrams |
 | `app-cards` | Adaptive cards and task dialogs |
 | `app-widgets` | Shared views that read the app state: avatar, title bar, shortcuts |
-| `app-ui-kit` | Shared widgets: message text, layout, settings controls |
-| `app-base` | Theme, formatting, diagnostics, images, updater |
+| `app-ui-kit` | Theme, emoji, message text, layout, plain widgets |
+| `app-desktop` | Tray, badge, toasts, sounds, one running instance |
+| `app-demo` | Sample content of the demo |
+| `app-base` | Languages, formatting, diagnostics, downloads, updater |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |

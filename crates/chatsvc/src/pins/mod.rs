@@ -4,6 +4,7 @@ mod folders;
 mod pinbar;
 mod posts;
 mod state;
+mod tags;
 mod teams;
 pub(crate) mod transport;
 
@@ -13,6 +14,7 @@ pub use folders::{Folder, FolderKind, Folders, parse_folders};
 pub use pinbar::PinnedMessage;
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};
 pub use state::{PinnedChannels, PinnedChats};
+pub use tags::TagCard;
 pub use teams::{
     ChannelLayout, ChannelTab, ListedChannel, ListedTeam, TeamLayout, TeamRights,
     parse_team_layout, parse_team_listing, parse_team_rights,

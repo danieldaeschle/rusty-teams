@@ -140,6 +140,25 @@ impl Capture {
         }
     }
 
+    /// Like [`Capture::spawn_thread`], but no other capture waits for this one to end: for a
+    /// source that shares no device with them and can hang, such as on a permission prompt.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn spawn_detached(
+        name: &str,
+        body: impl FnOnce(Arc<AtomicBool>) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || body(thread_stop))?;
+        Ok(Capture::Thread {
+            stop,
+            thread: None,
+            release: None,
+        })
+    }
+
     /// `release` runs when the capture is stopped, even if its thread hangs.
     pub fn on_stop(mut self, run: impl FnOnce() + Send + Sync + 'static) -> Self {
         if let Capture::Thread { release, .. } = &mut self {
@@ -232,6 +251,25 @@ mod tests {
         assert_eq!(slot.with(|value| *value), Some(5));
         assert_eq!(slot.take(), Some(5));
         assert_eq!(slot.with(|value| *value), None);
+    }
+
+    #[test]
+    fn a_stuck_detached_capture_is_not_waited_for() {
+        let stopping = || {
+            super::STOPPING
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .any(|thread| thread.thread().name() == Some("stuck-detached"))
+        };
+        let capture = Capture::spawn_detached("stuck-detached", |_| {
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        })
+        .unwrap();
+        drop(capture);
+        assert!(!stopping());
     }
 
     #[test]

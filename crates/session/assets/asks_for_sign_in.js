@@ -4,8 +4,8 @@
 // org whose tenant login fails, such as a guest org that asks for MFA, and that one says LoginError
 // while the user is signed in: it never counts. The active account's record counts (the user in
 // MSAL's active-account-filters, the last filter that has a record); without one, every other
-// record does.
-() => {
+// record does. `states` narrows which recorded state counts, both by default.
+(states = /"(LoginError|InteractionRequired)"/) => {
   const stateKey = /^tmp\.auth\.v1\.(.+)\.UserAuthState\.UserAuthState$/;
   const keys = [];
   for (let index = 0; index < localStorage.length; index++) keys.push(localStorage.key(index) || '');
@@ -20,5 +20,5 @@
     } catch (error) {}
   }
   if (!own.length) own = records;
-  return own.some((key) => /"(LoginError|InteractionRequired)"/.test(localStorage.getItem(key) || ''));
+  return own.some((key) => states.test(localStorage.getItem(key) || ''));
 }

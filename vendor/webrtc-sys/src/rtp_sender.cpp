@@ -18,6 +18,8 @@
 #include "livekit/jsep.h"
 
 #include <memory>
+#include <algorithm>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -143,6 +145,8 @@ class FixedVideoEncoderSelector final
 
 // The transaction the last get_parameters of each sender handed out. Every
 // RtpSender here is a short-lived wrapper, so this is keyed by WebRTC's object.
+// Only the newest kMaxSenders are kept: a read without a write leaves an entry,
+// and nothing here learns when a sender goes away.
 class Transactions {
  public:
   static Transactions& Instance() {
@@ -152,14 +156,20 @@ class Transactions {
 
   void Remember(const webrtc::RtpSenderInterface* sender, std::string id) {
     std::lock_guard<std::mutex> lock(mutex_);
-    last_[sender] = std::move(id);
+    last_[sender] = Entry{std::move(id), ++reads_};
+    if (last_.size() > kMaxSenders) {
+      last_.erase(std::min_element(
+          last_.begin(), last_.end(), [](const auto& left, const auto& right) {
+            return left.second.read < right.second.read;
+          }));
+    }
   }
 
   // True once, and only for the last transaction.
   bool Take(const webrtc::RtpSenderInterface* sender, const std::string& id) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto last = last_.find(sender);
-    if (last == last_.end() || last->second != id) {
+    if (last == last_.end() || last->second.id != id) {
       return false;
     }
     last_.erase(last);
@@ -167,8 +177,15 @@ class Transactions {
   }
 
  private:
+  struct Entry {
+    std::string id;
+    uint64_t read = 0;
+  };
+  static constexpr size_t kMaxSenders = 256;
+
   std::mutex mutex_;
-  std::unordered_map<const webrtc::RtpSenderInterface*, std::string> last_;
+  uint64_t reads_ = 0;
+  std::unordered_map<const webrtc::RtpSenderInterface*, Entry> last_;
 };
 
 }  // namespace

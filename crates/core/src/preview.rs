@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use chatsvc::substrate_search::{HighlightedText, SearchMessage, split_highlights};
 use graph::Message;
 use serde_json::Value;
 use store::{ChatPreview, MessageRecord};
@@ -7,11 +8,44 @@ use store::{ChatPreview, MessageRecord};
 use crate::call_event::{CallEvent, CallPhase, call_event};
 use crate::external_image::is_giphy_url;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
-use crate::roster_event::{RosterChange, roster_event};
+use crate::roster_event::{RosterChange, RosterEvent, roster_event};
 use crate::spans::{Span, html_to_spans};
 use crate::stored::{AttachmentInfo, LOOP_CARD_TYPE, attachments};
 
 const MAX_PREVIEW_CHARS: usize = 200;
+const HIT_START: char = '\u{E000}';
+const HIT_END: char = '\u{E001}';
+const OTHER_TAGS: [&str; 29] = [
+    "b",
+    "strong",
+    "i",
+    "em",
+    "s",
+    "strike",
+    "del",
+    "sup",
+    "sub",
+    "u",
+    "ins",
+    "span",
+    "font",
+    "mark",
+    "code",
+    "a",
+    "at",
+    "br",
+    "li",
+    "emoji",
+    "customemoji",
+    "img",
+    "input",
+    "video",
+    "thead",
+    "tbody",
+    "td",
+    "th",
+    "systemeventmessage",
+];
 
 pub const IMAGE_PREVIEW: &str = "Sent an image";
 pub const GIF_PREVIEW: &str = "\u{1F4F7} GIF";
@@ -29,13 +63,19 @@ pub const RECORDING_READY_PREVIEW: &str = "Recording is ready";
 pub const TRANSCRIPT_PREVIEW: &str = "Transcript is available";
 pub const USER_ADDED_PREVIEW: &str = "User added";
 pub const USER_JOINED_PREVIEW: &str = "User joined";
-const EVENT_PREVIEWS: [&str; 6] = [
+pub const BOT_ADDED_PREVIEW: &str = "Bot added";
+pub const MEETING_STARTED_PREVIEW: &str = "Meeting started";
+pub const MEETING_ENDED_PREVIEW: &str = "Meeting ended";
+const EVENT_PREVIEWS: [&str; 9] = [
     RECORDING_STARTED_PREVIEW,
     RECORDING_STOPPED_PREVIEW,
     RECORDING_READY_PREVIEW,
     TRANSCRIPT_PREVIEW,
     USER_ADDED_PREVIEW,
     USER_JOINED_PREVIEW,
+    BOT_ADDED_PREVIEW,
+    MEETING_STARTED_PREVIEW,
+    MEETING_ENDED_PREVIEW,
 ];
 
 const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
@@ -44,6 +84,7 @@ const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
 const MEMBERS_ADDED_TYPE: &str = "#microsoft.graph.membersAddedEventMessageDetail";
 const MEMBERS_JOINED_TYPE: &str = "#microsoft.graph.membersJoinedEventMessageDetail";
+const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
 
 #[derive(Default)]
 struct BodyParts {
@@ -66,6 +107,107 @@ pub struct PreviewEmoji {
 pub struct TextPreview {
     pub text: String,
     pub emoji: Vec<PreviewEmoji>,
+}
+
+/// Text and highlights for a search result, falling back to `Preview` when the summary has no text.
+pub fn search_message_preview(message: &SearchMessage) -> HighlightedText {
+    if let Some(summary) = message.highlighted_summary.as_deref() {
+        let highlighted = search_summary(summary);
+        if highlighted
+            .text
+            .split("...")
+            .any(|part| !part.trim().is_empty())
+        {
+            return highlighted;
+        }
+    }
+    search_summary(&message.preview)
+}
+
+/// HTML-to-text for a Substrate summary, keeping `<c0>` highlights and `<ddd/>` gaps.
+fn search_summary(summary: &str) -> HighlightedText {
+    let segments: Vec<&str> = summary.split("<ddd/>").collect();
+    let mut marked = String::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let sanitized = segment
+            .replace(HIT_START, "")
+            .replace(HIT_END, "")
+            .replace("<c0>", "\u{E000}")
+            .replace("</c0>", "\u{E001}");
+        let mut segment = sanitized.as_str();
+        if index > 0
+            && let Some(end) = leading_fragment_end(segment)
+        {
+            segment = &segment[end + 1..];
+        }
+        let leading_space = segment.chars().next().is_some_and(char::is_whitespace);
+        let trailing_space = segment.chars().next_back().is_some_and(char::is_whitespace);
+        let mut parts = BodyParts::default();
+        collect(&html_to_spans(&escape_unknown_tags(segment)), &mut parts);
+        let (text, _) = collapse_at_with_limit(&parts.text, &[], usize::MAX);
+        let text = text.replace(HIT_START, "<c0>").replace(HIT_END, "</c0>");
+        if index > 0 && leading_space && !text.is_empty() {
+            marked.push(' ');
+        }
+        marked.push_str(&text);
+        if index + 1 < segments.len() {
+            if trailing_space && !text.is_empty() {
+                marked.push(' ');
+            }
+            marked.push_str("<ddd/>");
+        }
+    }
+    split_highlights(&marked)
+}
+
+fn leading_fragment_end(segment: &str) -> Option<usize> {
+    let end = segment.find('>')?;
+    if end == 0 || segment[..end].contains('<') {
+        return None;
+    }
+    let quote = match segment.as_bytes()[end - 1] {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        _ => return None,
+    };
+    let prefix = &segment[..end];
+    let assignment = prefix.contains("=\"") || prefix.contains("='");
+    let odd_quotes = prefix.bytes().filter(|byte| *byte == quote).count() % 2 == 1;
+    (assignment || odd_quotes).then_some(end)
+}
+
+fn escape_unknown_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut start = 0;
+    for (index, _) in input.match_indices('<') {
+        out.push_str(&input[start..index]);
+        let after = &input[index + 1..];
+        let after = after.strip_prefix('/').unwrap_or(after);
+        let len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+            .count();
+        let name = after[..len].to_ascii_lowercase();
+        // Markers count as tags so a truncated marker at the end is dropped by the parser.
+        let known = after[len..]
+            .chars()
+            .next()
+            .is_none_or(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+            && name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+            && (name == "c0"
+                || name == "ddd"
+                || crate::spans::BLOCK_ELEMENTS.contains(&name.as_str())
+                || crate::spans::SKIPPED_ELEMENTS.contains(&name.as_str())
+                || OTHER_TAGS.contains(&name.as_str()));
+        if known {
+            out.push('<');
+        } else {
+            out.push_str("&lt;");
+        }
+        start = index + 1;
+    }
+    out.push_str(&input[start..]);
+    out
 }
 
 /// Plain text of a message body as the chat list shows it: emoji as glyphs, mentions by name, reply quotes and images dropped.
@@ -246,6 +388,10 @@ fn collapse(text: &str) -> Option<String> {
 /// `text` with each run of white space as one space, cut at the preview length, and where each of
 /// `edges` (ascending, at character edges) lands in it. Edges past the cut are left out.
 fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
+    collapse_at_with_limit(text, edges, MAX_PREVIEW_CHARS)
+}
+
+fn collapse_at_with_limit(text: &str, edges: &[usize], max_chars: usize) -> (String, Vec<usize>) {
     let mut collapsed = String::new();
     let mut characters = 0;
     let mut after_space = false;
@@ -262,8 +408,8 @@ fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
             continue;
         }
         let needed = 1 + space_before(&collapsed, after_space);
-        if characters + needed > MAX_PREVIEW_CHARS {
-            if characters < MAX_PREVIEW_CHARS {
+        if characters + needed > max_chars {
+            if characters < max_chars {
                 collapsed.push(' ');
             }
             return (collapsed, moved);
@@ -289,14 +435,19 @@ fn system_event_preview(detail: &Value) -> Option<&'static str> {
         },
         TRANSCRIPT_TYPE => Some(TRANSCRIPT_PREVIEW),
         MEMBERS_JOINED_TYPE => Some(USER_JOINED_PREVIEW),
-        MEMBERS_ADDED_TYPE if added_only_self(detail) => Some(USER_JOINED_PREVIEW),
-        MEMBERS_ADDED_TYPE => Some(USER_ADDED_PREVIEW),
-        _ => None,
+        MEMBERS_ADDED_TYPE => Some(
+            RosterEvent::from_graph(detail, None)
+                .map_or(USER_ADDED_PREVIEW, |roster| added_preview(&roster)),
+        ),
+        APP_INSTALLED_TYPE => Some(BOT_ADDED_PREVIEW),
+        _ => CallEvent::from_graph(detail).and_then(|event| call_preview(&event)),
     }
 }
 
-fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
-    match phase {
+fn call_preview(event: &CallEvent) -> Option<&'static str> {
+    match event.phase {
+        CallPhase::Started if event.huddle => Some(MEETING_STARTED_PREVIEW),
+        CallPhase::Ended if event.huddle => Some(MEETING_ENDED_PREVIEW),
         CallPhase::RecordingStarted => Some(RECORDING_STARTED_PREVIEW),
         CallPhase::RecordingStopped => Some(RECORDING_STOPPED_PREVIEW),
         CallPhase::RecordingSaved => Some(RECORDING_READY_PREVIEW),
@@ -305,29 +456,43 @@ fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
     }
 }
 
-/// Teams leaves call start and end out of the chat list line; recordings and transcripts stay in it.
+/// Teams leaves call start and end out of the chat list line; recordings, transcripts and the
+/// audio meetings of a group chat (huddles) stay in it.
 pub(crate) fn keeps_previous_line(record: &MessageRecord) -> bool {
-    call_event(record).is_some_and(|event| event.phase.is_call())
+    call_event(record).is_some_and(|event| event.phase.is_call() && !event.huddle)
 }
 
 /// Teams keeps a chat in place when someone leaves it or it is renamed; only being added moves it.
 pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
-    roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
+    roster_event(record).is_none_or(|roster| puts_in_the_list(roster.change))
 }
 
-fn added_only_self(detail: &Value) -> bool {
-    let Some(initiator) = detail.pointer("/initiator/user/id").and_then(Value::as_str) else {
-        return false;
-    };
-    let members = detail
-        .get("members")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    !members.is_empty()
-        && members
-            .iter()
-            .all(|member| member.get("id").and_then(Value::as_str) == Some(initiator))
+/// [`moves_the_chat`] for the last message the chat listing names.
+pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
+    message
+        .event_detail
+        .as_ref()
+        .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
+        .is_none_or(|roster| puts_in_the_list(roster.change))
+}
+
+fn puts_in_the_list(change: RosterChange) -> bool {
+    matches!(change, RosterChange::Added | RosterChange::AppAdded)
+}
+
+/// The line of an "added" event: someone who added only themselves joined the chat. The chat
+/// listing and the stored event both read it from the [`RosterEvent`], so they give the same line.
+/// A member named without an id is someone else, as a guest can be.
+fn added_preview(roster: &RosterEvent) -> &'static str {
+    let joined = roster.unknown_members == 0
+        && roster.initiator_id.as_deref().is_some_and(|initiator| {
+            !roster.member_ids.is_empty() && roster.member_ids.iter().all(|id| id == initiator)
+        });
+    if joined {
+        USER_JOINED_PREVIEW
+    } else {
+        USER_ADDED_PREVIEW
+    }
 }
 
 pub(crate) struct OwnedPreview {
@@ -349,7 +514,7 @@ impl OwnedPreview {
         let detail = message.event_detail.as_ref().filter(|_| !regular);
         let call = detail
             .and_then(CallEvent::from_graph)
-            .is_some_and(|event| event.phase.is_call());
+            .is_some_and(|event| event.phase.is_call() && !event.huddle);
         // The same body and attachments the stored message gets, so the list line matches the opened chat.
         let html = (regular && !deleted).then(|| crate::mapping::body_html(message));
         let text = if deleted {
@@ -394,9 +559,13 @@ impl OwnedPreview {
         let text = if record.deleted {
             None
         } else if let Some(event) = &event {
-            call_phase_preview(event.phase).map(str::to_owned)
+            call_preview(event).map(str::to_owned)
         } else if let Some(roster) = &roster {
-            (roster.change == RosterChange::Added).then(|| USER_ADDED_PREVIEW.to_owned())
+            match roster.change {
+                RosterChange::Added => Some(added_preview(roster).to_owned()),
+                RosterChange::AppAdded => Some(BOT_ADDED_PREVIEW.to_owned()),
+                _ => None,
+            }
         } else {
             message_preview(&record.body_html, &attachments(record))
         };
@@ -407,7 +576,7 @@ impl OwnedPreview {
             sender_name: record.sender_name.clone().filter(|_| sender),
             deleted: record.deleted,
             system: !sender,
-            call: event.is_some_and(|event| event.phase.is_call()),
+            call: event.is_some_and(|event| event.phase.is_call() && !event.huddle),
         }
     }
 
@@ -454,11 +623,84 @@ mod tests {
     }
 
     #[test]
+    fn huddles_and_new_bots_are_lines_of_the_chat_list() {
+        let line = |message_type: &str, content: &str| {
+            let message = crate::native::graph_message(
+                "19:a@thread.v2",
+                &serde_json::json!({
+                    "id": "1794474789021",
+                    "messagetype": message_type,
+                    "content": content,
+                    "from": "https://x/contacts/8:orgid:ann",
+                    "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+                }),
+            )
+            .unwrap();
+            let listed = OwnedPreview::from_graph(&message);
+            // The chat itself has no row for a new bot, so only the listing names it.
+            if let Some(record) = crate::mapping::message_record("c", &message) {
+                assert_eq!(listed.text, OwnedPreview::from_record(&record).text);
+            }
+            assert_eq!(listed.keeps_stored_line(), listed.text.is_none());
+            listed.text
+        };
+        let call = |rest: &str| {
+            line(
+                "Event/Call",
+                &format!("{rest}<partlist></partlist><callId>c</callId>"),
+            )
+        };
+        let huddle = r#"<call conversationType="huddleGroupCall"/>"#;
+        assert_eq!(call(huddle).as_deref(), Some(MEETING_STARTED_PREVIEW));
+        let ended = format!("<ended/>{huddle}");
+        assert_eq!(call(&ended).as_deref(), Some(MEETING_ENDED_PREVIEW));
+        assert_eq!(call("<ended/>"), None);
+        let bot = "<addmember><initiator>8:orgid:ann</initiator><target>28:b</target></addmember>";
+        let added = line("ThreadActivity/AddMember", bot);
+        assert_eq!(added.as_deref(), Some(BOT_ADDED_PREVIEW));
+    }
+
+    #[test]
     fn strips_tags_and_collapses_whitespace() {
         assert_eq!(
             preview_text("<p>Hello <b>big</b>\n  world</p><p>second</p>").as_deref(),
             Some("Hello big world second")
         );
+    }
+
+    #[test]
+    fn search_summary_does_not_guess_a_leading_fragment_without_ddd() {
+        let summary = r#"href="https://example.test/x">See docs"#;
+        assert_eq!(search_summary(summary).text, summary);
+    }
+
+    #[test]
+    fn search_summary_keeps_less_than_and_generic_text() {
+        let highlighted = search_summary("a < b, <3, Vec<String>");
+        assert_eq!(highlighted.text, "a < b, <3, Vec<String>");
+        assert!(highlighted.hits.is_empty());
+    }
+
+    #[test]
+    fn search_summary_needs_tag_boundary_after_known_tag_name() {
+        let highlighted = search_summary("if (a<b) <c0>return</c0> 1");
+        assert_eq!(highlighted.text, "if (a<b) return 1");
+        assert_eq!(highlighted.hits, [9..15]);
+    }
+
+    #[test]
+    fn search_summary_only_drops_leading_fragment_with_quote_evidence() {
+        let quoted_text = search_summary(r#"<ddd/>echo "<c0>ok</c0>">out.txt"#);
+        assert_eq!(quoted_text.text, "...echo \"ok\">out.txt");
+        assert_eq!(quoted_text.hits, [9..11]);
+
+        let odd_quote = search_summary(r#"<ddd/>.example/a.js">docs"#);
+        assert_eq!(odd_quote.text, "...docs");
+        assert!(odd_quote.hits.is_empty());
+
+        let attribute = search_summary(r#"<ddd/> rel="noreferrer">docs"#);
+        assert_eq!(attribute.text, "...docs");
+        assert!(attribute.hits.is_empty());
     }
 
     #[test]
@@ -813,6 +1055,55 @@ mod tests {
             added(serde_json::json!([{"id": "me"}])).as_deref(),
             Some(USER_JOINED_PREVIEW)
         );
+    }
+
+    #[test]
+    fn a_stored_member_event_gets_the_line_the_chat_listing_gives_it() {
+        let user = |id: &str| serde_json::json!({"user": {"id": id}});
+        let (joined, added) = (USER_JOINED_PREVIEW, USER_ADDED_PREVIEW);
+        for (members, initiator, expected) in [
+            (serde_json::json!([{"id": "me"}]), user("me"), joined),
+            (serde_json::json!([{"id": "other"}]), user("me"), added),
+            (
+                serde_json::json!([{"id": "me"}, {"id": "other"}]),
+                user("me"),
+                added,
+            ),
+            // A member without an id, as a guest can be, is someone else.
+            (
+                serde_json::json!([{"id": "me"}, {"displayName": "Guest"}]),
+                user("me"),
+                added,
+            ),
+            (
+                serde_json::json!([{"id": "bot"}]),
+                serde_json::json!({"application": {"id": "bot"}}),
+                joined,
+            ),
+        ] {
+            let message = graph_message(serde_json::json!({
+                "id": "1",
+                "messageType": "systemEventMessage",
+                "createdDateTime": "2026-12-01T10:00:00Z",
+                "eventDetail": {
+                    "@odata.type": MEMBERS_ADDED_TYPE,
+                    "members": members,
+                    "initiator": initiator,
+                },
+            }));
+            let roster = crate::roster_event::RosterEvent::from_graph(
+                message.event_detail.as_ref().unwrap(),
+                None,
+            )
+            .unwrap();
+            let record = MessageRecord {
+                call_event_json: Some(serde_json::json!({ "roster": roster }).to_string()),
+                ..MessageRecord::default()
+            };
+            let line = OwnedPreview::from_record(&record).text;
+            assert_eq!(line, OwnedPreview::from_graph(&message).text, "{members}");
+            assert_eq!(line.as_deref(), Some(expected), "{members}");
+        }
     }
 
     #[test]

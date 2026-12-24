@@ -120,6 +120,7 @@
           nativeBuildInputs =
             [
               pkgs.pkg-config
+              pkgs.python3
               rustPlatform.bindgenHook
             ]
             ++ lib.optionals isLinux [
@@ -139,7 +140,8 @@
           # See: https://github.com/NixOS/nixpkgs/issues/395191
           NIX_CC_WRAPPER_SUPPRESS_TARGET_WARNING = "1";
           LK_CUSTOM_WEBRTC = inputs."libwebrtc-${pkgs.stdenv.hostPlatform.system}";
-          MACOSX_DEPLOYMENT_TARGET = lib.optionalString isDarwin "14.0";
+          # rustc refuses an empty value, null leaves the variable unset.
+          MACOSX_DEPLOYMENT_TARGET = if isDarwin then "14.0" else null;
 
           postInstall =
             lib.optionalString isLinux ''
@@ -161,6 +163,11 @@
               install -m 644 "${icon}/icon.icns" "$app/Contents/Resources/icon.icns"
               bash scripts/macos/generate-app-plist.sh \
                 "$app" teams "$version" "$MACOSX_DEPLOYMENT_TARGET"
+            ''
+            + ''
+              mkdir -p $out/share/doc/rusty-teams
+              cp LICENSE $out/share/doc/rusty-teams/
+              python3 .github/scripts/third_party_licenses.py $out/share/doc/rusty-teams/THIRD_PARTY_LICENSES
             '';
 
           postFixup = 

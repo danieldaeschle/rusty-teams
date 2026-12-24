@@ -50,6 +50,9 @@ pub enum CallCommand {
         generation: u64,
     },
     StopShare,
+    /// The capture of this generation ended by itself. Unlike `StopShare` it cannot be asked to
+    /// try again later.
+    ShareLost(u64),
     SetShareSound(bool),
     SetShareMotion(bool),
     SetShareStandout(bool),
@@ -236,6 +239,9 @@ pub struct CallHandle {
 
 pub struct CallControl {
     pub(crate) preview_camera: Option<crate::camera::CameraBinding>,
+    pub(crate) running_camera: Option<crate::running_camera::RunningCamera>,
+    /// Set for a join that waits for the click, see `PreparedCall`.
+    pub(crate) clicked: Option<tokio::sync::oneshot::Receiver<crate::call::JoinNow>>,
     commands: Commands,
     command_sender: UnboundedSender<CallCommand>,
     updates: UnboundedSender<CallUpdate>,
@@ -282,6 +288,8 @@ pub fn call_channel() -> (CallHandle, CallControl) {
         },
         CallControl {
             preview_camera: None,
+            running_camera: None,
+            clicked: None,
             commands: Commands::Direct(command_receiver),
             command_sender,
             urgent: Urgent::new(update_sender.clone()),
@@ -299,6 +307,12 @@ impl CallControl {
     /// default camera for other calls sharing the engine.
     pub fn bind_preview_camera(&mut self, camera: crate::camera::CameraBinding) {
         self.preview_camera = Some(camera);
+    }
+
+    /// The call owns the camera from here on: a call that ends before it uses the camera
+    /// switches it off.
+    pub fn hand_over_camera(&mut self, camera: crate::running_camera::RunningCamera) {
+        self.running_camera = Some(camera);
     }
 
     pub fn send(&self, update: CallUpdate) {
@@ -360,6 +374,22 @@ impl CallControl {
         self.deferred.push(command.into());
     }
 
+    /// Drops a share the call loop queued for itself. What the user asked for since stays.
+    pub(crate) fn forget_deferred_share(&mut self) {
+        self.deferred.retain(|queued| {
+            !matches!(
+                queued.command,
+                CallCommand::StartShare(_) | CallCommand::StartPortalShare(_)
+            )
+        });
+    }
+
+    pub(crate) fn camera_start_waits(&mut self) -> bool {
+        self.take_waiting();
+        let mut waiting = self.deferred.iter().chain(&self.seen);
+        waiting.any(|queued| queued.command == CallCommand::SetCamera(true))
+    }
+
     /// Capture can start before the command loop. Apply only the latest background
     /// now, keeping the other setup commands in their original order.
     pub(crate) fn take_background(&mut self) -> Result<Option<BackgroundChoice>> {
@@ -383,6 +413,19 @@ impl CallControl {
         Ok(choice)
     }
 
+    /// The camera opens before the command loop runs. Opening it in the wanted quality at once
+    /// saves a second open. The command stays, the received video needs it too.
+    pub(crate) fn waiting_video_quality(&mut self) -> Option<crate::VideoQuality> {
+        self.take_waiting();
+        let waiting = self.deferred.iter().chain(&self.seen);
+        waiting
+            .filter_map(|queued| match &queued.command {
+                CallCommand::SetVideoQuality(quality) => Some(*quality),
+                _ => None,
+            })
+            .next_back()
+    }
+
     /// Whether the commands that wait for the call loop unmute a call that starts muted.
     pub fn unmute_waits(&mut self) -> bool {
         self.take_waiting();
@@ -397,6 +440,7 @@ impl CallControl {
         !muted
     }
 
+    /// Looks at the commands still in the channel without losing their order.
     fn take_waiting(&mut self) {
         while let Some(queued) = self.commands.try_recv() {
             self.seen.push(queued);
@@ -419,6 +463,13 @@ impl CallControl {
             }
         }
         muted
+    }
+
+    /// The user has clicked Hold, but the call loop is still busy with something else.
+    pub(crate) fn hold_waits(&mut self) -> bool {
+        self.take_waiting();
+        let mut waiting = self.deferred.iter().chain(&self.seen);
+        waiting.any(|queued| queued.command == CallCommand::Hold(true))
     }
 
     /// A Resume answer can win the select against an already queued switch.
@@ -553,6 +604,48 @@ mod tests {
     }
 
     #[test]
+    fn a_hold_that_waits_counts_but_a_mute_or_resume_does_not() {
+        let (handle, mut control) = call_channel();
+        let send = |command| handle.commands.send(command).unwrap();
+        send(CallCommand::Mute(MuteCommand::Mute));
+        send(CallCommand::Hold(false));
+        assert!(!control.hold_waits());
+        send(CallCommand::Hold(true));
+        assert!(control.hold_waits());
+        for _ in 0..3 {
+            assert!(control.hold_waits(), "looking does not take it");
+            control.try_recv_command().unwrap();
+        }
+        assert!(!control.hold_waits());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_share_leaves_what_the_user_asks_for_next() {
+        let source = |id| ShareSource {
+            id,
+            kind: crate::screen::ShareKind::Screen,
+            title: String::new(),
+        };
+        let (handle, mut control) = call_channel();
+        control.defer(CallCommand::StartShare(source(1)));
+        control.defer(CallCommand::SetCamera(true));
+        handle
+            .commands
+            .send(CallCommand::StartShare(source(2)))
+            .unwrap();
+        control.forget_deferred_share();
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::SetCamera(true)),
+            "only the share goes"
+        );
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::StartShare(source(2)))
+        );
+    }
+
+    #[test]
     fn setup_takes_the_latest_background_without_reordering_other_commands() {
         let (handle, mut control) = call_channel();
         assert_eq!(control.take_background().unwrap(), None);
@@ -576,6 +669,36 @@ mod tests {
             Some(CallCommand::SetCamera(true))
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[test]
+    fn a_call_that_never_starts_switches_the_handed_over_camera_off() {
+        let (closed, signal) = std::sync::mpsc::channel();
+        let (_device, camera) =
+            crate::running_camera::FakeCamera::open(move || closed.send(()).unwrap(), |_| {});
+        let (_handle, mut control) = call_channel();
+        control.hand_over_camera(camera);
+        assert!(signal.try_recv().is_err());
+        drop(control);
+        assert_eq!(signal.try_recv(), Ok(()));
+    }
+
+    #[test]
+    fn setup_sees_the_latest_video_quality_and_the_command_loop_still_gets_it() {
+        use crate::VideoQuality;
+        let (handle, mut control) = call_channel();
+        assert_eq!(control.waiting_video_quality(), None);
+        for quality in [VideoQuality::Auto, VideoQuality::P1080] {
+            handle
+                .commands
+                .send(CallCommand::SetVideoQuality(quality))
+                .unwrap();
+        }
+        assert_eq!(control.waiting_video_quality(), Some(VideoQuality::P1080));
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetVideoQuality(VideoQuality::Auto))
+        );
     }
 
     #[test]
@@ -681,6 +804,24 @@ mod tests {
         // Looking at the hangup must not hide it from a step that a hangup cancels.
         let step = control.until_hangup(std::future::pending::<()>()).await;
         assert!(matches!(step, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn a_queued_camera_start_is_detected_without_reordering_the_commands() {
+        let (_handle, mut control) = call_channel();
+        let sender = control.command_sender();
+        sender.send(CallCommand::SetCamera(false)).unwrap();
+        sender.send(CallCommand::SetCamera(true)).unwrap();
+        assert!(control.camera_start_waits());
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(false))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert!(!control.camera_start_waits());
     }
 
     #[test]

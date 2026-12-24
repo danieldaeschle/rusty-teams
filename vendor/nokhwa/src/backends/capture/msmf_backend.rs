@@ -246,7 +246,8 @@ impl CaptureBackendTrait for MediaFoundationCaptureDevice {
             &bytes,
             self_ctrl.format(),
             capture_ts,
-        ))
+        )
+        .with_person_mask(self.inner.take_person_mask()))
     }
 
     fn frame_raw(&mut self) -> Result<Cow<'_, [u8]>, NokhwaError> {

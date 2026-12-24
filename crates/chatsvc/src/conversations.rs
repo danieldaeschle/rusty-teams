@@ -67,14 +67,24 @@ impl<T: MessageTransport> Conversations<T> {
         )
     }
 
+    /// Every conversation of the account, page by page.
     pub async fn conversation_states(&self) -> Result<Vec<ConversationState>> {
+        self.states(MAX_PAGES).await
+    }
+
+    /// The conversations with the latest activity, in one request.
+    pub async fn recent_conversation_states(&self) -> Result<Vec<ConversationState>> {
+        self.states(1).await
+    }
+
+    async fn states(&self, max_pages: usize) -> Result<Vec<ConversationState>> {
         let url = format!(
             "{}?view=msnp24Equivalent&pageSize={PAGE_SIZE}",
             self.base_url
         );
         let mut states = Vec::new();
         let mut next_url = Some(url);
-        for _ in 0..MAX_PAGES {
+        for _ in 0..max_pages {
             let Some(url) = next_url.take() else {
                 break;
             };
@@ -243,7 +253,7 @@ fn millis_property(conversation: &Value, name: &str) -> Option<i64> {
 pub fn thread_url(region: &str, thread_id: &str) -> String {
     format!(
         "https://teams.cloud.microsoft/api/chatsvc/{region}/v1/users/ME/conversations/{}?view=msnp24Equivalent",
-        thread_id.replace(':', "%3A").replace('@', "%40")
+        encode(thread_id)
     )
 }
 
@@ -422,6 +432,23 @@ mod tests {
             .collect();
         assert_eq!(urls[1], "https://example.test/page2");
         assert_eq!(urls[2], "https://example.test/page3");
+    }
+
+    #[tokio::test]
+    async fn the_recent_states_are_one_page() {
+        let transport = canned(vec![(
+            200,
+            json!({
+                "conversations": [{"id": "19:a", "properties": {"alerts": "true"}}],
+                "_metadata": {"backwardLink": "https://example.test/page2"},
+            }),
+        )]);
+        let states = Conversations::with_transport(&transport, "emea")
+            .recent_conversation_states()
+            .await
+            .unwrap();
+        assert_eq!(states, vec![state("19:a", false)]);
+        assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

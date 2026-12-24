@@ -1,0 +1,333 @@
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use teams_core::{PersonProfile, PresenceStatus, WorkLocation, local_time};
+
+pub const PROFILE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContactKind {
+    Email,
+    Chat,
+    WorkPhone,
+    MobilePhone,
+    Office,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactRow {
+    pub kind: ContactKind,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusBox {
+    pub text: String,
+    pub out_of_office: bool,
+}
+
+pub fn status_line(availability: &str, local_time: Option<&str>) -> String {
+    match (availability.is_empty(), local_time) {
+        (false, Some(time)) => app_base::ui_locale::tr_with(
+            "state.profile.status_local_time",
+            &[("availability", availability), ("time", time)],
+        ),
+        (false, None) => availability.to_owned(),
+        (true, Some(time)) => {
+            app_base::ui_locale::tr_with("state.profile.local_time", &[("time", time)])
+        }
+        (true, None) => String::new(),
+    }
+}
+
+pub fn local_time_label(profile: &PersonProfile, now: DateTime<Utc>) -> Option<String> {
+    let zone = profile.time_zone.as_deref()?;
+    Some(app_base::format::clock_label(&local_time(zone, now)?))
+}
+
+pub fn work_location_label(location: WorkLocation) -> String {
+    crate::own_status::work_location_label(Some(location))
+}
+
+pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
+    if let Some(text) = &profile.out_of_office {
+        let text = match text.trim() {
+            "" => app_base::ui_locale::tr("state.presence.out_of_office"),
+            text => text.to_owned(),
+        };
+        return Some(StatusBox {
+            text,
+            out_of_office: true,
+        });
+    }
+    profile.status_message.clone().map(|text| StatusBox {
+        text,
+        out_of_office: false,
+    })
+}
+
+/// Overlays the signed-in user's live `PresenceStatus` onto a cached profile so
+/// active status messages, out-of-office notes, and work location edits appear at once.
+pub fn overlay_own_status(profile: &PersonProfile, status: &PresenceStatus) -> PersonProfile {
+    overlay_own_status_at(profile, status, chrono::Utc::now())
+}
+
+pub fn overlay_own_status_at(
+    profile: &PersonProfile,
+    status: &PresenceStatus,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PersonProfile {
+    let note = status
+        .note
+        .as_ref()
+        .filter(|note| note.expires_at.is_none_or(|expires| expires > now))
+        .map(|note| note.text.clone());
+    PersonProfile {
+        status_message: note,
+        out_of_office: status
+            .out_of_office
+            .then(|| status.out_of_office_note.clone().unwrap_or_default()),
+        work_location: status.work_location,
+        ..profile.clone()
+    }
+}
+
+pub fn contact_rows(profile: &PersonProfile) -> Vec<ContactRow> {
+    let present = |value: &Option<String>| {
+        let value = value.as_deref().map(str::trim)?;
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    let mut rows = Vec::new();
+    let mut push = |kind: ContactKind, value: Option<String>| {
+        if let Some(value) = value {
+            rows.push(ContactRow { kind, value });
+        }
+    };
+    push(ContactKind::Email, present(&profile.email));
+    push(ContactKind::Chat, present(&profile.user_principal_name));
+    for phone in &profile.work_phones {
+        push(ContactKind::WorkPhone, present(&Some(phone.clone())));
+    }
+    push(ContactKind::MobilePhone, present(&profile.mobile_phone));
+    push(ContactKind::Office, present(&profile.office_location));
+    rows
+}
+
+pub fn has_organization(profile: &PersonProfile) -> bool {
+    profile.manager.is_some() || !profile.direct_reports.is_empty()
+}
+
+pub fn mailto_url(email: &str) -> String {
+    format!("mailto:{email}")
+}
+
+pub fn is_stale(fetched_at: Instant, now: Instant) -> bool {
+    now.duration_since(fetched_at) >= PROFILE_MAX_AGE
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use teams_core::{OrgPerson, WorkLocationKind, WorkLocationSource};
+
+    use super::*;
+
+    fn profile() -> PersonProfile {
+        PersonProfile {
+            user_id: "u".into(),
+            display_name: Some("Ada".into()),
+            job_title: None,
+            department: None,
+            company: None,
+            office_location: None,
+            email: None,
+            user_principal_name: None,
+            work_phones: Vec::new(),
+            mobile_phone: None,
+            manager: None,
+            direct_reports: Vec::new(),
+            time_zone: None,
+            availability: None,
+            status_message: None,
+            out_of_office: None,
+            work_location: None,
+        }
+    }
+
+    #[test]
+    fn status_line_joins_availability_and_local_time() {
+        assert_eq!(
+            status_line("Available", Some("14:35")),
+            "Available - 14:35 local time"
+        );
+        assert_eq!(status_line("Busy", None), "Busy");
+        assert_eq!(status_line("", Some("09:05")), "09:05 local time");
+        assert_eq!(status_line("", None), "");
+    }
+
+    #[test]
+    fn local_time_needs_a_known_zone() {
+        let now = Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap();
+        let mut person = profile();
+        assert_eq!(local_time_label(&person, now), None);
+        person.time_zone = Some("W. Europe Standard Time".into());
+        assert_eq!(local_time_label(&person, now).as_deref(), Some("14:00"));
+        person.time_zone = Some("Unknown Zone".into());
+        assert_eq!(local_time_label(&person, now), None);
+    }
+
+    #[test]
+    fn work_location_labels_follow_the_source() {
+        let at = |kind, source| work_location_label(WorkLocation { kind, source });
+        assert_eq!(
+            at(WorkLocationKind::Office, WorkLocationSource::Set),
+            "In the office"
+        );
+        assert_eq!(
+            at(WorkLocationKind::Office, WorkLocationSource::Scheduled),
+            "Planned in the office"
+        );
+        assert_eq!(
+            at(WorkLocationKind::Office, WorkLocationSource::Verified),
+            "Checked in to the office"
+        );
+        assert_eq!(
+            at(WorkLocationKind::Remote, WorkLocationSource::Set),
+            "Working remotely"
+        );
+        assert_eq!(
+            at(WorkLocationKind::Remote, WorkLocationSource::Scheduled),
+            "Planned to work remotely"
+        );
+    }
+
+    #[test]
+    fn out_of_office_replaces_the_status_message() {
+        let mut person = profile();
+        person.status_message = Some("Focus".into());
+        assert_eq!(
+            status_box(&person),
+            Some(StatusBox {
+                text: "Focus".into(),
+                out_of_office: false
+            })
+        );
+        person.out_of_office = Some("Back Monday".into());
+        assert_eq!(
+            status_box(&person),
+            Some(StatusBox {
+                text: "Back Monday".into(),
+                out_of_office: true
+            })
+        );
+        person.out_of_office = Some(" ".into());
+        assert_eq!(status_box(&person).unwrap().text, "Out of office");
+    }
+
+    #[test]
+    fn overlay_own_status_applies_note_and_out_of_office() {
+        use teams_core::{StatusNote, WorkLocationKind, WorkLocationSource};
+
+        let base = profile();
+        let status = PresenceStatus {
+            availability: "Available".into(),
+            forced: None,
+            note: Some(StatusNote {
+                text: "Focusing".into(),
+                expires_at: None,
+                show_when_messaged: false,
+            }),
+            out_of_office: true,
+            out_of_office_note: Some("Back Monday".into()),
+            work_location: Some(WorkLocation {
+                kind: WorkLocationKind::Remote,
+                source: WorkLocationSource::Set,
+            }),
+            ..PresenceStatus::default()
+        };
+        let merged = overlay_own_status(&base, &status);
+        assert_eq!(merged.status_message.as_deref(), Some("Focusing"));
+        assert_eq!(merged.out_of_office.as_deref(), Some("Back Monday"));
+        assert_eq!(merged.work_location, status.work_location);
+        assert_eq!(status_box(&merged).unwrap().text, "Back Monday");
+        assert!(status_box(&merged).unwrap().out_of_office);
+
+        let cleared = PresenceStatus {
+            out_of_office: false,
+            out_of_office_note: None,
+            ..status
+        };
+        let merged = overlay_own_status(&base, &cleared);
+        assert_eq!(status_box(&merged).unwrap().text, "Focusing");
+        assert!(!status_box(&merged).unwrap().out_of_office);
+
+        let now = chrono::Utc.with_ymd_and_hms(2026, 7, 1, 12, 0, 0).unwrap();
+        let expired = PresenceStatus {
+            note: Some(StatusNote {
+                text: "Old note".into(),
+                expires_at: Some(now - chrono::Duration::seconds(1)),
+                show_when_messaged: false,
+            }),
+            ..cleared
+        };
+        let merged = overlay_own_status_at(&base, &expired, now);
+        assert_eq!(merged.status_message, None);
+    }
+
+    #[test]
+    fn contact_rows_hide_empty_fields() {
+        let mut person = profile();
+        person.email = Some("ada@example.com".into());
+        person.work_phones = vec!["+49 1".into(), " ".into()];
+        person.mobile_phone = Some(String::new());
+        person.office_location = Some("Berlin".into());
+        let kinds: Vec<ContactKind> = contact_rows(&person)
+            .into_iter()
+            .map(|row| row.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ContactKind::Email,
+                ContactKind::WorkPhone,
+                ContactKind::Office
+            ]
+        );
+        assert!(contact_rows(&profile()).is_empty());
+    }
+
+    #[test]
+    fn the_chat_address_follows_the_email() {
+        let mut person = profile();
+        person.email = Some("ada@example.com".into());
+        person.user_principal_name = Some("1001@corp.example.com".into());
+        person.mobile_phone = Some("+49 2".into());
+        let row = |kind, value: &str| ContactRow {
+            kind,
+            value: value.into(),
+        };
+        assert_eq!(
+            contact_rows(&person),
+            [
+                row(ContactKind::Email, "ada@example.com"),
+                row(ContactKind::Chat, "1001@corp.example.com"),
+                row(ContactKind::MobilePhone, "+49 2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn organization_needs_a_manager_or_reports() {
+        let mut person = profile();
+        assert!(!has_organization(&person));
+        person.direct_reports.push(OrgPerson::default());
+        assert!(has_organization(&person));
+    }
+
+    #[test]
+    fn profiles_go_stale_after_ten_minutes() {
+        let start = Instant::now();
+        assert!(!is_stale(start, start + Duration::from_secs(599)));
+        assert!(is_stale(start, start + Duration::from_secs(600)));
+    }
+}

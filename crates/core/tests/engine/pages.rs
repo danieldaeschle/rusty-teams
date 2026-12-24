@@ -1181,7 +1181,9 @@ async fn folder_chats_load_once_without_advancing_recent_pages() {
                 name: "Folder".into(),
                 kind: "UserCreated".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into(), id.into(), "19:channel@thread.tacv2".into()],
+                emoji: None,
             }],
             &[],
         )
@@ -1217,7 +1219,9 @@ async fn folder_chat_missing_from_lookup_uses_history() {
                 name: "Folder".into(),
                 kind: "UserCreated".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into(), id.into(), "19:channel@thread.tacv2".into()],
+                emoji: None,
             }],
             &[],
         )
@@ -1248,7 +1252,9 @@ async fn folder_group_chat_loads_and_a_channel_does_not() {
                 name: "Folder".into(),
                 kind: "Favorites".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into(), "19:channel@thread.tacv2".into()],
+                emoji: None,
             }],
             &[],
         )
@@ -1290,7 +1296,9 @@ async fn folder_chat_on_a_later_page_is_not_forgotten_after_the_first_page() {
                 name: "Folder".into(),
                 kind: "UserCreated".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into()],
+                emoji: None,
             }],
             &[],
         )
@@ -1330,7 +1338,9 @@ async fn folder_chat_waits_out_an_older_page_already_in_flight() {
                 name: "Folder".into(),
                 kind: "UserCreated".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into()],
+                emoji: None,
             }],
             &[],
         )
@@ -1376,7 +1386,9 @@ async fn a_generic_folder_chat_403_is_retried_once_it_clears() {
                 name: "Folder".into(),
                 kind: "UserCreated".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into()],
+                emoji: None,
             }],
             &[],
         )
@@ -1416,7 +1428,9 @@ async fn a_failed_folder_history_page_is_read_again() {
                 name: "Folder".into(),
                 kind: "UserCreated".into(),
                 expanded: true,
+                sort_type: None,
                 conversation_ids: vec![id.into()],
+                emoji: None,
             }],
             &[],
         )

@@ -20,6 +20,10 @@
 #include <sstream>
 #include <string>
 
+#if defined(_MSC_VER) && defined(_HAS_EXCEPTIONS) && !_HAS_EXCEPTIONS
+#error "webrtc-sys throws std::runtime_error across cxx and requires _HAS_EXCEPTIONS=1 on MSVC"
+#endif
+
 namespace livekit_ffi {
 
 RtcError to_error(const webrtc::RTCError& error) {

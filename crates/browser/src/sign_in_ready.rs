@@ -13,18 +13,24 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// Page script. Returns `{opened, freshResources, asksForSignIn}`. `opened` counts sealed entries
-/// decrypted with the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the
+/// Page script. Returns `{opened, freshResources, asksForSignIn, hasOlder}`. `opened` counts sealed
+/// entries decrypted with the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the
 /// tokens) of bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
 /// `asksForSignIn` is Teams web's own state after a failed renewal of the active account: an access
 /// token issued before it can still be valid for hours while the page already shows "We need you to
 /// sign in again". The record of an org whose tenant login fails (a guest org that asks for MFA)
 /// does not count, else the sign-in window never closes for a user with such an org.
-pub(crate) static PAGE_EXPRESSION: LazyLock<String> = LazyLock::new(|| {
-    PAGE_TEMPLATE
-        .replace("__UNSEAL__", session::UNSEAL_SCRIPT)
-        .replace("__ASKS_FOR_SIGN_IN__", session::ASKS_FOR_SIGN_IN_SCRIPT)
-});
+/// `hasOlder` says there are valid ones from before `since_ms`, the moment the sign-in window
+/// opened (0 when it did not). Those are no proof of the new sign-in: an hour old IC3 token hid
+/// the window before Teams had stored the new login.
+pub(crate) fn page_expression(since_ms: u64) -> String {
+    static EXPRESSION: LazyLock<String> = LazyLock::new(|| {
+        PAGE_TEMPLATE
+            .replace("__UNSEAL__", session::UNSEAL_SCRIPT)
+            .replace("__ASKS_FOR_SIGN_IN__", session::ASKS_FOR_SIGN_IN_SCRIPT)
+    });
+    EXPRESSION.replace("__SINCE__", &since_ms.to_string())
+}
 
 const PAGE_TEMPLATE: &str = r#"(async () => {
   const sealed = [];
@@ -43,9 +49,12 @@ const PAGE_TEMPLATE: &str = r#"(async () => {
   const now = Date.now();
   const fresh = (entry) => entry && entry.credentialType === 'AccessToken' && (!entry.tokenType || entry.tokenType === 'Bearer') && Number(entry.expiresOn) * 1000 > now && typeof entry.secret === 'string' && entry.secret.length > 0;
   const origin = (scope) => { try { return new URL(scope).origin; } catch (error) { return null; } };
-  const freshResources = [...new Set(plain.concat(openedEntries).filter(fresh)
+  const since = __SINCE__;
+  const valid = plain.concat(openedEntries).filter(fresh);
+  const recent = valid.filter((entry) => since === 0 || Number(entry.cachedAt) * 1000 >= since);
+  const freshResources = [...new Set(recent
     .flatMap((entry) => String(entry.target || '').split(' ').map(origin).filter(Boolean)))];
-  return {opened: openedEntries.length, freshResources, asksForSignIn};
+  return {opened: openedEntries.length, freshResources, asksForSignIn, hasOlder: recent.length < valid.length};
 })()"#;
 
 /// Without an IC3 token after this long, other fresh tokens are enough. Normaly Teams has it
@@ -56,7 +65,7 @@ pub(crate) const IC3_GRACE: Duration = Duration::from_secs(180);
 pub(crate) enum PageTokens {
     /// A fresh IC3 token: Teams is signed in.
     Ic3,
-    /// Fresh tokens, but none for IC3 (yet).
+    /// Fresh tokens, but none for IC3 (yet), or only ones from before the sign-in window.
     OnlyOther,
     None,
 }
@@ -77,9 +86,10 @@ pub(crate) fn page_tokens(value: &Value) -> PageTokens {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let has_older = value.get("hasOlder").and_then(Value::as_bool) == Some(true);
     if resources.contains(&session::IC3) {
         PageTokens::Ic3
-    } else if resources.is_empty() {
+    } else if resources.is_empty() && !has_older {
         PageTokens::None
     } else {
         PageTokens::OnlyOther
@@ -263,9 +273,10 @@ mod tests {
 
     #[test]
     fn the_page_script_uses_the_shared_sign_in_check() {
-        assert!(PAGE_EXPRESSION.contains(session::ASKS_FOR_SIGN_IN_SCRIPT));
-        assert!(!PAGE_EXPRESSION.contains("__ASKS_FOR_SIGN_IN__"));
-        assert!(!PAGE_EXPRESSION.contains("__UNSEAL__"));
+        let expression = page_expression(0);
+        assert!(expression.contains(session::ASKS_FOR_SIGN_IN_SCRIPT));
+        assert!(!expression.contains("__ASKS_FOR_SIGN_IN__"));
+        assert!(!expression.contains("__UNSEAL__"));
     }
 
     #[test]
@@ -274,6 +285,23 @@ mod tests {
         assert_eq!(page_tokens(&report), PageTokens::None);
         let report = json!({"opened": 20, "freshResources": [IC3], "asksForSignIn": false});
         assert_eq!(page_tokens(&report), PageTokens::Ic3);
+    }
+
+    #[test]
+    fn a_token_from_before_the_window_waits_like_other_tokens() {
+        assert_eq!(
+            page_tokens(&json!({"opened": 3, "freshResources": [], "hasOlder": true})),
+            PageTokens::OnlyOther
+        );
+        assert_eq!(
+            page_tokens(&json!({"opened": 3, "freshResources": [IC3], "hasOlder": true})),
+            PageTokens::Ic3
+        );
+        assert_eq!(
+            page_tokens(&json!({"opened": 0, "freshResources": [], "hasOlder": false})),
+            PageTokens::None
+        );
+        assert!(page_expression(1234).contains("const since = 1234;"));
     }
 
     #[test]

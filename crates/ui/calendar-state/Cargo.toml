@@ -1,0 +1,30 @@
+[package]
+name = "app-calendar-state"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+teams-core.workspace = true
+
+[dependencies]
+app-base.workspace = true
+app-state.workspace = true
+chatsvc.workspace = true
+chrono.workspace = true
+gpui-kit.workspace = true
+graph.workspace = true
+log = "0.4"
+serde.workspace = true
+session.workspace = true
+serde_json.workspace = true
+store.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
