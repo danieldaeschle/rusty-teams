@@ -592,7 +592,6 @@ calls:
     date: Fecha
     start: Inicio
     end: Fin
-    repeat: Repetir
     details: Detalles
     details_placeholder: Añadir detalles
     location: "Ubicación"
@@ -607,6 +606,41 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
+    err_repeat_until: "La serie no puede terminar antes de su primera reunión."
+    recurring: "Periódica"
+    repeat_every: "Repetir cada"
+    unit_day: "día(s)"
+    unit_week: "semana(s)"
+    unit_month: "mes(es)"
+    unit_year: "año"
+    repeat_until: "Hasta"
+    repeat_no_end: "Elegir una fecha de fin"
+    week_first: "primer"
+    week_second: "segundo"
+    week_third: "tercer"
+    week_fourth: "cuarto"
+    week_last: "último"
+    two_days: "%{first} y %{last}"
+    many_days: "%{days} y %{last}"
+    month_day: "%{day} de %{month}"
+    every_day: "cada día"
+    every_days: "cada %{count} días"
+    every_week: "cada %{days}"
+    every_weeks: "cada %{count} semanas: %{days}"
+    every_month_date: "el día %{day} de cada mes"
+    every_months_date: "el día %{day} cada %{count} meses"
+    every_month_weekday: "cada %{week} %{weekday} del mes"
+    every_months_weekday: "el %{week} %{weekday} cada %{count} meses"
+    every_year_date: "cada %{date}"
+    every_year_weekday: "cada %{week} %{weekday} de %{month}"
+    on_day: "El día %{day}"
+    on_weekday: "El %{week} %{weekday}"
+    on_date: "El %{date}"
+    on_weekday_of: "El %{week} %{weekday} de %{month}"
+    series_until: "Se repite %{pattern} de %{start} a %{end}, desde el %{date} hasta el %{until}"
+    series_no_end: "Se repite %{pattern} de %{start} a %{end}, desde el %{date}"
+    series_all_day_until: "Se repite %{pattern}, desde el %{date} hasta el %{until}"
+    series_all_day_no_end: "Se repite %{pattern}, desde el %{date}"
 calendar:
   peek:
     all_day: Todo el día

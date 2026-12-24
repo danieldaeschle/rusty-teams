@@ -17,6 +17,7 @@ use gpui_kit::*;
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
 use super::scheduler::{DAY_VIEW_WIDTH, Scheduler, TimeChanged};
+use super::series_field::SeriesField;
 use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
 use crate::call::scheduler::{LaneKind, LaneOwner};
@@ -51,7 +52,7 @@ const REMINDER_MINUTES: [u32; 9] = [0, 5, 15, 30, HOUR, 2 * HOUR, 12 * HOUR, DAY
 pub const ALL_DAY_TAG: &str = "new-meeting/all-day";
 pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
 pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
-pub const REPEAT_UNTIL_TAG: &str = "new-meeting/repeat-until";
+pub const RECURRING_TAG: &str = "new-meeting/recurring";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
 
@@ -68,9 +69,7 @@ struct MeetingForm {
     details: Entity<TextareaState>,
     /// The zone the times are in, `None` for the one of the computer.
     zone: Option<TimeZoneChoice>,
-    repeat: Repeat,
-    /// Empty for a series without an end.
-    until: Entity<DatePickerState>,
+    series: Entity<SeriesField>,
     /// `None` until the user picks one.
     show_as: Option<ShowAs>,
     edit: Option<MeetingEdit>,
@@ -107,9 +106,12 @@ impl MeetingForm {
         };
         let (people, optional) = (people_field(), people_field());
         let date = date_field(Some(start_moment.date()), window, cx);
-        let until = date_field(None, window, cx);
         let start = time_field(start_moment.time(), window, cx);
         let end = time_field(end_moment.time(), window, cx);
+        let series = {
+            let (date, start, end) = (date.clone(), start.clone(), end.clone());
+            cx.new(|cx| SeriesField::new(date, start, end, window, cx))
+        };
         let details = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(DETAILS_MIN_ROWS, DETAILS_MAX_ROWS)
@@ -137,6 +139,14 @@ impl MeetingForm {
                 cx.notify();
             }),
             cx.subscribe(&optional, |form: &mut Self, _, _: &NewChatEvent, cx| {
+                form.check_rooms(cx);
+                cx.notify();
+            }),
+            cx.observe(&series, |form: &mut Self, series, cx| {
+                let repeats = series.read(cx).repeat() != Repeat::Never;
+                form.room
+                    .update(cx, |room, cx| room.set_repeats(repeats, cx));
+                // Taking the first weekday off a series moves the date.
                 form.check_rooms(cx);
                 cx.notify();
             }),
@@ -170,8 +180,7 @@ impl MeetingForm {
             room,
             details,
             zone: None,
-            repeat: Repeat::Never,
-            until,
+            series,
             show_as: None,
             edit: None,
             options: EventOptions {
@@ -263,13 +272,6 @@ impl MeetingForm {
         !self.options.all_day && f32::from(window.viewport_size().width) >= wanted
     }
 
-    fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
-        self.repeat = repeat;
-        self.room
-            .update(cx, |room, cx| room.set_repeats(repeat != Repeat::Never, cx));
-        cx.notify();
-    }
-
     fn edits_an_occurrence(&self) -> bool {
         self.edit.as_ref().is_some_and(|edit| edit.occurrence)
     }
@@ -289,6 +291,8 @@ impl MeetingForm {
 
     fn set_all_day(&mut self, all_day: bool, cx: &mut Context<Self>) {
         self.options.all_day = all_day;
+        self.series
+            .update(cx, |series, cx| series.set_all_day(all_day, cx));
         self.check_rooms(cx);
         cx.notify();
     }
@@ -340,7 +344,7 @@ impl MeetingForm {
             date: self.date.read(cx).date().start(),
             start: self.start.read(cx).time(),
             end: self.end.read(cx).time(),
-            repeat: self.repeat,
+            repeat: self.series.read(cx).repeat(),
             details: self.details.read(cx).value().to_string(),
             show_as: self.show_as(),
             people: invitees(self.people.read(cx)),
@@ -348,9 +352,7 @@ impl MeetingForm {
             rooms: self.room.read(cx).picked().to_vec(),
             location: self.room.read(cx).typed_location(cx),
             options: EventOptions {
-                repeat_until: (self.repeat != Repeat::Never)
-                    .then(|| self.until.read(cx).date().start())
-                    .flatten(),
+                repeat_until: self.series.read(cx).until(cx),
                 picked_zone: self.zone.map(|picked| picked.zone.name().to_owned()),
                 ..self.options.clone()
             },
@@ -463,17 +465,6 @@ pub fn labeled(label: &str, field: impl IntoElement) -> Div {
         .child(field)
 }
 
-fn repeat_label(repeat: Repeat) -> String {
-    tr(match repeat {
-        Repeat::Never => "calls.meeting.repeat_never",
-        Repeat::Daily => "calls.meeting.repeat_daily",
-        Repeat::Weekdays => "calls.meeting.repeat_weekdays",
-        Repeat::Weekly => "calls.meeting.repeat_weekly",
-        Repeat::Monthly => "calls.meeting.repeat_monthly",
-        Repeat::Yearly => "calls.meeting.repeat_yearly",
-    })
-}
-
 impl Render for MeetingForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.scheduler_open {
@@ -488,27 +479,7 @@ impl Render for MeetingForm {
                 ),
             );
         }
-        let repeat_form = cx.entity();
-        let show_as_form = repeat_form.clone();
-        let current_repeat = self.repeat;
-        let repeat_button = Button::new("meeting-repeat")
-            .outline()
-            .w(px(OPTION_WIDTH))
-            .label(repeat_label(current_repeat))
-            .icon(IconName::ChevronDown)
-            .dropdown_menu(move |menu, _, _| {
-                Repeat::ALL.into_iter().fold(menu, |menu, repeat| {
-                    let form = repeat_form.clone();
-                    menu.item(
-                        PopupMenuItem::new(repeat_label(repeat))
-                            .checked(repeat == current_repeat)
-                            .on_click(move |_, _, cx| {
-                                form.update(cx, |form, cx| form.set_repeat(repeat, cx))
-                            }),
-                    )
-                })
-            })
-            .listbox();
+        let show_as_form = cx.entity();
         let current_show_as = self.show_as();
         let show_as_button = Button::new("meeting-show-as")
             .outline()
@@ -633,6 +604,15 @@ impl Render for MeetingForm {
                 let checked = *checked;
                 all_day_form.update(cx, |form, cx| form.set_all_day(checked, cx))
             });
+        let recurring = self.series.read(cx).repeat() != Repeat::Never;
+        let recurring_series = self.series.clone();
+        let recurring_switch = Switch::new("meeting-recurring")
+            .checked(recurring)
+            .label(tr("calls.meeting.recurring"))
+            .on_click(move |checked, window, cx| {
+                let checked = *checked;
+                recurring_series.update(cx, |series, cx| series.set_recurring(checked, window, cx))
+            });
         let private_form = form.clone();
         let private_switch = Switch::new("meeting-private")
             .checked(self.options.private)
@@ -726,11 +706,20 @@ impl Render for MeetingForm {
                         )
                     }),
             )
-            .when(!all_day, |form| {
-                form.child(
-                    h_flex()
-                        .gap(px(8.))
-                        .child(
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .items_center()
+                    .when(!self.edits_an_occurrence(), |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| RECURRING_TAG.into())
+                                .child(recurring_switch),
+                        )
+                    })
+                    .when(!all_day, |row| {
+                        row.child(
                             Button::new("meeting-scheduler")
                                 .debug_selector(|| SCHEDULER_TAG.into())
                                 .ghost()
@@ -742,9 +731,10 @@ impl Render for MeetingForm {
                                 ),
                         )
                         // An edit keeps the zone of the meeting.
-                        .when(!editing, |row| row.child(zone_button)),
-                )
-            })
+                        .when(!editing, |row| row.child(zone_button))
+                    }),
+            )
+            .when(recurring, |form| form.child(self.series.clone()))
             .child(labeled(
                 &tr("calls.meeting.location"),
                 div()
@@ -757,34 +747,13 @@ impl Render for MeetingForm {
                 h_flex()
                     .debug_selector(|| "new-meeting/options".into())
                     .gap(px(8.))
-                    .when(!self.edits_an_occurrence(), |row| {
-                        row.child(labeled(&tr("calls.meeting.repeat"), repeat_button))
-                    })
-                    .child(labeled(&tr("calls.meeting.show_as"), show_as_button)),
+                    .child(labeled(&tr("calls.meeting.show_as"), show_as_button))
+                    .child(labeled(&tr("calls.meeting.reminder"), reminder_button)),
             )
-            .when(self.repeat != Repeat::Never, |form| {
-                form.child(
-                    div()
-                        .debug_selector(|| REPEAT_UNTIL_TAG.into())
-                        .w(px(OPTION_WIDTH))
-                        .child(labeled(
-                            &tr("calls.meeting.repeat_until"),
-                            DatePicker::new(&self.until)
-                                .cleanable(true)
-                                .placeholder(tr("calls.meeting.repeat_no_end")),
-                        )),
-                )
-            })
-            .child(
-                h_flex()
-                    .debug_selector(|| "new-meeting/more-options".into())
-                    .gap(px(8.))
-                    .child(labeled(&tr("calls.meeting.reminder"), reminder_button))
-                    .children(category_button.map(|button| {
-                        labeled(&tr("calls.meeting.category"), button)
-                            .debug_selector(|| CATEGORY_TAG.into())
-                    })),
-            )
+            .children(category_button.map(|button| {
+                labeled(&tr("calls.meeting.category"), button)
+                    .debug_selector(|| CATEGORY_TAG.into())
+            }))
             .child(labeled(
                 &tr("calls.meeting.details"),
                 Textarea::new(&self.details),
@@ -941,7 +910,6 @@ fn open_meeting_form(
                 input.set_value(values.details.clone(), window, cx)
             });
             form.show_as = Some(values.show_as);
-            form.repeat = values.repeat;
             form.options = values.options.clone();
             let place = values.location.clone().unwrap_or_default();
             form.room
@@ -1025,17 +993,18 @@ fn open_meeting_form(
 mod tests {
     use std::sync::Arc;
 
-    use chatsvc::{EventReminder, ShowAs};
+    use chatsvc::{EventReminder, Repeat, ShowAs};
     use gpui_kit::{
         AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions,
     };
     use store::Store;
 
     use super::{
-        ADD_OPTIONAL_TAG, ALL_DAY_TAG, CATEGORY_TAG, MeetingForm, Pick, REMINDER_MINUTES,
-        SCHEDULER_TAG, reminder_label,
+        ADD_OPTIONAL_TAG, ALL_DAY_TAG, CATEGORY_TAG, MeetingForm, Pick, RECURRING_TAG,
+        REMINDER_MINUTES, SCHEDULER_TAG, reminder_label,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::views::series_field::{SERIES_SUMMARY_TAG, series_day_selector};
 
     fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<MeetingForm>) {
         open_at((12, 0), (12, 30), cx)
@@ -1164,6 +1133,43 @@ mod tests {
                 assert_eq!(times, [format!("23:{minute}:00"), "23:59:00".to_owned()]);
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn taking_the_first_weekday_off_checks_the_rooms_for_the_new_date(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        click(&mut visual, RECURRING_TAG);
+        let day = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let (start, _) = form.room.read(cx).checked_window().expect("a time");
+                start.with_timezone(&chrono::Local).date_naive()
+            })
+        };
+        assert_eq!(day(&visual).to_string(), "2026-12-23");
+        for weekday in [chrono::Weekday::Fri, chrono::Weekday::Wed] {
+            let tag: &'static str = Box::leak(series_day_selector(weekday).into_boxed_str());
+            click(&mut visual, tag);
+        }
+        assert_eq!(day(&visual).to_string(), "2026-12-25");
+    }
+
+    #[gpui_kit::test]
+    fn recurring_switches_the_series_on_and_off(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let series = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let series = form.series.read(cx);
+                (series.repeat(), series.until(cx).map(|day| day.to_string()))
+            })
+        };
+        assert!(visual.debug_bounds(SERIES_SUMMARY_TAG).is_none());
+        click(&mut visual, RECURRING_TAG);
+        assert!(visual.debug_bounds(SERIES_SUMMARY_TAG).is_some());
+        assert!(matches!(series(&visual).0, Repeat::Weekly { every: 1, .. }));
+        assert_eq!(series(&visual).1.as_deref(), Some("2027-06-23"));
+        click(&mut visual, RECURRING_TAG);
+        assert_eq!(series(&visual), (Repeat::Never, None));
+        assert!(visual.debug_bounds(SERIES_SUMMARY_TAG).is_none());
     }
 
     #[gpui_kit::test]

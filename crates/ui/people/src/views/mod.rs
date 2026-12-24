@@ -10,6 +10,7 @@ pub mod room_field;
 pub mod scheduler;
 pub mod search_page;
 mod search_page_filters;
+pub mod series_field;
 pub mod switcher;
 mod switcher_meetings;
 mod switcher_parts;

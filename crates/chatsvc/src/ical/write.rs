@@ -1,7 +1,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::calendar::{CalendarEvent, EventReminder, Repeat, ShowAs, all_day_date};
-use crate::google_calendar::{rrule_for_repeat, rrule_until};
+use crate::google_calendar::rrule_until;
 
 #[derive(Debug, Clone, Default)]
 pub struct CalDavEventDraft {
@@ -124,8 +124,7 @@ pub fn build_vevent(draft: &CalDavEventDraft, stamp: DateTime<Utc>) -> String {
     if draft.private {
         lines.push("CLASS:PRIVATE".to_owned());
     }
-    if let Some(rrule) = rrule_for_repeat(draft.repeat, draft.start.naive_utc()) {
-        let rule = rrule.trim_start_matches("RRULE:");
+    if let Some(rule) = draft.repeat.rrule(draft.start.date_naive()) {
         let until = rrule_until(draft.start, draft.all_day, draft.repeat_until);
         lines.push(format!("RRULE:{rule}{until}"));
     }
@@ -363,6 +362,61 @@ mod tests {
         assert!(patched.contains("RRULE:FREQ=WEEKLY"));
         assert!(patched.contains("EXDATE:20260112T090000Z"));
         assert!(patched.contains("SEQUENCE:3"));
+    }
+
+    /// What a calendar makes of the written rule, not only its text.
+    #[test]
+    fn a_series_at_the_end_of_a_month_has_a_meeting_in_every_month() {
+        use crate::calendar::MonthDay;
+        use crate::ical::{ExpansionBudget, expand_events, parse_calendar};
+
+        let day = |year, month, day| Utc.with_ymd_and_hms(year, month, day, 9, 0, 0).unwrap();
+        let monthly = |on| Repeat::Monthly { every: 1, on };
+        let dates = |repeat, first: DateTime<Utc>, count| {
+            let draft = CalDavEventDraft {
+                uid: "u1".into(),
+                summary: "Report".into(),
+                start: first,
+                end: first + chrono::Duration::hours(1),
+                repeat,
+                ..Default::default()
+            };
+            let events = parse_calendar(&build_vevent(&draft, first));
+            let end = first + chrono::Duration::days(366 * 5);
+            let mut starts: Vec<String> =
+                expand_events(events, first, end, &mut ExpansionBudget::default())
+                    .iter()
+                    .map(|event| event.start.format("%Y-%m-%d").to_string())
+                    .collect();
+            starts.sort();
+            starts.truncate(count);
+            starts
+        };
+        assert_eq!(
+            dates(monthly(MonthDay::Date), day(2027, 1, 31), 5),
+            [
+                "2027-01-31",
+                "2027-02-28",
+                "2027-03-31",
+                "2027-04-30",
+                "2027-05-31"
+            ]
+        );
+        assert_eq!(
+            dates(Repeat::Yearly { on: MonthDay::Date }, day(2028, 2, 29), 5),
+            [
+                "2028-02-29",
+                "2029-02-28",
+                "2030-02-28",
+                "2031-02-28",
+                "2032-02-29"
+            ]
+        );
+        // The fifth Friday of January, so the last one of each month.
+        assert_eq!(
+            dates(monthly(MonthDay::Weekday), day(2027, 1, 29), 4),
+            ["2027-01-29", "2027-02-26", "2027-03-26", "2027-04-30"]
+        );
     }
 }
 
