@@ -52,6 +52,9 @@ settings:
     rail: "Show accounts in the app bar"
     rail_detail: "An icon for each account and org at the bottom of the app bar. Select one to switch to it."
     rail_forced: "On for this run: the app started with %{flag}."
+    tabs: "Account tabs (experimental)"
+    tabs_detail: "A tab for each account in the title bar. Select one to switch to it."
+    tabs_forced: "On for this run: the app started with %{flag}."
     remove: "Remove"
   search:
     no_results: No settings found

@@ -11,7 +11,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::tr;
-use crate::loaded_accounts::{self, ACCOUNT_RAIL_FLAG, AccountSettings, account_rail_forced};
+use crate::loaded_accounts::{
+    self, ACCOUNT_RAIL_FLAG, ACCOUNT_TABS_FLAG, AccountSettings, account_rail_forced,
+    account_tabs_forced,
+};
 use crate::theme;
 use crate::views::app_hooks;
 use crate::views::settings_rows::{
@@ -45,6 +48,7 @@ pub fn render(cx: &App) -> Div {
         )
         .child(caption(tr("settings.caption.experimental")))
         .child(rail_row(cx))
+        .child(tabs_row(cx))
 }
 
 /// The account: who is signed in, else its address, with Sign out, or Remove when nobody is
@@ -143,4 +147,29 @@ fn rail_row(cx: &App) -> Stateful<Div> {
         on,
     )
     .on_click(move |_, _, cx| loaded_accounts::set_account_rail(!on, cx))
+}
+
+fn tabs_row(cx: &App) -> Stateful<Div> {
+    if account_tabs_forced(cx) {
+        return locked_toggle_row(
+            "settings-account-tabs",
+            tr("settings.accounts_orgs.tabs"),
+            tr_with(
+                "settings.accounts_orgs.tabs_forced",
+                &[("flag", ACCOUNT_TABS_FLAG)],
+            ),
+            theme::text_muted(),
+            true,
+        )
+        .opacity(DISABLED_OPACITY);
+    }
+    let on = loaded_accounts::account_tabs_saved(cx);
+    toggle_row(
+        "settings-account-tabs",
+        tr("settings.accounts_orgs.tabs"),
+        tr("settings.accounts_orgs.tabs_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| loaded_accounts::set_account_tabs(!on, cx))
 }

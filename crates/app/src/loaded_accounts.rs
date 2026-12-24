@@ -138,6 +138,8 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
         set_org_active,
         account_rail_saved,
         set_account_rail,
+        account_tabs_saved,
+        set_account_tabs,
         observe: |changed, cx| {
             let accounts = handle(cx)?;
             Some(cx.observe(&accounts, move |_, cx| changed(cx)))
@@ -246,6 +248,27 @@ pub fn set_account_rail(on: bool, cx: &mut App) {
         accounts.update(cx, |accounts, cx| {
             if accounts.list.account_rail != on {
                 accounts.list.account_rail = on;
+                accounts.save_list();
+                cx.notify();
+            }
+        })
+    });
+}
+
+/// Whether the experimental account tab bar shows in the title bar, as saved for the whole app.
+pub fn account_tabs_saved(cx: &App) -> bool {
+    handle(cx).is_some_and(|accounts| accounts.read(cx).list.account_tabs)
+}
+
+/// Saves whether the title bar shows the account tab bar. Deferred like [`set_account_rail`].
+pub fn set_account_tabs(on: bool, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            if accounts.list.account_tabs != on {
+                accounts.list.account_tabs = on;
                 accounts.save_list();
                 cx.notify();
             }
@@ -2530,6 +2553,20 @@ pub(crate) mod tests {
         cx.update(|cx| super::set_account_rail(false, cx));
         cx.run_until_parked();
         assert!(!Accounts::load(&path).unwrap().account_rail);
+    }
+
+    #[gpui_kit::test]
+    fn the_account_tabs_setting_is_saved_for_the_whole_app(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (_accounts, _first, _second, path) = two_listed_accounts(folder.path(), cx);
+        cx.update(|cx| assert!(!super::account_tabs_saved(cx), "off by default"));
+        cx.update(|cx| super::set_account_tabs(true, cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(super::account_tabs_saved(cx)));
+        assert!(Accounts::load(&path).unwrap().account_tabs);
+        cx.update(|cx| super::set_account_tabs(false, cx));
+        cx.run_until_parked();
+        assert!(!Accounts::load(&path).unwrap().account_tabs);
     }
 
     #[gpui_kit::test]

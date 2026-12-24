@@ -77,6 +77,8 @@ pub struct AccountHooks {
     pub set_org_active: fn(Slot, Org, bool, &mut App),
     pub account_rail_saved: fn(&App) -> bool,
     pub set_account_rail: fn(bool, &mut App),
+    pub account_tabs_saved: fn(&App) -> bool,
+    pub set_account_tabs: fn(bool, &mut App),
     pub observe: fn(Box<dyn Fn(&mut App)>, &mut App) -> Option<Subscription>,
 }
 
@@ -223,5 +225,41 @@ pub fn account_rail_on(cx: &App) -> bool {
 pub fn set_account_rail(on: bool, cx: &mut App) {
     if let Some(hooks) = hooks(cx) {
         (hooks.set_account_rail)(on, cx);
+    }
+}
+
+/// Turns on the experimental account tab bar in the title bar for one run; Settings >
+/// Accounts and orgs turns it on for good. Not a Teams feature: Teams switches accounts from
+/// the profile picture menu.
+pub const ACCOUNT_TABS_FLAG: &str = "--experimental-account-tabs";
+
+/// Present when the app started with [`ACCOUNT_TABS_FLAG`].
+struct AccountTabs;
+
+impl Global for AccountTabs {}
+
+pub fn enable_account_tabs(cx: &mut App) {
+    cx.set_global(AccountTabs);
+}
+
+/// Whether the start flag turns the account tabs on for this run, whatever the setting says.
+pub fn account_tabs_forced(cx: &App) -> bool {
+    cx.has_global::<AccountTabs>()
+}
+
+/// Whether the account tabs are on, as saved for the whole app.
+pub fn account_tabs_saved(cx: &App) -> bool {
+    hooks(cx).is_some_and(|hooks| (hooks.account_tabs_saved)(cx))
+}
+
+/// Whether the title bar shows the account tabs: the start flag, else Settings > Accounts and orgs.
+pub fn account_tabs_on(cx: &App) -> bool {
+    account_tabs_forced(cx) || account_tabs_saved(cx)
+}
+
+/// Saves whether the title bar shows the account tabs. Deferred.
+pub fn set_account_tabs(on: bool, cx: &mut App) {
+    if let Some(hooks) = hooks(cx) {
+        (hooks.set_account_tabs)(on, cx);
     }
 }

@@ -99,6 +99,8 @@ struct Arguments {
     open_link: Option<String>,
     /// The experimental account group in the rail, off unless asked for.
     account_rail: bool,
+    /// The experimental account tab bar in the title bar, off unless asked for.
+    account_tabs: bool,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -132,6 +134,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             "--reply-last" => arguments.reply_to_last = true,
             "--channels-tab" => arguments.channels_tab = true,
             views::rail::ACCOUNT_RAIL_FLAG => arguments.account_rail = true,
+            views::ACCOUNT_TABS_FLAG => arguments.account_tabs = true,
             autostart::AUTOSTART_FLAG => arguments.autostart = true,
             "--demo-sync" => {
                 arguments.demo_sync = input
@@ -496,6 +499,9 @@ fn main() {
             if arguments.account_rail {
                 views::rail::enable_account_rail(cx);
             }
+            if arguments.account_tabs {
+                views::enable_account_tabs(cx);
+            }
             let accounts = loaded_accounts::install(loaded_on_exit.clone(), cx);
             let channels_tab = arguments.channels_tab;
             let homes: Vec<_> = sessions
@@ -750,5 +756,12 @@ mod tests {
         assert!(!parse(&["--demo"]).expect("parsed").account_rail);
         let arguments = parse(&["--demo", crate::views::rail::ACCOUNT_RAIL_FLAG]).expect("parsed");
         assert!(arguments.account_rail);
+    }
+
+    #[test]
+    fn the_account_tabs_are_off_unless_asked_for() {
+        assert!(!parse(&["--demo"]).expect("parsed").account_tabs);
+        let arguments = parse(&["--demo", crate::views::ACCOUNT_TABS_FLAG]).expect("parsed");
+        assert!(arguments.account_tabs);
     }
 }
