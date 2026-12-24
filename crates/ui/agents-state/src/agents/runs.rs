@@ -451,10 +451,26 @@ fn can_resume(settings: &AgentSettings, run: &AgentRun) -> bool {
             .is_some_and(|agent| agents::supports_resume(agent) && launched_like(run, agent))
 }
 
+/// The first prompt of an ACP session, which its agent did not take up. It is sent again in a new
+/// session, so also when the adapter had not named the one before yet, or cannot load one.
+fn can_start_again(settings: &AgentSettings, run: &AgentRun) -> bool {
+    let mut agents = settings.agents.iter();
+    settings.resume_interrupted_runs
+        && run.launched
+        && run.is_acp()
+        && run.sent_to.is_none()
+        && agents.any(|agent| agent.id == run.agent_id && launched_by(run, agent))
+}
+
 /// The run's session can only be continued by the protocol, and on the system, that started it.
 /// For ACP it must be the same agent too, unedited: the id is the adapter's own, and another one
 /// may know another session by it.
 fn launched_like(run: &AgentRun, profile: &AgentProfile) -> bool {
+    launched_by(run, profile) && (!run.is_acp() || run.native_session_id.is_some())
+}
+
+/// As [`launched_like`], whether or not the run left a session to continue.
+fn launched_by(run: &AgentRun, profile: &AgentProfile) -> bool {
     let acp = profile.output == agents::OutputFormat::Acp;
     match &run.launched_as {
         Some(launched) => {
@@ -462,7 +478,6 @@ fn launched_like(run: &AgentRun, profile: &AgentProfile) -> bool {
                 && launched.environment == profile.environment.resolved()
                 && (!acp
                     || (run.agent_id == profile.id
-                        && run.native_session_id.is_some()
                         && launched.destination == profile.destination()))
         }
         None => !acp,
@@ -681,7 +696,8 @@ impl AgentRuns {
         let resumes = |run: &AgentRun| !may_have_woken(run) && can_resume(&settings, run);
         for run in runs.iter_mut() {
             let unaccepted = run.unaccepted_prompt.is_some() && run.ended_with.is_none();
-            if unaccepted && run.is_running() && resumes(run) {
+            let sends = resumes(run) || !may_have_woken(run) && can_start_again(&settings, run);
+            if unaccepted && run.is_running() && sends {
                 run.send_again();
             }
         }
@@ -3511,11 +3527,14 @@ pub(super) mod tests {
         let origin = acp_run(1, true, Some("native-1"));
         let session_id = origin.session_id.clone();
         let wakeup = wakeup_of(&session_id);
-        for case in ["taken", "message", "wakeup"] {
+        for case in ["taken", "message", "unnamed", "wakeup"] {
             let taken = case == "taken";
-            let prompt = match case {
-                "message" => "What is new?".to_owned(),
-                _ => wakeup.prompt_text(),
+            // Also before its adapter named the session.
+            let message = matches!(case, "message" | "unnamed");
+            let native = (case != "unnamed").then_some("native-1");
+            let prompt = match message {
+                true => "What is new?".to_owned(),
+                false => wakeup.prompt_text(),
             };
             cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
@@ -3542,12 +3561,12 @@ pub(super) mod tests {
                         unaccepted_prompt: Some(prompt.clone()),
                         process_id: Some(999_999_999),
                         process_identity: Some("gone".to_owned()),
-                        ..ours(acp_run(2, true, Some("native-1")))
+                        ..ours(acp_run(2, true, native))
                     };
                     runs.runs = vec![ours(origin.clone()), woken];
                     runs.next_id = 3;
                     runs.woke_for.clear();
-                    if case != "message" {
+                    if !message {
                         runs.wakeups = vec![wakeup.clone()];
                         runs.woke_for = [(2, wakeup.clone())].into();
                     }
@@ -3566,16 +3585,16 @@ pub(super) mod tests {
                     assert_eq!(runs.resume_queue.contains(&2), taken);
                     // A message is sent again. A wakeup, which its agent may have had, waits for
                     // Retry: nothing starts a second run with it.
-                    assert_eq!(run.is_queued(), case == "message");
-                    let sent_again = (case == "message").then(|| prompt.clone());
+                    assert_eq!(run.is_queued(), message);
+                    let sent_again = (message).then(|| prompt.clone());
                     assert_eq!(run.pending_prompt, sent_again);
                     let failed = matches!(run.state, RunState::Failed { .. });
                     assert_eq!(failed, case == "wakeup");
                     // Also one its agent took up: Retry sends it if the resumed run fails.
-                    assert_eq!(runs.woke_for.contains_key(&2), case != "message");
+                    assert_eq!(runs.woke_for.contains_key(&2), !message);
                     assert_eq!(runs.wakeups.len(), usize::from(case == "wakeup"));
                     assert!(taken || runs.lanes.has_kills_pending(&session_id));
-                    if case == "message" {
+                    if message {
                         // Stopped before the agent of before is known to be gone: that is saved.
                         runs.stop(2, cx);
                         let run = runs.get(2).unwrap();
