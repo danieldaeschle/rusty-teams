@@ -52,7 +52,7 @@ search_page:
   all: "모두"
   channel: "채널"
   clear_all: "모두 지우기"
-  in: "입력"
+  in: "위치"
   messages: "메시지"
   more_channels: "채널 더 보기"
   more_files: "파일 더 보기"

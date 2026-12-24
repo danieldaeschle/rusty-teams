@@ -422,6 +422,11 @@ impl AppShell {
         if self.sidebar.read(cx).tab() != SidebarTab::Calendar {
             return;
         }
+        self.show_selected_conversation(cx);
+    }
+
+    /// Leaves a page that covers the conversation, such as Calendar.
+    fn show_selected_conversation(&mut self, cx: &mut Context<Self>) {
         let selection = self.state.read(cx).selection.clone();
         let sidebar = self.sidebar.clone();
         cx.defer(move |cx| {
@@ -1277,8 +1282,21 @@ impl AppShell {
                 self.state
                     .update(cx, |state, cx| state.open_search_page(query, *tab, cx));
             }
-            SwitcherEvent::OpenLink(link) => app_base::open_link::open_url(cx, link),
+            SwitcherEvent::OpenLink(link) => {
+                let browser = crate::external_browser::load(&self.state.read(cx).store);
+                crate::external_browser::open_url_for_browser(cx, &browser, link);
+            }
             SwitcherEvent::FindInConversation | SwitcherEvent::Close => {}
+        }
+        let opens_conversation = matches!(
+            event,
+            SwitcherEvent::Pick(_)
+                | SwitcherEvent::PickMessage(_)
+                | SwitcherEvent::PickPerson { .. }
+        );
+        // Picking the conversation that is selected already changes nothing that would do it.
+        if opens_conversation && covers_conversation(self.sidebar.read(cx).tab()) {
+            self.show_selected_conversation(cx);
         }
         self.switcher = None;
         self.restore_focus(window, cx);
@@ -2067,6 +2085,13 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.show_chats(cx));
             }))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
+                if this.switcher.is_some() {
+                    if this.searchable_conversation(cx).is_none() {
+                        return;
+                    }
+                    this.switcher = None;
+                    cx.notify();
+                }
                 this.close_lightbox(window, cx);
                 this.state.update(cx, |state, cx| {
                     state.close_quick_view(cx);

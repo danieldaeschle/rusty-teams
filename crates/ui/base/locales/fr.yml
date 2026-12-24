@@ -52,7 +52,7 @@ search_page:
   all: "Tout"
   channel: "Canal"
   clear_all: "Effacer tout"
-  in: "Inclus"
+  in: "Dans"
   messages: "Messages"
   more_channels: "Autres canaux"
   more_files: "Autres fichiers"

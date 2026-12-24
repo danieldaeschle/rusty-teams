@@ -1,5 +1,5 @@
 use app_widgets::search_filters::{DateRange, Sender, same_user, user_mri};
-use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, TimeZone as _, Utc};
+use chrono::{DateTime, Days, Duration, Local, NaiveDate, NaiveTime, TimeZone as _, Utc};
 use store::{MessageRecord, SearchHit};
 use teams_core::substrate_search::MessageFilter;
 
@@ -96,8 +96,11 @@ impl Filters {
 
 fn start_of(day: NaiveDate) -> DateTime<Utc> {
     let midnight = day.and_time(NaiveTime::MIN);
-    let local = Local.from_local_datetime(&midnight).earliest();
-    local.map_or_else(|| midnight.and_utc(), |time| time.to_utc())
+    // Where the clock goes forward at midnight, the day starts an hour later.
+    let mut starts = (0..3).map(|hour| midnight + Duration::hours(hour));
+    starts
+        .find_map(|start| Local.from_local_datetime(&start).earliest())
+        .map_or_else(|| midnight.and_utc(), |start| start.to_utc())
 }
 
 fn mentions(record: &MessageRecord, my_id: Option<&str>) -> bool {

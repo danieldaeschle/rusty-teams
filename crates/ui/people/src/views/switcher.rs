@@ -12,7 +12,7 @@ use std::time::Duration;
 use chrono::Local;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::{SearchHit, folded_name};
+use store::{ChatRecord, SearchHit, folded_name};
 use teams_core::substrate_search::{
     QueryRequest, QueryScope, SearchMessage, SearchSession, Suggestions,
 };
@@ -34,7 +34,7 @@ use super::switcher_server::{
 };
 use super::widgets::icon;
 use crate::app_state::{AppState, MessageJump, Selection, chat_title};
-use crate::data::{Directory, is_one_on_one, one_on_one_bot};
+use crate::data::{Directory, Person, is_one_on_one, one_on_one_bot};
 use crate::format;
 use crate::runtime;
 use crate::sidebar_model::{AvatarSpec, avatar_for};
@@ -205,27 +205,54 @@ pub struct Switcher {
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
 
+fn chat_candidate(chat: &ChatRecord, me: Option<&Person>) -> (String, Candidate) {
+    let title = chat_title(chat);
+    (
+        title.clone(),
+        Candidate {
+            title,
+            subtitle: if is_one_on_one(chat) {
+                tr("common.chat")
+            } else {
+                tr_with(
+                    "switcher.group_chat_subtitle",
+                    &[("count", &chat.members.len().to_string())],
+                )
+            },
+            avatar: CandidateAvatar::Chat(avatar_for(chat, me)),
+            selection: Selection::Chat(chat.id.clone()),
+        },
+    )
+}
+
+/// A conversation that is cached, but not in the lists on the left.
+pub fn stored_candidate(state: &AppState, conversation_id: &str) -> Option<(String, Candidate)> {
+    if let Some(chat) = state.store.chat(conversation_id).ok().flatten() {
+        return Some(chat_candidate(&chat, state.directory.me.as_ref()));
+    }
+    let channel = state.store.channel(conversation_id).ok().flatten()?;
+    let team = state.store.team(&channel.team_id).ok().flatten()?;
+    Some((
+        format!("{} / {}", team.name, channel.name),
+        Candidate {
+            title: channel.name,
+            subtitle: team.name.clone(),
+            avatar: CandidateAvatar::Team {
+                name: team.name,
+                key: team.id,
+            },
+            selection: Selection::Channel(channel.id),
+        },
+    ))
+}
+
 pub fn candidates_from(state: &AppState) -> Vec<(String, Candidate)> {
     let me = state.directory.me.as_ref();
-    let chats = state.sidebar.chats.iter().map(|chat| {
-        let title = chat_title(chat);
-        (
-            title.clone(),
-            Candidate {
-                title,
-                subtitle: if is_one_on_one(chat) {
-                    tr("common.chat")
-                } else {
-                    tr_with(
-                        "switcher.group_chat_subtitle",
-                        &[("count", &chat.members.len().to_string())],
-                    )
-                },
-                avatar: CandidateAvatar::Chat(avatar_for(chat, me)),
-                selection: Selection::Chat(chat.id.clone()),
-            },
-        )
-    });
+    let chats = state
+        .sidebar
+        .chats
+        .iter()
+        .map(|chat| chat_candidate(chat, me));
     let channels = state.sidebar.teams.iter().flat_map(|team| {
         team.channels.iter().map(|channel| {
             (
@@ -942,6 +969,12 @@ const CONTACT_AVATAR_SIZE: f32 = 40.;
 
 /// The first and the last name below each other, as Teams shows its contacts.
 fn name_lines(name: &str) -> (String, String) {
+    // "Lindqvist, Mara" has the last name first.
+    if let Some((last, first)) = name.split_once(',')
+        && !first.trim().is_empty()
+    {
+        return (first.trim().to_owned(), last.trim().to_owned());
+    }
     match name.trim().split_once(' ') {
         Some((first, last)) => (first.to_owned(), last.trim().to_owned()),
         None => (name.trim().to_owned(), String::new()),
@@ -1736,6 +1769,7 @@ mod tests {
             [first, last]
         };
         assert_eq!(lines("Ada King Lovelace"), ["Ada", "King Lovelace"]);
+        assert_eq!(lines("Lindqvist, Mara"), ["Mara", "Lindqvist"]);
         assert_eq!(lines(" Ada "), ["Ada", ""]);
     }
 }

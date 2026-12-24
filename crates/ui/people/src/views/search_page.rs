@@ -15,6 +15,7 @@ use teams_core::substrate_search::{
 use super::search_page_filters::{Filters, Kind, Place};
 use super::switcher::{
     Candidate, MessageResult, SwitcherEvent, candidate_avatar, candidates_from, message_results,
+    stored_candidate,
 };
 use super::switcher_parts::{
     AVATAR_SIZE, file_row, message_row, person_photo, row_frame, row_text,
@@ -359,7 +360,28 @@ impl SearchPageView {
         self.server.channels.extend(answer.channels.items);
         self.server.messages.extend(answer.messages.items);
         self.server.files.extend(answer.files.items);
+        self.add_stored_conversations(cx);
         self.load_photos(cx);
+    }
+
+    /// Teams also finds what is in none of the lists on the left, such as a hidden chat.
+    fn add_stored_conversations(&mut self, cx: &App) {
+        let state = self.app.read(cx);
+        let messages = self.server.messages.iter();
+        let ids = messages
+            .map(|message| &message.conversation_id)
+            .chain(self.server.chats.iter().map(|chat| &chat.thread_id))
+            .chain(self.server.channels.iter().map(|found| &found.thread_id));
+        for id in ids {
+            if self.conversations.contains_key(id) {
+                continue;
+            }
+            if let Some((title, candidate)) = stored_candidate(state, id) {
+                let place = (title.clone(), candidate.selection.clone());
+                self.conversations.insert(id.clone(), place);
+                self.candidates.push((title, candidate));
+            }
+        }
     }
 
     fn load_photos(&self, cx: &mut Context<Self>) {
@@ -962,6 +984,8 @@ mod tests {
             chat("ann", "oneOnOne", "", &["Ann"]),
         ];
         store.upsert_chats(&chats).unwrap();
+        let hidden = chat("hidden", "group", "Old round", &["Cleo"]);
+        store.upsert_chats(&[hidden]).unwrap();
         let messages = [message("1", "Ann"), message("2", "Ben")];
         store.upsert_messages(&messages).unwrap();
         cx.update(|cx| {
@@ -1015,9 +1039,9 @@ mod tests {
                 display_name: "Cleo Budget".into(),
                 ..Default::default()
             }];
-            answer.messages.items = ["2", "old"]
-                .map(|id| SearchMessage {
-                    conversation_id: "group".into(),
+            answer.messages.items = [("group", "2"), ("hidden", "old"), ("unknown", "x")]
+                .map(|(conversation, id)| SearchMessage {
+                    conversation_id: conversation.into(),
                     message_id: id.into(),
                     ..Default::default()
                 })
