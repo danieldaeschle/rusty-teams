@@ -1625,6 +1625,34 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_teams_tools_text_leaves_its_switch_in_the_form(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let runs = cx.new(|cx| AgentRuns::new(app, cx));
+        let agent = AgentProfile {
+            output: OutputFormat::Acp,
+            ..AgentProfile::copilot_host()
+        };
+        let id = agent.id.clone();
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(|settings| settings.agents = vec![agent], cx)
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| AgentsSettings::new(runs.clone(), cx));
+        view.update_in(cx, |this, window, cx| this.open_agent(&id, window, cx));
+        for width in [900., 480.] {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(4000.)));
+            cx.run_until_parked();
+            let switch = cx.debug_bounds("agent-form/teams-tools-switch").unwrap();
+            assert!(
+                switch.right() <= gpui_kit::px(width) && switch.size.width > gpui_kit::px(0.),
+                "{switch:?} in a window {width} wide"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
     fn the_test_stop_warning_shows_after_settings_closed(cx: &mut TestAppContext) {
         let _guard = crate::i18n::locale_test_lock();
         cx.update(gpui_kit::init);

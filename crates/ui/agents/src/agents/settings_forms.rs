@@ -706,6 +706,7 @@ pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) 
         .child(
             v_flex()
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
                         .text_size(px(14.))
@@ -752,6 +753,7 @@ fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Di
         .child(
             v_flex()
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
                         .text_size(px(14.))
@@ -768,6 +770,7 @@ fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Di
         .child(
             // The switch is what the keyboard reaches. A click on it is its own, not the row's.
             div()
+                .debug_selector(|| "agent-form/teams-tools-switch".into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     Switch::new("acp-teams-tools-switch")
