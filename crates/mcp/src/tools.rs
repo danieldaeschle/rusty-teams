@@ -47,6 +47,7 @@ const SCHEDULE_WAKEUP: &str = "schedule_wakeup";
 const SESSION_ID: &str = "session_id";
 const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP)";
+const NOT_LOADED: &str = "this chat could not be loaded: check conversation_id, or try again later";
 const WRITE_DISABLED: &str = "writing is turned off (enable it in rusty-teams Settings > MCP)";
 pub(crate) const TAKEN_BACK: &str =
     "this token is no longer valid: the run it was given to has ended, or the app took it back";
@@ -589,6 +590,21 @@ impl TeamsTools {
             ),
         ])?;
         let store = self.store()?;
+        if conversation_kind(&store, &params.conversation_id)?.is_none()
+            && is_one_on_one_chat_id(&params.conversation_id)
+            && self
+                .hub
+                .policy()
+                .can_read(ConversationKind::Chat, &params.conversation_id)
+        {
+            self.source
+                .refresh_recent(vec![params.conversation_id.clone()])
+                .await
+                .map_err(failure)?;
+            if conversation_kind(&store, &params.conversation_id)?.is_none() {
+                return Err(NOT_LOADED.to_owned());
+            }
+        }
         let kind = self.readable_kind(&store, &params.conversation_id)?;
         let my_user_id = self.source.me_id();
         let limit = params
@@ -2841,6 +2857,12 @@ fn start_of_today() -> DateTime<Utc> {
         .date_naive()
         .and_time(chrono::NaiveTime::MIN)
         .and_utc()
+}
+
+pub(crate) fn is_one_on_one_chat_id(conversation_id: &str) -> bool {
+    conversation_id.starts_with("19:")
+        && conversation_id.ends_with("@unq.gbl.spaces")
+        && conversation_id.contains('_')
 }
 
 pub(crate) fn conversation_kind(
