@@ -318,6 +318,7 @@ pub struct AppState {
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub saved: SavedSet,
@@ -653,6 +654,7 @@ impl AppState {
             local_previews: HashMap::new(),
             quick_view: None,
             manage_team: None,
+            search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
             saved: SavedSet::default(),
@@ -1591,7 +1593,8 @@ impl AppState {
     fn close_pages(&mut self) -> bool {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
-        left_quick_view || left_manage_team
+        let left_search_page = self.search_page.take().is_some();
+        left_quick_view || left_manage_team || left_search_page
     }
 
     fn on_done(
@@ -2549,6 +2552,7 @@ impl AppState {
     pub fn open_quick_view(&mut self, view: QuickView, cx: &mut Context<Self>) {
         self.cancel_prejoin(cx);
         self.new_chat = false;
+        self.search_page = None;
         self.quick_view = Some(view);
         if view == QuickView::Saved {
             self.refresh_saved(cx);
@@ -2566,6 +2570,7 @@ impl AppState {
 
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
+        self.search_page = None;
         self.new_chat = true;
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);

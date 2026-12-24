@@ -202,6 +202,12 @@ struct Reserved {
     trailing_from_right: f32,
 }
 
+/// The search field: the text its results page shows, and what a click does.
+pub struct TitleSearch {
+    pub query: Option<String>,
+    pub on_open: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+}
+
 #[derive(IntoElement)]
 struct TitleBarRow {
     menu: Option<AnyElement>,
@@ -210,7 +216,7 @@ struct TitleBarRow {
     mode_label: Option<String>,
     navigation: TitleNav,
     controls: Vec<AnyElement>,
-    on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    search: TitleSearch,
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
@@ -298,7 +304,7 @@ pub fn render_title_bar(
     mode_label: Option<String>,
     navigation: TitleNav,
     controls: impl IntoIterator<Item = AnyElement>,
-    on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    search: TitleSearch,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     TitleBarRow {
@@ -308,7 +314,7 @@ pub fn render_title_bar(
         mode_label,
         navigation,
         controls: controls.into_iter().collect(),
-        on_search: Box::new(on_search),
+        search,
         on_close: Rc::new(on_close),
     }
 }
@@ -318,10 +324,12 @@ fn outside_caption(control: AnyElement) -> Div {
     div().flex_none().occlude().child(control)
 }
 
-fn search_box(
-    span: SearchSpan,
-    on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-) -> impl IntoElement {
+fn search_box(span: SearchSpan, search: TitleSearch) -> impl IntoElement {
+    let TitleSearch { query, on_open } = search;
+    let color = match query {
+        Some(_) => theme::text(),
+        None => theme::text_muted(),
+    };
     h_flex()
         .id("title-search")
         .debug_selector(|| "shell/title-bar/search".into())
@@ -350,7 +358,8 @@ fn search_box(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(tr("shell.search_hint")),
+                .text_color(color)
+                .child(query.unwrap_or_else(|| tr("shell.search_hint"))),
         )
         .when(span.width >= SHORTCUT_MIN_WIDTH, |search| {
             search.child(
@@ -364,7 +373,7 @@ fn search_box(
                     .child(SHORTCUT_HINT),
             )
         })
-        .on_click(move |event, window, cx| on_search(event, window, cx))
+        .on_click(move |event, window, cx| on_open(event, window, cx))
 }
 
 impl RenderOnce for TitleBarRow {
@@ -449,7 +458,7 @@ impl RenderOnce for TitleBarRow {
             .border_b_0()
             .bg(theme::background())
             .child(row);
-        let on_search = self.on_search;
+        let search = self.search;
         let navigation = self.navigation;
         div()
             .debug_selector(|| "shell/title-bar".into())
@@ -458,7 +467,7 @@ impl RenderOnce for TitleBarRow {
             .w_full()
             .child(bar)
             .children(nav_left.map(|left| nav_buttons(navigation, left)))
-            .children(span.map(|span| search_box(span, on_search)))
+            .children(span.map(|span| search_box(span, search)))
     }
 }
 
@@ -521,7 +530,10 @@ mod tests {
                     ]
                     .into_iter()
                     .flatten(),
-                    |_, _, _| {},
+                    super::TitleSearch {
+                        query: None,
+                        on_open: Box::new(|_, _, _| {}),
+                    },
                     |_, _, _| {},
                 ))
         }
