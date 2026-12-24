@@ -30,12 +30,14 @@ impl DirectoryStills {
     fn new(app: &Entity<AppState>, cx: &mut App) -> Self {
         let waiting = Waiting::default();
         let woken = waiting.clone();
-        let images = cx.subscribe(app, move |_, event: &AppEvent, cx| {
-            if let AppEvent::Images(keys) = event {
+        let images = cx.subscribe(app, move |app, event: &AppEvent, cx| match event {
+            AppEvent::Images(keys) => {
                 for key in keys {
                     wake(&woken, key, cx);
                 }
             }
+            AppEvent::EngineReady | AppEvent::Refresh => settle(&app, &woken, cx),
+            _ => {}
         });
         Self {
             app: app.downgrade(),
@@ -90,6 +92,26 @@ fn ask(app: &WeakEntity<AppState>, url: &str, waiting: &Waiting, cx: &mut App) {
     let directory = &app.read(cx).directory;
     if directory.image(url).is_some() || directory.image_in_cooldown(url) {
         wake(waiting, url, cx);
+    }
+}
+
+/// Some answers come without the picture's key: a prefetch that failed only refreshes, and a request made
+/// before the engine was up was dropped. Redraws the views of every still settled since, or never taken,
+/// so they draw it, fall back, or ask again.
+fn settle(app: &Entity<AppState>, waiting: &Waiting, cx: &mut App) {
+    let directory = &app.read(cx).directory;
+    let settled: Vec<String> = waiting
+        .borrow()
+        .keys()
+        .filter(|url| {
+            directory.image(url).is_some()
+                || directory.image_in_cooldown(url)
+                || !directory.images_requested.contains(*url)
+        })
+        .cloned()
+        .collect();
+    for url in settled {
+        wake(waiting, &url, cx);
     }
 }
 
@@ -224,5 +246,46 @@ mod tests {
                 Still::Unavailable
             )
         });
+    }
+
+    /// A signed-in account before its engine is up: nothing downloads yet.
+    fn before_the_engine(cx: &mut TestAppContext) -> Entity<AppState> {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        cx.new(|_| AppState::new(store, Mode::default()))
+    }
+
+    #[gpui_kit::test]
+    fn a_still_asked_for_before_the_engine_is_asked_for_again_when_it_is_ready(
+        cx: &mut TestAppContext,
+    ) {
+        let app = before_the_engine(cx);
+        let url = teams_still("like");
+        let (view, redraws) = probe(cx);
+        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Pending));
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 0, "nobody took the request yet");
+        app.update(cx, |_, cx| cx.emit(AppEvent::EngineReady));
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_still_that_failed_elsewhere_lets_the_waiting_view_fall_back(cx: &mut TestAppContext) {
+        let app = before_the_engine(cx);
+        let url = teams_still("clap");
+        let (view, redraws) = probe(cx);
+        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Pending));
+        cx.run_until_parked();
+        // A prefetch of the same picture failed: it says so with a refresh, not with the picture's key.
+        app.update(cx, |state, cx| {
+            state.directory.mark_image_failed(&url);
+            state.changed(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 1);
+        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Unavailable));
     }
 }
