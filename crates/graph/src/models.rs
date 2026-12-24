@@ -134,6 +134,9 @@ pub struct Mention {
     pub id: Option<i64>,
     pub mention_text: Option<String>,
     pub mentioned: Option<Sender>,
+    /// Ours, not Graph's: contact info of a person, who is not notified.
+    #[serde(default)]
+    pub shared_contact: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

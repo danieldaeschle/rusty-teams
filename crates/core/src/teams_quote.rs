@@ -11,6 +11,8 @@ use crate::stored::attachments;
 
 const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
 const MENTION_ITEMTYPE: &str = "http://schema.skype.com/Mention";
+/// The `mentionType` of a person whose contact info was shared.
+pub(crate) const SHARED_CONTACT: &str = "share-contact";
 pub(crate) const ORGID_PREFIX: &str = "8:orgid:";
 const LIVE_PREFIX: &str = "8:live:";
 const BOT_PREFIX: &str = "28:";
@@ -196,6 +198,7 @@ pub(crate) fn mention_entries(mentions: &[OutgoingMention]) -> Option<Vec<Value>
 fn mention_entry(mention: &OutgoingMention) -> Option<Value> {
     let (mri, mention_type) = match &mention.target {
         MentionTarget::User { user_id } => (prefixed_mri(user_id, ORGID_PREFIX), "person"),
+        MentionTarget::Contact { user_id } => (prefixed_mri(user_id, ORGID_PREFIX), SHARED_CONTACT),
         MentionTarget::Everyone { chat_id } => (chat_id.clone(), "everyone"),
         MentionTarget::Channel { channel_id } => (channel_id.clone(), "channel"),
         MentionTarget::Bot { bot_id, .. } => (chatsvc::bot_mri(bot_id), "bot"),

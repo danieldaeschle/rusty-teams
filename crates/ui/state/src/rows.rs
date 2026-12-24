@@ -2027,6 +2027,13 @@ mod tests {
         assert!(!message_row(&mentioning("ada"), &me).mentions_me);
         assert!(!message_row(&mentioning("me"), &context()).mentions_me);
 
+        let mut contact = mentioning("me");
+        contact.mentions_json = serde_json::json!(
+            [{"id": 0, "name": "Dana", "user_id": "me", "shared_contact": true}]
+        )
+        .to_string();
+        assert!(!message_row(&contact, &me).mentions_me, "my contact info");
+
         let mut own = mentioning("me");
         own.sender_id = Some("me".into());
         assert!(!message_row(&own, &me).mentions_me, "sent by me");
