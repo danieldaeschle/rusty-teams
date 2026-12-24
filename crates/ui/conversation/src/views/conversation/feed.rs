@@ -784,6 +784,22 @@ mod tests {
         cx.run_until_parked();
         view.read_with(cx, |view, _| assert_eq!(view.open_thread_root(), None));
 
+        // A post that is still opening stays closed.
+        app.update(cx, |state, cx| {
+            state.jump_to(
+                MessageJump {
+                    selection: Selection::Channel(channel.into()),
+                    message_id: "root".into(),
+                    root_message_id: Some("root".into()),
+                },
+                cx,
+            );
+            state.select_channel_from_sidebar(channel, cx);
+            assert!(state.pending_jump.is_none());
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.open_thread_root(), None));
+
         // Picking another channel's row does not touch this post.
         open_post(cx);
         app.update(cx, |_, cx| {

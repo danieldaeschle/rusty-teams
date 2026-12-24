@@ -105,7 +105,8 @@ pub const SEE_ALL_CHANNELS_TAG: &str = "sidebar/see-all-channels";
 const PRIVATE_MEMBERSHIP: &str = "private";
 const REVEAL_ROW_HEIGHT: f32 = 32.;
 const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
-const NEW_ITEMS_BUTTON_WIDTH: f32 = 20.;
+pub const NEW_ITEMS_TAG: &str = "chat-list-new-items";
+const NEW_ITEMS_BUTTON_WIDTH: f32 = 24.;
 const NOTIFICATION_ICON_SIZE: f32 = 13.;
 const MENTION_ICON_SIZE: f32 = 15.;
 const IMPORTANCE_MARKER_SIZE: f32 = 16.;
@@ -1052,7 +1053,8 @@ impl SidebarView {
     fn new_items_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
         let read_only = self.state.read(cx).mode.read_only;
-        Button::new("chat-list-new-items")
+        Button::new(NEW_ITEMS_TAG)
+            .debug_selector(|| NEW_ITEMS_TAG.into())
             .icon(IconName::ChevronDown)
             .ghost()
             .w(px(NEW_ITEMS_BUTTON_WIDTH))

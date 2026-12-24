@@ -33,42 +33,27 @@ pub(super) fn hex_color(color: u32) -> String {
     format!("#{:06X}", color & 0xFF_FFFF)
 }
 
-pub(super) fn joined_inline(lines: &[DraftLine]) -> String {
-    lines
-        .iter()
-        .map(|line| inline_html(&line.content, &line.marks))
-        .collect::<Vec<_>>()
-        .join("<br>")
-}
-
 /// The empty paragraph Teams sends for an empty line.
 const EMPTY_PARAGRAPH: &str = "<p>&nbsp;</p>";
 
-fn inline_run_html(run: &[DraftLine], block_before: bool, block_after: bool) -> String {
-    let blank = |line: &&DraftLine| line.content.trim().is_empty() && line.marks.is_empty();
-    let leading = if block_before {
-        run.iter().take_while(blank).count()
-    } else {
-        0
+/// A line of text is a paragraph, as Enter makes one in Teams. A `<br>` would come back from the
+/// service with a line feed after it, which phones show as a space at the start of the line.
+fn paragraphs_html(run: &[DraftLine], block_after: bool) -> String {
+    let blank = |line: &DraftLine| line.content.trim().is_empty() && line.marks.is_empty();
+    // The last empty line is only the place to go on writing.
+    let run = match run {
+        [before @ .., last] if !block_after && blank(last) => before,
+        _ => run,
     };
-    if leading == run.len() {
-        return if block_after {
-            EMPTY_PARAGRAPH.repeat(run.len())
-        } else {
-            joined_inline(run)
-        };
-    }
-    let trailing = if block_after {
-        run.iter().rev().take_while(blank).count()
-    } else {
-        0
-    };
-    format!(
-        "{}{}{}",
-        EMPTY_PARAGRAPH.repeat(leading),
-        joined_inline(&run[leading..run.len() - trailing]),
-        EMPTY_PARAGRAPH.repeat(trailing)
-    )
+    run.iter()
+        .map(|line| {
+            if blank(line) {
+                EMPTY_PARAGRAPH.to_owned()
+            } else {
+                format!("<p>{}</p>", inline_html(&line.content, &line.marks))
+            }
+        })
+        .collect()
 }
 
 fn quote_html(run: &[DraftLine]) -> String {
@@ -85,7 +70,7 @@ fn quote_html(run: &[DraftLine]) -> String {
         if in_list {
             html.push_str(&list_html(part));
         } else {
-            html.push_str(&inline_run_html(part, index > 0, end < run.len()));
+            html.push_str(&paragraphs_html(part, end < run.len()));
         }
         index = end;
     }
@@ -287,6 +272,11 @@ pub(super) fn list_open(ordered: bool, number: Option<u32>) -> String {
         (true, Some(start)) if start != 1 => format!("<ol start=\"{start}\">"),
         (true, _) => "<ol>".to_owned(),
     }
+}
+
+/// The body the composer would send for this text.
+pub(crate) fn sent_html(markdown: &str) -> String {
+    Draft::from_markdown(markdown).to_html()
 }
 
 /// Text that `from_markdown` would format: pasting it converts.
@@ -1250,9 +1240,7 @@ impl Draft {
                     .count();
             let run = &lines[index..run_end];
             match kind {
-                LineKind::Text => {
-                    html.push_str(&inline_run_html(run, index > 0, run_end < lines.len()))
-                }
+                LineKind::Text => html.push_str(&paragraphs_html(run, run_end < lines.len())),
                 _ if kind.is_quoted() => {
                     html.push_str("<blockquote>");
                     html.push_str(&quote_html(run));

@@ -68,9 +68,15 @@ search_page:
   to_day: "To"
   type: "Type"
 settings:
+  files:
+    office: "Always open Word, PowerPoint, and Excel files in"
+    office_detail: "Counts for this device. A file can still be opened elsewhere from its menu."
+    desktop_app: "Desktop app"
+    browser: "Browser"
   search:
     no_results: No settings found
   nav:
+    files: "Files and links"
     general: General
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "Daily"
     repeat_weekdays: "Weekdays"
     repeat_weekly: "Weekly"
+    repeat_monthly: "Monthly"
+    repeat_yearly: "Yearly"
+    repeat_until: "Ends on"
+    repeat_no_end: "No end date"
+    err_repeat_until: "The series cannot end before its first meeting."
+    scheduler: "Scheduler"
+    back_to_form: "Back"
+    required_people: "Required attendees"
+    availability: "Availability"
+    suggestions: "Time suggestions"
+    suggestions_none: "No time suits everybody"
+    suggestion_previous: "Previous suggestion"
+    suggestion_next: "Next suggestion"
+    show_as_unknown: "Unknown"
   model:
     respond: "Respond"
     size_small: "Small"

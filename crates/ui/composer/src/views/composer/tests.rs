@@ -204,7 +204,7 @@ fn an_image_is_placed_in_the_html_where_its_mark_sits() {
     let outgoing = outgoing_with("a \u{FFFC} b", vec![placed_image(2)]);
     assert_eq!(
         outgoing.html(),
-        "a <img src=\"../hostedContents/1/$value\"> b"
+        "<p>a <img src=\"../hostedContents/1/$value\"> b</p>"
     );
     assert_eq!(outgoing.text(), "a b");
 }
@@ -214,7 +214,7 @@ fn images_keep_the_order_of_their_marks() {
     let outgoing = outgoing_with("\u{FFFC}x\u{FFFC}", vec![placed_image(2), placed_image(4)]);
     assert_eq!(
         outgoing.html(),
-        "<img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\">"
+        "<p><img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\"></p>"
     );
 }
 
@@ -226,7 +226,7 @@ fn gifs_sit_in_place_and_only_uploaded_images_are_numbered() {
     );
     assert_eq!(
         outgoing.html(),
-        "<img src=\"../hostedContents/1/$value\">a<img src=\"https://media0.giphy.com/media/a/giphy.gif\" width=\"200\" height=\"100\" alt=\"Wave\" itemtype=\"http://schema.skype.com/Giphy\">b<img src=\"../hostedContents/2/$value\">"
+        "<p><img src=\"../hostedContents/1/$value\">a<img src=\"https://media0.giphy.com/media/a/giphy.gif\" width=\"200\" height=\"100\" alt=\"Wave\" itemtype=\"http://schema.skype.com/Giphy\">b<img src=\"../hostedContents/2/$value\"></p>"
     );
     assert_eq!(outgoing.extras().images.len(), 2);
 }
@@ -258,7 +258,7 @@ fn a_sticker_carries_the_sticker_itemtype() {
 
 #[test]
 fn a_mark_without_an_image_leaves_no_trace() {
-    assert_eq!(outgoing_with("a\u{FFFC}b", Vec::new()).html(), "ab");
+    assert_eq!(outgoing_with("a\u{FFFC}b", Vec::new()).html(), "<p>ab</p>");
 }
 
 #[test]
@@ -626,7 +626,7 @@ mod keys {
         assert_eq!(outgoing.images.len(), 1);
         assert_eq!(
             outgoing.html(),
-            "a<img src=\"../hostedContents/1/$value\">b"
+            "<p>a<img src=\"../hostedContents/1/$value\">b</p>"
         );
         let composer = typist.composer.clone();
         assert!(!typist.cx.update(|cx| composer.read(cx).tray.has_chips()));
@@ -654,7 +654,10 @@ mod keys {
         typist.type_text(" (@Aditya)");
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, "@Aditya and <at id=\"0\">Aditya</at> (@Aditya)");
+        assert_eq!(
+            html,
+            "<p>@Aditya and <at id=\"0\">Aditya</at> (@Aditya)</p>"
+        );
         assert_eq!(mentions[0].target, stored.mentions[0].target);
     }
 
@@ -678,7 +681,7 @@ mod keys {
         assert_eq!(typist.value(), "@Aditya Kumar Swami");
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, "<at id=\"0\">Aditya Kumar Swami</at>");
+        assert_eq!(html, "<p><at id=\"0\">Aditya Kumar Swami</at></p>");
         assert_eq!(
             mentions[0].target,
             teams_core::MentionInput::user("u1", "Aditya").target
@@ -710,7 +713,7 @@ mod keys {
 
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, "<at id=\"0\">Ada</at>");
+        assert_eq!(html, "<p><at id=\"0\">Ada</at></p>");
         assert_eq!(
             mentions[0].target,
             teams_core::MentionInput::user("u1", "Ada").target
@@ -746,7 +749,7 @@ mod keys {
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"word<img src="../hostedContents/1/$value">@Ada Example and <at id="0">Ada Example</at>"#
+            r#"<p>word<img src="../hostedContents/1/$value">@Ada Example and <at id="0">Ada Example</at></p>"#
         );
         assert_eq!(mentions.len(), 1);
         assert_eq!(
@@ -775,7 +778,7 @@ mod keys {
         assert_eq!(typist.value(), "\u{fffc}\u{fffc}@Ada Example");
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"<at id="0">Ada Example</at>"#);
+        assert_eq!(html, r#"<p><at id="0">Ada Example</at></p>"#);
         assert_eq!(mentions.len(), 1);
         assert_eq!(
             mentions[0].target,
@@ -800,7 +803,7 @@ mod keys {
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"<img src="../hostedContents/1/$value"><at id="0">Ada Example</at> and <at id="1">Bo</at>"#
+            r#"<p><img src="../hostedContents/1/$value"><at id="0">Ada Example</at> and <at id="1">Bo</at></p>"#
         );
         assert_eq!(mentions.len(), 2);
         assert_eq!(
@@ -830,7 +833,7 @@ mod keys {
         typist.press("secondary-b");
         let stored = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&stored.html(), &stored.mentions);
-        assert_eq!(html, r#"<b><at id="0">Ada Marie</at></b>"#);
+        assert_eq!(html, r#"<p><b><at id="0">Ada Marie</at></b></p>"#);
         assert_eq!(mentions.len(), 1);
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
@@ -882,7 +885,7 @@ mod keys {
         let (html, _) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
         assert_eq!(
             html,
-            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+            "<p>hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at></p>"
         );
         typist.press("secondary-z");
         assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
@@ -898,7 +901,7 @@ mod keys {
         let (html, _) = teams_core::apply_mentions(&restored.html(), &restored.mentions);
         assert_eq!(
             html,
-            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at>"
+            "<p>hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at></p>"
         );
         typist.press("end");
         typist.press("backspace");
@@ -907,7 +910,7 @@ mod keys {
         let (html, mentions) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
         assert_eq!(
             html,
-            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+            "<p>hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at></p>"
         );
         assert_eq!(mentions[0].target, restored.mentions[0].target);
     }
@@ -1109,7 +1112,7 @@ mod keys {
         assert!(image_tokens(&mut typist).is_empty());
         let outgoing = typist.outgoing();
         assert!(outgoing.images.is_empty());
-        assert_eq!(outgoing.html(), "ab");
+        assert_eq!(outgoing.html(), "<p>ab</p>");
         typist.press("secondary-z");
         assert_eq!(typist.value(), "a\u{FFFC}b");
         assert_eq!(image_tokens(&mut typist), vec![(1..4, true)]);
@@ -1166,7 +1169,7 @@ mod keys {
         assert_eq!(dimensions, [Some((4, 4)), Some((2, 2))]);
         assert_eq!(
             outgoing.html(),
-            "<img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\">y"
+            "<p><img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\">y</p>"
         );
     }
 
@@ -1211,7 +1214,7 @@ mod keys {
         assert!(
             outgoing
                 .html()
-                .starts_with("<img src=\"https://media0.giphy.com/")
+                .starts_with("<p><img src=\"https://media0.giphy.com/")
         );
         assert!(outgoing.extras().images.is_empty());
         typist.press("secondary-z");
@@ -1229,11 +1232,11 @@ mod keys {
         assert_eq!(outgoing.text(), "hi :team-party: there");
         assert!(!outgoing.has_attachments());
         let html = outgoing.html();
-        assert!(html.starts_with("hi <span contenteditable=\"false\"><img alt=\"team-party\""));
+        assert!(html.starts_with("<p>hi <span contenteditable=\"false\"><img alt=\"team-party\""));
         assert!(html.contains("itemid=\"team-party;demo-party\""));
         assert!(html.contains("itemtype=\"http://schema.skype.com/CustomEmoji\""));
         assert!(html.contains("/objects/demo-party/views/imgt2_anim"));
-        assert!(html.ends_with("width:20px;height:20px;\"></span> there"));
+        assert!(html.ends_with("width:20px;height:20px;\"></span> there</p>"));
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
@@ -1318,9 +1321,9 @@ mod keys {
         let outgoing = typist.outgoing();
         assert_eq!(outgoing.text(), "hi :team-wave: bye");
         let html = outgoing.html();
-        assert!(html.starts_with("<b>hi</b> <span"));
+        assert!(html.starts_with("<p><b>hi</b> <span"));
         assert!(html.contains("itemid=\"team-wave;demo-wave\""));
-        assert!(html.ends_with("</span> <i>bye</i>"));
+        assert!(html.ends_with("</span> <i>bye</i></p>"));
     }
 
     #[gpui_kit::test]
@@ -1459,7 +1462,7 @@ mod keys {
         typist.type_text(":team-coffee:");
         assert!(typist.outgoing().html().contains("team-coffee;demo-coffee"));
         typist.press("backspace");
-        assert_eq!(typist.outgoing().html(), ":team-coffee:");
+        assert_eq!(typist.outgoing().html(), "<p>:team-coffee:</p>");
         typist.type_text(" :unknown-emoji: :thumbsup:");
         assert_eq!(typist.outgoing().text(), ":team-coffee: :unknown-emoji: 👍");
     }
@@ -1613,7 +1616,10 @@ mod keys {
         assert_eq!(image_tokens(&mut typist), vec![(1..4, true)]);
         let again = typist.outgoing();
         assert_eq!(again.images, outgoing.images);
-        assert_eq!(again.html(), "x<img src=\"../hostedContents/1/$value\">y");
+        assert_eq!(
+            again.html(),
+            "<p>x<img src=\"../hostedContents/1/$value\">y</p>"
+        );
     }
 
     fn come_back(typist: &mut Typist<'_>) {
@@ -1839,7 +1845,7 @@ mod keys {
         let mut typist = shortened_after_literal(cx);
         let stored = encode(&typist.outgoing()).unwrap();
         let restored = decode(&stored.payload, &stored.images).unwrap();
-        let expected = r#"@Mara asked <at id="0">Mara</at>"#;
+        let expected = r#"<p>@Mara asked <at id="0">Mara</at></p>"#;
         assert_eq!(
             teams_core::apply_mentions(&restored.html(), &restored.mentions).0,
             expected
@@ -1880,7 +1886,7 @@ mod keys {
         let outgoing = typist.outgoing();
         assert_eq!(
             teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions).0,
-            r#"<at id="0">Mara</at>"#
+            r#"<p><at id="0">Mara</at></p>"#
         );
     }
 
@@ -1902,7 +1908,7 @@ mod keys {
         assert_eq!(typist.value(), "@Mara asked @Mara hello");
         let outgoing = typist.outgoing();
         let (html, _) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"@Mara asked <at id="0">Mara</at> hello"#);
+        assert_eq!(html, r#"<p>@Mara asked <at id="0">Mara</at> hello</p>"#);
     }
 
     #[gpui_kit::test]
@@ -2026,7 +2032,7 @@ mod keys {
         let outgoing = typist.outgoing();
         assert_eq!(outgoing.mentions[0].target, original.mentions[0].target);
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"Hi <at id="0">Mara</at>"#);
+        assert_eq!(html, r#"<p>Hi <at id="0">Mara</at></p>"#);
         assert_eq!(placed.len(), 1);
 
         typist.press("backspace");
@@ -2068,7 +2074,7 @@ mod keys {
             teams_core::MentionInput::user("u1", "Ada Example").target
         );
         assert_eq!(outgoing.reply, Some(reply));
-        assert!(outgoing.html().starts_with("Thanks @Ada Example"));
+        assert!(outgoing.html().starts_with("<p>Thanks @Ada Example"));
     }
 
     #[gpui_kit::test]
@@ -2542,7 +2548,7 @@ two https://c.d"
         assert!(typist.draft().marks().is_empty());
         typist.press("end ctrl-i");
         typist.type_text("!");
-        assert_eq!(typist.outgoing().html(), "hello<i>!</i>");
+        assert_eq!(typist.outgoing().html(), "<p>hello<i>!</i></p>");
     }
 
     #[gpui_kit::test]
@@ -2550,9 +2556,9 @@ two https://c.d"
         let mut typist = typist(cx);
         typist.type_text("x2");
         typist.press("shift-left ctrl-shift-=");
-        assert_eq!(typist.outgoing().html(), "x<sup>2</sup>");
+        assert_eq!(typist.outgoing().html(), "<p>x<sup>2</sup></p>");
         typist.press("ctrl-=");
-        assert_eq!(typist.outgoing().html(), "x<sub>2</sub>");
+        assert_eq!(typist.outgoing().html(), "<p>x<sub>2</sub></p>");
     }
 
     #[gpui_kit::test]
@@ -2596,7 +2602,7 @@ two https://c.d"
         );
         assert_eq!(
             typist.outgoing().html(),
-            "big <span style=\"font-size:xx-small;\">small</span>"
+            "<p>big <span style=\"font-size:xx-small;\">small</span></p>"
         );
     }
 
@@ -2707,7 +2713,7 @@ two https://c.d"
         );
         assert_eq!(
             typist.outgoing().html(),
-            "see <a href=\"https://example.com\">docs</a>"
+            "<p>see <a href=\"https://example.com\">docs</a></p>"
         );
     }
 
@@ -2797,7 +2803,7 @@ two https://c.d"
         );
         assert_eq!(
             draft.to_html(),
-            "x<pre class=\"language-dart skipProofing\" spellcheck=\"false\"><code>a<br>b</code></pre>"
+            "<p>x</p><pre class=\"language-dart skipProofing\" spellcheck=\"false\"><code>a<br>b</code></pre>"
         );
     }
 
@@ -3041,7 +3047,10 @@ two https://c.d"
         typist.press("shift-enter");
         typist.type_text("more");
         let outgoing = typist.outgoing();
-        assert_eq!(outgoing.html(), "<blockquote>quoted<br>more</blockquote>");
+        assert_eq!(
+            outgoing.html(),
+            "<blockquote><p>quoted</p><p>more</p></blockquote>"
+        );
         assert_eq!(outgoing.text(), "quoted\nmore");
     }
 
@@ -3056,7 +3065,7 @@ two https://c.d"
         assert_eq!(typist.value(), "quoted\nmore\nafter");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted<br>more</blockquote>after"
+            "<blockquote><p>quoted</p><p>more</p></blockquote><p>after</p>"
         );
     }
 
@@ -3069,7 +3078,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted</blockquote>after"
+            "<blockquote><p>quoted</p></blockquote><p>after</p>"
         );
     }
 
@@ -3081,7 +3090,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted</blockquote>after"
+            "<blockquote><p>quoted</p></blockquote><p>after</p>"
         );
     }
 
@@ -3096,7 +3105,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted!</blockquote>after"
+            "<blockquote><p>quoted!</p></blockquote><p>after</p>"
         );
     }
 
@@ -3735,9 +3744,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "before<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
-             <tr><td>a</td><td>b</td></tr><tr><td>c</td><td>&nbsp;</td></tr>\
-             </tbody></table></figure>after"
+            "<p>before</p><figure class=\"table\"><table class=\"copy-paste-table\"><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>&nbsp;</td></tr></tbody></table></figure><p>after</p>"
         );
     }
 
@@ -3776,7 +3783,7 @@ two https://c.d"
         let mut typist = typist(cx);
         typist.type_text("gone");
         typist.press("secondary-a ctrl-alt-x");
-        assert_eq!(typist.outgoing().html(), "<s>gone</s>");
+        assert_eq!(typist.outgoing().html(), "<p><s>gone</s></p>");
         assert!(!format_bar_open(&mut typist));
     }
 
@@ -4165,7 +4172,7 @@ two https://c.d"
     #[gpui_kit::test]
     fn a_markdown_mode_edit_without_changes_keeps_bold(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<b>bold</b> word", "");
-        assert_eq!(html, "<b>bold</b> word");
+        assert_eq!(html, "<p><b>bold</b> word</p>");
     }
 
     #[gpui_kit::test]
@@ -4177,7 +4184,7 @@ two https://c.d"
         );
         assert_eq!(
             html,
-            "<b>bold</b> <i>soft</i> <s>old</s> <code>run</code> words"
+            "<p><b>bold</b> <i>soft</i> <s>old</s> <code>run</code> words</p>"
         );
     }
 
@@ -4185,13 +4192,13 @@ two https://c.d"
     fn a_markdown_mode_edit_keeps_links(cx: &mut TestAppContext) {
         let sent = r#"<a href="https://example.com">site</a> word"#;
         let html = saved_markdown_edit(cx, sent, "s");
-        assert_eq!(html, format!("{sent}s"));
+        assert_eq!(html, format!("<p>{sent}s</p>"));
     }
 
     #[gpui_kit::test]
     fn a_markdown_mode_edit_keeps_markers_inside_inline_code(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<code>**kwargs**</code> word", "s");
-        assert_eq!(html, "<code>**kwargs**</code> words");
+        assert_eq!(html, "<p><code>**kwargs**</code> words</p>");
     }
 
     #[gpui_kit::test]
@@ -4203,7 +4210,7 @@ two https://c.d"
     #[gpui_kit::test]
     fn a_markdown_mode_edit_keeps_quotes(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<blockquote>quote</blockquote>", "s");
-        assert_eq!(html, "<blockquote>quotes</blockquote>");
+        assert_eq!(html, "<blockquote><p>quotes</p></blockquote>");
     }
 
     #[gpui_kit::test]
@@ -4248,7 +4255,10 @@ two https://c.d"
                 "before\n```\nafter".to_owned(),
             ));
         typist.press("secondary-v");
-        assert_eq!(typist.outgoing().html(), "before<br>```<br>after");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p>before</p><p>```</p><p>after</p>"
+        );
     }
 
     #[gpui_kit::test]
@@ -4265,7 +4275,7 @@ two https://c.d"
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(mentions.len(), 1);
-        assert_eq!(html, r#"<b>bold</b> <at id="0">Mara Lindqvist</at>"#);
+        assert_eq!(html, r#"<p><b>bold</b> <at id="0">Mara Lindqvist</at></p>"#);
     }
 
     #[gpui_kit::test]
@@ -4277,7 +4287,7 @@ two https://c.d"
         assert_eq!(outgoing.images.len(), 1);
         assert_eq!(
             outgoing.html(),
-            r#"<b>bold</b> <img src="../hostedContents/1/$value">"#
+            r#"<p><b>bold</b> <img src="../hostedContents/1/$value"></p>"#
         );
     }
 
@@ -4286,14 +4296,14 @@ two https://c.d"
         let html = saved_markdown_edit(cx, "<b>bold</b> word", " _new_ [l](https://example.com) x");
         assert_eq!(
             html,
-            r#"<b>bold</b> word <i>new</i> <a href="https://example.com">l</a> x"#
+            r#"<p><b>bold</b> word <i>new</i> <a href="https://example.com">l</a> x</p>"#
         );
     }
 
     #[gpui_kit::test]
     fn a_markdown_mode_edit_keeps_literal_markers_in_bold(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<b>a **literal** b</b>", " _new_");
-        assert_eq!(html, "<b>a **literal** b <i>new</i></b>");
+        assert_eq!(html, "<p><b>a **literal** b <i>new</i></b></p>");
     }
 
     #[gpui_kit::test]
@@ -4324,7 +4334,7 @@ two https://c.d"
         assert_eq!(mentions.len(), 1);
         assert_eq!(
             html,
-            r#"<b>**literal**</b> hi <at id="0">Mara Lindqvist</at>"#
+            r#"<p><b>**literal**</b> hi <at id="0">Mara Lindqvist</at></p>"#
         );
     }
 
@@ -4340,7 +4350,7 @@ two https://c.d"
         typist.type_text("```**b**");
         let html = typist.outgoing().html();
         assert!(
-            html.ends_with("<code>**a**</code></pre><b>b</b>"),
+            html.ends_with("<code>**a**</code></pre><p><b>b</b></p>"),
             "{html:?}"
         );
     }
@@ -4360,7 +4370,7 @@ two https://c.d"
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(mentions.len(), 1);
-        assert_eq!(html, r#"<i>hi</i> <at id="0">Mara Lindqvist</at>"#);
+        assert_eq!(html, r#"<p><i>hi</i> <at id="0">Mara Lindqvist</at></p>"#);
     }
 
     #[gpui_kit::test]
@@ -4586,11 +4596,7 @@ two https://c.d"
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.outgoing().html(),
-            "<b>Created</b><ul><li>Agent: <code>AI__MCP__DEV</code></li></ul>\
-             <figure class=\"table\"><table class=\"copy-paste-table\"><thead>\
-             <tr><th>Check</th><th>Result</th></tr></thead><tbody>\
-             <tr><td>Sync</td><td>Ran <code>SV__X</code></td></tr>\
-             </tbody></table></figure>"
+            "<p><b>Created</b></p><ul><li>Agent: <code>AI__MCP__DEV</code></li></ul><figure class=\"table\"><table class=\"copy-paste-table\"><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody><tr><td>Sync</td><td>Ran <code>SV__X</code></td></tr></tbody></table></figure>"
         );
     }
 
@@ -4615,7 +4621,7 @@ two https://c.d"
         assert_eq!(outgoing.images.len(), 1);
         assert_eq!(
             outgoing.html(),
-            "x<b>see</b> <img src=\"../hostedContents/1/$value\">!y"
+            "<p>x<b>see</b> <img src=\"../hostedContents/1/$value\">!y</p>"
         );
     }
 
@@ -4786,7 +4792,7 @@ two https://c.d"
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"@Mara Lindqvist asked <at id="0">Mara Lindqvist</at>"#
+            r#"<p>@Mara Lindqvist asked <at id="0">Mara Lindqvist</at></p>"#
         );
         assert_eq!(placed.len(), 1);
     }
@@ -5303,7 +5309,7 @@ two https://c.d"
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.outgoing().html(),
-            "<b>bold</b><img src=\"../hostedContents/1/$value\">plain",
+            "<p><b>bold</b><img src=\"../hostedContents/1/$value\">plain</p>",
             "image immediately following <b>bold</b> must not be wrapped inside <b>"
         );
     }

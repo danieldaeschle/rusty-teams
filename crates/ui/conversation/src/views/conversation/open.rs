@@ -689,19 +689,16 @@ impl ConversationView {
         }
     }
     pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
-        self.highlighted_message = Some(key.clone());
+        self.highlighted_message = Some(key);
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.highlight_end = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(JUMP_HIGHLIGHT_PERIOD).await;
             this.update(cx, |this, cx| {
-                if this.highlighted_message.as_deref() == Some(key.as_str()) {
-                    this.highlighted_message = None;
-                    cx.notify();
-                }
+                this.highlighted_message = None;
+                cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
     /// What [`Self::open`] could not read without a session. Runs before anything marks the
     /// conversation read, so the unread line still finds its place.

@@ -68,9 +68,15 @@ search_page:
   to_day: "Até"
   type: "Tipo"
 settings:
+  files:
+    office: "Sempre abrir arquivos do Word, PowerPoint e Excel em"
+    office_detail: "Vale para este dispositivo. Pelo menu do arquivo ainda é possível abri-lo em outro lugar."
+    desktop_app: "Aplicativo da área de trabalho"
+    browser: "Navegador"
   search:
     no_results: Nenhuma configuração encontrada
   nav:
+    files: "Arquivos e links"
     general: Geral
     notifications: Notificações e atividade
     appearance: Aparência e acessibilidade
@@ -907,6 +913,20 @@ calls:
     repeat_daily: "Diariamente"
     repeat_weekdays: "De segunda a sexta"
     repeat_weekly: "Semanalmente"
+    repeat_monthly: "Mensalmente"
+    repeat_yearly: "Anualmente"
+    repeat_until: "Termina em"
+    repeat_no_end: "Sem data de término"
+    err_repeat_until: "A série não pode terminar antes da primeira reunião."
+    scheduler: "Agendador"
+    back_to_form: "Voltar"
+    required_people: "Participantes obrigatórios"
+    availability: "Disponibilidade"
+    suggestions: "Sugestões de horário"
+    suggestions_none: "Nenhum horário serve para todos"
+    suggestion_previous: "Sugestão anterior"
+    suggestion_next: "Próxima sugestão"
+    show_as_unknown: "Desconhecido"
     send_update: "Enviar atualização"
   model:
     respond: "Responder"

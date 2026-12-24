@@ -49,7 +49,7 @@ use crate::call::TileSize;
 use crate::call::side_panel::{
     dragged_side_panel_width, side_panel_resizable, side_panel_width, side_panels_inline,
 };
-use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
+use crate::call::{ActiveCall, CallKind, CallModel, ListedApp, Tile, TileState};
 use crate::emoticons::emoji_presentation;
 use crate::i18n::{tr, tr_args, tr_with};
 use crate::rows::reaction_glyph as chat_reaction_glyph;
@@ -88,6 +88,8 @@ const HEADER_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
 /// Outside full screen the title bar and the island padding sit around the header too.
 const HEADER_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
+pub const SHARE_APP_TAG: &str = "call/share-menu/app";
+const SHARE_APP_ICON: f32 = 14.;
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
 const THUMBNAIL_RADIUS: f32 = 6.;
@@ -878,49 +880,33 @@ pub(super) fn header_menu_max_height(window_height: f32, fullscreen: bool) -> f3
     (window_height - chrome - HEADER_MENU_RESERVED_HEIGHT).max(HEADER_MENU_FLOOR_HEIGHT)
 }
 
-fn share_items(
-    popup: PopupMenu,
-    app: &Entity<AppState>,
-    model: &CallModel,
-    window_height: f32,
-    fullscreen: bool,
-) -> PopupMenu {
-    let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
-    for item in share_switch_items(app) {
-        popup = popup.item(item);
-    }
-    popup = popup
-        .max_h(px(header_menu_max_height(window_height, fullscreen)))
-        .scrollable(true)
-        .separator();
+fn share_items(app: &Entity<AppState>, model: &CallModel) -> Vec<PopupMenuItem> {
+    let mut items: Vec<PopupMenuItem> = share_switch_items(app).into_iter().collect();
+    items.push(PopupMenuItem::separator());
     if model.uses_portal_picker() {
         let screen_app = app.clone();
         let window_app = app.clone();
-        return popup
-            .item(
-                PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
-                    move |_, window, cx| {
-                        start_share(
-                            &screen_app,
-                            ShareStart::Portal(ShareKind::Screen),
-                            window,
-                            cx,
-                        )
-                    },
-                ),
-            )
-            .item(
-                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(
-                    move |_, window, cx| {
-                        start_share(
-                            &window_app,
-                            ShareStart::Portal(ShareKind::Window),
-                            window,
-                            cx,
-                        )
-                    },
-                ),
-            );
+        items.extend([
+            PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
+                move |_, window, cx| {
+                    start_share(
+                        &screen_app,
+                        ShareStart::Portal(ShareKind::Screen),
+                        window,
+                        cx,
+                    )
+                },
+            ),
+            PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(move |_, window, cx| {
+                start_share(
+                    &window_app,
+                    ShareStart::Portal(ShareKind::Window),
+                    window,
+                    cx,
+                )
+            }),
+        ]);
+        return items;
     }
     let screens = model.screens();
     let single_screen = screens.len() == 1;
@@ -936,31 +922,31 @@ fn share_items(
         let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, window, cx| {
+        items.push(item.on_click(move |_, window, cx| {
             start_share(&app, ShareStart::Source(source.clone()), window, cx)
         }));
     }
-    popup = popup.separator().item(PopupMenuItem::label(tr(
+    items.push(PopupMenuItem::separator());
+    items.push(PopupMenuItem::label(tr(
         "calls.chrome.share_window_ellipsis",
     )));
     let windows = model.windows();
     if windows.is_empty() {
-        return popup.item(PopupMenuItem::new(tr("calls.chrome.no_windows")).disabled(true));
+        items.push(PopupMenuItem::new(tr("calls.chrome.no_windows")).disabled(true));
     }
     for source in windows {
         let label = source.label();
         let item = share_source_item(label, app, source, IconName::AppWindow, WINDOW_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(item.on_click(move |_, window, cx| {
+        items.push(item.on_click(move |_, window, cx| {
             start_share(&app, ShareStart::Source(source.clone()), window, cx)
         }));
     }
-    popup
+    items
 }
 
-/// The dropdown builds its items once per opening, before the thumbnails taken on opening
-/// arrive, so each item reads its thumbnail from the call when it is drawn.
+/// Previews and app names arrive after the item was built, so it reads them when it is drawn.
 fn share_source_item(
     label: String,
     app: &Entity<AppState>,
@@ -971,11 +957,12 @@ fn share_source_item(
     let app = app.clone();
     let source = source.clone();
     PopupMenuItem::element(move |_, cx| {
-        let thumbnail = app
-            .read(cx)
-            .call
-            .as_ref()
-            .and_then(|call| call.model.share_thumbnail(&source));
+        let model = app.read(cx).call.as_ref().map(|call| &call.model);
+        let thumbnail = model.and_then(|model| model.share_thumbnail(&source));
+        let shown_app = model
+            .filter(|_| source.kind == ShareKind::Window)
+            .and_then(|model| model.share_app(source.id))
+            .cloned();
         let preview = div()
             .debug_selector(|| SHARE_THUMBNAIL_TAG.into())
             .flex_none()
@@ -1005,8 +992,57 @@ fn share_source_item(
             .gap(px(12.))
             .items_center()
             .child(preview)
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(label.clone()))
+                    .children(shown_app.map(app_line)),
+            )
+            .id(("share-source", source.id))
+            .tooltip({
+                let label = label.clone();
+                move |window, cx| Tooltip::new(label.clone()).build(window, cx)
+            })
     })
+}
+
+/// The icon and name of the app under the title of its window.
+fn app_line(app: ListedApp) -> Div {
+    h_flex()
+        .debug_selector(|| SHARE_APP_TAG.into())
+        .gap(px(6.))
+        .items_center()
+        .text_size(theme::text_caption())
+        .text_color(theme::text_muted())
+        .children(app.icon.map(|icon| {
+            img(ImageSource::Render(icon))
+                .size(px(SHARE_APP_ICON))
+                .flex_none()
+        }))
+        .child(div().min_w_0().truncate().child(app.name))
+}
+
+/// The list is taken when the menu opens and comes a moment later.
+fn keep_share_items_current(
+    app: &Entity<AppState>,
+    mut listed: Vec<ShareSource>,
+    cx: &mut Context<PopupMenu>,
+) {
+    cx.observe(app, move |popup, app, cx| {
+        let items = {
+            let Some(call) = app.read(cx).call.as_ref() else {
+                return;
+            };
+            if call.model.share_sources == listed {
+                return;
+            }
+            listed.clone_from(&call.model.share_sources);
+            share_items(&app, &call.model)
+        };
+        popup.set_items(items, cx);
+    })
+    .detach();
 }
 
 fn share_button(
@@ -1057,7 +1093,14 @@ fn share_button(
                 return popup;
             };
             let window_height = f32::from(window.viewport_size().height);
-            share_items(popup, &app, &call.model, window_height, fullscreen)
+            let listed = call.model.share_sources.clone();
+            let items = share_items(&app, &call.model);
+            keep_share_items_current(&app, listed, cx);
+            let popup = popup
+                .min_w(px(SHARE_MENU_WIDTH))
+                .max_h(px(header_menu_max_height(window_height, fullscreen)))
+                .scrollable(true);
+            items.into_iter().fold(popup, PopupMenu::item)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1282,7 +1325,7 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
     Button::new("call-leave-menu")
         .ghost()
         .p_0()
-        .w(px(SPLIT_CHEVRON_WIDTH + 4.))
+        .w(px(SPLIT_CHEVRON_WIDTH))
         .h(px(LEAVE_HEIGHT))
         .rounded_r(px(LEAVE_RADIUS))
         .child(

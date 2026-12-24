@@ -410,10 +410,11 @@ pub(crate) mod frames {
         SettingsSection::Agents,
         "Agents pages carry their own PAGE_PADDING side inset, the body narrows its side padding to keep the text edge",
     )];
-    const SETTINGS_SECTIONS: [SettingsSection; 12] = [
+    const SETTINGS_SECTIONS: [SettingsSection; 13] = [
         SettingsSection::General,
         SettingsSection::Notifications,
         SettingsSection::Appearance,
+        SettingsSection::Files,
         SettingsSection::Chats,
         SettingsSection::Calls,
         SettingsSection::Calendar,
@@ -5881,6 +5882,33 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn header_buttons_and_their_arrows_are_large_enough_to_hit(cx: &mut TestAppContext) {
+        use crate::views::call_controls::{HEADER_CALL_OPTIONS_TAG, HEADER_CALL_TAG};
+        use crate::views::sidebar::NEW_ITEMS_TAG;
+        const SMALLEST: f32 = 24.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-mara".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(HEADER_CALL_TAG));
+        let mut bounds = |tag| visual.debug_bounds(tag).expect(tag);
+        for tag in [HEADER_CALL_TAG, HEADER_CALL_OPTIONS_TAG, NEW_ITEMS_TAG] {
+            let size = bounds(tag).size;
+            assert!(
+                size.width >= px(SMALLEST) && size.height >= px(SMALLEST),
+                "{tag}: {size:?}"
+            );
+        }
+        assert_eq!(
+            bounds(HEADER_CALL_TAG).size.height,
+            bounds(HEADER_CALL_OPTIONS_TAG).size.height
+        );
+    }
+
+    #[gpui_kit::test]
     fn the_progress_of_a_sync_moves_nothing_in_the_chat_list(cx: &mut TestAppContext) {
         use crate::views::sidebar::sync_line::{SYNC_LINE_TAG, SYNC_NOTE_TAG};
         const ROW: &str = "demo-chat-mara";
@@ -8116,11 +8144,6 @@ const STATE_RING_COLORS: &[&str] = &[
     "if state.failed",
 ];
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
-    (
-        "views/reaction_pills.rs",
-        "theme::accent().opacity(MINE_RING_ALPHA)",
-        "state signal (own reaction), a tinted ring that keeps the emoji readable on the pill",
-    ),
     (
         "notify/ring_view.rs",
         "theme::green()",

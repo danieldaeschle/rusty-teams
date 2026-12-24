@@ -11,7 +11,7 @@ use crate::theme;
 use crate::views::widgets::{icon, symbol};
 
 const BUTTON_HEIGHT: f32 = 30.;
-const CLOSE_SIZE: f32 = 24.;
+const CLOSE_SIZE: f32 = 28.;
 
 fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
     h_flex()

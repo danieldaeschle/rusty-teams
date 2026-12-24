@@ -68,9 +68,15 @@ search_page:
   to_day: "종료일"
   type: "유형"
 settings:
+  files:
+    office: "Word, PowerPoint 및 Excel 파일을 항상 여는 위치"
+    office_detail: "이 장치에 적용됩니다. 파일 메뉴에서 다른 곳에서도 열 수 있습니다."
+    desktop_app: "데스크톱 앱"
+    browser: "브라우저"
   search:
     no_results: "설정을 찾을 수 없습니다"
   nav:
+    files: "파일 및 링크"
     general: "일반"
     notifications: "알림 및 활동"
     appearance: "모양 및 접근성"
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "매일"
     repeat_weekdays: "평일"
     repeat_weekly: "매주"
+    repeat_monthly: "매월"
+    repeat_yearly: "매년"
+    repeat_until: "종료일"
+    repeat_no_end: "종료일 없음"
+    err_repeat_until: "되풀이는 첫 모임 전에 끝날 수 없습니다."
+    scheduler: "일정 관리"
+    back_to_form: "뒤로"
+    required_people: "필수 참석자"
+    availability: "가능 여부"
+    suggestions: "시간 제안"
+    suggestions_none: "모두에게 맞는 시간이 없습니다"
+    suggestion_previous: "이전 제안"
+    suggestion_next: "다음 제안"
+    show_as_unknown: "알 수 없음"
   model:
     respond: "응답"
     size_small: "작게"

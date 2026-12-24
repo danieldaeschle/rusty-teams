@@ -513,7 +513,7 @@ mod tests {
 
     fn literal_tr_keys(source: &str) -> Vec<String> {
         let mut keys = Vec::new();
-        for call in ["tr(", "tr_with(", "tr_args("] {
+        for call in ["tr(", "tr_with(", "tr_args(", "tr_shortcut("] {
             for (start, _) in source.match_indices(call) {
                 let preceded_by_identifier = source[..start]
                     .chars()

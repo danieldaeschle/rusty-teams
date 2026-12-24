@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -105,7 +106,7 @@ use crate::image_view_gallery::{
     GalleryItem, PictureFile, ViewerRequest, collect_gallery, position_of, video_clip_request,
     viewer_time_label,
 };
-use crate::notice::short_error;
+use crate::notice::{error_details, short_error};
 use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
@@ -169,6 +170,7 @@ const TYPING_SIDE_INSET: f32 = 20.;
 const COMPOSER_TOP_GAP: f32 = 16.;
 const TYPING_TOP_GAP: f32 = 16.;
 const TYPING_BOTTOM_GAP: f32 = 8.;
+const TYPING_ROOM: f32 = TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP;
 pub const TYPING_TAG: &str = "shell/islands/main/typing";
 const TYPING_DOT_SIZE: f32 = 5.;
 const TYPING_DOT_COUNT: usize = 3;
@@ -370,7 +372,7 @@ pub struct ConversationView {
     context_serial: u64,
     timeline_bounds: TimelineBounds,
     post_message_bounds: PostMessageBounds,
-    typing_offset: Cell<f32>,
+    typing_offset: Rc<Cell<f32>>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
@@ -384,6 +386,7 @@ pub struct ConversationView {
     picker: Entity<ReactionPicker>,
     reaction_details: Option<ReactionDetails>,
     highlighted_message: Option<String>,
+    highlight_end: Option<Task<()>>,
     fetched_jump: Option<String>,
     loading_post: Option<String>,
     pin_index: usize,
@@ -1093,7 +1096,7 @@ impl ConversationView {
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
             post_message_bounds: PostMessageBounds::default(),
-            typing_offset: Cell::new(TYPING_BOTTOM_GAP),
+            typing_offset: Rc::new(Cell::new(TYPING_BOTTOM_GAP)),
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
@@ -1106,6 +1109,7 @@ impl ConversationView {
             picker,
             reaction_details: None,
             highlighted_message: None,
+            highlight_end: None,
             fetched_jump: None,
             loading_post: None,
             pin_index: 0,
@@ -2111,6 +2115,13 @@ impl Render for ConversationView {
             0.
         };
         let free_writing_floats = floating_free_writing.is_some();
+        let typing_line = self.render_typing_line(cx);
+        if typing_line.is_none()
+            && clear_typing_place(&self.typing_measure, &self.typing_pulse, window)
+        {
+            self.appear_tracker
+                .take_over_room(TYPING_ROOM - COMPOSER_TOP_GAP, Instant::now());
+        }
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {
@@ -2133,21 +2144,6 @@ impl Render for ConversationView {
         let timeline_top_inset = pin_banner_inset(pin_banner.is_some());
         let comfy = self.app.read(cx).account_chat_settings().message_density
             != teams_core::MessageDensity::Compact;
-        let typing_line = self.render_typing_line(cx);
-        if typing_line.is_none() {
-            clear_typing_place(&self.typing_measure, &self.typing_pulse, window);
-        }
-        let typing_offset = {
-            let scroller = self.scroller.read(cx);
-            let last_row = scroller.item_count().checked_sub(1);
-            let offset = typing_bottom_offset(
-                self.timeline_bounds.get(),
-                last_row.and_then(|index| scroller.item_bounds(index)),
-                self.typing_offset.get(),
-            );
-            self.typing_offset.set(offset);
-            offset
-        };
         // The main window opens the place of a quote itself, with its history.
         let quote_jump = self.pinned.then(|| {
             let view = cx.weak_entity();
@@ -2290,7 +2286,7 @@ impl Render for ConversationView {
         })
         .with_list_style(StyleRefinement::default().pb(px(floating_bar_space
             + if typing_line.is_some() {
-                TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP
+                TYPING_ROOM
             } else if in_feed {
                 0.
             } else {
@@ -2336,7 +2332,21 @@ impl Render for ConversationView {
                     .text_xs()
                     .bg(theme::amber().opacity(0.15))
                     .text_color(theme::amber())
-                    .child(div().flex_1().min_w_0().child(notice.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(SelectableText::new("conversation-notice", notice.clone())),
+                    )
+                    .children(error_details(notice).map(|details| {
+                        Button::new("copy-notice")
+                            .ghost()
+                            .compact()
+                            .label(tr("common.copy"))
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
+                            })
+                    }))
                     .when(sync_failed, |bar| {
                         bar.child(
                             Button::new("retry-fetch")
@@ -2420,12 +2430,12 @@ impl Render for ConversationView {
                             .child(runway(bar, comfy))
                     }))
                     .children(typing_line.map(|line| {
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom(px(typing_offset))
-                            .child(runway(line, comfy))
+                        under_last_row(
+                            runway(line, comfy).into_any_element(),
+                            self.timeline_bounds.clone(),
+                            self.scroller.clone(),
+                            self.typing_offset.clone(),
+                        )
                     }))
                     .when(feed_scrolled, |timeline| {
                         timeline.child(
@@ -2534,6 +2544,36 @@ pub fn hosted_conversation(conversation: Entity<ConversationView>, cx: &App) -> 
         .child(pulse)
 }
 
+/// Places the typing bubble after the rows were laid out, so it moves in the same frame as they do.
+fn under_last_row(
+    mut line: AnyElement,
+    timeline: Rc<Cell<Option<Bounds<Pixels>>>>,
+    scroller: Entity<MessageScrollerState>,
+    offset: Rc<Cell<f32>>,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let last_row = {
+                let scroller = scroller.read(cx);
+                let last = scroller.item_count().checked_sub(1);
+                last.and_then(|index| scroller.item_bounds(index))
+            };
+            offset.set(typing_bottom_offset(timeline.get(), last_row, offset.get()));
+            let space = size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::MinContent,
+            );
+            let height = line.layout_as_root(space, window, cx).height;
+            let top = bounds.bottom() - px(offset.get()) - height;
+            line.prepaint_at(point(bounds.left(), top), window, cx);
+            line
+        },
+        |_, mut line, window, cx| line.paint(window, cx),
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Right under the last row like one more message; once that row scrolls below the view it sticks above the composer.
 /// A row added or replaced since the last frame has no bounds yet, so the bubble keeps its previous place.
 fn typing_bottom_offset(
@@ -2573,15 +2613,29 @@ struct TypingPulse {
 
 impl Render for TypingPulse {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .absolute()
-            .when_some(self.measure.place.get(), |dot, slot| {
-                dot.left(px(slot.x))
-                    .top(px(slot.y))
-                    .w(px(slot.w))
-                    .h(px(slot.h))
-                    .child(typing_dots())
-            })
+        // The conversation is laid out before this view, so the place read here is the one of
+        // the same frame.
+        let measure = self.measure.clone();
+        canvas(
+            move |_, window, cx| {
+                let (origin, slot) = measure.origin.get().zip(measure.place.get())?;
+                let mut dots = typing_dots().into_any_element();
+                dots.prepaint_as_root(
+                    origin + point(px(slot.x), px(slot.y)),
+                    size(px(slot.w), px(slot.h)).into(),
+                    window,
+                    cx,
+                );
+                Some(dots)
+            },
+            |_, dots, window, cx| {
+                if let Some(mut dots) = dots {
+                    dots.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .size_0()
     }
 }
 
@@ -2618,14 +2672,20 @@ fn slot_changed(prev: Option<TypingSlot>, next: TypingSlot) -> bool {
 
 /// Drops the dots. The pulse is a sibling, so clearing the slot during this
 /// render does not repaint it unless something notifies that view.
-fn clear_typing_place(measure: &TypingMeasure, pulse: &Entity<TypingPulse>, window: &mut Window) {
+/// Says whether there were any.
+fn clear_typing_place(
+    measure: &TypingMeasure,
+    pulse: &Entity<TypingPulse>,
+    window: &mut Window,
+) -> bool {
     if measure.place.take().is_none() {
-        return;
+        return false;
     }
     let pulse = pulse.clone();
     window.on_next_frame(move |_, cx| {
         pulse.update(cx, |_, cx| cx.notify());
     });
+    true
 }
 
 /// Invisible stand-in for the dots. Records where they sit so [`TypingPulse`]
@@ -3717,7 +3777,7 @@ mod tests {
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at>"#
+            r#"<p>@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#
         );
         assert_eq!(placed.len(), 2);
         for (id, user) in ["U1", "U2"].into_iter().enumerate() {
@@ -3738,7 +3798,10 @@ mod tests {
             window.press("backspace", cx);
         });
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"@Ada asked <at id="0">Ada</at> and @Bo asked"#);
+        assert_eq!(
+            html,
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked</p>"#
+        );
         assert_eq!(outgoing.mentions.len(), 1);
         assert_eq!(placed.len(), 1);
         assert_eq!(
@@ -3952,7 +4015,7 @@ mod tests {
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"Ask <at id="0">Ada</at> in <at id="1">General</at> again"#
+            r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at> again</p>"#
         );
         assert_eq!(placed.len(), 2);
         assert_eq!(
@@ -4138,7 +4201,7 @@ mod tests {
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+            r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#
         );
         assert_eq!(placed.len(), 2);
         assert_eq!(

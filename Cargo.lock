@@ -1664,6 +1664,7 @@ dependencies = [
  "wgpu",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "x11rb",
  "zbus 5.19.0",
  "zune-core 0.5.5",
  "zune-jpeg 0.5.17",

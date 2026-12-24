@@ -7,6 +7,7 @@ pub mod new_meeting_dialog;
 pub mod out_of_office_dialog;
 pub mod profile_card;
 pub mod room_field;
+pub mod scheduler;
 pub mod search_page;
 mod search_page_filters;
 pub mod switcher;

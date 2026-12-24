@@ -17,6 +17,10 @@ const ACTIVITY_SETTINGS: &str = "activityGenerationSettings";
 const EMAIL_SETTINGS: &str = "emailSettings";
 const CHAT_SETTINGS: &str = "chatSettings";
 const SELECTED_PRESET_FIELD: &str = "selectedPreset";
+/// The last choice in the menu of a 1:1 chat's call button.
+const HEADER_CALL_FIELD: &str = "mruChatHeaderCallOption";
+const VIDEO_CALL: &str = "VIDEO_CALL";
+const VOICE_CALL: &str = "VOICE_CALL";
 const MEETING_CHAT_FIELD: &str = "meetingChatNotification";
 const SHOW_PREVIEW_FIELD: &str = "ShowPreviewInToasts";
 const CHAT_MESSAGES_FIELD: &str = "Chat";
@@ -236,6 +240,7 @@ pub struct ChatAccountSettings {
     pub message_density: MessageDensity,
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
+    pub calls_with_video: bool,
     pub notifications: NotificationAccountSettings,
 }
 
@@ -246,6 +251,7 @@ impl Default for ChatAccountSettings {
             message_density: MessageDensity::default(),
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
+            calls_with_video: false,
             notifications: NotificationAccountSettings::default(),
         }
     }
@@ -257,6 +263,7 @@ pub enum ChatSettingChange {
     MessageDensity(MessageDensity),
     EnterKey(EnterKeyBehavior),
     UpArrow(UpArrowBehavior),
+    CallsWithVideo(bool),
     Preset(NotificationPreset),
     ChatMessages(ActivityAlert),
     PersonalMentions(ActivityAlert),
@@ -315,6 +322,8 @@ impl ChatSettingsDocument {
             up_arrow: text_at(&personal, &[MESSAGING_SETTINGS, UP_ARROW_FIELD])
                 .and_then(UpArrowBehavior::from_property)
                 .unwrap_or(defaults.up_arrow),
+            calls_with_video: text_at(&personal, &[CHAT_SETTINGS, HEADER_CALL_FIELD])
+                == Some(VIDEO_CALL),
             notifications: notification_settings(&personal),
         }
     }
@@ -468,6 +477,12 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             MESSAGING_SETTINGS,
             UP_ARROW_FIELD,
             json!(behavior.property_value()),
+        ),
+        ChatSettingChange::CallsWithVideo(video) => set_field(
+            personal,
+            CHAT_SETTINGS,
+            HEADER_CALL_FIELD,
+            json!(if video { VIDEO_CALL } else { VOICE_CALL }),
         ),
         ChatSettingChange::Preset(preset) => {
             personal.insert(
@@ -681,6 +696,25 @@ mod tests {
                 "selectedPreset": 1,
             })
         );
+    }
+
+    #[test]
+    fn the_call_choice_is_read_and_written_like_teams() {
+        let mut document = ChatSettingsDocument::from_properties(&json!({
+            "userPersonalSettings": "{\"chatSettings\":{\"meetingChatNotification\":\"Mute\"}}"
+        }));
+        assert!(!document.settings().calls_with_video);
+        let (_, value) = document.apply(ChatSettingChange::CallsWithVideo(true));
+        assert_eq!(
+            parsed(value.as_str().unwrap()),
+            json!({"chatSettings": {
+                "meetingChatNotification": "Mute",
+                "mruChatHeaderCallOption": "VIDEO_CALL",
+            }})
+        );
+        assert!(document.settings().calls_with_video);
+        document.apply(ChatSettingChange::CallsWithVideo(false));
+        assert!(!document.settings().calls_with_video);
     }
 
     #[test]

@@ -589,6 +589,18 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn mail_of(&self, invitee: &Invitee) -> Option<String> {
+        if invitee.mail.is_some() {
+            return invitee.mail.clone();
+        }
+        let session = self.engine()?.session();
+        graph::Graph::new(session)
+            .user_mail(&invitee.user_id)
+            .await
+            .ok()
+            .flatten()
+    }
+
     pub async fn time_zone_name(&self, mail: &str) -> Option<String> {
         let session = self.engine()?.session();
         graph::Graph::new(session)

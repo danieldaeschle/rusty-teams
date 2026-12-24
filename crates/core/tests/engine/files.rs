@@ -264,7 +264,7 @@ async fn an_edit_keeps_the_images_and_files_of_the_original() {
         .into_iter()
         .find(|call| call.starts_with("edit"))
         .unwrap();
-    assert!(call.contains("new<p><img src=\"https://graph.microsoft.com/"));
+    assert!(call.contains("<p>new</p><p><img src=\"https://graph.microsoft.com/"));
     let extras = fake.extras_sent.lock().unwrap();
     assert_eq!(extras[0].files[0].attachment_id, "G1");
     assert_eq!(extras[0].files[0].content_url, "https://x/a.pdf");
@@ -437,7 +437,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
     );
     let posts = fake.chatsvc_posts.lock().unwrap();
     assert!(posts[0].1.contains("0-ams"));
-    assert_eq!(posts[1].1, "plain");
+    assert_eq!(posts[1].1, "<p>plain</p>");
 }
 #[tokio::test]
 async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {

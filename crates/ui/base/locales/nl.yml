@@ -34,9 +34,15 @@ notice:
   refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
   refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
 settings:
+  files:
+    office: "Word-, PowerPoint- en Excel-bestanden altijd openen in"
+    office_detail: "Geldt voor dit apparaat. Via het menu van een bestand kan het ook ergens anders."
+    desktop_app: "Bureaublad-app"
+    browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
   nav:
+    files: "Bestanden en koppelingen"
     general: Algemeen
     notifications: Meldingen en activiteit
     appearance: Uiterlijk en toegankelijkheid

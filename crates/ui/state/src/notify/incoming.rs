@@ -6,6 +6,7 @@ use teams_core::GroupMentionKind;
 
 use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
+use app_ui_kit::search_filters::same_user;
 
 const RECENT_WINDOW: usize = 20;
 /// How long a chat the chat list did not know yet keeps its messages waiting, and how old a
@@ -439,7 +440,8 @@ pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> b
     };
     teams_core::mentions(record)
         .iter()
-        .any(|mention| mention.user_id.as_deref() == Some(me))
+        .filter_map(|mention| mention.user_id.as_deref())
+        .any(|mentioned| same_user(mentioned, me))
 }
 
 pub fn preview_of(record: &MessageRecord) -> Preview {

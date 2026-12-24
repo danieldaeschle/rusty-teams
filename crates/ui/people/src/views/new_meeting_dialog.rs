@@ -15,7 +15,9 @@ use gpui_kit::*;
 
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick};
 use super::room_field::RoomField;
+use super::scheduler::{Scheduler, TimeChanged};
 use crate::app_state::AppState;
+use crate::call::scheduler::{LaneKind, LaneOwner};
 use crate::call::{
     FormValues, Invitee, MeetingEdit, all_day_window, default_window, draft_from_form, edit_for,
     form_window, only_optional,
@@ -25,6 +27,7 @@ use crate::theme;
 
 pub const NEW_MEETING_SEND_TAG: &str = "new-meeting/send";
 const DIALOG_WIDTH: f32 = 520.;
+const SCHEDULER_WIDTH: f32 = 980.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
 pub const DATE_FORMAT: &str = "%a, %b %-d, %Y";
@@ -42,6 +45,8 @@ const DEFAULT_REMINDER: EventReminder = EventReminder::MinutesBefore(15);
 /// The choices of the Reminder menu in Teams, in minutes before the start.
 const REMINDER_MINUTES: [u32; 9] = [0, 5, 15, 30, HOUR, 2 * HOUR, 12 * HOUR, DAY, 7 * DAY];
 pub const ALL_DAY_TAG: &str = "new-meeting/all-day";
+pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
+pub const REPEAT_UNTIL_TAG: &str = "new-meeting/repeat-until";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
 
@@ -57,12 +62,15 @@ struct MeetingForm {
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
     repeat: Repeat,
+    /// Empty for a series without an end.
+    until: Entity<DatePickerState>,
     /// `None` until the user picks one.
     show_as: Option<ShowAs>,
     edit: Option<MeetingEdit>,
     options: EventOptions,
     /// Only Outlook has categories.
     saves_to_outlook: bool,
+    scheduler: Option<Entity<Scheduler>>,
     error: Option<String>,
     sending: bool,
     _subscriptions: Vec<Subscription>,
@@ -94,6 +102,7 @@ impl MeetingForm {
             picker.set_date(start_moment.date(), window, cx);
             picker
         });
+        let until = cx.new(|cx| DatePickerState::new(window, cx).date_format(DATE_FORMAT));
         let start = cx.new(|cx| {
             let mut field = TimeFieldState::new(window, cx);
             field.set_time(start_moment.time(), window, cx);
@@ -154,6 +163,7 @@ impl MeetingForm {
             room,
             details,
             repeat: Repeat::Never,
+            until,
             show_as: None,
             edit: None,
             options: EventOptions {
@@ -161,6 +171,7 @@ impl MeetingForm {
                 ..EventOptions::default()
             },
             saves_to_outlook,
+            scheduler: None,
             error: None,
             sending: false,
             _subscriptions: subscriptions,
@@ -190,6 +201,51 @@ impl MeetingForm {
             room.set_people(people, cx);
             room.set_window(window, cx);
         });
+        if let Some(scheduler) = &self.scheduler {
+            let owners = self.lane_owners(cx);
+            scheduler.update(cx, |scheduler, cx| scheduler.set_owners(owners, cx));
+        }
+    }
+
+    /// Everybody whose day the Scheduler shows, the user first.
+    fn lane_owners(&self, cx: &App) -> Vec<LaneOwner> {
+        let required = invitees(self.people.read(cx));
+        let optional = only_optional(invitees(self.optional.read(cx)), &required);
+        let me = Invitee {
+            user_id: String::new(),
+            name: tr("common.you"),
+            mail: Some(self.state.read(cx).own_email.clone()),
+        };
+        let rooms = self.room.read(cx).picked().iter().map(|room| Invitee {
+            user_id: String::new(),
+            name: room.name.clone(),
+            mail: Some(room.address.clone()),
+        });
+        let lane = |kind| move |invitee| LaneOwner { kind, invitee };
+        std::iter::once(me)
+            .chain(required)
+            .map(lane(LaneKind::Required))
+            .chain(optional.into_iter().map(lane(LaneKind::Optional)))
+            .chain(rooms.map(lane(LaneKind::Room)))
+            .collect()
+    }
+
+    fn open_scheduler(&mut self, cx: &mut Context<Self>) {
+        let owners = self.lane_owners(cx);
+        let (state, date) = (self.state.clone(), self.date.clone());
+        let (start, end) = (self.start.clone(), self.end.clone());
+        let scheduler = cx.new(|cx| Scheduler::new(state, date, start, end, owners, cx));
+        self._subscriptions
+            .push(cx.subscribe(&scheduler, |form, _, _: &TimeChanged, cx| {
+                form.check_rooms(cx)
+            }));
+        self.scheduler = Some(scheduler);
+        cx.notify();
+    }
+
+    fn close_scheduler(&mut self, cx: &mut Context<Self>) {
+        self.scheduler = None;
+        cx.notify();
     }
 
     fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
@@ -276,7 +332,12 @@ impl MeetingForm {
             optional_people: invitees(self.optional.read(cx)),
             rooms: self.room.read(cx).picked().to_vec(),
             location: self.room.read(cx).typed_location(cx),
-            options: self.options.clone(),
+            options: EventOptions {
+                repeat_until: (self.repeat != Repeat::Never)
+                    .then(|| self.until.read(cx).date().start())
+                    .flatten(),
+                ..self.options.clone()
+            },
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
         let draft = match &self.edit {
@@ -388,11 +449,24 @@ fn repeat_label(repeat: Repeat) -> String {
         Repeat::Daily => "calls.meeting.repeat_daily",
         Repeat::Weekdays => "calls.meeting.repeat_weekdays",
         Repeat::Weekly => "calls.meeting.repeat_weekly",
+        Repeat::Monthly => "calls.meeting.repeat_monthly",
+        Repeat::Yearly => "calls.meeting.repeat_yearly",
     })
 }
 
 impl Render for MeetingForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(scheduler) = self.scheduler.clone() {
+            return v_flex().gap(px(FIELD_GAP)).child(scheduler).child(
+                h_flex().child(
+                    Button::new("meeting-scheduler-back")
+                        .debug_selector(|| SCHEDULER_TAG.into())
+                        .icon(IconName::ArrowLeft)
+                        .label(tr("calls.meeting.back_to_form"))
+                        .on_click(cx.listener(|form, _, _, cx| form.close_scheduler(cx))),
+                ),
+            );
+        }
         let repeat_form = cx.entity();
         let show_as_form = repeat_form.clone();
         let current_repeat = self.repeat;
@@ -586,6 +660,19 @@ impl Render for MeetingForm {
                         )
                     }),
             )
+            .when(!all_day, |form| {
+                form.child(
+                    h_flex().child(
+                        Button::new("meeting-scheduler")
+                            .debug_selector(|| SCHEDULER_TAG.into())
+                            .ghost()
+                            .small()
+                            .icon(IconName::CalendarClock)
+                            .label(tr("calls.meeting.scheduler"))
+                            .on_click(cx.listener(|form, _, _, cx| form.open_scheduler(cx))),
+                    ),
+                )
+            })
             .child(labeled(
                 &tr("calls.meeting.location"),
                 div()
@@ -603,6 +690,19 @@ impl Render for MeetingForm {
                     })
                     .child(labeled(&tr("calls.meeting.show_as"), show_as_button)),
             )
+            .when(self.repeat != Repeat::Never, |form| {
+                form.child(
+                    div()
+                        .debug_selector(|| REPEAT_UNTIL_TAG.into())
+                        .w(px(OPTION_WIDTH))
+                        .child(labeled(
+                            &tr("calls.meeting.repeat_until"),
+                            DatePicker::new(&self.until)
+                                .cleanable(true)
+                                .placeholder(tr("calls.meeting.repeat_no_end")),
+                        )),
+                )
+            })
             .child(
                 h_flex()
                     .debug_selector(|| "new-meeting/more-options".into())
@@ -816,7 +916,11 @@ fn open_meeting_form(
             } else {
                 tr("calls.meeting.new_title")
             })
-            .w(px(DIALOG_WIDTH))
+            .w(px(if form.read(cx).scheduler.is_some() {
+                SCHEDULER_WIDTH
+            } else {
+                DIALOG_WIDTH
+            }))
             .keyboard(!updating)
             .overlay_closable(!updating)
             .close_button(!updating)
@@ -841,7 +945,7 @@ mod tests {
 
     use super::{
         ADD_OPTIONAL_TAG, ALL_DAY_TAG, CATEGORY_TAG, MeetingForm, Pick, REMINDER_MINUTES,
-        reminder_label,
+        SCHEDULER_TAG, reminder_label,
     };
     use crate::app_state::{AppState, Mode};
 
@@ -892,6 +996,36 @@ mod tests {
                 "1 week before",
             ]
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_scheduler_moves_the_time_of_the_form(cx: &mut TestAppContext) {
+        use crate::views::scheduler::{SCHEDULER_BLOCK_TAG, SCHEDULER_NEXT_TAG};
+        let (mut visual, form) = open(cx);
+        let times = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let time = |field: &Entity<_>| {
+                    let field: &super::TimeFieldState = field.read(cx);
+                    field.time().format("%H:%M").to_string()
+                };
+                (time(&form.start), time(&form.end))
+            })
+        };
+        click(&mut visual, SCHEDULER_TAG);
+        let block = visual.debug_bounds(SCHEDULER_BLOCK_TAG).expect("block");
+        visual.simulate_mouse_down(
+            block.center(),
+            gpui_kit::MouseButton::Left,
+            Modifiers::default(),
+        );
+        let later = block.center() + gpui_kit::point(gpui_kit::px(56.), gpui_kit::px(0.));
+        visual.simulate_mouse_move(later, gpui_kit::MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(later, gpui_kit::MouseButton::Left, Modifiers::default());
+        assert_eq!(times(&visual), ("13:00".to_owned(), "13:30".to_owned()));
+
+        assert!(visual.debug_bounds(SCHEDULER_NEXT_TAG).is_some());
+        click(&mut visual, SCHEDULER_TAG);
+        assert!(visual.debug_bounds(SCHEDULER_BLOCK_TAG).is_none(), "back");
     }
 
     #[gpui_kit::test]

@@ -13,6 +13,7 @@ pub use oauth::{
     refresh_access_token,
 };
 pub use parse::{parse_calendar_list, parse_google_events};
+pub(crate) use write::rrule_until;
 pub use write::{
     GoogleEventDraft, google_event_body, google_rsvp_query, google_rsvp_status, rrule_for_repeat,
 };

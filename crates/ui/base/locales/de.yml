@@ -68,9 +68,15 @@ search_page:
   to_day: "Bis"
   type: "Typ"
 settings:
+  files:
+    office: "Word-, PowerPoint- und Excel-Dateien immer öffnen in"
+    office_detail: "Gilt für dieses Gerät. Über das Menü einer Datei geht es weiterhin auch woanders."
+    desktop_app: "Desktop-App"
+    browser: "Browser"
   search:
     no_results: Keine Einstellungen gefunden
   nav:
+    files: "Dateien und Links"
     general: Allgemein
     notifications: Benachrichtigungen und Aktivität
     appearance: Darstellung und Barrierefreiheit
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "Täglich"
     repeat_weekdays: "Werktags"
     repeat_weekly: "Wöchentlich"
+    repeat_monthly: "Monatlich"
+    repeat_yearly: "Jährlich"
+    repeat_until: "Endet am"
+    repeat_no_end: "Kein Enddatum"
+    err_repeat_until: "Die Serie darf nicht vor der ersten Besprechung enden."
+    scheduler: "Terminplaner"
+    back_to_form: "Zurück"
+    required_people: "Erforderliche Teilnehmer"
+    availability: "Verfügbarkeit"
+    suggestions: "Zeitvorschläge"
+    suggestions_none: "Keine Zeit passt für alle"
+    suggestion_previous: "Vorheriger Vorschlag"
+    suggestion_next: "Nächster Vorschlag"
+    show_as_unknown: "Unbekannt"
   model:
     respond: "Antworten"
     size_small: "Klein"

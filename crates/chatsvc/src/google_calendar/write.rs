@@ -11,6 +11,7 @@ pub struct GoogleEventDraft {
     pub local: Option<LocalTimes>,
     /// The event covers whole days, `start` and `end` are UTC midnights of its dates.
     pub all_day: bool,
+    pub repeat_until: Option<chrono::NaiveDate>,
     pub attendees: Vec<Attendee>,
     pub optional_attendees: Vec<Attendee>,
     pub details: String,
@@ -51,6 +52,7 @@ impl From<&NewEvent> for GoogleEventDraft {
                 .filter(|_| !event.options.all_day)
                 .and_then(|iana_zone| local_times(event, iana_zone)),
             all_day: event.options.all_day,
+            repeat_until: event.options.repeat_until,
             optional_attendees: event.optional_attendees.clone(),
             attendees: event
                 .attendees
@@ -106,7 +108,26 @@ pub fn rrule_for_repeat(repeat: Repeat, start: chrono::NaiveDateTime) -> Option<
             };
             Some(format!("RRULE:FREQ=WEEKLY;BYDAY={day}"))
         }
+        Repeat::Monthly => Some(format!("RRULE:FREQ=MONTHLY;BYMONTHDAY={}", start.day())),
+        Repeat::Yearly => Some("RRULE:FREQ=YEARLY".to_owned()),
     }
+}
+
+/// The `UNTIL` part that ends a series after its last day. With times it has to be in UTC: half a
+/// day after the last start still is before the next one, also when the clocks change.
+pub(crate) fn rrule_until(
+    first_start: chrono::DateTime<chrono::Utc>,
+    all_day: bool,
+    until: Option<chrono::NaiveDate>,
+) -> String {
+    let Some(until) = until else {
+        return String::new();
+    };
+    if all_day {
+        return format!(";UNTIL={}", until.format("%Y%m%d"));
+    }
+    let last = until.and_time(first_start.time()) + chrono::Duration::hours(12);
+    format!(";UNTIL={}Z", last.format("%Y%m%dT%H%M%S"))
 }
 
 pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
@@ -205,7 +226,8 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
         body["extendedProperties"] = json!({"private": {SHARED_UID_PROPERTY: uid}});
     }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, series_start) {
-        body["recurrence"] = json!([rrule]);
+        let until = rrule_until(draft.start, draft.all_day, draft.repeat_until);
+        body["recurrence"] = json!([rrule + &until]);
     }
     body
 }
@@ -237,6 +259,7 @@ mod tests {
                 .unwrap(),
             local: None,
             all_day: false,
+            repeat_until: None,
             optional_attendees: Vec::new(),
             attendees: vec![Attendee {
                 name: "Mara".into(),
@@ -267,6 +290,26 @@ mod tests {
         assert_eq!(events[0].ical_uid.as_deref(), Some("outlook-uid"));
         let plain = google_event_body(&draft(Repeat::Never));
         assert!(plain.get("extendedProperties").is_none());
+    }
+
+    #[test]
+    fn a_series_ends_after_its_last_day() {
+        let ending = |repeat, all_day| {
+            let body = google_event_body(&GoogleEventDraft {
+                all_day,
+                repeat_until: chrono::NaiveDate::from_ymd_opt(2027, 1, 31),
+                ..draft(repeat)
+            });
+            body["recurrence"][0].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            ending(Repeat::Daily, true),
+            "RRULE:FREQ=DAILY;UNTIL=20270131"
+        );
+        assert_eq!(
+            ending(Repeat::Monthly, false),
+            "RRULE:FREQ=MONTHLY;BYMONTHDAY=11;UNTIL=20270131T210000Z"
+        );
     }
 
     #[test]

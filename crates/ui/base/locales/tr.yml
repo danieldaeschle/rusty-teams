@@ -68,9 +68,15 @@ search_page:
   to_day: "Bitiş"
   type: "Tür"
 settings:
+  files:
+    office: "Word, PowerPoint ve Excel dosyalarını her zaman şurada aç"
+    office_detail: "Bu cihaz için geçerlidir. Dosyanın menüsünden başka yerde de açılabilir."
+    desktop_app: "Masaüstü uygulaması"
+    browser: "Tarayıcı"
   search:
     no_results: Ayar bulunamadı
   nav:
+    files: "Dosyalar ve bağlantılar"
     general: Genel
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik
@@ -908,6 +914,20 @@ calls:
     repeat_daily: Her gün
     repeat_weekdays: Hafta içi her gün
     repeat_weekly: Her hafta
+    repeat_monthly: "Her ay"
+    repeat_yearly: "Her yıl"
+    repeat_until: "Bitiş tarihi"
+    repeat_no_end: "Bitiş tarihi yok"
+    err_repeat_until: "Seri, ilk toplantıdan önce bitemez."
+    scheduler: "Zamanlayıcı"
+    back_to_form: "Geri"
+    required_people: "Gerekli katılımcılar"
+    availability: "Uygunluk"
+    suggestions: "Saat önerileri"
+    suggestions_none: "Herkese uyan bir saat yok"
+    suggestion_previous: "Önceki öneri"
+    suggestion_next: "Sonraki öneri"
+    show_as_unknown: "Bilinmiyor"
   model:
     respond: Yanıtla
     size_small: Küçük

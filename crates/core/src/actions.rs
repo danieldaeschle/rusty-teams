@@ -7,13 +7,13 @@ use graph::{
 use store::{ChatRecord, MessageRecord};
 
 use crate::avatars::GroupPicture;
+use crate::draft::sent_html;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
 use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
 use crate::hidden_chats::cleared_until_ms;
 use crate::links::LinkPreview;
 use crate::mapping::message_record;
-use crate::markdown::markdown_to_html;
 use crate::mentions::{MentionInput, apply_mentions, ensure_allowed_in_chat};
 use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
@@ -52,7 +52,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         self.send_message_with_extras(
             conversation_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             thread_root_id,
             mentions,
             &MessageExtras::default(),
@@ -270,7 +270,7 @@ impl<R: Remote> SyncEngine<R> {
         self.reply_to_with_extras(
             conversation_id,
             message_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             mentions,
             &MessageExtras::default(),
         )
@@ -395,7 +395,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         self.post_to_channel_with_extras(
             channel_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             subject,
             mentions,
             &MessageExtras::default(),
@@ -918,6 +918,7 @@ impl<R: Remote> SyncEngine<R> {
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -960,7 +961,16 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_change_line(chat_id).await;
         Ok(())
+    }
+
+    /// The line about a new member or name is a message of the service. The live event for it can
+    /// be missed, so it is read right away; the change itself is done either way.
+    async fn load_change_line(&self, chat_id: &str) {
+        if let Err(error) = self.fetch_newer(chat_id).await {
+            self.report(format!("cannot read the line of a chat change: {error}"));
+        }
     }
 
     pub async fn add_chat_members(
@@ -983,6 +993,7 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -1047,13 +1058,8 @@ impl<R: Remote> SyncEngine<R> {
         markdown: &str,
         mentions: &[MentionInput],
     ) -> Result<()> {
-        self.edit_message_html(
-            conversation_id,
-            message_id,
-            &markdown_to_html(markdown),
-            mentions,
-        )
-        .await
+        self.edit_message_html(conversation_id, message_id, &sent_html(markdown), mentions)
+            .await
     }
 
     pub async fn edit_message_html(

@@ -467,6 +467,16 @@ pub struct AppHandle(pub Entity<AppState>);
 
 impl Global for AppHandle {}
 
+/// Opens a file where the user wants Office files: in the browser or in its desktop app.
+pub fn open_file(url: &str, cx: &mut App) {
+    use app_base::open_link::{desktop_app_opens_links, file_target, load_office_open, open_url};
+    let open = cx
+        .try_global::<AppHandle>()
+        .map(|handle| load_office_open(&handle.0.read(cx).store))
+        .unwrap_or_default();
+    open_url(cx, &file_target(url, open, desktop_app_opens_links()));
+}
+
 impl EventEmitter<AppEvent> for AppState {}
 
 pub fn selection_for(sidebar: &Sidebar, conversation_id: &str) -> Option<Selection> {

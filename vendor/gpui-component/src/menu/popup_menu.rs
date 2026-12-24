@@ -498,6 +498,14 @@ impl PopupMenu {
         self
     }
 
+    /// Replaces the items of an open menu, for a list that changes while it is open. The item that
+    /// was selected by its place stays selected.
+    pub fn set_items(&mut self, items: Vec<PopupMenuItem>, cx: &mut Context<Self>) {
+        self.selected_index = self.selected_index.filter(|ix| *ix < items.len());
+        self.menu_items = items;
+        cx.notify();
+    }
+
     pub(crate) fn set_action_context(
         &mut self,
         action_context: Option<FocusHandle>,

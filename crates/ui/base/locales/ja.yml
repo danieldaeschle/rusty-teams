@@ -63,9 +63,15 @@ search_page:
   to_day: "終了日"
   type: "種類"
 settings:
+  files:
+    office: "Word、PowerPoint、Excel ファイルを常に開く場所"
+    office_detail: "このデバイスに適用されます。ファイルのメニューから別の場所でも開けます。"
+    desktop_app: "デスクトップ アプリ"
+    browser: "ブラウザー"
   search:
     no_results: 設定が見つかりません
   nav:
+    files: "ファイルとリンク"
     general: 全般
     notifications: 通知とアクティビティ
     appearance: 外観とアクセシビリティ
@@ -823,6 +829,20 @@ calls:
     repeat_daily: "毎日"
     repeat_weekdays: "平日"
     repeat_weekly: "毎週"
+    repeat_monthly: "毎月"
+    repeat_yearly: "毎年"
+    repeat_until: "終了日"
+    repeat_no_end: "終了日なし"
+    err_repeat_until: "定期的な会議は最初の会議より前に終了できません。"
+    scheduler: "スケジューラ"
+    back_to_form: "戻る"
+    required_people: "必須出席者"
+    availability: "空き状況"
+    suggestions: "時間の候補"
+    suggestions_none: "全員に合う時間がありません"
+    suggestion_previous: "前の候補"
+    suggestion_next: "次の候補"
+    show_as_unknown: "不明"
   model:
     respond: "出欠確認"
     size_small: "小"

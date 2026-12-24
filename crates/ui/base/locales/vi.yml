@@ -68,9 +68,15 @@ search_page:
   to_day: "Đến"
   type: "Loại"
 settings:
+  files:
+    office: "Luôn mở tệp Word, PowerPoint và Excel trong"
+    office_detail: "Áp dụng cho thiết bị này. Vẫn có thể mở tệp ở nơi khác từ menu của tệp."
+    desktop_app: "Ứng dụng máy tính"
+    browser: "Trình duyệt"
   search:
     no_results: "Không tìm thấy cài đặt nào"
   nav:
+    files: "Tệp và liên kết"
     general: "Chung"
     notifications: "Thông báo và hoạt động"
     appearance: "Giao diện và trợ năng"
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "Hằng ngày"
     repeat_weekdays: "Từ thứ Hai đến thứ Sáu"
     repeat_weekly: "Hằng tuần"
+    repeat_monthly: "Hằng tháng"
+    repeat_yearly: "Hằng năm"
+    repeat_until: "Kết thúc vào"
+    repeat_no_end: "Không có ngày kết thúc"
+    err_repeat_until: "Chuỗi không thể kết thúc trước cuộc họp đầu tiên."
+    scheduler: "Bộ lập lịch"
+    back_to_form: "Quay lại"
+    required_people: "Người tham dự bắt buộc"
+    availability: "Tình trạng rảnh"
+    suggestions: "Gợi ý thời gian"
+    suggestions_none: "Không có thời gian nào phù hợp với mọi người"
+    suggestion_previous: "Gợi ý trước"
+    suggestion_next: "Gợi ý tiếp theo"
+    show_as_unknown: "Không xác định"
   model:
     respond: "Phản hồi"
     size_small: "Nhỏ"

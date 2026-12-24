@@ -68,9 +68,15 @@ search_page:
   to_day: "До"
   type: "Тип"
 settings:
+  files:
+    office: "Завжди відкривати файли Word, PowerPoint і Excel у"
+    office_detail: "Діє для цього пристрою. З меню файлу його можна відкрити й деінде."
+    desktop_app: "Класична програма"
+    browser: "Браузер"
   search:
     no_results: Параметрів не знайдено
   nav:
+    files: "Файли та посилання"
     general: Загальні
     notifications: Сповіщення та дії
     appearance: Вигляд і спеціальні можливості
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "Щодня"
     repeat_weekdays: "У робочі дні"
     repeat_weekly: "Щотижня"
+    repeat_monthly: "Щомісяця"
+    repeat_yearly: "Щороку"
+    repeat_until: "Завершується"
+    repeat_no_end: "Без дати завершення"
+    err_repeat_until: "Серія не може завершитися до першої наради."
+    scheduler: "Планувальник"
+    back_to_form: "Назад"
+    required_people: "Обов'язкові учасники"
+    availability: "Доступність"
+    suggestions: "Пропозиції часу"
+    suggestions_none: "Немає часу, що підходить усім"
+    suggestion_previous: "Попередня пропозиція"
+    suggestion_next: "Наступна пропозиція"
+    show_as_unknown: "Невідомо"
   model:
     respond: "Відповісти"
     size_small: "Малий"

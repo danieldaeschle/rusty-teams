@@ -82,7 +82,7 @@ pub fn fixed_controls_width(
 pub fn leave_width(has_leave_menu: bool) -> f32 {
     LEAVE_WIDTH
         + if has_leave_menu {
-            SPLIT_CHEVRON_WIDTH + 4. + 1.
+            SPLIT_CHEVRON_WIDTH + 1.
         } else {
             0.
         }
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn fixed_width_counts_optional_controls() {
         let base = fixed_controls_width(false, false, false, false);
-        assert_eq!(fixed_controls_width(true, false, false, false), base + 20.);
+        assert_eq!(fixed_controls_width(true, false, false, false), base + 24.);
         assert_eq!(fixed_controls_width(false, true, false, false), base + 56.);
         assert_eq!(fixed_controls_width(false, false, true, false), base + 25.);
         assert_eq!(fixed_controls_width(false, false, false, true), base + 58.);

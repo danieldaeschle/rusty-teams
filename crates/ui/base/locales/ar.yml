@@ -68,9 +68,15 @@ search_page:
   to_day: "إلى"
   type: "النوع"
 settings:
+  files:
+    office: "فتح ملفات Word وPowerPoint وExcel دائمًا في"
+    office_detail: "ينطبق على هذا الجهاز. لا يزال من الممكن فتح الملف في مكان آخر من قائمته."
+    desktop_app: "تطبيق سطح المكتب"
+    browser: "المتصفح"
   search:
     no_results: لم يتم العثور على أي إعدادات
   nav:
+    files: "الملفات والارتباطات"
     general: عام
     notifications: الإشعارات والنشاط
     appearance: المظهر وإمكانية الوصول
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "يومي"
     repeat_weekdays: "أيام الأسبوع"
     repeat_weekly: "أسبوعي"
+    repeat_monthly: "شهري"
+    repeat_yearly: "سنوي"
+    repeat_until: "ينتهي في"
+    repeat_no_end: "بلا نهاية"
+    err_repeat_until: "يجب ألا ينتهي التكرار قبل الاجتماع الأول."
+    scheduler: "المجدول"
+    back_to_form: "رجوع"
+    required_people: "الحضور المطلوبون"
+    availability: "التوفر"
+    suggestions: "اقتراحات الوقت"
+    suggestions_none: "لا يوجد وقت يناسب الجميع"
+    suggestion_previous: "الاقتراح السابق"
+    suggestion_next: "الاقتراح التالي"
+    show_as_unknown: "غير معروف"
   model:
     respond: "رد"
     size_small: "صغير"

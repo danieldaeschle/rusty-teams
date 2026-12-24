@@ -229,6 +229,13 @@ pub(super) fn draft_with_times(
     } else {
         timed(&values, date, zone, time_zone_name.as_deref(), start, end)?
     };
+    if values
+        .options
+        .repeat_until
+        .is_some_and(|until| until < date)
+    {
+        return Err(app_base::ui_locale::tr("calls.meeting.err_repeat_until"));
+    }
     let optional_people = only_optional(values.optional_people, &values.people);
     Ok(MeetingDraft {
         subject: subject.to_owned(),

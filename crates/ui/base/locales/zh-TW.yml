@@ -68,9 +68,15 @@ search_page:
   to_day: "結束日期"
   type: "類型"
 settings:
+  files:
+    office: "一律在以下位置開啟 Word、PowerPoint 和 Excel 檔案"
+    office_detail: "適用於此裝置。仍可從檔案的功能表在其他位置開啟。"
+    desktop_app: "桌面應用程式"
+    browser: "瀏覽器"
   search:
     no_results: 找不到設定
   nav:
+    files: "檔案與連結"
     general: 一般
     notifications: 通知和活動
     appearance: 外觀和協助工具
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "每天"
     repeat_weekdays: "每個工作日"
     repeat_weekly: "每週"
+    repeat_monthly: "每月"
+    repeat_yearly: "每年"
+    repeat_until: "結束日期"
+    repeat_no_end: "無結束日期"
+    err_repeat_until: "系列不能在第一次會議之前結束。"
+    scheduler: "排程"
+    back_to_form: "返回"
+    required_people: "必要出席者"
+    availability: "可用性"
+    suggestions: "時間建議"
+    suggestions_none: "沒有適合所有人的時間"
+    suggestion_previous: "上一個建議"
+    suggestion_next: "下一個建議"
+    show_as_unknown: "未知"
   model:
     respond: "回覆"
     size_small: "小"

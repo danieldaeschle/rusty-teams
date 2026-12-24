@@ -136,6 +136,7 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
                 reminder: event.reminder,
                 categories: event.categories.clone(),
                 private: false,
+                repeat_until: None,
             },
         },
         original_start: event.start,

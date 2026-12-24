@@ -26,7 +26,7 @@ use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
-const BAR_BUTTON: f32 = 30.;
+const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
 const QUICK_REACTION_SIZE: f32 = 18.;

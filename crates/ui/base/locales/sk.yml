@@ -68,9 +68,15 @@ search_page:
   to_day: "Do"
   type: "Typ"
 settings:
+  files:
+    office: "Súbory Word, PowerPoint a Excel vždy otvárať v"
+    office_detail: "Platí pre toto zariadenie. Z ponuky súboru ho možno stále otvoriť inde."
+    desktop_app: "Počítačová aplikácia"
+    browser: "Prehliadač"
   search:
     no_results: Nenašli sa žiadne nastavenia
   nav:
+    files: "Súbory a prepojenia"
     general: Všeobecné
     notifications: Upozornenia a aktivita
     appearance: Vzhľad a prístupnosť
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "Denne"
     repeat_weekdays: "V pracovné dni"
     repeat_weekly: "Týždenne"
+    repeat_monthly: "Mesačne"
+    repeat_yearly: "Ročne"
+    repeat_until: "Končí sa"
+    repeat_no_end: "Bez dátumu ukončenia"
+    err_repeat_until: "Séria sa nemôže skončiť pred prvou schôdzou."
+    scheduler: "Plánovač"
+    back_to_form: "Späť"
+    required_people: "Povinní účastníci"
+    availability: "Dostupnosť"
+    suggestions: "Návrhy času"
+    suggestions_none: "Žiadny čas nevyhovuje všetkým"
+    suggestion_previous: "Predchádzajúci návrh"
+    suggestion_next: "Nasledujúci návrh"
+    show_as_unknown: "Neznáme"
   model:
     respond: "Odpovedať"
     size_small: "Malé"

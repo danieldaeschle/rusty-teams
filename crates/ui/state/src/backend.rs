@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::account_context::TeamsContext;
@@ -1220,7 +1221,7 @@ async fn realtime_loop(
     let mut last_forget = None;
     let mut last_awaited_sign_in = false;
     // Counts presence refreshes after a reconnect or wake, so that a newer one ends an older retry.
-    // The guard counts once more when this loop ends or is aborted with its org, which ends them all.
+    // The guard ends them all when this loop ends or is aborted with its org.
     let presence_pass = Arc::new(AtomicU64::new(0));
     let _end_presence_retries = EndPresenceRetries(presence_pass.clone());
     loop {
@@ -1665,10 +1666,16 @@ fn realtime_retry(failed_starts: u32) -> Duration {
     crate::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
 }
 
+/// The realtime loop is gone: no pass starts any more.
+const PRESENCE_PASSES_ENDED: u64 = u64::MAX;
+
 /// The number of a new presence refresh pass, taken when it is spawned: a loop that ends before
-/// the task first runs still ends it.
+/// the task first runs still ends it. A probe can still ask after the loop ended; its number is
+/// never the current one.
 fn next_presence_pass(pass: &AtomicU64) -> u64 {
-    pass.fetch_add(1, Ordering::SeqCst) + 1
+    let next = |current: u64| (current != PRESENCE_PASSES_ENDED).then(|| current + 1);
+    pass.try_update(Ordering::SeqCst, Ordering::SeqCst, next)
+        .map_or(0, |previous| previous + 1)
 }
 
 /// Ends every presence refresh retry of a realtime loop once that loop is gone.
@@ -1676,7 +1683,7 @@ struct EndPresenceRetries(Arc<AtomicU64>);
 
 impl Drop for EndPresenceRetries {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.store(PRESENCE_PASSES_ENDED, Ordering::SeqCst);
     }
 }
 
@@ -1757,6 +1764,7 @@ pub fn refresh_plan(event: &MessageEvent) -> Option<RefreshPlan> {
             },
             None => RefreshPlan::Newer { conversation_id },
         }),
+        EventKind::ThreadActivity => Some(RefreshPlan::Activity { conversation_id }),
         _ => None,
     }
 }
@@ -1764,6 +1772,11 @@ pub fn refresh_plan(event: &MessageEvent) -> Option<RefreshPlan> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshPlan {
     Newer {
+        conversation_id: String,
+    },
+    /// Someone was added, removed or left, or the chat has a new name: the line about it is among
+    /// the messages, but no message event announces it.
+    Activity {
         conversation_id: String,
     },
     Arrival {
@@ -1779,8 +1792,25 @@ pub enum RefreshPlan {
 /// The chat list read a live event asks for. A new message or a thread change can mark a chat
 /// unread, rename it or add it; the folders only change on the interval or after a reconnect.
 fn event_resync(kind: &EventKind, unknown: bool) -> Option<Resync> {
-    (unknown || matches!(kind, EventKind::NewMessage | EventKind::ThreadUpdate))
-        .then_some(Resync::Chats)
+    let changes_list = matches!(
+        kind,
+        EventKind::NewMessage | EventKind::ThreadUpdate | EventKind::ThreadActivity
+    );
+    (unknown || changes_list).then_some(Resync::Chats)
+}
+
+/// Joining a large meeting sends one activity per person. They share one read.
+const ACTIVITY_WAIT: Duration = Duration::from_millis(500);
+
+/// True for the first activity of a chat until [`ACTIVITY_WAIT`] is over.
+async fn waits_for_more_activity(conversation_id: &str) -> bool {
+    static WAITING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if !WAITING.lock().unwrap().insert(conversation_id.to_owned()) {
+        return false;
+    }
+    tokio::time::sleep(ACTIVITY_WAIT).await;
+    WAITING.lock().unwrap().remove(conversation_id);
+    true
 }
 
 async fn handle_message_event(
@@ -1795,8 +1825,14 @@ async fn handle_message_event(
         }
         return;
     };
+    if let RefreshPlan::Activity { conversation_id } = &plan
+        && !waits_for_more_activity(conversation_id).await
+    {
+        return;
+    }
     let outcome = match &plan {
         RefreshPlan::Newer { conversation_id }
+        | RefreshPlan::Activity { conversation_id }
         | RefreshPlan::Arrival {
             conversation_id, ..
         } => engine.fetch_newer(conversation_id).await.map(|_| ()),
@@ -2343,6 +2379,30 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_activity_loads_its_line_and_the_chat_list() {
+        assert_eq!(
+            refresh_plan(&event(EventKind::ThreadActivity, Some("c"), Some("m"))),
+            Some(RefreshPlan::Activity {
+                conversation_id: "c".into()
+            })
+        );
+        assert_eq!(
+            event_resync(&EventKind::ThreadActivity, false),
+            Some(Resync::Chats)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn activities_that_come_together_are_read_once() {
+        let (first, second) = tokio::join!(
+            waits_for_more_activity("together"),
+            waits_for_more_activity("together")
+        );
+        assert!(first && !second);
+        assert!(waits_for_more_activity("together").await, "a later one");
+    }
+
+    #[test]
     fn update_refreshes_one_message() {
         assert_eq!(
             refresh_plan(&event(EventKind::MessageUpdate, Some("c"), Some("m"))),
@@ -2792,6 +2852,14 @@ mod tests {
         drop(guard);
         retry.await;
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn no_presence_refresh_starts_after_its_loop_ended() {
+        let pass = Arc::new(AtomicU64::new(3));
+        drop(EndPresenceRetries(pass.clone()));
+        let late = next_presence_pass(&pass);
+        assert_ne!(late, pass.load(Ordering::SeqCst));
     }
 
     #[tokio::test(start_paused = true)]

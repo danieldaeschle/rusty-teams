@@ -38,25 +38,40 @@ pub fn drawn_scale(call: &ActiveCall, now: Instant) -> Option<f32> {
         .then_some(scale)
 }
 
+const OWN_ON_TOP_SHARE: f32 = 0.2;
+const OWN_ON_TOP_MIN: f32 = 150.;
+const OWN_ON_TOP_MAX: f32 = 260.;
+
 pub struct GalleryPage<'a> {
     pub tiles: Vec<&'a Tile>,
     pub own: bool,
+    /// With one other person the own picture lies on top of theirs instead of in the grid.
+    pub own_on_top: bool,
     pub page: usize,
     pub pages: usize,
 }
 
 pub fn gallery_page(model: &CallModel) -> GalleryPage<'_> {
     let others = model.layout_tiles();
-    let own_cells = model.own_cells();
+    let own_on_top = model.own_cells() > 0 && others.len() == 1 && model.visible_tiles().len() == 1;
+    let own_cells = if own_on_top { 0 } else { model.own_cells() };
     let pages = gallery_pages(others.len(), own_cells);
     let page = model.gallery_page.min(pages - 1);
     let range = gallery_page_range(others.len(), own_cells, page);
     GalleryPage {
         tiles: others[range].to_vec(),
         own: own_cells > 0 && page == 0,
+        own_on_top,
         page,
         pages,
     }
+}
+
+/// The own picture on top of the other person's.
+pub fn own_on_top_width(stage: (f32, f32)) -> f32 {
+    (stage.0 * OWN_ON_TOP_SHARE)
+        .clamp(OWN_ON_TOP_MIN, OWN_ON_TOP_MAX)
+        .floor()
 }
 
 /// The grid of one gallery page, with room for the pager when there is more than one page.
@@ -167,6 +182,21 @@ pub fn strip_split(model: &CallModel, stage: (f32, f32)) -> StripSplit<'_> {
     StripSplit { others, plan }
 }
 
+/// The stage while the people fill it and the shared content is small above them.
+pub struct BesideContent {
+    pub content: (f32, f32),
+    pub people: (f32, f32),
+}
+
+pub fn beside_content(stage: (f32, f32)) -> BesideContent {
+    let width = (stage.0 - 2. * GRID_PADDING).clamp(0., FILMSTRIP_TILE_MAX);
+    let height = (width * VIDEO_ASPECT.1 / VIDEO_ASPECT.0).floor();
+    BesideContent {
+        content: (width, height),
+        people: (stage.0, (stage.1 - GRID_PADDING - height).max(0.)),
+    }
+}
+
 /// Device pixels of a tile `width` layout pixels wide, rounded up to 16 so a window that is
 /// dragged a few pixels does not resend the wants.
 fn device_width(width: f32, scale: f32) -> u32 {
@@ -224,8 +254,14 @@ pub fn video_wants(
         }
         None => small(tile_mri, 0., None),
     };
+    let aside = model.content_is_aside();
+    let stage = if aside {
+        beside_content(stage).people
+    } else {
+        stage
+    };
     let strip_tile = |tile_mri: &str, width: f32| small(tile_mri, width, scale);
-    if model.has_content() {
+    if model.has_content() && !aside {
         if model.effective_layout() == CallLayout::Content {
             return Vec::new();
         }
@@ -388,6 +424,63 @@ mod tests {
                 "scale {scale}: {wants:?}"
             );
         }
+    }
+
+    #[test]
+    fn with_one_other_person_the_own_picture_lies_on_top() {
+        let model = crowd(1);
+        let page = super::gallery_page(&model);
+        assert!(page.own_on_top && !page.own);
+        assert_eq!(
+            details(&video_wants(&model, (1920., 1080.), Some(1.), &[])),
+            vec![TileDetail::Stage]
+        );
+
+        let model = crowd(2);
+        let page = super::gallery_page(&model);
+        assert!(page.own && !page.own_on_top, "three people share the grid");
+
+        let model = meeting(Vec::new());
+        let page = super::gallery_page(&model);
+        assert!(page.own && !page.own_on_top, "alone");
+
+        let mut model = crowd(1);
+        model.view.hide_me = true;
+        let page = super::gallery_page(&model);
+        assert!(!page.own && !page.own_on_top);
+    }
+
+    #[test]
+    fn a_picked_person_gets_the_stage_while_content_is_shared() {
+        let mut model = crowd(2);
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:p1".into())));
+        let details =
+            |model: &CallModel| details(&video_wants(model, (1920., 1080.), Some(2.), &[]));
+        assert_eq!(details(&model), vec![TileDetail::Small; 2]);
+
+        model.set_content_aside(true);
+        assert!(model.content_is_aside());
+        assert_ne!(details(&model), vec![TileDetail::Small; 2]);
+
+        model.view.choose(CallLayout::Content);
+        assert!(!model.content_is_aside(), "only the content was asked for");
+        model.view.choose(CallLayout::Gallery);
+
+        model.apply(CallUpdate::ScreenShare(None));
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:p0".into())));
+        assert!(!model.content_is_aside(), "new content starts large");
+        model.apply(CallUpdate::ScreenShare(None));
+        model.set_content_aside(true);
+        assert!(!model.content_is_aside());
+    }
+
+    #[test]
+    fn someone_hidden_without_video_still_counts() {
+        let mut model = meeting(vec![person(0, true), person(1, false)]);
+        model.view.hide_no_video = true;
+        let page = super::gallery_page(&model);
+        assert_eq!(page.tiles.len(), 1);
+        assert!(page.own && !page.own_on_top);
     }
 
     #[test]

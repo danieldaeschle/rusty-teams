@@ -68,9 +68,15 @@ search_page:
   to_day: "结束日期"
   type: "类型"
 settings:
+  files:
+    office: "始终在以下位置打开 Word、PowerPoint 和 Excel 文件"
+    office_detail: "适用于此设备。仍可从文件的菜单中在其他位置打开。"
+    desktop_app: "桌面应用"
+    browser: "浏览器"
   search:
     no_results: 未找到相关设置
   nav:
+    files: "文件和链接"
     general: 常规
     notifications: 通知和活动
     appearance: 外观和辅助功能
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "每天"
     repeat_weekdays: "每个工作日"
     repeat_weekly: "每周"
+    repeat_monthly: "每月"
+    repeat_yearly: "每年"
+    repeat_until: "结束日期"
+    repeat_no_end: "无结束日期"
+    err_repeat_until: "系列不能在第一次会议之前结束。"
+    scheduler: "日程安排"
+    back_to_form: "返回"
+    required_people: "必需与会者"
+    availability: "可用性"
+    suggestions: "时间建议"
+    suggestions_none: "没有适合所有人的时间"
+    suggestion_previous: "上一个建议"
+    suggestion_next: "下一个建议"
+    show_as_unknown: "未知"
   model:
     respond: "答复"
     size_small: "小"

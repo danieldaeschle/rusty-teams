@@ -68,9 +68,15 @@ search_page:
   to_day: "Au"
   type: "Type"
 settings:
+  files:
+    office: "Toujours ouvrir les fichiers Word, PowerPoint et Excel dans"
+    office_detail: "Valable sur cet appareil. Le menu d'un fichier permet toujours de l'ouvrir ailleurs."
+    desktop_app: "Application de bureau"
+    browser: "Navigateur"
   search:
     no_results: Aucun paramètre trouvé
   nav:
+    files: "Fichiers et liens"
     general: Général
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
@@ -900,6 +906,20 @@ calls:
     repeat_daily: "Tous les jours"
     repeat_weekdays: "Jours ouvrés"
     repeat_weekly: "Toutes les semaines"
+    repeat_monthly: "Tous les mois"
+    repeat_yearly: "Tous les ans"
+    repeat_until: "Se termine le"
+    repeat_no_end: "Sans date de fin"
+    err_repeat_until: "La série ne peut pas se terminer avant la première réunion."
+    scheduler: "Planificateur"
+    back_to_form: "Retour"
+    required_people: "Participants obligatoires"
+    availability: "Disponibilité"
+    suggestions: "Suggestions d'heure"
+    suggestions_none: "Aucune heure ne convient à tous"
+    suggestion_previous: "Suggestion précédente"
+    suggestion_next: "Suggestion suivante"
+    show_as_unknown: "Inconnu"
     show_as: "Afficher comme"
     show_as_free: "Libre"
     show_as_working_elsewhere: "Travaille ailleurs"

@@ -301,6 +301,7 @@ fn caldav_draft(
     draft.location = event.location_line();
     draft.transparent = event.show_as == ShowAs::Free;
     draft.all_day = event.options.all_day;
+    draft.repeat_until = event.options.repeat_until;
     draft.private = event.options.private;
     draft.reminder = event.options.reminder;
     if !outlook_written {

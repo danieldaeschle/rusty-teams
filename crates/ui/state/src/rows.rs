@@ -105,7 +105,7 @@ pub struct Series {
     pub has_next: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Corners {
     pub top_left: f32,
     pub top_right: f32,
@@ -1906,7 +1906,7 @@ mod tests {
         assert_eq!(draft.text(), "Plan for today\n1. one\n2. two");
         assert_eq!(
             draft.to_html(),
-            "<b>Plan</b> for <a href=\"https://x.test\">today</a><ol><li>one</li><li>two</li></ol>"
+            "<p><b>Plan</b> for <a href=\"https://x.test\">today</a></p><ol><li>one</li><li>two</li></ol>"
         );
     }
 
@@ -1960,6 +1960,7 @@ mod tests {
         let mut me = context();
         me.my_user_id = Some("me".into());
         assert!(message_row(&mentioning("me"), &me).mentions_me);
+        assert!(message_row(&mentioning("8:orgid:ME"), &me).mentions_me);
         assert!(!message_row(&mentioning("ada"), &me).mentions_me);
         assert!(!message_row(&mentioning("me"), &context()).mentions_me);
 

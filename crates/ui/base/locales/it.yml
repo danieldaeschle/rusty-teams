@@ -68,9 +68,15 @@ search_page:
   to_day: "Al"
   type: "Tipo"
 settings:
+  files:
+    office: "Apri sempre i file Word, PowerPoint ed Excel in"
+    office_detail: "Vale per questo dispositivo. Dal menu di un file si può sempre aprirlo altrove."
+    desktop_app: "App desktop"
+    browser: "Browser"
   search:
     no_results: Nessuna impostazione trovata
   nav:
+    files: "File e collegamenti"
     general: Generale
     notifications: Notifiche e attività
     appearance: Aspetto e accessibilità
@@ -908,6 +914,20 @@ calls:
     repeat_daily: Ogni giorno
     repeat_weekdays: Giorni lavorativi
     repeat_weekly: Ogni settimana
+    repeat_monthly: "Ogni mese"
+    repeat_yearly: "Ogni anno"
+    repeat_until: "Termina il"
+    repeat_no_end: "Nessuna data di fine"
+    err_repeat_until: "La serie non può terminare prima della prima riunione."
+    scheduler: "Pianificazione"
+    back_to_form: "Indietro"
+    required_people: "Partecipanti obbligatori"
+    availability: "Disponibilità"
+    suggestions: "Orari suggeriti"
+    suggestions_none: "Nessun orario va bene per tutti"
+    suggestion_previous: "Suggerimento precedente"
+    suggestion_next: "Suggerimento successivo"
+    show_as_unknown: "Sconosciuto"
   model:
     respond: Rispondi
     size_small: Piccola

@@ -44,9 +44,15 @@ notice:
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
   refused_org: "El inicio de sesión en %{name} no ha terminado, así que tu organización principal está abierta. Cambia otra vez a %{name} para reintentarlo."
 settings:
+  files:
+    office: "Abrir siempre los archivos de Word, PowerPoint y Excel en"
+    office_detail: "Se aplica a este dispositivo. El menú de un archivo permite abrirlo en otro lugar."
+    desktop_app: "Aplicación de escritorio"
+    browser: "Navegador"
   search:
     no_results: No se han encontrado ajustes
   nav:
+    files: "Archivos y vínculos"
     general: General
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad

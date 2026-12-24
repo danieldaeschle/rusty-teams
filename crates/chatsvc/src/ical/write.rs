@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 
 use crate::calendar::{EventReminder, Repeat};
-use crate::google_calendar::rrule_for_repeat;
+use crate::google_calendar::{rrule_for_repeat, rrule_until};
 
 #[derive(Debug, Clone, Default)]
 pub struct CalDavEventDraft {
@@ -16,6 +16,7 @@ pub struct CalDavEventDraft {
     pub attendees: Vec<String>,
     pub optional_attendees: Vec<String>,
     pub repeat: Repeat,
+    pub repeat_until: Option<chrono::NaiveDate>,
     pub sequence: u32,
     /// TRANSP:TRANSPARENT, the event shows the time as free.
     pub transparent: bool,
@@ -71,7 +72,8 @@ pub fn build_vevent(draft: &CalDavEventDraft, stamp: DateTime<Utc>) -> String {
     }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, draft.start.naive_utc()) {
         let rule = rrule.trim_start_matches("RRULE:");
-        lines.push(format!("RRULE:{rule}"));
+        let until = rrule_until(draft.start, draft.all_day, draft.repeat_until);
+        lines.push(format!("RRULE:{rule}{until}"));
     }
     for attendee in &draft.attendees {
         lines.push(format!("ATTENDEE:mailto:{attendee}"));

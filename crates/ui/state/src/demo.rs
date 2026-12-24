@@ -1314,6 +1314,43 @@ pub fn room_schedules(
         .collect()
 }
 
+/// A day for the Scheduler: meetings that differ from person to person, one calendar unknown.
+pub fn day_lanes(
+    owners: Vec<crate::call::scheduler::LaneOwner>,
+    day: DateTime<Utc>,
+) -> Vec<crate::call::scheduler::Lane> {
+    const DAYS: [&[(i64, i64, &str)]; 4] = [
+        &[(9 * 60, 30, "busy"), (13 * 60, 90, "busy")],
+        &[(8 * 60, 60, "tentative"), (10 * 60, 60, "busy")],
+        &[(11 * 60, 120, "oof"), (15 * 60, 60, "busy")],
+        &[(8 * 60, 9 * 60, "workingElsewhere"), (14 * 60, 45, "busy")],
+    ];
+    owners
+        .into_iter()
+        .enumerate()
+        .map(|(index, owner)| {
+            let entries = DAYS[index % DAYS.len()];
+            let known = !owner.invitee.name.contains('@');
+            crate::call::scheduler::Lane {
+                busy: known.then(|| {
+                    entries
+                        .iter()
+                        .map(|(start, length, status)| {
+                            let start = day + Duration::minutes(*start);
+                            chatsvc::BusyTime {
+                                start,
+                                end: start + Duration::minutes(*length),
+                                status: (*status).to_owned(),
+                            }
+                        })
+                        .collect()
+                }),
+                owner,
+            }
+        })
+        .collect()
+}
+
 fn photo(palette: &Palette) -> AvatarState {
     crate::data::avatar_state_from("image/png", encode_png(palette), false)
 }

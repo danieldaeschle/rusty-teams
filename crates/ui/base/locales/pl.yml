@@ -68,9 +68,15 @@ search_page:
   to_day: "Do"
   type: "Typ"
 settings:
+  files:
+    office: "Zawsze otwieraj pliki Word, PowerPoint i Excel w"
+    office_detail: "Dotyczy tego urządzenia. Z menu pliku nadal można otworzyć go gdzie indziej."
+    desktop_app: "Aplikacja klasyczna"
+    browser: "Przeglądarka"
   search:
     no_results: Nie znaleziono ustawień
   nav:
+    files: "Pliki i linki"
     general: Ogólne
     notifications: Powiadomienia i aktywność
     appearance: Wygląd i ułatwienia dostępu
@@ -908,6 +914,20 @@ calls:
     repeat_daily: "Codziennie"
     repeat_weekdays: "W dni powszednie"
     repeat_weekly: "Co tydzień"
+    repeat_monthly: "Co miesiąc"
+    repeat_yearly: "Co rok"
+    repeat_until: "Kończy się"
+    repeat_no_end: "Bez daty końcowej"
+    err_repeat_until: "Seria nie może się skończyć przed pierwszym spotkaniem."
+    scheduler: "Planowanie"
+    back_to_form: "Wstecz"
+    required_people: "Wymagani uczestnicy"
+    availability: "Dostępność"
+    suggestions: "Proponowane godziny"
+    suggestions_none: "Żadna godzina nie pasuje wszystkim"
+    suggestion_previous: "Poprzednia propozycja"
+    suggestion_next: "Następna propozycja"
+    show_as_unknown: "Nieznane"
   model:
     respond: "Odpowiedz"
     size_small: "Mały"

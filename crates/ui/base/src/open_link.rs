@@ -85,6 +85,50 @@ pub fn office_app_url(raw: &str) -> Option<String> {
     openable_url(&format!("{scheme}:ofe|u|{}", url.as_str()))
 }
 
+/// Teams' "Always open Word, PowerPoint, and Excel files in".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OfficeOpen {
+    #[default]
+    Browser,
+    DesktopApp,
+}
+
+const OFFICE_OPEN_KEY: &str = "office_files_open_in";
+const DESKTOP_APP: &str = "desktop_app";
+
+/// Only Windows hands a document link over to the Office app: on macOS the app comes to the front
+/// without the document.
+pub const fn desktop_app_opens_links() -> bool {
+    cfg!(windows)
+}
+
+/// Local database: Teams says that the desktop app counts for this device only.
+pub fn load_office_open(store: &store::Store) -> OfficeOpen {
+    match store.meta(OFFICE_OPEN_KEY).ok().flatten().as_deref() {
+        Some(DESKTOP_APP) => OfficeOpen::DesktopApp,
+        _ => OfficeOpen::Browser,
+    }
+}
+
+pub fn save_office_open(store: &store::Store, open: OfficeOpen) {
+    let value = match open {
+        OfficeOpen::Browser => "browser",
+        OfficeOpen::DesktopApp => DESKTOP_APP,
+    };
+    if let Err(error) = store.set_meta(OFFICE_OPEN_KEY, value) {
+        log::warn!("saving {OFFICE_OPEN_KEY} failed: {error}");
+    }
+}
+
+/// What a click on a file opens: the Office app when the user chose it and it can take the file.
+pub fn file_target(url: &str, open: OfficeOpen, app_opens_links: bool) -> String {
+    let in_app = open == OfficeOpen::DesktopApp && app_opens_links;
+    in_app
+        .then(|| office_app_url(url))
+        .flatten()
+        .unwrap_or_else(|| url.to_owned())
+}
+
 /// SharePoint share links name the app in the first path segment (`/:w:/r/...`); other links
 /// end in the file name.
 fn office_scheme_for(url: &Url) -> Option<&'static str> {
@@ -150,6 +194,20 @@ fn scheme_of(raw: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_office_file_opens_where_the_user_chose() {
+        use super::{OfficeOpen, file_target};
+        let plan = "https://contoso.sharepoint.com/sites/a/plan.docx";
+        let picture = "https://contoso.sharepoint.com/sites/a/plan.png";
+        assert_eq!(file_target(plan, OfficeOpen::Browser, true), plan);
+        assert_eq!(
+            file_target(plan, OfficeOpen::DesktopApp, true),
+            format!("ms-word:ofe|u|{plan}")
+        );
+        assert_eq!(file_target(plan, OfficeOpen::DesktopApp, false), plan);
+        assert_eq!(file_target(picture, OfficeOpen::DesktopApp, true), picture);
+    }
 
     #[test]
     fn web_mail_and_teams_links_open() {

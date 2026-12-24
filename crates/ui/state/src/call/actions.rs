@@ -1005,7 +1005,16 @@ impl AppState {
             CallUpdate::ShareSources(_) | CallUpdate::ShareThumbnail { .. }
         )
         .then(|| call.model.share_thumbnails.clone());
+        let app_icons = matches!(update, CallUpdate::ShareApps(_))
+            .then(|| std::mem::take(&mut call.model.share_apps));
         call.model.apply(update);
+        for image in app_icons
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, app)| app.icon)
+        {
+            cx.drop_image(image, None);
+        }
         for (_, image) in thumbnails.into_iter().flatten() {
             let kept = &call.model.share_thumbnails;
             if !kept.iter().any(|(_, shown)| Arc::ptr_eq(shown, &image)) {
@@ -1090,7 +1099,14 @@ impl AppState {
             .then(|| CallEndScreen::for_call(call, &reason))
             .flatten();
         call.pictures.clear(cx);
-        for (_, image) in call.model.share_thumbnails.drain(..) {
+        let icons = call.model.share_apps.drain(..);
+        let icons = icons.filter_map(|(_, app)| app.icon);
+        let thumbnails = call
+            .model
+            .share_thumbnails
+            .drain(..)
+            .map(|(_, image)| image);
+        for image in icons.chain(thumbnails) {
             cx.drop_image(image, None);
         }
         if let Some(thread) = call.chat_thread() {

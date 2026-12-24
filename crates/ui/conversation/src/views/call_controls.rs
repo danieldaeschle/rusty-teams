@@ -8,6 +8,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use teams_core::ChatSettingChange;
+
 use super::avatar::person_avatar;
 use super::shortcuts::{StartAudioCall, StartVideoCall};
 use super::widgets::{icon, menu_icon};
@@ -16,13 +18,13 @@ use crate::call::{has_group_room, is_echo_chat, plan_for_chat};
 use crate::i18n::tr;
 use crate::theme;
 
-const BUTTON_SIZE: f32 = 30.;
+const BUTTON_SIZE: f32 = 32.;
 const GLYPH_SIZE: f32 = 16.;
-const JOIN_HEIGHT: f32 = 30.;
+const JOIN_HEIGHT: f32 = 32.;
 const OUTLINE: f32 = 1.5;
 const JOIN_AVATAR: f32 = 20.;
 const JOIN_AVATARS: usize = 2;
-const CHEVRON_WIDTH: f32 = 18.;
+const CHEVRON_WIDTH: f32 = 24.;
 const CHEVRON_GLYPH: f32 = 12.;
 pub const HEADER_CALL_TAG: &str = "header-call";
 pub const HEADER_CALL_OPTIONS_TAG: &str = "header-call-options";
@@ -75,7 +77,15 @@ pub fn header_call_controls(
     });
     if let Some(chat) = chat.filter(|_| callable) {
         let meet_now = chat.kind == GROUP_KIND && !is_echo_chat(chat);
-        controls.push(call_split_button(app, &chat.id, meet_now, compact));
+        let video_first =
+            !meet_now && !is_echo_chat(chat) && state.account_chat_settings().calls_with_video;
+        controls.push(call_split_button(
+            app,
+            &chat.id,
+            meet_now,
+            video_first,
+            compact,
+        ));
     }
     controls
 }
@@ -244,6 +254,16 @@ fn channel_meet_now_button(app: &Entity<AppState>, channel_id: &str, compact: bo
         .into_any_element()
 }
 
+/// A call picked in the menu: from then on the button beside it starts this kind.
+fn choose_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {
+    app.update(cx, |state, cx| {
+        if state.account_chat_settings().calls_with_video != with_video {
+            state.save_chat_setting(ChatSettingChange::CallsWithVideo(with_video), cx);
+        }
+    });
+    start_call(app, chat_id, with_video, cx);
+}
+
 fn start_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {
     app.update(cx, |state, cx| {
         if with_video {
@@ -260,6 +280,7 @@ fn call_split_button(
     app: &Entity<AppState>,
     chat_id: &str,
     meet_now: bool,
+    video_first: bool,
     compact: bool,
 ) -> AnyElement {
     let primary_app = app.clone();
@@ -267,9 +288,12 @@ fn call_split_button(
     let primary_chat = chat_id.to_owned();
     let menu_chat = chat_id.to_owned();
     let labelled = meet_now && !compact;
-    let (icon_name, tooltip_key) = match meet_now {
-        true => (IconName::Video, "calls.chrome.meet_now"),
-        false => (IconName::Phone, "calls.chrome.audio_call"),
+    let (icon_name, tooltip_key) = if meet_now {
+        (IconName::Video, "calls.chrome.meet_now")
+    } else if video_first {
+        (IconName::Video, "calls.chrome.video_call")
+    } else {
+        (IconName::Phone, "calls.chrome.audio_call")
     };
     h_flex()
         .flex_none()
@@ -302,7 +326,9 @@ fn call_split_button(
                             )
                         }),
                 )
-                .on_click(move |_, _, cx| start_call(&primary_app, &primary_chat, meet_now, cx)),
+                .on_click(move |_, _, cx| {
+                    start_call(&primary_app, &primary_chat, meet_now || video_first, cx)
+                }),
         )
         .child(
             Button::new(HEADER_CALL_OPTIONS_TAG)
@@ -325,7 +351,13 @@ fn call_split_button(
                     let audio_item = PopupMenuItem::new(tr("calls.chrome.audio_call"))
                         .icon(menu_icon(IconName::Phone))
                         .action(Box::new(StartAudioCall))
-                        .on_click(move |_, _, cx| start_call(&audio, &audio_chat, false, cx));
+                        .on_click(move |_, _, cx| {
+                            if meet_now {
+                                start_call(&audio, &audio_chat, false, cx)
+                            } else {
+                                choose_call(&audio, &audio_chat, false, cx)
+                            }
+                        });
                     if meet_now {
                         popup.item(audio_item)
                     } else {
@@ -335,7 +367,7 @@ fn call_split_button(
                                     .icon(menu_icon(IconName::Video))
                                     .action(Box::new(StartVideoCall))
                                     .on_click(move |_, _, cx| {
-                                        start_call(&video, &video_chat, true, cx)
+                                        choose_call(&video, &video_chat, true, cx)
                                     }),
                             )
                             .item(audio_item)
