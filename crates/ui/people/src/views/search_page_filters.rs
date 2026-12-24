@@ -1,5 +1,5 @@
-use app_widgets::search_filters::{DateRange, Sender, same_user, user_mri};
-use chrono::{DateTime, Days, Duration, Local, NaiveDate, NaiveTime, TimeZone as _, Utc};
+use app_ui_kit::search_filters::{DateRange, Sender, same_user, user_mri};
+use chrono::NaiveDate;
 use store::{MessageRecord, SearchHit};
 use teams_core::substrate_search::MessageFilter;
 
@@ -50,13 +50,7 @@ impl Filters {
         let from = self.from.as_ref().map(|sender| MessageFilter::FromSender {
             mri: user_mri(&sender.user_id),
         });
-        let date = self.date.map(|range| {
-            let (first, last) = range.days(today);
-            MessageFilter::Sent {
-                from: start_of(first),
-                before: start_of(last + Days::new(1)),
-            }
-        });
+        let date = self.date.map(|range| range.server_filter(today));
         let mentions = self.mentions_me.then_some(MessageFilter::MentionsMe);
         let attachment = self.has_attachment.then_some(MessageFilter::HasAttachment);
         let apps = self.hide_apps.then_some(MessageFilter::WithoutApps);
@@ -95,15 +89,6 @@ impl Filters {
             && (!self.has_attachment || record.is_some_and(has_attachment))
             && !(self.hide_apps && record.is_some_and(is_from_app))
     }
-}
-
-fn start_of(day: NaiveDate) -> DateTime<Utc> {
-    let midnight = day.and_time(NaiveTime::MIN);
-    // Where the clock goes forward at midnight, the day starts an hour later.
-    let mut starts = (0..3).map(|hour| midnight + Duration::hours(hour));
-    starts
-        .find_map(|start| Local.from_local_datetime(&start).earliest())
-        .map_or_else(|| midnight.and_utc(), |start| start.to_utc())
 }
 
 fn mentions(record: &MessageRecord, my_id: Option<&str>) -> bool {

@@ -56,7 +56,7 @@ pub use models::{
     OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, SavedRecording, SearchHit, Sidebar,
     SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME, is_bot_id,
 };
-pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, is_cjk};
+pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};
 pub use store::{DATA_DIR_NAME, Store, default_database_path, report_slow_locks_to};
 pub use text::plain_text;

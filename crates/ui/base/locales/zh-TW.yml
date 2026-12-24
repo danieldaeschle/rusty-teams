@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "全部"
   channel: "頻道"
+  clear: "清除"
   clear_all: "全部清除"
+  from_day: "開始日期"
   hide_apps: "隱藏應用程式與 Bot"
   in: "於"
   messages: "訊息"
@@ -62,6 +64,8 @@ search_page:
   more_people: "更多人員"
   no_results: "找不到搜尋「%{term}」的任何結果"
   person: "人員"
+  select_date: "選擇日期"
+  to_day: "結束日期"
   type: "類型"
 settings:
   search:
