@@ -70,8 +70,13 @@ pub fn header_title_width(title: &str) -> f32 {
     (title.chars().count() as f32 * TITLE_CHAR_WIDTH).min(HEADER_TITLE_MAX_WIDTH)
 }
 
-pub fn visible_tab_count(tabs: &[ChannelTabRecord], available_width: f32) -> usize {
-    let fixed = label_width(&tr("conversation.tab.posts"), false)
+/// `posts_label` names the first tab: "Posts", or "Conversation" in a Threads channel.
+pub fn visible_tab_count(
+    tabs: &[ChannelTabRecord],
+    posts_label: &str,
+    available_width: f32,
+) -> usize {
+    let fixed = label_width(posts_label, false)
         + TAB_GAP
         + label_width(&tr("conversation.tab.shared"), false);
     let widths: Vec<f32> = tabs
@@ -165,14 +170,15 @@ fn overflow_button(hidden: &[(usize, String)], actions: &TabBarActions) -> impl 
 pub fn render_tab_bar(
     tabs: &[ChannelTabRecord],
     pane: ChannelPane,
+    posts_label: &str,
     available_width: f32,
     actions: &TabBarActions,
 ) -> AnyElement {
-    let visible = visible_tab_count(tabs, available_width);
+    let visible = visible_tab_count(tabs, posts_label, available_width);
     let select = actions.select.clone();
     let posts = tab_label(
         "channel-tab-posts".into(),
-        &tr("conversation.tab.posts"),
+        posts_label,
         pane == ChannelPane::Posts,
         false,
         {
@@ -258,7 +264,7 @@ mod tests {
     use store::ChannelTabRecord;
 
     use super::{
-        HEADER_TITLE_MAX_WIDTH, TabAction, fallback_tab_link, header_title_width, tab_action,
+        HEADER_TITLE_MAX_WIDTH, TabAction, fallback_tab_link, header_title_width, tab_action, tr,
         visible_tab_count,
     };
 
@@ -322,7 +328,10 @@ mod tests {
     #[test]
     fn every_tab_stays_visible_while_it_fits() {
         let tabs = [tab("Docs", None), tab("Planner", None)];
-        assert_eq!(visible_tab_count(&tabs, 600.), 2);
+        assert_eq!(
+            visible_tab_count(&tabs, &tr("conversation.tab.posts"), 600.),
+            2
+        );
     }
 
     #[test]
@@ -330,8 +339,11 @@ mod tests {
         let tabs: Vec<ChannelTabRecord> = (0..8)
             .map(|n| tab(&format!("Tab number {n}"), None))
             .collect();
-        let visible = visible_tab_count(&tabs, 420.);
+        let visible = visible_tab_count(&tabs, &tr("conversation.tab.posts"), 420.);
         assert!(visible > 0 && visible < tabs.len());
-        assert_eq!(visible_tab_count(&tabs, 40.), 0);
+        assert_eq!(
+            visible_tab_count(&tabs, &tr("conversation.tab.posts"), 40.),
+            0
+        );
     }
 }

@@ -18,6 +18,7 @@ use crate::downloads::DownloadKey;
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
+use crate::sidebar_model::ChannelKind;
 use crate::views::attachment_tray::{display_name, read_attachment};
 use crate::views::channel_tabs::{
     ChannelPane, TabAction, TabBarActions, fallback_tab_link, header_title_width, render_tab_bar,
@@ -162,6 +163,11 @@ impl ConversationView {
         }
     }
 
+    /// What the first tab and the line under the channel name call the posts.
+    pub(super) fn posts_label(&self, cx: &App) -> String {
+        posts_label_of(self.channel_kind(cx))
+    }
+
     pub(super) fn render_tab_bar(
         &self,
         window: &Window,
@@ -192,6 +198,7 @@ impl ConversationView {
         Some(render_tab_bar(
             &self.channel_tabs,
             self.pane,
+            &self.posts_label(cx),
             available,
             &TabBarActions { select, open },
         ))
@@ -792,8 +799,17 @@ impl ConversationView {
     }
 }
 
+fn posts_label_of(kind: ChannelKind) -> String {
+    match kind {
+        ChannelKind::Threads => tr("conversation.header.conversation"),
+        ChannelKind::Posts => tr("conversation.tab.posts"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::sidebar_model::ChannelKind;
+
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
 
@@ -843,5 +859,11 @@ mod tests {
         assert_eq!(state.selected_links(), Some(expected));
         state.select_file(first, false);
         assert_eq!(state.selected_links(), Some(remaining));
+    }
+
+    #[test]
+    fn a_threads_channel_calls_its_first_tab_conversation() {
+        assert_eq!(super::posts_label_of(ChannelKind::Posts), "Posts");
+        assert_eq!(super::posts_label_of(ChannelKind::Threads), "Conversation");
     }
 }
