@@ -106,6 +106,17 @@ impl AgentSettings {
             .find(|agent| agent.id == self.write_with && agent.is_chat())
     }
 
+    /// Each action with its agent. An action whose agent was deleted is left out.
+    pub fn actions_with_agent(&self) -> impl Iterator<Item = (&AgentAction, &AgentProfile)> {
+        self.actions.iter().filter_map(|action| {
+            let agent = self
+                .agents
+                .iter()
+                .find(|agent| agent.id == action.agent_id)?;
+            Some((action, agent))
+        })
+    }
+
     /// True when the agent exists and has a command to open its sessions.
     pub fn can_open_session(&self, agent_id: &str) -> bool {
         // `find`, like the click, so a duplicate id cannot show a button the click cannot use.
@@ -305,6 +316,51 @@ mod tests {
         assert!(!settings.can_open_session("copilot"));
         assert!(!settings.can_open_session("codex"));
         assert!(!settings.can_open_session("ghost"));
+    }
+
+    fn action_agent_pairs(settings: &AgentSettings) -> Vec<(&str, &str)> {
+        settings
+            .actions_with_agent()
+            .map(|(action, agent)| (action.id.as_str(), agent.id.as_str()))
+            .collect()
+    }
+
+    fn unknown_agent_actions(settings: &AgentSettings) -> Vec<String> {
+        settings
+            .validate()
+            .into_iter()
+            .filter_map(|problem| match problem {
+                SettingsProblem::UnknownAgent { action_id, .. } => Some(action_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn actions_of_a_deleted_agent_are_left_out() {
+        let mut settings = AgentSettings::default();
+        settings.actions[1].agent_id = "copilot".to_string();
+        assert_eq!(
+            action_agent_pairs(&settings),
+            [("answer-this", "claude"), ("build-this", "copilot")]
+        );
+
+        settings.agents.retain(|agent| agent.id != "claude");
+        assert_eq!(action_agent_pairs(&settings), [("build-this", "copilot")]);
+        assert_eq!(unknown_agent_actions(&settings), ["answer-this"]);
+
+        settings.agents.clear();
+        assert!(action_agent_pairs(&settings).is_empty());
+        assert_eq!(
+            unknown_agent_actions(&settings),
+            ["answer-this", "build-this"]
+        );
+        assert_eq!(settings.actions.len(), 2, "the user can still repair them");
+
+        settings.agents.push(AgentProfile::codex_host());
+        settings.actions[0].agent_id = "codex".to_string();
+        assert_eq!(action_agent_pairs(&settings), [("answer-this", "codex")]);
+        assert_eq!(unknown_agent_actions(&settings), ["build-this"]);
     }
 
     #[test]
