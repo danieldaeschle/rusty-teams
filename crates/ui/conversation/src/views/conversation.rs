@@ -1167,6 +1167,13 @@ impl ConversationView {
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
+    /// The people of the new chat that the view shows.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drafted_people(&self, cx: &App) -> Option<Vec<String>> {
+        let chips = self.draft_active.then(|| self.draft.read(cx).chips())?;
+        Some(chips.iter().map(|pick| pick.name.clone()).collect())
+    }
+
     pub fn opening_title(&self) -> Option<String> {
         let loading = self
             .rows
@@ -3679,9 +3686,8 @@ mod tests {
             })
             .unwrap();
             let view = view.read(cx);
-            assert!(view.draft_active && view.conversation_id().is_none());
-            let chips = view.draft.read(cx).chips().iter();
-            assert!(chips.map(|pick| pick.name.as_str()).eq(["Ada", "Ben"]));
+            assert!(view.conversation_id().is_none());
+            assert_eq!(view.drafted_people(cx).unwrap(), ["Ada", "Ben"]);
         });
     }
 

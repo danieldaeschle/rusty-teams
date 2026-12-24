@@ -190,6 +190,8 @@ impl AppState {
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
             self.reload_status_icons(cx);
             self.save_orgs(&self.orgs);
+        } else {
+            self.times_left += 1;
         }
     }
 

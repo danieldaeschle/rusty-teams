@@ -519,14 +519,14 @@ impl AppState {
             return false;
         };
         let link = link.to_owned();
-        let before = (self.selection.clone(), self.new_chat);
+        let before = self.place();
         let lookup =
             app_base::runtime::spawn(crate::app_state::people_of_addresses(engine, addresses));
         cx.spawn(async move |this, cx| {
             let people = lookup.await.ok().flatten();
             this.update(cx, |state, cx| {
                 // The user went somewhere else meanwhile.
-                if (state.selection.clone(), state.new_chat) != before {
+                if state.place() != before {
                     return;
                 }
                 match people {

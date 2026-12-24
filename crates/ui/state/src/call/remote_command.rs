@@ -263,13 +263,13 @@ impl AppState {
             return false;
         };
         let (link, chat_id) = (link.to_owned(), chat_id.to_owned());
-        let before = (self.selection.clone(), self.new_chat);
+        let before = self.place();
         let lookup = app_base::runtime::spawn(async move { engine.load_chat(&chat_id).await });
         cx.spawn(async move |this, cx| {
             let loaded = matches!(lookup.await, Ok(Ok(true)));
             this.update(cx, |state, cx| {
                 // The user went somewhere else meanwhile.
-                if (state.selection.clone(), state.new_chat) != before {
+                if state.place() != before {
                     return;
                 }
                 if !loaded || !state.open_clicked_link(&link, cx) {
@@ -526,6 +526,38 @@ mod tests {
                 assert!(!state.open_clicked_link("https://example.com", cx));
                 assert!(state.notice.is_none());
             })
+        });
+    }
+
+    /// A link that is still looked up then opens nothing.
+    #[gpui_kit::test]
+    fn the_place_changes_with_every_way_to_go_somewhere_else(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, Context};
+        type Step = fn(&mut AppState, &mut Context<AppState>);
+
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let ways: [(&str, Step); 3] = [
+            ("another chat", |state, cx| {
+                state.select(Selection::Chat("ada".into()), cx)
+            }),
+            ("a new chat", |state, cx| state.start_new_chat(cx)),
+            ("another org and back", |state, cx| {
+                state.set_shown(false, cx);
+                state.set_shown(true, cx);
+            }),
+        ];
+        app.update(cx, |state, cx| {
+            for (way, go) in ways {
+                let before = state.place();
+                go(state, cx);
+                assert!(state.place() != before, "{way}");
+            }
+            let before = state.place();
+            state.set_shown(true, cx);
+            assert!(state.place() == before, "the shown org stays");
         });
     }
 

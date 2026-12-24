@@ -417,6 +417,11 @@ impl AppShell {
     }
 
     #[cfg(test)]
+    pub(crate) fn conversation(&self) -> &Entity<ConversationView> {
+        &self.conversation
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_update_status(&mut self, update: UpdateStatus, cx: &mut Context<Self>) {
         self.update = update;
         cx.notify();

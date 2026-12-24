@@ -661,12 +661,20 @@ fn a_group_started_from_a_chat_window_shows_the_main_window(cx: &mut TestAppCont
     let running = running_app(cx);
     cx.update(main_window::hide);
     cx.run_until_parked();
-    running
-        .home
-        .update(cx, |state, cx| state.start_group_chat_with(Vec::new(), cx));
+    let people = ["Ada", "Ben"].map(|name| store::MemberRecord {
+        user_id: Some(name.to_lowercase()),
+        display_name: name.to_owned(),
+    });
+    running.home.update(cx, |state, cx| {
+        state.start_group_chat_with(people.to_vec(), cx)
+    });
     cx.run_until_parked();
     assert!(!cx.update(|cx| main_window::is_hidden(cx)));
-    assert!(running.home.read_with(cx, |state, _| state.new_chat));
+    let drafted = with_main_root(cx, |root, cx| {
+        let conversation = root.shown.read(cx).conversation().read(cx);
+        conversation.drafted_people(cx)
+    });
+    assert_eq!(drafted.unwrap(), ["Ada", "Ben"]);
     assert!(shown_tab(cx) == SidebarTab::Chats);
 }
 

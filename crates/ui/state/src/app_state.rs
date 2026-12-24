@@ -306,6 +306,8 @@ pub struct AppState {
     pub gone_orgs: HashSet<String>,
     /// Whether the window shows this state's org. The others stay loaded behind it.
     pub shown: bool,
+    /// How often the user switched from this org to another one.
+    pub(crate) times_left: usize,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
     pub org_opener: Option<crate::backend::OrgOpener>,
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
@@ -675,6 +677,7 @@ impl AppState {
             org_live_blocked: HashSet::new(),
             gone_orgs: HashSet::new(),
             shown: true,
+            times_left: 0,
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
@@ -2740,6 +2743,11 @@ impl AppState {
     pub fn show_conversation(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.select(selection, cx);
         cx.emit(AppEvent::ShowConversation);
+    }
+
+    /// Changes when the user goes somewhere else, so that a slow answer does not take them back.
+    pub(crate) fn place(&self) -> (Option<Selection>, bool, usize) {
+        (self.selection.clone(), self.new_chat, self.times_left)
     }
 
     /// An empty `message_id` opens the conversation as a whole.
