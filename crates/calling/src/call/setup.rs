@@ -107,6 +107,12 @@ pub(super) struct DriveState {
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
     pub(super) meeting_hold: MeetingHold,
+    /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
+    /// negotiation can run at a time. A meeting has `meeting_hold`.
+    pub(super) hold_requested: Option<bool>,
+    /// A Hold stopped the camera and the other side may not know. Cleared once a hold is accepted
+    /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
+    pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
@@ -260,12 +266,30 @@ impl DriveState {
         self.remote_audio.iter().chain(replacement)
     }
 
-    /// A hold is on its way to the other side.
+    /// Our own hold of a direct call, from the click on. Nothing of the user may leave.
+    /// A meeting has its own way, `set_meeting_media_hold`.
+    pub(super) fn direct_hold(&self, control: &mut CallControl) -> bool {
+        !self.is_meeting && (self.local_hold || self.hold_asked() || control.hold_waits())
+    }
+
+    /// Another negotiation runs, or a reconnect is about to start one.
+    pub(super) fn negotiation_busy(&self) -> bool {
+        self.same_peer.is_some()
+            || self.glare_resend.is_some()
+            || self.next.is_some()
+            || self.reconnect_deadline.is_some()
+            || self.restart_requested
+            || self.restart_at.is_some()
+    }
+
+    /// A hold is on its way to the other side, or waits to go out.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
-        self.same_peer
-            .as_ref()
-            .is_some_and(|pending| is_hold(&pending.change))
+        self.hold_requested == Some(true)
+            || self
+                .same_peer
+                .as_ref()
+                .is_some_and(|pending| is_hold(&pending.change))
             || self
                 .glare_resend
                 .as_ref()
@@ -953,6 +977,7 @@ pub(super) async fn prepare(
             options,
             &input,
             muted,
+            false,
             None,
             &current.peer,
             &track,
@@ -1109,6 +1134,8 @@ pub(super) async fn prepare(
         main_meeting_sent,
         local_hold,
         meeting_hold: MeetingHold::default(),
+        hold_requested: None,
+        camera_stop_untold: false,
         remote_hold,
         same_peer,
         send_requests,

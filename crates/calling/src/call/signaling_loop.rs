@@ -505,11 +505,13 @@ pub(super) async fn promote_escalation(
             && s.playout_enabled()
             && (s.software_audio.is_some() || !s.mic.pending())
         {
+            let on_hold = s.direct_hold(control);
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
                 s.muted || s.local_hold,
+                on_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -1008,6 +1010,8 @@ pub(super) async fn on_callback(
                             }
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                // The accepted offer had the camera off.
+                                s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.
                                 mic_start::silence_sent_audio(s, live, control);
                                 control.send(CallUpdate::Hold(HoldState::from_flags(
@@ -1015,7 +1019,10 @@ pub(super) async fn on_callback(
                                     s.remote_hold,
                                 )));
                             }
-                            Change::Camera(on) => control.send(CallUpdate::Camera(on)),
+                            // A hold may have stopped the camera since the offer.
+                            Change::Camera(on) => {
+                                control.send(CallUpdate::Camera(on && s.local_video.camera_on()))
+                            }
                             Change::Share(_) | Change::IceRestart => {}
                         }
                         if share_stopped && !answer.from_mixer && s.local_video.share_sending() {
@@ -1219,7 +1226,6 @@ pub(super) async fn on_callback(
                         );
                     }
                     let camera_track = s.local_video.camera_track();
-                    let share_track = s.local_video.share_track();
                     match answer_on_new_peer(
                         &s.factory,
                         &s.grant,
@@ -1229,7 +1235,6 @@ pub(super) async fn on_callback(
                         s.is_meeting && s.signaling_hold(),
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
-                        s.local_video.share_live().then_some(&share_track),
                     )
                     .await
                     {
@@ -1351,6 +1356,8 @@ pub(super) async fn on_callback(
                         .as_ref()
                         .and_then(|pending| pending.answered.as_ref())
                         .map(|answered| answered.remote.plan());
+                    // The new peer gets the screen from `set_lines` when it takes over.
+                    let keep_screen_off = on_pending && s.direct_hold(control);
                     let was_sending_share = !on_pending
                         && s.layout == Layout::OneToOne
                         && s.local_video.share_sending();
@@ -1364,7 +1371,7 @@ pub(super) async fn on_callback(
                             .share_live()
                             .then(|| s.local_video.share_mid())
                             .flatten(),
-                        s.local_video.share_live().then_some(&share_track),
+                        (s.local_video.share_live() && !keep_screen_off).then_some(&share_track),
                         s.local_video.camera_on(),
                         gathered,
                         keep_slots,
@@ -2244,11 +2251,13 @@ pub(super) async fn on_peer_event(
             remote_track.set_enabled(s.playout_enabled());
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
             if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
+                let on_hold = s.direct_hold(control);
                 sync_software_audio(
                     &s.factory,
                     options,
                     &s.input,
                     s.muted || s.local_hold,
+                    on_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
