@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: İstek iptal edildi.
   actions:
+    save_file: ".ics olarak kaydet"
     reminder: "Anımsatıcı"
     reminder_off: "Bana anımsatma"
     propose_time: "Yeni zaman öner"

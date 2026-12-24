@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "Požiadavka bola zrušená."
   actions:
+    save_file: "Uložiť ako .ics"
     reminder: "Pripomenutie"
     reminder_off: "Nepripomínať"
     propose_time: "Navrhnúť nový čas"

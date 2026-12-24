@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "Запит скасовано."
   actions:
+    save_file: "Зберегти як .ics"
     reminder: "Нагадування"
     reminder_off: "Не нагадувати"
     propose_time: "Запропонувати новий час"

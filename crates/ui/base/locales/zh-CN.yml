@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "已取消请求。"
   actions:
+    save_file: "另存为 .ics"
     reminder: "提醒"
     reminder_off: "不提醒我"
     propose_time: "建议新时间"

@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "Die Anfrage wurde abgebrochen."
   actions:
+    save_file: "Als .ics speichern"
     reminder: "Erinnerung"
     reminder_off: "Nicht erinnern"
     propose_time: "Neue Zeit vorschlagen"

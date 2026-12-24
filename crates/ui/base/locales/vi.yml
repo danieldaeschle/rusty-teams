@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "Yêu cầu đã bị hủy."
   actions:
+    save_file: "Lưu dưới dạng .ics"
     reminder: "Lời nhắc"
     reminder_off: "Không nhắc tôi"
     propose_time: "Đề xuất thời gian mới"

@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "تم إلغاء الطلب."
   actions:
+    save_file: "حفظ بتنسيق .ics"
     reminder: "تذكير"
     reminder_off: "عدم تذكيري"
     propose_time: "اقتراح وقت جديد"

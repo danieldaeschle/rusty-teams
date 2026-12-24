@@ -1320,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "요청이 취소되었습니다."
   actions:
+    save_file: ".ics로 저장"
     reminder: "미리 알림"
     reminder_off: "알리지 않음"
     propose_time: "새 시간 제안"
