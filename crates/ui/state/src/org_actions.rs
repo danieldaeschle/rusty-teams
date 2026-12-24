@@ -6,7 +6,7 @@ use crate::app_state::{AppEvent, AppState};
 /// A chat or channel the command line opens, at the start or in the running app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenTarget {
-    /// The chat at this place in the sidebar.
+    /// The chat at this place by newest message, from 0.
     Chat(usize),
     Channel(usize),
     /// A chat or channel by id; waits until a sync has brought it into the sidebar.

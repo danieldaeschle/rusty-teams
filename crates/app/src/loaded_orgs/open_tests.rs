@@ -16,7 +16,7 @@ use crate::demo;
 use crate::main_window;
 use crate::org_actions::OpenTarget;
 use crate::user_activity::UserInput;
-use crate::views::shell::{Startup, install_globals};
+use crate::views::shell::{Startup, install_globals, notification_center};
 use crate::views::sidebar::SidebarTab;
 
 const OPEN_CHAT: &str = "demo-chat-priya";
@@ -242,7 +242,7 @@ fn a_forwarded_chat_leaves_the_page_that_covers_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_hidden_chat_opens_from_the_cache(cx: &mut TestAppContext) {
+fn a_cached_chat_missing_from_the_list_opens(cx: &mut TestAppContext) {
     let running = running_app(cx);
     running.home.update(cx, |state, _| {
         state.sidebar.chats.retain(|chat| chat.id != NOTES);
@@ -376,6 +376,25 @@ fn a_later_command_replaces_one_that_waits(cx: &mut TestAppContext) {
     }
     sync_new_chat(&running.home, cx);
     assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NEW_CHAT));
+}
+
+/// Two launches can reach the running app in the same tick.
+#[gpui_kit::test]
+fn of_a_chat_and_a_link_at_once_the_later_one_is_shown(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    sync_new_chat(&running.home, cx);
+    let link = format!("msteams:/l/message/{NEW_CHAT}/1?context=%7B%7D");
+    let link = RemoteCommand::OpenLink(link).encode();
+    let chat = RemoteCommand::Open(conversation(NOTES)).encode();
+    for (commands, shown) in [([&chat, &link], NEW_CHAT), ([&link, &chat], NOTES)] {
+        let commands = commands.map(String::clone).to_vec();
+        cx.update(|cx| {
+            let center = notification_center(cx).expect("the shell has one");
+            center.update(cx, |center, cx| center.run_commands(commands, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_conversation(&running, cx).as_deref(), Some(shown));
+    }
 }
 
 #[gpui_kit::test]

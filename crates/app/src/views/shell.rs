@@ -1196,7 +1196,7 @@ impl AppShell {
         self.apply_open_target(cx);
     }
 
-    /// Opens what a second process asked for, also a hidden chat. One that is not synced yet gets
+    /// Opens what a second process asked for, also a cached chat missing from the list. One that is not synced yet gets
     /// `LINK_WAIT`.
     pub(crate) fn open_requested(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
         if let OpenTarget::Conversation(id) = &target {
