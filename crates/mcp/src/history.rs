@@ -13,6 +13,8 @@ use crate::source::{SourceError, TeamsSource};
 /// Enough for the longest page an agent can ask for, with some loads that add little.
 const MAX_LOADS: usize = 8;
 
+const STILL_LOADING: &str = "older messages are still loading, try again";
+
 pub(crate) struct HistoryRequest<'a> {
     pub conversation_id: &'a str,
     pub kind: ConversationKind,
@@ -56,7 +58,7 @@ impl HistoryReader<'_> {
         }
         for _ in 0..MAX_LOADS {
             if page.is_final(request) {
-                break;
+                return Ok(page);
             }
             match self.load_older(request.conversation_id).await {
                 Ok(true) => page = cached_page(self.store, request)?,
@@ -65,8 +67,12 @@ impl HistoryReader<'_> {
                 Ok(false) if page.messages.is_empty() && request.before.is_some() => {
                     return Err("Teams returned no older messages".to_owned());
                 }
-                Ok(false) | Err(_) => break,
+                Ok(false) | Err(_) => return Ok(page),
             }
+        }
+        // Only events so far: an empty page without a place to go on from would look like the end.
+        if page.messages.is_empty() && page.older_remain && request.before.is_none() {
+            return Err(STILL_LOADING.to_owned());
         }
         Ok(page)
     }
@@ -76,7 +82,7 @@ impl HistoryReader<'_> {
     async fn load_older(&self, conversation_id: &str) -> Result<bool, String> {
         let state = || self.store.sync_state(conversation_id).map_err(text);
         let before = state()?;
-        let still_loading = || "older messages are still loading, try again".to_owned();
+        let still_loading = || STILL_LOADING.to_owned();
         let turn = timeout_at(self.deadline, self.loads.clone().lock_owned())
             .await
             .map_err(|_| still_loading())?;

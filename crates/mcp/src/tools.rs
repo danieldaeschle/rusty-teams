@@ -536,8 +536,11 @@ impl TeamsTools {
             ),
         ])?;
         let store = self.store()?;
+        let deadline = tokio::time::Instant::now() + REFRESH_TIMEOUT;
         if self.must_load_messages(&store, &params.conversation_id)? {
-            let loaded = self.load_newest_messages(&params.conversation_id).await;
+            let loaded = self
+                .load_newest_messages(&params.conversation_id, deadline)
+                .await;
             // A download that is still busy may have stored the messages already.
             if self.must_load_messages(&store, &params.conversation_id)? {
                 loaded?;
@@ -607,7 +610,7 @@ impl TeamsTools {
                     source: &self.source,
                     store: &store,
                     loads: self.hub.older_loads(),
-                    deadline: tokio::time::Instant::now() + REFRESH_TIMEOUT,
+                    deadline,
                 };
                 reader.page(&request).await?
             }
@@ -1744,11 +1747,15 @@ impl TeamsTools {
     }
 
     /// A slow download goes on after the time limit, so a later call finds its messages.
-    async fn load_newest_messages(&self, conversation_id: &str) -> Result<(), String> {
+    async fn load_newest_messages(
+        &self,
+        conversation_id: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), String> {
         let source = self.source.clone();
         let conversation_ids = vec![conversation_id.to_owned()];
         let download = tokio::spawn(async move { source.refresh_recent(conversation_ids).await });
-        match tokio::time::timeout(REFRESH_TIMEOUT, download).await {
+        match tokio::time::timeout_at(deadline, download).await {
             Ok(Ok(loaded)) => loaded.map_err(|error| format!("{NOT_LOADED} ({error})")),
             _ => Err(NOT_LOADED.to_owned()),
         }

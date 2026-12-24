@@ -1382,6 +1382,33 @@ async fn read_messages_never_sends_an_agent_in_circles() {
 }
 
 #[tokio::test]
+async fn read_messages_does_not_call_many_pages_of_events_the_end() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let quiet = "19:quiet@thread.v2";
+    let chat = ChatRecord {
+        id: quiet.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let message = MessageRecord {
+        conversation_id: quiet.to_owned(),
+        ..long_chat_message(1)
+    };
+    let events = (2..12).rev().map(|at| (minute(at), Vec::new()));
+    *harness.older_pages.lock().unwrap() = events.chain([(minute(0), vec![message])]).collect();
+    let client = harness.client().await;
+    let newest = json!({"conversation_id": quiet});
+    let (is_error, text) = call(&client, "read_messages", newest.clone()).await;
+    assert!(is_error && text.contains("try again"), "{text}");
+    let (is_error, page) = call(&client, "read_messages", newest).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"][0]["message_id"], "m1");
+    assert_eq!(page["next_before_message_id"], Value::Null);
+}
+
+#[tokio::test]
 async fn read_messages_loads_nothing_for_a_chat_that_is_not_allowed() {
     let harness = harness_with_a_long_chat(Access::Selected(BTreeSet::new())).await;
     let (is_error, text) = read_long_chat(&harness, 30, &Value::Null).await;
