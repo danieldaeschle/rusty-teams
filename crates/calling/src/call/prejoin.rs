@@ -170,7 +170,7 @@ impl PreviewRoster {
         callbacks: &mut mpsc::UnboundedReceiver<TrouterCallback>,
         own_mri: &str,
         updates: &watch::Sender<Arc<Attendance>>,
-    ) -> &'static str {
+    ) -> String {
         while let Some(callback) = callbacks.recv().await {
             let Ok((_, event)) =
                 decode_body(&callback).and_then(|body| classify(&callback.path, body))
@@ -183,13 +183,15 @@ impl PreviewRoster {
                         updates.send_replace(Arc::new(attendance));
                     }
                 }
-                CallEvent::ConversationEnd(_) => return "conversation ended",
-                CallEvent::End(_) => return "call ended",
-                CallEvent::Rejection(_) => return "rejected",
+                CallEvent::ConversationEnd(body) => {
+                    return format!("conversation ended {}", end_codes(&body));
+                }
+                CallEvent::End(body) => return format!("call ended {}", end_codes(&body)),
+                CallEvent::Rejection(body) => return format!("rejected {}", end_codes(&body)),
                 _ => {}
             }
         }
-        "no more callbacks"
+        "no more callbacks".to_owned()
     }
 }
 
@@ -201,7 +203,7 @@ impl CallEngine {
         target: &MeetingTarget,
         live_url: Option<&str>,
         updates: watch::Sender<Arc<Attendance>>,
-        report: impl Fn(&'static str),
+        report: impl Fn(&str),
     ) {
         let inner = &self.inner;
         tokio::select! {
@@ -275,7 +277,7 @@ impl CallEngine {
                 tokio::select! {
                     _ = updates.closed() => break,
                     ended = roster.follow(&mut callbacks, &from.mri, &updates) => {
-                        report(ended);
+                        report(&ended);
                         break;
                     }
                     _ = &mut broker, if conversation.links.contains_key("subscribe") => {
@@ -314,6 +316,19 @@ impl CallEngine {
             report("preview leave failed after retry");
         }
     }
+}
+
+/// The codes of an end, without the people and addresses in its body.
+fn end_codes(body: &Value) -> String {
+    let end = ["callEnd", "conversationEnd", "end"]
+        .iter()
+        .find_map(|key| body.get(key))
+        .unwrap_or(body);
+    ["code", "subCode", "reason", "phrase"]
+        .iter()
+        .filter_map(|key| Some(format!("{key}={}", end.get(key)?)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 async fn cancel_preview<F: Future<Output = crate::Result<()>>>(

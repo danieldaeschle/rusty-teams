@@ -483,12 +483,21 @@ impl CallLauncher {
                 let state = calling::meeting::fetch_live_meeting(&session, &target.thread_id);
                 tokio::select! {
                     _ = updates.closed() => return,
-                    state = state => state.ok().flatten().and_then(|live| live.conversation_url),
+                    state = state => {
+                        let found = match &state {
+                            Err(_) => "failed",
+                            Ok(None) => "none",
+                            Ok(Some(live)) if live.conversation_url.is_none() => "without address",
+                            Ok(Some(_)) => "found",
+                        };
+                        crate::diagnostics::record(format!("calls: prejoin live state {found}"));
+                        state.ok().flatten().and_then(|live| live.conversation_url)
+                    }
                 }
             }
             (live_url, _) => live_url,
         };
-        let report = |status: &'static str| {
+        let report = |status: &str| {
             crate::diagnostics::record(format!(
                 "calls: prejoin roster live_url={} {status} after {} ms",
                 live_url.is_some(),
