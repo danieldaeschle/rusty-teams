@@ -10,6 +10,7 @@ use session::{ApiResponse, Method, Request, Session};
 use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
 
+mod all_day;
 mod availability;
 mod event_change;
 mod merge;
@@ -17,6 +18,7 @@ mod other_calendars;
 mod reminders;
 mod schedule;
 
+pub use all_day::all_day_date;
 pub use availability::{BusyTime, PersonSchedule, ScheduleItem, parse_schedules};
 pub use event_change::{EventChange, EventReminder, ProposedTime};
 pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url, same_meeting};
