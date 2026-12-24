@@ -330,6 +330,12 @@ pub fn supports_resume(profile: &AgentProfile) -> bool {
     profile.is_command() && profile.command.contains(SESSION_FLAG)
 }
 
+/// Whether a run of this agent can ask for a wake-up, which takes its own MCP token, and be
+/// continued by it. A chat API gets a new request with the wake-up's own text instead.
+pub fn can_be_woken(profile: &AgentProfile) -> bool {
+    profile.is_chat() || (supports_resume(profile) && !profile.mcp_config_flag.is_empty())
+}
+
 pub fn resume_invocation(
     profile: &AgentProfile,
     action: &AgentAction,
@@ -1177,6 +1183,32 @@ mod tests {
             child.kill().unwrap();
             child.wait().unwrap();
         }
+    }
+
+    #[test]
+    fn commands_without_a_resume_or_an_own_token_cannot_be_woken() {
+        for profile in [
+            AgentProfile::claude_wsl(),
+            AgentProfile::claude_host(),
+            AgentProfile::copilot_wsl(),
+            AgentProfile::copilot_host(),
+            AgentProfile::ollama(),
+            AgentProfile::anthropic(),
+        ] {
+            assert!(can_be_woken(&profile), "{}", profile.id);
+        }
+        for profile in [
+            AgentProfile::codex_host(),
+            AgentProfile::cursor_host(),
+            AgentProfile::agy_host(),
+            AgentProfile::dsh_host(),
+            AgentProfile::hermes_host(),
+        ] {
+            assert!(!can_be_woken(&profile), "{}", profile.id);
+        }
+        let mut without_own_token = AgentProfile::claude_host();
+        without_own_token.mcp_config_flag.clear();
+        assert!(!can_be_woken(&without_own_token));
     }
 
     #[test]

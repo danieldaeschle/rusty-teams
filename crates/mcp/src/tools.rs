@@ -1185,7 +1185,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Resume this session later instead of waiting: rusty-teams resumes it after delay_seconds (60 to 86400) with prompt, also after a restart. Use it to watch something slow, like CI or a pull request: schedule, then end your turn. Schedule again on each wake-up to keep watching. Only for sessions rusty-teams started; a new call replaces the pending wake-up of the session."
+        description = "Resume this session later instead of waiting: rusty-teams resumes it after delay_seconds (60 to 86400) with prompt, also after a restart. Use it to watch something slow, like CI or a pull request: schedule, then end your turn. Schedule again on each wake-up to keep watching. Only for sessions rusty-teams started, and refused when the agent can't be resumed; a new call replaces the pending wake-up of the session."
     )]
     async fn schedule_wakeup(
         &self,
@@ -1866,7 +1866,7 @@ list_meetings and get_transcript only work when the user turned on calendar or t
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
 After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting, if the agent can be resumed. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TeamsTools {
