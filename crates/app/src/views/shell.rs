@@ -630,6 +630,7 @@ impl AppShell {
                     this.focus_opened_quick_view(window, cx);
                 }
                 if matches!(event, AppEvent::Selection) {
+                    this.drop_outdated_open_request(cx);
                     this.save_view_soon(cx);
                     this.leave_calendar_on_selection(cx);
                     this.reopen_restored_thread(window, cx);
@@ -810,6 +811,7 @@ impl AppShell {
         })
         .detach();
         cx.observe(&sidebar, |this, _, cx| {
+            this.drop_outdated_open_request(cx);
             this.save_view_soon(cx);
             this.note_place_soon(cx);
         })
@@ -1252,6 +1254,13 @@ impl AppShell {
         self.open_request.as_ref().is_some_and(|request| {
             self.state.read(cx).prejoin.is_some() || self.shown_view(cx) != request.asked_from
         })
+    }
+
+    /// At once, so the way back to the first view does not make the request count again.
+    fn drop_outdated_open_request(&mut self, cx: &App) {
+        if self.open_request_is_outdated(cx) {
+            self.drop_open_request();
+        }
     }
 
     fn show_open_target(&mut self, selection: Selection, cx: &mut Context<Self>) {

@@ -347,6 +347,21 @@ fn a_late_chat_leaves_what_the_user_opened_since(cx: &mut TestAppContext) {
     assert_eq!(notice(&home, cx), None, "a chat that arrived was found");
 }
 
+#[gpui_kit::test]
+fn a_late_chat_stays_away_after_a_detour(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    arrives_after(&running, "19:late-1@thread.v2", cx, |running, cx| {
+        select(&running.home, NOTES, cx);
+        select(&running.home, OPEN_CHAT, cx);
+    });
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+    arrives_after(&running, "19:late-2@thread.v2", cx, |running, cx| {
+        show_calendar(cx);
+        select(&running.home, OPEN_CHAT, cx);
+    });
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+}
+
 /// The selection event of a click just before the command still waits in the queue.
 #[gpui_kit::test]
 fn a_chat_opened_just_before_the_command_does_not_stop_it(cx: &mut TestAppContext) {
