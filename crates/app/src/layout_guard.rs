@@ -226,8 +226,8 @@ pub(crate) mod frames {
         MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG, TOOLBAR_THREAD_TAG,
     };
     use crate::views::message_row::{
-        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, MENTION_MARK_TAG, TOOLBAR_RIGHT_INSET,
-        bubble_padding_y, select_box_selector,
+        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, MENTION_MARK_TAG, SUBJECT_TAG,
+        TOOLBAR_RIGHT_INSET, bubble_padding_y, select_box_selector,
     };
     use crate::views::pin_banner::{BANNER_INSET, PIN_BANNER_TAG};
     use crate::views::post_card::{
@@ -6135,6 +6135,26 @@ pub(crate) mod frames {
         collect(&mut visual, None);
         assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
         assert!(visual.debug_bounds(composer_tag).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_titled_post_of_a_threads_channel_shows_its_title_in_the_bubble(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(SUBJECT_TAG));
+        let subject = visual.debug_bounds(SUBJECT_TAG).expect("the post title");
+        let bubble = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .find(|bubble| bubble.contains(&subject.center()))
+            .expect("the title sits inside a bubble");
+        assert!(subject.left() >= bubble.left() && subject.right() <= bubble.right());
     }
 
     #[gpui_kit::test]

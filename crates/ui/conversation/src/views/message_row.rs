@@ -72,6 +72,8 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const SUBJECT_TAG: &str = "message-subject";
+const SUBJECT_SIZE: f32 = 14.;
 pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
@@ -463,6 +465,12 @@ fn bubble(
     let saved = extras.saved;
     let mut content = v_flex().gap(px(6.));
     content = content.children(importance_header(row, extras.compact));
+    content = content.children(
+        row.subject
+            .clone()
+            .filter(|_| !row.deleted)
+            .map(subject_heading),
+    );
     if row.forwarded {
         content = content.child(forwarded_header());
     }
@@ -642,6 +650,16 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
             .text_color(theme::red())
             .child(label),
     )
+}
+
+/// The title of a channel post, bold above its text.
+pub(super) fn subject_heading(subject: String) -> Div {
+    div()
+        .debug_selector(|| SUBJECT_TAG.into())
+        .text_size(px(SUBJECT_SIZE))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::text())
+        .child(subject)
 }
 
 /// Teams: a red @ beside a message that mentions the signed-in user.

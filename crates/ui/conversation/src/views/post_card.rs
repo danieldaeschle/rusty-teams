@@ -14,7 +14,7 @@ use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    mention_mark, on_right_click,
+    mention_mark, on_right_click, subject_heading,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -40,7 +40,6 @@ const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 12.;
 const SLOTS_PER_POST: usize = 64;
 const TOOLBAR_RIGHT_INSET: f32 = 8.;
-const SUBJECT_SIZE: f32 = 14.;
 const FOOTER_AVATAR: f32 = 20.;
 const FOOTER_BUTTON_PADDING: f32 = 6.;
 const FOOTER_BUTTON_VERTICAL: f32 = 4.;
@@ -298,13 +297,7 @@ fn message_block(
         .subject
         .clone()
         .filter(|_| role == Role::Root)
-        .map(|subject| {
-            div()
-                .text_size(px(SUBJECT_SIZE))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::text())
-                .child(subject)
-        });
+        .map(subject_heading);
     let banner = row
         .banner
         .as_ref()
