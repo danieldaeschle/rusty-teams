@@ -232,6 +232,11 @@ impl ShareTakeover {
         }
     }
 
+    /// Whether the mixer may have the share from a request whose answer got lost.
+    pub(super) fn may_be_taken(&self) -> bool {
+        !self.unanswered_requests.is_empty()
+    }
+
     /// The roster shows an unanswered request as sending, so the mixer has the share. Newer
     /// requests that fail fall back to it, and it replaces an older one.
     fn adopt_unanswered_request(&mut self, request_id: u32) {

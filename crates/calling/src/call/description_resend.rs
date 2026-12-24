@@ -37,7 +37,7 @@ pub(super) enum DescriptionOutcome {
     },
     Failed {
         leg_generation: u64,
-        request_id: u32,
+        refusal: Refusal,
     },
     Superseded {
         leg_generation: u64,
@@ -140,7 +140,7 @@ impl DescriptionWorker {
                         } else {
                             DescriptionOutcome::Failed {
                                 leg_generation,
-                                request_id: job.request_id,
+                                refusal,
                             }
                         };
                         let _ = job.outcomes.send(outcome);
@@ -461,7 +461,32 @@ pub(super) fn on_description_outcome(
                 },
             );
         }
-        DescriptionOutcome::Failed { request_id, .. } => {
+        DescriptionOutcome::Failed { refusal, .. }
+            if s.share_takeover.depends_on(refusal.request_id)
+                && s.share_takeover.may_be_taken() =>
+        {
+            // The others may see the share from an earlier request. The resends give the roster
+            // time to say so before the share ends.
+            let wait = "in a moment, an earlier answer got lost";
+            send_again_later(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                refusal,
+                wait,
+                false,
+                |s, refusal| {
+                    let requests = &s.media_description_request;
+                    let at = Instant::now() + AFTER_LOST_ANSWER;
+                    s.description_resend
+                        .send_again(refusal, requests, at, false)
+                },
+            );
+        }
+        DescriptionOutcome::Failed { refusal, .. } => {
+            let request_id = refusal.request_id;
             s.media_description_request.settled(request_id);
             if s.share_takeover.depends_on(request_id) {
                 end_refused_share(s, options, live, control, timeline);

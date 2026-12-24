@@ -2042,10 +2042,17 @@ async fn a_share_the_roster_shows_late_outlives_lost_answers() {
     );
 }
 
-/// The user switches the source while the first request is open. Its answer gets lost and the
-/// second request is refused, but the roster shows the first one, so the share goes on.
-#[tokio::test]
-async fn a_source_switch_does_not_forget_a_lost_answer() {
+/// When the roster shows a first request whose answer got lost, seen from the refusal of the next.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    BeforeTheRefusal,
+    AfterTheRefusal,
+    Never,
+}
+
+/// The user switches the source while the first request is open. Its answer gets lost and every
+/// later request is refused.
+async fn source_switch_after_a_lost_answer(shown: Shown) {
     let release = [2, 3].map(|_| Arc::new(tokio::sync::Notify::new()));
     let gate = |request_id: u32, status, release: &Arc<tokio::sync::Notify>| {
         Arc::new(GatedMd {
@@ -2055,15 +2062,37 @@ async fn a_source_switch_does_not_forget_a_lost_answer() {
             release: release.clone(),
         })
     };
+    let open = || {
+        let release = Arc::new(tokio::sync::Notify::new());
+        release.notify_one();
+        release
+    };
+    let mut gated_md = vec![gate(2, 500, &release[0]), gate(3, 403, &release[1])];
+    gated_md.extend((4..=6).map(|request_id| gate(request_id, 403, &open())));
     let tab = MeetingTab {
-        gated_md: vec![gate(2, 500, &release[0]), gate(3, 403, &release[1])],
+        gated_md,
         ..Default::default()
     };
     let mut phase = 0u8;
-    let mut refused = None;
+    let mut since = None;
+    let mut ended = false;
     let (updates, _) =
         run_meeting_share_scenario_with_tab(false, tab, |s, cb_tx, commands, _, requests| {
             let sent = update_md_bodies(&requests.lock().unwrap()).len();
+            let show = |s: &setup::DriveState| {
+                let own = share_member(
+                    2,
+                    &s.participant.endpoint_id,
+                    &s.participant.participant_id,
+                    "sendonly",
+                    101,
+                    Some(2),
+                );
+                let members = json!({ (s.own_mri.clone()): own });
+                cb_tx
+                    .send(roster_push(s.links.call_id(), 1, 2, members))
+                    .unwrap();
+            };
             match phase {
                 0 => {
                     commands
@@ -2090,38 +2119,64 @@ async fn a_source_switch_does_not_forget_a_lost_answer() {
                     phase = 3;
                 }
                 3 if sent == 2 => {
-                    let own = share_member(
-                        2,
-                        &s.participant.endpoint_id,
-                        &s.participant.participant_id,
-                        "sendonly",
-                        101,
-                        Some(2),
-                    );
-                    let members = json!({ (s.own_mri.clone()): own });
-                    cb_tx
-                        .send(roster_push(s.links.call_id(), 1, 2, members))
-                        .unwrap();
+                    if shown == Shown::BeforeTheRefusal {
+                        show(s);
+                    }
                     phase = 4;
                 }
-                4 if s.roster.screen_source_of(&s.own_mri) == Some(101) => {
+                4 if shown != Shown::BeforeTheRefusal
+                    || s.roster.screen_source_of(&s.own_mri) == Some(101) =>
+                {
                     release[1].notify_one();
-                    refused = Some(Instant::now());
                     phase = 5;
                 }
-                5 if refused.is_some_and(|at| at.elapsed() > Duration::from_millis(500)) => {
-                    assert!(!s.share_takeover.awaits_answer(), "the refusal is in");
-                    return true;
+                5 if !s.share_takeover.awaits_answer() => {
+                    assert!(s.local_video.share_live(), "the refusal ended the share");
+                    if shown == Shown::AfterTheRefusal {
+                        show(s);
+                    }
+                    phase = 6;
+                }
+                6 if shown == Shown::Never => {
+                    ended = !s.local_video.share_live();
+                    return ended;
+                }
+                // The refused request goes out once more when the roster came too late for it.
+                6 if (shown == Shown::BeforeTheRefusal || sent == 3)
+                    && !s.share_takeover.awaits_answer() =>
+                {
+                    let since = *since.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_millis(500) {
+                        assert!(s.local_video.share_live(), "the visible share ended");
+                        return true;
+                    }
                 }
                 _ => {}
             }
             false
         })
         .await;
-    assert!(
-        !updates.contains(&CallUpdate::Notice(SHARE_REFUSED_NOTICE.into())),
-        "the user was told that nobody sees the share"
+    assert_eq!(ended, shown == Shown::Never);
+    assert_eq!(
+        updates.contains(&CallUpdate::Notice(SHARE_REFUSED_NOTICE.into())),
+        shown == Shown::Never,
+        "the notice that nobody sees the share"
     );
+}
+
+#[tokio::test]
+async fn a_source_switch_does_not_forget_a_lost_answer() {
+    source_switch_after_a_lost_answer(Shown::BeforeTheRefusal).await;
+}
+
+#[tokio::test]
+async fn a_refusal_waits_for_the_roster_after_a_lost_answer() {
+    source_switch_after_a_lost_answer(Shown::AfterTheRefusal).await;
+}
+
+#[tokio::test]
+async fn a_share_nobody_confirms_ends_after_the_last_resend() {
+    source_switch_after_a_lost_answer(Shown::Never).await;
 }
 
 /// Both start at once and Teams picks Bo. Our share ends and nothing starts it again.
