@@ -24,5 +24,6 @@ With a Chromium browser on Linux and macOS, the tab of a personal account moves 
 - The park page stays in the web app's renderer process. A garbage collection after the checks took that process from about 300 to 85 MB, and the whole browser from 535 to 314 MB.
 - The web app loads about once per token lifetime (about 8 hours), besides the start.
 - The sockets reconnect at each change, which takes some seconds. Messages of that time come with the next sync.
+- During a call the light page is neither checked nor left. If its sockets are down, or a token ends, that is repaired only after the call. Moving the page would cut the call for sure.
 - Microsoft can change what the park page allows. The checks then fail and the app runs as before, with the web app loaded.
 - Firefox browsers still keep the web app loaded, as for work accounts.

@@ -299,7 +299,13 @@ impl Page {
         if !tab.parked && self.read::<Tokens>(TOKENS_EXPRESSION).await.is_some() {
             return true;
         }
-        if (tab.parked || watch.unreadable.reload_now()) && self.online().await {
+        // The network check runs in the page, and it cannot work on an error page.
+        let load = if tab.parked {
+            self.online().await
+        } else {
+            watch.unreadable.reload_now()
+        };
+        if load {
             self.full_page(&tab, "the light page is turned off").await;
         }
         false
