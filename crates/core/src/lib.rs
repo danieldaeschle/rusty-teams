@@ -229,7 +229,9 @@ pub use stored::{
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
     readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
 };
-pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
+pub use table::{
+    Cell, CellPlace, MergedCell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit,
+};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
 pub use teams_quote::chatsvc_kept_html;
 pub use time_zone::{local_time, utc_from_zone};
