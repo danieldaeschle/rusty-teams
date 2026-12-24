@@ -47,6 +47,7 @@ search_page:
   all: "すべて"
   channel: "チャネル"
   clear_all: "すべてクリア"
+  hide_apps: "アプリとボットを非表示にする"
   in: "範囲"
   messages: "メッセージ"
   more_channels: "その他のチャネル"

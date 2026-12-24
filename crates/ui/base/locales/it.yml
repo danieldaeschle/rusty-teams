@@ -52,6 +52,7 @@ search_page:
   all: "Tutti"
   channel: "Canale"
   clear_all: "Cancella tutto"
+  hide_apps: "Nascondi app e bot"
   in: "In"
   messages: "Messaggi"
   more_channels: "Altri canali"

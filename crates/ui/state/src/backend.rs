@@ -1301,6 +1301,7 @@ async fn realtime_loop(
                             let receipt_engine = engine.clone();
                             let receipt_event = message.clone();
                             engine.handle_pin_event(&message);
+                            engine.handle_draft_event(&message);
                             if message.conversation_id.as_deref() == Some(chatsvc::ACTIVITY_FEED_ID)
                             {
                                 let activity_engine = engine.clone();

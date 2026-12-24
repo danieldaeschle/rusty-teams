@@ -686,6 +686,7 @@ impl NotificationCenter {
             AppEvent::Directory
                 | AppEvent::Typing
                 | AppEvent::LocalPreviews
+                | AppEvent::StoredDrafts
                 | AppEvent::Images(_)
                 | AppEvent::Caption(_)
         ) {

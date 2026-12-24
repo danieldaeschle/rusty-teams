@@ -13,13 +13,13 @@ use chatsvc::{
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ConversationRef,
-    ConversationState, Conversations, ForcedAvailability, ForwardResult, Gif, Gifs, HistoryShare,
-    InvokeRequest, InvokeResponse, Language, LanguageSettings, LanguageSettingsClient, LinkInfo,
-    MemberHorizon, MessageEmotions, MessageLanguage, MessageLinks, MessageWindow, Messages,
-    PinnedMessage, Pins, PostFollowState, PresenceLookup, PresenceService, PresenceStatus,
-    Receipts, RecordingPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
-    ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
+    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
+    MessageLinks, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState, PresenceLookup,
+    PresenceService, PresenceStatus, Receipts, RecordingPolicy, SavedMessage, ScheduledDraft,
+    ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
+    TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -698,6 +698,22 @@ pub trait Remote {
 
     async fn scheduled_drafts(&self) -> Result<Vec<ScheduledDraft>> {
         Err(Error::Unsupported("schedule send"))
+    }
+
+    async fn draft_list(&self) -> Result<DraftList> {
+        Err(Error::Unsupported("drafts"))
+    }
+
+    async fn save_compose_draft(
+        &self,
+        _inner_thread_id: &str,
+        _content: &str,
+        _properties: &serde_json::Value,
+        _display_name: &str,
+        _client_message_id: &str,
+        _draft_id: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("drafts"))
     }
 
     async fn update_scheduled(
@@ -1791,6 +1807,33 @@ impl Remote for Graph {
 
     async fn scheduled_drafts(&self) -> Result<Vec<ScheduledDraft>> {
         Ok(ScheduledDrafts::new(self.session()).list().await?)
+    }
+
+    async fn draft_list(&self) -> Result<DraftList> {
+        Ok(ScheduledDrafts::new(self.session())
+            .list_all_at(Utc::now())
+            .await?)
+    }
+
+    async fn save_compose_draft(
+        &self,
+        inner_thread_id: &str,
+        content: &str,
+        properties: &serde_json::Value,
+        display_name: &str,
+        client_message_id: &str,
+        draft_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(ScheduledDrafts::new(self.session())
+            .save_compose(
+                inner_thread_id,
+                content,
+                properties,
+                display_name,
+                client_message_id,
+                draft_id,
+            )
+            .await?)
     }
 
     async fn update_scheduled(

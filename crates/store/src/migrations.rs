@@ -189,6 +189,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0045_channel_threaded.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0046_draft_sync.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

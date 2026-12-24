@@ -4648,6 +4648,20 @@ mod tests {
                 });
                 assert_eq!(state.live_channels(), ["demo-channel-1-1"]);
                 assert!(state.live_channels().is_empty());
+                let later = |minutes| chrono::Utc::now() + chrono::Duration::minutes(minutes);
+                assert_eq!(state.live_channels_at(later(4)).len(), 1);
+                state.apply(
+                    crate::backend::BackendEvent::Live(crate::backend::LiveState::Live),
+                    cx,
+                );
+                assert_eq!(state.live_channels_at(later(4)).len(), 1, "after a gap");
+                assert!(state.live_channels_at(later(8)).is_empty(), "pushes tell");
+                assert_eq!(state.live_channels_at(later(35)).len(), 1);
+                state.apply(
+                    crate::backend::BackendEvent::Live(crate::backend::LiveState::MessageLoss),
+                    cx,
+                );
+                assert_eq!(state.live_channels().len(), 1, "after lost pushes");
                 let thread = "demo-channel-1-1";
                 assert!(state.watches_live_meeting(thread));
                 state.live_refreshing.insert(thread.into(), false);

@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEXTS = ROOT / "packaging" / "licenses"
 APP = "app"
 
-# The platforms build.yml releases, plus Intel Macs and ARM Linux, which build from source.
+# The platforms build.yml releases, plus Intel Macs, which build from source.
 TARGETS = (
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",

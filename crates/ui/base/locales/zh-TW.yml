@@ -52,6 +52,7 @@ search_page:
   all: "全部"
   channel: "頻道"
   clear_all: "全部清除"
+  hide_apps: "隱藏應用程式與 Bot"
   in: "於"
   messages: "訊息"
   more_channels: "更多頻道"

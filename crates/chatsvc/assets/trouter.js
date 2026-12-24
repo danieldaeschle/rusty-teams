@@ -118,6 +118,7 @@
     }
     if (resourceType === 'MessageUpdate') return 'message_update';
     if (resourceType === 'ThreadUpdate') return 'thread_update';
+    if (/^(New|Update|Delete)Draft$/.test(resourceType)) return 'drafts_changed';
     return 'other';
   };
   const typingDetails = (resource) => {

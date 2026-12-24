@@ -127,6 +127,8 @@ pub enum AppEvent {
     TaskDialog,
     Typing,
     LocalPreviews,
+    /// Drafts from another Teams client replaced local ones.
+    StoredDrafts,
     Outbox(String),
     Scheduled,
     Pins(String),
@@ -321,6 +323,9 @@ pub struct AppState {
     pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
+    pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
+    pub(crate) draft_sync_timer: Option<Task<()>>,
+    pub(crate) drafts_changed_in_teams: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
     pub downloads_open: bool,
@@ -657,6 +662,9 @@ impl AppState {
             search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
+            draft_sync: Default::default(),
+            draft_sync_timer: None,
+            drafts_changed_in_teams: false,
             saved: SavedSet::default(),
             downloads: Default::default(),
             downloads_history_loaded: false,
@@ -2926,6 +2934,7 @@ impl AppState {
                 conversation_id,
                 message_ids,
             }) => self.late_arrivals.insert(&conversation_id, message_ids),
+            BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
@@ -2976,6 +2985,9 @@ impl AppState {
                     return;
                 }
                 self.live = live;
+                if matches!(live, LiveState::Live | LiveState::MessageLoss) {
+                    self.rediscover_meetings();
+                }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
             }

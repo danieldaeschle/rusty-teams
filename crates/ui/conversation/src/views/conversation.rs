@@ -1278,6 +1278,10 @@ impl ConversationView {
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
+            AppEvent::StoredDrafts => {
+                self.composer
+                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
+            }
             AppEvent::LocalPreviews if self.covered => {
                 self.composer
                     .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));

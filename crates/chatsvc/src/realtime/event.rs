@@ -21,6 +21,7 @@ pub enum EventKind {
     Typing,
     ReadReceipt,
     PinsChanged,
+    DraftsChanged,
     ThreadActivity,
     Control,
     #[serde(other)]

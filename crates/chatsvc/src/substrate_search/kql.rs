@@ -25,11 +25,14 @@ pub enum MessageFilter {
         from: DateTime<Utc>,
         before: DateTime<Utc>,
     },
+    /// Teams asks for this with a header, not in the query text.
+    WithoutApps,
 }
 
 impl MessageFilter {
-    fn kql(&self, user_id: &str) -> String {
-        match self {
+    fn kql(&self, user_id: &str) -> Option<String> {
+        let clause = match self {
+            MessageFilter::WithoutApps => return None,
             MessageFilter::InChat { thread_id } => {
                 format!("clientthreadid:{thread_id} AND NOT ({THREAD_TYPE_FIELD}:(topic OR space))")
             }
@@ -43,13 +46,14 @@ impl MessageFilter {
                 let time = |time: &DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
                 format!("sent >= {} AND sent < {}", time(from), time(before))
             }
-        }
+        };
+        Some(clause)
     }
 }
 
 pub fn message_query_string(text: &str, filters: &[MessageFilter], user_id: &str) -> String {
     let mut clauses = vec![NOT_SOFT_DELETED.to_owned()];
-    clauses.extend(filters.iter().map(|filter| filter.kql(user_id)));
+    clauses.extend(filters.iter().filter_map(|filter| filter.kql(user_id)));
     let text = text.trim();
     if !text.is_empty() {
         clauses.push(text.to_owned());

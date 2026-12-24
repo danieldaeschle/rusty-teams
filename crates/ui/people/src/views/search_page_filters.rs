@@ -26,6 +26,7 @@ pub struct Filters {
     pub date: Option<DateRange>,
     pub mentions_me: bool,
     pub has_attachment: bool,
+    pub hide_apps: bool,
 }
 
 impl Filters {
@@ -58,7 +59,8 @@ impl Filters {
         });
         let mentions = self.mentions_me.then_some(MessageFilter::MentionsMe);
         let attachment = self.has_attachment.then_some(MessageFilter::HasAttachment);
-        [place, kind, from, date, mentions, attachment]
+        let apps = self.hide_apps.then_some(MessageFilter::WithoutApps);
+        [place, kind, from, date, mentions, attachment, apps]
             .into_iter()
             .flatten()
             .collect()
@@ -91,6 +93,7 @@ impl Filters {
             && self.date.is_none_or(|range| range.contains(sent_on, today))
             && (!self.mentions_me || record.is_some_and(|record| mentions(record, my_id)))
             && (!self.has_attachment || record.is_some_and(has_attachment))
+            && !(self.hide_apps && record.is_some_and(is_from_app))
     }
 }
 
@@ -112,6 +115,10 @@ fn mentions(record: &MessageRecord, my_id: Option<&str>) -> bool {
 
 fn has_attachment(record: &MessageRecord) -> bool {
     !teams_core::files(record).is_empty() || !teams_core::images(record).is_empty()
+}
+
+fn is_from_app(record: &MessageRecord) -> bool {
+    record.sender_application_id.is_some()
 }
 
 #[cfg(test)]
@@ -151,5 +158,23 @@ mod tests {
         filters.kind = None;
         filters.mentions_me = true;
         assert!(!admits(&filters));
+    }
+
+    #[test]
+    fn hiding_apps_leaves_only_what_people_wrote() {
+        let today = chrono::Local::now().date_naive();
+        let chat = Selection::Chat("chat".into());
+        let filters = Filters {
+            hide_apps: true,
+            ..Filters::default()
+        };
+        let person = MessageRecord::default();
+        let app = MessageRecord {
+            sender_application_id: Some("wiki".into()),
+            ..MessageRecord::default()
+        };
+        let admits = |record| filters.admits(&hit("ann"), Some(record), &chat, None, today);
+        assert!(admits(&person) && !admits(&app));
+        assert_eq!(filters.server_filters(today), [MessageFilter::WithoutApps]);
     }
 }
