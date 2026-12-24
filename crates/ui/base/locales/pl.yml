@@ -1364,7 +1364,7 @@ agents:
     mcp_flag: "Flaga konfiguracji MCP"
     mcp_flag_hint: "Przekazuje agentowi punkt końcowy MCP Teams. Puste = brak."
     teams_tools: "Narzędzia Teams"
-    teams_tools_detail: "Akcje wiadomości tego agenta mogą czytać Twoje czaty i przygotowywać szkice odpowiedzi. Bez przeglądu mogą też jako Ty wysyłać, edytować i usuwać wiadomości, reagować i tworzyć spotkania."
+    teams_tools_detail: "Akcje wiadomości tego agenta mogą czytać Twoje czaty i przygotowywać szkice odpowiedzi. Bez przeglądu mogą też jako Ty wysyłać wiadomości i reagować."
     model: "Model"
     model_hint: "Wybierz wczytany model albo wpisz identyfikator. Opuść pole URL lub klucza, aby wczytać ponownie."
     models_many: "Modele: %{count}"

@@ -2026,6 +2026,9 @@ Use wait_for_event to follow new messages, reactions to the user's own messages 
 After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
 In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
 
+/// Follows [`FULL_INSTRUCTIONS`] for a run over ACP, see [`RUN_WRITE_TOOLS`].
+const RUN_INSTRUCTIONS: &str = "This session has only some of these tools: it cannot edit or delete messages, remove reactions or create meetings, so do not try. Attach a file with name and data_base64: its path is refused.";
+
 const READ_ONLY_INSTRUCTIONS: &str = "Read-only access to the user's Teams chats and channels from their local rusty-teams app for the chat Agents panel. \
 Only conversations the user allowed in rusty-teams Settings > MCP are visible; anything else looks like it does not exist. \
 Start with list_chats or list_channels, then read_messages or search_messages; use recent_messages to catch up across allowed conversations (cached messages only). \
@@ -2057,9 +2060,13 @@ impl ServerHandler for TeamsTools {
             .enable_resources()
             .build();
         capabilities.extensions = Some(extensions);
+        let instructions = match self.session {
+            Some(_) => format!("{FULL_INSTRUCTIONS} {RUN_INSTRUCTIONS}"),
+            None => FULL_INSTRUCTIONS.to_owned(),
+        };
         ServerConfig::new(capabilities)
             .with_server_info(server_info)
-            .with_instructions(FULL_INSTRUCTIONS)
+            .with_instructions(instructions)
     }
 
     async fn on_custom_request(

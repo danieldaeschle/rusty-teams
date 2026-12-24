@@ -3412,6 +3412,12 @@ async fn a_run_token_opens_only_the_tools_the_app_would_approve() {
     offered.sort();
     approved.sort();
     assert_eq!(offered, approved);
+    let told = |client: &RunningService<rmcp::RoleClient, ClientConfig>| {
+        let info = client.peer_info().unwrap();
+        info.instructions.clone().unwrap_or_default()
+    };
+    assert!(told(&client).contains("cannot edit or delete messages"));
+    assert!(!told(&harness.client().await).contains("cannot edit or delete messages"));
     // Nor does one work that is called without being offered.
     let meeting = CallToolRequestParams::new("create_meeting").with_arguments(Default::default());
     assert!(client.call_tool(meeting).await.is_err());

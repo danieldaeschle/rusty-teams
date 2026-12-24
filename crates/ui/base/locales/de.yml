@@ -1364,7 +1364,7 @@ agents:
     mcp_flag: "MCP-Konfigurationsoption"
     mcp_flag_hint: "Übergibt den Teams-MCP-Endpunkt an den Agenten. Leer = keiner."
     teams_tools: "Teams-Tools"
-    teams_tools_detail: "Nachrichtenaktionen dieses Agenten können Ihre Chats lesen und Antworten entwerfen. Ohne Prüfung können sie in Ihrem Namen auch Nachrichten senden, bearbeiten und löschen, reagieren und Besprechungen erstellen."
+    teams_tools_detail: "Nachrichtenaktionen dieses Agenten können Ihre Chats lesen und Antworten entwerfen. Ohne Prüfung können sie in Ihrem Namen auch Nachrichten senden und reagieren."
     model: "Modell"
     model_hint: "Wählen Sie ein geladenes Modell oder geben Sie eine ID ein. Verlassen Sie das URL- oder Schlüsselfeld, um neu zu laden."
     models_many: "%{count} Modelle"

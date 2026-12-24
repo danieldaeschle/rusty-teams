@@ -1364,7 +1364,7 @@ agents:
     mcp_flag: "Prepínač konfigurácie MCP"
     mcp_flag_hint: "Odovzdá agentovi koncový bod MCP pre Teams. Prázdne = žiadny."
     teams_tools: "Nástroje Teams"
-    teams_tools_detail: "Akcie správ tohto agenta môžu čítať vaše chaty a pripravovať koncepty odpovedí. Bez kontroly môžu vo vašom mene aj odosielať, upravovať a odstraňovať správy, reagovať a vytvárať schôdzky."
+    teams_tools_detail: "Akcie správ tohto agenta môžu čítať vaše chaty a pripravovať koncepty odpovedí. Bez kontroly môžu vo vašom mene aj odosielať správy a reagovať."
     model: "Model"
     model_hint: "Vyberte načítaný model alebo zadajte jeho ID. Ak chcete znova načítať zoznam, opustite pole URL alebo kľúča."
     models_many: "%{count} modelov"

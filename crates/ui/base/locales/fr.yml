@@ -1364,7 +1364,7 @@ agents:
     mcp_flag: "Option de configuration MCP"
     mcp_flag_hint: "Transmet le point de terminaison MCP de Teams à l'agent. Vide = aucun."
     teams_tools: "Outils Teams"
-    teams_tools_detail: "Les actions de message de cet agent peuvent lire vos conversations et rédiger des brouillons de réponse. Sans vérification, elles peuvent aussi envoyer, modifier et supprimer des messages, réagir et créer des réunions en votre nom."
+    teams_tools_detail: "Les actions de message de cet agent peuvent lire vos conversations et rédiger des brouillons de réponse. Sans vérification, elles peuvent aussi envoyer des messages et réagir en votre nom."
     model: "Modèle"
     model_hint: "Choisissez un modèle chargé ou saisissez un identifiant. Quittez le champ URL ou clé pour recharger."
     models_many: "%{count} modèles"

@@ -1333,7 +1333,7 @@ agents:
     command_hint_acp: "Comando que inicia um servidor ACP. A pergunta é enviada por session/prompt, não por {prompt}."
     insecure_http_blocked: "Modelos não carregados: %{url} usa http:// sem criptografia, o que exporia a chave de API na rede. Use https://, ou http:// apenas para este computador (localhost)."
     teams_tools: "Ferramentas do Teams"
-    teams_tools_detail: "As ações de mensagem deste agente podem ler seus chats e redigir respostas. Sem revisão, elas também podem enviar, editar e excluir mensagens, reagir e criar reuniões em seu nome."
+    teams_tools_detail: "As ações de mensagem deste agente podem ler seus chats e redigir respostas. Sem revisão, elas também podem enviar mensagens e reagir em seu nome."
     output_acp: "ACP - etapas ao vivo e sessões"
     add_action: "+ Adicionar ação"
     add_agent: "+ Adicionar agente"

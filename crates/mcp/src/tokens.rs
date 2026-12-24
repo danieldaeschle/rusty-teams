@@ -8,8 +8,9 @@ use tokio_util::sync::CancellationToken;
 pub enum Grant {
     /// `/mcp-readonly`: the read tools, for the Agents panel of a chat.
     ReadOnly,
-    /// `/mcp-run`: every tool, as the app session with this id and no other. What the caller
-    /// says about its session is ignored, so an agent cannot act as another one.
+    /// `/mcp-run`: the tools the app approves for an agent it runs over ACP, as the app session
+    /// with this id and no other. What the caller says about its session is ignored, so an agent
+    /// cannot act as another one.
     Session(String),
 }
 

@@ -1365,7 +1365,7 @@ agents:
     mcp_flag: "MCP 設定參數"
     mcp_flag_hint: "將 Teams MCP 端點傳遞給代理程式。留空表示不使用。"
     teams_tools: "Teams 工具"
-    teams_tools_detail: "此代理程式的訊息動作可以讀取您的聊天並草擬回覆。免審核時，還能以您的身分傳送、編輯和刪除訊息、加上心情回應以及建立會議。"
+    teams_tools_detail: "此代理程式的訊息動作可以讀取您的聊天並草擬回覆。免審核時，還能以您的身分傳送訊息和加上心情回應。"
     model: "模型"
     model_hint: "選擇已載入的模型，或直接輸入 ID。離開 URL 或金鑰欄位即可重新載入。"
     models_many: "%{count} 個模型"
