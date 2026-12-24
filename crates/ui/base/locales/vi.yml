@@ -362,6 +362,10 @@ settings:
     show_preview_detail: "Tắt: chỉ hiện \"Tin nhắn mới\""
     team_mentions: "@đề cập nhóm"
   appearance:
+    app_icon: "Biểu tượng ứng dụng"
+    app_icon_detail: "Dùng màu nhấn của tài khoản này hoặc giữ biểu tượng Rusty Teams gốc."
+    app_icon_auto: "Theo màu nhấn"
+    app_icon_original: "Gốc"
     color_scheme: "Bảng màu"
     color_scheme_detail: "Màu sắc dùng cho Rusty Teams"
     color_scheme_detail_custom: "Màu sắc dùng cho Rusty Teams. Thêm bảng màu của riêng bạn dưới dạng tệp .toml trong %{path}"
