@@ -24,16 +24,37 @@ pub fn picture(glyph: &str, side: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
-            let play = bounds.contains(&window.mouse_position())
-                && window
-                    .content_mask()
-                    .bounds
-                    .contains(&window.mouse_position());
+            // The parent cell also has padding. Moving from that padding into
+            // the picture must start playback even when the cell stays hovered.
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            if visible.size.width <= px(0.) || visible.size.height <= px(0.) {
+                return;
+            }
+            let play = visible.contains(&window.mouse_position());
+            let view = window.current_view();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && visible.contains(&event.position) != play {
+                    cx.notify(view);
+                }
+            });
             paint(&glyph, bounds, play, window, cx);
         },
     )
     .size(px(side))
     .flex_none()
+}
+
+// Picker eviction must leave the same emoji playing in a jumbo message alone.
+enum HoverStrip {}
+impl Asset for HoverStrip {
+    type Source = StripSource;
+    type Output = <StripLoader as Asset>::Output;
+    fn load(
+        source: StripSource,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        StripLoader::load(source, cx)
+    }
 }
 
 // GPUI keeps completed assets (including errors) until explicitly evicted.
@@ -74,9 +95,6 @@ where
 }
 
 fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, cx: &mut App) {
-    if !bounds.intersects(&window.content_mask().bounds) {
-        return;
-    }
     let side = bounds.size.width.min(bounds.size.height);
     let center = point(bounds.center().x, bounds.top());
     let animation = if play && !cx.reduce_motion() && window.is_window_active() {
@@ -85,10 +103,17 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
             .map_or(Artwork::Unavailable, |emoji| {
                 let source = emoji.strip_source();
                 if let Some(old) = cx.default_global::<PickerCache>().touch(&source) {
-                    cx.remove_asset::<StripLoader>(&old);
+                    let retired = window.get_asset::<HoverStrip>(&old, cx);
+                    cx.remove_asset::<HoverStrip>(&old);
+                    if let Some(Ok(strip)) = retired {
+                        // Invalidate cached scenes before freeing their atlas frames.
+                        // Only animated frames are painted by the picker.
+                        cx.refresh_windows();
+                        cx.defer(move |cx| cx.drop_image(strip.animated.clone(), None));
+                    }
                 }
                 Artwork::from_asset(
-                    load::<StripLoader, _, _>(&source, window, cx)
+                    load::<HoverStrip, _, _>(&source, window, cx)
                         .map(|result| result.map(|strip| strip.animated.clone())),
                 )
             })
