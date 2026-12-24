@@ -156,6 +156,8 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> Fixture {
         cx.update(gpui_kit::init);
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
         let store = Arc::new(Store::open_in_memory().unwrap());
         store.upsert_messages(&messages).unwrap();
         let app = cx.new(|_| {
