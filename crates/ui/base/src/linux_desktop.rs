@@ -321,9 +321,34 @@ pub fn write_desktop_entry(layout: &Layout, executable: &Path) -> io::Result<()>
 /// an update reaches existing installs; a customized entry is left untouched.
 const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
 
+/// Replaces `path` with `fresh` only while it still holds `expected`, through a
+/// temporary file renamed into place like `copy_file` does for the binary. An
+/// interrupted write leaves the previous entry intact instead of a truncated
+/// one, and an edit another writer made after the first check is re-checked
+/// here, just before the rename, and left untouched. Returns true when it
+/// replaced the entry.
+fn replace_entry_if_unchanged(path: &Path, expected: &str, fresh: &str) -> bool {
+    let partial = path.with_extension("partial");
+    if fs::write(&partial, fresh).is_err() {
+        return false;
+    }
+    let unchanged = fs::read_to_string(path).is_ok_and(|now| now == expected);
+    if !unchanged {
+        let _ = fs::remove_file(&partial);
+        return false;
+    }
+    fs::rename(&partial, path)
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&partial);
+        })
+        .is_ok()
+}
+
 /// Rewrites the menu entry only when it is a regular file byte-identical to the
 /// previous template, adding the keys it gained since. A symlink, a special file
 /// or any customization is left untouched, like AppRun leaves foreign launchers.
+/// The rewrite goes through `replace_entry_if_unchanged`, so an interrupted write
+/// cannot damage the entry and a concurrent edit is not overwritten.
 /// Returns true when it rewrote the entry.
 pub fn migrate_desktop_entry(layout: &Layout, executable: &Path) -> bool {
     let path = layout.desktop_file();
@@ -344,7 +369,7 @@ pub fn migrate_desktop_entry(layout: &Layout, executable: &Path) -> bool {
     if existing != previous {
         return false;
     }
-    fs::write(&path, fresh).is_ok()
+    replace_entry_if_unchanged(&path, &previous, &fresh)
 }
 
 /// Lets the menu and task manager pick up a new entry or icon right away. Every tool
@@ -748,5 +773,50 @@ mod tests {
         std::os::unix::fs::symlink(&target, layout.desktop_file()).unwrap();
         assert!(!migrate_desktop_entry(&layout, &executable));
         assert_eq!(fs::read_to_string(&target).unwrap(), previous);
+    }
+
+    #[test]
+    fn an_interrupted_migration_write_leaves_the_old_entry_intact() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let fresh = desktop_entry(&executable);
+        let previous = fresh.replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        fs::write(layout.desktop_file(), &previous).unwrap();
+        // The temporary file cannot be written (it is a directory), which is
+        // what a failed or interrupted write looks like to the migration.
+        let partial = layout.desktop_file().with_extension("partial");
+        fs::create_dir(&partial).unwrap();
+
+        assert!(!migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), previous);
+
+        // A failed attempt can be retried: with the way clear it migrates.
+        fs::remove_dir(&partial).unwrap();
+        assert!(migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn an_edit_made_after_the_first_check_is_not_overwritten() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let previous = "[Desktop Entry]\nExec=/old\n";
+        let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
+        // Another writer saved the entry after the first byte-match check.
+        let edited = "[Desktop Entry]\nExec=/usr/bin/other\n";
+        fs::write(&path, edited).unwrap();
+
+        assert!(!replace_entry_if_unchanged(&path, previous, fresh));
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        assert!(!path.with_extension("partial").exists());
+
+        // While the entry still holds the expected bytes, the replace goes through.
+        fs::write(&path, previous).unwrap();
+        assert!(replace_entry_if_unchanged(&path, previous, fresh));
+        assert_eq!(fs::read_to_string(&path).unwrap(), fresh);
+        assert!(!path.with_extension("partial").exists());
     }
 }
