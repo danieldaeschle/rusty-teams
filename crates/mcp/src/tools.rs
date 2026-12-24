@@ -756,6 +756,10 @@ impl TeamsTools {
 
         if before.is_none() {
             self.refresh_stale(&store, &candidates, since).await;
+            // A chat can be taken away meanwhile.
+            let policy = self.hub.policy();
+            candidates
+                .retain(|candidate| policy.can_read(candidate.kind, &candidate.conversation_id));
         }
 
         let scopes: Vec<RecentScope> = candidates
@@ -1323,6 +1327,10 @@ impl TeamsTools {
             .availability(emails, start, end)
             .await
             .map_err(failure)?;
+        // The permission may have been revoked while the provider read was running.
+        if !self.hub.policy().can_organize_meetings() {
+            return Err(MEETINGS_DISABLED.to_owned());
+        }
         Ok(render(json!({ "people": people })))
     }
 
@@ -1384,18 +1392,7 @@ impl TeamsTools {
             .calendar(start, end, with_details)
             .await
             .map_err(failure)?;
-        // The permission may have been revoked while the provider reads were running.
-        let current = self.hub.policy();
-        if !current.enabled || !current.calendar {
-            return Err(CALENDAR_DISABLED.to_owned());
-        }
-        if with_details && !current.calendar_details {
-            return Err(
-                "Calendar details are turned off (enable them in rusty-teams Settings > MCP)"
-                    .to_owned(),
-            );
-        }
-        if !current.transcripts {
+        if !self.calendar_policy(with_details)?.transcripts {
             return Ok(render(json!({ "meetings": meetings })));
         }
         // Neighbouring occurrences of the same chat compete for a recording: an earlier one can
@@ -1410,11 +1407,12 @@ impl TeamsTools {
         let in_window = |meeting: &Meeting| meeting.start < end && meeting.end > start;
         // If the wider read fails, the meetings are still listed, unchecked (null). It needs no
         // details, which cost a request per meeting.
-        let Ok(mut around) = self
+        let around = self
             .source
             .calendar(start - reach, end + reach, false)
-            .await
-        else {
+            .await;
+        self.calendar_policy(with_details)?;
+        let Ok(mut around) = around else {
             return Ok(render(json!({ "meetings": meetings })));
         };
         let mut read_from = start - reach;
@@ -1440,6 +1438,10 @@ impl TeamsTools {
                 read_from = needed_from;
                 read_until = needed_until;
             }
+        }
+        let current = self.calendar_policy(with_details)?;
+        if !current.transcripts {
+            return Ok(render(json!({ "meetings": meetings })));
         }
         let store = self.store()?;
         for meeting in &mut meetings {
@@ -1553,6 +1555,22 @@ impl TeamsTools {
             }
             Err(error) => Err(failure(error)),
         }
+    }
+
+    /// Asked again after each read of the calendar: the user may have taken the permission back
+    /// while it ran.
+    fn calendar_policy(&self, with_details: bool) -> Result<AgentPolicy, String> {
+        let current = self.hub.policy();
+        if !current.enabled || !current.calendar {
+            return Err(CALENDAR_DISABLED.to_owned());
+        }
+        if with_details && !current.calendar_details {
+            return Err(
+                "Calendar details are turned off (enable them in rusty-teams Settings > MCP)"
+                    .to_owned(),
+            );
+        }
+        Ok(current)
     }
 
     fn store(&self) -> Result<Arc<Store>, String> {

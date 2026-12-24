@@ -203,6 +203,7 @@ impl TeamsSource for FakeSource {
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
         let store = self.store.clone();
         Box::pin(async move {
+            self.hold(true);
             for id in conversation_ids {
                 if id == "19:user_other@unq.gbl.spaces"
                     || id == "19:selected_uncached@unq.gbl.spaces"
@@ -296,6 +297,7 @@ impl TeamsSource for FakeSource {
         ];
         let too_wide = self.calendar_limit.is_some_and(|limit| end - start > limit);
         Box::pin(async move {
+            self.hold(true);
             if too_wide {
                 return Err(SourceError::Failed("calendar interval too long".to_owned()));
             }
@@ -318,6 +320,7 @@ impl TeamsSource for FakeSource {
         _end: DateTime<Utc>,
     ) -> SourceFuture<'_, Vec<PersonAvailability>> {
         Box::pin(async move {
+            self.hold(true);
             Ok(emails
                 .into_iter()
                 .map(|email| PersonAvailability {
@@ -3026,6 +3029,99 @@ async fn get_image_returns_nothing_once_its_chat_is_taken_away() {
     let result = tokio::time::timeout(long, read).await.unwrap().unwrap();
     assert_eq!(result.is_error, Some(true));
     assert!(result.content.iter().all(|part| part.as_image().is_none()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_taken_back_during_a_read_counts_for_its_result() {
+    let long = std::time::Duration::from_secs(10);
+    let window = json!({"start": "2026-10-07T08:00:00Z", "end": "2026-10-07T12:00:00Z"});
+    let people = json!({"attendees": ["ada@example.com"], "start": "2099-10-07T08:00:00Z", "end": "2099-10-07T12:00:00Z"});
+    // The tool, how many of its reads end before the change, the change, and whether it fails.
+    type Change = fn(&mut AgentPolicy);
+    let cases: [(&str, Value, usize, Change, bool); 5] = [
+        (
+            "recent_messages",
+            json!({"since": "2020-01-01T00:00:00Z"}),
+            0,
+            |policy| policy.chats = Access::Selected(BTreeSet::new()),
+            false,
+        ),
+        (
+            "find_availability",
+            people,
+            0,
+            |policy| policy.meetings = false,
+            true,
+        ),
+        (
+            "list_meetings",
+            window.clone(),
+            1,
+            |policy| policy.calendar = false,
+            true,
+        ),
+        (
+            "list_meetings",
+            window.clone(),
+            1,
+            |policy| policy.calendar_details = false,
+            true,
+        ),
+        (
+            "list_meetings",
+            window,
+            1,
+            |policy| policy.transcripts = false,
+            false,
+        ),
+    ];
+    for (tool, arguments, reads_before, change, fails) in cases {
+        let (entered, mut reading) = tokio::sync::mpsc::unbounded_channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let held = HeldCall {
+            reads: true,
+            entered,
+            release: Mutex::new(released),
+        };
+        let harness = Harness::start_holding(true, false, true, Some(held)).await;
+        // Newer than what the app has of it, so it is refreshed first.
+        let mut chat = harness.store.chat(ALLOWED_CHAT).unwrap().unwrap();
+        chat.last_message_at = Some(Utc::now());
+        harness.store.upsert_chats(&[chat]).unwrap();
+        let mut policy = harness.hub.policy();
+        policy.calendar = true;
+        policy.calendar_details = true;
+        policy.transcripts = true;
+        policy.meetings = true;
+        harness.hub.set_policy(policy.clone());
+        let client = harness.client().await;
+        let read = tokio::spawn(async move { call(&client, tool, arguments).await });
+        for _ in 0..reads_before {
+            tokio::time::timeout(long, reading.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            release.send(()).unwrap();
+        }
+        tokio::time::timeout(long, reading.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        change(&mut policy);
+        harness.hub.set_policy(policy);
+        drop(release);
+        let (is_error, text) = tokio::time::timeout(long, read).await.unwrap().unwrap();
+        assert_eq!(is_error, fails, "{tool}: {text}");
+        if tool == "recent_messages" {
+            assert!(!text.contains(ALLOWED_CHAT), "{text}");
+        } else if !fails {
+            let listed = json_of(&text);
+            let listed = listed["meetings"].as_array().unwrap();
+            assert!(!listed.is_empty());
+            let unchecked = |meeting: &Value| meeting["has_transcript"].is_null();
+            assert!(listed.iter().all(unchecked), "{text}");
+        }
+    }
 }
 
 #[tokio::test]

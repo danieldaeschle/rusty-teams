@@ -420,8 +420,8 @@ impl AgentsSettings {
         }
         self.probe_request += 1;
         let ticket = self.probe_request;
-        // Listing models sends the key: never in cleartext to another computer.
-        if let Some(url) = crate::agents::cleartext_endpoint(&profile) {
+        // Listing models sends the key, if there is one: never in cleartext to another computer.
+        if let Some(url) = crate::agents::cleartext_models_endpoint(&profile) {
             self.models.clear();
             self.probe = Probe::Missing(tr_with(
                 "agents.settings.insecure_http_blocked",
@@ -1543,10 +1543,13 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         let runs = cx.new(|cx| AgentRuns::new(app, cx));
-        // Plain HTTP to another computer is refused, so opening the page lists no models here.
+        // A key is not sent over plain HTTP to another computer, so opening the page lists no
+        // models here.
         runs.update(cx, |runs, cx| {
             runs.update_settings(
-                |settings| settings.agents = vec![api_agent("http://api.example.com/v1", "")],
+                |settings| {
+                    settings.agents = vec![api_agent("http://api.example.com/v1", "sk-first")]
+                },
                 cx,
             )
         });

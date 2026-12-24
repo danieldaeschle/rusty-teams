@@ -46,7 +46,7 @@ pub fn api_origin(base_url: &str) -> Option<String> {
 
 /// The base URL of an API agent that would send its key and Teams context unencrypted over the
 /// network (`http://` to a host other than this computer). Such an agent is never asked in the
-/// Agents panel, and its models are not listed.
+/// Agents panel.
 pub fn cleartext_endpoint(profile: &agents::AgentProfile) -> Option<String> {
     match &profile.backend {
         agents::AgentBackend::OpenAi { base_url, .. } if agents::is_non_loopback_http(base_url) => {
@@ -54,6 +54,16 @@ pub fn cleartext_endpoint(profile: &agents::AgentProfile) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// As [`cleartext_endpoint`], when listing its models would send a secret there: the key, or one
+/// in the address itself. The names of models are none, so a server without a key can be asked.
+pub fn cleartext_models_endpoint(profile: &agents::AgentProfile) -> Option<String> {
+    let has_key = match &profile.backend {
+        agents::AgentBackend::OpenAi { api_key, .. } => !api_key.trim().is_empty(),
+        _ => false,
+    };
+    cleartext_endpoint(profile).filter(|url| has_key || url.contains(['@', '?']))
 }
 
 /// The message shown when an API agent's endpoint is plain `http://` to another computer.
@@ -384,8 +394,8 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::{
-        UNTRUSTED_TOOL_RESULT, api_origin, call_or_stop, cleartext_endpoint, is_api_panel_tool,
-        is_read_only_tool, untrusted, with_warning,
+        UNTRUSTED_TOOL_RESULT, api_origin, call_or_stop, cleartext_endpoint,
+        cleartext_models_endpoint, is_api_panel_tool, is_read_only_tool, untrusted, with_warning,
     };
 
     #[tokio::test]
@@ -564,6 +574,20 @@ mod tests {
             assert_eq!(cleartext_endpoint(&api(allowed)), None, "{allowed}");
         }
         assert_eq!(cleartext_endpoint(&agents::AgentProfile::anthropic()), None);
+        // Asking for the models sends the key, if there is one, and nothing of a chat.
+        for (base_url, api_key, refused) in [
+            ("http://mac-01.lan:11434/v1", "k", true),
+            ("http://mac-01.lan:11434/v1", " ", false),
+            ("http://me:secret@mac-01.lan:11434/v1", "", true),
+            ("https://api.example.com/v1", "k", false),
+        ] {
+            let mut profile = api(base_url);
+            if let agents::AgentBackend::OpenAi { api_key: key, .. } = &mut profile.backend {
+                *key = api_key.to_owned();
+            }
+            let endpoint = cleartext_models_endpoint(&profile);
+            assert_eq!(endpoint.is_some(), refused, "{base_url} {api_key:?}");
+        }
     }
 
     #[test]

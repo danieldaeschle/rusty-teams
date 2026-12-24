@@ -1,5 +1,5 @@
 mod chat_run;
-pub use chat_run::{api_origin, ask_chat, cleartext_blocked_message, cleartext_endpoint};
+pub use chat_run::{api_origin, ask_chat, cleartext_blocked_message, cleartext_endpoint, cleartext_models_endpoint};
 pub mod demo;
 pub mod errors;
 #[cfg(any(test, feature = "test-support"))]

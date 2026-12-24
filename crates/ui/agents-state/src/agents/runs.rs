@@ -268,6 +268,16 @@ impl AgentRun {
             && !self.marks_sent()
     }
 
+    /// Its agent ended its turn, and the app ended before the run did (`end_waiting_runs`). Changes
+    /// that are still not delivered then wait for a draft the end of the app cut off.
+    fn was_answered(&self) -> bool {
+        let outcome = self
+            .ended_with
+            .as_ref()
+            .and_then(|ended| ended.outcome.as_ref());
+        outcome.is_some_and(|outcome| matches!(outcome.status, RunStatus::Completed { .. }))
+    }
+
     /// Its agent may have acted on the changes in `pending_revisions`: no start of the app sends
     /// them again by itself (`AgentRuns::sent_before`).
     fn marks_sent(&self) -> bool {
@@ -848,7 +858,7 @@ impl AgentRuns {
         wakeups::forget_answered(&mut runs, cx);
         let sent_before = runs
             .iter()
-            .filter(|run| run.marks_sent())
+            .filter(|run| run.marks_sent() && !run.was_answered())
             .flat_map(|run| run.pending_revisions.clone())
             .collect();
         let mut agent_runs = AgentRuns {
@@ -4166,7 +4176,9 @@ pub(super) mod tests {
     /// with the Teams tools may have acted on them before the app ended, or before it failed.
     #[gpui_kit::test]
     fn requested_changes_an_acp_agent_may_have_acted_on_wait_for_retry(cx: &mut TestAppContext) {
-        for case in ["starting", "failed", "stopped", "working", "no tools"] {
+        for case in [
+            "starting", "failed", "stopped", "working", "no tools", "answered",
+        ] {
             let store = Arc::new(Store::open_in_memory().unwrap());
             let mut settings = fake_settings("definitely-not-a-program");
             settings.agents[0].output = agents::OutputFormat::Acp;
@@ -4219,6 +4231,17 @@ pub(super) mod tests {
                         }
                         "stopped" => runs.finish(2, Some(ends(agents::RunStatus::Stopped)), cx),
                         "working" => runs.apply_update(2, agents::RunUpdate::PromptSent, cx),
+                        // Its turn is over, but the draft it wrote was not taken in yet.
+                        "answered" => {
+                            let final_text = "Shorter now.".to_owned();
+                            runs.run_mut(2).unwrap().ended_with = Some(super::EndedWith {
+                                outcome: Some(ends(agents::RunStatus::Completed { final_text })),
+                                at: Utc::now(),
+                                resuming: false,
+                                carried: vec![("19:chat".to_owned(), "p1".to_owned())],
+                                writes_pending: true,
+                            });
+                        }
                         _ => {}
                     }
                     runs.persist(cx);
@@ -4231,6 +4254,12 @@ pub(super) mod tests {
                     let carried = runs.resuming_revisions.get(&2).cloned();
                     runs.resume_when_idle("session-1", held.clone(), cx);
                     assert!(runs.held_revisions.is_empty(), "{case}");
+                    if case == "answered" {
+                        // The end of the app cut that draft off, so the agent is asked again.
+                        assert_eq!(runs.get(2).unwrap().state, RunState::Done);
+                        assert_eq!(runs.resuming_revisions.get(&3), Some(&vec![held.clone()]));
+                        return;
+                    }
                     assert!(runs.get(3).is_none(), "{case}: sent again by itself");
                     let run = runs.get(2).unwrap();
                     match case {
