@@ -132,6 +132,9 @@ pub enum AppEvent {
     Images(Vec<String>),
     CustomEmoji,
     Jump,
+    /// The user asked for the selected conversation: the main window comes to the front and a
+    /// page that covers it closes.
+    ShowConversation,
     Status,
     Directory,
     Cards(String),
@@ -1700,7 +1703,7 @@ impl AppState {
     pub fn jump_to(&mut self, jump: MessageJump, cx: &mut Context<Self>) {
         let selection = jump.selection.clone();
         self.pending_jump = Some(jump);
-        if self.selection.as_ref() == Some(&selection) {
+        if self.is_open(&selection) {
             if self.close_pages() {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
@@ -1709,6 +1712,7 @@ impl AppState {
         } else {
             self.select(selection, cx);
         }
+        cx.emit(AppEvent::ShowConversation);
     }
 
     fn close_pages(&mut self) -> bool {
@@ -2731,11 +2735,42 @@ impl AppState {
         self.refresh_partner_absence(&conversation_id, cx);
     }
 
+    /// Also shows a conversation that is selected already, behind Calls or another window.
+    pub fn show_conversation(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.select(selection, cx);
+        cx.emit(AppEvent::ShowConversation);
+    }
+
+    /// An empty `message_id` opens the conversation as a whole.
+    pub fn open_message(
+        &mut self,
+        selection: Selection,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !message_id.is_empty() {
+            self.jump_to_message(selection, message_id, cx);
+            return;
+        }
+        let already_open = self.is_open(&selection);
+        self.show_conversation(selection, cx);
+        if already_open {
+            // Still emitted so that the view scrolls to the newest message.
+            cx.emit(AppEvent::Selection);
+            cx.notify();
+        }
+    }
+
+    /// Whether the conversation is selected and no new chat covers it.
+    fn is_open(&self, selection: &Selection) -> bool {
+        !self.new_chat && self.selection.as_ref() == Some(selection)
+    }
+
     /// A click on a channel in the sidebar. A click on the channel already open also leaves an
     /// open post, as in Teams, where picking the same channel shows its posts again.
     pub fn select_channel_from_sidebar(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         let selection = Selection::Channel(channel_id.to_owned());
-        let again = !self.new_chat && self.selection.as_ref() == Some(&selection);
+        let again = self.is_open(&selection);
         self.select(selection, cx);
         if again {
             // A post still opening from Activity or search must not open after this click.

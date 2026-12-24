@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_base::orgs::Org;
+use app_ui_kit::render::hooks::open_link;
 use gpui_kit::base::Root;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowOptions};
 use store::Store;
@@ -11,15 +12,19 @@ use store::account::Account;
 
 use super::{GuestSetup, LoadedOrgs, MainRoot, install};
 use crate::app_state::{AppEvent, AppState, Mode, Selection};
+use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
 use crate::main_window;
 use crate::org_actions::OpenTarget;
 use crate::user_activity::UserInput;
+use crate::views::app_hooks::{PopOutTarget, pop_out};
+use crate::views::chat_pop_out::return_to_main_window;
 use crate::views::shell::{Startup, install_globals, notification_center};
 use crate::views::sidebar::SidebarTab;
 
 const OPEN_CHAT: &str = "demo-chat-priya";
+const CHAT_WITH_MARA: &str = "demo-chat-mara";
 const CHANNEL: &str = "demo-channel-1-1";
 const NOTES: &str = "48:notes";
 const GUEST_CHAT: &str = "19:demo-host-fab1@thread.v2";
@@ -301,9 +306,13 @@ fn select(state: &Entity<AppState>, id: &str, cx: &mut TestAppContext) {
 }
 
 fn show_calendar(cx: &mut TestAppContext) {
+    show_page(SidebarTab::Calendar, cx);
+}
+
+fn show_page(page: SidebarTab, cx: &mut TestAppContext) {
     with_main_root(cx, |root, cx| {
         let sidebar = root.shown.read(cx).sidebar().clone();
-        sidebar.update(cx, |sidebar, cx| sidebar.show_calendar(cx));
+        sidebar.update(cx, |sidebar, cx| sidebar.open_tab(page, cx));
     });
     cx.run_until_parked();
 }
@@ -324,7 +333,10 @@ fn a_late_chat_leaves_what_the_user_opened_since(cx: &mut TestAppContext) {
     assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NOTES));
     assert!(shown_tab(cx) == SidebarTab::Calendar);
 
-    select(&home, OPEN_CHAT, cx);
+    home.update(cx, |state, cx| {
+        state.show_conversation(Selection::Chat(OPEN_CHAT.into()), cx)
+    });
+    cx.run_until_parked();
     arrives_after(&running, "19:late-3@thread.v2", cx, |running, cx| {
         running
             .home
@@ -490,5 +502,239 @@ fn a_window_in_the_tray_comes_back_with_the_chat(cx: &mut TestAppContext) {
             Some(id),
             "the window shows another org"
         );
+    }
+}
+
+const WAYS_TO_ASK: [&str; 8] = [
+    "call row",
+    "meeting chat",
+    "link",
+    "message link",
+    "message",
+    "notification without a message",
+    "pop-out",
+    "pop-out of a thread",
+];
+
+/// Asks for `id` the way a click in the app does.
+fn ask_for(way: &str, id: &str, app: &Entity<AppState>, cx: &mut TestAppContext) {
+    let encoded = id.replace(':', "%3A").replace('@', "%40");
+    cx.update(|cx| match way {
+        "call row" => app.update(cx, |state, cx| {
+            let row = CallRow {
+                key: "row".into(),
+                title: String::new(),
+                subline: String::new(),
+                time_label: String::new(),
+                missed: false,
+                meeting: true,
+                user_id: None,
+                thread_id: Some(id.to_owned()),
+            };
+            state.activate_call_row(&row, cx)
+        }),
+        "meeting chat" => app.update(cx, |state, cx| state.open_meeting_chat(Some(id), cx)),
+        "link" => open_link(&format!("msteams:/l/chat/{encoded}/conversations"), cx),
+        "message link" => open_link(&format!("msteams:/l/message/{encoded}/1791368000000"), cx),
+        "message" => app.update(cx, |state, cx| {
+            state.jump_to_message(Selection::Chat(id.to_owned()), "m1".into(), cx)
+        }),
+        "notification without a message" => app.update(cx, |state, cx| {
+            state.open_message(Selection::Chat(id.to_owned()), String::new(), cx)
+        }),
+        "pop-out" => pop_out_and_back(id, None, app, cx),
+        _ => pop_out_and_back(id, Some("m1".to_owned()), app, cx),
+    });
+    cx.run_until_parked();
+}
+
+/// Opens the chat in a window of its own, then puts it back into the main window.
+fn pop_out_and_back(
+    id: &str,
+    thread_root: Option<String>,
+    app: &Entity<AppState>,
+    cx: &mut gpui_kit::App,
+) {
+    let target = PopOutTarget {
+        conversation_id: id.to_owned(),
+        thread_root: thread_root.clone(),
+    };
+    let before = cx.windows();
+    pop_out(app, &target, cx);
+    let (app, selection) = (app.clone(), Selection::Chat(id.to_owned()));
+    cx.defer(move |cx| {
+        let mut windows = cx.windows().into_iter();
+        let popped = windows.find(|window| !before.contains(window)).unwrap();
+        popped
+            .update(cx, |_, window, cx| {
+                return_to_main_window(&app, selection, thread_root, window, cx)
+            })
+            .unwrap();
+    });
+}
+
+#[gpui_kit::test]
+fn a_conversation_the_user_asks_for_is_never_left_behind_a_page(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    sync_new_chat(&running.home, cx);
+    for way in WAYS_TO_ASK {
+        for page in [SidebarTab::Calendar, SidebarTab::Calls] {
+            for selected_before in [OPEN_CHAT, NEW_CHAT] {
+                select(&running.home, selected_before, cx);
+                show_page(page, cx);
+                assert!(shown_tab(cx) == page);
+                ask_for(way, NEW_CHAT, &running.home, cx);
+                let case = format!("{way} on {page:?} after {selected_before}");
+                assert_eq!(
+                    shown_conversation(&running, cx).as_deref(),
+                    Some(NEW_CHAT),
+                    "{case}"
+                );
+                assert!(shown_tab(cx) == SidebarTab::Chats, "{case} stays covered");
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_conversation_the_user_asks_for_replaces_a_new_chat(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    sync_new_chat(&running.home, cx);
+    for way in WAYS_TO_ASK {
+        for selected_before in [OPEN_CHAT, NEW_CHAT] {
+            for page in [None, Some(SidebarTab::Calls)] {
+                select(&running.home, selected_before, cx);
+                running
+                    .home
+                    .update(cx, |state, cx| state.start_new_chat(cx));
+                cx.run_until_parked();
+                if let Some(page) = page {
+                    show_page(page, cx);
+                }
+                ask_for(way, NEW_CHAT, &running.home, cx);
+                let case = format!("{way} on {page:?} after {selected_before}");
+                let drafting = running.home.read_with(cx, |state, _| state.new_chat);
+                assert!(!drafting, "{case} stays behind the new chat");
+                assert_eq!(
+                    shown_conversation(&running, cx).as_deref(),
+                    Some(NEW_CHAT),
+                    "{case}"
+                );
+                assert!(shown_tab(cx) == SidebarTab::Chats, "{case} stays covered");
+            }
+        }
+    }
+}
+
+/// A "chat with" link opens the chat with that person, or a new one with several.
+#[gpui_kit::test]
+fn a_link_to_people_is_never_left_behind_a_page(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let one = "msteams:/l/chat/0/0?users=mara.lindqvist@example.com";
+    let several = format!("{one},jonas.ortega@example.com");
+    for page in [SidebarTab::Calendar, SidebarTab::Calls] {
+        for selected_before in [OPEN_CHAT, CHAT_WITH_MARA] {
+            select(&running.home, selected_before, cx);
+            show_page(page, cx);
+            cx.update(|cx| open_link(one, cx));
+            cx.run_until_parked();
+            let case = format!("{page:?} after {selected_before}");
+            assert_eq!(
+                shown_conversation(&running, cx).as_deref(),
+                Some(CHAT_WITH_MARA),
+                "{case}"
+            );
+            assert!(shown_tab(cx) == SidebarTab::Chats, "{case}");
+        }
+        show_page(page, cx);
+        cx.update(|cx| open_link(&several, cx));
+        cx.run_until_parked();
+        assert!(running.home.read_with(cx, |state, _| state.new_chat));
+        assert!(shown_tab(cx) == SidebarTab::Chats, "{page:?}");
+    }
+}
+
+/// "Add people" in a chat window of its own drafts the group in the main window.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui_kit::test]
+fn a_group_started_from_a_chat_window_shows_the_main_window(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    cx.update(main_window::hide);
+    cx.run_until_parked();
+    running
+        .home
+        .update(cx, |state, cx| state.start_group_chat_with(Vec::new(), cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| main_window::is_hidden(cx)));
+    assert!(running.home.read_with(cx, |state, _| state.new_chat));
+    assert!(shown_tab(cx) == SidebarTab::Chats);
+}
+
+#[gpui_kit::test]
+fn a_link_clicked_in_a_chat_window_brings_the_main_window_to_the_front(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    sync_new_chat(&running.home, cx);
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    let target = PopOutTarget {
+        conversation_id: OPEN_CHAT.to_owned(),
+        thread_root: None,
+    };
+    cx.update(|cx| pop_out(&running.home, &target, cx));
+    cx.run_until_parked();
+    let windows = cx.windows();
+    let popped = *windows.iter().find(|window| **window != main).unwrap();
+    for way in ["link", "message link"] {
+        popped
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        let main_active = |cx: &mut TestAppContext| {
+            main.update(cx, |_, window, _| window.is_window_active())
+                .unwrap()
+        };
+        assert!(!main_active(cx));
+        ask_for(way, NEW_CHAT, &running.home, cx);
+        assert!(main_active(cx), "{way}");
+        assert_eq!(
+            shown_conversation(&running, cx).as_deref(),
+            Some(NEW_CHAT),
+            "{way}"
+        );
+        select(&running.home, OPEN_CHAT, cx);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui_kit::test]
+fn a_conversation_the_user_asks_for_brings_the_main_window_back_from_the_tray(
+    cx: &mut TestAppContext,
+) {
+    let running = running_app(cx);
+    sync_new_chat(&running.home, cx);
+    for way in WAYS_TO_ASK {
+        select(&running.home, OPEN_CHAT, cx);
+        cx.update(main_window::hide);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| main_window::is_hidden(cx)), "{way}");
+        ask_for(way, NEW_CHAT, &running.home, cx);
+        assert!(!cx.update(|cx| main_window::is_hidden(cx)), "{way}");
+        assert_eq!(
+            shown_conversation(&running, cx).as_deref(),
+            Some(NEW_CHAT),
+            "{way}"
+        );
+        assert!(shown_tab(cx) == SidebarTab::Chats, "{way}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_removed_behind_a_page_leaves_the_page_open(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for page in [SidebarTab::Calendar, SidebarTab::Calls] {
+        select(&running.home, OPEN_CHAT, cx);
+        show_page(page, cx);
+        // What the app does when the open chat was left on another device.
+        select(&running.home, NOTES, cx);
+        assert!(shown_tab(cx) == page);
     }
 }

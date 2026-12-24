@@ -223,7 +223,7 @@ impl AppState {
 
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
         self.with_one_on_one(user_id, cx, |state, chat_id, cx| {
-            state.select(Selection::Chat(chat_id.to_owned()), cx)
+            state.show_conversation(Selection::Chat(chat_id.to_owned()), cx)
         });
     }
 

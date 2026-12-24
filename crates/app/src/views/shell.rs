@@ -386,6 +386,7 @@ fn shell_event(event: &AppEvent) -> bool {
         AppEvent::Status
             | AppEvent::Sidebar
             | AppEvent::Selection
+            | AppEvent::ShowConversation
             | AppEvent::Directory
             | AppEvent::TaskDialog
             | AppEvent::Forward
@@ -440,11 +441,10 @@ impl AppShell {
         }
     }
 
-    fn leave_calendar_on_selection(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).tab() != SidebarTab::Calendar {
-            return;
+    fn leave_covering_page(&mut self, cx: &mut Context<Self>) {
+        if covers_conversation(self.sidebar.read(cx).tab()) {
+            self.show_selected_conversation(cx);
         }
-        self.show_selected_conversation(cx);
     }
 
     /// Leaves a page that covers the conversation, such as Calendar.
@@ -632,13 +632,12 @@ impl AppShell {
                 if matches!(event, AppEvent::Selection) {
                     this.drop_outdated_open_request(cx);
                     this.save_view_soon(cx);
-                    this.leave_calendar_on_selection(cx);
                     this.reopen_restored_thread(window, cx);
                     // After the thread of the last run is queued to reopen: one place, with it.
                     this.note_place_soon(cx);
                 }
-                if matches!(event, AppEvent::Jump) {
-                    this.leave_calendar_on_selection(cx);
+                if matches!(event, AppEvent::ShowConversation) {
+                    this.leave_covering_page(cx);
                 }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
@@ -1443,15 +1442,7 @@ impl AppShell {
         };
         let message_id = message_id.to_owned();
         self.state.update(cx, |state, cx| {
-            if !message_id.is_empty() {
-                state.jump_to_message(selection, message_id, cx);
-            } else if state.selection.as_ref() == Some(&selection) {
-                // Conversation already open — still emit so the view scrolls/refreshes.
-                cx.emit(crate::app_state::AppEvent::Selection);
-                cx.notify();
-            } else {
-                state.select(selection, cx);
-            }
+            state.open_message(selection, message_id, cx)
         });
         true
     }
@@ -1782,7 +1773,7 @@ impl AppShell {
                 if let ForwardDialogEvent::Sent { target, title } = event {
                     let target = target.clone();
                     let open = NoticeAction::new(&tr("common.open"), move |state, cx| {
-                        state.select(target.clone(), cx)
+                        state.show_conversation(target.clone(), cx)
                     });
                     this.state.update(cx, |state, cx| {
                         state.cancel_forward_selection(cx);

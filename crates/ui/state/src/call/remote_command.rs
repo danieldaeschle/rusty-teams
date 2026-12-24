@@ -241,7 +241,7 @@ impl AppState {
             let Some(selection) = selection else {
                 return false;
             };
-            self.select(selection, cx);
+            self.show_conversation(selection, cx);
             return true;
         }
         if teams_core::opened_meeting_link(link).is_none() {
