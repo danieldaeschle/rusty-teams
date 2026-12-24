@@ -191,7 +191,12 @@ fn wsl_warning() -> Div {
                     .text_color(theme::amber())
                     .child("!"),
             )
-            .child(div().flex_1().child(tr("settings.mcp.wsl_warning"))),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(tr("settings.mcp.wsl_warning")),
+            ),
         4.,
     )
 }
@@ -421,7 +426,7 @@ fn note_box(content: impl IntoElement, margin_top: f32) -> Div {
         .bg(theme::surface_raised())
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(content)
+        .child(div().flex_1().min_w_0().child(content))
 }
 
 fn masked_token(token: &str) -> String {
@@ -577,7 +582,7 @@ impl McpView {
                                 .text_color(theme::red_soft())
                                 .child("!"),
                         )
-                        .child(div().flex_1().child(text)),
+                        .child(div().flex_1().min_w_0().child(text)),
                     4.,
                 )
             }))
@@ -1042,6 +1047,7 @@ impl McpView {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
                                     .text_size(theme::text_body())
