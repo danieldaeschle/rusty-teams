@@ -564,12 +564,6 @@ impl ToastView {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn set_reaction_failed_for_test(&mut self, failed: bool, cx: &mut Context<Self>) {
-        self.reaction_failed = failed;
-        cx.notify();
-    }
-
     fn set_reaction_active(&self, active: bool, cx: &mut Context<Self>) {
         self.center.update(cx, |center, cx| {
             center.set_reaction_active(self.id, active, cx)

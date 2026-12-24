@@ -188,6 +188,8 @@ pub struct NotificationCenter {
     shown_badge: Option<Badge>,
     shown_mention_dot: bool,
     animations: bool,
+    #[cfg(test)]
+    fail_next_reaction: bool,
     _activity_observation: Subscription,
     _appearance_observation: Subscription,
     _locale_observation: Subscription,
@@ -306,6 +308,8 @@ impl NotificationCenter {
             shown_badge: None,
             shown_mention_dot: false,
             animations: platform::animations_enabled(),
+            #[cfg(test)]
+            fail_next_reaction: false,
             calls: home.clone(),
             home,
             app,
@@ -2497,7 +2501,15 @@ impl NotificationCenter {
         let state = source.read(cx);
         if state.mode.demo {
             let (sender, receiver) = tokio::sync::oneshot::channel();
-            let _ = sender.send(Ok(()));
+            #[cfg(test)]
+            let result = if std::mem::take(&mut self.fail_next_reaction) {
+                Err("failed".to_owned())
+            } else {
+                Ok(())
+            };
+            #[cfg(not(test))]
+            let result = Ok(());
+            let _ = sender.send(result);
             return Some(receiver);
         }
         let (engine, personal) = (state.engine.clone(), state.personal_session.clone());
@@ -3172,7 +3184,7 @@ mod tests {
         let notification = std::rc::Rc::new(std::cell::RefCell::new(None));
         let created = notification.clone();
         let toast_app = app.clone();
-        let (toast_view, visual) = cx.add_window_view(move |window, cx| {
+        let (_, visual) = cx.add_window_view(move |window, cx| {
             let app = toast_app.clone();
             let activity = cx.new(|cx| super::ActivityCenter::new(app.clone(), window, cx));
             let center =
@@ -3313,8 +3325,10 @@ mod tests {
         assert_eq!(visual.debug_bounds("toast/reaction/0"), Some(thumbs_up));
         assert!(visual.debug_bounds("toast/reaction-error").is_none());
         visual.update(|_, cx| {
-            toast_view.update(cx, |view, cx| view.set_reaction_failed_for_test(true, cx));
+            center.update(cx, |center, _| center.fail_next_reaction = true);
         });
+        visual.simulate_click(thumbs_up.center(), Modifiers::default());
+        visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let error = visual
             .debug_bounds("toast/reaction-error")
@@ -3322,6 +3336,7 @@ mod tests {
         let failed_popover = visual.debug_bounds("toast/reactions").unwrap();
         assert!(error.top() >= thumbs_up.bottom() && error.bottom() <= failed_popover.bottom());
         assert!(failed_popover.bottom() <= px(height));
+        assert!(!visual.update(|_, cx| center.read(cx).is_dismissed(id)));
         visual.simulate_click(thumbs_up.center(), Modifiers::default());
         visual.run_until_parked();
         visual.update(|_, cx| {
