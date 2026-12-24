@@ -653,12 +653,16 @@ impl AgentRuns {
     ///
     /// Gives which sessions were in a terminal before, for `take_back_from_terminal`. When it
     /// cannot be saved, nothing is marked and the store's error is given: the terminal must not
-    /// start then.
+    /// start then. Nor while the saved wakeups are unread: one of the session would stay among
+    /// those an earlier version of the app wakes the agent for, as it knows of no terminals.
     pub(super) fn mark_opening(
         &mut self,
         session_id: &str,
         cx: &App,
     ) -> Result<InTerminal, String> {
+        if self.wakeups_unread.is_some() {
+            return Err(WAKEUPS_UNREAD.to_owned());
+        }
         let before = (self.in_terminal.clone(), self.opening.clone());
         if let Some(run_id) = self.latest_run_of(session_id) {
             let known = self.known_handoff_of(session_id);

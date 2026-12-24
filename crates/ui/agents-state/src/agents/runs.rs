@@ -670,8 +670,9 @@ impl AgentRuns {
         let (mut wakeups, mut outdated, unread) = wakeups::load(&store, &runs);
         let wakeups_unread = unread.then(|| run_store::SavedRuns::of(&runs));
         let held_outdated = !unread && !wakeups::drop_outdated(&store, &runs);
-        // The wakeups are read now, and those that no longer count are gone.
-        let told = !unread && wakeups::forget_unread(&mut runs);
+        // The wakeups are read now, and those that no longer count are gone. When they could not
+        // be deleted, the runs go on telling until they are (`persist`).
+        let told = !unread && !held_outdated && wakeups::forget_unread(&mut runs);
         // The app ended before all of a renamed session was stored under its new id.
         let renamed: Vec<(String, String)> = runs
             .iter()
@@ -1355,6 +1356,9 @@ impl AgentRuns {
             self.store_renames(cx);
             if self.held_outdated && self.wakeups_unread.is_none() {
                 self.held_outdated = !self.save_wakeups_with_runs(cx);
+                if !self.held_outdated {
+                    wakeups::forget_unread(&mut self.runs);
+                }
             }
             self.save_runs(cx);
         }
@@ -5305,9 +5309,8 @@ pub(super) mod tests {
                     assert_eq!(runs.wakeups.len(), 1);
                     assert!(runs.get(3).is_none(), "the due one waits too");
                     assert!(!runs.save_wakeups(cx) && !runs.save_wakeups_with_runs(cx));
-                    // Opened in a terminal, and that did not start.
-                    let before = runs.mark_opening("session-2", cx).unwrap();
-                    runs.take_back_from_terminal(before, cx);
+                    // An earlier version of the app would wake the agent beside a terminal.
+                    assert!(runs.mark_opening("session-2", cx).is_err());
                     runs.persist(cx);
                     assert!(!runs.saves_unfinished(), "nothing is tried again and again");
                 })

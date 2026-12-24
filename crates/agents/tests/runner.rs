@@ -209,6 +209,32 @@ async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
 }
 
 #[tokio::test]
+async fn stop_ends_what_an_agent_that_is_done_left_running() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop_sender, stop) = oneshot::channel();
+    // Its stderr stays open: the run waits a moment for what comes there.
+    let script = r#"sleep 60 >/dev/null & echo "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"$!\"}""#;
+    let run = tokio::spawn(run(
+        plan("sh", &["-c", script], None),
+        OutputFormat::ClaudeStreamJson,
+        sender,
+        stop,
+    ));
+    let left = loop {
+        if let RunUpdate::Event(RunEvent::Final(left)) = receiver.recv().await.unwrap() {
+            break left;
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(runs(&left).await);
+    stop_sender.send(()).unwrap();
+    let outcome = run.await.unwrap();
+    assert_eq!(outcome.status, RunStatus::Stopped);
+    assert!(!outcome.stop_unconfirmed);
+    assert!(!runs(&left).await);
+}
+
+#[tokio::test]
 async fn a_finished_run_does_not_wait_for_what_it_left_running() {
     // The child keeps the error output open, or both, also behind an unfinished line.
     for script in [

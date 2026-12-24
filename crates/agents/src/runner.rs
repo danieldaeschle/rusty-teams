@@ -401,7 +401,7 @@ async fn run_plan(
     let mut gone = true;
     let drained = tokio::time::sleep(OUTPUT_GRACE);
     tokio::pin!(drained);
-    let ended = loop {
+    let mut ended = loop {
         if stopped_at_start {
             break Ended::Stopped;
         }
@@ -431,6 +431,7 @@ async fn run_plan(
                     }
                     handle_events(parser.feed(&unfinished));
                 }
+                line_buf.clear();
                 reading = false;
             }
         }
@@ -440,6 +441,24 @@ async fn run_plan(
             break Ended::Exited(exit_code);
         }
     };
+    if matches!(ended, Ended::Exited(_)) {
+        // Something the agent left running may hold its pipes: what it has to say is not waited
+        // for long. Stop counts meanwhile, and ends that too.
+        stdin_task.abort();
+        let mut drained = std::pin::pin!(tokio::time::timeout(OUTPUT_GRACE, &mut stderr_task));
+        loop {
+            tokio::select! {
+                stop_result = &mut stop, if stop_armed => {
+                    if stop_result.is_ok() {
+                        ended = Ended::Stopped;
+                        break;
+                    }
+                    stop_armed = false;
+                }
+                _ = &mut drained => break,
+            }
+        }
+    }
     let exit_code = match ended {
         Ended::Exited(exit_code) => exit_code,
         Ended::Stopped | Ended::Unreadable(_) => {
@@ -471,14 +490,7 @@ async fn run_plan(
     };
     handle_events(parser.finish());
 
-    // Something the agent left running may hold its pipes: what it has to say is not waited for.
-    stdin_task.abort();
-    if tokio::time::timeout(OUTPUT_GRACE, &mut stderr_task)
-        .await
-        .is_err()
-    {
-        stderr_task.abort();
-    }
+    stderr_task.abort();
     let tail = snapshot(&stderr_tail);
 
     match (exit_code, final_text) {
