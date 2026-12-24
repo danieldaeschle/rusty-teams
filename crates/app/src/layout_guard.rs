@@ -222,7 +222,9 @@ pub(crate) mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
-    use crate::views::message_actions::{MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG};
+    use crate::views::message_actions::{
+        MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG, TOOLBAR_THREAD_TAG,
+    };
     use crate::views::message_row::{
         BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, MENTION_MARK_TAG, TOOLBAR_RIGHT_INSET,
         bubble_padding_y, select_box_selector,
@@ -6130,6 +6132,42 @@ pub(crate) mod frames {
         assert!(visual.debug_bounds(composer_tag).is_some());
         let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
         visual.simulate_click(footer.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
+        assert!(visual.debug_bounds(composer_tag).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_threads_post_has_a_reply_in_thread_button_that_opens_its_thread(cx: &mut TestAppContext) {
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let bubble = BUBBLE_TAGS
+            .iter()
+            .find_map(|tag| visual.debug_bounds(tag))
+            .expect("a post bubble");
+        visual.simulate_mouse_move(bubble.center(), None, Default::default());
+        collect(&mut visual, Some(TOOLBAR_THREAD_TAG));
+        let toolbar = visual.debug_bounds(MESSAGE_TOOLBAR_TAG).expect("toolbar");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        let button = visual
+            .debug_bounds(TOOLBAR_THREAD_TAG)
+            .expect("Reply in thread button");
+        assert!(
+            button.left() >= toolbar.left()
+                && button.right() <= toolbar.right()
+                && toolbar.left() >= timeline.left() - px(TOLERANCE)
+                && toolbar.right() <= timeline.right() + px(TOLERANCE),
+            "the button and the toolbar stay inside: button {button:?} toolbar {toolbar:?} timeline {timeline:?}"
+        );
+        visual.simulate_click(button.center(), Default::default());
         collect(&mut visual, None);
         assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
         assert!(visual.debug_bounds(composer_tag).is_none());

@@ -8,6 +8,7 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,6 +27,7 @@ use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
+pub const TOOLBAR_THREAD_TAG: &str = "message-toolbar-reply-in-thread";
 const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
@@ -51,6 +53,8 @@ pub struct MessageMenu {
     pub key: String,
     pub react: PickHandler,
     pub reply: Option<Action>,
+    /// A post of a Threads channel opens its thread without a quote.
+    pub open_thread: Option<Action>,
     pub forward: Option<Action>,
     pub forward_multiple: Option<Action>,
     pub copy_link: Option<Action>,
@@ -588,6 +592,21 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     reply(window, cx);
+                })
+                .into_any_element(),
+        );
+    }
+    if let Some(open_thread) = menu.open_thread.clone() {
+        children.push(
+            bar_button(element_id("toolbar-reply-in-thread", &menu.key))
+                .debug_selector(|| TOOLBAR_THREAD_TAG.into())
+                .tooltip(|window, cx| {
+                    Tooltip::new(tr("composer.reply_in_thread")).build(window, cx)
+                })
+                .child(icon(IconName::MessageSquare, 16., theme::text_soft()))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    open_thread(window, cx);
                 })
                 .into_any_element(),
         );

@@ -645,6 +645,16 @@ impl RenderEnv {
                 }
             }
         }
+        if post.summary.is_some()
+            && !is_local
+            && let Some(menu) = root.menu.as_mut()
+        {
+            let open: PostAction = self
+                .open_by_root(root_key.clone(), |this, root_key, window, cx| {
+                    this.open_thread(root_key, window, cx)
+                });
+            menu.open_thread = Some(Rc::from(open));
+        }
         PostActions {
             root,
             replies,
