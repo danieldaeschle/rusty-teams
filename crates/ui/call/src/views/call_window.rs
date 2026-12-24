@@ -82,6 +82,7 @@ impl CallWindowView {
             };
             leave_or_dismiss(&closing_app, pending_id, cx)
         });
+        cx.on_release(|this, cx| this.drop_call_chat(cx)).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // A focused call button can vanish; the call shortcuts then still need the window.
@@ -119,9 +120,17 @@ impl CallWindowView {
             (Some(wanted), _) => {
                 let app = self.app.clone();
                 let view = cx.new(|cx| ConversationView::for_call(app, &wanted, window, cx));
+                self.drop_call_chat(cx);
                 self.call_chat = Some((wanted, view));
             }
-            (None, _) => self.call_chat = None,
+            (None, _) => self.drop_call_chat(cx),
+        }
+    }
+
+    /// Nobody can stop an agent that goes on in a chat no longer shown.
+    fn drop_call_chat(&mut self, cx: &mut App) {
+        if let Some((_, view)) = self.call_chat.take() {
+            view.update(cx, |view, cx| view.dispose_agents_chat(cx));
         }
     }
 

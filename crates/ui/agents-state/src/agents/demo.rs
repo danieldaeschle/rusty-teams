@@ -65,6 +65,7 @@ fn run_for(
         failed_by_stop: false,
         ended_with: None,
         renamed_from: Vec::new(),
+        ended_wakeup: None,
         pending_revisions: Vec::new(),
     }
 }

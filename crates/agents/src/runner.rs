@@ -313,8 +313,12 @@ async fn run_plan(
             );
         }
     };
-    announce_start(&child, &events).await;
-    let process = PanelProcess::started(&child, &plan.run).await;
+    // Together, and recorded first: both ask the system for the identity, which can take seconds,
+    // and an app that ends meanwhile must have saved that the agent runs.
+    let (process, ()) = tokio::join!(
+        PanelProcess::started(&child, &plan.run),
+        announce_start(&child, &events),
+    );
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {

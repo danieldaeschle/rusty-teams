@@ -39,6 +39,7 @@ pub fn finished_run(id: u64) -> AgentRun {
         failed_by_stop: false,
         ended_with: None,
         renamed_from: Vec::new(),
+        ended_wakeup: None,
         pending_revisions: Vec::new(),
         launched: true,
     }

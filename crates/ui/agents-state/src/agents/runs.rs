@@ -25,7 +25,7 @@ use crate::runtime;
 mod wakeups;
 
 use wakeups::Resend;
-pub use wakeups::{HeldRevision, PendingWakeup};
+pub use wakeups::{EndedWakeup, HeldRevision, PendingWakeup};
 
 const STEP_LIMIT: usize = 50;
 const VISIBLE_STEPS: usize = 6;
@@ -188,6 +188,11 @@ pub struct AgentRun {
     /// that ends in between, or a store that refuses, is made up for (`store_renames`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub renamed_from: Vec<String>,
+    /// What became of the wakeup the run was to bring its agent. The wakeup itself is stored
+    /// apart from the runs: an app that ends before it deleted it, or a store that refuses, must
+    /// not wake the agent again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_wakeup: Option<EndedWakeup>,
 }
 
 fn launched_by_default() -> bool {
@@ -591,8 +596,9 @@ pub struct AgentRuns {
     /// Sessions whose wakeup came due while they were in a terminal. It is kept, its timer is
     /// spent, and it runs once a run the app starts in the session has the session again.
     held_wakeups: HashSet<String>,
-    /// The store still has wakeups that no longer count: held ones (`wakeups::drop_outdated`), or
-    /// one that was cancelled (`cancel_wakeup`).
+    /// The store still has wakeups that no longer count: those a start of the app found
+    /// (`wakeups::drop_outdated`), or one that was cancelled or that its agent has
+    /// (`delete_wakeup`).
     held_outdated: bool,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token the agent of each run in progress was given, taken back when the
@@ -605,8 +611,6 @@ pub struct AgentRuns {
     /// The wakeup each continuation woke for. The saved wakeup goes only once the run's agent has
     /// the prompt (`accept`), and a run that failed keeps it for Retry.
     woke_for: HashMap<u64, PendingWakeup>,
-    /// The runs whose wakeup in `woke_for` was cancelled or replaced since: Retry says so.
-    cancelled_wakeups: HashSet<u64>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -724,7 +728,6 @@ impl AgentRuns {
             run_tokens: HashMap::new(),
             resuming_revisions,
             woke_for: HashMap::new(),
-            cancelled_wakeups: HashSet::new(),
         };
         agent_runs.end_waiting_runs(cx);
         if !renamed.is_empty() || (in_terminal_unsaved && !agent_runs.runs.is_empty()) {
@@ -1384,6 +1387,7 @@ impl AgentRuns {
             failed_by_stop: false,
             ended_with: None,
             renamed_from: Vec::new(),
+            ended_wakeup: None,
             pending_revisions: Vec::new(),
         });
         if mcp_bridge::endpoint(cx).is_none()
@@ -2058,6 +2062,10 @@ impl AgentRuns {
                     run.process_id = Some(process_id);
                     run.process_identity = identity;
                     run.launched = true;
+                    if accepted {
+                        // Saved with the start: the agent has the wakeup from then on.
+                        self.spend_wakeup(run_id);
+                    }
                     self.persist(cx);
                     if accepted {
                         self.accept(run_id, cx);
@@ -2218,7 +2226,7 @@ impl AgentRuns {
             }
         }
         if !failed {
-            self.cancelled_wakeups.remove(&run_id);
+            self.spend_wakeup(run_id);
             if let Some(wakeup) = self.woke_for.remove(&run_id) {
                 self.drop_wakeup(&wakeup, cx);
             }
@@ -2331,6 +2339,9 @@ impl AgentRuns {
         }
         if let Some(session_id) = self.get(run_id).map(|run| run.session_id.clone()) {
             // Not as a run that waits with the wakeup: this one is stopped below.
+            if self.spend_wakeup(run_id) {
+                self.persist(cx);
+            }
             self.woke_for.remove(&run_id);
             self.cancel_wakeup(&session_id, cx);
         }
@@ -2530,7 +2541,6 @@ impl AgentRuns {
         };
         run.dismissed = true;
         self.woke_for.remove(&run_id);
-        self.cancelled_wakeups.remove(&run_id);
         self.resuming_revisions.remove(&run_id);
         self.persist(cx);
         cx.notify();
@@ -4580,7 +4590,7 @@ pub(super) mod tests {
                 runs.stop(6, cx);
                 assert_eq!(runs.get(6).unwrap().state, RunState::Stopped);
                 assert!(runs.wakeups.is_empty());
-                assert!(!runs.cancelled_wakeups.contains(&6));
+                assert!(!runs.get(6).unwrap().wakeup_cancelled());
             })
         });
     }
@@ -4643,6 +4653,85 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_wakeup_its_agent_had_does_not_run_again_after_a_restart(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "true");
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let wakeup = wakeup_of("session-1");
+        for (apart, renamed) in [(false, false), (true, false), (false, true)] {
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    let origin = AgentRun {
+                        agent_id: "fake".to_owned(),
+                        ..finished_run(1)
+                    };
+                    let woken = AgentRun {
+                        state: RunState::Running,
+                        ..failed_continuation(2, "session-1")
+                    };
+                    runs.runs = vec![origin, woken];
+                    runs.next_id = 3;
+                    runs.wakeups = vec![wakeup.clone()];
+                    runs.woke_for.insert(2, wakeup.clone());
+                    let started = agents::RunUpdate::Started {
+                        process_id: 4_000_000,
+                        identity: None,
+                    };
+                    runs.apply_update(2, started, cx);
+                    assert!(runs.wakeups.is_empty());
+                    // It ended, and the next start of the app has no process to look for.
+                    runs.run_mut(2).unwrap().state = RunState::Done;
+                    if renamed {
+                        // Another run was given the id, and not all is stored under it.
+                        runs.run_mut(1).unwrap().renamed_from = vec!["launched".to_owned()];
+                    }
+                    assert!(runs.save_runs(cx));
+                })
+            });
+            // The app ended before it deleted the wakeup.
+            let mut stored = wakeup.clone();
+            if renamed {
+                stored.session_id = "launched".to_owned();
+            }
+            super::wakeups::save(&store, &[stored], |_| apart).unwrap();
+            let restarted = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let restarted = restarted.read(cx);
+                assert!(restarted.wakeups.is_empty());
+                assert_eq!(restarted.runs.len(), 2, "the agent is not woken again");
+                for key in ["agents.wakeups", "agents.wakeups_in_terminal"] {
+                    assert_eq!(store.meta(key).unwrap().as_deref(), Some("[]"));
+                }
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn retry_after_a_restart_still_says_that_the_wakeup_was_cancelled(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs = vec![
+                    AgentRun {
+                        agent_id: "fake".to_owned(),
+                        ..finished_run(1)
+                    },
+                    failed_continuation(2, "session-1"),
+                ];
+                runs.next_id = 3;
+                runs.wakeups = vec![wakeup_of("session-1")];
+                runs.woke_for.insert(2, runs.wakeups[0].clone());
+                runs.dismiss(1, cx);
+            });
+            let restarted = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            restarted.update(cx, |runs, cx| {
+                assert_eq!(runs.retry(2, cx), Err(tr("agent_run.wakeup_outdated")));
+                assert_eq!(runs.runs.len(), 2, "nothing started");
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_cancelled_wakeup_that_could_not_be_deleted_is_deleted_with_the_next_save(
         cx: &mut TestAppContext,
     ) {
@@ -4653,6 +4742,14 @@ pub(super) mod tests {
                 runs.wakeups = vec![wakeup_of("session-1")];
                 runs.rename_unsaved = true;
                 runs.cancel_wakeup("session-1", cx);
+                assert!(runs.held_outdated);
+                runs.persist(cx);
+                assert!(!runs.held_outdated);
+                // Nor one its agent has.
+                let wakeup = wakeup_of("session-1");
+                runs.wakeups = vec![wakeup.clone()];
+                runs.rename_unsaved = true;
+                runs.drop_wakeup(&wakeup, cx);
                 assert!(runs.held_outdated);
                 runs.persist(cx);
                 assert!(!runs.held_outdated);

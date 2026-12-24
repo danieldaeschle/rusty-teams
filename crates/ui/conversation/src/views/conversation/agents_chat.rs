@@ -2225,11 +2225,11 @@ impl ConversationView {
         self.cancel_pending_handoff();
     }
 
-    /// The pane's window is closing. What streamed so far is saved as a stopped answer, the turn
+    /// The pane's window is closing, or stops showing its chat. What streamed so far is saved as a stopped answer, the turn
     /// is interrupted, its actor retired, and the pane's claims on native sessions released.
     /// The actors still tearing down are handed to the shared registry, so the other panes wait
     /// for them before they reuse a session and record the ones that could not be stopped.
-    pub(crate) fn dispose_agents_chat(&mut self, cx: &mut Context<Self>) {
+    pub fn dispose_agents_chat(&mut self, cx: &mut Context<Self>) {
         self.persist_in_flight_partial(cx);
         self.agents_chat.open = false;
         self.interrupt_agents_chat();
