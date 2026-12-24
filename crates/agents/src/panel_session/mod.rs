@@ -37,8 +37,10 @@ const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// keeps one that never stops talking from filling the memory.
 pub(crate) const MAX_TURN_BYTES: usize = 64 * 1024 * 1024;
 const WSL_CWD_TIMEOUT: Duration = Duration::from_secs(5);
-/// Prints the directory and one line end, as `pwd` does, also when it cannot be entered.
-const WSL_RESOLVE_CWD_SCRIPT: &str = r#"case "$1" in "~"*) d="$HOME${1#\~}";; *) d="$1";; esac; mkdir -p "$d" 2>/dev/null; cd "$d" 2>/dev/null && pwd || printf "%s\n" "$d""#;
+/// Prints its mark, then the directory and one line end, as `pwd` does, also when it cannot be
+/// entered. A login shell can print something of its own before that (a greeting in `.profile`).
+const WSL_RESOLVE_CWD_SCRIPT: &str = r#"printf "%s" "rusty-teams-folder:"; case "$1" in "~"*) d="$HOME${1#\~}";; *) d="$1";; esac; mkdir -p "$d" 2>/dev/null; cd "$d" 2>/dev/null && pwd || printf "%s\n" "$d""#;
+const WSL_CWD_MARK: &[u8] = b"rusty-teams-folder:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelProtocol {
@@ -1188,11 +1190,15 @@ pub(crate) async fn resolve_session_cwd(
     })
 }
 
-/// The full path `WSL_RESOLVE_CWD_SCRIPT` printed, without the line end it adds. `wsl.exe` passes
+/// The full path `WSL_RESOLVE_CWD_SCRIPT` printed behind its mark, without the line end it adds. `wsl.exe` passes
 /// the bytes on as they are, so nothing else goes: a folder name may end in a space or `\r`.
 /// Output that is not UTF-8 is refused, as on the host: a JSON `cwd` would name another folder.
 fn wsl_printed_dir(working_dir: &str, printed: Vec<u8>) -> Result<String, String> {
-    let printed = String::from_utf8(printed).map_err(|_| {
+    let start = printed
+        .windows(WSL_CWD_MARK.len())
+        .position(|part| part == WSL_CWD_MARK)
+        .map_or(printed.len(), |mark| mark + WSL_CWD_MARK.len());
+    let printed = String::from_utf8(printed[start..].to_vec()).map_err(|_| {
         format!("the working folder {working_dir} cannot be given to the agent: its full path cannot be written as text")
     })?;
     match printed.strip_suffix('\n') {
@@ -1542,7 +1548,7 @@ mod tests {
     #[test]
     fn a_wsl_directory_is_taken_as_printed_and_refused_when_it_is_no_text() {
         fn printed(bytes: &[u8]) -> Result<String, String> {
-            wsl_printed_dir("~/project", bytes.to_vec())
+            wsl_printed_dir("~/project", [WSL_CWD_MARK, bytes].concat())
         }
         assert_eq!(
             printed(b"/home/u/project\n"),
@@ -1560,6 +1566,23 @@ mod tests {
             let refused = printed(output).unwrap_err();
             assert!(refused.contains("could not be found"), "{refused}");
         }
+        assert!(wsl_printed_dir("~/project", b"/only/a/greeting\n".to_vec()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_greeting_of_the_login_shell_is_not_part_of_the_directory() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".profile"), "echo '/welcome back'\n").unwrap();
+        let output = std::process::Command::new("sh")
+            .args(["-lc", WSL_RESOLVE_CWD_SCRIPT, "sh", "~/project"])
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert!(output.stdout.starts_with(b"/welcome back\n"));
+        let resolved = wsl_printed_dir("~/project", output.stdout).unwrap();
+        assert!(resolved.ends_with("/project"), "{resolved}");
+        assert!(!resolved.contains("welcome"), "{resolved}");
     }
 
     #[test]

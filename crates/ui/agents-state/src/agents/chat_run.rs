@@ -575,6 +575,11 @@ mod tests {
             cleartext_endpoint(&api(" http://mac-01.lan:11434/v1 ")).as_deref(),
             Some("http://mac-01.lan:11434/v1")
         );
+        // Not complete: a request would go to the host `chat`.
+        assert_eq!(
+            cleartext_endpoint(&api("http://")).as_deref(),
+            Some("http://")
+        );
         for allowed in [
             "https://api.example.com/v1",
             "http://localhost:11434/v1",

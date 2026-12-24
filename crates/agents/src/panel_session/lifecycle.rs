@@ -191,6 +191,20 @@ pub(super) fn settle_turn(
     let _ = done.send(outcome.with_session(resumable_session(active_session_id, events)));
 }
 
+/// Shows the answer text of a failed turn that the agent sent in one piece instead of streaming:
+/// the failure itself carries only its message, and the panel keeps what it showed.
+pub(super) fn show_unstreamed_answer(
+    streamed: &str,
+    answer: &str,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+) {
+    if answer.trim().is_empty() || streamed.contains(answer.trim()) {
+        return;
+    }
+    let gap = if streamed.is_empty() { "" } else { "\n\n" };
+    let _ = events.send(PanelSessionEvent::TextDelta(format!("{gap}{answer}")));
+}
+
 /// How starting an agent process and opening its session ended.
 pub(super) enum Startup<P> {
     Ready(P),

@@ -14,6 +14,7 @@ use crate::panel_session::jsonrpc::{
 };
 use crate::panel_session::lifecycle::{
     AgentChild, ResumeProgress, Startup, resumable_session, run_handshake, settle_turn,
+    show_unstreamed_answer,
 };
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
@@ -746,6 +747,27 @@ fn stopped_turn(
     )
 }
 
+/// The outcome of a turn that failed, with its answer so far and `TurnFailed` sent to the panel.
+fn failed_turn(
+    text: AnswerText,
+    message: String,
+    thread_id: &str,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+    keep_process: bool,
+) -> (PanelTurnOutcome, bool, bool) {
+    let streamed = text.streamed.clone();
+    show_unstreamed_answer(&streamed, &text.partial(), events);
+    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
+    (
+        PanelTurnOutcome::Failed {
+            message,
+            session_id: Some(thread_id.to_owned()),
+        },
+        keep_process,
+        false,
+    )
+}
+
 /// True unless a notification names another thread (a sub-agent's, on the same connection) or
 /// another turn. A turn can only complete once its own id is known.
 fn belongs_to_turn(method: &str, params: &Value, thread_id: &str, turn_id: Option<&str>) -> bool {
@@ -900,15 +922,7 @@ async fn run_single_turn(
                                     }
                                     let message =
                                         "Codex app-server sent a malformed answer to the question.".to_owned();
-                                    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
-                                    return (
-                                        PanelTurnOutcome::Failed {
-                                            message,
-                                            session_id: Some(proc.thread_id.clone()),
-                                        },
-                                        false,
-                                        false,
-                                    );
+                                    return failed_turn(text, message, &proc.thread_id, events, false);
                                 }
                             }
                             IncomingMessage::Response { id, result, error } => {
@@ -917,15 +931,7 @@ async fn run_single_turn(
                                         if interrupt_requested {
                                             return stopped_turn(text, &proc.thread_id, events, true);
                                         }
-                                        let _ = events.send(PanelSessionEvent::TurnFailed(error.message.clone()));
-                                        return (
-                                            PanelTurnOutcome::Failed {
-                                                message: error.message,
-                                                session_id: Some(proc.thread_id.clone()),
-                                            },
-                                            true,
-                                            false,
-                                        );
+                                        return failed_turn(text, error.message, &proc.thread_id, events, true);
                                     }
                                     if let Some(id) = result
                                         .as_ref()
@@ -953,14 +959,7 @@ async fn run_single_turn(
                                         return stopped_turn(text, &proc.thread_id, events, false);
                                     }
                                     CallbackWrite::Failed(message) => {
-                                        return (
-                                            PanelTurnOutcome::Failed {
-                                                message,
-                                                session_id: Some(proc.thread_id.clone()),
-                                            },
-                                            false,
-                                            false,
-                                        );
+                                        return failed_turn(text, message, &proc.thread_id, events, false);
                                     }
                                     CallbackWrite::Abandoned { should_exit } => {
                                         proc.writer.mark_abandoned();
@@ -1092,15 +1091,7 @@ async fn run_single_turn(
                                                     },
                                                     str::to_owned,
                                                 );
-                                            let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
-                                            return (
-                                                PanelTurnOutcome::Failed {
-                                                    message,
-                                                    session_id: Some(proc.thread_id.clone()),
-                                                },
-                                                ended,
-                                                false,
-                                            );
+                                            return failed_turn(text, message, &proc.thread_id, events, ended);
                                         }
                                         let final_text = text.completed();
                                         let _ = events.send(PanelSessionEvent::TurnCompleted {
@@ -1130,14 +1121,7 @@ async fn run_single_turn(
                                 "Codex app-server exited before answering".to_owned()
                             }),
                         };
-                        return (
-                            PanelTurnOutcome::Failed {
-                                message,
-                                session_id: Some(proc.thread_id.clone()),
-                            },
-                            false,
-                            false,
-                        );
+                        return failed_turn(text, message, &proc.thread_id, events, false);
                     }
                 }
             }

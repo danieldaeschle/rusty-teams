@@ -8,7 +8,9 @@ use tokio::sync::mpsc;
 
 use crate::invocation::{Invocation, mcp_config_argument, write_mcp_config};
 use crate::panel_session::jsonrpc::interrupt_write_limit;
-use crate::panel_session::lifecycle::{AgentChild, resumable_session, settle_turn};
+use crate::panel_session::lifecycle::{
+    AgentChild, resumable_session, settle_turn, show_unstreamed_answer,
+};
 use crate::panel_session::policy::{
     allowed_claude_tools_csv, disallowed_claude_tools_csv, friendly_tool_step,
     is_allowed_claude_tool,
@@ -857,6 +859,9 @@ async fn run_single_turn(
                                         };
                                     }
                                     CallbackWrite::Failed(message) => {
+                                        if streamed_text.is_empty() {
+                                            show_unstreamed_answer("", &assistant_text, events);
+                                        }
                                         return SingleTurn::Failed {
                                             message,
                                             had_output,
@@ -941,6 +946,9 @@ async fn run_single_turn(
                                         session_id: proc.session_id.clone(),
                                     };
                                 }
+                                if streamed_text.is_empty() {
+                                    show_unstreamed_answer("", &assistant_text, events);
+                                }
                                 let message = extract_result_error(&value, subtype);
                                 let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
                                 return SingleTurn::Failed {
@@ -973,6 +981,9 @@ async fn run_single_turn(
                                 "Claude Code exited before answering".to_owned()
                             }),
                         };
+                        if streamed_text.is_empty() {
+                            show_unstreamed_answer("", &assistant_text, events);
+                        }
                         return SingleTurn::Failed {
                             message,
                             had_output,

@@ -123,6 +123,14 @@ while True:
         emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "429 overloaded", "session_id": session_id})
         continue
 
+    if "ANSWER_THEN_FAIL" in text:
+        # The answer comes as a whole message, without stream events.
+        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done answer."}]}})
+        if "EXIT" in text:
+            sys.exit(1)
+        emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "429 overloaded", "session_id": session_id})
+        continue
+
     if "WAIT_FOR_INTERRUPT" in text:
         emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "partial-"}}})
         while True:
@@ -285,6 +293,16 @@ while True:
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "f1", "delta": "Clean final summary."}})
             emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "f1", "phase": "final_answer", "text": "Clean final summary."}}})
             emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
+            continue
+
+        if "ANSWER_THEN_FAIL" in text:
+            # The answer completes without deltas.
+            if "STREAMED" in text:
+                emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "s9", "delta": "Looking."}})
+            emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "f9", "phase": "final_answer", "text": "Done answer."}}})
+            if "EXIT" in text:
+                sys.exit(1)
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "failed", "error": {"message": "429 overloaded"}}}})
             continue
 
         if "FINAL_THEN_WAIT" in text:
@@ -2689,6 +2707,84 @@ async fn codex_never_hands_back_a_rejected_thread_when_its_replacement_fails_or_
     );
     assert_eq!(session.session_id(), None);
     session.shutdown();
+}
+
+/// The text the panel shows of a question that fails, asked of the fake agent `name`.
+async fn shown_text_of_failed_turn(
+    python: &Path,
+    name: &str,
+    script: &str,
+    output: OutputFormat,
+    prompt: &str,
+) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), name, python, script);
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile: AgentProfile {
+            id: format!("{name}-fails"),
+            name: name.to_owned(),
+            command: format!("\"{}\"", shim.display()),
+            output,
+            ..AgentProfile::default()
+        },
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(20),
+        session.ask(prompt.to_owned(), prompt.to_owned(), tx),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(outcome, PanelTurnOutcome::Failed { .. }),
+        "{prompt}: {outcome:?}"
+    );
+    session.shutdown();
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            PanelSessionEvent::TextDelta(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_answer_sent_in_one_piece_is_shown_when_the_turn_fails() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    for (prompt, shown) in [
+        ("ANSWER_THEN_FAIL", "Done answer."),
+        ("ANSWER_THEN_FAIL EXIT", "Done answer."),
+        ("ANSWER_THEN_FAIL STREAMED", "Looking.\n\nDone answer."),
+    ] {
+        let text = shown_text_of_failed_turn(
+            &python,
+            "codex",
+            FAKE_CODEX_SCRIPT,
+            OutputFormat::Text,
+            prompt,
+        )
+        .await;
+        assert_eq!(text, shown, "codex: {prompt}");
+    }
+    for prompt in ["ANSWER_THEN_FAIL", "ANSWER_THEN_FAIL EXIT"] {
+        let text = shown_text_of_failed_turn(
+            &python,
+            "claude",
+            FAKE_CLAUDE_SCRIPT,
+            OutputFormat::ClaudeStreamJson,
+            prompt,
+        )
+        .await;
+        assert_eq!(text, "Done answer.", "claude: {prompt}");
+    }
 }
 
 #[tokio::test]

@@ -124,7 +124,11 @@ fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), Str
     match &profile.backend {
         AgentBackend::OpenAi {
             base_url, api_key, ..
-        } => Ok((models_url(base_url), api_key.clone(), false)),
+        } => Ok((
+            request_url(base_url, models_url(base_url))?,
+            api_key.clone(),
+            false,
+        )),
         AgentBackend::Anthropic { api_key, .. } => {
             if api_key.trim().is_empty() {
                 return Err("the Anthropic key is empty".to_owned());
@@ -347,7 +351,12 @@ fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), St
             if model.trim().is_empty() {
                 return Err("choose a model first".to_owned());
             }
-            Ok((chat_url(base_url), api_key.clone(), false, model.clone()))
+            Ok((
+                request_url(base_url, chat_url(base_url))?,
+                api_key.clone(),
+                false,
+                model.clone(),
+            ))
         }
         AgentBackend::Anthropic { model, api_key } => {
             if api_key.trim().is_empty() {
@@ -374,9 +383,36 @@ fn same_origin(left: &reqwest::Url, right: &reqwest::Url) -> bool {
         && left.port_or_known_default() == right.port_or_known_default()
 }
 
-/// Returns true when `base_url` uses unencrypted `http://` to a non-loopback host.
+/// `url`, made from the `base_url` in the agent's settings, if it goes to the host named there. An
+/// address without one (`http://`) would make the first part of the path the host.
+fn request_url(base_url: &str, url: String) -> Result<String, String> {
+    let named = reqwest::Url::parse(base_url.trim()).ok();
+    let sent = reqwest::Url::parse(&url).ok();
+    match (named, sent) {
+        (Some(named), Some(sent)) if named.host_str().is_some() && same_origin(&named, &sent) => {
+            Ok(url)
+        }
+        _ => Err(
+            "the address of this agent is not complete: it needs https:// (or http://) and a host"
+                .to_owned(),
+        ),
+    }
+}
+
+/// Returns true when a request to the API at `base_url` would use unencrypted `http://` to a
+/// non-loopback host.
 pub fn is_non_loopback_http(base_url: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(base_url.trim()) else {
+    [
+        base_url.to_owned(),
+        chat_url(base_url),
+        models_url(base_url),
+    ]
+    .iter()
+    .any(|url| is_cleartext_url(url))
+}
+
+fn is_cleartext_url(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url.trim()) else {
         return false;
     };
     if !url.scheme().eq_ignore_ascii_case("http") {
@@ -709,6 +745,35 @@ mod tests {
         assert!(!is_non_loopback_http("http://[::1]:11434/v1"));
         assert!(is_non_loopback_http("http://mac-01.lan:11434/v1"));
         assert!(is_non_loopback_http("http://192.168.1.50:8080/v1"));
+        assert!(is_non_loopback_http("http://"));
+    }
+
+    #[test]
+    fn an_address_without_a_host_gets_no_request() {
+        // `http://` with the path of a request parses as the host `chat` or `models`.
+        for incomplete in [
+            "",
+            "http://",
+            "http:/",
+            "https://",
+            "https:",
+            "localhost:11434",
+            "api.example.com/v1",
+        ] {
+            let profile = openai_profile(incomplete);
+            let error = endpoint(&profile).unwrap_err();
+            assert!(error.contains("not complete"), "{incomplete}: {error}");
+            assert!(models_endpoint(&profile).is_err(), "{incomplete}");
+        }
+        for complete in [
+            "https://api.example.com/v1/",
+            "http://127.0.0.1:11434",
+            "http://[::1]:11434/v1",
+        ] {
+            let profile = openai_profile(complete);
+            assert!(endpoint(&profile).is_ok(), "{complete}");
+            assert!(models_endpoint(&profile).is_ok(), "{complete}");
+        }
     }
 
     fn openai_profile(base_url: &str) -> AgentProfile {

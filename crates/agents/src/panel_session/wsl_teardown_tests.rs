@@ -33,7 +33,7 @@ if args[:3] == ["-e", "sh", "-c"]:
     log("stops.log", args[-1])
     sys.exit(1 if flag("stops-fail") else 0)
 if args[:3] == ["-e", "sh", "-lc"]:
-    print("/home/u")
+    print("rusty-teams-folder:/home/u")
     sys.exit(0)
 
 tag, agent = args[2], args[8]
