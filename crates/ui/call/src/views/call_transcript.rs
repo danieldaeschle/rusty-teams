@@ -24,9 +24,34 @@ pub struct TranscriptPanel {
     app: Entity<AppState>,
     search: Entity<InputState>,
     scroll: ScrollHandle,
-    following: bool,
-    scrolled: bool,
+    follow: Follow,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Whether the list stays on the newest line. A wheel step glides over several
+/// frames, so the answer is taken anew until the list rests.
+struct Follow {
+    latest: bool,
+    scrolling: bool,
+    seen_offset: Pixels,
+}
+
+impl Follow {
+    fn new() -> Self {
+        Follow {
+            latest: true,
+            scrolling: false,
+            seen_offset: px(0.),
+        }
+    }
+
+    fn update(&mut self, offset: Pixels, reach: Pixels) {
+        if self.scrolling {
+            self.latest = f32::from(offset + reach) <= AT_BOTTOM_SLACK;
+            self.scrolling = offset != self.seen_offset;
+        }
+        self.seen_offset = offset;
+    }
 }
 
 impl TranscriptPanel {
@@ -45,20 +70,13 @@ impl TranscriptPanel {
             app,
             search,
             scroll: ScrollHandle::new(),
-            following: true,
-            scrolled: false,
+            follow: Follow::new(),
             _subscriptions: subscriptions,
         }
     }
 
-    fn at_bottom(&self) -> bool {
-        let offset = self.scroll.offset().y;
-        let reach = self.scroll.max_offset().y;
-        f32::from(offset + reach) <= AT_BOTTOM_SLACK
-    }
-
     fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-        self.following = true;
+        self.follow = Follow::new();
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -82,7 +100,7 @@ impl TranscriptPanel {
                     .rounded_full()
                     .bg(theme::accent())
                     .text_color(theme::white())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .child(icon(IconName::ArrowDown, 13., theme::white()))
@@ -94,10 +112,9 @@ impl TranscriptPanel {
 
 impl Render for TranscriptPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.scrolled) {
-            self.following = self.at_bottom();
-        }
-        if self.following {
+        self.follow
+            .update(self.scroll.offset().y, self.scroll.max_offset().y);
+        if self.follow.latest {
             self.scroll.scroll_to_bottom();
         }
         let query = self.search.read(cx).value().to_string();
@@ -119,19 +136,23 @@ impl Render for TranscriptPanel {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(theme::text_label())
                                     .font_weight(FontWeight::BOLD)
                                     .child(entry.speaker.clone()),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(11.))
+                                    .text_size(theme::text_caption())
                                     .text_color(theme::text_muted())
                                     .child(clock_label(entry.offset)),
                             ),
                     )
-                    .child(div().text_size(px(13.)).child(entry.text.clone()))
+                    .child(
+                        div()
+                            .text_size(theme::text_label())
+                            .child(entry.text.clone()),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -166,7 +187,7 @@ impl Render for TranscriptPanel {
             .overflow_y_scrollbar()
             .track_scroll(&self.scroll)
             .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                this.scrolled = true;
+                this.follow.scrolling = true;
                 cx.notify();
             }))
             .child(
@@ -177,7 +198,7 @@ impl Render for TranscriptPanel {
                     .children(rows)
                     .children(hint.map(|text| {
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_muted())
                             .child(text)
                     })),
@@ -189,7 +210,7 @@ impl Render for TranscriptPanel {
             .child(search)
             .child(
                 with_top_edge(list, &self.scroll, TRANSCRIPT_SCROLL_DIVIDER)
-                    .when(!self.following, |area| area.child(self.jump_chip(cx))),
+                    .when(!self.follow.latest, |area| area.child(self.jump_chip(cx))),
             );
         side_panel(
             "call-transcript-panel",
@@ -199,5 +220,41 @@ impl Render for TranscriptPanel {
             body,
         )
         .debug_selector(|| "shell/islands/main/call-transcript".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Follow;
+    use gpui_kit::px;
+
+    const REACH: f32 = 400.;
+
+    /// One wheel event, then the list drawn at each distance from its end.
+    fn wheel(follow: &mut Follow, distances: &[f32]) {
+        follow.scrolling = true;
+        for distance in distances {
+            follow.update(px(distance - REACH), px(REACH));
+        }
+    }
+
+    #[test]
+    fn a_glide_back_to_the_end_follows_again() {
+        let mut follow = Follow::new();
+        wheel(&mut follow, &[20., 50., 60., 60.]);
+        assert!(!follow.latest);
+        wheel(&mut follow, &[40., 10., 0., 0.]);
+        assert!(follow.latest);
+    }
+
+    #[test]
+    fn new_lines_below_do_not_count_as_scrolling() {
+        let mut follow = Follow::new();
+        wheel(&mut follow, &[60., 60.]);
+        follow.update(px(60. - REACH), px(REACH + 80.));
+        assert!(!follow.latest);
+        let mut resting = Follow::new();
+        resting.update(px(-REACH), px(REACH + 80.));
+        assert!(resting.latest);
     }
 }

@@ -27,13 +27,22 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 2] = [
+const WORK_TEAMS_HOSTS: [HostRule; 2] = [
     HostRule::Domain("teams.microsoft.com"),
     HostRule::Domain("teams.microsoft.us"),
+];
+const PERSONAL_TEAMS_HOSTS: [HostRule; 3] = [
+    HostRule::Domain("teams.live.com"),
+    HostRule::Exact("api.flightproxy.skype.com"),
+    HostRule::Exact("edge.skype.com"),
 ];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
+/// Consumer calling flightproxy prefix used by personal Teams Free (`teams.live.com`).
+pub const FLIGHTPROXY_CP: &str = "https://api.flightproxy.skype.com/api/v2/cp";
+/// Consumer conversation-controller start URL (`POST` with `X-Skypetoken`).
+pub const PERSONAL_CPCONV_URL: &str = "https://api.flightproxy.skype.com/api/v2/cpconv";
 /// The parts of a conversation answer Teams applies like a conversationUpdate when the answer
 /// arrives (`processConversationServiceResponse` in the web client).
 const MEETING_STATE_KEYS: [&str; 2] = ["meetingDetails", "meetingStates"];
@@ -182,7 +191,11 @@ pub fn ensure_teams_url(url: &str) -> Result<()> {
 }
 
 fn trusted_teams_url(url: &str) -> Result<Url> {
-    trusted_https_url(url, &TEAMS_HOSTS).ok_or_else(|| {
+    trusted_url_for_hosts(url, &WORK_TEAMS_HOSTS)
+}
+
+fn trusted_url_for_hosts(url: &str, hosts: &[HostRule]) -> Result<Url> {
+    trusted_https_url(url, hosts).ok_or_else(|| {
         let host = Url::parse(url)
             .ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
@@ -191,9 +204,11 @@ fn trusted_teams_url(url: &str) -> Result<Url> {
     })
 }
 
-fn is_backend_host(host: &str) -> bool {
+fn is_backend_host(host: &str, personal: bool) -> bool {
     host.len() > BACKEND_SUFFIX.len()
         && host.ends_with(BACKEND_SUFFIX)
+        && !(personal
+            && (host == "api.flightproxy.skype.com" || host.ends_with(".flightproxy.skype.com")))
         && !host.starts_with('.')
         && !host.contains("..")
         && host.bytes().all(|byte| {
@@ -203,13 +218,24 @@ fn is_backend_host(host: &str) -> bool {
 
 /// Push links may name a backend host directly; the browser always reaches those through flightproxy.
 pub fn routed_url(url: &str) -> Result<String> {
+    routed_url_with_base(url, FLIGHTPROXY_EP)
+}
+
+/// Same as [`routed_url`], parameterized for work (`FLIGHTPROXY_EP`) vs personal (`FLIGHTPROXY_CP`).
+pub fn routed_url_with_base(url: &str, flightproxy_base: &str) -> Result<String> {
     let parsed = plain_https(url)?;
     let host = parsed.host_str().unwrap_or_default();
-    if !is_backend_host(host) {
-        return Ok(trusted_teams_url(url)?.into());
+    let personal = flightproxy_base == FLIGHTPROXY_CP;
+    if !is_backend_host(host, personal) {
+        let hosts: &[HostRule] = if personal {
+            &PERSONAL_TEAMS_HOSTS
+        } else {
+            &WORK_TEAMS_HOSTS
+        };
+        return Ok(trusted_url_for_hosts(url, hosts)?.into());
     }
     let path = &parsed[Position::BeforePath..];
-    Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
+    Ok(format!("{flightproxy_base}/{host}{path}"))
 }
 
 const FAILURE_BODY_CHARS: usize = 240;
@@ -229,12 +255,15 @@ fn success_line(status: u16, traced: bool) -> Option<String> {
     (!traced).then(|| format!("HTTP {status}"))
 }
 
+fn status_delivery_uncertain(status: u16) -> bool {
+    matches!(status, 0 | 408 | 500..=599)
+}
+
 fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
     match response {
         // Native HTTP reports a transport failure as status zero.
-        Ok(response) => matches!(response.status, 0 | 408 | 500..=599),
-        Err(Error::Session(session::Error::WriteInterrupted(_))) => true,
-        Err(_) => false,
+        Ok(response) => status_delivery_uncertain(response.status),
+        Err(error) => error.delivery_uncertain(),
     }
 }
 
@@ -242,6 +271,27 @@ fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
     format!("HTTP {status} {reason}")
+}
+
+pub(crate) fn signaling_response_error(label: &str, status: u16, body: &str) -> Error {
+    let detail = signaling_failure_detail(status, body);
+    let message = format!("{label} answered {detail}");
+    if status_delivery_uncertain(status) {
+        Error::SignalingUncertain(message)
+    } else {
+        Error::Signaling(message)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionsAnswer {
+    Accepted,
+    /// The mixer is still taking the call over and refused the change; it may be sent again.
+    EscalationInProgress,
+}
+
+fn escalation_in_progress(body: &Value) -> bool {
+    body["operationFailure"]["code"].as_i64() == Some(491)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +313,8 @@ pub struct Signaling {
     endpoint_state_sequence: std::sync::atomic::AtomicU32,
     state_sequence: std::sync::atomic::AtomicU32,
     epconv_url: String,
+    flightproxy_base: &'static str,
+    personal: bool,
 }
 
 pub struct Invitation<'a> {
@@ -332,6 +384,30 @@ impl Signaling {
             endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
             state_sequence: std::sync::atomic::AtomicU32::new(0),
             epconv_url: trusted_epconv_url(epconv_url.into()),
+            flightproxy_base: FLIGHTPROXY_EP,
+            personal: false,
+        }
+    }
+
+    /// Personal Teams Free (`teams.live.com`) signaling over `cpconv` / `/api/v2/cp/`
+    /// with `X-Skypetoken` injected inside the personal tab (`PersonalCookieTransport`).
+    pub fn with_personal(
+        session: Session,
+        poll_session: Session,
+        routing: TenantRouting,
+        timeline: Timeline,
+    ) -> Self {
+        Signaling {
+            session,
+            poll_session,
+            chain_id: uuid::Uuid::new_v4().to_string(),
+            routing,
+            timeline,
+            endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
+            state_sequence: std::sync::atomic::AtomicU32::new(0),
+            epconv_url: PERSONAL_CPCONV_URL.to_owned(),
+            flightproxy_base: FLIGHTPROXY_CP,
+            personal: true,
         }
     }
 
@@ -385,7 +461,15 @@ impl Signaling {
         mut request: Request,
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
-        request.url = routed_url(&request.url)?;
+        request.url = routed_url_with_base(&request.url, self.flightproxy_base)?;
+        if self.personal {
+            use chatsvc::messages::MessageTransport;
+            let response = chatsvc::personal::PersonalCookieTransport::new(session)
+                .send(request)
+                .await
+                .map_err(|error| Error::Signaling(format!("personal signaling: {error}")))?;
+            return Ok(response);
+        }
         let requests = [request];
         Ok(match trace {
             Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
@@ -406,9 +490,10 @@ impl Signaling {
             }
             return Ok(response);
         }
-        let detail = signaling_failure_detail(response.status, &response.body.to_string());
-        self.timeline.record(label, detail.clone());
-        Err(Error::Signaling(format!("{label} answered {detail}")))
+        let body = response.body.to_string();
+        let detail = signaling_failure_detail(response.status, &body);
+        self.timeline.record(label, detail);
+        Err(signaling_response_error(label, response.status, &body))
     }
 
     /// A lost HTTP response does not cancel the offer. Its tagged answer
@@ -489,14 +574,20 @@ impl Signaling {
         callbacks: &CallbackLinks,
         meeting: &MeetingTarget,
     ) -> Result<Conversation> {
+        self.subscribe_meeting_at(&self.epconv_url, from, callbacks, meeting)
+            .await
+    }
+
+    pub(crate) async fn subscribe_meeting_at(
+        &self,
+        url: &str,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+        meeting: &MeetingTarget,
+    ) -> Result<Conversation> {
         let body = subscribe_body(from, callbacks, meeting);
         let response = self
-            .send_traced(
-                "POST epconv subscribe",
-                Method::Post,
-                &self.epconv_url,
-                body,
-            )
+            .send_traced("POST epconv subscribe", Method::Post, url, body)
             .await?;
         conversation_from(&response.body)
     }
@@ -521,14 +612,14 @@ impl Signaling {
         &self,
         subscribed: &Conversation,
         invitation: &Invitation<'_>,
+        prepared: bool,
     ) -> Result<Conversation> {
+        let mut body = epconv_body(invitation);
+        if prepared {
+            body["endpointState"]["endpointProperties"][PREHEAT] = json!(1);
+        }
         let response = self
-            .send_traced(
-                "POST join",
-                Method::Post,
-                &subscribed.controller,
-                epconv_body(invitation),
-            )
+            .send_traced("POST join", Method::Post, &subscribed.controller, body)
             .await?;
         Ok(joined_conversation(subscribed, &response.body))
     }
@@ -545,16 +636,34 @@ impl Signaling {
         from: &Participant,
         muted: bool,
     ) -> Result<()> {
-        let body = json!({
+        let body = self.endpoint_state_body(from, muted);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState", url, body).await
+    }
+
+    /// Makes a prepared join a real one: from here on the others see the user.
+    pub async fn enter_prepared(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        muted: bool,
+    ) -> Result<()> {
+        let mut body = self.endpoint_state_body(from, muted);
+        body["endpointState"]["endpointProperties"][PREHEAT] = json!(0);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState, join", url, body)
+            .await
+    }
+
+    fn endpoint_state_body(&self, from: &Participant, muted: bool) -> Value {
+        json!({
             "from": from.wire(),
             "endpointState": {
                 "endpointStateSequenceNumber": self.next_endpoint_sequence(),
                 "endpointProperties": {"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}},
                 "state": {"isMuted": muted},
             },
-        });
-        let url = conversation.link("updateEndpointState")?;
-        self.post_json("POST updateEndpointState", url, body).await
+        })
     }
 
     fn next_state_sequence(&self) -> u32 {
@@ -622,7 +731,7 @@ impl Signaling {
         url: &str,
         descriptions: &[MediaDescription],
         request_id: u32,
-    ) -> Result<()> {
+    ) -> Result<DescriptionsAnswer> {
         let body = json!({
             "UpdateMediaDescriptions": {
                 "mediaDescriptions": {
@@ -631,8 +740,19 @@ impl Signaling {
                 },
             },
         });
-        self.post_json("POST updateMediaDescriptions", url, body)
-            .await
+        let response = self
+            .exchange_raw(
+                &self.session,
+                self.request(Method::Post, url, Some(body)),
+                None,
+            )
+            .await?;
+        let in_progress = escalation_in_progress(&response.body);
+        match self.check_response("POST updateMediaDescriptions", response, false) {
+            Ok(_) => Ok(DescriptionsAnswer::Accepted),
+            Err(_) if in_progress => Ok(DescriptionsAnswer::EscalationInProgress),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn add_echo_bot(
@@ -1174,6 +1294,9 @@ fn conversation_properties() -> Value {
     })
 }
 
+/// 1 while the user is still in the join preview, 0 with the click.
+const PREHEAT: &str = "preheatProperties";
+
 pub(crate) fn endpoint_state() -> Value {
     json!({
         "endpointStateSequenceNumber": 2,
@@ -1216,7 +1339,9 @@ impl InviteTarget {
     pub fn is_one_to_one(&self) -> bool {
         match self {
             InviteTarget::People { callees, thread_id } => {
-                callees.len() == 1 && thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
+                callees.len() == 1
+                    && (thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
+                        || thread_id.starts_with("19:uni01_"))
             }
             InviteTarget::Echo | InviteTarget::Meeting(_) => false,
         }
@@ -1475,13 +1600,14 @@ pub fn escalation_answer_body(
     callbacks: &CallbackLinks,
     answer_sdp: &str,
     media_leg_id: &str,
-    sharing: bool,
+    sharing: crate::hold::ShareModality,
 ) -> Value {
     // A mixer re-offer during hold must not advertise Audio alongside an
-    // answer with every media direction inactive. Otherwise, like the Teams web
-    // client, a media answer says we view screen shares, or that we share while
-    // our own share runs. Without `ScreenViewer` the mixer accepts a screen
-    // source request but forwards no screen video.
+    // answer with every media direction inactive. Otherwise, follow Teams'
+    // `getSignalingMediaTypes`: `ScreenSharer` when sending a share,
+    // `ScreenViewer` when receiving a share or on a mixer/conference leg
+    // (without `ScreenViewer` the mixer forwards no screen video), and neither
+    // on a direct 1:1 leg when nobody is sharing.
     let modalities = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
         Vec::new()
     } else {
@@ -1813,6 +1939,34 @@ mod tests {
     }
 
     #[test]
+    fn signaling_response_error_preserves_delivery_uncertainty_and_display() {
+        for status in [0, 408, 500, 502, 503, 504] {
+            let err = signaling_response_error("POST mediaAnswer", status, "{}");
+            assert!(
+                matches!(err, Error::SignalingUncertain(_)),
+                "status {status}: {err:?}"
+            );
+            assert!(err.delivery_uncertain(), "status {status}");
+            assert_eq!(
+                err.to_string(),
+                format!("signaling: POST mediaAnswer answered HTTP {status} {{}}")
+            );
+        }
+        for status in [400, 403, 404, 406, 409, 415] {
+            let err = signaling_response_error("POST mediaAnswer", status, "{}");
+            assert!(
+                matches!(err, Error::Signaling(_)),
+                "status {status}: {err:?}"
+            );
+            assert!(!err.delivery_uncertain(), "status {status}");
+            assert_eq!(
+                err.to_string(),
+                format!("signaling: POST mediaAnswer answered HTTP {status} {{}}")
+            );
+        }
+    }
+
+    #[test]
     fn only_an_untraced_success_writes_a_plain_status_line() {
         assert_eq!(success_line(201, false).as_deref(), Some("HTTP 201"));
         assert_eq!(success_line(201, true), None);
@@ -1961,6 +2115,18 @@ mod tests {
         assert_eq!(
             routed_url("https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y").unwrap(),
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y"
+        );
+        assert_eq!(
+            routed_url_with_base(PERSONAL_CPCONV_URL, FLIGHTPROXY_CP).unwrap(),
+            PERSONAL_CPCONV_URL
+        );
+        assert_eq!(
+            routed_url_with_base(
+                "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y",
+                FLIGHTPROXY_CP
+            )
+            .unwrap(),
+            "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
         assert_eq!(
@@ -2385,6 +2551,17 @@ mod tests {
     }
 
     #[test]
+    fn only_an_escalation_in_progress_refusal_may_be_sent_again() {
+        let refused = json!({"operationFailure": {"reason": "clientError", "code": 491, "subCode": 10027, "phrase": "Escalation in progress."}});
+        assert!(escalation_in_progress(&refused));
+        let other = json!({"operationFailure": {"reason": "clientError", "code": 415}});
+        assert!(!escalation_in_progress(&other));
+        let offer_glare = json!({"mediaNegotiationFailure": {"code": 491}});
+        assert!(!escalation_in_progress(&offer_glare));
+        assert!(!escalation_in_progress(&Value::Null));
+    }
+
+    #[test]
     fn a_refused_offer_says_why() {
         let body = negotiation_failure_body(&from(), "call-1", NegotiationFailure::InProgress);
         assert_eq!(body["mediaNegotiationFailure"]["code"], 491);
@@ -2457,7 +2634,13 @@ mod tests {
                 .ends_with("/call/rejection/")
         );
         let active = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\n";
-        let answer = escalation_answer_body(&from, &callbacks, active, "AB", false);
+        let answer = escalation_answer_body(
+            &from,
+            &callbacks,
+            active,
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
         assert_eq!(
             answer["mediaAnswer"]["callModalities"],
             json!(["Audio", "ScreenViewer"])
@@ -2467,7 +2650,7 @@ mod tests {
             &callbacks,
             &crate::hold::all_inactive(active),
             "AB",
-            false,
+            crate::hold::ShareModality::Viewer,
         );
         assert_eq!(held["mediaAnswer"]["callModalities"], json!([]));
         assert!(
@@ -2480,7 +2663,13 @@ mod tests {
 
     #[test]
     fn an_escalation_answer_says_it_views_screen_shares() {
-        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", false);
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\n",
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
         assert_eq!(
             answer["mediaAnswer"]["callModalities"],
             json!(["Audio", "ScreenViewer"])
@@ -2489,11 +2678,29 @@ mod tests {
 
     #[test]
     fn an_escalation_answer_while_we_share_says_it_shares() {
-        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", true);
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\n",
+            "AB",
+            crate::hold::ShareModality::Sharer,
+        );
         assert_eq!(
             answer["mediaAnswer"]["callModalities"],
             json!(["Audio", "ScreenSharer"])
         );
+    }
+
+    #[test]
+    fn a_direct_answer_without_sharing_omits_screen_modalities() {
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\nm=video 0 RTP/SAVP 34\r\na=mid:0\r\na=label:applicationsharing-video\r\n",
+            "AB",
+            crate::hold::ShareModality::None,
+        );
+        assert_eq!(answer["mediaAnswer"]["callModalities"], json!(["Audio"]));
     }
 
     #[test]

@@ -13,19 +13,69 @@ use crate::widgets::menu_icon;
 
 const WINDOW_MARGIN: f32 = 8.;
 
-fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
-    let open_url = url.clone();
-    popup
-        .item(
-            PopupMenuItem::new(tr("common.open_link"))
-                .icon(menu_icon(IconName::ExternalLink))
-                .on_click(move |_, _, cx| open_link(&open_url, cx)),
-        )
-        .item(
-            PopupMenuItem::new(tr("common.copy_link"))
-                .icon(menu_icon(IconName::Link))
-                .on_click(move |_, _, cx| copy_link(&url, cx)),
-        )
+/// The entries for a link: where to open it, and Copy link.
+pub fn fill_link_menu(
+    popup: PopupMenu,
+    url: String,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let popup = match document_app_url(&url) {
+        Some(app_url) => open_in_submenu(popup, url.clone(), app_url, window, cx),
+        None => {
+            let open_url = url.clone();
+            popup.item(
+                PopupMenuItem::new(tr("common.open_link"))
+                    .icon(menu_icon(IconName::ExternalLink))
+                    .on_click(move |_, _, cx| open_link(&open_url, cx)),
+            )
+        }
+    };
+    popup.item(
+        PopupMenuItem::new(tr("common.copy_link"))
+            .icon(menu_icon(IconName::Link))
+            .on_click(move |_, _, cx| copy_link(&url, cx)),
+    )
+}
+
+/// Teams has "Open in" for these links on Windows only.
+fn document_app_url(url: &str) -> Option<String> {
+    app_base::open_link::office_app_url(url).filter(|_| cfg!(any(windows, test)))
+}
+
+/// What each row of "Open in" opens.
+fn open_in_choices(url: &str, app_url: &str) -> [(String, String); 2] {
+    [
+        (tr("common.open_in_app"), app_url.to_owned()),
+        (tr("common.open_in_browser"), url.to_owned()),
+    ]
+}
+
+/// "Open in" on a document link, as in Teams. Its first choice, "Teams", is not there: this app
+/// has no viewer for Office documents.
+fn open_in_submenu(
+    popup: PopupMenu,
+    url: String,
+    app_url: String,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    popup.submenu_with_icon(
+        Some(menu_icon(IconName::ExternalLink)),
+        tr("common.open_in"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let choices = open_in_choices(&url, &app_url);
+            choices
+                .into_iter()
+                .fold(submenu, |submenu, (label, target)| {
+                    submenu.item(
+                        PopupMenuItem::new(label).on_click(move |_, _, cx| open_link(&target, cx)),
+                    )
+                })
+        },
+    )
 }
 
 /// Gives an element that stands for one link, such as a link preview card, the link menu on
@@ -36,7 +86,7 @@ pub fn with_link_menu(element: Stateful<Div>, url: String) -> AnyElement {
     }
     element
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .context_menu(move |popup, _, _| fill_link_menu(popup, url.clone()))
+        .context_menu(move |popup, window, cx| fill_link_menu(popup, url.clone(), window, cx))
         .into_any_element()
 }
 
@@ -169,8 +219,8 @@ impl LinkContextMenu {
                 if !state.borrow().open {
                     return;
                 }
-                let view = PopupMenu::build(window, cx, |popup, _, _| {
-                    let popup = fill_link_menu(popup, url);
+                let view = PopupMenu::build(window, cx, |popup, window, cx| {
+                    let popup = fill_link_menu(popup, url, window, cx);
                     match &previous_focus {
                         Some(focus) => popup.action_context(focus.clone()),
                         None => popup,
@@ -426,6 +476,28 @@ mod tests {
     #[gpui_kit::test]
     fn a_text_link_has_a_link_menu(cx: &mut TestAppContext) {
         link_menu_opens_and_acts(cx, || selectable("example link", Some((0, URL))));
+    }
+
+    #[gpui_kit::test]
+    fn a_document_link_has_open_in_instead_of_open_link(cx: &mut TestAppContext) {
+        const DOCUMENT: &str = "https://contoso.sharepoint.com/sites/team/plan.docx";
+        let (mut visual, _) = open(cx, || selectable("plan", Some((0, DOCUMENT))));
+        right_click(&mut visual, FIRST_WORD);
+        assert_eq!(
+            menu_labels(&mut visual),
+            [tr("common.open_in"), tr("common.copy_link")]
+        );
+        let app_url = super::document_app_url(DOCUMENT).unwrap();
+        assert_eq!(
+            super::open_in_choices(DOCUMENT, &app_url),
+            [
+                (
+                    tr("common.open_in_app"),
+                    format!("ms-word:ofe|u|{DOCUMENT}")
+                ),
+                (tr("common.open_in_browser"), DOCUMENT.to_owned()),
+            ]
+        );
     }
 
     #[gpui_kit::test]

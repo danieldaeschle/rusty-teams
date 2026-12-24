@@ -5,10 +5,10 @@ use chatsvc::{
     SavedMessage,
 };
 
+use crate::draft::sent_html;
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
-use crate::markdown::markdown_to_html;
 use crate::message_link::{ChannelLinkInput, channel_message_link, chat_message_link};
 use crate::remote::Remote;
 use crate::scheduled::NOTES_CHAT_ID;
@@ -25,7 +25,7 @@ impl<R: Remote> SyncEngine<R> {
         let comment_html = if comment_markdown.is_empty() {
             String::new()
         } else {
-            markdown_to_html(comment_markdown)
+            sent_html(comment_markdown)
         };
         let result = self
             .remote

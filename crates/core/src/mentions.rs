@@ -479,7 +479,7 @@ mod tests {
         let html = Draft::from_markdown("https://example.com/@Ada then @Ada").to_html();
         let (tagged, _) = apply_mentions(&html, &[MentionInput::user("u1", "Ada")]);
         assert!(tagged.contains("example.com/@Ada"));
-        assert!(tagged.ends_with("then <at id=\"0\">Ada</at>"));
+        assert!(tagged.ends_with("then <at id=\"0\">Ada</at></p>"));
     }
 
     #[test]
@@ -681,7 +681,10 @@ mod tests {
             &crate::Draft::from_markdown("**hi @Ada** and `@Bo`").to_html(),
             &[MentionInput::user("u1", "Ada")],
         );
-        assert_eq!(html, "<b>hi <at id=\"0\">Ada</at></b> and <code>@Bo</code>");
+        assert_eq!(
+            html,
+            "<p><b>hi <at id=\"0\">Ada</at></b> and <code>@Bo</code></p>"
+        );
         assert_eq!(mentions.len(), 1);
     }
 

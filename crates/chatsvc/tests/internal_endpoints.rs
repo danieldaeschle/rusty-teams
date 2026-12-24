@@ -32,6 +32,7 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("webview/", "WebView2 page hosts"),
     ("ui/base/src/task_dialog/sdk.rs", "task dialog host origin"),
     ("core/src/links.rs", "link classification"),
+    ("ui/base/src/open_link.rs", "document links for Open in"),
     ("core/src/meeting_join.rs", "meeting join link parsing"),
     ("core/src/message_link.rs", "message link parsing"),
     ("core/src/call_event.rs", "recording link host check"),

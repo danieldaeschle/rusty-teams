@@ -1,12 +1,16 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{CameraBinding, CameraSelection, list_cameras, preview_camera_key};
+use calling::camera::{
+    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraBinding, CameraHotplug, CameraSelection,
+    list_cameras, preview_camera_key,
+};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::{DeviceChoice, DeviceEntry, VideoKey, VideoQuality, camera_entries};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,10 +20,11 @@ use super::call_extras::quality_items;
 use super::call_view::{device_items, round_control};
 use super::camera_menu::{CameraMenu, background_items, demo_devices};
 use crate::app_state::AppState;
+use crate::call::prejoin::PrejoinMic;
 use crate::call::{
     AudioChoice, BackgroundPick, CallModel, CameraPreview, JoinOptions, PendingJoin,
 };
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_with};
 use crate::theme;
 use crate::views::settings_rows::scroll_long_list;
 
@@ -94,6 +99,7 @@ pub struct PrejoinView {
     demo: bool,
     preview: CameraPreview,
     options: JoinOptions,
+    mic: PrejoinMic,
     cameras: Vec<DeviceEntry>,
     devices: DeviceLists,
     camera: DeviceChoice,
@@ -102,6 +108,8 @@ pub struct PrejoinView {
     source: PreviewSource,
     shared_binding: Option<CameraBinding>,
     tick: u32,
+    /// Counts device listings so only the newest one is applied.
+    devices_load: u64,
     _subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _release: Subscription,
@@ -163,6 +171,7 @@ impl PrejoinView {
             demo,
             preview,
             options,
+            mic: PrejoinMic::default(),
             cameras: camera_entries(&[]),
             devices: if demo {
                 demo_devices()
@@ -175,6 +184,7 @@ impl PrejoinView {
             source: PreviewSource::Off,
             shared_binding: None,
             tick: 0,
+            devices_load: 0,
             _subscription: subscription,
             _media_subscription: media_subscription,
             _release: release,
@@ -219,7 +229,8 @@ impl PrejoinView {
             })
             .detach();
         } else {
-            view.load_devices(cx);
+            view.load_devices(false, cx);
+            view.watch_cameras(cx);
         }
         let app = view.app.clone();
         cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
@@ -244,13 +255,23 @@ impl PrejoinView {
         }
     }
 
-    fn load_devices(&mut self, cx: &mut Context<Self>) {
+    /// After a camera was plugged in, `hotplug` also restarts a failed preview.
+    fn load_devices(&mut self, hotplug: bool, cx: &mut Context<Self>) {
+        self.devices_load += 1;
+        let load = self.devices_load;
         cx.spawn(async move |this, cx| {
             let (cameras, devices) = cx
                 .background_executor()
                 .spawn(async { (list_cameras(), list_devices(&shared_factory())) })
                 .await;
             this.update(cx, |view, cx| {
+                // A slower, older listing must not overwrite a newer one.
+                if load != view.devices_load {
+                    return;
+                }
+                if hotplug && view.preview.failure().is_some() {
+                    view.source = PreviewSource::Off;
+                }
                 view.camera = view.app.update(cx, |state, _| {
                     state.adopt_preview_camera_list(&view.camera, &cameras)
                 });
@@ -260,6 +281,37 @@ impl PrejoinView {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Teams updates the camera list when one is plugged in, so reload it then.
+    fn watch_cameras(&self, cx: &mut Context<Self>) {
+        let Some(mut hotplug) = CameraHotplug::new() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CAMERA_WATCH_PERIOD).await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                if !hotplug.poll() {
+                    continue;
+                }
+                // Another change while settling restarts the waits.
+                let mut step = 0;
+                while let Some(wait) = CAMERA_SETTLE.get(step) {
+                    cx.background_executor().timer(*wait).await;
+                    step = if hotplug.poll() { 0 } else { step + 1 };
+                    if this
+                        .update(cx, |view, cx| view.load_devices(true, cx))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
         })
         .detach();
     }
@@ -332,7 +384,7 @@ impl PrejoinView {
     }
 
     fn toggle_mic(&mut self, cx: &mut Context<Self>) {
-        self.options.mic_on = !self.options.mic_on;
+        self.mic = PrejoinMic::Manual(!self.mic.is_on(self.options.mic_on));
         cx.notify();
     }
 
@@ -386,6 +438,10 @@ impl PrejoinView {
         if self.needs_camera_binding() && binding.is_none() {
             return;
         }
+        // A second meeting waits for the first one's hold and opens its camera then.
+        let running = (!self.separate_window && self.options.camera_on)
+            .then(|| self.preview.hand_over())
+            .flatten();
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app.update(cx, |state, cx| {
@@ -396,14 +452,13 @@ impl PrejoinView {
                 self.input.clone(),
                 self.output.clone(),
             );
-            state.confirm_prejoin(self.pending_id, options, cx)
+            state.confirm_prejoin(self.pending_id, options, self.mic, running, cx)
         });
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.app.update(cx, |state, cx| {
-            state.cancel_pending_join(self.pending_id, cx)
-        });
+        self.app
+            .update(cx, |state, cx| state.cancel_prejoin(self.pending_id, cx));
     }
 
     fn preview_status(&self) -> String {
@@ -455,7 +510,7 @@ impl PrejoinView {
                 ))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("calls.prejoin.camera_off")),
                 )
@@ -486,7 +541,7 @@ impl PrejoinView {
         } else {
             (IconName::VideoOff, theme::surface_raised(), theme::text())
         };
-        let (mic_glyph, mic_bg, mic_fg) = if self.options.mic_on {
+        let (mic_glyph, mic_bg, mic_fg) = if self.mic.is_on(self.options.mic_on) {
             (IconName::Mic, theme::surface_raised(), theme::text())
         } else {
             (IconName::MicOff, theme::red(), theme::white())
@@ -580,7 +635,7 @@ impl PrejoinView {
             .gap(px(4.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(label),
             )
@@ -607,7 +662,7 @@ impl PrejoinView {
             })
             .when(selected, |option| option.bg(theme::surface_raised()))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text())
             .child(choice.label())
             .on_click(move |_, _, cx| view.update(cx, |view, cx| view.set_audio(choice, cx)))
@@ -616,21 +671,94 @@ impl PrejoinView {
 
 fn centered_note(text: &str) -> AnyElement {
     div()
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .text_color(theme::text_muted())
         .child(text.to_owned())
         .into_any_element()
 }
 
+impl PrejoinView {
+    fn attendance(&mut self, pending: &PendingJoin) -> Option<AnyElement> {
+        let attendance = pending.attendance();
+        self.mic.observe_attendance(attendance.count);
+        let label = match attendance.count {
+            0 => return None,
+            1 => tr("calls.prejoin.joined_one"),
+            100.. => tr("calls.prejoin.joined_over_99"),
+            count => tr_with(
+                "calls.prejoin.joined_many",
+                &[("count", &count.to_string())],
+            ),
+        };
+        if attendance.people.is_empty() {
+            return Some(centered_note(&label));
+        }
+        let app = self.app.clone();
+        Some(
+            Popover::new("prejoin-people")
+                .anchor(Anchor::TopRight)
+                .offset(px(6.))
+                .trigger(
+                    Button::new("prejoin-people-button")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Users)
+                        .label(label)
+                        .tooltip(tr("calls.prejoin.in_meeting")),
+                )
+                .content(move |_, _, cx| {
+                    let state = app.read(cx);
+                    v_flex()
+                        .w(px(250.))
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("calls.prejoin.in_meeting")),
+                        )
+                        .child(
+                            v_flex()
+                                .id("prejoin-people-list")
+                                .max_h(px(280.))
+                                .overflow_y_scroll()
+                                .children(attendance.people.iter().map(|person| {
+                                    h_flex()
+                                        .flex_none()
+                                        .py(px(4.))
+                                        .gap(px(8.))
+                                        .child(person_avatar(
+                                            &state.directory,
+                                            person.user_id.as_deref(),
+                                            &person.name,
+                                            28.,
+                                        ))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .child(person.name.clone()),
+                                        )
+                                })),
+                        )
+                })
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for PrejoinView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self
+        let pending = self
             .app
             .read(cx)
             .prejoin
             .as_ref()
+            .filter(|pending| pending.id == self.pending_id);
+        let title = pending
             .map(|pending| pending.join.title.clone())
             .unwrap_or_default();
+        let attendance = pending.and_then(|pending| self.attendance(pending));
         let audio_on = self.options.audio == AudioChoice::Computer;
         let (cameras, camera) = (self.cameras.clone(), self.camera.clone());
         // The call opens the system default for a saved device that is not listed, so the
@@ -730,17 +858,25 @@ impl Render for PrejoinView {
                             .flex_none()
                             .gap(px(2.))
                             .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(20.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text_strong())
-                                    .child(title),
+                                h_flex()
+                                    .w_full()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(theme::text_title())
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme::text_strong())
+                                            .child(title),
+                                    )
+                                    .children(attendance),
                             )
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(theme::text_label())
                                     .text_color(theme::text_muted())
                                     .child(tr("calls.prejoin.choose_av")),
                             ),

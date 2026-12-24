@@ -11,7 +11,7 @@ use crate::theme;
 use crate::views::widgets::{icon, symbol};
 
 const BUTTON_HEIGHT: f32 = 30.;
-const CLOSE_SIZE: f32 = 24.;
+const CLOSE_SIZE: f32 = 28.;
 
 fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
     h_flex()
@@ -21,7 +21,7 @@ fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> St
         .items_center()
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .when(primary, |button| {
             button
@@ -78,7 +78,7 @@ pub(super) fn agent_toast_content(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(agent.header.clone()),
                 )
@@ -108,7 +108,7 @@ pub(super) fn agent_toast_content(
                 .w_full()
                 .h(px(20.))
                 .truncate()
-                .text_size(px(14.))
+                .text_size(theme::text_body())
                 .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())

@@ -300,10 +300,23 @@ impl ConversationView {
         let Selection::Channel(ref channel_id) = self.current.as_ref()?.selection else {
             return None;
         };
+        let me = self
+            .app
+            .read(cx)
+            .directory
+            .me
+            .as_ref()
+            .map(|me| me.user_id.clone());
         let participated = self.rows.borrow().iter().find_map(|row| match row {
-            Row::Post(post) if post.root.key == message_id => {
-                Some(post.messages().any(|message| message.own))
-            }
+            Row::Post(post) if post.root.key == message_id => Some(
+                post.messages().any(|message| message.own)
+                    || post.summary.as_ref().is_some_and(|summary| {
+                        summary
+                            .repliers
+                            .iter()
+                            .any(|replier| replier.sender_id.is_some() && replier.sender_id == me)
+                    }),
+            ),
             _ => None,
         })?;
         let state = self.app.read(cx).post_follow_state(channel_id, message_id);

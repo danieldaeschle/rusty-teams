@@ -7,13 +7,13 @@ use graph::{
 use store::{ChatRecord, MessageRecord};
 
 use crate::avatars::GroupPicture;
+use crate::draft::sent_html;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
 use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
 use crate::hidden_chats::cleared_until_ms;
 use crate::links::LinkPreview;
 use crate::mapping::message_record;
-use crate::markdown::markdown_to_html;
 use crate::mentions::{MentionInput, apply_mentions, ensure_allowed_in_chat};
 use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
@@ -52,7 +52,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         self.send_message_with_extras(
             conversation_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             thread_root_id,
             mentions,
             &MessageExtras::default(),
@@ -270,7 +270,7 @@ impl<R: Remote> SyncEngine<R> {
         self.reply_to_with_extras(
             conversation_id,
             message_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             mentions,
             &MessageExtras::default(),
         )
@@ -395,7 +395,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         self.post_to_channel_with_extras(
             channel_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             subject,
             mentions,
             &MessageExtras::default(),
@@ -714,11 +714,7 @@ impl<R: Remote> SyncEngine<R> {
             return self.mark_channel_read(conversation_id).await;
         }
         let now = Utc::now();
-        let last_message_at = self
-            .store
-            .chat(conversation_id)?
-            .and_then(|chat| chat.last_message_at)
-            .unwrap_or(now);
+        let last_message_at = self.store.newest_listed_at(conversation_id)?.unwrap_or(now);
         self.remote
             .set_read_horizon(
                 conversation_id,
@@ -743,19 +739,35 @@ impl<R: Remote> SyncEngine<R> {
 
     async fn mark_channel_read(&self, channel_id: &str) -> Result<()> {
         let now = Utc::now();
-        let last_message_at = self
+        let listed_at = self
             .store
             .channel(channel_id)?
-            .and_then(|channel| channel.last_message_at)
+            .and_then(|channel| channel.last_message_at);
+        // A live post is stored, and its notification shown, before the next listing moves the
+        // channel's time.
+        let last_message_at = listed_at
+            .max(self.store.newest_message_at(channel_id)?)
             .unwrap_or(now);
+        let started = std::time::Instant::now();
         self.remote
-            .set_read_horizon(
-                channel_id,
-                &chatsvc::read_horizon::read_up_to(last_message_at, now),
-            )
+            .set_read_horizon(channel_id, &read_horizon::read_up_to(last_message_at, now))
             .await?;
-        self.store.mark_channel_read(channel_id)?;
-        self.store.clear_channel_mentions(channel_id)?;
+        let accepted = std::time::Instant::now();
+        let ahead = listed_at.map_or("no listed time".to_owned(), |listed_at| {
+            let ahead_ms = (last_message_at - listed_at).num_milliseconds();
+            format!("{ahead_ms} ms ahead of the channel list")
+        });
+        log::info!(
+            "channel read mark accepted in {} ms, {ahead}",
+            accepted.duration_since(started).as_millis()
+        );
+        {
+            // Held until the store has it: a refresh with older states must not write in between.
+            let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+            confirmed.confirm(channel_id, last_message_at, accepted);
+            self.store.mark_channel_read(channel_id)?;
+            self.store.clear_channel_mentions(channel_id)?;
+        }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
@@ -823,6 +835,10 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
         self.remote.set_chat_muted(chat_id, muted).await?;
+        // A listing that is under way or cannot read the states takes them from here.
+        if let Some(state) = self.chat_states.lock().unwrap().get_mut(chat_id) {
+            state.muted = muted;
+        }
         self.store.set_chat_muted(chat_id, muted)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
@@ -833,9 +849,11 @@ impl<R: Remote> SyncEngine<R> {
         channel_id: &str,
         notifications: store::ChannelNotifications,
     ) -> Result<()> {
+        let _write = self.layout_writes.begin();
         self.remote
             .set_channel_notifications(channel_id, notifications)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
         self.store
             .set_channel_notifications(channel_id, notifications)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
@@ -848,12 +866,18 @@ impl<R: Remote> SyncEngine<R> {
             .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
             .await
         {
-            Ok(()) if is_notes_chat(chat_id) => {}
+            Ok(()) if is_notes_chat(chat_id) => {
+                // The recent chats need not list it again, and the known state would bring it back.
+                let mut known = self.chat_states.lock().unwrap();
+                if let Some(state) = known.get_mut(chat_id) {
+                    state.hidden = Some(true);
+                    state.hidden_at_ms = Some(Utc::now().timestamp_millis());
+                }
+            }
             Ok(()) => {
                 let hidden_after = self
                     .store
-                    .chat(chat_id)?
-                    .and_then(|chat| chat.last_message_at)
+                    .newest_listed_at(chat_id)?
                     .unwrap_or_else(Utc::now);
                 self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
             }
@@ -880,10 +904,7 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self
-            .store
-            .chat(chat_id)?
-            .and_then(|chat| chat.last_message_at);
+        let last_message_at = self.store.newest_listed_at(chat_id)?;
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
         match self
             .remote
@@ -908,6 +929,7 @@ impl<R: Remote> SyncEngine<R> {
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -941,13 +963,25 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.remote.remove_chat_member(chat_id, user_id).await?;
+        self.receipts.member_changes.note(chat_id);
+        crate::native::forget_roster_member(&self.store, chat_id, user_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.members
                 .retain(|member| member.user_id.as_deref() != Some(user_id));
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_change_line(chat_id).await;
         Ok(())
+    }
+
+    /// The line about a new member or name is a message of the service. The live event for it can
+    /// be missed, so it is read right away; the change itself is done either way.
+    async fn load_change_line(&self, chat_id: &str) {
+        if let Err(error) = self.fetch_newer(chat_id).await {
+            self.report(format!("cannot read the line of a chat change: {error}"));
+        }
     }
 
     pub async fn add_chat_members(
@@ -963,11 +997,14 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .add_chat_members(chat_id, &user_ids, share)
             .await?;
+        self.receipts.member_changes.note(chat_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             crate::roster_event::merge_members(&mut chat.members, people);
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -1032,13 +1069,8 @@ impl<R: Remote> SyncEngine<R> {
         markdown: &str,
         mentions: &[MentionInput],
     ) -> Result<()> {
-        self.edit_message_html(
-            conversation_id,
-            message_id,
-            &markdown_to_html(markdown),
-            mentions,
-        )
-        .await
+        self.edit_message_html(conversation_id, message_id, &sent_html(markdown), mentions)
+            .await
     }
 
     pub async fn edit_message_html(
@@ -1100,7 +1132,9 @@ impl<R: Remote> SyncEngine<R> {
                 let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
                 outgoing(&conversation, html, &mentions)?
             }
-            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+            Conversation::Channel { .. } => {
+                outgoing(&conversation, html, &self.with_chatsvc_ids(mentions)?)?
+            }
         };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
@@ -1111,10 +1145,7 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let preserved = crate::stored::edit_preserved(&record);
-            if !preserved.quote_html.is_empty() {
-                html = format!("{}{html}", preserved.quote_html);
-            }
-            html.push_str(&preserved.images_html);
+            html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
             extras.files = preserved.files;
             extras.kept = preserved.kept;
             stored_subject = record.subject;

@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod chat_list_menu_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 pub mod manage_team_page;
@@ -16,21 +18,23 @@ pub mod splash;
 pub(crate) use app_calendar::views::calendar_picker;
 pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
 #[cfg(test)]
-pub(crate) use app_call::views::{call_mic_meter, call_transcript, call_view, call_window};
+pub(crate) use app_call::views::{
+    call_mic_meter, call_share_prompt, call_transcript, call_view, call_window, share_panel,
+};
 pub(crate) use app_call::views::{call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
     call_controls, find_panel, group_name, group_picture, message_actions, message_context_menu,
-    message_row, pin_banner, post_card, proposal_card, recap_tab,
+    message_row, pin_banner, post_card, proposal_card, recap_tab, thread_post,
 };
 pub(crate) use app_conversation::views::{
     chat_pop_out, conversation, forward_dialog, quick_view_pane,
 };
 #[cfg(test)]
 pub(crate) use app_people::views::new_chat;
-pub(crate) use app_people::views::{profile_card, switcher};
+pub(crate) use app_people::views::{profile_card, search_page, switcher};
 pub(crate) use app_sidebar::views::{
     activity_panel, downloads_dialog, rail, sidebar, status_menu, status_message_dialog,
     window_zoom,

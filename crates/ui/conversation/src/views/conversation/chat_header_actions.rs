@@ -8,7 +8,7 @@ use gpui_kit::*;
 use teams_core::is_notes_chat;
 
 use super::ConversationView;
-use crate::app_state::Selection;
+use crate::app_state::{AppState, Selection};
 use crate::data::Directory;
 use crate::find_in_chat::find_in_chat;
 use crate::i18n::tr;
@@ -23,10 +23,13 @@ use crate::views::widgets::{icon, menu_icon, symbol};
 pub const CHAT_HEADER_MORE_TAG: &str = "chat-header-more";
 pub const CHAT_HEADER_TITLE_TAG: &str = "chat-header/title";
 pub const CHAT_HEADER_FIND_TAG: &str = "chat-header/find";
+pub const CHAT_HEADER_COPILOT_TAG: &str = "chat-header/copilot";
 pub const CHANNEL_HEADER_MORE_TAG: &str = "channel-header-more";
 const SCHEDULE_MEETING_LABEL: &str = "conversation.header.schedule_meeting";
 const BUTTON_SIZE: f32 = 32.;
 const HEADER_COMPACT_WIDTH: f32 = 480.;
+/// "Back to meeting" is up to about 90 px longer than "Join" (German).
+const CALL_LABELS_MIN_WIDTH: f32 = 560.;
 const COUNT_GLYPH: f32 = 16.;
 
 impl ConversationView {
@@ -94,6 +97,47 @@ impl ConversationView {
             .filter(|_| !self.popped_out && !self.pinned)
     }
 
+    /// Join and "Back to meeting" take different room, and Copilot is not always there, so the
+    /// header is measured with each.
+    pub(super) fn header_layout_id(&self, chat_id: &str) -> String {
+        let meeting = if self.header_in_meeting.get() {
+            "back"
+        } else {
+            "join"
+        };
+        let copilot = if self.header_has_copilot.get() {
+            "copilot"
+        } else {
+            "plain"
+        };
+        format!("{meeting}/{copilot}/{chat_id}")
+    }
+
+    pub(super) fn is_in_meeting(&self, state: &AppState) -> bool {
+        let current = self.current.as_ref();
+        current.is_some_and(|current| state.is_in_meeting_of(current.selection.conversation_id()))
+    }
+
+    pub(super) fn refresh_join_button(&self, cx: &mut Context<Self>) {
+        if self.is_in_meeting(self.app.read(cx)) != self.header_in_meeting.get() {
+            cx.notify();
+        }
+    }
+
+    /// The user's own agent for "Write with" was chosen or removed.
+    pub(super) fn refresh_copilot_button(&self, cx: &mut Context<Self>) {
+        if self.copilot_offered(cx) != self.header_has_copilot.get() {
+            cx.notify();
+        }
+    }
+
+    /// A channel or popped-out chat can't fold its buttons into a More menu, so they lose their
+    /// labels.
+    pub(super) fn call_labels_overflow(&self) -> bool {
+        let width = self.header_width.get();
+        self.foldable_chat_id().is_none() && width > 0. && width < CALL_LABELS_MIN_WIDTH
+    }
+
     pub(super) fn header_overflows(&self) -> bool {
         let width = self.header_width.get();
         let Some(chat_id) = self.foldable_chat_id() else {
@@ -107,7 +151,7 @@ impl ConversationView {
             && (width < HEADER_COMPACT_WIDTH
                 || self
                     .header_fit
-                    .needed_width(chat_id, title)
+                    .needed_width(&self.header_layout_id(chat_id), title)
                     .is_some_and(|needed| width < needed))
     }
 
@@ -128,7 +172,7 @@ impl ConversationView {
         } else {
             open_details
         };
-        let copilot_label = self.copilot_label(cx);
+        let copilot_label = self.copilot_offered(cx).then(|| self.copilot_label(cx));
         Some(
             Button::new(CHAT_HEADER_MORE_TAG)
                 .icon(IconName::Ellipsis)
@@ -163,7 +207,7 @@ impl ConversationView {
 fn overflow_items(
     popup: PopupMenu,
     view: WeakEntity<ConversationView>,
-    copilot_label: String,
+    copilot_label: Option<String>,
     details_label: String,
 ) -> PopupMenu {
     let (find_view, details_view) = (view.clone(), view.clone());
@@ -177,14 +221,16 @@ fn overflow_items(
                         .ok();
                 }),
         )
-        .item(
-            PopupMenuItem::new(copilot_label)
-                .icon(menu_icon(IconName::Bot))
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.toggle_copilot(window, cx))
-                        .ok();
-                }),
-        )
+        .when_some(copilot_label, |popup, label| {
+            popup.item(
+                PopupMenuItem::new(label)
+                    .icon(menu_icon(IconName::Bot))
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.toggle_copilot(window, cx))
+                            .ok();
+                    }),
+            )
+        })
         .item(
             PopupMenuItem::new(details_label)
                 .icon(menu_icon(IconName::PanelRight))
@@ -215,7 +261,7 @@ pub fn member_count(count: usize) -> Div {
     h_flex()
         .gap(px(4.))
         .items_center()
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .text_color(theme::text_soft())
         .child(icon(IconName::Users, COUNT_GLYPH, theme::text_soft()))
         .child(count.to_string())
@@ -229,7 +275,7 @@ pub fn external_badge() -> Div {
         .px(px(6.))
         .rounded(px(4.))
         .bg(theme::row_hover())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .line_height(px(18.))
         .text_color(theme::text_soft())
         .child(tr("conversation.header.external"))

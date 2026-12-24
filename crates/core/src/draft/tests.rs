@@ -18,7 +18,7 @@ fn typed(draft: &mut Draft, text: &str) {
 fn object_marks_stay_in_the_html_and_leave_the_plain_text() {
     let draft = Draft::plain("a \u{FFFC} b");
     assert_eq!(draft.plain_text(), "a b");
-    assert_eq!(draft.to_html(), "a \u{FFFC} b");
+    assert_eq!(draft.to_html(), "<p>a \u{FFFC} b</p>");
     assert!(Draft::plain("\u{FFFC}").is_blank());
 }
 
@@ -61,7 +61,7 @@ fn custom_emoji_edits_recover_the_hosted_ams_object_but_never_guess_an_id() {
     );
     assert_eq!(
         edit(&format!("{graph}/aWQ9/$value")).to_html(),
-        "hi :crying_cat:"
+        "<p>hi :crying_cat:</p>"
     );
     let id = STANDARD.encode("0-weu-d3-demo");
     let by_id = Draft::from_spans(&html_to_spans(&format!(
@@ -70,7 +70,7 @@ fn custom_emoji_edits_recover_the_hosted_ams_object_but_never_guess_an_id() {
     assert!(by_id.to_html().contains(r#"itemid="cat;0-weu-d3-demo""#));
     assert_eq!(
         edit("https://example.com/v1/objects/unrelated/views/imgo").to_html(),
-        "hi :crying_cat:"
+        "<p>hi :crying_cat:</p>"
     );
     let explicit = Draft::from_spans(&html_to_spans(
         r#"<img itemtype="http://schema.skype.com/CustomEmoji" itemid="cat;demo-cat" alt="different" src="https://example.com/image">"#,
@@ -83,7 +83,7 @@ fn custom_emoji_in_inline_code_are_escaped_shortcodes() {
     let mut draft = Draft::plain("type ");
     let end = draft.replace_with_custom_emoji(5..5, "a&b;demo-code");
     draft.toggle(0..end, MarkKind::Code);
-    assert_eq!(draft.to_html(), "<code>type :a&amp;b:</code>");
+    assert_eq!(draft.to_html(), "<p><code>type :a&amp;b:</code></p>");
     assert_eq!(draft.plain_text(), "type :a&b:");
 }
 
@@ -96,7 +96,7 @@ fn markdown_custom_emoji_keep_reading_order_across_blocks_and_table_cells() {
     }
     let draft = draft.into_markdown();
     let html = draft.to_html();
-    assert!(html.starts_with("<b>hi <span"));
+    assert!(html.starts_with("<p><b>hi <span"));
     assert!(html.find("wave;demo-wave").unwrap() < html.find("cat;demo-cat").unwrap());
     assert!(html.contains("<code>:bird:</code>"));
     assert_eq!(draft.plain_text(), "hi :wave:\nicon\n:cat:\n:bird:");
@@ -625,7 +625,10 @@ fn html_nests_overlapping_marks_and_escapes() {
     let mut draft = Draft::plain("a<b & c");
     draft.toggle(0..4, MarkKind::Bold);
     draft.toggle(2..7, MarkKind::Italic);
-    assert_eq!(draft.to_html(), "<b>a&lt;<i>b </i></b><i>&amp; c</i>");
+    assert_eq!(
+        draft.to_html(),
+        "<p><b>a&lt;<i>b </i></b><i>&amp; c</i></p>"
+    );
 }
 
 fn long_url(length: usize) -> String {
@@ -640,7 +643,7 @@ fn html_shortens_a_long_link_that_shows_its_own_url() {
     assert_eq!(
         draft.to_html(),
         format!(
-            "see <a href=\"{url}\" title=\"{url}\">{}…</a> now",
+            "<p>see <a href=\"{url}\" title=\"{url}\">{}…</a> now</p>",
             &url[..99]
         )
     );
@@ -649,7 +652,7 @@ fn html_shortens_a_long_link_that_shows_its_own_url() {
     assert_eq!(
         draft.to_html(),
         format!(
-            "<a href=\"https://{www}\" title=\"https://{www}\">{}…</a>",
+            "<p><a href=\"https://{www}\" title=\"https://{www}\">{}…</a></p>",
             &www[..99]
         )
     );
@@ -660,13 +663,13 @@ fn html_keeps_short_links_and_labels_whole() {
     let exact = long_url(100);
     assert_eq!(
         Draft::from_markdown(&exact).to_html(),
-        format!("<a href=\"{exact}\">{exact}</a>")
+        format!("<p><a href=\"{exact}\">{exact}</a></p>")
     );
     let label = "l".repeat(120);
     let url = long_url(140);
     assert_eq!(
         Draft::from_markdown(&format!("[{label}]({url})")).to_html(),
-        format!("<a href=\"{url}\">{label}</a>")
+        format!("<p><a href=\"{url}\">{label}</a></p>")
     );
 }
 
@@ -680,7 +683,7 @@ fn html_shortening_moves_the_marks_after_the_link() {
     assert_eq!(
         draft.to_html(),
         format!(
-            "<a href=\"{url}\" title=\"{url}\">{}<b>{}…</b></a><b> tail</b>",
+            "<p><a href=\"{url}\" title=\"{url}\">{}<b>{}…</b></a><b> tail</b></p>",
             &url[..90],
             &url[90..99]
         )
@@ -696,11 +699,7 @@ fn html_covers_every_format() {
     underlined.toggle(0..1, MarkKind::Underline);
     assert_eq!(
         underlined.to_html(),
-        "<b><u>b</u></b> <i>i</i> <s>s</s> <code>c</code> <a href=\"https://x.test/?a=1&amp;b=2\">l</a>\
-         <blockquote>q1<br>q2</blockquote>\
-         <ul><li>a<ul><li>b</li></ul></li></ul>\
-         <ol><li>x</li><li>y</li></ol>\
-         <pre class=\"language-python skipProofing\" spellcheck=\"false\"><code>print(1)</code></pre>"
+        "<p><b><u>b</u></b> <i>i</i> <s>s</s> <code>c</code> <a href=\"https://x.test/?a=1&amp;b=2\">l</a></p><blockquote><p>q1</p><p>q2</p></blockquote><ul><li>a<ul><li>b</li></ul></li></ul><ol><li>x</li><li>y</li></ol><pre class=\"language-python skipProofing\" spellcheck=\"false\"><code>print(1)</code></pre>"
     );
 }
 
@@ -713,8 +712,7 @@ fn script_and_size_marks_export_teams_html() {
     draft.set_size(11..15, Some(SizeStep::Small));
     assert_eq!(
         draft.to_html(),
-        "x<sup>2</sup> H<sub>2</sub>O <span style=\"font-size:x-large;\">big</span> \
-         <span style=\"font-size:xx-small;\">tiny</span>"
+        "<p>x<sup>2</sup> H<sub>2</sub>O <span style=\"font-size:x-large;\">big</span> <span style=\"font-size:xx-small;\">tiny</span></p>"
     );
 }
 
@@ -1106,7 +1104,7 @@ fn pasted_marks_outside_their_line_or_inside_a_character_are_fitted_to_the_text(
     let mut draft = Draft::plain("x");
     draft.paste_lines(1..1, &lines);
     assert_eq!(draft.text(), "xéé\nab");
-    assert_eq!(draft.to_html(), "x<b>éé</b><br>a<b>b</b>");
+    assert_eq!(draft.to_html(), "<p>x<b>éé</b></p><p>a<b>b</b></p>");
     assert_eq!(Draft::from_lines(&lines).plain_text(), "éé\nab");
 }
 
@@ -1359,7 +1357,7 @@ fn a_pasted_page_background_is_not_a_highlight() {
             pasted_html(&format!(
                 "{link}<span style=\"{style}\">: Example title</span>"
             )),
-            format!("{link}: Example title"),
+            format!("<p>{link}: Example title</p>"),
             "{style}"
         );
     }
@@ -1374,8 +1372,8 @@ fn a_pasted_inner_colour_wins_over_the_outer_one() {
             "{link}<span style=\"color:#FDC030\">a<span style=\"color:#ff0000\">b</span>\
              <span style=\"color:#000000\">c</span></span>"
         )),
-        "<a href=\"https://example.com\">link</a> <span style=\"color:#FDC030;\">a</span>\
-         <span style=\"color:#CD5937;\">b</span><span style=\"color:#FDC030;\">c</span>"
+        "<p><a href=\"https://example.com\">link</a> <span style=\"color:#FDC030;\">a</span>\
+         <span style=\"color:#CD5937;\">b</span><span style=\"color:#FDC030;\">c</span></p>"
     );
 }
 
@@ -1495,7 +1493,9 @@ fn pasted_colours_snap_to_the_teams_palettes() {
     ] {
         assert_eq!(
             pasted_html(&format!("{link}<span style=\"{style}\">x</span>")),
-            format!("<a href=\"https://example.com\">link</a> <span style=\"{sent}\">x</span>"),
+            format!(
+                "<p><a href=\"https://example.com\">link</a> <span style=\"{sent}\">x</span></p>"
+            ),
             "{style}"
         );
     }
@@ -1504,8 +1504,8 @@ fn pasted_colours_snap_to_the_teams_palettes() {
             "{link}<span style=\"background-color:#ffff00\">a \
              <span style=\"background-color:#ffffff\">b</span></span>"
         )),
-        "<a href=\"https://example.com\">link</a> \
-         <span style=\"background-color:#E5F18F;\">a b</span>"
+        "<p><a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">a b</span></p>"
     );
     // Neighbours that snap to one colour become one span; a bare `<mark>` is plain text.
     assert_eq!(
@@ -1513,8 +1513,8 @@ fn pasted_colours_snap_to_the_teams_palettes() {
             "{link}<span style=\"background:#ffff00\">a</span>\
              <span style=\"background:#fefe00\">b</span><mark>c</mark>"
         )),
-        "<a href=\"https://example.com\">link</a> \
-         <span style=\"background-color:#E5F18F;\">ab</span>c"
+        "<p><a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">ab</span>c</p>"
     );
 }
 
@@ -1716,4 +1716,246 @@ fn indenting_or_restyling_a_long_selected_list_takes_linear_time() {
     assert_eq!(draft.lines(), vec![LineKind::Numbered(1); count]);
     assert!(draft.text().starts_with("1. a\n2. a\n3. a\n"));
     assert!(draft.text().ends_with(&format!("\n{count}. a")));
+}
+
+fn sent(html: &str) -> Draft {
+    Draft::from_spans(&crate::html_to_spans(html))
+}
+
+#[test]
+fn converting_a_sent_message_again_changes_nothing() {
+    for html in [
+        "<b>a <i>b</i></b> c",
+        "<code>**x**</code> <a href=\"https://example.com/a_b_c\">a *b* c</a>",
+        "<a href=\"https://example.com/a_b_c\">https://example.com/a_b_c</a> x",
+        "<ul><li>one<ul><li><b>two</b></li></ul></li></ul>end",
+        "<ol start=\"3\"><li>three</li><li>four</li></ol>",
+        "<h2>T</h2>text<blockquote>q <s>r</s></blockquote>",
+        "<pre class=\"language-rust\"><code># a<br>```<br>- b</code></pre>",
+        "<table><tr><td><b>1</b></td><td>**2**</td></tr></table>",
+        "é <b>ü😀</b> ñ",
+        "<code>x</code> <b>b <code>y</code> c</b> <code>z</code>",
+    ] {
+        let draft = sent(html);
+        assert_eq!(draft.clone().into_markdown().to_html(), draft.to_html());
+    }
+}
+
+#[test]
+fn new_markdown_joins_the_formatting_around_it() {
+    let mut draft = sent("<b>big</b> x");
+    let edited = "big _new_ [l](https://example.com) x";
+    draft.apply_edit(edited, edited.len() - 2, None);
+    let html = draft.into_markdown().to_html();
+    assert!(html.starts_with("<p><b>big"), "{html}");
+    assert!(html.contains("<i>new</i>"), "{html}");
+    assert!(html.contains("<a href=\"https://example.com\">"), "{html}");
+    assert!(!html.contains('_') && !html.contains('['), "{html}");
+}
+
+#[test]
+fn a_format_around_hidden_parts_keeps_its_place() {
+    let mut draft = Draft::plain("é **a code b** z");
+    let code = draft.text().find("code").unwrap();
+    draft.toggle(code..code + 4, MarkKind::Code);
+    let end = draft.text().len();
+    draft.toggle(end - 1..end, MarkKind::Strike);
+    assert_eq!(
+        draft.into_markdown().to_html(),
+        "<p>é <b>a <code>code</code> b</b> <s>z</s></p>"
+    );
+}
+
+#[test]
+fn hidden_parts_shorter_than_their_placeholder_keep_the_rest_in_place() {
+    let mut draft = Draft::plain("x **b** y *é* z");
+    draft.toggle(0..1, MarkKind::Code);
+    let at = draft.text().find('y').unwrap();
+    draft.toggle(at..at + 1, MarkKind::Code);
+    let end = draft.text().len();
+    draft.toggle(end - 1..end, MarkKind::Strike);
+    assert_eq!(
+        draft.into_markdown().to_html(),
+        "<p><code>x</code> <b>b</b> <code>y</code> <i>é</i> <s>z</s></p>"
+    );
+}
+
+#[test]
+fn a_link_made_while_typing_does_not_hide_a_markdown_link() {
+    let mut draft = Draft::plain("[site](https://example.com) x");
+    assert!(draft.autolink_typed("[site](https://example.com) ".len()));
+    assert_eq!(
+        draft.into_markdown().to_html(),
+        "<p><a href=\"https://example.com\">site</a> x</p>"
+    );
+}
+
+#[test]
+fn only_a_closed_fence_becomes_a_code_block() {
+    let open = Draft::plain("a\n```\n**b**").into_markdown();
+    assert_eq!(open.to_html(), "<p>a</p><p>```</p><p><b>b</b></p>");
+    let closed = Draft::plain("```rust\nx\n```\nb\n```\nc").into_markdown();
+    assert_eq!(closed.plain_text(), "x\nb\n```\nc");
+    assert!(matches!(closed.lines()[0], LineKind::Code(_)));
+    let nothing = Draft::plain("```\n```").into_markdown();
+    assert_eq!(nothing.text(), "```\n```");
+}
+
+#[test]
+fn a_typed_fence_closes_only_the_end_of_a_block() {
+    let block = |code: &str| sent(&format!("<pre><code>{code}</code></pre>"));
+    let mut draft = block("a<br>```");
+    let end = draft.text().len();
+    let cursor = draft.close_typed_fence(end).unwrap();
+    assert_eq!(cursor, draft.text().len());
+    assert_eq!(draft.lines().last(), Some(&LineKind::Text));
+    assert_eq!(draft.plain_text(), "a\n");
+    for code in ["```", "a```", "a<br>````"] {
+        let mut draft = block(code);
+        let end = draft.text().len();
+        assert_eq!(draft.close_typed_fence(end), None, "{code}");
+    }
+    let mut middle = block("a<br>```<br>b");
+    let at = middle.text().find("```").unwrap() + 3;
+    assert_eq!(middle.close_typed_fence(at), None);
+}
+
+#[test]
+fn an_image_stays_out_of_markdown_tables_and_code_blocks() {
+    for text in ["| a |\n|---|\n| \u{FFFC} |", "```\n\u{FFFC}\n```"] {
+        let draft = Draft::plain(text).into_markdown();
+        assert_eq!(draft.text(), text);
+    }
+}
+
+#[test]
+fn a_mention_keeps_its_place_next_to_new_formatting() {
+    let convert = |text: &str| {
+        let at = text.rfind("@Ada").unwrap();
+        let mention = (crate::MentionInput::user("u1", "Ada"), at..at + 4);
+        Draft::plain(text)
+            .markdown_with_mentions(&[mention], Some(0..text.len()))
+            .map(|(draft, inputs)| crate::apply_mentions(&draft.to_html(), &inputs).0)
+    };
+    let at = "<at id=\"0\">Ada</at>";
+    assert_eq!(
+        convert("**x** @Ada").unwrap(),
+        format!("<p><b>x</b> {at}</p>")
+    );
+    assert_eq!(convert("**@Ada**").unwrap(), format!("<p><b>{at}</b></p>"));
+    assert_eq!(
+        convert("`@Ada` and @Ada").unwrap(),
+        format!("<p><code>@Ada</code> and {at}</p>")
+    );
+    assert_eq!(
+        convert("- a\n- @Ada").unwrap(),
+        format!("<ul><li>a</li><li>{at}</li></ul>")
+    );
+    // Code cannot hold a mention: the message goes out as it was typed.
+    assert_eq!(convert("**x** `@Ada`"), None);
+    // A block that cannot hold one stays text.
+    assert_eq!(
+        convert("```\n@Ada\n```").unwrap(),
+        format!("<p>```</p><p>{at}</p><p>```</p>")
+    );
+}
+
+#[test]
+fn an_image_behind_a_url_stays_out_of_the_link() {
+    let html = Draft::plain("**a** https://example.com/x\u{FFFC} b")
+        .into_markdown()
+        .to_html();
+    assert!(html.starts_with("<p><b>a</b> "), "{html}");
+    assert_eq!(html.matches('\u{FFFC}').count(), 1, "{html}");
+}
+
+/// The lines of `html` as paragraphs, blocks as they are.
+fn paragraphs(html: &str) -> String {
+    if html.starts_with("<p>") || html.starts_with("<ul>") {
+        return html.to_owned();
+    }
+    html.split("<br>")
+        .map(|line| format!("<p>{line}</p>"))
+        .collect()
+}
+
+/// `before` as it was sent, with its text edited to `after`.
+fn resent(before: &str, after: &str) -> String {
+    let mut draft = sent(before);
+    let old = draft.text().to_owned();
+    draft.apply_edit(after, after.len(), None);
+    let typed = (old != after).then(|| {
+        let (start, _, end) = changed_span(&old, after);
+        start..end
+    });
+    let (draft, _) = draft.markdown_with_mentions(&[], typed).unwrap();
+    draft.to_html()
+}
+
+#[test]
+fn an_edit_leaves_literal_markers_it_did_not_touch() {
+    for (before, after, html) in [
+        ("**a** b", "**a** b", "**a** b"),
+        ("**a** b", "**a** b _c_", "**a** b <i>c</i>"),
+        (
+            "<b>x **a** y</b>",
+            "x **a** y _c_",
+            "<b>x **a** y <i>c</i></b>",
+        ),
+        ("<b>x y</b>", "x _c_ y", "<b>x <i>c</i> y</b>"),
+        ("`a` b", "`a` b `c`", "`a` b <code>c</code>"),
+        ("**a b**", "**a _c_ b**", "**a <i>c</i> b**"),
+        (
+            "- a<br># b",
+            "- a\n# b\n- c",
+            "<p>- a</p><p># b</p><ul><li>c</li></ul>",
+        ),
+        ("```<br>a<br>```", "```\na\n```\nb", "```<br>a<br>```<br>b"),
+        ("| a |<br>|---|", "| a |\n|---|\nb", "| a |<br>|---|<br>b"),
+    ] {
+        assert_eq!(
+            resent(before, after),
+            paragraphs(html),
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
+fn an_edit_can_complete_markdown_that_was_sent_broken() {
+    for (before, after, html) in [
+        ("**a* b", "**a** b", "<b>a</b> b"),
+        ("a** b", "**a** b", "<b>a</b> b"),
+        (
+            "[a](https://b.c",
+            "[a](https://b.c)",
+            "<a href=\"https://b.c\">a</a>",
+        ),
+        ("** a**", "**a**", "<b>a</b>"),
+        ("a", "- a", "<ul><li>a</li></ul>"),
+    ] {
+        assert_eq!(
+            resent(before, after),
+            paragraphs(html),
+            "{before} -> {after}"
+        );
+    }
+    assert!(resent("```<br>a", "```\na\n```").contains("<code>a</code>"));
+}
+
+#[test]
+fn an_oversized_markdown_table_stays_text() {
+    let cells = "|a".repeat(4_000);
+    let text = format!(
+        "{cells}|\n{}|\n{}",
+        "|---".repeat(4_000),
+        "|b|\n".repeat(4_000)
+    );
+    for draft in [
+        Draft::plain(&text).into_markdown(),
+        Draft::from_markdown(&text),
+    ] {
+        assert!(!draft.lines().iter().any(LineKind::is_table));
+        assert!(draft.text().ends_with("|b|\n"));
+    }
 }

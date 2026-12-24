@@ -133,7 +133,7 @@ impl ReactionPicker {
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let images = cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
-            if this.target.is_some() && !this.customizing {
+            if this.target.is_some() {
                 match event {
                     AppEvent::CustomEmoji => {
                         this.custom_tab &= !this.custom(cx).is_empty();
@@ -204,9 +204,7 @@ impl ReactionPicker {
         });
         self.query.clear();
         self.custom_tab = false;
-        if !self.customizing {
-            self.app.update(cx, AppState::load_custom_emoji);
-        }
+        self.app.update(cx, AppState::load_custom_emoji);
         self.refresh_results(true, cx);
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
@@ -216,11 +214,7 @@ impl ReactionPicker {
     }
 
     fn custom<'a>(&self, cx: &'a App) -> &'a [String] {
-        if self.customizing {
-            &[]
-        } else {
-            &self.app.read(cx).custom_emoji
-        }
+        &self.app.read(cx).custom_emoji
     }
 
     fn on_input_event(
@@ -441,14 +435,14 @@ impl ReactionPicker {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(20.))
+            .text_size(theme::text_title())
             .font_family(theme::EMOJI_FONT_FAMILY)
             .cursor_pointer()
             .when(selected, |cell| cell.bg(theme::reaction_on_own()))
             .hover(|cell| cell.bg(theme::popup_hover()))
             .map(|cell| {
                 let Some(emoji) = chatsvc::custom_emoji(&shown) else {
-                    return cell.child(emoticons::emoji_presentation(&shown));
+                    return cell.child(emoticons::picture(&shown, 20.));
                 };
                 let label = format!(":{}:", emoji.name);
                 let cell =
@@ -465,7 +459,7 @@ impl ReactionPicker {
                     None => cell.child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .child(emoji.name.to_owned()),
                     ),
                 }
@@ -496,7 +490,7 @@ impl ReactionPicker {
                     .flex_none()
                     .items_end()
                     .pb(px(4.))
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
                     .child(tr(label)),
                 GridRow::Cells(cells) => {
@@ -584,12 +578,12 @@ impl ReactionPicker {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(16.))
+            .text_size(theme::text_heading())
             .font_family(theme::EMOJI_FONT_FAMILY)
             .cursor_pointer()
             .when(active, |tab| tab.bg(theme::popup_hover()))
             .hover(|tab| tab.bg(theme::popup_hover()))
-            .child(emoticons::emoji_presentation(glyph))
+            .child(emoticons::picture(glyph, 16.))
             .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
@@ -636,7 +630,7 @@ impl ReactionPicker {
             .h(px(HEADER_HEIGHT))
             .flex_none()
             .gap(px(12.))
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::text_muted());
         if self.query.is_empty() && !self.custom(cx).is_empty() {
             Some(
@@ -652,8 +646,7 @@ impl ReactionPicker {
     }
 
     fn search_status(&self, cx: &App) -> String {
-        if self.results.is_empty() && !self.customizing && self.app.read(cx).custom_emoji_loading()
-        {
+        if self.results.is_empty() && self.app.read(cx).custom_emoji_loading() {
             tr("new_chat.searching")
         } else if self.results.is_empty() {
             tr("fun_picker.no_emoji_found")
@@ -758,7 +751,42 @@ impl Render for ReactionPicker {
 
 #[cfg(test)]
 mod tests {
-    use super::{GRID_COLUMNS, Offer, search_reactions};
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use store::Store;
+
+    use super::{GRID_COLUMNS, Offer, ReactionPicker, search_reactions};
+    use crate::app_state::{AppState, Mode};
+    use crate::emoji;
+
+    #[gpui_kit::test]
+    fn customizing_offers_the_org_emoji(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let custom = "party;0-demo-abc".to_owned();
+        let (_, picker) = cx.update(|cx| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let recent = cx.new(|_| emoji::Recent::load(&store));
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.custom_emoji = vec![custom.clone()];
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ReactionPicker::new(app, recent, window, cx).for_customizing())
+            })
+            .unwrap()
+        });
+        picker.update(cx, |picker, cx| {
+            picker.offer = Offer::DefaultReactions;
+            picker.custom_tab = true;
+            picker.refresh_results(true, cx);
+            assert_eq!(picker.results, [custom]);
+        });
+    }
 
     #[test]
     fn a_chat_and_customizing_offer_only_emoji_teams_can_send_or_save() {
@@ -769,7 +797,7 @@ mod tests {
         assert!(Offer::ChatReactions.allows(custom));
         assert!(!Offer::ChatReactions.allows(french_flag));
         assert!(Offer::DefaultReactions.allows(thumbs_up));
-        assert!(!Offer::DefaultReactions.allows(custom));
+        assert!(Offer::DefaultReactions.allows(custom));
         assert!(!Offer::DefaultReactions.allows(french_flag));
     }
 

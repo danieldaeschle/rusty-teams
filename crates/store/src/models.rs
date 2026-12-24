@@ -40,6 +40,9 @@ pub struct ChatRecord {
     pub last_event_system: bool,
     pub keeps_stored_preview: bool,
     pub without_last_message: bool,
+    /// Not stored: the listed last message does not move the chat (a departure, a removal, a rename,
+    /// an app install), so a stored chat keeps its time.
+    pub keeps_stored_time: bool,
     /// The group chat's own picture; `None` draws its members' faces.
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
@@ -76,7 +79,10 @@ pub struct FolderRecord {
     pub name: String,
     pub kind: String,
     pub expanded: bool,
+    pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +109,31 @@ pub struct ChannelRecord {
     pub unread: bool,
 }
 
+/// A cached "Recording is ready" event: one finished recording of a meeting chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecording {
+    pub message_id: String,
+    /// When the recording became ready, about when it stopped.
+    pub created_at: DateTime<Utc>,
+    pub url: String,
+    pub name: Option<String>,
+    pub duration_seconds: Option<u64>,
+    /// When it began, from the cached start event of the same call.
+    pub began_at: Option<DateTime<Utc>>,
+}
+
+impl SavedRecording {
+    /// Without a start event: the ready time minus the length, or the ready time when Teams gave
+    /// no length. That is up to some minutes late, as Teams tells of it after the recording ended.
+    pub fn estimated_start(&self) -> DateTime<Utc> {
+        self.duration_seconds
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(chrono::Duration::try_seconds)
+            .and_then(|length| self.created_at.checked_sub_signed(length))
+            .unwrap_or(self.created_at)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MessageRecord {
     pub conversation_id: String,
@@ -122,6 +153,14 @@ pub struct MessageRecord {
     pub subject: Option<String>,
     pub call_event_json: Option<String>,
     pub importance: MessageImportance,
+}
+
+impl MessageRecord {
+    /// Whether this copy is a later version of the same message than `other`: edited later, or
+    /// deleted while `other` is not. As the store's upsert orders them (`keep_newer`).
+    pub fn newer_than(&self, other: &MessageRecord) -> bool {
+        (self.deleted && !other.deleted) || self.edited_at > other.edited_at
+    }
 }
 
 /// Graph `chatMessage.importance`; chatsvc keeps the same value in the message property `importance`.
@@ -205,6 +244,7 @@ pub struct SidebarTeam {
     pub hidden: bool,
     pub rights: TeamRights,
     pub hidden_channel_ids: Vec<String>,
+    pub threaded_channel_ids: Vec<String>,
     pub notifications: HashMap<String, ChannelNotifications>,
     pub mentions: HashMap<String, ChannelMentions>,
 }
@@ -284,6 +324,7 @@ pub struct ChannelLayoutRecord {
     pub tabs: Vec<ChannelTabRecord>,
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
+    pub threaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -330,6 +371,7 @@ pub struct ImageRecord {
 pub struct SearchHit {
     pub conversation_id: String,
     pub message_id: String,
+    pub sender_id: Option<String>,
     pub sender_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub snippet: String,

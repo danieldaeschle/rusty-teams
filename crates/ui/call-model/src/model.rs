@@ -31,6 +31,13 @@ use super::view_settings::{CallLayout, ViewSettings};
 pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
+const LIVE_PREFIX: &str = "8:live:";
+
+pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
+    mri.strip_prefix(ORGID_PREFIX)
+        .or_else(|| mri.strip_prefix(LIVE_PREFIX))
+        .map(str::to_owned)
+}
 const BOT_PREFIX: &str = "28:";
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
@@ -48,9 +55,15 @@ pub struct ActiveCall {
     pub conversation_id: Option<String>,
     pub video: Arc<VideoHub>,
     pub pictures: CallPictures,
+    pub pictures_taken: Option<Instant>,
+    pub pictures_waiting: bool,
     pub stage_fullscreen: bool,
     pub fullscreen: Option<FullscreenState>,
     pub stage_size: Rc<Cell<(f32, f32)>>,
+    /// Device pixels per layout pixel where the stage was last drawn.
+    pub stage_scale: Rc<Cell<f32>>,
+    /// When the stage was last drawn; `None` before the first time.
+    pub stage_drawn: Rc<Cell<Option<Instant>>>,
     pub sent_wants: Vec<VideoWant>,
     pub share_stage: ShareStage,
     pub bubbles: Vec<ChatBubble>,
@@ -139,9 +152,13 @@ impl ActiveCall {
             conversation_id,
             video,
             pictures: CallPictures::default(),
+            pictures_taken: None,
+            pictures_waiting: false,
             stage_fullscreen: false,
             fullscreen: None,
             stage_size: Rc::default(),
+            stage_scale: Rc::default(),
+            stage_drawn: Rc::default(),
             sent_wants: Vec::new(),
             share_stage: ShareStage::default(),
             lobby_tone_at: None,
@@ -218,7 +235,7 @@ impl Tile {
     pub fn invited(mri: &str, name: &str) -> Tile {
         Tile {
             mri: mri.to_owned(),
-            user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+            user_id: user_id_from_mri(mri),
             name: name.to_owned(),
             muted: false,
             on_hold: false,
@@ -251,6 +268,7 @@ pub struct Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionLine {
     pub id: String,
+    row: usize,
     pub speaker: String,
     pub text: String,
     pub at: Instant,
@@ -282,6 +300,13 @@ pub struct ReactionChip {
     pub serial: u64,
 }
 
+/// The app of a window in the share menu.
+#[derive(Debug, Clone)]
+pub struct ListedApp {
+    pub name: String,
+    pub icon: Option<Arc<gpui_kit::RenderImage>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CallModel {
     pub title: String,
@@ -295,6 +320,8 @@ pub struct CallModel {
     pub audio_off: bool,
     pub lobby: bool,
     pub can_end_meeting: bool,
+    /// A group chat's own room, opened without ringing anyone.
+    pub group_room: bool,
     pub incoming: bool,
     pub input: DeviceChoice,
     pub output: DeviceChoice,
@@ -315,6 +342,10 @@ pub struct CallModel {
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
+    pub share_apps: Vec<(u64, ListedApp)>,
+    /// A click on a person while content is shared: the people fill the stage and the content is
+    /// small above them, until a click on it.
+    content_aside: bool,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
@@ -370,6 +401,7 @@ impl CallModel {
             audio_off: false,
             lobby: false,
             can_end_meeting: false,
+            group_room: false,
             incoming: false,
             input: DeviceChoice::SystemDefault,
             output: DeviceChoice::SystemDefault,
@@ -389,6 +421,8 @@ impl CallModel {
             local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
+            share_apps: Vec::new(),
+            content_aside: false,
             last_sample: None,
             share_sound: false,
             own_hand: None,
@@ -529,7 +563,10 @@ impl CallModel {
             }
             CallUpdate::Lobby(lobby) => self.lobby = lobby,
             CallUpdate::OwnIdentity { mri } => self.own_mri = Some(mri),
-            CallUpdate::ScreenShare(sharer) => self.screen_sharer = sharer,
+            CallUpdate::ScreenShare(sharer) => {
+                self.screen_sharer = sharer;
+                self.content_aside &= self.has_content();
+            }
             CallUpdate::VideoReady | CallUpdate::VideoStopped(_) | CallUpdate::Notice(_) => {}
             CallUpdate::Camera(on) => self.camera_on = on,
             CallUpdate::Cameras(cameras) => self.cameras = cameras,
@@ -544,6 +581,16 @@ impl CallModel {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
                 self.share_sources = sources;
+            }
+            CallUpdate::ShareApps(apps) => {
+                self.share_apps = apps
+                    .into_iter()
+                    .map(|(window, app)| {
+                        let icon = app.icon.and_then(crate::pictures::render_image);
+                        let name = app.name;
+                        (window, ListedApp { name, icon })
+                    })
+                    .collect();
             }
             CallUpdate::ShareThumbnail { source, picture } => {
                 if let Some(image) = crate::pictures::render_image((*picture).clone()) {
@@ -580,7 +627,10 @@ impl CallModel {
             }
             CallUpdate::Health(health) => self.health.apply(health),
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
-            CallUpdate::Whiteboard(share) => self.whiteboard = share,
+            CallUpdate::Whiteboard(share) => {
+                self.whiteboard = share;
+                self.content_aside &= self.has_content();
+            }
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -609,24 +659,36 @@ impl CallModel {
         let offset = self
             .connected_since
             .map_or(Duration::ZERO, |since| at.saturating_duration_since(since));
-        self.transcript.note(TranscriptEntry {
-            id: entry.id.clone(),
-            speaker: speaker.clone(),
-            text: entry.text.clone(),
-            offset,
-        });
-        let line = CaptionLine {
+        let Some((row, saved)) = self.transcript.note(TranscriptEntry {
             id: entry.id,
+            id_source: entry.id_source,
             speaker,
             text: entry.text,
-            at,
+            offset,
+            user_id: entry.user_id,
+            is_final: entry.is_final,
+            updated: at,
+        }) else {
+            return;
         };
-        match self.caption_lines.last_mut() {
-            Some(last) if last.id == line.id => *last = line,
-            _ => self.caption_lines.push(line),
+        let line = CaptionLine {
+            id: saved.id.clone(),
+            row,
+            speaker: saved.speaker.clone(),
+            text: saved.text.clone(),
+            at: saved.updated,
+        };
+        self.caption_lines.retain(|old| old.row != row);
+        let position = self.caption_lines.partition_point(|old| old.row < row);
+        self.caption_lines.insert(position, line);
+        if self.caption_lines.len() > CAPTION_LINES {
+            // A refreshed earlier row can outlive the row below it.
+            let expired = self
+                .caption_lines
+                .iter()
+                .position(|old| at.saturating_duration_since(old.at) >= CAPTION_SHOWN);
+            self.caption_lines.remove(expired.unwrap_or(0));
         }
-        let surplus = self.caption_lines.len().saturating_sub(CAPTION_LINES);
-        self.caption_lines.drain(..surplus);
     }
 
     pub fn visible_captions(&self, now: Instant) -> Vec<&CaptionLine> {
@@ -865,6 +927,31 @@ impl CallModel {
         ahead.min(remote_cells)
     }
 
+    fn rename_tile_mri(&mut self, old: &str, new: &str) {
+        if self.pinned.as_deref() == Some(old) {
+            self.pinned = Some(new.to_owned());
+        }
+        if self.fitted.remove(old) {
+            self.fitted.insert(new.to_owned());
+        }
+        if self.screen_sharer.as_deref() == Some(old) {
+            self.screen_sharer = Some(new.to_owned());
+        }
+        if self.stage_speaker.as_deref() == Some(old) {
+            self.stage_speaker = Some(new.to_owned());
+        }
+        for mri in &mut self.speaking_mris {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+        for mri in &mut self.recent_speakers {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+    }
+
     fn apply_roster(&mut self, entries: &[RosterEntry]) {
         let own_entry = entries
             .iter()
@@ -878,17 +965,25 @@ impl CallModel {
             self.organizer = entry.organizer;
             self.own_role = entry.role;
         }
+        let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
-            .filter(|entry| Some(&entry.mri) != self.own_mri.as_ref())
+            .filter(|entry| Some(&entry.mri) != own_mri.as_ref())
         {
             let state = if entry.in_lobby {
                 TileState::InLobby
             } else {
                 TileState::Present
             };
-            match self.tiles.iter_mut().find(|tile| tile.mri == entry.mri) {
-                Some(tile) => {
+            let entry_user_id = user_id_from_mri(&entry.mri);
+            let matched_index = self.tiles.iter().position(|tile| {
+                tile.mri == entry.mri || (entry_user_id.is_some() && tile.user_id == entry_user_id)
+            });
+            match matched_index {
+                Some(index) => {
+                    let tile = &mut self.tiles[index];
+                    let old_mri = (tile.mri != entry.mri)
+                        .then(|| std::mem::replace(&mut tile.mri, entry.mri.clone()));
                     tile.state = state;
                     tile.muted = entry.muted;
                     tile.on_hold = entry.on_hold;
@@ -900,11 +995,14 @@ impl CallModel {
                     if tile.name.is_empty() {
                         tile.name = entry.display_name.clone();
                     }
+                    if let Some(old_mri) = old_mri {
+                        self.rename_tile_mri(&old_mri, &entry.mri);
+                    }
                 }
                 None if entry.mri.starts_with(BOT_PREFIX) => {}
                 None => self.tiles.push(Tile {
                     mri: entry.mri.clone(),
-                    user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+                    user_id: user_id_from_mri(&entry.mri),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
                     on_hold: entry.on_hold,
@@ -921,8 +1019,12 @@ impl CallModel {
         if self.kind == CallKind::Direct && self.present_others() > 1 {
             self.kind = CallKind::Group;
         }
-        let own_mri = self.own_mri.clone();
-        let listed = |mri: &str| entries.iter().any(|entry| entry.mri == mri);
+        let listed = |mri: &str| {
+            let mri_user = user_id_from_mri(mri);
+            entries.iter().any(|entry| {
+                entry.mri == mri || (mri_user.is_some() && user_id_from_mri(&entry.mri) == mri_user)
+            })
+        };
         if self
             .pinned
             .as_deref()
@@ -973,6 +1075,14 @@ impl CallModel {
 
     pub fn has_content(&self) -> bool {
         self.screen_sharer.is_some() || self.whiteboard.is_some()
+    }
+
+    pub fn set_content_aside(&mut self, aside: bool) {
+        self.content_aside = aside && self.has_content();
+    }
+
+    pub fn content_is_aside(&self) -> bool {
+        self.content_aside && self.effective_layout() != CallLayout::Content
     }
 
     pub fn effective_layout(&self) -> CallLayout {
@@ -1043,7 +1153,7 @@ impl CallModel {
 
     fn rotation_capacity(&self, others: usize) -> usize {
         let cells = match self.effective_layout() {
-            _ if self.has_content() => return others,
+            _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
             CallLayout::Gallery | CallLayout::Content => {
                 return first_page_size(others, self.own_cells());
@@ -1127,18 +1237,43 @@ impl CallModel {
         })
     }
 
-    pub fn sharing_label(&self) -> Option<String> {
-        let sharer = self.screen_sharer.as_ref()?;
-        let name = self
-            .tiles
+    /// The name of [`Self::presenter_to_replace_mri`]. Two people can have the same one.
+    pub fn presenter_to_replace(&self) -> Option<String> {
+        self.presenter_to_replace_mri()
+            .map(|presenter| self.presenter_name(presenter))
+    }
+
+    /// Whoever a share started now would replace. `None` while nobody else presents, and while we
+    /// present ourselves: then it only switches the source.
+    pub fn presenter_to_replace_mri(&self) -> Option<&str> {
+        if self.local_share_source.is_some() {
+            return None;
+        }
+        let content = self
+            .whiteboard
+            .as_ref()
+            .and_then(|share| share.presenter.as_ref())
+            .filter(|presenter| Some(*presenter) != self.own_mri.as_ref());
+        self.screen_sharer.as_ref().or(content).map(String::as_str)
+    }
+
+    fn presenter_name(&self, presenter: &str) -> String {
+        let user = user_id_from_mri(presenter);
+        self.tiles
             .iter()
-            .find(|tile| &tile.mri == sharer)
+            .find(|tile| {
+                tile.mri == presenter || (user.is_some() && user_id_from_mri(&tile.mri) == user)
+            })
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
             .map_or_else(
                 || app_base::ui_locale::tr("calls.model.someone"),
                 str::to_owned,
-            );
+            )
+    }
+
+    pub fn sharing_label(&self) -> Option<String> {
+        let name = self.presenter_name(self.screen_sharer.as_ref()?);
         Some(app_base::ui_locale::tr_with(
             "calls.model.is_sharing",
             &[("name", name.as_str())],
@@ -1250,6 +1385,10 @@ impl CallModel {
     pub fn connecting_text(&self) -> &'static str {
         match (self.kind, self.progress) {
             (CallKind::Meeting, _) => crate::i18n::tr_static("calls.model.joining"),
+            // A group chat's room rings nobody: no tile and no ringback, it is just joined.
+            (CallKind::Group, None) if !self.incoming && self.tiles.is_empty() => {
+                crate::i18n::tr_static("calls.model.joining")
+            }
             (_, _) if self.incoming => crate::i18n::tr_static("calls.model.connecting"),
             (_, Some(Progress::Ringing)) => crate::i18n::tr_static("calls.model.ringing"),
             _ => crate::i18n::tr_static("calls.model.calling"),
@@ -1341,6 +1480,14 @@ impl CallModel {
             .rev()
             .find(|(known, _)| known.id == source.id && known.kind == source.kind)
             .map(|(_, image)| image.clone())
+    }
+
+    /// The app of a listed window.
+    pub fn share_app(&self, window: u64) -> Option<&ListedApp> {
+        self.share_apps
+            .iter()
+            .find(|(known, _)| *known == window)
+            .map(|(_, app)| app)
     }
 
     pub fn windows(&self) -> Vec<&ShareSource> {
@@ -1704,6 +1851,19 @@ mod tests {
             "Connecting..."
         );
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
+        let group_ring = CallModel::people(
+            "Team",
+            &[
+                ("8:orgid:a".into(), "Ada".into()),
+                ("8:orgid:b".into(), "Bea".into()),
+            ],
+        );
+        assert_eq!(group_ring.connecting_text(), "Calling...");
+        // A group chat's room invites nobody, so it is joined, not called.
+        assert_eq!(
+            CallModel::people("Team", &[]).connecting_text(),
+            "Joining..."
+        );
     }
 
     #[test]
@@ -2461,11 +2621,315 @@ mod tests {
     fn caption(id: &str, speaker: &str, text: &str, is_final: bool) -> CaptionEntry {
         CaptionEntry {
             id: id.into(),
+            id_source: calling::captions::CaptionIdSource::Result,
             user_id: "u".into(),
             display_name: speaker.into(),
             text: text.into(),
-            is_final,
+            is_final: Some(is_final),
         }
+    }
+
+    #[test]
+    fn caption_replay_updates_a_partial_but_keeps_a_repeated_final() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let start = Instant::now();
+        let frames = [
+            r#"{"recognitionResults":[{"userId":"a","id":"1","text":"Buongiorno","isFinal":false}]}"#,
+            r#"{"textTracks":[{"userId":"a","id":"2","text":"Buongiorno","isFinal":true}]}"#,
+            r#"{"recognitionResults":[{"userId":"a","id":"1","text":"Buongiorno","isFinal":false}]}"#,
+            r#"{"textTracks":[{"userId":"a","id":"3","text":"Buongiorno","isFinal":true}]}"#,
+        ];
+        for (i, frame) in frames.iter().enumerate() {
+            let at = start + Duration::from_millis(i as u64 * 250);
+            for entry in calling::captions::parse_caption_message(frame.as_bytes()) {
+                model.note_caption(entry, at);
+            }
+            let expected = [1, 1, 1, 2][i];
+            assert_eq!(model.visible_captions(at).len(), expected);
+            assert_eq!(model.transcript.filtered("Buongiorno").len(), expected);
+        }
+    }
+
+    #[test]
+    fn caption_final_adds_capitalization_and_punctuation_without_repeating_the_partial() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::State(CallState::Connected { since: start }));
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let frames = [
+            r#"{"recognitionResults":[{"userId":"a","id":"1","text":"hello hello","isFinal":false}]}"#,
+            r#"{"textTracks":[{"userId":"a","id":"2","text":"Hello, hello.","isFinal":true}]}"#,
+        ];
+        for (i, frame) in frames.iter().enumerate() {
+            for entry in calling::captions::parse_caption_message(frame.as_bytes()) {
+                model.note_caption(entry, start + Duration::from_millis(i as u64 * 250));
+            }
+        }
+        let now = start + Duration::from_secs(1);
+        let overlay = model.visible_captions(now);
+        assert_eq!(overlay.len(), 1);
+        assert_eq!(overlay[0].text, "Hello, hello.");
+        let rows = model.transcript.filtered("");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].offset, Duration::ZERO);
+        assert_eq!(rows[0].text, overlay[0].text);
+        let mut repeated = caption("3", "Ana", "Hello, hello.", true);
+        repeated.user_id = "a".into();
+        model.note_caption(repeated, now);
+        assert_eq!(model.transcript.filtered("").len(), 2);
+    }
+
+    #[test]
+    fn caption_replay_finishes_a_word_without_adding_a_row() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::State(CallState::Connected { since: start }));
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let frames = [
+            r#"{"recognitionResults":[{"userId":"a","id":"1","text":"We are buying ban","isFinal":false}]}"#,
+            r#"{"textTracks":[{"userId":"a","id":"2","text":"We are buying bananas today.","isFinal":true}]}"#,
+        ];
+        for (i, frame) in frames.iter().enumerate() {
+            for entry in calling::captions::parse_caption_message(frame.as_bytes()) {
+                model.note_caption(entry, start + Duration::from_millis(i as u64 * 250));
+            }
+        }
+        let overlay = model.visible_captions(start + Duration::from_secs(1));
+        assert_eq!(overlay.len(), 1);
+        assert_eq!(overlay[0].text, "We are buying bananas today.");
+        let rows = model.transcript.filtered("");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].offset, Duration::ZERO);
+        assert_eq!(rows[0].text, overlay[0].text);
+    }
+
+    #[test]
+    fn caption_repeated_word_fragment_grows_without_merging_completed_repeats() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let start = Instant::now();
+        model.apply(CallUpdate::State(CallState::Connected { since: start }));
+        for (index, (millis, text, done, count)) in [
+            (0, "Florence", false, 1),
+            (1000, "Florence.", true, 1),
+            (5000, "Florence", false, 2),
+            (6500, "Florence.", true, 2),
+            (9400, "Flor", false, 3),
+            (10100, "Flor", false, 3),
+            (10400, "Florence", false, 3),
+            (11900, "Florence.", true, 3),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = start + Duration::from_millis(millis);
+            model.note_caption(caption(&index.to_string(), "Ana", text, done), at);
+            assert_eq!(model.transcript.filtered("").len(), count);
+        }
+        let rows = model.transcript.filtered("");
+        assert!(rows.iter().all(|row| row.text == "Florence."));
+        assert_eq!(rows[2].offset, Duration::from_millis(9400));
+        assert_eq!(
+            model
+                .visible_captions(start + Duration::from_secs(12))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn caption_first_word_can_finish_directly_in_the_final_result() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let start = Instant::now();
+        model.note_caption(caption("a", "Ana", "Floren", false), start);
+        let at = start + Duration::from_millis(1174);
+        model.note_caption(caption("b", "Ana", "Florence.", true), at);
+        assert_eq!(model.visible_captions(at).len(), 1);
+        let rows = model.transcript.filtered("");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "Florence.");
+    }
+
+    #[test]
+    fn caption_first_word_can_grow_across_partial_result_ids() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let start = Instant::now();
+        for (i, text) in ["Flor", "Floren", "Florence", "Florence."]
+            .iter()
+            .enumerate()
+        {
+            let at = start + Duration::from_millis(i as u64 * 200);
+            model.note_caption(caption(&i.to_string(), "Ana", text, i == 3), at);
+            assert_eq!(model.visible_captions(at).len(), 1);
+            assert_eq!(model.transcript.filtered("").len(), 1);
+        }
+    }
+
+    #[test]
+    fn caption_final_can_capitalize_a_surname_in_place() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let now = Instant::now();
+        model.note_caption(caption("a", "Ana", "Mara lind is here", false), now);
+        model.note_caption(caption("b", "Ana", "Mara Lind is here.", true), now);
+        assert_eq!(model.visible_captions(now).len(), 1);
+        let rows = model.transcript.filtered("");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "Mara Lind is here.");
+    }
+
+    #[test]
+    fn caption_shorter_final_leaves_room_for_the_next_sentence() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::State(CallState::Connected { since: start }));
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let updates = [
+            ("Ready we should", false),
+            ("Ready.", true),
+            ("We should go bring the", false),
+            ("We should go.", true),
+            ("Bring the map.", true),
+        ];
+        for (i, (text, done)) in updates.into_iter().enumerate() {
+            let at = start + Duration::from_millis(i as u64 * 500);
+            model.note_caption(caption(&i.to_string(), "Ana", text, done), at);
+            let lines = model.visible_captions(at);
+            assert_eq!(lines.last().unwrap().text, text);
+            assert_eq!(model.transcript.filtered("").len(), 1 + i / 2);
+            assert_eq!(lines.len(), (1 + i / 2).min(2));
+        }
+        let rows = model.transcript.filtered("");
+        for (i, text) in ["Ready.", "We should go.", "Bring the map."]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(rows[i].text, *text);
+            assert_eq!(rows[i].offset, Duration::from_secs(i as u64));
+        }
+    }
+
+    #[test]
+    fn caption_identical_partial_with_a_new_result_id_keeps_growing() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let now = Instant::now();
+        for (i, (text, done)) in [
+            ("Bring the map", false),
+            ("Bring the map", false),
+            ("Bring the map tomorrow", false),
+            ("Bring the map tomorrow.", true),
+            ("Bring the map tomorrow.", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = now + Duration::from_millis(i as u64 * 300);
+            model.note_caption(caption(&i.to_string(), "Ana", text, done), at);
+            let count = if i == 4 { 2 } else { 1 };
+            assert_eq!(model.transcript.filtered("").len(), count);
+            assert_eq!(model.visible_captions(at).len(), count);
+        }
+    }
+
+    #[test]
+    fn caption_prefix_alone_does_not_prove_the_first_line_was_partial() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let now = Instant::now();
+        let frame = br#"{"textTracks":[
+            {"userId":"a","id":"first","text":"No"},
+            {"userId":"a","id":"next","text":"No, grazie","isFinal":true}
+        ]}"#;
+        for entry in calling::captions::parse_caption_message(frame) {
+            model.note_caption(entry, now);
+        }
+        assert_eq!(model.transcript.filtered("").len(), 2);
+        assert_eq!(model.visible_captions(now).len(), 2);
+    }
+
+    #[test]
+    fn caption_overlay_keeps_the_last_two_unexpired_rows_in_transcript_order() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        model.note_caption(caption("a", "Ana", "One", false), at(0));
+        model.note_caption(caption("b", "Ana", "Two", true), at(1));
+        model.note_caption(caption("a", "Ana", "One more", false), at(3));
+        model.note_caption(caption("c", "Ana", "Three", true), at(5));
+        assert_eq!(model.visible_captions(at(5))[0].text, "One more");
+        model.note_caption(caption("d", "Ana", "Four", true), at(6));
+        model.note_caption(caption("a", "Ana", "One more.", true), at(6));
+        let lines = model.visible_captions(at(6));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Three");
+        assert_eq!(lines[1].text, "Four");
+        assert_eq!(model.transcript.filtered("")[0].text, "One more.");
+    }
+
+    #[test]
+    fn similar_captions_with_distinct_utterance_ids_stay_separate() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let now = Instant::now();
+        let frame = br#"{"textTracks":[
+            {"userId":"a","utteranceId":41,"text":"Si","isFinal":false},
+            {"userId":"a","utteranceId":42,"text":"Si certo","isFinal":true}
+        ]}"#;
+        for entry in calling::captions::parse_caption_message(frame) {
+            model.note_caption(entry, now);
+        }
+        assert_eq!(model.visible_captions(now).len(), 2);
+        assert_eq!(model.transcript.filtered("").len(), 2);
+    }
+
+    #[test]
+    fn growing_captions_with_new_ids_update_both_views_even_with_another_speaker() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::State(CallState::Connected { since: start }));
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let at = |seconds| start + Duration::from_secs(seconds);
+        model.note_caption(caption("a", "Ana", "We should", false), at(1));
+        let mut other = caption("b", "Ana", "We should wait", true);
+        other.user_id = "other".into();
+        model.note_caption(other, at(2));
+        model.note_caption(caption("c", "Ana", "We should go", false), at(3));
+        model.note_caption(caption("d", "Ana", "We should go now.", true), at(4));
+        model.note_caption(caption("d", "Ana", "We should go", false), at(5));
+
+        let lines = model.visible_captions(at(5));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "We should go now.");
+        assert_eq!(lines[1].text, "We should wait");
+        let rows = model.transcript.filtered("");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].offset, Duration::from_secs(1));
+        assert_eq!(rows[0].text, lines[0].text);
+        assert_eq!(rows[1].text, lines[1].text);
+    }
+
+    #[test]
+    fn captions_keep_separate_sentences_when_only_the_speaker_id_is_available() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let now = Instant::now();
+        let fallback = |text, done| CaptionEntry {
+            id_source: calling::captions::CaptionIdSource::Speaker,
+            ..caption("u", "Ana", text, done)
+        };
+        model.note_caption(fallback("Yes", false), now);
+        model.note_caption(fallback("Yes indeed", true), now);
+        model.note_caption(fallback("Yes indeed again", true), now);
+        assert_eq!(model.caption_lines.len(), 2);
+        assert_eq!(model.transcript.filtered("").len(), 2);
+        model.note_caption(fallback("One", false), now);
+        model.note_caption(fallback("One more", true), now + CAPTION_SHOWN);
+        assert_eq!(model.transcript.filtered("").len(), 4);
     }
 
     #[test]
@@ -2660,6 +3124,55 @@ mod tests {
         assert_eq!(model.whiteboard_url(), None);
         model.apply(CallUpdate::Whiteboard(None));
         assert_eq!(model.whiteboard_label(), None);
+    }
+
+    #[test]
+    fn only_a_share_of_somebody_else_is_replaced() {
+        let mut model = meeting_with_me();
+        let own = model.own_mri.clone().expect("own identity");
+        model.apply(CallUpdate::Roster(vec![entry(
+            "8:orgid:ana",
+            "Ana",
+            false,
+            false,
+        )]));
+        assert_eq!(model.presenter_to_replace(), None, "nobody presents");
+
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:ana".into())));
+        assert_eq!(model.presenter_to_replace().as_deref(), Some("Ana"));
+        model.apply(CallUpdate::LocalShare(Some(ShareSource {
+            id: 1,
+            kind: calling::ShareKind::Screen,
+            title: "Screen".into(),
+        })));
+        assert_eq!(
+            model.presenter_to_replace(),
+            None,
+            "only the source changes"
+        );
+        model.apply(CallUpdate::LocalShare(None));
+        model.apply(CallUpdate::ScreenShare(None));
+        assert_eq!(model.presenter_to_replace(), None, "Ana stopped");
+
+        let content = |presenter: Option<&str>| {
+            CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s".into(),
+                presenter: presenter.map(str::to_owned),
+                subject: "Whiteboard".into(),
+                url: None,
+                whiteboard: true,
+            }))
+        };
+        model.apply(content(Some("8:orgid:ana")));
+        assert_eq!(model.presenter_to_replace().as_deref(), Some("Ana"));
+        model.apply(content(Some(&own)));
+        assert_eq!(model.presenter_to_replace(), None, "our own whiteboard");
+        model.apply(content(None));
+        assert_eq!(
+            model.presenter_to_replace(),
+            None,
+            "the call would not replace it"
+        );
     }
 
     #[test]

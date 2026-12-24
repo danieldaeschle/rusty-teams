@@ -15,18 +15,19 @@ use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
-use super::message_appear::{AppearKind, appear};
+use super::message_appear::{Appear, appear};
 use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
 use super::scheduled_toolbar::{ScheduledMenu, scheduled_toolbar};
-use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
+use super::toolbar_placement::{HoverChange, TimelineBounds, ToolbarOverflow, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
 use crate::app_state::AppState;
 use crate::card_state::BotIdentity;
+use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
@@ -70,6 +71,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
 const SERIES_START_GAP: f32 = 8.;
@@ -89,6 +91,10 @@ const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
 const SAVED_MARK_SIZE: f32 = 12.;
 const FORWARDED_SIZE: f32 = 11.;
+const MENTION_MARK_SIZE: f32 = 16.;
+const MENTION_MARK_GAP: f32 = 6.;
+/// Centres the mark on the first line of text, below the bubble's border and padding.
+const MENTION_MARK_DROP: f32 = 2.8;
 const IMPORTANCE_LABEL_SIZE: f32 = 12.;
 const IMPORTANCE_LINE_HEIGHT: f32 = 16.;
 const COMPACT_IMPORTANCE_LINE_HEIGHT: f32 = 14.;
@@ -150,7 +156,8 @@ pub struct RowActions {
     pub reaction_proposal: Option<ReactionPill>,
     pub undo_delete: SharedRowAction,
     pub compact: bool,
-    pub appear: Option<AppearKind>,
+    pub status_icons: StatusIcons,
+    pub appear: Option<Appear>,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -284,7 +291,7 @@ fn separator_pill(label: &str, fill: Hsla, text_color: Hsla) -> Div {
                 .items_center()
                 .rounded(px(12.))
                 .bg(fill)
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(text_color)
                 .child(label.to_owned()),
         )
@@ -307,7 +314,7 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
         h_flex()
             .gap(px(8.))
             .items_baseline()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .child(div().italic().text_color(theme::text_muted()).child(
                 if undo_delete.is_some() {
                     tr("conversation.deleted_tombstone")
@@ -373,7 +380,13 @@ fn bubble_max_width(
         let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
         width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
     }
-    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let bubble_width = width.max(row_width.min(NARROW_BUBBLE_WIDTH));
+    let mark_width = if row.mentions_me {
+        MENTION_MARK_GAP + MENTION_MARK_SIZE
+    } else {
+        0.
+    };
+    px((bubble_width + mark_width).min(row_width)).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -438,6 +451,9 @@ fn bubble(
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
         })
+        .when(row.mentions_me, |bubble| {
+            bubble.border_1().border_color(theme::red_soft())
+        })
         .when(scheduled, |bubble| {
             bubble.border_1().border_color(
                 if row.delivery == Delivery::Scheduled(ScheduledState::DeliveryFailed) {
@@ -448,7 +464,7 @@ fn bubble(
             )
         });
     element = element.when(extras.highlighted, |bubble| {
-        bubble.child(jump_highlight(index, corners))
+        bubble.child(jump_highlight(&row.key, corners))
     });
     let has_reactions = !row.reactions.is_empty();
     let saved = extras.saved;
@@ -546,7 +562,7 @@ fn bubble(
                     h_flex()
                         .flex_none()
                         .mb(px(META_BOTTOM_INSET - bubble_padding_y(extras.compact)))
-                        .child(bubble_meta(row, index, own, saved)),
+                        .child(bubble_meta(row, index, own, saved, extras.status_icons)),
                     jumbo.is_some(),
                 )),
         );
@@ -554,7 +570,7 @@ fn bubble(
         content = content.child(shifted_right(
             h_flex()
                 .justify_end()
-                .child(bubble_meta(row, index, own, saved)),
+                .child(bubble_meta(row, index, own, saved, extras.status_icons)),
             jumbo.is_some(),
         ));
     }
@@ -566,13 +582,20 @@ fn bubble(
         } else {
             placed.right(px(META_RIGHT_INSET))
         };
-        element = element.child(placed.child(bubble_meta(row, index, own, saved)));
+        element =
+            element.child(placed.child(bubble_meta(row, index, own, saved, extras.status_icons)));
     }
+    let toolbar_overflow = if right_aligned {
+        ToolbarOverflow::Left
+    } else {
+        ToolbarOverflow::Right
+    };
     if let Some(menu) = extras.menu {
         element = element.child(placed_toolbar(
             message_toolbar(menu, cx),
             extras.timeline.clone(),
             TOOLBAR_RIGHT_INSET,
+            toolbar_overflow,
         ));
     }
     if let Some(menu) = extras.scheduled_menu {
@@ -580,6 +603,7 @@ fn bubble(
             scheduled_toolbar(menu),
             extras.timeline.clone(),
             TOOLBAR_RIGHT_INSET,
+            toolbar_overflow,
         ));
     }
     element
@@ -602,6 +626,7 @@ struct BubbleExtras {
     undo_delete: SharedRowAction,
     compact: bool,
     highlighted: bool,
+    status_icons: StatusIcons,
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
@@ -624,6 +649,31 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
             .text_color(theme::red())
             .child(label),
     )
+}
+
+/// Teams: a red @ beside a message that mentions the signed-in user.
+pub(super) fn mention_mark() -> Div {
+    div()
+        .debug_selector(|| MENTION_MARK_TAG.into())
+        .flex_none()
+        .child(symbol(
+            "alternate_email",
+            MENTION_MARK_SIZE,
+            theme::red_soft(),
+        ))
+}
+
+fn with_mention_mark(bubble: Stateful<Div>, row: &MessageRow, compact: bool) -> AnyElement {
+    if !row.mentions_me {
+        return bubble.into_any_element();
+    }
+    h_flex()
+        .max_w_full()
+        .items_start()
+        .gap(px(MENTION_MARK_GAP))
+        .child(div().min_w_0().child(bubble))
+        .child(mention_mark().mt(px(bubble_padding_y(compact) + MENTION_MARK_DROP)))
+        .into_any_element()
 }
 
 pub(super) fn forwarded_header() -> Div {
@@ -656,7 +706,13 @@ fn shifted_right(meta: Div, jumbo: bool) -> Div {
     }
 }
 
-fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
+fn bubble_meta(
+    row: &MessageRow,
+    index: usize,
+    own: bool,
+    saved: bool,
+    status_icons: StatusIcons,
+) -> Div {
     let tint = if own {
         theme::own_meta()
     } else {
@@ -688,17 +744,8 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
             meta.child(symbol("schedule", META_SIZE + 3., tint))
         })
         .when(own && row.delivery == Delivery::Delivered, |meta| {
-            let check = match row.receipt {
-                Receipt::Hidden => return meta,
-                Receipt::Sent => symbol("done", META_CHECK_SIZE, tint).into_any_element(),
-                Receipt::Read => {
-                    symbol("done_all", META_CHECK_SIZE, theme::own_read()).into_any_element()
-                }
-                Receipt::ReadLive => receipt_fade_in(
-                    &row.key,
-                    div().child(symbol("done_all", META_CHECK_SIZE, theme::own_read())),
-                )
-                .into_any_element(),
+            let Some(check) = receipt_icon(row, status_icons, tint) else {
+                return meta;
             };
             let holder = div()
                 .id(ElementId::Name(format!("{}-receipt", row.key).into()))
@@ -722,7 +769,9 @@ fn pulse<E: IntoElement + Styled + 'static>(id: &'static str, element: E) -> Ani
     )
 }
 
-fn jump_highlight(index: usize, corners: Corners) -> AnimationElement<Div> {
+/// Keyed by the message: its row number changes when older messages load above it, and the fade
+/// would start again.
+pub(super) fn jump_highlight(key: &str, corners: Corners) -> AnimationElement<Div> {
     div()
         .absolute()
         .inset_0()
@@ -732,7 +781,7 @@ fn jump_highlight(index: usize, corners: Corners) -> AnimationElement<Div> {
         .rounded_bl(px(corners.bottom_left))
         .bg(theme::accent().opacity(HIGHLIGHT_TINT))
         .with_animation(
-            SharedString::from(format!("jump-highlight/{index}")),
+            SharedString::from(format!("jump-highlight/{key}")),
             Animation::new(JUMP_HIGHLIGHT_PERIOD),
             |highlight, delta| highlight.opacity(highlight_opacity(delta)),
         )
@@ -742,6 +791,27 @@ fn highlight_opacity(delta: f32) -> f32 {
     let fade_in = (delta / HIGHLIGHT_FADE_IN).min(1.);
     let fade_out = ((1. - delta) / HIGHLIGHT_FADE_OUT).min(1.);
     ease_in_out(fade_in.min(fade_out))
+}
+
+fn receipt_symbol(receipt: Receipt, status_icons: StatusIcons) -> Option<&'static str> {
+    match receipt {
+        Receipt::Hidden => None,
+        Receipt::Sent => Some(status_icons.sent_symbol()),
+        Receipt::Read | Receipt::ReadLive => Some(status_icons.seen_symbol()),
+    }
+}
+
+fn receipt_icon(row: &MessageRow, status_icons: StatusIcons, tint: Hsla) -> Option<AnyElement> {
+    let name = receipt_symbol(row.receipt, status_icons)?;
+    let tint = match row.receipt {
+        Receipt::Read | Receipt::ReadLive => theme::own_read(),
+        Receipt::Hidden | Receipt::Sent => tint,
+    };
+    let icon = symbol(name, META_CHECK_SIZE, tint);
+    Some(match row.receipt {
+        Receipt::ReadLive => receipt_fade_in(&row.key, div().child(icon)).into_any_element(),
+        _ => icon.into_any_element(),
+    })
 }
 
 fn receipt_fade_in(message_key: &str, check: Div) -> AnimationElement<Div> {
@@ -837,7 +907,7 @@ pub(super) fn delivery_note(
     let note = |text: String| {
         h_flex()
             .gap(px(4.))
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::red_soft())
             .child(text)
     };
@@ -919,14 +989,16 @@ fn left_row(
                     div().id(ElementId::Name(format!("author-{index}").into())),
                     profile_user,
                 )
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_soft())
                 .child(author.clone()),
             ),
         );
     }
-    column = column.child(bubble(row, index, own, directory, extras, cx));
+    let compact = extras.compact;
+    let bubble = bubble(row, index, own, directory, extras, cx);
+    column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));
@@ -1050,7 +1122,8 @@ pub fn render_message_row(
         reaction_proposal,
         undo_delete,
         compact,
-        appear: appear_kind,
+        status_icons,
+        appear: entering,
     } = actions;
     let extras = BubbleExtras {
         hover: hovered,
@@ -1068,6 +1141,7 @@ pub fn render_message_row(
         undo_delete,
         compact,
         highlighted,
+        status_icons,
     };
     let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));
@@ -1083,30 +1157,28 @@ pub fn render_message_row(
     } else {
         left_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
-    let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
-        Some(kind) => appear(body, &row.key, kind).into_any_element(),
-        None => body.into_any_element(),
-    };
     let checked = select.as_ref().is_some_and(|select| select.checked);
     let body = match select {
         Some(select) => selectable_body(select, index, body).into_any_element(),
-        None => body,
+        None => body.into_any_element(),
     };
-    container
-        .child(
-            div()
-                .id(ElementId::Name(format!("row-{index}").into()))
-                .mx(px(-ROW_PADDING))
-                .px(px(ROW_PADDING))
-                .pt(spacing)
-                .when(checked && !highlighted, |element| {
-                    element.bg(theme::accent().opacity(SELECTED_TINT))
-                })
-                .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
-                .children(context_menu)
-                .child(body),
-        )
-        .into_any_element()
+    let container = container.child(
+        div()
+            .id(ElementId::Name(format!("row-{index}").into()))
+            .mx(px(-ROW_PADDING))
+            .px(px(ROW_PADDING))
+            .pt(spacing)
+            .when(checked && !highlighted, |element| {
+                element.bg(theme::accent().opacity(SELECTED_TINT))
+            })
+            .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
+            .children(context_menu)
+            .child(body),
+    );
+    match entering.filter(|_| !cx.reduce_motion()) {
+        Some(entering) => appear(container, &row.key, entering).into_any_element(),
+        None => container.into_any_element(),
+    }
 }
 
 fn selectable_body(select: RowSelect, index: usize, body: impl IntoElement) -> Stateful<Div> {
@@ -1166,6 +1238,26 @@ mod highlight_tests {
         assert_eq!(highlight_opacity(0.5), 1.);
         assert!(highlight_opacity(0.8) < 1.);
         assert!(highlight_opacity(0.99) < 0.05);
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::receipt_symbol;
+    use crate::chat_settings_actions::StatusIcons;
+    use crate::rows::Receipt;
+
+    #[test]
+    fn each_receipt_shows_the_icon_of_the_chosen_style() {
+        for (icons, sent, seen) in [
+            (StatusIcons::Teams, "check_circle", "visibility"),
+            (StatusIcons::Ticks, "done", "done_all"),
+        ] {
+            assert_eq!(receipt_symbol(Receipt::Hidden, icons), None);
+            assert_eq!(receipt_symbol(Receipt::Sent, icons), Some(sent));
+            assert_eq!(receipt_symbol(Receipt::Read, icons), Some(seen));
+            assert_eq!(receipt_symbol(Receipt::ReadLive, icons), Some(seen));
+        }
     }
 }
 
@@ -1238,6 +1330,7 @@ mod density_tests {
             time: "09:00".to_owned(),
             day_header: None,
             blocks: Vec::new(),
+            mentions_me: false,
             jumbo: None,
             edited: false,
             deleted: false,

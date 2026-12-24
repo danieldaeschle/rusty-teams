@@ -94,6 +94,7 @@ impl Composer {
                 .map(|span| (span.range(), span.token().clone()))
                 .collect(),
             selection: state.selected_range(),
+            cell: self.active_cell.clone(),
             kind,
         };
         let at_end = self.history_index + 1 == self.history.len();
@@ -129,6 +130,9 @@ impl Composer {
             return;
         };
         let source_selection = self.history[self.history_index].selection.clone();
+        // The step undone or redone, and the cell that has the keyboard before.
+        let changed = if back { self.history_index } else { target };
+        let focused_cell = self.focused_cell(window, cx);
         self.history_index = target;
         self.pending_shortcode = None;
         self.paste_step = None;
@@ -203,10 +207,49 @@ impl Composer {
         self.paste_hint = None;
         self.refresh_style(cx);
         self.sync_tables(window, cx);
+        if let Some(focused_cell) = focused_cell
+            && self.focused_cell(window, cx).is_none()
+        {
+            self.refocus_table(self.history[changed].cell.clone(), focused_cell, window, cx);
+        }
         self.update_emoji(cx);
         self.update_mention(cx);
         self.schedule_draft_save(cx);
         cx.notify();
+    }
+
+    /// A table rebuilt by undo or redo drops the cell that had the keyboard: the keyboard goes
+    /// to the cell of that table the step was made in, else to the nearest one left of the cell
+    /// it was in, else back to the composer.
+    fn refocus_table(
+        &mut self,
+        step_cell: Option<(String, teams_core::Cell)>,
+        (table_id, focused): (String, teams_core::Cell),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The step's cell can be from another table: it is only cleared when a table is left.
+        let step_cell = step_cell
+            .filter(|(id, cell)| *id == table_id && self.cell_input(id, *cell).is_some())
+            .map(|(_, cell)| cell);
+        let nearest = || {
+            let (rows, columns) = self.tables.get(&table_id)?.shape();
+            Some(teams_core::Cell::new(
+                focused.row.min(rows.checked_sub(1)?),
+                focused.column.min(columns.checked_sub(1)?),
+            ))
+        };
+        let target = step_cell
+            .or_else(nearest)
+            .map(|cell| (table_id.clone(), cell));
+        match target {
+            Some((id, cell)) => self.focus_cell(&id, cell, window, cx),
+            // The table itself was undone: the keyboard stays in the composer.
+            None => {
+                self.active_cell = None;
+                self.focus(window, cx);
+            }
+        }
     }
     pub(super) fn undo_conversion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let state = self.input.read(cx);

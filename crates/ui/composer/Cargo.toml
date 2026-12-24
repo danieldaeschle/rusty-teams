@@ -12,6 +12,7 @@ test-support = []
 doctest = false
 
 [dev-dependencies]
+app-agents-state = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-widgets = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
@@ -34,6 +35,7 @@ gpui-kit.workspace = true
 graph.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 log = "0.4"
+mcp.workspace = true
 serde.workspace = true
 store.workspace = true
 teams-core.workspace = true

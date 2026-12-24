@@ -14,9 +14,7 @@ use app_base::{format, fuzzy, runtime, updater};
 pub use app_notify::notify;
 use app_ui_kit::{appearance, theme, window_corners};
 use app_widgets::{active_appearance, active_locale, i18n, main_window};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use state::external_browser;
 use state::{
-    app_state, call, chat_settings_actions, data, google_oauth_client, presence_follow,
-    settings_section, spellcheck,
+    app_state, call, chat_settings_actions, data, external_browser, google_oauth_client,
+    out_of_office, presence_follow, settings_section, spellcheck,
 };

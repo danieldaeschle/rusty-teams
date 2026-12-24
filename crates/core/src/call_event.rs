@@ -50,6 +50,9 @@ pub struct CallEvent {
     pub participant_names: Vec<String>,
     #[serde(default)]
     pub recording: Option<Recording>,
+    /// The audio meeting of a group chat, which people drop into without a ring.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub huddle: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +160,7 @@ impl CallEvent {
                 .collect(),
             participant_ids: participants.into_iter().map(|(id, _)| id).collect(),
             recording,
+            huddle: detail["huddle"].as_bool() == Some(true),
         })
     }
 

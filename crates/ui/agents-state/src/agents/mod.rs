@@ -56,6 +56,12 @@ pub fn local_writer(cx: &App) -> Option<AgentProfile> {
         .cloned()
 }
 
+/// Whether somebody can answer in the chat's Copilot pane and "Write with": the user's own
+/// agent, or Copilot when the account has it.
+pub fn writer_available(state: &AppState, cx: &App) -> bool {
+    local_writer(cx).is_some() || state.copilot_available()
+}
+
 pub fn agents_enabled(cx: &App) -> bool {
     runs_handle(cx).is_some_and(|runs| !runs.read(cx).settings().actions.is_empty())
 }
@@ -172,13 +178,16 @@ pub fn open_settings(cx: &mut App) {
 }
 
 /// True when "Open session" can do something: the run is known and its agent still
-/// exists with an open session command. Codex, Cursor and Antigravity have none.
+/// exists with an open session command. Codex, Cursor, Antigravity, DeepSeek Harness
+/// and Hermes have none.
 pub fn can_open_session(session_id: &str, cx: &App) -> bool {
     !session_id.is_empty()
         && runs_handle(cx).is_some_and(|runs| {
             let runs = runs.read(cx);
-            runs.by_session(session_id)
-                .is_some_and(|run| runs.settings().can_open_session(&run.agent_id))
+            runs.by_session(session_id).is_some_and(|run| {
+                run.session_folder_inbox().is_none()
+                    && runs.settings().can_open_session(&run.agent_id)
+            })
         })
 }
 
@@ -197,6 +206,11 @@ pub fn open_session(session_id: &str, cx: &mut App) {
 /// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
 /// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
 fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
+    // The open command would look for a session of a session folder in the default Claude folder.
+    if run.session_folder_inbox().is_some() {
+        raise_notice(tr("agent_run.not_from_app"), cx);
+        return;
+    }
     let Some(profile) = settings
         .agents
         .iter()

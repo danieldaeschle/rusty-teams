@@ -1,9 +1,9 @@
 use chrono::{DateTime, Utc};
 
-use crate::calendar::Repeat;
-use crate::google_calendar::rrule_for_repeat;
+use crate::calendar::{EventReminder, Repeat};
+use crate::google_calendar::{rrule_for_repeat, rrule_until};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CalDavEventDraft {
     pub uid: String,
     pub summary: String,
@@ -14,10 +14,17 @@ pub struct CalDavEventDraft {
     pub location: Option<String>,
     pub join_url: Option<String>,
     pub attendees: Vec<String>,
+    pub optional_attendees: Vec<String>,
     pub repeat: Repeat,
+    pub repeat_until: Option<chrono::NaiveDate>,
     pub sequence: u32,
     /// TRANSP:TRANSPARENT, the event shows the time as free.
     pub transparent: bool,
+    /// CLASS:PRIVATE.
+    pub private: bool,
+    /// An alarm of the event. A calendar has no default to fall back to, so `None` and off
+    /// are the same.
+    pub reminder: Option<EventReminder>,
 }
 
 /// Build a VCALENDAR 2.0 document containing one VEVENT (no METHOD).
@@ -60,12 +67,28 @@ pub fn build_vevent(draft: &CalDavEventDraft, stamp: DateTime<Utc>) -> String {
     if draft.transparent {
         lines.push("TRANSP:TRANSPARENT".to_owned());
     }
+    if draft.private {
+        lines.push("CLASS:PRIVATE".to_owned());
+    }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, draft.start.naive_utc()) {
         let rule = rrule.trim_start_matches("RRULE:");
-        lines.push(format!("RRULE:{rule}"));
+        let until = rrule_until(draft.start, draft.all_day, draft.repeat_until);
+        lines.push(format!("RRULE:{rule}{until}"));
     }
     for attendee in &draft.attendees {
         lines.push(format!("ATTENDEE:mailto:{attendee}"));
+    }
+    for attendee in &draft.optional_attendees {
+        lines.push(format!("ATTENDEE;ROLE=OPT-PARTICIPANT:mailto:{attendee}"));
+    }
+    if let Some(EventReminder::MinutesBefore(minutes)) = draft.reminder {
+        lines.extend([
+            "BEGIN:VALARM".to_owned(),
+            "ACTION:DISPLAY".to_owned(),
+            format!("DESCRIPTION:{}", escape(&draft.summary)),
+            format!("TRIGGER:-PT{minutes}M"),
+            "END:VALARM".to_owned(),
+        ]);
     }
     lines.push("END:VEVENT".to_owned());
     lines.push("END:VCALENDAR".to_owned());
@@ -201,7 +224,7 @@ mod tests {
                 attendees: vec!["a@b.c".into()],
                 repeat: Repeat::Never,
                 sequence: 0,
-                transparent: false,
+                ..Default::default()
             },
             Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap(),
         );
@@ -228,10 +251,34 @@ mod tests {
                 repeat: Repeat::Never,
                 sequence: 0,
                 transparent: true,
+                ..Default::default()
             },
             Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap(),
         );
         assert!(ics.contains("TRANSP:TRANSPARENT\r\n"));
+    }
+
+    #[test]
+    fn private_optional_people_and_an_alarm_are_written() {
+        let day = |day| Utc.with_ymd_and_hms(2026, 1, day, 0, 0, 0).unwrap();
+        let ics = build_vevent(
+            &CalDavEventDraft {
+                uid: "u3".into(),
+                summary: "Offsite".into(),
+                start: day(1),
+                end: day(2),
+                all_day: true,
+                optional_attendees: vec!["b@b.c".into()],
+                private: true,
+                reminder: Some(EventReminder::MinutesBefore(15)),
+                ..Default::default()
+            },
+            day(1),
+        );
+        assert!(ics.contains("DTSTART;VALUE=DATE:20260101\r\nDTEND;VALUE=DATE:20260102\r\n"));
+        assert!(ics.contains("CLASS:PRIVATE\r\n"));
+        assert!(ics.contains("ATTENDEE;ROLE=OPT-PARTICIPANT:mailto:b@b.c\r\n"));
+        assert!(ics.contains("TRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\n"));
     }
 
     #[test]

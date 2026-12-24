@@ -34,7 +34,7 @@ use app_base::{autostart, crash_log, diagnostics, frame_log, updater, user_activ
 use app_base::{downloads, format};
 pub use app_call::call;
 use app_conversation::{agent_direct, inline_video};
-use app_desktop::single_instance;
+use app_desktop::single_instance::{self, Claim, Launch};
 pub use app_notify::notify;
 #[cfg(target_os = "linux")]
 use app_settings::linux_install;
@@ -44,13 +44,15 @@ use app_sidebar::chat_filter;
 use app_ui_kit::render;
 use app_ui_kit::{appearance, theme, window_corners, zoom};
 use app_viewers::{mermaid, video_player};
-use app_widgets::{active_appearance, active_locale, i18n, keyboard_layout, main_window};
+use app_widgets::{
+    active_appearance, active_locale, i18n, keyboard_layout, main_window, nav_history,
+};
 #[cfg(windows)]
 use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
-    connection_banner, data, demo, external_browser, manage_team, notice, org_actions,
-    settings_section, sidebar_model,
+    connection_banner, data, demo, directory_stills, external_browser, manage_team, notice,
+    org_actions, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -159,7 +161,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             app_base::orgs::REFUSED_ORG_FLAG => {
                 input.next();
             }
-            // Opened through the remote command: on a cold start `claim` queues it for this process too.
+            // Opened through the remote command, on a cold start too.
             app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
             "--open-channel" => {
                 arguments.open_target = input
@@ -167,10 +169,51 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
             }
+            // A meeting link as the argument opens like one macOS hands over: a handler on other
+            // systems, or the app relaunching itself with a link that waits for calls.
+            link if teams_core::opened_meeting_link(link).is_some() => {
+                arguments.open_link = Some(link.to_owned())
+            }
             _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
     Ok(arguments)
+}
+
+/// The call command or link of this start, which the app runs once it is ready for it.
+fn start_command(arguments: &Arguments) -> Option<RemoteCommand> {
+    let link = arguments.open_link.clone().map(RemoteCommand::OpenLink);
+    arguments.remote_command.clone().or(link)
+}
+
+/// The chat comes first, so a call or a link of the same start ends up in front as on a cold start.
+fn launch_for_running_app(arguments: &Arguments) -> Launch {
+    let open = arguments.open_target.clone().map(RemoteCommand::Open);
+    let command = start_command(arguments);
+    Launch {
+        hands_on_token: command.is_none(),
+        commands: open
+            .into_iter()
+            .chain(command)
+            .map(|command| command.encode())
+            .collect(),
+    }
+}
+
+/// A running app does what this start asks for. Without one, this process queues its command for
+/// itself, but not the open target: the first window opens that.
+fn claim_or_queue(
+    arguments: &Arguments,
+    claim: impl FnOnce(&Launch) -> Claim,
+    queue: impl FnOnce(&str),
+) -> Claim {
+    let claimed = claim(&launch_for_running_app(arguments));
+    if claimed == Claim::Primary
+        && let Some(command) = start_command(arguments)
+    {
+        queue(&command.encode());
+    }
+    claimed
 }
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
@@ -278,33 +321,29 @@ fn main() {
             updater::wait_for_previous_exit(value);
         }
         let relaunched = relaunch_value.is_some();
-        // A running instance opens the link itself; this process then only forwards it and exits.
-        let command = arguments
-            .remote_command
-            .as_ref()
-            .map(RemoteCommand::encode)
-            .or_else(|| {
-                arguments
-                    .open_link
-                    .clone()
-                    .map(|link| RemoteCommand::OpenLink(link).encode())
-            })
-            .unwrap_or_default();
-        if single_instance::claim(
-            &store::account::process().scoped(SINGLE_INSTANCE_NAME),
-            relaunched,
-            &command,
-        ) == single_instance::Claim::Forwarded
-        {
+        let name = store::account::process().scoped(SINGLE_INSTANCE_NAME);
+        let claimed = claim_or_queue(
+            &arguments,
+            |launch| single_instance::claim(&name, relaunched, launch),
+            single_instance::queue_command,
+        );
+        if claimed == Claim::Forwarded {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+        // A browser of its own cannot sign in with the email the change is for.
+        if sign_out_notice.is_none() && arguments.endpoint.is_none() {
+            sign_out_notice = sign_out::finish_account_change(&account);
+        }
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
     }
     if !arguments.demo {
         views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
+        if let Some(folder) = agent_api::files::folder(&account, arguments.database.as_deref()) {
+            agent_api::files::keep_clean(folder);
+        }
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
@@ -365,13 +404,26 @@ fn main() {
         cx.spawn(async |cx| cx.update(main_window::show)).detach();
     });
 
+    // A Teams link opened from another app (an `msteams:` link from Outlook or the Teams web
+    // launcher) reaches the running app here, also on the launch it caused. It runs like a
+    // forwarded command once the app is ready for it.
+    application.on_open_urls(|urls| {
+        for url in urls {
+            single_instance::deliver(&RemoteCommand::OpenLink(url).encode());
+        }
+    });
+
     // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
     #[cfg(target_os = "macos")]
     mac_terminate::install();
+    #[cfg(target_os = "macos")]
+    app_menu::keep_one_full_screen_item();
 
     application
         .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
+            #[cfg(windows)]
+            cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
@@ -423,6 +475,8 @@ fn main() {
                 events = session.connect(&mut state);
                 state
             });
+            // The home org's cache serves every org and window: the Teams stills are public.
+            directory_stills::install_still_source(&state, cx);
             if let Some(key) = sign_out_notice {
                 state.update(cx, |state, cx| {
                     state.raise_notice(app_base::ui_locale::tr(key), None, cx)
@@ -521,8 +575,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
-        autostart, diagnostics, parse_arguments,
+        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, Claim, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand,
+        UNMUTE_FLAG, autostart, claim_or_queue, diagnostics, launch_for_running_app,
+        parse_arguments,
     };
 
     fn parse(input: &[&str]) -> Result<Arguments, String> {
@@ -556,6 +611,95 @@ mod tests {
                 Some(format!("unknown argument {rejected:?}")),
                 "{input:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_meeting_link_as_the_argument_opens_it() {
+        let link = "msteams:/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        assert_eq!(parse(&[link]).unwrap().open_link.as_deref(), Some(link));
+    }
+
+    #[test]
+    fn a_running_app_gets_the_chat_and_the_command_of_the_start() {
+        let id = "19:a@thread.v2";
+        let link = "msteams:/l/message/19%3Aa%40thread.v2/1";
+        let nothing: &[&str] = &[];
+        for (input, commands) in [
+            (nothing, nothing),
+            (&["--autostart"], nothing),
+            (&["--open-conversation"], nothing),
+            (&["--open", "first"], nothing),
+            (
+                &["--open-conversation", id],
+                &["open-conversation 19:a@thread.v2"],
+            ),
+            (&["--open", "2"], &["open-chat 2"]),
+            (&["--open-channel", "0"], &["open-channel 0"]),
+            (&["--open-link", link], &[&format!("open-link {link}")]),
+            (
+                &[HANG_UP_FLAG, "--open-conversation", id],
+                &["open-conversation 19:a@thread.v2", "hang-up"],
+            ),
+        ] {
+            let arguments = parse(input).expect("parsed");
+            let launch = launch_for_running_app(&arguments);
+            assert_eq!(launch.commands, commands, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_start_that_only_shows_the_window_or_a_chat_hands_on_its_token() {
+        let id = "19:a@thread.v2";
+        for (input, hands_on_token) in [
+            (&[] as &[&str], true),
+            (&["--open-conversation", id], true),
+            (&["--open", "2"], true),
+            (&["--open-channel", "0"], true),
+            (&[HANG_UP_FLAG], false),
+            (&["--open-link", "msteams:/l/message/1"], false),
+            (&["--open-conversation", id, HANG_UP_FLAG], false),
+        ] {
+            let launch = launch_for_running_app(&parse(input).expect("parsed"));
+            assert_eq!(launch.hands_on_token, hands_on_token, "{input:?}");
+        }
+    }
+
+    /// What this process queues for itself.
+    fn queued(input: &[&str], claimed: Claim) -> Vec<String> {
+        let mut queued = Vec::new();
+        let arguments = parse(input).expect("parsed");
+        claim_or_queue(
+            &arguments,
+            |_| claimed,
+            |command| queued.push(command.to_owned()),
+        );
+        queued
+    }
+
+    #[test]
+    fn a_first_start_queues_its_call_command_or_link() {
+        let link = "msteams:/l/message/19%3Aa%40thread.v2/1";
+        for (input, command) in [
+            (&[HANG_UP_FLAG] as &[&str], "hang-up"),
+            (&["--open-link", link], format!("open-link {link}").as_str()),
+        ] {
+            assert_eq!(queued(input, Claim::Primary), [command]);
+            assert!(queued(input, Claim::Forwarded).is_empty(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_first_start_leaves_the_chat_to_its_window() {
+        for chat in [
+            ["--open-conversation", "19:a@thread.v2"],
+            ["--open", "2"],
+            ["--open-channel", "0"],
+        ] {
+            assert!(parse(&chat).expect("parsed").open_target.is_some());
+            assert!(queued(&chat, Claim::Primary).is_empty(), "{chat:?}");
+            let with_call = [&chat[..], &[HANG_UP_FLAG]].concat();
+            assert_eq!(queued(&with_call, Claim::Primary), ["hang-up"]);
         }
     }
 

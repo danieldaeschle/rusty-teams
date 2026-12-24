@@ -20,6 +20,7 @@ pub fn start(cx: &mut App) {
     let (Ok(executable), Some(layout)) = (std::env::current_exe(), Layout::current()) else {
         return;
     };
+    add_account_entry(&executable, &layout);
     // Before the package check: an `APPIMAGE` inherited from a launcher must not hide this copy.
     if linux_desktop::is_installed(&executable, &layout) {
         restore_menu_entry(&layout, &executable);
@@ -34,6 +35,25 @@ pub fn start(cx: &mut App) {
     if linux_desktop::should_offer_install(&executable, &layout, dont_ask) {
         // After the shell's first frame, so the dialog sits on top of the splash.
         cx.defer(move |cx| offer_install(executable, layout, cx));
+    }
+}
+
+fn add_account_entry(executable: &Path, layout: &Layout) {
+    // A Flatpak's data folder is its own; no desktop reads an entry written there.
+    let Some(account) = store::account::process()
+        .name()
+        .filter(|_| std::env::var_os("FLATPAK_ID").is_none())
+    else {
+        return;
+    };
+    // An AppImage runs from a mount that is gone after it ends.
+    let image = std::env::var_os("APPIMAGE").filter(|path| !path.is_empty());
+    let executable = match &image {
+        Some(image) if !linux_desktop::is_installed(executable, layout) => Path::new(image),
+        _ => executable,
+    };
+    if linux_desktop::write_account_desktop_entry(layout, executable, account) {
+        linux_desktop::refresh_desktop_caches(layout);
     }
 }
 
@@ -150,14 +170,17 @@ pub fn install_folder() -> String {
         .unwrap_or_default()
 }
 
-/// Puts back a missing menu entry or icon, e.g. after the install script or a manual delete.
+/// Puts back a missing menu entry or icon, e.g. after the install script or a manual delete,
+/// and adds the keys a previous template gained to an entry still byte-identical to it.
 fn restore_menu_entry(layout: &Layout, executable: &Path) {
     let entry_written = !layout.desktop_file().is_file()
         && linux_desktop::write_desktop_entry(layout, executable).is_ok();
+    let entry_migrated =
+        layout.desktop_file().is_file() && linux_desktop::migrate_desktop_entry(layout, executable);
     let default_icon = app_ui_kit::appearance::AppIcon::RustyTeams.png();
     let icon_written = !layout.largest_icon().is_file()
         && linux_desktop::install_icon(layout, default_icon).is_ok();
-    if entry_written || icon_written {
+    if entry_written || entry_migrated || icon_written {
         linux_desktop::refresh_desktop_caches(layout);
     }
 }

@@ -39,12 +39,19 @@ pub struct RosterEvent {
     pub initiator_name: Option<String>,
     pub member_ids: Vec<String>,
     pub member_names: Vec<Option<String>>,
+    /// Members the event names without an id, as a guest can be: not in `member_ids`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unknown_members: usize,
     #[serde(default)]
     pub history: SharedHistory,
     #[serde(default)]
     pub topic: Option<String>,
     #[serde(default)]
     pub app_name: Option<String>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,6 +62,10 @@ struct StoredRoster {
 impl RosterEvent {
     pub fn from_graph(detail: &Value, created_at: Option<DateTime<Utc>>) -> Option<RosterEvent> {
         let kind = detail.get("@odata.type")?.as_str()?;
+        let listed = detail
+            .get("members")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
         let members: Vec<(String, Option<String>)> = detail
             .get("members")
             .and_then(Value::as_array)
@@ -92,6 +103,7 @@ impl RosterEvent {
             ),
             _ => SharedHistory::None,
         };
+        let unknown_members = listed - members.len();
         let (member_ids, member_names) = members.into_iter().unzip();
         Some(RosterEvent {
             change,
@@ -99,6 +111,7 @@ impl RosterEvent {
             initiator_id,
             member_ids,
             member_names,
+            unknown_members,
             history,
             topic: (change == RosterChange::Renamed)
                 .then(|| detail.get("chatDisplayName").and_then(Value::as_str))
@@ -130,6 +143,7 @@ impl RosterEvent {
             initiator_name: None,
             member_names: vec![None; member_ids.len()],
             member_ids,
+            unknown_members: 0,
             history: SharedHistory::None,
             topic,
             app_name: None,
@@ -413,6 +427,7 @@ mod tests {
             initiator_name: Some("Daniel".to_owned()),
             member_ids: vec!["me".to_owned(), "nr".to_owned()],
             member_names: vec![Some("Daniel".to_owned()), Some("Nataliia".to_owned())],
+            unknown_members: 0,
             history: SharedHistory::None,
             topic: None,
             app_name: None,

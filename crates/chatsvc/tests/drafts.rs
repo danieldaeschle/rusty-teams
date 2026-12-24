@@ -191,6 +191,57 @@ async fn list_keeps_scheduled_drafts_and_drops_tombstones() {
 }
 
 #[tokio::test]
+async fn one_list_answers_scheduled_messages_and_unsent_drafts() {
+    let mock = Mock::new(vec![(
+        200,
+        json!({"_metadata": {}, "drafts": [
+            {"id": "a", "clientmessageid": "1", "content": "<p>x</p>", "innerThreadId": "c",
+             "draftType": "ScheduledDraft", "draftDetails": {"sendAt": "1791784800000"}, "properties": {}},
+            {"id": "old", "clientmessageid": "2", "content": "<p>x</p>", "innerThreadId": "c",
+             "draftType": "ScheduledDraft", "draftDetails": {"sendAt": "1790000000000"},
+             "properties": {"deliveryState": "failed"}},
+            {"id": "b", "clientmessageid": "3", "content": "<p>hi</p>", "innerThreadId": "19:x",
+             "draftType": "RegularDraft", "version": "17", "properties": {}},
+            {"id": "d", "clientmessageid": "4", "content": "", "innerThreadId": "19:y",
+             "draftType": "RegularDraft", "version": 18, "properties": {"deletetime": "1791700000000"}},
+        ]}),
+    )]);
+    let listed = drafts(&mock).list_all_at(send_at()).await.unwrap();
+    let scheduled: Vec<_> = listed.scheduled.iter().map(|draft| &draft.id).collect();
+    assert_eq!(scheduled, ["a"]);
+    let compose: Vec<_> = listed
+        .compose
+        .iter()
+        .map(|draft| (draft.id.as_str(), draft.version, draft.message.is_some()))
+        .collect();
+    assert_eq!(compose, [("b", 17, true), ("d", 18, false)]);
+}
+
+#[tokio::test]
+async fn an_unsent_draft_is_written_without_a_send_time() {
+    let mock = Mock::new(vec![(201, Value::Null), (200, Value::Null)]);
+    let properties = json!({"mentions": "[]"});
+    for id in [None, Some("d 1")] {
+        drafts(&mock)
+            .save_compose("19:x", "<p>hi</p>", &properties, "Me", "123", id)
+            .await
+            .unwrap();
+    }
+    let requests = mock.requests();
+    assert_eq!(
+        requests[0].body.as_ref().unwrap(),
+        &json!({
+            "draftType": "RegularDraft", "innerThreadId": "19:x",
+            "message": {"content": "<p>hi</p>", "messagetype": "RichText/Html", "contenttype": "text",
+                "clientmessageid": "123", "imdisplayname": "Me", "properties": {"mentions": "[]"}},
+        })
+    );
+    assert_eq!(requests[1].method, Method::Put);
+    assert_eq!(requests[1].url, format!("{BASE}/d%201"));
+    assert_eq!(requests[1].body.as_ref().unwrap()["message"]["id"], "d 1");
+}
+
+#[tokio::test]
 async fn list_answers_empty_when_the_stream_does_not_exist() {
     let mock = Mock::new(vec![(404, Value::Null)]);
     assert!(drafts(&mock).list().await.unwrap().is_empty());

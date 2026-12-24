@@ -14,8 +14,6 @@ use crate::error::{Error, Result};
 use crate::transport::PageLease;
 
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a script that outlives its caller keeps the host from navigating the page.
-const SETTLE_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabEvent {
@@ -34,9 +32,18 @@ impl TabEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CallReason {
+    #[default]
+    Normal,
+    /// Native HTTP path asking the browser solely for an access token.
+    BackgroundTokenLookup,
+}
+
 pub struct TabCommand {
     pub method: String,
     pub params: Value,
+    pub reason: CallReason,
     dispatch: Option<oneshot::Sender<()>>,
     reply: oneshot::Sender<Result<Value>>,
 }
@@ -108,19 +115,21 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        Self::answer(self.enqueue(method, params, None)?).await
+        Self::answer(self.enqueue(method, params, CallReason::Normal, None)?).await
     }
 
     fn enqueue(
         &self,
         method: &str,
         params: Value,
+        reason: CallReason,
         dispatch: Option<oneshot::Sender<()>>,
     ) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
             params,
+            reason,
             dispatch,
             reply,
         };
@@ -164,11 +173,24 @@ impl TabControl {
         has_write: bool,
         lease: Option<PageLease>,
     ) -> Result<Value> {
+        let reason = CallReason::Normal;
+        self.evaluate_request_with_reason(expression, timeout, has_write, lease, reason)
+            .await
+    }
+
+    pub(crate) async fn evaluate_request_with_reason(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+        lease: Option<PageLease>,
+        reason: CallReason,
+    ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
         let (dispatch, started) = has_write.then(oneshot::channel).unzip();
-        let mut answer = self.enqueue("Runtime.evaluate", params, dispatch)?;
+        let mut answer = self.enqueue("Runtime.evaluate", params, reason, dispatch)?;
         if let Some(lease) = lease {
-            answer = self.hold_until_settled(answer, lease, timeout + SETTLE_GRACE);
+            answer = self.hold_until_settled(answer, lease);
         }
         Self::evaluation_result(answer, timeout)
             .await
@@ -191,19 +213,20 @@ impl TabControl {
     }
 
     /// The script can go on in the page after its caller timed out or went away, so the lease
-    /// ends with the script's answer. The clone keeps the connection open for that answer.
+    /// ends with the script's answer, or with the command when that never started or its connection
+    /// closed. No time limit here: the page script limits its own requests, so it always answers.
+    /// The clone keeps the connection open for that answer.
     fn hold_until_settled(
         &self,
         answer: oneshot::Receiver<Result<Value>>,
         lease: PageLease,
-        limit: Duration,
     ) -> oneshot::Receiver<Result<Value>> {
         let (forward, forwarded) = oneshot::channel();
         let connection = self.clone();
         tokio::spawn(async move {
-            let outcome = tokio::time::timeout(limit, answer).await;
+            let outcome = answer.await;
             drop((lease, connection));
-            if let Ok(Ok(outcome)) = outcome {
+            if let Ok(outcome) = outcome {
                 let _ = forward.send(outcome);
             }
         });
@@ -233,6 +256,26 @@ impl TabControl {
 
     /// Runs `source` in every future document of the tab and once in the current one.
     pub async fn inject_script(&self, source: &str) -> Result<String> {
+        struct InjectedScriptGuard {
+            control: TabControl,
+            identifier: Option<String>,
+        }
+        impl Drop for InjectedScriptGuard {
+            fn drop(&mut self) {
+                let Some(identifier) = self.identifier.take() else {
+                    return;
+                };
+                if identifier.is_empty() {
+                    return;
+                }
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let control = self.control.clone();
+                    handle.spawn(async move {
+                        let _ = control.remove_injected_script(&identifier).await;
+                    });
+                }
+            }
+        }
         let added = self
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
@@ -244,7 +287,12 @@ impl TabControl {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let mut guard = InjectedScriptGuard {
+            control: self.clone(),
+            identifier: Some(identifier.clone()),
+        };
         self.evaluate(source).await?;
+        guard.identifier = None;
         Ok(identifier)
     }
 
@@ -421,13 +469,14 @@ mod tests {
                 let outcome = caller.await.unwrap();
                 assert!(matches!(outcome, Err(Error::WriteInterrupted(_))));
             }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
             assert!(page.try_write().is_err(), "the write still runs");
             if answered {
                 command.respond(Ok(json!({})));
-                tokio::time::sleep(Duration::from_millis(1)).await;
             } else {
-                tokio::time::sleep(SETTLE_GRACE + Duration::from_millis(1)).await;
+                drop(command);
             }
+            tokio::time::sleep(Duration::from_millis(1)).await;
             assert!(page.try_write().is_ok());
         }
     }

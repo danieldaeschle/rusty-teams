@@ -363,6 +363,32 @@ pub fn spec_avatar(directory: &Directory, spec: &AvatarSpec, size: f32, ring: Hs
     }
 }
 
+/// Collects user/avatar keys from `spec` that are not yet cached in `directory`.
+pub fn collect_missing_faces(spec: &AvatarSpec, directory: &Directory, faces: &mut Vec<String>) {
+    match spec {
+        AvatarSpec::Single(face) | AvatarSpec::Bot(face) => {
+            if let Some(user_id) = face.user_id.as_deref()
+                && directory.needs_avatar(user_id)
+            {
+                faces.push(user_id.to_owned());
+            }
+        }
+        AvatarSpec::Pair(first, second) => {
+            if let Some(user_id) = first.user_id.as_deref()
+                && directory.needs_avatar(user_id)
+            {
+                faces.push(user_id.to_owned());
+            }
+            if let Some(user_id) = second.user_id.as_deref()
+                && directory.needs_avatar(user_id)
+            {
+                faces.push(user_id.to_owned());
+            }
+        }
+        AvatarSpec::Meeting | AvatarSpec::Muted => {}
+    }
+}
+
 pub fn square_avatar(name: &str, key: &str, size: f32, radius: f32) -> Div {
     div()
         .size(px(size))
