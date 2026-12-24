@@ -386,7 +386,7 @@ fn write_entry(path: &Path, contents: &str) -> io::Result<()> {
 /// and the rename are separate syscalls, so a chmod or a type swap in those
 /// windows can still be lost — closing them needs writers that cooperate or
 /// kernel no-replace/exchange operations.
-fn writable_target_perms(path: &Path) -> io::Result<Option<fs::Permissions>> {
+fn writable_target_permissions(path: &Path) -> io::Result<Option<fs::Permissions>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -406,9 +406,10 @@ fn writable_target_perms(path: &Path) -> io::Result<Option<fs::Permissions>> {
 /// can inject collisions deterministically. A `create_new` collision propagates
 /// without cleanup because this call created nothing; every later error removes
 /// only the temporary file this call created. The temporary file starts with
-/// restrictive bits (0600, owner-only) so a killed attempt never leaves a staged
-/// copy more permissive than that behind; the bits are then aligned to the
-/// target's before the rename. Owner, group and ACLs are not preserved by the
+/// restrictive bits (0600, owner-only), so a killed attempt before the
+/// permission alignment never leaves a staged copy more permissive than that
+/// behind; the bits are then aligned to the target's before the rename. Owner,
+/// group and ACLs are not preserved by the
 /// mode-bit copy when a target is replaced (single-user ~/.local installs are
 /// unaffected).
 fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()> {
@@ -421,15 +422,15 @@ fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()>
         let _ = fs::remove_file(partial);
         return Err(error);
     }
-    let perms = match writable_target_perms(path) {
-        Ok(perms) => perms,
+    let permissions = match writable_target_permissions(path) {
+        Ok(permissions) => permissions,
         Err(error) => {
             let _ = fs::remove_file(partial);
             return Err(error);
         }
     };
-    if let Some(perms) = perms {
-        if let Err(error) = fs::set_permissions(partial, perms) {
+    if let Some(permissions) = permissions {
+        if let Err(error) = fs::set_permissions(partial, permissions) {
             let _ = fs::remove_file(partial);
             return Err(error);
         }
@@ -463,22 +464,19 @@ fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) ->
         let _ = fs::remove_file(partial);
         return false;
     }
-    // Preserve the old in-place semantics and carry the permission bits over
-    // after the re-check, just before the rename (see writable_target_perms:
-    // non-regular or unwritable targets are refused, bits read as late as
-    // possible).
-    let perms = match writable_target_perms(path) {
-        Ok(perms) => perms,
-        Err(_) => {
+    // The migration requires an existing target: if it vanished after the
+    // re-check, abort and retry on the next start instead of treating the
+    // disappearance as a first write (see writable_target_permissions).
+    let permissions = match writable_target_permissions(path) {
+        Ok(Some(permissions)) => permissions,
+        _ => {
             let _ = fs::remove_file(partial);
             return false;
         }
     };
-    if let Some(perms) = perms {
-        if fs::set_permissions(partial, perms).is_err() {
-            let _ = fs::remove_file(partial);
-            return false;
-        }
+    if fs::set_permissions(partial, permissions).is_err() {
+        let _ = fs::remove_file(partial);
+        return false;
     }
     fs::rename(partial, path)
         .inspect_err(|_| {
