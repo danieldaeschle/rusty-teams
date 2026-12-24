@@ -4,6 +4,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use teams_core::{Align, Cell, CellPlace, FontSize, PROFILE_LINK_PREFIX, Span};
 
+use crate::search_filters::same_user;
+
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
 pub const CODE_PADDING: &str = "\u{2004}";
 pub const EMOJI_PLACEHOLDER: &str = "\u{25a0}\u{25a0}";
@@ -29,6 +31,8 @@ pub struct StyleFlags {
     pub italic: bool,
     pub code: bool,
     pub mention: bool,
+    /// A mention of the signed-in user.
+    pub mention_of_me: bool,
     pub link: bool,
     pub strike: bool,
     pub underline: bool,
@@ -243,6 +247,17 @@ impl Inline {
             .iter()
             .filter_map(|segment| Some((segment.range.clone(), segment.link.clone()?)))
             .collect()
+    }
+}
+
+impl Segment {
+    fn is_mention_of(&self, user_id: &str) -> bool {
+        self.style.mention
+            && self
+                .link
+                .as_deref()
+                .and_then(|link| link.strip_prefix(PROFILE_LINK_PREFIX))
+                .is_some_and(|mentioned| same_user(mentioned, user_id))
     }
 }
 
@@ -461,6 +476,32 @@ fn unlink(blocks: &mut [Block]) {
             | Block::Indent { children, .. } => unlink(children),
             Block::List { items, .. } => items.iter_mut().for_each(|item| unlink(item)),
             _ => {}
+        }
+    }
+}
+
+/// Marks the mentions of the signed-in user, but not those in a quoted message.
+pub fn mark_mentions_of_me(blocks: &mut [Block], my_user_id: &str) {
+    let mark = |inline: &mut Inline| {
+        for segment in &mut inline.segments {
+            segment.style.mention_of_me = segment.is_mention_of(my_user_id);
+        }
+    };
+    let mut pending: Vec<&mut Block> = blocks.iter_mut().collect();
+    while let Some(block) = pending.pop() {
+        match block {
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => mark(inline),
+            Block::Table { rows, .. } => rows
+                .iter_mut()
+                .flatten()
+                .for_each(|cell| mark(&mut cell.inline)),
+            Block::Quote(children) | Block::Indent { children, .. } => pending.extend(children),
+            Block::List { items, .. } => pending.extend(items.iter_mut().flatten()),
+            Block::Reply { .. }
+            | Block::Code { .. }
+            | Block::CodeLine { .. }
+            | Block::Rule
+            | Block::Image { .. } => {}
         }
     }
 }
@@ -1274,6 +1315,29 @@ mod tests {
             inline.links(),
             vec![(0..21, "https://target.example".to_owned())]
         );
+    }
+
+    #[test]
+    fn only_mentions_of_me_are_marked() {
+        let mention = |user: &str| Span::Mention {
+            name: user.into(),
+            id: Some(format!("{PROFILE_LINK_PREFIX}{user}")),
+        };
+        let marked = |spans: &[Span]| {
+            let mut blocks = layout_message_blocks(spans);
+            mark_mentions_of_me(&mut blocks, "me");
+            format!("{blocks:?}").matches("mention_of_me: true").count()
+        };
+        let both = [mention("ada"), text(" and "), mention("me")];
+        assert_eq!(marked(&both), 1);
+        assert_eq!(marked(&[mention("8:orgid:ME")]), 1, "with the prefix");
+        assert_eq!(marked(&[Span::BlockQuote(vec![mention("me")])]), 1);
+        assert_eq!(marked(&[mention("ada"), text("me")]), 0);
+        let quoted_message = Span::Quote {
+            message_id: None,
+            children: vec![mention("me")],
+        };
+        assert_eq!(marked(&[quoted_message]), 0);
     }
 
     #[test]

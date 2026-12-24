@@ -1753,6 +1753,11 @@ fn highlight_for(style: StyleFlags, own: bool) -> HighlightStyle {
     } else {
         theme::accent_text()
     };
+    let accent = if style.mention_of_me {
+        theme::red_soft()
+    } else {
+        accent
+    };
     if style.mention {
         highlight.font_weight = Some(FontWeight::BOLD);
         highlight.color = Some(accent);
@@ -1836,6 +1841,23 @@ mod tests {
     };
     use crate::render::TableCell;
     use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, Segment, StyleFlags};
+
+    #[test]
+    fn my_name_is_red_also_inside_a_link() {
+        let color = |mention_of_me, link| {
+            let style = StyleFlags {
+                mention: true,
+                mention_of_me,
+                link,
+                ..StyleFlags::default()
+            };
+            super::highlight_for(style, false).color
+        };
+        for link in [false, true] {
+            assert_eq!(color(true, link), Some(theme::red_soft()));
+            assert_eq!(color(false, link), Some(theme::accent_text()));
+        }
+    }
 
     #[test]
     fn wrapped_code_keeps_blank_lines_with_the_line_after_them() {

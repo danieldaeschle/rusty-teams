@@ -24,9 +24,10 @@ use crate::call_rows::{CallClock, CallNames, CallSource, CallTimeline, call_card
 use crate::card_state::CardOverride;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::format;
+use crate::notify::incoming::mentions_me;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
-use crate::render::{Block, layout_blocks, layout_message_blocks};
+use crate::render::{Block, layout_blocks, layout_message_blocks, mark_mentions_of_me};
 use crate::sidebar_model::ChannelKind;
 use crate::translation::{TranslationContext, TranslationLine};
 
@@ -219,6 +220,7 @@ pub struct MessageRow {
     pub time: String,
     pub day_header: Option<String>,
     pub blocks: Vec<Block>,
+    pub mentions_me: bool,
     pub jumbo: Option<Vec<JumboEmoji>>,
     pub edited: bool,
     pub deleted: bool,
@@ -911,6 +913,7 @@ fn event_row(
             context.today,
         )),
         blocks: Vec::new(),
+        mentions_me: false,
         jumbo: None,
         edited: false,
         deleted: false,
@@ -1060,11 +1063,16 @@ fn message_row_with(
         rename_quoted_senders(&mut spans, |id| quoted.senders.get(id).copied());
         layout_message_blocks(&spans)
     };
-    let blocks = if images.is_empty() {
+    let mut blocks = if images.is_empty() {
         blocks
     } else {
         strip_image_placeholders(blocks)
     };
+    let my_user_id = context.my_user_id.as_deref();
+    let mentions_me = !own && !record.deleted && mentions_me(record, my_user_id);
+    if let Some(me) = my_user_id.filter(|_| mentions_me) {
+        mark_mentions_of_me(&mut blocks, me);
+    }
     let parsed_attachments = attachments(record);
     let forwarded = is_forwarded(record);
     MessageRow {
@@ -1078,6 +1086,7 @@ fn message_row_with(
         time: clock_label(record.created_at, context.offset),
         day_header: Some(format::day_label(local.date_naive(), context.today)),
         blocks,
+        mentions_me,
         jumbo: (!record.deleted && !forwarded)
             .then(|| jumbo_emoji(&record.body_html))
             .flatten(),
@@ -1937,6 +1946,33 @@ mod tests {
 
     fn keys(rows: &[Row]) -> Vec<String> {
         rows.iter().map(|row| row.key().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_message_that_mentions_me_is_marked() {
+        let mentioning = |user: &str| {
+            let mut record = record("a", None, 8, 6);
+            record.body_html = r#"<p>Can you look, <at id="0">Dana</at>?</p>"#.into();
+            record.mentions_json =
+                serde_json::json!([{"id": 0, "name": "Dana", "user_id": user}]).to_string();
+            record
+        };
+        let mut me = context();
+        me.my_user_id = Some("me".into());
+        assert!(message_row(&mentioning("me"), &me).mentions_me);
+        assert!(!message_row(&mentioning("ada"), &me).mentions_me);
+        assert!(!message_row(&mentioning("me"), &context()).mentions_me);
+
+        let mut own = mentioning("me");
+        own.sender_id = Some("me".into());
+        assert!(!message_row(&own, &me).mentions_me, "sent by me");
+        let mut deleted = mentioning("me");
+        deleted.deleted = true;
+        assert!(!message_row(&deleted, &me).mentions_me, "deleted");
+
+        let translated = message_row(&mentioning("me"), &translation_context(true));
+        assert!(translated.translation.is_some());
+        assert!(translated.mentions_me, "translated, without its <at>");
     }
 
     fn translation_context(shown: bool) -> RowContext {

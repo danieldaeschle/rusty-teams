@@ -433,7 +433,7 @@ fn channel_hidden(sidebar: &Sidebar, conversation_id: &str) -> bool {
     })
 }
 
-fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
+pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
     let Some(me) = my_user_id else {
         return false;
     };
