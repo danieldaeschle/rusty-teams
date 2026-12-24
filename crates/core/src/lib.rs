@@ -29,6 +29,7 @@ mod copilot;
 mod default_reactions;
 mod download;
 mod draft;
+mod edited_media;
 mod emoticon_tags;
 mod emotion_sync;
 mod engine;
