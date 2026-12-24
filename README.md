@@ -113,7 +113,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Supported | x64 and ARM64 | x86_64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
+| Supported | x64 and ARM64 | x86_64 and ARM64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
 | Download | `.exe` | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |

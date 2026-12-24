@@ -194,6 +194,7 @@ impl AccountSession {
         user_input: &Arc<user_activity::UserInput>,
         #[cfg(windows)] sign_in_title: String,
     ) {
+        user_input.set_away_after(user_activity::load_away_after(&self.store));
         if self.mode.demo || self.mode.needs_email_prompt {
             return;
         }
@@ -227,7 +228,7 @@ impl AccountSession {
             self.store.clone(),
             transport,
             !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track(user_input.clone()),
+            user_activity::track_presence(user_input.clone()),
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),

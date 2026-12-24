@@ -801,13 +801,27 @@ impl<R: Remote> SyncEngine<R> {
                 .iter()
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
+            let unnamed = |person: &PersonCandidate| {
+                let name = person.display_name.trim();
+                name.is_empty() || name == graph::UNKNOWN_USER_NAME
+            };
             // The chat list leaves out a member the directory has no profile for, such as a
             // person of another organization. The roster has them, their messages have the name.
             let unlisted = unlisted_ids(
                 crate::native::roster_user_ids(conversation_id),
                 &chat.members,
             );
-            let names = self.store.display_names(&unlisted).unwrap_or_default();
+            let nameless = people.iter().filter(|person| unnamed(person));
+            let wanted: Vec<String> = nameless
+                .map(|person| person.user_id.clone())
+                .chain(unlisted.iter().cloned())
+                .collect();
+            let names = self.store.display_names(&wanted).unwrap_or_default();
+            for person in people.iter_mut().filter(|person| unnamed(person)) {
+                if let Some(name) = names.get(&person.user_id) {
+                    person.display_name = name.clone();
+                }
+            }
             people.extend(
                 unlisted
                     .iter()

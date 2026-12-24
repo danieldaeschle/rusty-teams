@@ -33,6 +33,9 @@ common:
   copied: Скопійовано
   open_link: Відкрити посилання
   copy_link: Копіювати посилання
+  open_in: "Відкрити в"
+  open_in_app: "Відкрити в класичній програмі"
+  open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
   search: "Пошук"
   unknown: "Невідомо"
@@ -45,6 +48,25 @@ notice:
   personal_reply_unavailable: "Поки недоступно в особистому Teams Free: можна надсилати лише звичайні повідомлення в чаті"
   personal_library_download_unavailable: "Поки недоступно в особистому Teams Free: завантаження з бібліотеки файлів не підтримується"
   personal_link_download_unavailable: "Поки недоступно в особистому Teams Free: це посилання на файл неможливо завантажити"
+search_page:
+  all: "Усі"
+  channel: "Канал"
+  clear: "Очистити"
+  clear_all: "Очистити все"
+  from_day: "Від"
+  hide_apps: "Приховати програми та боти"
+  in: "У"
+  messages: "Повідомлення"
+  more_channels: "Інші канали"
+  more_files: "Інші файли"
+  more_group_chats: "Інші групові чати"
+  more_messages: "Інші повідомлення"
+  more_people: "Більше користувачів"
+  no_results: "Не вдалося знайти результати за запитом «%{term}»"
+  person: "Особа"
+  select_date: "Виберіть дату"
+  to_day: "До"
+  type: "Тип"
 settings:
   search:
     no_results: Параметрів не знайдено
@@ -118,6 +140,8 @@ settings:
     copy_button: Копіювати
     open_logs: Папка журналів
     open_logs_detail: diagnostics.log і дампи викликів
+    third_party: "Повідомлення третіх осіб"
+    third_party_detail: "Ліцензії коду, шрифтів і зображень у цій програмі"
   caption:
     system: СИСТЕМА
     browser: БРАУЗЕР
@@ -138,6 +162,7 @@ settings:
     diagnostics: "ДІАГНОСТИКА"
     install: "ВСТАНОВЛЕННЯ"
     meetings_and_calls: "НАРАДИ Й ВИКЛИКИ"
+    out_of_office: "ПОЗА ОФІСОМ"
     people: "ЛЮДИ"
     ringtones: "МЕЛОДІЇ ДЗВІНКА"
     server: "СЕРВЕР"
@@ -245,10 +270,24 @@ settings:
     confirm_quit_in_call_detail_macos: "Питає, перш ніж ⌘Q, вихід у рядку меню або закриття вікна завершить поточний виклик"
     ask_where_to_save: Завжди питати, куди зберігати файли
     ask_where_to_save_detail: Показує діалог збереження для кожного завантажуваного файлу. Якщо вимкнено, зберігає в папку «Завантаження»
+    away_after: "Показувати «Не на місці» через"
+    away_after_detail: "Скільки часу без клавіатури чи миші має минути, перш ніж статус зміниться на «Не на місці». «Ніколи» залишає статус «На місці», поки програма працює, навіть коли екран заблоковано"
+    away_after_never: "Ніколи"
     sign_in_browser: Браузер для сеансу Teams
     sign_in_browser_detail: "Teams працює в окремому профілі цього браузера, прихованому після входу. «Автоматично» бере ваш типовий браузер, якщо він на основі Chromium або Firefox. Зміна перезапускає застосунок."
     sign_in_browser_port_note: "Цей браузер залишає відкритим локальний порт налагодження, який інші програми на цьому комп’ютері можуть використовувати для керування сеансом Teams. Браузер на основі Chromium цього не робить."
     sign_in_browser_automatic: Автоматично
+    sign_in_browser_other: Інший браузер…
+    sign_in_browser_path: Шлях до браузера
+    sign_in_browser_path_detail: "Шлях до виконуваного файлу браузера на основі Firefox або Chromium чи до пакета .app macOS. Використовуйте для браузера на іншому диску або поза переглянутими папками."
+    sign_in_browser_path_placeholder: Шлях до виконуваного файлу браузера або пакета .app
+    sign_in_browser_path_use: Використовувати цей браузер
+    sign_in_browser_path_empty: Введіть шлях до браузера.
+    sign_in_browser_path_not_found: За цим шляхом браузер не знайдено.
+    sign_in_browser_path_not_executable: Файл за цим шляхом неможливо запустити.
+    sign_in_browser_path_unsupported: Це не підтримуваний браузер на основі Chromium або Firefox.
+    sign_in_browser_path_save_failed: Не вдалося зберегти вибір браузера.
+    sign_in_browser_restart_failed: Не вдалося перезапустити застосунок для використання нового браузера.
     external_browser: Відкривати посилання та вхід у Google за допомогою
     external_browser_detail: Не змінює браузер для сеансу Teams.
     external_browser_system: Типовий системний
@@ -262,6 +301,11 @@ settings:
     behavior_auto: Автоматично перекладати всі повідомлення
     behavior_never: Ніколи не перекладати
     never_translate: Ніколи не перекладати повідомлення цими мовами
+    out_of_office: "Поза офісом"
+    out_of_office_detail: "Налаштувати автоматичні відповіді та повідомлення про відсутність"
+    out_of_office_on: "Автоматичні відповіді ввімкнено"
+    out_of_office_scheduled: "Заплановано: %{start} – %{end}"
+    schedule: "Запланувати"
     spellcheck: "Перевірка орфографії"
     spellcheck_detail: "Підкреслювати слова з помилками в полі введення"
     spellcheck_languages: "Мови"
@@ -302,6 +346,8 @@ settings:
     show_preview: Показувати попередній перегляд повідомлення
     channel_mentions: "@Згадки каналу"
     everyone_mentions: "@Згадки всіх у чаті"
+    in_app_only: "Показувати сповіщення лише в Rusty Teams"
+    in_app_only_detail: "Картки з'являються в кутку головного вікна, без окремих вікон і без сповіщень робочого столу. Їх видно, лише поки вікно на екрані"
     personal_mentions: "Особисті @згадки"
     show_preview_detail: "Вимкнено: лише «Нове повідомлення»"
     team_mentions: "@Згадки команди"
@@ -401,6 +447,9 @@ settings:
     all_chats: "Усі чати"
     calendar: "Календар і наради"
     calendar_detail: "Час, назви, організатори, посилання для приєднання"
+    calendar_details: "Деталі календаря"
+    calendar_details_detail: "Описи, учасники, місця й ідентифікатори iCal; текст, написаний іншими, не є надійним"
+    calendar_details_needs_calendar: "Спочатку ввімкніть Календар і наради"
     channels: "Канали"
     channels_selected: "Вибрано: %{count}"
     chats: "Чати"
@@ -569,6 +618,9 @@ install:
   update_checking: Перевірка оновлень...
   auto_updates: Оновлення
   auto_updates_detail: Шукати нові випуски. Встановлена копія оновлюється сама; інші копії відкривають сторінку випуску
+  nightly_updates: "Отримувати збірки nightly"
+  nightly_updates_detail: "Також пропонувати збірки nightly та попередні випуски"
+  nightly_updates_stay_detail: "Залишатиметься на цій версії, доки не вийде новіший стабільний випуск"
   update_available_title: Доступне оновлення
   update_available_body: "Доступна версія Rusty Teams %{version}. У вас %{current}."
   update_now: Оновити
@@ -680,6 +732,7 @@ calls:
     device_disconnected_using: "%{detail} від’єднано. Використовується %{detail2}."
     stop_reason_macos: "macOS зупинила захоплення"
     stop_reason_system: "система зупинила захоплення"
+    stop_reason_no_picture: "система не надала зображення"
   page:
     title: Виклики
     history: Історія
@@ -714,6 +767,9 @@ calls:
     no_camera: Камеру не знайдено
     sharing_when_connected: Демонстрація почнеться, щойно виклик з’єднається
     no_share_sources: Немає доступних екранів або вікон для демонстрації
+    present_instead_title: "Презентувати натомість?"
+    present_instead_detail: "Зараз презентує %{name}. Якщо ви почнете демонстрацію, ця презентація завершиться."
+    present_instead_confirm: "Презентувати"
     no_windows: Вікон не знайдено
     lobby_waiting: Ви у фойє...
     include_computer_sound: Передавати звук комп’ютера
@@ -794,14 +850,27 @@ calls:
     room_unavailable: "Недоступна"
     rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
     rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
-    teams_link_added: Посилання на нараду Teams додано
+    optional_people: "Необов'язкові учасники"
+    add_optional: "Додати необов'язкового учасника"
+    reminder: "Нагадування"
+    reminder_off: "Не нагадувати"
+    reminder_at_start: "Під час події"
+    week_before: "За %{count} тиж."
+    category: "Категорія"
+    category_none: "Без категорії"
+    private: "Приватно"
+    err_calendars: "Не вдалося зберегти нараду в %{calendars}."
     show_as: Показувати як
     show_as_free: Вільно
     show_as_working_elsewhere: Працюю в іншому місці
     show_as_tentative: Під питанням
     show_as_busy: Зайнято
     show_as_out_of_office: Поза офісом
+    edit_title: "Змінити нараду"
+    send_update: "Надіслати оновлення"
     err_read_only: "У режимі лише читання наради не можна планувати."
+    err_edit_read_only: "У режимі лише читання наради не можна змінювати."
+    err_edit_outdated: "Цю нараду змінено деінде, або її не вдалося прочитати повністю. Відкрийте її ще раз або змініть подробиці й учасників в Outlook."
     err_title: "Додайте назву."
     err_date: "Виберіть дату."
     err_start: "Такого часу початку не існує."
@@ -925,16 +994,23 @@ calls:
     show_more_people: "Показати більше людей"
     show_speaker_only: "Показувати лише активного мовця"
   health:
+    bitrate: "Надісланий бітрейт"
     cpu_banner: "Комп’ютер перевантажено. Може допомогти вимкнення відеоефектів."
     encryption: "Шифрування"
+    frame_rate: "Надіслана частота кадрів"
+    limited_bandwidth: "Пропускна здатність"
+    limited_by: "Обмежено через"
     measuring: "Вимірювання..."
     network: "Мережа"
     network_banner: "Мережа нестабільна. Може допомогти вимкнення вхідного відео."
     quality: "Якість"
+    resolution: "Надіслана роздільна здатність"
+    screen_sharing: "Демонстрація екрана"
     secured: "Захищено шифруванням Teams"
     title: "Стан виклику"
     turn_off_effects: "Вимкнути ефекти"
     turn_off_incoming: "Вимкнути вхідне відео"
+    video: "Відео"
   hold:
     local_detail: "%{name} вас не чує, і ви не чуєте співрозмовника."
     remote_detail: "%{name}: виклик поставлено на утримання."
@@ -947,6 +1023,7 @@ calls:
     without_video: "Без відео: %{count}"
   mini:
     back_to_call: "Повернутися до виклику"
+    hide: "Сховати"
   options:
     attendee_camera: "Дозволити камеру учасникам"
     attendee_mic: "Дозволити мікрофон учасникам"
@@ -1064,6 +1141,7 @@ calls:
     only_while_sharing: "Лише під час демонстрації"
 calendar:
   peek:
+    edit: "Змінити"
     all_day: Увесь день
     teams_meeting: Нарада Microsoft Teams
     google_meet: Google Meet
@@ -1193,6 +1271,20 @@ calendar:
     m12: Грудень
   dialog:
     request_cancelled: "Запит скасовано."
+  actions:
+    reminder: "Нагадування"
+    reminder_off: "Не нагадувати"
+    propose_time: "Запропонувати новий час"
+    categorize: "Категоризувати"
+    clear_categories: "Очистити всі категорії"
+    tentative_and_propose: "Під питанням і запропонувати новий час"
+    decline_and_propose: "Відхилити й запропонувати новий час"
+    delete_title: "Видалити \"%{title}\"?"
+    duplicate: "Дублювати"
+    err_read_only: "Режим лише читання: нараду не змінено"
+    err_failed: "Не вдалося змінити нараду"
+    note: "Відповісти з приміткою"
+    week_before: "За 1 тиждень"
   forward:
     title: "Переслати нараду"
     series_title: "Переслати серію"
@@ -1231,6 +1323,11 @@ agents:
     no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness чи Hermes Agent, які можна додати."
     agents_header: АГЕНТИ
     actions_header: ДІЇ — У ТАКОМУ ПОРЯДКУ В МЕНЮ
+    session_folders_header: "ПАПКИ СЕАНСІВ"
+    add_folder: "+ Додати папку"
+    session_folders_hint: "Запущені сеанси агентів зчитуються з ~/.claude і з цих папок. Поки що так реєструє свої сеанси лише Claude Code: додайте папку конфігурації кожного профілю Claude, який ви запускаєте з CLAUDE_CONFIG_DIR."
+    session_folder: "Папка сеансів"
+    session_folder_hint: "Папка конфігурації агента, наприклад ~/.claude-work для профілю Claude, запущеного з CLAUDE_CONFIG_DIR. ~ і відносні шляхи починаються від домашньої папки агента."
     write_with: Писати за допомогою
     rewrite_hint: Переписування в полі введення та на острівці помічника чату. Для Microsoft Copilot потрібна ліцензія.
     answer_with: "Відповісти за допомогою %{name}"
@@ -1358,6 +1455,7 @@ status:
   clear_after: Очистити опис стану через
   show_when_messaged: Показувати, коли мені пишуть
   clear_message: Очистити повідомлення
+  schedule_out_of_office: "Запланувати відсутність"
 downloads:
   title: "Завантаження"
   empty: "Файли з чатів і каналів, які ви завантажуєте, з’являються тут."
@@ -1408,6 +1506,9 @@ sidebar:
   rename_section: Перейменувати розділ
   move_up: Перемістити вгору
   move_down: Перемістити вниз
+  sort: "Сортувати"
+  sort_custom: "Власний порядок"
+  sort_most_recent: "Найновіші"
   delete_section: Видалити розділ
   delete_section_title: "Видалити розділ «%{name}»?"
   delete_section_detail: Чати з нього повернуться до розділу «Чати».
@@ -1504,10 +1605,13 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"
+    go_back: "Перейти назад"
+    go_forward: "Перейти вперед"
     go_to_a_specific_chat_or_channel: "Перейти до певного чату або каналу"
     go_to_compose_box: "Перейти до поля введення"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
     go_to_previous_unread_conversation: "Перейти до попередньої непрочитаної розмови"
+    go_to_search: "Перейти до пошуку"
     hang_up_or_leave: "Завершити виклик або вийти"
     heading_1: "Заголовок 1"
     heading_2: "Заголовок 2"
@@ -1767,12 +1871,15 @@ proposal:
   minutes_ago: "%{count} хв тому"
   hours_ago: "%{count} год тому"
   days_ago: "%{count} дн. тому"
+  return_to_posts: "Поверніться до дописів каналу, щоб змінити цю чернетку."
+  composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
   read_only: "режим лише читання"
   not_connected: "ще не підключено"
+  needs_review: "тепер потрібна ваша перевірка"
   mentions: "Згадки: %{names}"
   edit: Змінити
   discard: Відхилити
@@ -2158,6 +2265,7 @@ state:
   replies:
     count_one: "%{count} відповідь"
     count_other: "Відповідей: %{count}"
+    last_reply: "Остання відповідь %{time}"
     from_one: "%{count} відповідь · %{people}"
     from_other: "Відповідей: %{count} · %{people}"
     two: "%{first} і %{second}"
@@ -2457,6 +2565,7 @@ channel_dialog:
   private: "Приватний: доступ мають окремі учасники команди"
   standard: "Стандартний: доступ мають усі в команді"
 chat_menu:
+  move_failed: "Не вдалося змінити розділ."
   all_new_messages: "Усі нові повідомлення"
   desktop_match: "Як для всіх чатів"
   desktop_off: "Не отримувати сповіщення на робочому столі"
@@ -2474,7 +2583,6 @@ chat_menu:
   manage_notifications: "Керувати сповіщеннями"
   mark_read: "Позначити як прочитане"
   mark_unread: "Позначити як непрочитане"
-  move_failed: "Не вдалося змінити розділ."
   move_to_section: "Перемістити до розділу"
   mute: "Вимкнути звук"
   notification_mode: "Режим сповіщень чату"
@@ -2596,6 +2704,7 @@ profile_card:
 quick_view:
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
+  saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."
 reactions:
   choose_emoji: "Виберіть емодзі"
   customize_description: "Натисніть реакцію нижче, а потім виберіть емодзі на заміну."
@@ -2656,17 +2765,23 @@ shared_tab:
   saved: "Збережено"
   size: "Розмір"
 switcher:
-  message_in_conversation: "у %{conversation}"
+  created_by: "Автор: %{author}"
+  find_in_this_channel: "Знайти у цьому каналі"
+  find_in_this_chat: "Знайти у цьому чаті"
   group_channels: "Канали"
   group_chat_subtitle: "Груповий чат, учасників: %{count}"
   group_chat_with_member: "Груповий чат, у якому є %{name}, учасників: %{count}"
-  group_chats: "Чати"
-  group_messages: "Повідомлення"
+  group_files: "Файли"
+  group_group_chats: "Групові чати"
   group_people: "Люди"
+  group_recent_messages: "Нещодавні повідомлення"
+  group_suggestions: "Пропозиції"
+  hint_all_results: "Натисніть {key}, щоб переглянути всі результати"
   hint_close: "Esc — закрити"
   hint_open: "Enter — відкрити"
   hint_select: "Стрілки — вибрати"
-  placeholder: "Перейти до чату, каналу, людини чи повідомлення"
+  more_messages_for: "Переглянути інші повідомлення для"
+  placeholder: "Пошук людей, повідомлень, файлів тощо"
   unknown_sender: "Невідомо"
 team_page:
   loading: "Завантаження учасників..."
@@ -2679,7 +2794,9 @@ team_page:
   owners: "Власники"
   search_placeholder: "Пошук учасників"
 title_bar:
+  back: "Назад"
   demo: "Демо"
+  forward: "Вперед"
   read_only: "Лише читання"
 transfer:
   consult_first: "Спершу проконсультуватися"
@@ -2853,3 +2970,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "неочікувана відповідь: %{error}"
     launch: "не вдалося запустити: %{error}"
+out_of_office:
+  title: "Поза офісом"
+  turn_on: "Увімкнути автоматичні відповіді"
+  intro: "Налаштуйте повідомлення, щоб інші знали, що ви у відпустці або не можете відповісти. Ваш статус поза офісом також синхронізуватиметься з календарем Outlook."
+  message_label: "Повідомлення про відсутність"
+  message_info: "Ваше повідомлення відображатиметься, коли люди зв’язуватимуться з вами в Teams або відкриватимуть ваш профіль. Воно також надсилатиметься як автоматична відповідь в Outlook."
+  message_placeholder: "Введіть тут повідомлення про відсутність"
+  outside_org: "Надсилати відповіді за межі моєї організації"
+  contacts_only: "Лише моїм контактам"
+  all_outside: "Усі зовнішні відправники"
+  external_placeholder: "Введіть повідомлення про відсутність для людей поза вашою організацією"
+  time_period: "Надсилати відповіді лише протягом певного періоду"
+  start: "Початок"
+  end: "Кінець"
+  err_empty_message: "Введіть повідомлення автоматичної відповіді"
+  err_order: "Час завершення варто встановити пізніше за час початку"
+  err_date: "Виберіть дату початку й завершення"
+  err_time: "Введіть дійсний час початку й завершення"
+  loading: "Завантаження налаштувань відсутності..."
+  load_failed: "Не вдалося завантажити налаштування відсутності"
+  saving: "Збереження..."
+  save_failed: "Не вдалося зберегти налаштування відсутності"
+  conflict: "Налаштування відсутності змінено в Outlook. Завантажено найновіші налаштування."

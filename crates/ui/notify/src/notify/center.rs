@@ -80,8 +80,16 @@ const DEMO_CALL_ENV: &str = "TEAMS_DEMO_CALL";
 const DEMO_SCENE_DELAY: Duration = Duration::from_millis(1500);
 const AGENT_BODY_LINES: usize = 2;
 
+/// The cards the main window shows itself, in the order they stack.
+pub(super) struct InAppCards {
+    pub corner: super::rules::Corner,
+    pub toasts: Vec<(u64, f32)>,
+    pub calls: Vec<(CallToast, f32)>,
+    pub hide_all: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum CallToast {
+pub(super) enum CallToast {
     Ring(u64),
     Meeting(u64),
 }
@@ -382,6 +390,11 @@ impl NotificationCenter {
         &self.app
     }
 
+    /// The org that calls and meeting reminders reach, whichever org the window shows.
+    pub(super) fn home(&self) -> &Entity<AppState> {
+        &self.home
+    }
+
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -508,8 +521,13 @@ impl NotificationCenter {
     pub fn update_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let previous = self.settings.sounds.clone();
         let was_off = self.settings.all_off;
+        let was_in_app = self.settings.in_app_only;
         change(&mut self.settings);
         settings::save(&self.app.read(cx).store, &self.settings);
+        if self.settings.in_app_only != was_in_app {
+            // Windows and desktop banners close, or open for what is on screen.
+            self.sync_windows(cx);
+        }
         if self.settings.all_off != was_off {
             if self.settings.all_off
                 && let Some(native) = self.main_native
@@ -617,8 +635,9 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
-    pub fn forget_org(&mut self, state: &Entity<AppState>) {
+    pub fn forget_org(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.sources.retain(|source| source.state != *state);
+        self.refresh_badge(cx);
     }
 
     /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.
@@ -646,13 +665,13 @@ impl NotificationCenter {
                 // The quiet call banner warns while a call is in progress.
                 cx.notify();
             }
-            AppEvent::Sidebar if *source != self.app => self.on_listed_chats(source, cx),
-            _ if *source != self.app => {}
-            AppEvent::Selection => self.on_selection(cx),
+            // The dot of the tray also counts the mentions of the other orgs.
             AppEvent::Sidebar => {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
+            _ if *source != self.app => {}
+            AppEvent::Selection => self.on_selection(cx),
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
@@ -668,6 +687,7 @@ impl NotificationCenter {
             AppEvent::Directory
                 | AppEvent::Typing
                 | AppEvent::LocalPreviews
+                | AppEvent::StoredDrafts
                 | AppEvent::Images(_)
                 | AppEvent::Caption(_)
         ) {
@@ -678,7 +698,7 @@ impl NotificationCenter {
     /// `false` while the Linux desktop shows the notifications, which takes text only.
     fn draws_own_cards(&self) -> bool {
         #[cfg(target_os = "linux")]
-        return self.desktop.is_none();
+        return self.desktop.is_none() || self.settings.in_app_only;
         #[cfg(not(target_os = "linux"))]
         true
     }
@@ -761,13 +781,9 @@ impl NotificationCenter {
             my_user_id.as_deref(),
             &state.late_arrivals,
         );
-        if found.is_empty() {
-            return;
-        }
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
-        self.refresh_badge(cx);
     }
 
     fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
@@ -1093,7 +1109,41 @@ impl NotificationCenter {
     }
 
     fn visible_ids(&self) -> Vec<u64> {
+        if self.settings.in_app_only {
+            return Vec::new();
+        }
         self.stack.visible().iter().map(|toast| toast.id).collect()
+    }
+
+    /// The visible toasts and their heights, top to bottom.
+    fn toast_heights(&self, cx: &mut App) -> Vec<(u64, f32)> {
+        self.stack
+            .visible()
+            .iter()
+            .map(|toast| {
+                let lines = match &toast.agent {
+                    Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
+                    None => {
+                        let text = describe(toast, shows_preview(&self.settings));
+                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
+                    }
+                };
+                (toast.id, layout::toast_height(toast, lines))
+            })
+            .collect()
+    }
+
+    /// What the main window draws when notifications stay inside the app.
+    pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
+        if !self.settings.in_app_only || self.settings.all_off {
+            return None;
+        }
+        Some(InAppCards {
+            corner: self.settings.corner,
+            toasts: self.toast_heights(cx),
+            calls: self.call_cards(cx),
+            hide_all: self.stack.visible().len() > 1 || self.stack.queued_count() > 0,
+        })
     }
 
     fn work_area(&self, cx: &App) -> WorkArea {
@@ -1127,7 +1177,15 @@ impl NotificationCenter {
         self.calls.read(cx).call.is_some()
     }
 
+    /// Ring and meeting cards that get a window of their own.
     fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
+        if self.settings.in_app_only {
+            return Vec::new();
+        }
+        self.call_cards(cx)
+    }
+
+    fn call_cards(&self, cx: &App) -> Vec<(CallToast, f32)> {
         if self.settings.all_off {
             return Vec::new();
         }
@@ -1293,22 +1351,13 @@ impl NotificationCenter {
         }
         let area = self.work_area(cx);
         let mut heights: Vec<f32> = self
-            .stack
-            .visible()
-            .iter()
-            .map(|toast| {
-                let lines = match &toast.agent {
-                    Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
-                    None => {
-                        let text = describe(toast, shows_preview(&self.settings));
-                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
-                    }
-                };
-                layout::toast_height(toast, lines)
-            })
+            .toast_heights(cx)
+            .into_iter()
+            .map(|(_, height)| height)
             .collect();
         heights.extend(call_toasts.iter().map(|(_, height)| *height));
-        let with_hide_all = visible.len() > 1 || self.stack.queued_count() > 0;
+        let with_hide_all =
+            !self.settings.in_app_only && (visible.len() > 1 || self.stack.queued_count() > 0);
         let slots = layout::stack_slots(area, self.settings.corner, &heights, with_hide_all);
         for (id, slot) in visible.iter().zip(slots.toasts.iter()) {
             self.place_toast(*id, *slot, area, cx);
@@ -1692,8 +1741,13 @@ impl NotificationCenter {
         for id in self.stack.expired(now) {
             self.stack.fade_out(id, now, slow);
         }
-        for id in self.stack.gone(now) {
-            self.stack.remove(id);
+        let gone = self.stack.gone(now);
+        for id in &gone {
+            self.stack.remove(*id);
+        }
+        // The in-app overlay draws from the stack, and nothing else may wake it once it empties.
+        if !gone.is_empty() {
+            cx.notify();
         }
         self.stack.promote(now, fade_in);
         self.sync_hover_hold(now);
@@ -1991,7 +2045,7 @@ impl NotificationCenter {
             .stack
             .visible()
             .iter()
-            .filter(|toast| !toast.dismissed)
+            .filter(|toast| !toast.dismissed && !self.settings.in_app_only)
             .cloned()
             .collect();
         let (ring_payloads, meeting_payloads) = {
@@ -1999,7 +2053,7 @@ impl NotificationCenter {
             let rings: Vec<_> = state
                 .rings
                 .ringing()
-                .filter(|_| !self.settings.all_off)
+                .filter(|_| !self.settings.all_off && !self.settings.in_app_only)
                 .filter(|entry| !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id)))
                 .map(|entry| {
                     (
@@ -2020,7 +2074,7 @@ impl NotificationCenter {
                 .meeting_toasts
                 .entries()
                 .iter()
-                .filter(|_| !self.settings.all_off)
+                .filter(|_| !self.settings.all_off && !self.settings.in_app_only)
                 .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
                 .map(|toast| {
                     let body = crate::call::meeting_subtitle(toast, now, offset);
@@ -3096,10 +3150,16 @@ mod tests {
 
     use std::collections::HashSet;
 
-    use gpui_kit::{WindowBackgroundAppearance, WindowKind};
+    use std::sync::Arc;
 
-    use super::{Slot, WorkArea, popup_options, preview_lines, unread_conversation_ids};
-    use store::Sidebar;
+    use gpui_kit::{App, AppContext as _, TestAppContext, WindowBackgroundAppearance, WindowKind};
+
+    use super::{
+        ActivityCenter, AppEvent, AppState, NotificationCenter, Slot, WorkArea, popup_options,
+        preview_lines, unread_conversation_ids,
+    };
+    use crate::app_state::Mode;
+    use store::{Sidebar, Store};
 
     #[test]
     fn toast_windows_ask_for_a_transparent_background() {
@@ -3279,6 +3339,7 @@ mod tests {
                 }],
                 hidden: false,
                 hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
                 notifications: Default::default(),
                 mentions: Default::default(),
             }],
@@ -3292,6 +3353,46 @@ mod tests {
             unread_conversation_ids(&sidebar),
             HashSet::from(["a", "ch"])
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_tray_dot_goes_away_with_the_mentions_of_every_org(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let org = |cx: &mut App| {
+                let store = Arc::new(Store::open_in_memory().unwrap());
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                cx.new(|_| AppState::new(store, mode))
+            };
+            let (shown, other) = (org(cx), org(cx));
+            other.update(cx, |state, _| state.sidebar = sidebar());
+            let activity = cx.new(|cx| ActivityCenter::new(shown.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(shown, activity, window, cx));
+            center.update(cx, |center, cx| {
+                center.watch_org(&other, cx);
+                center.unread_mentions.insert("a".into());
+                center.refresh_badge(cx);
+                assert!(center.shown_mention_dot, "not read yet");
+            });
+            other.update(cx, |state, _| state.sidebar.chats[0].unread = false);
+            center.update(cx, |center, cx| {
+                center.on_app_event(&other, &AppEvent::Sidebar, cx);
+                assert!(!center.shown_mention_dot);
+            });
+
+            other.update(cx, |state, _| state.sidebar = sidebar());
+            center.update(cx, |center, cx| {
+                center.unread_mentions.insert("a".into());
+                center.refresh_badge(cx);
+                assert!(center.shown_mention_dot);
+                center.forget_org(&other, cx);
+                assert!(!center.shown_mention_dot, "the org is closed");
+            });
+        });
     }
 
     #[gpui_kit::test]

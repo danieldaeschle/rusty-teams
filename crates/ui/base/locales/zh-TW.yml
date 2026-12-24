@@ -33,6 +33,9 @@ common:
   copied: 已複製
   open_link: 開啟連結
   copy_link: 複製連結
+  open_in: "開啟方式"
+  open_in_app: "在傳統型應用程式中開啟"
+  open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
   search: "搜尋"
   unknown: "未知"
@@ -45,6 +48,25 @@ notice:
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
   personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
   personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
+search_page:
+  all: "全部"
+  channel: "頻道"
+  clear: "清除"
+  clear_all: "全部清除"
+  from_day: "開始日期"
+  hide_apps: "隱藏應用程式與 Bot"
+  in: "於"
+  messages: "訊息"
+  more_channels: "更多頻道"
+  more_files: "更多檔案"
+  more_group_chats: "更多群組聊天"
+  more_messages: "更多訊息"
+  more_people: "更多人員"
+  no_results: "找不到搜尋「%{term}」的任何結果"
+  person: "人員"
+  select_date: "選擇日期"
+  to_day: "結束日期"
+  type: "類型"
 settings:
   search:
     no_results: 找不到設定
@@ -118,6 +140,8 @@ settings:
     copy_button: 複製
     open_logs: 記錄資料夾
     open_logs_detail: diagnostics.log 與通話傾印檔
+    third_party: "第三方通知"
+    third_party_detail: "此應用程式中程式碼、字型和圖片的授權"
   caption:
     system: 系統
     browser: 瀏覽器
@@ -138,6 +162,7 @@ settings:
     diagnostics: "診斷"
     install: "安裝"
     meetings_and_calls: "會議與通話"
+    out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
     server: "伺服器"
@@ -245,10 +270,24 @@ settings:
     confirm_quit_in_call_detail_macos: "當按下 ⌘Q、選單列的「結束」或關閉視窗將會掛斷進行中的通話時先確認"
     ask_where_to_save: 一律詢問檔案的儲存位置
     ask_where_to_save_detail: 每次下載檔案時顯示儲存對話方塊。關閉時直接存到「下載項目」資料夾
+    away_after: "無操作多久後顯示為離開"
+    away_after_detail: "沒有鍵盤或滑鼠輸入多久後，您的狀態會變為「離開」。選擇「永不」時，只要應用程式在執行，即使螢幕已鎖定，也會維持「有空」"
+    away_after_never: "永不"
     sign_in_browser: Teams 工作階段瀏覽器
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
     sign_in_browser_automatic: 自動
+    sign_in_browser_other: 其他瀏覽器…
+    sign_in_browser_path: 瀏覽器路徑
+    sign_in_browser_path_detail: "Firefox 或 Chromium 瀏覽器執行檔或 macOS .app 套件的路徑。用於位於其他磁碟或掃描資料夾之外的瀏覽器。"
+    sign_in_browser_path_placeholder: 瀏覽器執行檔或 .app 套件的路徑
+    sign_in_browser_path_use: 使用此瀏覽器
+    sign_in_browser_path_empty: 請輸入瀏覽器路徑。
+    sign_in_browser_path_not_found: 此路徑找不到瀏覽器。
+    sign_in_browser_path_not_executable: 此路徑的檔案無法執行。
+    sign_in_browser_path_unsupported: 這不是支援的 Chromium 或 Firefox 瀏覽器。
+    sign_in_browser_path_save_failed: 無法儲存瀏覽器選擇。
+    sign_in_browser_restart_failed: 無法重新啟動應用程式以使用新瀏覽器。
     external_browser: 開啟連結與 Google 登入的瀏覽器
     external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
     external_browser_system: 系統預設
@@ -262,6 +301,11 @@ settings:
     behavior_auto: 自動翻譯所有訊息
     behavior_never: 永不翻譯
     never_translate: 永不翻譯這些語言的訊息
+    out_of_office: "不在辦公室"
+    out_of_office_detail: "設定自動回覆與不在辦公室訊息"
+    out_of_office_on: "自動回覆已開啟"
+    out_of_office_scheduled: "已排程：%{start} – %{end}"
+    schedule: "排程"
     spellcheck: 拼字檢查
     spellcheck_detail: 在撰寫方塊中為拼錯的單字加上底線
     spellcheck_languages: 語言
@@ -302,6 +346,8 @@ settings:
     show_preview: 顯示訊息預覽
     channel_mentions: "頻道 @提及"
     everyone_mentions: "聊天室中所有人 @提及"
+    in_app_only: "僅在 Rusty Teams 內顯示通知"
+    in_app_only_detail: "卡片會顯示在主視窗的角落，不會開啟個別視窗，也沒有桌面通知。只有視窗顯示在螢幕上時才看得到"
     personal_mentions: "個人 @提及"
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
@@ -401,6 +447,9 @@ settings:
     all_chats: "所有聊天"
     calendar: "行事曆與會議"
     calendar_detail: "時間、標題、主辦人、加入連結"
+    calendar_details: "行事曆詳細資料"
+    calendar_details_detail: "描述、出席者、位置與 iCal UID；他人撰寫的文字不受信任"
+    calendar_details_needs_calendar: "請先開啟行事曆和會議"
     channels: "頻道"
     channels_selected: "已選取 %{count} 個"
     chats: "聊天"
@@ -569,6 +618,9 @@ install:
   update_checking: 正在檢查更新...
   auto_updates: 更新
   auto_updates_detail: 自動尋找新版本。已安裝的複本會自行更新；其他複本會開啟發佈頁面
+  nightly_updates: "接收 Nightly 版本"
+  nightly_updates_detail: "同時提供 Nightly 與搶先版更新"
+  nightly_updates_stay_detail: "在更新的穩定版本發佈前，將維持目前版本"
   update_available_title: 有可用的更新
   update_available_body: "已有 Rusty Teams %{version} 可供更新。您目前的版本為 %{current}。"
   update_now: 立即更新
@@ -680,6 +732,7 @@ calls:
     device_disconnected_using: "%{detail} 已中斷連線，改用 %{detail2}。"
     stop_reason_macos: "macOS 已停止擷取"
     stop_reason_system: "系統已停止擷取"
+    stop_reason_no_picture: "系統未提供畫面"
   page:
     title: 通話
     history: 通話紀錄
@@ -691,6 +744,7 @@ calls:
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
   chrome:
+    no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
     call_options: 通話選項
@@ -713,7 +767,9 @@ calls:
     audio_off_meeting: 此會議已關閉音訊
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
-    no_share_sources: 沒有可分享的螢幕或視窗
+    present_instead_title: "改由您簡報？"
+    present_instead_detail: "%{name} 正在簡報。如果您現在分享，該簡報將結束。"
+    present_instead_confirm: "簡報"
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
@@ -794,14 +850,27 @@ calls:
     room_unavailable: "無法使用"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
     rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
-    teams_link_added: 已加入 Teams 會議連結
+    optional_people: "選擇性出席者"
+    add_optional: "新增選擇性出席者"
+    reminder: "提醒"
+    reminder_off: "不要提醒我"
+    reminder_at_start: "事件發生時"
+    week_before: "%{count} 週前"
+    category: "類別"
+    category_none: "無類別"
+    private: "私人"
+    err_calendars: "無法將會議儲存到 %{calendars}。"
     show_as: 顯示為
     show_as_free: 空閒
     show_as_working_elsewhere: 在其他地方工作
     show_as_tentative: 暫訂
     show_as_busy: 忙碌
     show_as_out_of_office: 不在辦公室
+    edit_title: "編輯會議"
+    send_update: "傳送更新"
     err_read_only: "唯讀模式下無法排程會議。"
+    err_edit_read_only: "唯讀模式下無法編輯會議。"
+    err_edit_outdated: "此會議已在其他地方變更，或無法完整讀取。請重新開啟，或在 Outlook 中變更詳細資料與人員。"
     err_title: "請新增標題。"
     err_date: "請選擇日期。"
     err_start: "該開始時間不存在。"
@@ -925,16 +994,23 @@ calls:
     show_more_people: "顯示更多人員"
     show_speaker_only: "僅顯示發言者"
   health:
+    bitrate: "傳送的位元速率"
     cpu_banner: "您的電腦負載過高，關閉視訊效果可能會有所幫助。"
     encryption: "加密"
+    frame_rate: "傳送的畫面播放速率"
+    limited_bandwidth: "頻寬"
+    limited_by: "受限於"
     measuring: "測量中..."
     network: "網路"
     network_banner: "您的網路連線不穩定，關閉接收視訊可能會有所幫助。"
     quality: "品質"
+    resolution: "傳送的解析度"
+    screen_sharing: "螢幕共用"
     secured: "已受 Teams 加密保護"
     title: "通話狀態"
     turn_off_effects: "關閉效果"
     turn_off_incoming: "關閉接收視訊"
+    video: "視訊"
   hold:
     local_detail: "%{name} 聽不到您的聲音，您也聽不到對方的聲音。"
     remote_detail: "%{name} 已將通話保留。"
@@ -947,6 +1023,7 @@ calls:
     without_video: "%{count} 位未開啟視訊"
   mini:
     back_to_call: "返回通話"
+    hide: "隱藏"
   options:
     attendee_camera: "允許出席者使用攝影機"
     attendee_mic: "允許出席者使用麥克風"
@@ -1064,6 +1141,7 @@ calls:
     only_while_sharing: "僅在有人分享時顯示"
 calendar:
   peek:
+    edit: "編輯"
     all_day: 全天
     teams_meeting: Microsoft Teams 會議
     google_meet: Google Meet
@@ -1193,6 +1271,20 @@ calendar:
     m12: 十二月
   dialog:
     request_cancelled: "要求已取消。"
+  actions:
+    reminder: "提醒"
+    reminder_off: "不要提醒我"
+    propose_time: "提議新時間"
+    categorize: "分類"
+    clear_categories: "清除所有類別"
+    tentative_and_propose: "暫訂並提議新時間"
+    decline_and_propose: "拒絕並提議新時間"
+    delete_title: "刪除\"%{title}\"?"
+    duplicate: "複製會議"
+    err_read_only: "唯讀模式：未變更會議"
+    err_failed: "無法變更會議"
+    note: "附上備註回覆"
+    week_before: "1 週前"
   forward:
     title: 轉寄會議
     series_title: 轉寄週期性事件
@@ -1231,6 +1323,11 @@ agents:
     no_cli_found: "找不到待新增的 Claude、Copilot、Codex、Cursor 或 Antigravity CLI。"
     agents_header: 代理程式
     actions_header: 動作 - 依選單顯示順序排列
+    session_folders_header: "工作階段資料夾"
+    add_folder: "+ 新增資料夾"
+    session_folders_hint: "執行中的代理程式工作階段會從 ~/.claude 和這些資料夾讀取。目前只有 Claude Code 會以這種方式登錄工作階段：請為每個以 CLAUDE_CONFIG_DIR 啟動的 Claude 設定檔新增其設定資料夾。"
+    session_folder: "工作階段資料夾"
+    session_folder_hint: "代理程式的設定資料夾，例如以 CLAUDE_CONFIG_DIR 啟動的 Claude 設定檔所用的 ~/.claude-work。~ 和相對路徑都從代理程式的主資料夾開始。"
     write_with: 協作寫作模型
     rewrite_hint: 在撰寫方塊與聊天助理列中改寫文字。Microsoft Copilot 需具備對應授權。
     answer_with: "使用 %{name} 回覆"
@@ -1358,6 +1455,7 @@ status:
   clear_after: 在此時間後清除狀態訊息
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息
+  schedule_out_of_office: "排程不在辦公室"
 downloads:
   title: "下載項目"
   empty: "您從聊天和頻道下載的檔案會顯示在這裡。"
@@ -1408,6 +1506,9 @@ sidebar:
   rename_section: 重新命名區段
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自訂"
+  sort_most_recent: "最近"
   delete_section: 刪除區段
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
@@ -1504,10 +1605,13 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"
+    go_back: "上一頁"
+    go_forward: "下一頁"
     go_to_a_specific_chat_or_channel: "前往特定聊天或頻道"
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
     go_to_previous_unread_conversation: "前往上一個未讀對話"
+    go_to_search: "移至搜尋"
     hang_up_or_leave: "掛斷或離開"
     heading_1: "標題 1"
     heading_2: "標題 2"
@@ -1767,12 +1871,15 @@ proposal:
   minutes_ago: "%{count} 分鐘前"
   hours_ago: "%{count} 小時前"
   days_ago: "%{count} 天前"
+  return_to_posts: "請返回頻道貼文以編輯此草稿。"
+  composer_busy: "請先完成或清除目前的草稿，再編輯此草稿。"
   proposes_post: "%{agent} 建議發佈一則貼文"
   proposes_reply: "%{agent} 建議回覆"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"
   not_connected: "尚未連線"
+  needs_review: "現在需要您審核"
   mentions: "提及：%{names}"
   edit: 編輯
   discard: 捨棄
@@ -2158,6 +2265,7 @@ state:
   replies:
     count_one: "%{count} 則回覆"
     count_other: "%{count} 則回覆"
+    last_reply: "最後回覆 %{time}"
     from_one: "來自 %{people} 的 %{count} 則回覆"
     from_other: "來自 %{people} 的 %{count} 則回覆"
     two: "%{first} 和 %{second}"
@@ -2457,6 +2565,7 @@ channel_dialog:
   private: "私人：僅限特定團隊成員存取"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
+  move_failed: "無法變更區段。"
   all_new_messages: "所有新訊息"
   desktop_match: "符合所有聊天的設定"
   desktop_off: "不要接收桌面通知"
@@ -2474,7 +2583,6 @@ chat_menu:
   manage_notifications: "管理通知"
   mark_read: "標示為已讀"
   mark_unread: "標示為未讀"
-  move_failed: "無法變更區段。"
   move_to_section: "移至區段"
   mute: "靜音"
   notification_mode: "聊天通知模式"
@@ -2596,6 +2704,7 @@ profile_card:
 quick_view:
   unknown_author: "未知"
   unsave: "取消儲存"
+  saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"
 reactions:
   choose_emoji: "選擇表情符號"
   customize_description: "點選下方任一個心情回應，然後選擇要替換的表情符號。"
@@ -2656,17 +2765,23 @@ shared_tab:
   saved: "已儲存"
   size: "大小"
 switcher:
-  message_in_conversation: "於 %{conversation}"
+  created_by: "由 %{author} 建立"
+  find_in_this_channel: "在此頻道中尋找"
+  find_in_this_chat: "在此聊天中尋找"
   group_channels: "頻道"
   group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
   group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
-  group_chats: "聊天"
-  group_messages: "訊息"
+  group_files: "檔案"
+  group_group_chats: "群組聊天"
   group_people: "人員"
+  group_recent_messages: "最近的訊息"
+  group_suggestions: "建議"
+  hint_all_results: "按 {key} 以檢視所有結果"
   hint_close: "Esc 關閉"
   hint_open: "Enter 開啟"
   hint_select: "方向鍵選取"
-  placeholder: "跳至聊天、頻道、人員或訊息"
+  more_messages_for: "查看關於下列內容的其他訊息"
+  placeholder: "尋找人員、訊息、檔案等等"
   unknown_sender: "未知"
 team_page:
   loading: "正在載入成員..."
@@ -2679,7 +2794,9 @@ team_page:
   owners: "擁有者"
   search_placeholder: "搜尋成員"
 title_bar:
+  back: "上一頁"
   demo: "示範"
+  forward: "下一頁"
   read_only: "唯讀"
 transfer:
   consult_first: "先諮詢對方"
@@ -2853,3 +2970,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "非預期的回應：%{error}"
     launch: "啟動失敗：%{error}"
+out_of_office:
+  title: "不在辦公室"
+  turn_on: "開啟自動回覆"
+  intro: "設置訊息，以讓別人知道您正在度假或無法回覆。您的外出狀態將會一併同步至您的 Outlook 行事曆。"
+  message_label: "[不在辦公室] 訊息"
+  message_info: "當人們在 Teams 與您聯絡或開啟您的設定檔時，您的訊息就會顯示。它也會在 Outlook 中作為自動回覆傳送。"
+  message_placeholder: "在此輸入不在辦公室訊息"
+  outside_org: "傳送回覆至我的組織外"
+  contacts_only: "僅傳送給我的連絡人"
+  all_outside: "所有外部寄件者"
+  external_placeholder: "輸入給組織外人員的不在辦公室訊息"
+  time_period: "僅在一段時間內傳送回覆"
+  start: "開始"
+  end: "結束"
+  err_empty_message: "請輸入自動回覆訊息"
+  err_order: "結束時間應晚於開始時間"
+  err_date: "請選擇開始與結束日期"
+  err_time: "請輸入有效的開始與結束時間"
+  loading: "正在載入不在辦公室設定..."
+  load_failed: "無法載入不在辦公室設定"
+  saving: "正在儲存..."
+  save_failed: "無法儲存不在辦公室設定"
+  conflict: "不在辦公室設定已在 Outlook 中變更。已重新載入最新設定。"

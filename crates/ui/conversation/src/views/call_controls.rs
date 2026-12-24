@@ -131,7 +131,7 @@ fn meeting_button(tag: &'static str, background: Hsla, foreground: Hsla) -> Stat
         .rounded_full()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
@@ -162,7 +162,7 @@ fn channel_meet_now_button(app: &Entity<AppState>, channel_id: &str, compact: bo
                 .when(!compact, |row| {
                     row.child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child(tr("calls.chrome.meet_now")),
@@ -226,7 +226,7 @@ fn call_split_button(
                         .when(labelled, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(tr("calls.chrome.meet_now")),

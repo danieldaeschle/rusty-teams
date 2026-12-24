@@ -51,10 +51,24 @@ fn spot_over_row(
 impl SidebarView {
     pub(super) fn with_chat_drop_zone(
         row: Stateful<Div>,
-        target_id: &str,
+        item: &ChatItem,
         folder_id: String,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        // Teams reorders only under Custom; elsewhere the chat just joins the section.
+        if !item.reorderable {
+            return row
+                .drag_over::<DraggedChat>(|style, _, _, _| style.bg(theme::drop_background()))
+                .on_drop(cx.listener(move |this, dragged: &DraggedChat, _, cx| {
+                    if dragged.folder_id.as_ref() == Some(&folder_id) {
+                        return;
+                    }
+                    this.state.update(cx, |state, cx| {
+                        state.move_chat(&dragged.id, Some(&folder_id), cx)
+                    });
+                }));
+        }
+        let target_id = item.id.as_str();
         let (move_target, drop_target) = (target_id.to_owned(), target_id.to_owned());
         row.on_drag_move(
             cx.listener(move |this, event: &DragMoveEvent<DraggedChat>, _, cx| {
@@ -79,7 +93,7 @@ impl SidebarView {
         let zone = div()
             .id(SharedString::from(format!("channel-drop-{}", item.id)))
             .relative();
-        Self::with_chat_drop_zone(zone, &item.id, folder_id, cx)
+        Self::with_chat_drop_zone(zone, item, folder_id, cx)
             .child(row)
             .children(self.drop_line(&item.id, DROP_LINE_INSET + CHANNEL_ROW_MARGIN, cx))
             .into_any_element()

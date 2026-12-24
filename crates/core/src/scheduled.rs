@@ -94,7 +94,7 @@ impl<R: Remote> SyncEngine<R> {
         Ok(conversation.conversation_id())
     }
 
-    async fn display_name(&self) -> Result<String> {
+    pub(crate) async fn display_name(&self) -> Result<String> {
         self.ensure_display_name().await?;
         Ok(self.me().map(|me| me.display_name).unwrap_or_default())
     }

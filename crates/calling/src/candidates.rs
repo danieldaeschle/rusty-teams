@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn the_relay_candidate_becomes_the_default_transport() {
-        let teams = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 10.10.10.10\r\nt=0 0\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtcp:1234\r\na=candidate:1755259772 1 UDP 2122197247 10.10.10.10 1234 typ host\r\na=rtpmap:111 opus/48000/2\r\na=label:main-audio\r\na=mid:0\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtcp:1234\r\na=rtpmap:102 H264/90000\r\na=label:main-video\r\na=mid:1\r\nm=video 0 RTP/SAVP 102\r\na=mid:2\r\n";
+        let teams = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 10.10.10.10\r\nt=0 0\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtcp:1234\r\na=candidate:1755259772 1 UDP 2122197247 10.10.10.10 1234 typ host\r\na=rtpmap:111 opus/48000/2\r\na=label:main-audio\r\na=mid:0\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtcp:1234\r\na=rtpmap:102 H264/90000\r\na=label:main-video\r\na=mid:1\r\nm=video 0 RTP/SAVP 34\r\na=mid:2\r\na=label:applicationsharing-video\r\n";
         let gathered = vec![
             "candidate:1 1 udp 2122260223 10.0.0.2 50000 typ host generation 0".to_owned(),
             "candidate:2 1 udp 1677729535 203.0.113.7 61001 typ srflx raddr 10.0.0.2 rport 50000"
@@ -344,7 +344,11 @@ mod tests {
         let text = with_candidates(teams, &gathered, SdpKind::Offer, Vec::new).unwrap();
         assert!(text.contains("m=audio 3480 RTP/SAVP 111"));
         assert!(text.contains("m=video 3480 RTP/SAVP 102"));
-        assert!(text.contains("m=video 0 RTP/SAVP 102"));
+        assert!(text.contains("m=video 0 RTP/SAVP 34"));
+        let parsed = sdp::parse(&text).unwrap();
+        assert_eq!(parsed.media[2].connection, None);
+        assert!(parsed.media[2].values("candidate").next().is_none());
+        assert_eq!(parsed.media[2].direction(), None);
         assert!(text.contains("c=IN IP4 52.114.0.9"));
         assert!(text.contains("a=rtcp:3480"));
         assert!(!text.contains("10.10.10.10"));

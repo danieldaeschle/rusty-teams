@@ -59,6 +59,11 @@ impl Layout {
             .join(format!("{DESKTOP_ID}.desktop"))
     }
 
+    fn account_desktop_file(&self, account: &str) -> PathBuf {
+        self.applications_dir()
+            .join(format!("{DESKTOP_ID}-{account}.desktop"))
+    }
+
     pub fn icons_dir(&self) -> PathBuf {
         self.data_dir.join("icons").join("hicolor")
     }
@@ -140,6 +145,20 @@ const INSTALLER_NOTICES: [&str; 2] = ["teams-LICENSE", "teams-THIRD_PARTY_LICENS
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
     remove(layout.chosen_icon_marker())?;
     remove(layout.desktop_file())?;
+    for entry in fs::read_dir(layout.applications_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_account_entry_name)
+            && fs::read_to_string(entry.path()).is_ok_and(|text| text.contains(ACCOUNT_CLASS))
+        {
+            remove(entry.path())?;
+        }
+    }
     let install_dir = layout.install_dir();
     remove(layout.installed_binary())?;
     remove(install_dir.join(format!("{BINARY_FILE_NAME}.old")))?;
@@ -256,6 +275,40 @@ pub fn desktop_entry(executable: &Path) -> String {
         exec = exec_quoted(executable),
         try_exec = executable.display().to_string().replace('\\', r"\\"),
     )
+}
+
+const ACCOUNT_CLASS: &str = "StartupWMClass=rusty-teams-";
+
+fn is_account_entry_name(name: &str) -> bool {
+    name.starts_with("rusty-teams-") && name.ends_with(".desktop")
+}
+
+/// The windows of `--account work` have the app id `rusty-teams-work`, and Wayland takes a
+/// window's icon only from the entry of that name. `NoDisplay` keeps it out of the menu.
+fn account_desktop_entry(executable: &Path, account: &str) -> String {
+    let exec = exec_quoted(executable);
+    desktop_entry(executable)
+        .replacen(
+            &format!("Exec={exec}\n"),
+            &format!(
+                "Exec={exec} {} {account}\nNoDisplay=true\n",
+                store::account::ACCOUNT_FLAG
+            ),
+            1,
+        )
+        .replacen(
+            &format!("StartupWMClass={DESKTOP_ID}\n"),
+            &format!("{ACCOUNT_CLASS}{account}\n"),
+            1,
+        )
+}
+
+/// Writes the entry of a named account once. Returns true when it wrote one.
+pub fn write_account_desktop_entry(layout: &Layout, executable: &Path, account: &str) -> bool {
+    let path = layout.account_desktop_file(account);
+    fs::symlink_metadata(&path).is_err()
+        && fs::create_dir_all(layout.applications_dir()).is_ok()
+        && fs::write(&path, account_desktop_entry(executable, account)).is_ok()
 }
 
 pub fn write_desktop_entry(layout: &Layout, executable: &Path) -> io::Result<()> {
@@ -542,6 +595,29 @@ mod tests {
         assert!(binary.exists());
         assert_installed(&installed, &layout, b"v2");
         assert!(!layout.install_dir().join("teams.partial").exists());
+    }
+
+    #[test]
+    fn a_named_account_gets_a_hidden_entry_for_its_window_icon() {
+        let folder = tempfile::tempdir().unwrap();
+        let layout = Layout::new(folder.path());
+        let teams = Path::new("/opt/my apps/teams");
+        assert!(write_account_desktop_entry(&layout, teams, "work"));
+        assert!(!write_account_desktop_entry(&layout, teams, "work"));
+        let path = layout.applications_dir().join("rusty-teams-work.desktop");
+        let entry = fs::read_to_string(&path).unwrap();
+        for line in [
+            "Exec=\"/opt/my apps/teams\" --account work",
+            "NoDisplay=true",
+            "Icon=rusty-teams",
+            "StartupWMClass=rusty-teams-work",
+        ] {
+            assert!(entry.lines().any(|found| found == line), "{line}: {entry}");
+        }
+        let foreign = layout.applications_dir().join("rusty-teams-mine.desktop");
+        fs::write(&foreign, "[Desktop Entry]\n").unwrap();
+        uninstall(&layout).unwrap();
+        assert!(!path.exists() && foreign.exists());
     }
 
     #[test]

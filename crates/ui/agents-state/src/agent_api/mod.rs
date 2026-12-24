@@ -29,6 +29,7 @@ use source::AppSource;
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProposalStatus {
     Pending,
+    Uploading,
     Stale { answered_at: DateTime<Local> },
     Failed { reason: String },
 }
@@ -428,11 +429,71 @@ pub fn direct_reactions(cx: &App) -> Vec<ReactionProposal> {
         .collect()
 }
 
+pub fn owns_store(store: &Arc<Store>, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| Arc::ptr_eq(&api.read(cx).store, store))
+}
+
+pub fn take_for_edit(proposal: &Proposal, cx: &mut App) -> bool {
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            // The hub let go of an outdated draft already, only its card still holds the files.
+            let outdated = api
+                .proposals
+                .get(&proposal.conversation_id)
+                .is_some_and(|entry| {
+                    entry.proposal.id == proposal.id
+                        && matches!(entry.status, ProposalStatus::Stale { .. })
+                });
+            if !outdated && !api.hub.resolve(&proposal.id, Outcome::Edited) {
+                return false;
+            }
+            api.proposals.remove(&proposal.conversation_id);
+            cx.notify();
+            true
+        })
+    })
+}
+
+pub fn begin_upload(proposal: &Proposal, cx: &mut App) -> Option<Arc<AgentHub>> {
+    handle(cx)?.update(cx, |api, cx| {
+        let entry = api.proposals.get_mut(&proposal.conversation_id)?;
+        if entry.proposal.id != proposal.id
+            || !matches!(
+                entry.status,
+                ProposalStatus::Pending | ProposalStatus::Failed { .. }
+            )
+            || !api.hub.begin_upload(proposal)
+        {
+            return None;
+        }
+        entry.status = ProposalStatus::Uploading;
+        cx.notify();
+        Some(api.hub.clone())
+    })
+}
+
+pub fn upload_failed(proposal: &Proposal, reason: String, cx: &mut App) {
+    if let Some(api) = handle(cx) {
+        api.update(cx, |api, cx| {
+            api.hub.hold(&proposal.id);
+            if let Some(entry) = api.proposals.get_mut(&proposal.conversation_id)
+                && entry.proposal.id == proposal.id
+                && entry.status == ProposalStatus::Uploading
+            {
+                entry.proposal.direct = false;
+                entry.status = ProposalStatus::Failed { reason };
+                cx.notify();
+            }
+        });
+    }
+}
+
 pub fn hold_for_review(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
             if let Some(entry) = api.proposals.get_mut(conversation_id) {
                 entry.proposal.direct = false;
+                api.hub.hold(&entry.proposal.id);
                 cx.notify();
             }
         });
@@ -996,10 +1057,78 @@ mod tests {
     use std::sync::Arc;
 
     use gpui_kit::{AppContext as _, TestAppContext};
+    use mcp::{NewProposal, Proposal, ProposalFile};
     use store::Store;
 
-    use super::{agent_label, demo_port, handle, init, update_policy, watch};
+    use super::{
+        ProposalStatus, agent_label, begin_upload, demo_port, handle, init, proposal,
+        take_for_edit, update_policy, upload_failed, watch,
+    };
     use crate::app_state::{AppEvent, AppState, CaptionLine, Mode};
+
+    /// The demo's agent server answers from the network thread.
+    fn start_demo(store: Arc<Store>, cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| init(store, true, cx));
+    }
+
+    fn propose_file(cx: &mut TestAppContext) -> Proposal {
+        start_demo(Arc::new(Store::open_in_memory().unwrap()), cx);
+        let draft = cx.update(|cx| {
+            handle(cx)
+                .unwrap()
+                .read(cx)
+                .hub
+                .add_proposal(NewProposal {
+                    conversation_id: "c1".into(),
+                    files: vec![ProposalFile {
+                        name: "notes.md".into(),
+                        path: None,
+                        bytes: Arc::new(b"# Notes".to_vec()),
+                    }],
+                    ..Default::default()
+                })
+                .unwrap()
+        });
+        cx.run_until_parked();
+        draft
+    }
+
+    #[gpui_kit::test]
+    fn an_outdated_draft_can_still_be_edited_once(cx: &mut TestAppContext) {
+        let draft = propose_file(cx);
+        cx.update(|cx| super::user_sent("c1", cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let entry = proposal("c1", cx).unwrap();
+            assert!(matches!(entry.status, ProposalStatus::Stale { .. }));
+            assert_eq!(entry.proposal.files, draft.files);
+            assert!(take_for_edit(&draft, cx));
+            assert!(proposal("c1", cx).is_none());
+            assert!(!take_for_edit(&draft, cx));
+        });
+    }
+
+    /// The demo starts without write access, as after the user took it back.
+    #[gpui_kit::test]
+    fn a_failed_upload_keeps_the_draft_for_a_retry_or_an_edit(cx: &mut TestAppContext) {
+        let draft = propose_file(cx);
+        cx.update(|cx| {
+            assert!(begin_upload(&draft, cx).is_some());
+            assert!(begin_upload(&draft, cx).is_none(), "one upload at a time");
+            super::user_sent("c1", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let status = |cx: &gpui_kit::App| proposal("c1", cx).unwrap().status;
+            assert_eq!(status(cx), ProposalStatus::Uploading);
+            upload_failed(&draft, "offline".into(), cx);
+            assert!(matches!(status(cx), ProposalStatus::Failed { .. }));
+            assert!(begin_upload(&draft, cx).is_some());
+            upload_failed(&draft, "offline".into(), cx);
+            assert!(take_for_edit(&draft, cx));
+        });
+    }
 
     #[test]
     fn demo_port_is_free_unless_configured() {
@@ -1023,8 +1152,8 @@ mod tests {
     fn captions_of_a_watched_org_reach_the_hub_and_end_with_the_call(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
+        start_demo(store.clone(), cx);
         let app = cx.update(|cx| {
-            init(store.clone(), true, cx);
             update_policy(cx, |policy| policy.transcripts = true);
             let app = cx.new(|_| AppState::new(store, Mode::default()));
             watch(&app, cx);

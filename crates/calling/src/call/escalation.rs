@@ -236,7 +236,6 @@ pub(super) async fn answer_on_new_peer(
     hold: bool,
     camera_on: bool,
     camera: Option<&RtcVideoTrack>,
-    share: Option<&RtcVideoTrack>,
 ) -> Result<(PeerSession, AnsweredMedia)> {
     let session = open_peer(factory, grant, &options.relay_host, false)?;
     // Keep every video mid from the mixer offer (camera, gallery, share).
@@ -254,7 +253,8 @@ pub(super) async fn answer_on_new_peer(
         None,
         video,
         None,
-        share,
+        // The screen follows once this peer has a line for it.
+        None,
         camera_on,
         None,
         true,
@@ -297,7 +297,6 @@ async fn first_replacement_answer_preserves_meeting_hold_only_on_the_wire() {
             held,
             false,
             None,
-            None,
         )
         .await
         .unwrap();
@@ -322,6 +321,7 @@ pub(super) fn video_lines_from_answer(
     Some(VideoLines { camera, share })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn send_media_answer(
     session: &mut PeerSession,
     remote: &RemoteCall,
@@ -329,7 +329,8 @@ pub(super) async fn send_media_answer(
     reply_links: &BTreeMap<String, String>,
     answered: &AnsweredMedia,
     media_leg_id: &str,
-    sharing: bool,
+    sharing: ShareModality,
+    direct_share: Option<String>,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let url = reply_links
         .get("mediaAnswer")
@@ -348,7 +349,7 @@ pub(super) async fn send_media_answer(
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
         .await;
-    session.note_answer(tag, &response);
+    session.note_answer(tag, direct_share, &response);
     let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }
@@ -462,47 +463,49 @@ pub(super) fn tell_bound_camera(
     );
 }
 
-pub(super) fn tell_bound_share(
-    remote: &RemoteCall,
-    links: &BTreeMap<String, String>,
-    local_video: &LocalVideo,
-    requests: &mut DescriptionRequests,
-    timeline: &Timeline,
-) {
-    if !local_video.share_live() {
-        return;
-    }
-    tell_share_update(remote, links, local_video, requests, timeline);
-}
-
 /// Only a line we send on: Teams ends the call for a receive-only one.
 pub(super) fn tell_share_update(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
+    replace_existing: bool,
     requests: &mut DescriptionRequests,
     timeline: &Timeline,
-) {
-    match mixer_share_update(local_video) {
+) -> Option<u32> {
+    match mixer_share_update(local_video, replace_existing) {
         Some(description) => {
             tell_media_descriptions(remote, links, description, requests, timeline)
         }
-        None => timeline.record(
-            "updateMediaDescriptions skipped",
-            "the share line only receives",
-        ),
+        None => {
+            timeline.record(
+                "updateMediaDescriptions skipped",
+                "the share line only receives",
+            );
+            None
+        }
     }
 }
 
-pub(super) fn mixer_share_update(video: &LocalVideo) -> Option<MediaDescription> {
+pub(super) fn mixer_share_update(
+    video: &LocalVideo,
+    replace_existing: bool,
+) -> Option<MediaDescription> {
     video
         .share_sending()
-        .then(|| mixer_share_description(video))
+        .then(|| mixer_share_description(video, replace_existing))
 }
 
-pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {
+pub(super) fn mixer_share_description(
+    video: &LocalVideo,
+    replace_existing: bool,
+) -> MediaDescription {
     let mid = video.share_mid().unwrap_or_else(|| SHARE_MID.to_owned());
-    MediaDescription::share_line(mid, video.share_live())
+    let description = MediaDescription::share_line(mid, video.share_live());
+    if replace_existing {
+        description.with_replacement()
+    } else {
+        description
+    }
 }
 
 pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
@@ -671,8 +674,8 @@ pub(super) fn tell_media_descriptions(
     description: MediaDescription,
     requests: &mut DescriptionRequests,
     timeline: &Timeline,
-) {
-    send_media_descriptions(remote, links, description, 0, requests, timeline);
+) -> Option<u32> {
+    send_media_descriptions(remote, links, description, 0, requests, timeline)
 }
 
 pub(super) fn send_media_descriptions(
@@ -682,41 +685,18 @@ pub(super) fn send_media_descriptions(
     resends: u8,
     requests: &mut DescriptionRequests,
     timeline: &Timeline,
-) {
+) -> Option<u32> {
     let Some(url) = links.get("updateMediaDescriptions").cloned() else {
         timeline.record("updateMediaDescriptions skipped", "no link from the mixer");
-        return;
+        return None;
     };
-    let request_id = requests.next_for(&description.mid);
-    let retargets_before = requests.retargets();
-    let refusals = requests.refusals();
-    let signaling = remote.signaling.clone();
-    let timeline = timeline.clone();
-    tokio::spawn(async move {
-        let mid = description.mid.clone();
-        let sent = format!("{mid} {} request {request_id}", description.direction);
-        match signaling
-            .update_media_descriptions(&url, &[description], request_id)
-            .await
-        {
-            Ok(DescriptionsAnswer::Accepted) => {}
-            Ok(DescriptionsAnswer::EscalationInProgress) => {
-                timeline.record(
-                    "updateMediaDescriptions failed",
-                    format!("{sent}: 491 escalation in progress"),
-                );
-                let _ = refusals.send(Refusal {
-                    mid,
-                    request_id,
-                    resends,
-                    retargets_before,
-                });
-            }
-            Err(error) => {
-                timeline.record("updateMediaDescriptions failed", format!("{sent}: {error}"))
-            }
-        }
-    });
+    Some(requests.enqueue(
+        remote.signaling.clone(),
+        url,
+        description,
+        resends,
+        timeline.clone(),
+    ))
 }
 
 pub(super) fn attach_share_line(
@@ -826,7 +806,8 @@ pub(super) fn defer_to_new_peer(
     }
     match change {
         Change::Camera(true) => {
-            control.send(CallUpdate::Camera(true));
+            // A hold may have stopped the camera since the offer.
+            control.send(CallUpdate::Camera(local_video.camera_on()));
             deferred.push(change);
         }
         Change::Share(_) => deferred.push(change),
@@ -997,6 +978,7 @@ pub(super) fn camera_switch_failed(
 pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
     local_video.stop_share();
     local_video.forget_stopped_share_line();
+    local_video.align_non_sending_share_line();
 }
 
 pub(super) fn stop_removed_share(video: &mut LocalVideo) -> Option<String> {
@@ -1005,6 +987,32 @@ pub(super) fn stop_removed_share(video: &mut LocalVideo) -> Option<String> {
         return Some(SHARE_REFUSED_NOTICE.into());
     }
     None
+}
+
+/// Stops a direct 1:1 local share when a remote re-offer stops the share line
+/// (`port 0`) or flips an active sending share line to `recvonly`/`inactive`.
+pub(super) fn stop_direct_share_after_offer(
+    video: &mut LocalVideo,
+    was_sending: bool,
+    remote_took_over: bool,
+    remote_held: bool,
+) -> Option<ShareEnd> {
+    if !video.share_live() {
+        return None;
+    }
+    let line_gone = !video.has_share_line();
+    if !line_gone && (!was_sending || video.share_sending()) {
+        return None;
+    }
+    stop_unanswered_share(video);
+    // A hold also turns our line around, so it is not a takeover.
+    Some(if remote_held {
+        ShareEnd::Held
+    } else if was_sending && remote_took_over {
+        ShareEnd::Takeover(ShareStolenReason::RemotePresenter)
+    } else {
+        ShareEnd::Refusal(SHARE_REFUSED_NOTICE.into())
+    })
 }
 
 pub(super) fn finish_share_answer(
@@ -1016,7 +1024,9 @@ pub(super) fn finish_share_answer(
     if !from_mixer && let Some(notice) = stop_removed_share(video) {
         return Some(notice);
     }
-    let notice = if *change == Change::Share(true) && !from_mixer && !video.share_sending() {
+    // Resume offers a kept share again, and the answer can refuse it as well.
+    let offered = *change == Change::Share(true) || *change == Change::Resume && video.share_live();
+    let notice = if offered && !from_mixer && !video.share_sending() {
         SHARE_REFUSED_NOTICE.into()
     } else if let Err(error) = video.apply_pending_share_parameters() {
         timeline.record("share parameters failed", error.to_string());
@@ -1042,10 +1052,7 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
         Change::Share(true) => {
             stop_unanswered_share(local_video);
             clear_share(control);
-            control.send(CallUpdate::Notice(notice_with_detail(
-                SHARING_START_NOTICE,
-                "",
-            )));
+            control.send(CallUpdate::Notice(SHARE_REFUSED_NOTICE.into()));
         }
         Change::Share(false) | Change::IceRestart => {}
         Change::Hold { .. } | Change::Resume => {

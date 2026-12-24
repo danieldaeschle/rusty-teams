@@ -26,6 +26,7 @@ struct ChannelRow {
     channel: ChannelRecord,
     general: bool,
     hidden: bool,
+    threaded: bool,
     notifications: ChannelNotifications,
 }
 
@@ -72,7 +73,8 @@ impl Store {
                 "SELECT id, team_id, name, membership_type, last_message_at, unread,
                         COALESCE(channel_layout.general, name = ?1), COALESCE(channel_layout.hidden, 0),
                         COALESCE(channel_layout.notification_level, 'feed'),
-                        COALESCE(channel_layout.include_replies, 0)
+                        COALESCE(channel_layout.include_replies, 0),
+                        COALESCE(channel_layout.threaded, 0)
                  FROM channels LEFT JOIN channel_layout ON channel_layout.channel_id = channels.id",
             )?
             .query_map(params![GENERAL_FALLBACK_NAME], |row| {
@@ -84,6 +86,7 @@ impl Store {
                         level: ChannelNotificationLevel::from_key(&row.get::<_, String>(8)?),
                         include_replies: row.get(9)?,
                     },
+                    threaded: row.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -115,6 +118,7 @@ impl Store {
                 hidden: row.hidden,
                 rights: row.rights,
                 hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
                 notifications: HashMap::new(),
                 mentions: HashMap::new(),
             })
@@ -129,6 +133,9 @@ impl Store {
                 let team = &mut teams[index];
                 if row.hidden {
                     team.hidden_channel_ids.push(row.channel.id.clone());
+                }
+                if row.threaded {
+                    team.threaded_channel_ids.push(row.channel.id.clone());
                 }
                 if row.notifications != ChannelNotifications::default() {
                     team.notifications
@@ -166,8 +173,8 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             let mut tab_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
@@ -194,7 +201,8 @@ impl Store {
                         channel.hidden,
                         channel.notifications.level.key(),
                         channel.notifications.include_replies,
-                        channel.substrate_group_id
+                        channel.substrate_group_id,
+                        channel.threaded
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![

@@ -82,10 +82,15 @@ impl OutlookReminders {
     }
 
     pub fn allows(&self, event: &CalendarEvent, now: DateTime<Utc>) -> bool {
-        // Non-Outlook sources use the local Soon/Started phase only —
-        // Outlook ReminderView must not suppress them when the id is absent.
+        // Outlook ReminderView does not know the events of other calendars: their own reminders
+        // decide, the earliest one like the fire time of Outlook.
         if event.source != CalendarSource::Outlook {
-            return true;
+            return match event.reminders.iter().max() {
+                Some(minutes) => now >= event.start - Duration::minutes(i64::from(*minutes)),
+                // Google lists the calendar's defaults too, so none means turned off. For the
+                // others it only means that the event has no alarm of its own.
+                None => !event.sources.contains(&CalendarSource::Google),
+            };
         }
         let Some(known) = &self.known else {
             return true;
@@ -258,8 +263,35 @@ mod tests {
         let mut google = event("google-1");
         google.source = CalendarSource::Google;
         google.sources = vec![CalendarSource::Google];
+        google.reminders = vec![10];
         assert!(outlook.allows(&google, at(9, 40)));
         assert!(!outlook.allows(&event("missing-outlook"), at(9, 40)));
+    }
+
+    #[test]
+    fn a_google_event_follows_its_own_reminders() {
+        let outlook = OutlookReminders::default();
+        let mut google = event("google-1");
+        google.source = CalendarSource::Google;
+        google.sources = vec![CalendarSource::Google];
+        assert!(!outlook.allows(&google, at(9, 40)));
+        assert!(!outlook.allows(&google, at(9, 45)));
+        google.reminders = vec![0];
+        assert!(!outlook.allows(&google, at(9, 44)));
+        assert!(outlook.allows(&google, at(9, 45)));
+        google.reminders = vec![0, 30];
+        assert!(outlook.allows(&google, at(9, 40)));
+    }
+
+    #[test]
+    fn a_caldav_event_without_an_alarm_still_reminds() {
+        let outlook = OutlookReminders::default();
+        let mut caldav = event("caldav-1");
+        caldav.source = CalendarSource::CalDav;
+        caldav.sources = vec![CalendarSource::CalDav];
+        assert!(outlook.allows(&caldav, at(9, 40)));
+        caldav.reminders = vec![0];
+        assert!(!outlook.allows(&caldav, at(9, 40)));
     }
 
     #[test]

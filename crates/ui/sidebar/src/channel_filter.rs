@@ -75,6 +75,7 @@ mod tests {
             hidden: true,
             rights: TeamRights::default(),
             hidden_channel_ids: vec!["c2".to_owned()],
+            threaded_channel_ids: Vec::new(),
             notifications: HashMap::new(),
             mentions: HashMap::new(),
         }
@@ -92,6 +93,18 @@ mod tests {
                 (entry.team.name.clone(), channels)
             })
             .collect()
+    }
+
+    #[test]
+    fn filtering_keeps_which_channels_are_threads() {
+        let mut entry = team("Platform", vec![channel("c1", "General", true)]);
+        entry.threaded_channel_ids = vec!["c1".to_owned()];
+        let filter = ChannelFilter {
+            unread_only: true,
+            ..Default::default()
+        };
+        let filtered = filter.apply(&[entry]);
+        assert_eq!(filtered[0].threaded_channel_ids, ["c1"]);
     }
 
     #[test]

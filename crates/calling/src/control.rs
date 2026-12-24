@@ -49,6 +49,9 @@ pub enum CallCommand {
         generation: u64,
     },
     StopShare,
+    /// The capture of this generation ended by itself. Unlike `StopShare` it cannot be asked to
+    /// try again later.
+    ShareLost(u64),
     SetShareSound(bool),
     SetShareMotion(bool),
     SetShareStandout(bool),
@@ -301,6 +304,16 @@ impl CallControl {
         self.deferred.push(command);
     }
 
+    /// Drops a share the call loop queued for itself. What the user asked for since stays.
+    pub(crate) fn forget_deferred_share(&mut self) {
+        self.deferred.retain(|command| {
+            !matches!(
+                command,
+                CallCommand::StartShare(_) | CallCommand::StartPortalShare(_)
+            )
+        });
+    }
+
     /// Looks at the commands still in the channel without losing their order.
     fn take_waiting(&mut self) {
         while let Ok(command) = self.commands.try_recv() {
@@ -379,6 +392,13 @@ impl CallControl {
             }
         }
         muted
+    }
+
+    /// The user has clicked Hold, but the call loop is still busy with something else.
+    pub(crate) fn hold_waits(&mut self) -> bool {
+        self.take_waiting();
+        let mut waiting = self.deferred.iter().chain(&self.seen);
+        waiting.any(|command| *command == CallCommand::Hold(true))
     }
 
     /// A Resume answer can win the select against an already queued switch.
@@ -476,6 +496,48 @@ impl CallControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hold_that_waits_counts_but_a_mute_or_resume_does_not() {
+        let (handle, mut control) = call_channel();
+        let send = |command| handle.commands.send(command).unwrap();
+        send(CallCommand::Mute(MuteCommand::Mute));
+        send(CallCommand::Hold(false));
+        assert!(!control.hold_waits());
+        send(CallCommand::Hold(true));
+        assert!(control.hold_waits());
+        for _ in 0..3 {
+            assert!(control.hold_waits(), "looking does not take it");
+            control.try_recv_command().unwrap();
+        }
+        assert!(!control.hold_waits());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_share_leaves_what_the_user_asks_for_next() {
+        let source = |id| ShareSource {
+            id,
+            kind: crate::screen::ShareKind::Screen,
+            title: String::new(),
+        };
+        let (handle, mut control) = call_channel();
+        control.defer(CallCommand::StartShare(source(1)));
+        control.defer(CallCommand::SetCamera(true));
+        handle
+            .commands
+            .send(CallCommand::StartShare(source(2)))
+            .unwrap();
+        control.forget_deferred_share();
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::SetCamera(true)),
+            "only the share goes"
+        );
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::StartShare(source(2)))
+        );
+    }
 
     #[test]
     fn setup_takes_the_latest_background_without_reordering_other_commands() {

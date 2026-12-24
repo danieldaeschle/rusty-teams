@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
+use crate::external_browser;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::settings_rows::{ROW_INSET, caption, control_row, text_button, toggle_row};
@@ -194,7 +195,7 @@ impl HelpView {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
@@ -217,7 +218,7 @@ impl HelpView {
                     .w_full()
                     .min_w(px(0.))
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .line_height(px(18.))
                     .text_color(theme::text_muted())
                     .whitespace_normal()
@@ -260,7 +261,7 @@ impl HelpView {
                                 div()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(entry.name.clone()),
@@ -304,7 +305,7 @@ impl HelpView {
                     }))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(label),
                     )
@@ -320,7 +321,7 @@ impl HelpView {
                     div()
                         .px(px(ROW_INSET))
                         .py(px(8.))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("settings.help.packages_empty")),
                 )
@@ -343,7 +344,7 @@ impl HelpView {
                 div()
                     .w_full()
                     .min_w(px(0.))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .whitespace_normal()
                     .child(render_blocks(&blocks, "settings-help-preview", false, cx))
@@ -353,7 +354,7 @@ impl HelpView {
                 .w_full()
                 .min_w(px(0.))
                 .font_family(cx.theme().mono_font_family.clone())
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .line_height(px(18.))
                 .text_color(theme::text_muted())
                 .whitespace_normal()
@@ -385,7 +386,7 @@ impl HelpView {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child(preview.name.clone()),
@@ -395,7 +396,7 @@ impl HelpView {
                 column.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("settings.help.preview_truncated")),
                 )
@@ -421,6 +422,7 @@ impl HelpView {
         let create_app = self.app.clone();
         let issue_app = self.app.clone();
         let logs_app = self.app.clone();
+        let notice_app = self.app.clone();
         v_flex()
             .w_full()
             .gap(px(4.))
@@ -504,7 +506,7 @@ impl HelpView {
             .child(caption(tr("settings.help.caption_actions")))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .pb(px(8.))
                     .px(px(ROW_INSET))
@@ -558,6 +560,17 @@ impl HelpView {
                 text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, cx| {
                     logs_app.update(cx, |state, cx| state.open_logs_folder(cx));
                 }),
+            ))
+            .child(control_row(
+                tr("settings.help.third_party"),
+                tr("settings.help.third_party_detail"),
+                text_button("settings-help-third-party", tr("common.open")).on_click(
+                    move |_, _, cx| {
+                        let browser = external_browser::load(&notice_app.read(cx).store);
+                        let url = app_base::version::third_party_notice_url();
+                        external_browser::open_url_for_browser(cx, &browser, &url);
+                    },
+                ),
             ))
     }
 }

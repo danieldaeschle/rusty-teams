@@ -36,6 +36,7 @@ pub(super) async fn on_stats(
         timeline.record("camera effects failed", "segmentation model did not load");
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
+    commands::retry_share_continue(s, options, live, control, timeline);
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
     if speaking != s.speaking_sources {
@@ -379,7 +380,7 @@ pub(super) fn refresh_devices(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
     notification: Option<&[String]>,
 ) -> bool {
@@ -459,11 +460,13 @@ pub(super) fn refresh_devices(
     if ((resuming || input_changed) && s.software_audio.is_some())
         || (resuming && wanted.is_some() && !s.mic.pending())
     {
+        let on_hold = s.direct_hold(control);
         sync_software_audio(
             &s.factory,
             options,
             &s.input,
             resuming || s.muted || s.local_hold,
+            on_hold,
             s.remote_audio.clone(),
             &s.current.peer,
             &s.track,
@@ -548,34 +551,16 @@ pub(super) async fn on_next_peer_timeout(
             control.send(CallUpdate::Camera(false));
         }
         if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
-            sync_software_audio(
-                &s.factory,
-                options,
-                &s.input,
-                s.muted || s.local_hold,
-                s.remote_audio.clone(),
-                &s.current.peer,
-                &s.track,
-                software_wanted(
-                    s.mic_settings,
-                    s.share_sound_wanted,
-                    &s.local_video,
-                    live.audio.as_ref(),
-                ),
-                false,
-                &mut s.software_audio,
-                control,
-                timeline,
-            );
+            sync_share_software_audio(s, options, live, control, timeline);
         }
         s.portal_pending = None;
-        settle_failed_escalation(
-            pending.offered.is_none(),
-            s.layout,
-            &mut s.negotiator,
-            &mut s.deferred_changes,
-            &mut s.local_video,
+        super::signaling_loop::settle_failed_drive_escalation(
+            s,
+            options,
+            live,
             control,
+            timeline,
+            pending.offered.is_none(),
         );
         timeline.record(
             "escalation failed",
@@ -618,7 +603,14 @@ pub(super) async fn on_glare(
     }
     if s.same_peer.is_some() || s.next.is_some() {
         timeline.record("glare", "another change took over, ours is dropped");
-        undo_change(resend.change, &mut s.local_video, control);
+        super::signaling_loop::undo_drive_change(
+            s,
+            options,
+            live,
+            control,
+            timeline,
+            resend.change,
+        );
     } else if s.is_meeting
         && s.meeting_hold.requested.is_some()
         && matches!(resend.change, Change::Hold { .. } | Change::Resume)
@@ -649,11 +641,18 @@ pub(super) async fn on_glare(
             .await;
             if pending.is_none() {
                 s.start_camera_pending = false;
-                drop_local_media(&mut s.local_video, control);
+                super::signaling_loop::drop_drive_local_media(s, options, live, control, timeline);
             }
             s.next = pending.or(s.next.take());
         } else {
-            undo_change(resend.change, &mut s.local_video, control);
+            super::signaling_loop::undo_drive_change(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                resend.change,
+            );
         }
     } else {
         let (hold, camera) = match resend.change {
@@ -675,8 +674,8 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
-            (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
-                .then_some(CancellableOffer::MeetingHold(control)),
+            matches!(resend.change, Change::Hold { .. } | Change::Resume)
+                .then(|| hold_offer(s.is_meeting, control)),
         )
         .await
         {
@@ -700,7 +699,14 @@ pub(super) async fn on_glare(
             }
             Err(error) => {
                 timeline.record("offer after glare failed", error.to_string());
-                undo_change(resend.change, &mut s.local_video, control);
+                super::signaling_loop::undo_drive_change(
+                    s,
+                    options,
+                    live,
+                    control,
+                    timeline,
+                    resend.change,
+                );
             }
         }
     }
@@ -755,7 +761,14 @@ pub(super) async fn on_same_peer_grace(
         s.negotiator.same_peer_offer_failed();
         rollback_offer(&s.current.peer).await;
         if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
-            undo_change(pending.change, &mut s.local_video, control);
+            super::signaling_loop::undo_drive_change(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                pending.change,
+            );
         }
     }
 

@@ -39,7 +39,34 @@ pub struct ChatFolder {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
+    pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
+}
+
+/// The sorts Teams offers for Favorites and custom sections (section menu > Sort).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderSort {
+    Custom,
+    MostRecent,
+}
+
+impl FolderSort {
+    pub fn server_value(self) -> &'static str {
+        match self {
+            FolderSort::Custom => "UserDefinedCustomOrder",
+            FolderSort::MostRecent => "MostRecent",
+        }
+    }
+
+    /// Teams remaps `UnreadThenMostRecent` to `MostRecent`; a missing or unknown value falls back
+    /// to Teams' default for the folder: custom order for Favorites and custom sections.
+    pub fn of(sort_type: Option<&str>) -> FolderSort {
+        match sort_type {
+            Some("MostRecent" | "UnreadThenMostRecent") => FolderSort::MostRecent,
+            _ => FolderSort::Custom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +84,10 @@ pub enum FolderChange {
     Move {
         folder_id: String,
         target_folder_id: String,
+    },
+    Sort {
+        folder_id: String,
+        sort: FolderSort,
     },
 }
 
@@ -399,6 +430,11 @@ impl FolderSource for ChatsvcFolderSource {
                     folder_id,
                     target_folder_id,
                 } => self.pins.move_folder(folder_id, target_folder_id).await?,
+                FolderChange::Sort { folder_id, sort } => {
+                    self.pins
+                        .set_folder_sort(folder_id, sort.server_value())
+                        .await?
+                }
             };
             Ok(convert(folders))
         })
@@ -420,6 +456,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
                 chatsvc::FolderKind::Muted => FolderKind::Muted,
             },
             expanded: folder.expanded,
+            sort_type: folder.sort_type,
             conversation_ids: folder.conversation_ids,
         })
         .collect()
@@ -527,6 +564,7 @@ fn layout_record(
                 general: channel.general,
                 hidden: channel.hidden,
                 substrate_group_id: channel.substrate_group_id,
+                threaded: channel.threaded,
                 tabs: channel
                     .tabs
                     .into_iter()
@@ -569,6 +607,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         }
         .to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
     }
 }
@@ -585,6 +624,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
             _ => FolderKind::UserCreated,
         },
         expanded: record.expanded,
+        sort_type: record.sort_type,
         conversation_ids: record.conversation_ids,
     }
 }
@@ -972,7 +1012,24 @@ mod tests {
             tabs: Vec::new(),
             notifications,
             followed,
+            threaded: false,
         }
+    }
+
+    #[test]
+    fn a_threads_channel_stays_one_on_its_way_to_the_store() {
+        let mut threads = channel(None, false);
+        threads.threaded = true;
+        let team = chatsvc::TeamLayout {
+            team_id: "t".into(),
+            group_id: None,
+            hidden: false,
+            rights: Default::default(),
+            channels: vec![threads, channel(None, false)],
+        };
+        let record = layout_record(team, &HashMap::new());
+        let flags: Vec<bool> = record.channels.iter().map(|c| c.threaded).collect();
+        assert_eq!(flags, [true, false]);
     }
 
     fn level(level: ChannelNotificationLevel, include_replies: bool) -> ChannelNotifications {

@@ -15,7 +15,7 @@ use gpui_kit::*;
 use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
-use crate::emoticons::emoji_presentation;
+use crate::emoticons::picture;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
 use crate::i18n::tr;
 use crate::post_follow::follow_label;
@@ -105,7 +105,7 @@ pub(super) fn reaction_button(menu: &MessageMenu, glyph: &str, index: usize) -> 
         .text_size(px(17.))
         .font_family(theme::EMOJI_FONT_FAMILY)
         .when(selected, |button| button.bg(theme::reaction_on_own()))
-        .child(emoji_presentation(glyph))
+        .child(picture(glyph, 18.))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             react(&picked, window, cx);
@@ -292,7 +292,7 @@ impl MenuActions {
                     .on_click(move |_, window, cx| reply(window, cx)),
             );
         }
-        if right_click && !self.delegate.is_empty() {
+        if right_click && self.manage_agents.is_some() {
             let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
             popup = popup.submenu_with_icon(
                 Some(IconName::Bot.into()),
@@ -544,7 +544,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
                 .into_any_element(),
         );
     }
-    if !menu.delegate.is_empty() {
+    if menu.manage_agents.is_some() {
         children.push(delegate_button(&menu, cx));
     }
     children.push(more_button(&menu, cx));

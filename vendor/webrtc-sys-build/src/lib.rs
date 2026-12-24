@@ -30,7 +30,20 @@ use sha2::{Digest, Sha256};
 
 pub const SCRATH_PATH: &str = "livekit_webrtc";
 pub const WEBRTC_TAG: &str = "webrtc-89d790b";
-pub const IGNORE_DEFINES: [&str; 2] = ["CR_CLANG_REVISION", "CR_XCODE_VERSION"];
+/// Preprocessor defines stripped from `webrtc.ninja` / `desktop_capture.ninja`.
+///
+/// `_HAS_EXCEPTIONS` is stripped because prebuilt Windows `webrtc.lib` is built
+/// with `-D_HAS_EXCEPTIONS=0`, while `webrtc-sys` compiles with `/EHsc` and
+/// throws `std::runtime_error(std::string)` across `cxx`. Under MSVC STL with
+/// `_HAS_EXCEPTIONS=0`, `std::exception` aliases `stdext::exception` (16 bytes,
+/// storing a non-owning pointer to the temporary string's buffer instead of
+/// copying it), which causes a use-after-free in `cxx`'s `catch` handler and
+/// violates ODR against `cxx.cc` (compiled with `_HAS_EXCEPTIONS=1`, 24 bytes).
+pub const IGNORE_DEFINES: [&str; 3] = [
+    "CR_CLANG_REVISION",
+    "CR_XCODE_VERSION",
+    "_HAS_EXCEPTIONS",
+];
 
 /// Name of the stamp file written inside a verified extraction. It records the
 /// SHA-256 of the archive it came from, so a shared cache is only reused when it

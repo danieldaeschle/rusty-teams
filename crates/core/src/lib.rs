@@ -23,6 +23,7 @@ mod chat_send;
 mod chat_settings_sync;
 mod cloud_files;
 mod code_languages;
+mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod default_reactions;
@@ -97,8 +98,8 @@ pub use announcement::{
     TeamsBannerImage, teams_theme,
 };
 pub use avatars::{
-    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, chat_picture_key, prepare_group_picture,
-    team_avatar_key,
+    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
+    prepare_group_picture, team_avatar_key,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
@@ -136,8 +137,8 @@ pub use chatsvc::{
 };
 pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
 pub use chatsvc::{
-    CallDirection, CallLogEntry, CallOutcome, ChatApp, ForcedAvailability, ForcedKind,
-    ForwardResult, Gif, PinnedMessage, PostFollowState, PresenceStatus, SavedMessage,
+    CallDirection, CallLogEntry, CallOutcome, ChatApp, ComposeDraft, DraftList, ForcedAvailability,
+    ForcedKind, ForwardResult, Gif, PinnedMessage, PostFollowState, PresenceStatus, SavedMessage,
     ScheduledDraft, StatusNote, WindowDirection, WorkLocation, WorkLocationKind,
     WorkLocationSource,
 };
@@ -148,6 +149,7 @@ pub use chatsvc::{
     parse_language_settings, target_patch,
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
+pub use compose_drafts::{ComposeContent, compose_content, compose_draft_record};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
@@ -165,7 +167,7 @@ pub use error::{Error, Result};
 pub use events::CoreEvent;
 pub use external_image::external_image_url;
 pub use folders::{
-    BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSource,
+    BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSort, FolderSource,
     store_section_settings, stored_section_settings,
 };
 pub use forwarded::{
@@ -187,7 +189,7 @@ pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_t
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
     ChatMeeting, MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    meeting_link_in_html, parse_meeting_link,
+    meeting_link_in_html, opened_meeting_link, parse_meeting_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};
 pub use message_link::{
@@ -228,7 +230,7 @@ pub use stored::{
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
 pub use teams_quote::chatsvc_kept_html;
-pub use time_zone::local_time;
+pub use time_zone::{local_time, utc_from_zone};
 pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,
     offered_language,

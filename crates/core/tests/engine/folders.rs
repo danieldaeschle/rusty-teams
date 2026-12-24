@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use store::{ChannelLayoutRecord, ChannelRecord, ChannelTabRecord, TeamLayoutRecord, TeamRecord};
 use teams_core::{
     BoxFuture, ChannelPrivacy, ChatFolder, ChatSection, ChatSectionSettings, CoreEvent, Error,
-    FolderChange, FolderKind, FolderSource, Result, SyncConfig, SyncEngine,
+    FolderChange, FolderKind, FolderSort, FolderSource, Result, SyncConfig, SyncEngine,
 };
 
 use super::common::*;
@@ -42,6 +42,7 @@ impl FakeFolders {
             name: id.to_owned(),
             kind,
             expanded: true,
+            sort_type: None,
             conversation_ids: ids(items),
         };
         Arc::new(FakeFolders {
@@ -234,6 +235,7 @@ impl FolderSource for FakeFolders {
                     name,
                     kind: FolderKind::UserCreated,
                     expanded: true,
+                    sort_type: None,
                     conversation_ids: Vec::new(),
                 }),
                 FolderChange::Rename { folder_id, name } => {
@@ -257,6 +259,13 @@ impl FolderSource for FakeFolders {
                         .position(|folder| folder.id == target_folder_id)
                         .unwrap();
                     state.swap(source, target);
+                }
+                FolderChange::Sort { folder_id, sort } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .sort_type = Some(sort.server_value().to_owned());
                 }
             }
             Ok(state.clone())
@@ -478,6 +487,51 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     assert_eq!(source.calls.lock().unwrap().len(), 4);
 }
 #[tokio::test]
+async fn folder_sort_is_cached_and_announced() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let mut events = engine.subscribe();
+
+    engine
+        .change_folders(FolderChange::Sort {
+            folder_id: "work".into(),
+            sort: FolderSort::MostRecent,
+        })
+        .await
+        .unwrap();
+
+    let folders = engine.chat_folders().unwrap();
+    assert_eq!(folders[1].sort_type.as_deref(), Some("MostRecent"));
+    assert_eq!(
+        FolderSort::of(folders[1].sort_type.as_deref()),
+        FolderSort::MostRecent
+    );
+    assert_eq!(
+        FolderSort::of(folders[0].sort_type.as_deref()),
+        FolderSort::Custom
+    );
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+}
+
+#[test]
+fn folder_sort_reads_teams_values_and_remaps_unread_first() {
+    assert_eq!(FolderSort::of(None), FolderSort::Custom);
+    assert_eq!(
+        FolderSort::of(Some("UserDefinedCustomOrder")),
+        FolderSort::Custom
+    );
+    assert_eq!(FolderSort::of(Some("MostRecent")), FolderSort::MostRecent);
+    assert_eq!(
+        FolderSort::of(Some("UnreadThenMostRecent")),
+        FolderSort::MostRecent
+    );
+    assert_eq!(FolderSort::of(Some("NameAlphabetical")), FolderSort::Custom);
+    assert_eq!(FolderSort::of(Some("UnreadOnly")), FolderSort::Custom);
+}
+
+#[tokio::test]
 async fn a_section_created_during_a_slow_folder_read_survives_it() {
     let fake = Arc::new(Fake::default());
     let source = FakeFolders::new();
@@ -516,6 +570,7 @@ const SECRET: &str = "19:secret@thread.tacv2";
 fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
     let channel = |channel_id: &str, general: bool, hidden: bool| ChannelLayoutRecord {
         substrate_group_id: None,
+        threaded: false,
         channel_id: channel_id.into(),
         general,
         hidden,
@@ -599,6 +654,7 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: true,
@@ -670,6 +726,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -722,6 +779,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -974,6 +1032,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: "alpha-general".into(),
             general: true,
             hidden: false,
