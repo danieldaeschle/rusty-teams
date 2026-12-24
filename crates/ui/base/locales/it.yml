@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Tutti"
   channel: "Canale"
+  clear: "Cancella"
   clear_all: "Cancella tutto"
+  from_day: "Dal"
   hide_apps: "Nascondi app e bot"
   in: "In"
   messages: "Messaggi"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Altre persone"
   no_results: "Impossibile trovare risultati per '%{term}'"
   person: "Persona"
+  select_date: "Seleziona una data"
+  to_day: "Al"
   type: "Tipo"
 settings:
   search:

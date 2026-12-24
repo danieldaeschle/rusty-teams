@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Tümü"
   channel: "Kanal"
+  clear: "Temizle"
   clear_all: "Tümünü temizle"
+  from_day: "Başlangıç"
   hide_apps: "Uygulamaları ve robotları gizle"
   in: "Konumu"
   messages: "Mesajlar"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Diğer kişiler"
   no_results: "'%{term}' için hiçbir sonuç bulunamadı"
   person: "Kişi"
+  select_date: "Tarih seçin"
+  to_day: "Bitiş"
   type: "Tür"
 settings:
   search:

@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Tout"
   channel: "Canal"
+  clear: "Effacer"
   clear_all: "Effacer tout"
+  from_day: "Du"
   hide_apps: "Masquer des applications et des robots"
   in: "Dans"
   messages: "Messages"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Plus de personnes"
   no_results: "Aucun résultat pour « %{term} »"
   person: "Personne"
+  select_date: "Sélectionner une date"
+  to_day: "Au"
   type: "Type"
 settings:
   search:

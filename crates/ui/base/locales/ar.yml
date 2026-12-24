@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "الكل"
   channel: "قناة"
+  clear: "مسح"
   clear_all: "إلغاء تحديد الكل"
+  from_day: "من"
   hide_apps: "إخفاء التطبيقات والروبوتات"
   in: "في"
   messages: "الرسائل"
@@ -62,6 +64,8 @@ search_page:
   more_people: "مزيد من الأشخاص"
   no_results: "تعذر العثور على أي نتائج لـ '%{term}'"
   person: "شخص"
+  select_date: "حدد تاريخًا"
+  to_day: "إلى"
   type: "النوع"
 settings:
   search:

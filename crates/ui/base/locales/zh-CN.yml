@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "全部"
   channel: "频道"
+  clear: "清除"
   clear_all: "全部清除"
+  from_day: "开始日期"
   hide_apps: "隐藏应用和自动程序"
   in: "在"
   messages: "消息"
@@ -62,6 +64,8 @@ search_page:
   more_people: "更多人员"
   no_results: "找不到 '%{term}' 的任何结果"
   person: "人员"
+  select_date: "选择日期"
+  to_day: "结束日期"
   type: "类型"
 settings:
   search:

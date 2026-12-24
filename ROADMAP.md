@@ -146,7 +146,7 @@ Feature parity with the Microsoft Teams desktop client.
 |---|---|---|
 | Ctrl+K switcher over chats, channels, people | Done |  |
 | Search dropdown with people, suggestions and the sections of Teams | Done | Recent searches come from Teams; meetings are missing |
-| Search results page with tabs and filters | Partial | All, Messages, Files, People, Channels, Group chats. Messages by type, place, person, date, mentions, attachments. Missing: Meetings and Images tabs, own dates, "Hide apps & bots", the `from:` chip (#1294) |
+| Search results page with tabs and filters | Partial | All, Messages, Files, People, Channels, Group chats. Messages by type, place, person, date (four ranges, or own dates from a From and a To field, as in Find in chat), mentions, attachments, without apps and bots. Missing: Meetings and Images tabs (#1294) |
 | Full-text search over cached messages | Done |  |
 | Jump to a message from search | Done |  |
 | Server search over the full history like Teams | Done | Ctrl+K palette and the title bar search dropdown merge Substrate hits (typeahead, people, messages) with the local index; Find in chat and channel query the server |
