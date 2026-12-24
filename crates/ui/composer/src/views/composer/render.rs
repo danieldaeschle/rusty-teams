@@ -956,8 +956,8 @@ impl Render for Composer {
             }))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.table_picker.take().is_some()
-                    || this.close_format_menu(cx)
                     || this.table_menu.take().is_some()
+                    || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {

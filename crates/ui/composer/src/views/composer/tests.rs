@@ -5705,6 +5705,29 @@ two https://c.d"
         assert_eq!(open, OpenMenus::default());
     }
 
+    /// A table menu left behind unseen would take the next Enter and delete a column.
+    #[gpui_kit::test]
+    fn escape_closes_a_table_menu_before_the_more_options_around_it(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+        use super::super::table::{TableLineMenu, TableMenu};
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_format_bar(true, cx);
+            composer.focus(window, cx);
+            composer.format_overflow = true;
+            composer.table_menu = Some(TableMenu::new(TableLineMenu::Remove));
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert!(open.table_menu.is_none() && open.format_overflow);
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert_eq!(open, OpenMenus::default());
+    }
+
     #[gpui_kit::test]
     fn a_second_click_on_the_link_button_closes_its_field(cx: &mut TestAppContext) {
         let (handle, composer) = placed_composer(true, cx);
