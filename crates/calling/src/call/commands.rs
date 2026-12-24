@@ -200,6 +200,30 @@ async fn offer_hold(
     DriveStep::Stay
 }
 
+/// The capture is gone, so the share ends here at once. The drive loop tells the other side as soon
+/// as the running change is through.
+fn lose_share_during_change(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    s.local_video.stop_share();
+    // The start that is still open must neither go out again nor count as refused.
+    s.glare_resend
+        .take_if(|retry| retry.change == Change::Share(true));
+    if let Some(start) = s
+        .same_peer
+        .as_mut()
+        .filter(|offer| offer.change == Change::Share(true))
+    {
+        start.change = Change::Share(false);
+    }
+    end_share(s, options, live, control, timeline, ShareEnd::Stop);
+    s.deferred_changes.push(Change::Share(false));
+}
+
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
     if let Err(error) = on_heap(|| try_offer_share_stop(s, timeline, None)).await {
         timeline.record("share offer failed", error.to_string());
@@ -751,7 +775,11 @@ pub(super) async fn on_command(
             } else if s.next.is_some() {
                 s.share_pending = Some(source);
                 control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
-            } else if direct && s.local_video.share_sending() {
+            } else if direct
+                && s.local_video.share_sending()
+                && !s.deferred_changes.contains(&Change::Share(false))
+            {
+                // While a stop waits, the running change may already withdraw this line.
                 match s.local_video.start_share(&source) {
                     Ok(()) => announce_share(control, &source),
                     Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
@@ -896,7 +924,10 @@ pub(super) async fn on_command(
                 sync_share_software_audio(s, options, live, control, timeline);
             }
         }
-        Some(CallCommand::StopShare) => {
+        Some(CallCommand::ShareLost(generation))
+            if generation != s.local_video.share_generation() => {}
+        Some(command @ (CallCommand::StopShare | CallCommand::ShareLost(_))) => {
+            let lost = matches!(command, CallCommand::ShareLost(_));
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
             s.share_pending = None;
             s.portal_pending = None;
@@ -917,13 +948,26 @@ pub(super) async fn on_command(
                 && s.local_video.sharing()
                 && (s.same_peer.is_some() || s.glare_resend.is_some())
             {
-                control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                if lost {
+                    lose_share_during_change(s, options, live, control, timeline);
+                } else {
+                    control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                }
             } else if direct && s.local_video.sharing() {
                 s.local_video.stop_share();
                 end_share(s, options, live, control, timeline, ShareEnd::Stop);
                 on_heap(|| offer_share_stop(s, timeline)).await;
             } else if s.local_video.sharing() {
                 stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
+                // The server moves this call to the mixer. If that fails, the direct peer still
+                // has our line; a move that works clears this again.
+                if s.layout == Layout::OneToOne
+                    && s.next
+                        .as_ref()
+                        .is_some_and(|next| next.offered.is_none() && !next.recovery)
+                {
+                    s.deferred_changes.push(Change::Share(false));
+                }
             }
         }
         Some(CallCommand::SetShareSound(on)) => {

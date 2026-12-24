@@ -734,7 +734,9 @@ async fn speak_until_hangup(
                         control.send(CallUpdate::ShareSound(true));
                     }
                 }
-                Some(CallCommand::StopShare) => control.send(CallUpdate::LocalShare(None)),
+                Some(CallCommand::StopShare | CallCommand::ShareLost(_)) => {
+                    control.send(CallUpdate::LocalShare(None))
+                }
                 Some(CallCommand::SetShareSound(on)) => share_sound = on,
                 Some(CallCommand::SetHand(raised)) => {
                     set_demo_hand(&mut roster, DEMO_OWN_MRI, raised);

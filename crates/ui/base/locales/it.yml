@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} disconnesso. Ora in uso: %{detail2}."
     stop_reason_macos: "macOS ha interrotto l'acquisizione"
     stop_reason_system: "il sistema ha interrotto l'acquisizione"
+    stop_reason_no_picture: "il sistema non ha fornito alcuna immagine"
   page:
     title: Chiamate
     history: Cronologia

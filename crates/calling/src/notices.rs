@@ -69,6 +69,7 @@ pub const DEVICE_DISCONNECTED_USING_NOTICE: &str = "calls.notice.device_disconne
 /// Details of a screen share stop. They are catalog keys, resolved when the notice is shown.
 pub const STOP_REASON_MACOS: &str = "calls.notice.stop_reason_macos";
 pub const STOP_REASON_SYSTEM: &str = "calls.notice.stop_reason_system";
+pub const STOP_REASON_NO_PICTURE: &str = "calls.notice.stop_reason_no_picture";
 
 /// Two details after the key: `detail` then `detail2` in the catalog text.
 pub fn notice_with_two_details(
