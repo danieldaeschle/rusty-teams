@@ -393,6 +393,8 @@ pub struct AppState {
     personal_call_stop: Option<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
+    #[cfg(test)]
+    pub(crate) next_meeting_lookup: Option<crate::call::join::MeetingLookup>,
     pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
@@ -711,6 +713,8 @@ impl AppState {
             personal_call_stop: None,
             #[cfg(test)]
             next_demo_call: None,
+            #[cfg(test)]
+            next_meeting_lookup: None,
             call_presence: None,
             system_mic: Default::default(),
             call_count: 0,
