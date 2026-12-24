@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: 搜索表情符号
   search_gifs: 搜索 GIF
   search_stickers: 搜索贴纸
+  edit_sticker: "编辑贴纸"
+  sticker_failed: "无法加载图片"
+  caption: "说明文字"
+  caption_top: "顶部文字"
+  caption_bottom: "底部文字"
   results: 结果
   no_emoji_found: 未找到表情符号
   no_emoji_results: "未找到与“%{query}”匹配的表情符号"

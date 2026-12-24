@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Search emoji
   search_gifs: Search GIFs
   search_stickers: Search stickers
+  edit_sticker: "Edit sticker"
+  sticker_failed: "Failed to load image"
+  caption: "Caption"
+  caption_top: "Top caption"
+  caption_bottom: "Bottom caption"
   results: Results
   no_emoji_found: No emoji found
   no_emoji_results: "No emojis for \"%{query}\""

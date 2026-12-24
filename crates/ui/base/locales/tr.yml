@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Emoji ara
   search_gifs: GIF ara
   search_stickers: Çıkartma ara
+  edit_sticker: "Çıkartmayı düzenle"
+  sticker_failed: "Resim yüklenemedi"
+  caption: "Açıklama"
+  caption_top: "Üst açıklama"
+  caption_bottom: "Alt açıklama"
   results: Sonuçlar
   no_emoji_found: Emoji bulunamadı
   no_emoji_results: "\"%{query}\" için emoji yok"

@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Пошук емодзі
   search_gifs: Пошук GIF
   search_stickers: Пошук стікерів
+  edit_sticker: "Редагувати стікер"
+  sticker_failed: "Не вдалося завантажити зображення"
+  caption: "Підпис"
+  caption_top: "Верхній підпис"
+  caption_bottom: "Нижній підпис"
   results: Результати
   no_emoji_found: Емодзі не знайдено
   no_emoji_results: "Немає емодзі за запитом «%{query}»"

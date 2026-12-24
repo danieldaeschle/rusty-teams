@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Emoji suchen
   search_gifs: GIFs suchen
   search_stickers: Sticker suchen
+  edit_sticker: "Sticker bearbeiten"
+  sticker_failed: "Bild konnte nicht geladen werden"
+  caption: "Beschriftung"
+  caption_top: "Text oben"
+  caption_bottom: "Text unten"
   results: Ergebnisse
   no_emoji_found: Keine Emojis gefunden
   no_emoji_results: "Keine Emojis zu \"%{query}\""

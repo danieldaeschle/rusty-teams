@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: بحث عن رمز تعبيري
   search_gifs: بحث عن GIFs
   search_stickers: بحث عن ملصقات
+  edit_sticker: "تحرير الملصق"
+  sticker_failed: "تعذّر تحميل الصورة"
+  caption: "التسمية التوضيحية"
+  caption_top: "النص العلوي"
+  caption_bottom: "النص السفلي"
   results: نتائج
   no_emoji_found: لم يتم العثور على رمز تعبيري
   no_emoji_results: "لا توجد رموز تعبيرية لـ \"%{query}\""

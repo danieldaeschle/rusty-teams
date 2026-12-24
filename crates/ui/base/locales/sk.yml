@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky
+  edit_sticker: "Upraviť nálepku"
+  sticker_failed: "Obrázok sa nepodarilo načítať"
+  caption: "Popis"
+  caption_top: "Horný popis"
+  caption_bottom: "Dolný popis"
   results: Výsledky
   no_emoji_found: Nenašli sa žiadne emoji
   no_emoji_results: "Nenašli sa žiadne emoji pre \"%{query}\""

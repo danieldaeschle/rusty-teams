@@ -1974,6 +1974,11 @@ fun_picker:
   search_emoji: 絵文字を検索
   search_gifs: GIF を検索
   search_stickers: ステッカーを検索
+  edit_sticker: "ステッカーを編集"
+  sticker_failed: "画像を読み込めませんでした"
+  caption: "キャプション"
+  caption_top: "上部のキャプション"
+  caption_bottom: "下部のキャプション"
   results: 結果
   no_emoji_found: 絵文字が見つかりません
   no_emoji_results: "「%{query}」の絵文字はありません"

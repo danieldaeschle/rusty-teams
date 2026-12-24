@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Szukaj emoji
   search_gifs: Szukaj GIF-ów
   search_stickers: Szukaj naklejek
+  edit_sticker: "Edytuj naklejkę"
+  sticker_failed: "Nie udało się wczytać obrazu"
+  caption: "Podpis"
+  caption_top: "Górny podpis"
+  caption_bottom: "Dolny podpis"
   results: Wyniki
   no_emoji_found: Nie znaleziono emoji
   no_emoji_results: "Brak emoji dla \"%{query}\""

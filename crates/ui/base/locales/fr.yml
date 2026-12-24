@@ -2205,6 +2205,11 @@ fun_picker:
   results: Résultats
   no_emoji_found: Aucun emoji trouvé
   search_stickers: Rechercher des autocollants
+  edit_sticker: "Modifier l'autocollant"
+  sticker_failed: "Impossible de charger l'image"
+  caption: "Légende"
+  caption_top: "Légende du haut"
+  caption_bottom: "Légende du bas"
   no_emoji_results: "Aucun emoji pour « %{query} »"
   no_gifs: Aucun GIF trouvé
   no_gifs_results: "Aucun GIF pour « %{query} »"

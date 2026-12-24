@@ -2203,6 +2203,11 @@ fun_picker:
   search_emoji: Cerca emoji
   search_gifs: Cerca GIF
   search_stickers: Cerca adesivi
+  edit_sticker: "Modifica adesivo"
+  sticker_failed: "Impossibile caricare l'immagine"
+  caption: "Didascalia"
+  caption_top: "Didascalia in alto"
+  caption_bottom: "Didascalia in basso"
   results: Risultati
   no_emoji_found: Nessuna emoji trovata
   no_emoji_results: "Nessuna emoji per \"%{query}\""

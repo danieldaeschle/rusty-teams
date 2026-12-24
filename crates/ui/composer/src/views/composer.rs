@@ -1537,6 +1537,11 @@ impl Composer {
         match event {
             FunPickerEvent::Emoji(glyph) => self.insert_emoji(glyph, window, cx),
             FunPickerEvent::Image(image) => self.insert_remote_image(image.clone(), window, cx),
+            FunPickerEvent::EditedSticker(png) => {
+                let picture = Image::from_bytes(ImageFormat::Png, png.clone());
+                self.add_pasted_image(picture, window, cx);
+                self.focus(window, cx);
+            }
         }
     }
 
