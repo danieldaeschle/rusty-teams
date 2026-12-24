@@ -662,6 +662,7 @@ calls:
     device_disconnected_using: "%{detail} が切断されました。%{detail2} を使用しています。"
     stop_reason_macos: "macOS がキャプチャを停止しました"
     stop_reason_system: "システムがキャプチャを停止しました"
+    stop_reason_no_picture: "システムから画像が届きませんでした"
   page:
     title: 通話
     history: 履歴

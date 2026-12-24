@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "Odłączono: %{detail}. Używane jest: %{detail2}."
     stop_reason_macos: "macOS zatrzymał przechwytywanie"
     stop_reason_system: "system zatrzymał przechwytywanie"
+    stop_reason_no_picture: "system nie dostarczył obrazu"
   page:
     title: Połączenia
     history: Historia

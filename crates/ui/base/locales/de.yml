@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} wurde getrennt. %{detail2} wird verwendet."
     stop_reason_macos: "macOS hat die Aufnahme beendet"
     stop_reason_system: "das System hat die Aufnahme beendet"
+    stop_reason_no_picture: "das System hat kein Bild geliefert"
   page:
     title: Anrufe
     history: Verlauf

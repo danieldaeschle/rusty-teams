@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} 已断开连接。正在使用 %{detail2}。"
     stop_reason_macos: "macOS 已停止捕获"
     stop_reason_system: "系统已停止捕获"
+    stop_reason_no_picture: "系统未提供画面"
   page:
     title: 通话
     history: 历史记录

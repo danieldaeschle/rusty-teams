@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} від’єднано. Використовується %{detail2}."
     stop_reason_macos: "macOS зупинила захоплення"
     stop_reason_system: "система зупинила захоплення"
+    stop_reason_no_picture: "система не надала зображення"
   page:
     title: Виклики
     history: Історія

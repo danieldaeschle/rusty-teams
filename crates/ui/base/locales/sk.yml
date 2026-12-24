@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "Zariadenie %{detail} bolo odpojené. Používa sa %{detail2}."
     stop_reason_macos: "macOS zastavil zachytávanie"
     stop_reason_system: "systém zastavil zachytávanie"
+    stop_reason_no_picture: "systém nedodal žiadny obraz"
   page:
     title: Hovory
     history: História
