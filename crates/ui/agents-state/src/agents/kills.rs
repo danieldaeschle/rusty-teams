@@ -41,7 +41,14 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<ProcessSt
         let since = Some(run.started_at.into());
         run.process_id
             .and_then(|process_id| agents::kill_process_started_since(process_id, mark, since))
-            .map(|stop| stop.after(left_by_last_stop(run)))
+            .map(|stop| {
+                let launched = run.launched_as.as_ref().and_then(|launched| launched.at);
+                let stop = stop.after(left_by_last_stop(run));
+                match launched {
+                    Some(at) => stop.launched(at.into()),
+                    None => stop,
+                }
+            })
     })
 }
 
@@ -121,6 +128,7 @@ mod tests {
             teams_mcp: false,
             destination: None,
             launch_marker: None,
+            at: None,
         });
         assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
         run.process_identity = Some("123".to_owned());
@@ -134,6 +142,7 @@ mod tests {
             teams_mcp: false,
             destination: None,
             launch_marker: None,
+            at: None,
         });
         assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
 
@@ -148,6 +157,7 @@ mod tests {
             teams_mcp: true,
             destination: None,
             launch_marker: Some("launch-marker-2".to_owned()),
+            at: None,
         });
         assert_eq!(
             stop_of(&run),

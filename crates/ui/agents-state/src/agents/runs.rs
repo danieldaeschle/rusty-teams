@@ -81,6 +81,10 @@ pub struct LaunchedAs {
     /// stopping a continuation never sweeps processes left by an earlier successful run.
     #[serde(default)]
     pub launch_marker: Option<String>,
+    /// When it was started, which the run itself can have been long before. `None` in a record of
+    /// an earlier version.
+    #[serde(default)]
+    pub at: Option<DateTime<Utc>>,
 }
 
 /// What [`AgentRuns::spawn`] starts.
@@ -108,6 +112,7 @@ impl Launch {
                 teams_mcp: profile.uses_teams_mcp(),
                 destination: profile.destination(),
                 launch_marker,
+                at: None,
             },
         }
     }
@@ -2169,7 +2174,10 @@ impl AgentRuns {
         self.stops.insert(run_id, stop_sender);
         if let Some(run) = self.run_mut(run_id) {
             run.launch_session_id = Some(run.session_id.clone());
-            run.launched_as = Some(launched_as);
+            run.launched_as = Some(LaunchedAs {
+                at: Some(Utc::now()),
+                ..launched_as
+            });
         }
         // Saved before the process exists: an agent in WSL is found by its marker, also after an
         // app that ended right after the start. One on this computer is known once its id is
@@ -2873,6 +2881,7 @@ pub(super) mod tests {
                 teams_mcp,
                 destination: None,
                 launch_marker: None,
+                at: None,
             }),
             native_session_id: native.map(str::to_owned),
             ..finished_run(id)
@@ -2985,6 +2994,7 @@ pub(super) mod tests {
                 teams_mcp: false,
                 destination: None,
                 launch_marker: None,
+                at: None,
             }),
             ..finished_run(1)
         };
@@ -3053,6 +3063,7 @@ pub(super) mod tests {
                 teams_mcp: false,
                 destination: None,
                 launch_marker: None,
+                at: None,
             }),
             unconfirmed_stop: true,
             ..finished_run(id)
@@ -3361,6 +3372,7 @@ pub(super) mod tests {
                         teams_mcp: false,
                         destination: None,
                         launch_marker: None,
+                        at: None,
                     }),
                     ..finished_run(1)
                 };
@@ -8555,6 +8567,7 @@ pub(super) mod tests {
                         teams_mcp: true,
                         destination: acp_profile.destination(),
                         launch_marker: None,
+                        at: None,
                     }),
                     ..finished_run(1)
                 };
@@ -8662,6 +8675,7 @@ pub(super) mod tests {
                     teams_mcp: false,
                     destination: command.destination(),
                     launch_marker: None,
+                    at: None,
                 });
                 runs.runs.push(api_first);
                 assert_eq!(follows(runs, "app-sid-4", &command), changed);

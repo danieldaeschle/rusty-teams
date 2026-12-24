@@ -32,11 +32,11 @@ def flag(name):
 if args[:3] == ["-e", "sh", "-c"]:
     log("stops.log", args[-1])
     sys.exit(1 if flag("stops-fail") else 0)
-if args[:3] == ["-e", "sh", "-lc"]:
+if args[:3] == ["-e", "sh", "-lc"] and not args[5].startswith("RUSTY_TEAMS_RUN="):
     print("rusty-teams-folder:/home/u")
     sys.exit(0)
 
-tag, agent = args[2], args[8]
+tag, agent = args[5], args[7]
 assert tag.startswith("RUSTY_TEAMS_RUN="), args
 log("launches.log", tag.split("=", 1)[1])
 if flag("agent-breaks"):
@@ -46,7 +46,7 @@ if agent == "claude" and "claude-lost" in args:
     sys.exit(1)
 
 if agent == "llm":
-    log("asked.log", " ".join(args[9:]))
+    log("asked.log", " ".join(args[8:]))
     if "SAYS_NOTHING" in args[-1]:
         sys.exit(1)
     print("partial", flush=True)
@@ -96,7 +96,7 @@ for line in sys.stdin:
         if agent == "codex":
             reply({"turn": {"id": "t"}})
         if "EDITS" in asked:
-            emit({"jsonrpc": "2.0", "id": "edit", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": {"toolCallId": "t", "kind": "edit", "locations": [{"path": args[7] + "/new.txt"}]}, "options": [{"optionId": "granted", "kind": "allow_once"}, {"optionId": "refused", "kind": "reject_once"}]}})
+            emit({"jsonrpc": "2.0", "id": "edit", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": {"toolCallId": "t", "kind": "edit", "locations": [{"path": args[6] + "/new.txt"}]}, "options": [{"optionId": "granted", "kind": "allow_once"}, {"optionId": "refused", "kind": "reject_once"}]}})
             text_delta(json.loads(sys.stdin.readline())["result"]["outcome"]["optionId"])
             reply({"stopReason": "end_turn"})
             continue

@@ -130,6 +130,7 @@ fn stop(mark: &SavedMark, since: u64, fake: &mut Fake) -> bool {
         process_id: 100,
         mark: mark.clone(),
         since,
+        launched: 0,
     };
     fake.waits = 0;
     let mut restarted = fake.clone();
@@ -381,6 +382,7 @@ fn a_windows_stop_during_another_one_waits_for_it() {
             process_id: 100,
             mark: by_start(),
             since: 0,
+            launched: 0,
         };
         stops.end(&saved, &LeftRunning::default(), fake)
     };
@@ -509,6 +511,7 @@ fn a_windows_stop_goes_by_what_was_left_until_windows_started_again() {
                 process_id: 100,
                 mark: mark.clone(),
                 since: BASE + 100 * SECOND,
+                launched: 0,
             };
             let result = Stops::default().end(&saved, left, &mut fake);
             // One that cannot be told is not ended.
@@ -581,6 +584,33 @@ fn a_windows_stop_that_could_not_tell_the_process_holds_the_next_one_once_it_is_
     fake.named.push(100);
     assert!(stop(&by_session(), 0, &mut fake));
     assert!(fake.runs.is_empty());
+}
+
+/// The first stop after a restart of Windows, when another program has the id 100 by then.
+#[test]
+fn a_windows_stop_of_what_was_launched_before_windows_started_again_is_confirmed() {
+    for mark in [by_start(), by_session(), SavedMark::Unknown] {
+        for (launched, confirmed) in [(100, true), (920, false), (0, false)] {
+            let mut fake = Fake::of(&[(4, 0, 900), (100, 4, 950), (200, 100, 960)]);
+            fake.started = 900;
+            fake.hidden.push(100);
+            let saved = SavedProcess {
+                process_id: 100,
+                mark: mark.clone(),
+                // A run that was continued since: its process may be of either start of Windows.
+                since: BASE + 100 * SECOND,
+                launched: match launched {
+                    0 => 0,
+                    at => BASE + at * SECOND,
+                },
+            };
+            let result = Stops::default().end(&saved, &LeftRunning::default(), &mut fake);
+            // The start of the process itself tells as much.
+            let by_start = matches!(mark, SavedMark::Start(_));
+            assert_eq!(result.is_ok(), confirmed || by_start, "{mark:?} {launched}");
+            assert!(fake.ended.is_empty());
+        }
+    }
 }
 
 #[test]

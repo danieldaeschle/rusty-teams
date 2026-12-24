@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -158,6 +158,9 @@ pub struct PanelProcess {
     identity: Option<String>,
     /// The distro and tag of a WSL launch, whose process id here is only the launcher's.
     wsl: Option<(Environment, String)>,
+    /// When it was started. `None` in a record of an earlier version.
+    #[serde(default)]
+    started_at: Option<SystemTime>,
 }
 
 impl PanelProcess {
@@ -171,6 +174,7 @@ impl PanelProcess {
             process_id: child.id(),
             identity: None,
             wsl: wsl_launch_of(invocation),
+            started_at: Some(SystemTime::now()),
         };
         // Before the identity, which can take seconds: an app that ends meanwhile must still have
         // saved that the agent runs.
@@ -212,7 +216,11 @@ impl PanelProcess {
             .identity
             .as_deref()
             .map_or(ProcessMark::Unknown, ProcessMark::Identity);
-        kill_process_started_since(self.process_id?, mark, None)
+        let stop = kill_process_started_since(self.process_id?, mark, None)?;
+        Some(match self.started_at {
+            Some(at) => stop.launched(at),
+            None => stop,
+        })
     }
 }
 

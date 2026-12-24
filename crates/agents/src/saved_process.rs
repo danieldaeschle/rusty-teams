@@ -35,6 +35,23 @@ impl ProcessStop {
         }
     }
 
+    /// The same stop, for a process that was started at about `at`, by an app that had the system
+    /// running already. On Windows nothing of it runs once that has started again since, whatever
+    /// has its id by then.
+    pub fn launched(self, at: SystemTime) -> Self {
+        match self {
+            Self::Helper(stop) => {
+                let _ = at;
+                Self::Helper(stop)
+            }
+            #[cfg(windows)]
+            Self::Windows(saved, left) => {
+                let launched = crate::invocation::file_time(at);
+                Self::Windows(SavedProcess { launched, ..saved }, left)
+            }
+        }
+    }
+
     /// `Ok` once the process and what it started are confirmed gone, otherwise what the next stop
     /// has to know ([`Self::after`]). A helper command gets a second attempt, for at most `retry`.
     pub async fn run(&self, retry: Duration) -> Result<(), LeftRunning> {
@@ -173,6 +190,9 @@ pub struct SavedProcess {
     pub(crate) mark: SavedMark,
     /// The file time its run was started at, 0 when that is not known. It did not start before.
     pub(crate) since: u64,
+    /// The file time at which the app was about to start it, 0 when that is not known. A run that
+    /// was continued has a later one than `since`.
+    pub(crate) launched: u64,
 }
 
 /// A process in one look at the system. Windows keeps the id of a parent that is gone, and gives
@@ -221,12 +241,14 @@ impl SavedProcess {
             }
             return Err(left);
         };
-        // The saved process started before any earlier stop of it. When Windows has started again
-        // since that stop, nothing of it runs, whatever has its id now.
+        // The saved process started before any earlier stop of it, and with the Windows that ran
+        // when the app launched it. When Windows has started again since one of them, nothing of it
+        // runs, whatever has its id now.
         let of_earlier_stop = left.seen.iter().map(|known| known.start);
         let earlier: Vec<u64> = of_earlier_stop
             .chain(left.unseen_since)
             .chain(left.not_looked_since)
+            .chain([self.launched])
             .filter(|at| *at > 0)
             .collect();
         if earlier

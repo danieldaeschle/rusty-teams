@@ -27,10 +27,10 @@ macro_rules! run_limit_function {
         r#"run_limit() { a=${1%%-*}; b=${1#*-}; a=$a${b%%-*}; case "$a" in *[!0-9a-f]*) return 1;; ????????????) echo "$((0x$a + 4503599627370496))";; *) return 1;; esac; }; "#
     };
 }
-/// Kills every process of one WSL agent launch: each one carries `RUSTY_TEAMS_RUN=$1` in its
-/// environment from the start (see [`wsl_tracked_launch_args`]), so the agent, the shell that
-/// started it and anything they spawned are found even after the Windows `wsl.exe` launcher is
-/// gone. One that hides its environment is found by its `run_limit`; without that mark it is
+/// Kills every process of one WSL agent launch: the shell that starts the agent has
+/// `RUSTY_TEAMS_RUN=$1` as an argument, and the agent and anything it spawned have it in their
+/// environment (see [`wsl_tracked_launch_args`]), so they are found even after the Windows
+/// `wsl.exe` launcher is gone. One that hides its environment is found by its `run_limit`; without that mark it is
 /// another program of the user (`ssh-agent` hides its own too) and does not hold the stop. Nor
 /// does one that runs as another user now, such as a service started with `sudo`: it takes no
 /// signal, and would hold every later stop. Only
@@ -43,18 +43,19 @@ macro_rules! run_limit_function {
 /// looks: what it finds is left running, never frozen and forgotten.
 const WSL_TRACKED_STOP_SCRIPT: &str = concat!(
     run_limit_function!(),
-    r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; l=$(run_limit "$1") && l=$((l * 1024)); case "$l" in 4??????????????????) ;; *) l=$m;; esac; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { st=; read -r st 2>/dev/null <"/proc/$1/stat"; case "$st" in *") Z "*|*") X "*) ;; *" $l "*) kill -0 "$1" 2>/dev/null && return 0;; esac; tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#
+    r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; l=$(run_limit "$1") && l=$((l * 1024)); case "$l" in 4??????????????????) ;; *) l=$m;; esac; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { st=; read -r st 2>/dev/null <"/proc/$1/stat"; case "$st" in *") Z "*|*") X "*) ;; *" $l "*) kill -0 "$1" 2>/dev/null && return 0;; esac; { tr '\0' '\n' <"/proc/$1/environ"; tr '\0' '\n' <"/proc/$1/cmdline"; } 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#
 );
 /// The environment variable that tags every process of one WSL agent launch.
 const WSL_RUN_MARKER: &str = "RUSTY_TEAMS_RUN";
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume";
-/// Runs `$2`... in the folder `$1`. A tagged launch also gets its `run_limit`, after the login
-/// profile, which may start programs the user shares (`ssh-agent`). Only the soft limit, and
-/// where it cannot be set the tag alone marks the launch.
+/// Runs `$2`... in the folder `$1`. A tagged launch has its `RUSTY_TEAMS_RUN=...` before them. It
+/// gets that in its environment, and its `run_limit`, only after the login profile, which may start
+/// programs the user shares (`ssh-agent`). Only the soft limit, and where it cannot be set the tag
+/// alone marks the launch.
 pub(crate) const WSL_SCRIPT: &str = concat!(
     run_limit_function!(),
-    r#"l=$(run_limit "${RUSTY_TEAMS_RUN-}") && ulimit -S -m "$l" 2>/dev/null; case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#
+    r#"case "$1" in RUSTY_TEAMS_RUN=*) export "$1"; shift;; esac; l=$(run_limit "${RUSTY_TEAMS_RUN-}") && ulimit -S -m "$l" 2>/dev/null; case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#
 );
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,18 +221,18 @@ pub(crate) fn wsl_prefix(environment: &Environment) -> Vec<String> {
 }
 
 /// `wsl.exe` arguments that start `WSL_SCRIPT` with every process of the launch tagged by
-/// `marker`, from the first one on, so [`wsl_tracked_stop`] can end them all inside the distro.
+/// `marker`, but for what the login profile starts, so [`wsl_tracked_stop`] can end them all
+/// inside the distro.
 /// The working directory, program and its arguments follow.
 pub(crate) fn wsl_tracked_launch_args(environment: &Environment, marker: &str) -> Vec<String> {
     let mut args = wsl_prefix(environment);
     args.extend([
         "-e".to_owned(),
-        "env".to_owned(),
-        format!("{WSL_RUN_MARKER}={marker}"),
         "sh".to_owned(),
         "-lc".to_owned(),
         WSL_SCRIPT.to_owned(),
         "sh".to_owned(),
+        format!("{WSL_RUN_MARKER}={marker}"),
     ]);
     args
 }
@@ -266,8 +267,10 @@ pub(crate) fn wsl_launch_of(invocation: &Invocation) -> Option<(Environment, Str
     if invocation.program != WSL_PROGRAM {
         return None;
     }
-    let marker = invocation.args.windows(2).find_map(|pair| match pair {
-        [env, tag] if env == "env" => tag.strip_prefix(WSL_RUN_MARKER)?.strip_prefix('='),
+    let marker = invocation.args.windows(3).find_map(|args| match args {
+        [script, _, tag] if script == WSL_SCRIPT => {
+            tag.strip_prefix(WSL_RUN_MARKER)?.strip_prefix('=')
+        }
         _ => None,
     })?;
     let environment = Environment::Wsl {
@@ -655,6 +658,7 @@ pub fn kill_process_started_since(
                 ProcessMark::Unknown => SavedMark::Unknown,
             },
             since: since.map_or(0, file_time),
+            launched: 0,
         },
         LeftRunning::default(),
     );
@@ -1209,12 +1213,11 @@ mod tests {
             "-d",
             "Ubuntu",
             "-e",
-            "env",
-            run_tag.as_str(),
             "sh",
             "-lc",
             WSL_SCRIPT,
             "sh",
+            run_tag.as_str(),
             "~/.rusty-teams/answer",
             "claude",
             "-p",
@@ -1256,7 +1259,7 @@ mod tests {
         let action = AgentAction::answer_this("copilot");
         let plan = build_invocation(&profile, &action, "a b\nc", "sid-2", None, None).unwrap();
         assert_eq!(plan.run.stdin, None);
-        assert_eq!(plan.run.args[..2], ["-e".to_string(), "env".to_string()]);
+        assert_eq!(plan.run.args[..2], ["-e".to_string(), "sh".to_string()]);
         let prompt_position = plan.run.args.iter().position(|arg| arg == "-p").unwrap() + 1;
         assert_eq!(plan.run.args[prompt_position], "a b\nc");
     }
@@ -1968,12 +1971,11 @@ mod tests {
             "-d",
             "Ubuntu",
             "-e",
-            "env",
-            run_tag.as_str(),
             "sh",
             "-lc",
             WSL_SCRIPT,
             "sh",
+            run_tag.as_str(),
             "~/.rusty-teams/answer",
             "claude",
             "-p",
@@ -2582,9 +2584,9 @@ time.sleep(300)
                 }
                 let marker = new_wsl_marker();
                 let mut launch = wsl_tracked_launch_args(&environment, &marker);
-                let at = launch.iter().position(|arg| arg == "env").unwrap();
-                launch.drain(..=at);
-                launch.splice(1..2, shell.iter().map(ToString::to_string));
+                let at = launch.iter().position(|arg| arg == "sh").unwrap();
+                launch.drain(..at);
+                launch.splice(..1, shell.iter().map(ToString::to_string));
                 let (mut agent, ids) =
                     start(std::process::Command::new("env").args(&launch).arg("/"));
                 let status = std::process::Command::new(shell[0])
@@ -2601,6 +2603,64 @@ time.sleep(300)
             assert!(other_ids.iter().all(|id| running(id)));
             let _ = std::process::Command::new("kill").args(&other_ids).status();
             let _ = other.wait();
+        }
+
+        /// What the login profile starts may be shared by the user's other programs.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_tracked_stop_leaves_what_the_login_profile_started() {
+            let environment = Environment::Wsl { distro: None };
+            let stop = |marker: &str| {
+                std::process::Command::new("sh")
+                    .args(["-c", WSL_TRACKED_STOP_SCRIPT, "sh", marker])
+                    .status()
+                    .unwrap()
+            };
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            // In turn: the agent runs, also where its limit cannot be set, and the profile still runs.
+            for (before, profile_goes_on) in
+                [("", false), ("ulimit -H -m 1000; ", false), ("", true)]
+            {
+                let home = tempfile::tempdir().unwrap();
+                let ids = home.path().join("ids");
+                let wait = if profile_goes_on {
+                    "echo x >>\"$HOME/ids\"; sleep 300"
+                } else {
+                    ""
+                };
+                std::fs::write(
+                    home.path().join(".profile"),
+                    format!("sleep 300 >/dev/null 2>&1 &\necho $! >\"$HOME/ids\"\n{wait}\n"),
+                )
+                .unwrap();
+                let marker = new_wsl_marker();
+                let launch = wsl_tracked_launch_args(&environment, &marker);
+                let at = launch.iter().position(|arg| arg == "sh").unwrap();
+                let mut agent = std::process::Command::new("sh")
+                    .args(["-c", &format!("{before}exec \"$@\""), "sh"])
+                    .args(&launch[at..])
+                    .args(["/", "sh", "-c", "echo x >>\"$HOME/ids\"; sleep 300; true"])
+                    .env("HOME", home.path())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let service = loop {
+                    let written = std::fs::read_to_string(&ids).unwrap_or_default();
+                    if let [service, _] = written.lines().collect::<Vec<_>>()[..] {
+                        break service.to_owned();
+                    }
+                    assert!(std::time::Instant::now() < deadline, "started: {written:?}");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                };
+                let status = stop(&marker);
+                let runs = std::fs::read_to_string(format!("/proc/{service}/stat"))
+                    .is_ok_and(|stat| !stat.contains(") Z "));
+                let _ = std::process::Command::new("kill").arg(&service).status();
+                assert!(status.success(), "{status}");
+                assert!(agent.wait().is_ok_and(|status| !status.success()));
+                assert!(runs, "after {before:?}, {profile_goes_on}");
+            }
         }
 
         #[cfg(target_os = "linux")]
@@ -2795,12 +2855,11 @@ time.sleep(300)
                 "-d",
                 "Ubuntu",
                 "-e",
-                "env",
-                run_tag.as_str(),
                 "sh",
                 "-lc",
                 WSL_SCRIPT,
                 "sh",
+                run_tag.as_str(),
                 "~/.rusty-teams/answer",
                 "kiro-cli",
                 "acp",
