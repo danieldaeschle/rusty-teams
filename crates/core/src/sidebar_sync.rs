@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chatsvc::{ConversationState, MentionActivity};
 use chrono::{DateTime, Duration, Utc};
@@ -39,6 +40,15 @@ pub(crate) struct TeamsRefresh {
     failed: usize,
 }
 
+/// How far the two halves of one sidebar read are, for showing what is stored before both end.
+#[derive(Default)]
+struct SidebarSteps {
+    /// This read got the read marks of all conversations.
+    marks_read: AtomicBool,
+    chats_shown: AtomicBool,
+    teams_ended: AtomicBool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StateScope {
     All,
@@ -63,8 +73,30 @@ impl<R: Remote> SyncEngine<R> {
     async fn refresh_sidebar_with(&self, force: bool, scope: StateScope) -> Result<SidebarSummary> {
         // Before anything can fail: the save below must never write a cache that was not loaded.
         crate::native::load_caches(&self.store);
-        let (chats, teams) =
-            tokio::join!(self.refresh_chats(force, scope), self.refresh_teams(force));
+        let steps = SidebarSteps::default();
+        // The teams go first: when they are not due they end at once, before the chats can.
+        let (teams, chats) = tokio::join!(
+            async {
+                let teams = self.refresh_teams(force).await;
+                steps.teams_ended.store(true, Ordering::Relaxed);
+                // Not before the first chats: their read marks come with the chats, and teams next
+                // to an empty chat list look like an account without chats.
+                if teams.refreshed && steps.chats_shown.load(Ordering::Relaxed) {
+                    if steps.marks_read.load(Ordering::Relaxed) {
+                        self.mark_new_channels().await;
+                    }
+                    let _ = self.events.send(CoreEvent::SidebarChanged);
+                }
+                teams
+            },
+            async {
+                let chats = self.refresh_chats(force, scope, &steps).await;
+                if chats.is_ok() && !steps.teams_ended.load(Ordering::Relaxed) {
+                    self.show_chats_so_far(&steps).await;
+                }
+                chats
+            }
+        );
         // Also on error: a sync that fails halfway keeps the members and profiles it learned.
         crate::native::save_caches(&self.store);
         if chats.is_ok() {
@@ -86,6 +118,15 @@ impl<R: Remote> SyncEngine<R> {
         })
     }
 
+    /// Lets the window show the stored chats while the rest of the read goes on.
+    async fn show_chats_so_far(&self, steps: &SidebarSteps) {
+        let first = !steps.chats_shown.swap(true, Ordering::Relaxed);
+        if first && steps.marks_read.load(Ordering::Relaxed) {
+            self.mark_new_channels().await;
+        }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+    }
+
     /// The channel list arrives alongside the read marks: a channel stored after them has none yet.
     async fn mark_new_channels(&self) {
         let Ok(my_user_id) = self.my_user_id().await else {
@@ -98,7 +139,12 @@ impl<R: Remote> SyncEngine<R> {
         self.apply_channel_read_states(Some(&known), &my_user_id, *horizon);
     }
 
-    async fn refresh_chats(&self, force: bool, scope: StateScope) -> Result<ChatRefresh> {
+    async fn refresh_chats(
+        &self,
+        force: bool,
+        scope: StateScope,
+        steps: &SidebarSteps,
+    ) -> Result<ChatRefresh> {
         let my_user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;
         let full = force || self.chat_refresh_is_full()?;
@@ -106,8 +152,12 @@ impl<R: Remote> SyncEngine<R> {
             full,
             ..ChatRefresh::default()
         };
-        let mut kept_ids = Vec::new();
-        let mut hidden_ids = Vec::new();
+        let stored_before = if full {
+            self.store.chat_ids()?
+        } else {
+            HashSet::new()
+        };
+        let mut kept_ids = HashSet::new();
         let mut complete = false;
         let mut continuation = None;
         let asked = self.receipts.member_changes.ask();
@@ -117,6 +167,10 @@ impl<R: Remote> SyncEngine<R> {
             self.refresh_app_channel_horizon(),
             self.refresh_activity_feed(),
             self.remote.chats_page(self.config.chat_page_size)
+        );
+        steps.marks_read.store(
+            scope == StateScope::All && states.is_some(),
+            Ordering::Relaxed,
         );
         let first_listed = first_page.as_ref().map_or(&[][..], |page| &page.items[..]);
         self.drop_chats_hidden_by_chatsvc(states.as_deref(), first_listed)?;
@@ -131,8 +185,11 @@ impl<R: Remote> SyncEngine<R> {
             self.store.upsert_chats(&records)?;
             self.store_external_people().await?;
             self.fill_kept_previews(&records)?;
+            self.store.remove_chats(&hidden)?;
+            if states.is_some() {
+                self.apply_known_mutes(&records)?;
+            }
             kept_ids.extend(records.iter().map(|record| record.id.clone()));
-            hidden_ids.extend(hidden);
             let wants_more = full || any_changed;
             let within_limit = refresh.fetched < self.config.chat_limit;
             let Some(link) = page.next_link.clone() else {
@@ -143,10 +200,12 @@ impl<R: Remote> SyncEngine<R> {
                 continuation = Some(link);
                 break;
             }
+            if any_changed {
+                self.show_chats_so_far(steps).await;
+            }
             page = self.remote.chats_at(&link).await?;
         }
         crate::native::refresh_saved_profiles(self.remote.guest_tenant());
-        self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
             self.refresh_notes_chat(
                 states.as_ref().map(|_| self.known_chat_states()).as_deref(),
@@ -173,7 +232,9 @@ impl<R: Remote> SyncEngine<R> {
         if full {
             if complete {
                 kept_ids.extend(self.folder_chat_ids()?);
-                self.store.remove_chats_except(&kept_ids)?;
+                // Only what was there before: a chat started during the read is on no page of it.
+                let gone: Vec<String> = stored_before.difference(&kept_ids).cloned().collect();
+                self.store.remove_chats(&gone)?;
             }
             self.store.set_meta_time(META_CHATS_FULL_AT, Utc::now())?;
             self.remember_chat_continuation(continuation.filter(|_| !complete))?;
@@ -387,9 +448,14 @@ impl<R: Remote> SyncEngine<R> {
         let Some(states) = states else {
             return;
         };
+        // A chat muted here during the read is newer than its answer. Held until the store has it.
+        let known = self.chat_states.lock().unwrap();
         let muted: Vec<(String, bool)> = states
             .into_iter()
-            .map(|state| (state.id, state.muted))
+            .map(|state| {
+                let muted = known.get(&state.id).map_or(state.muted, |now| now.muted);
+                (state.id, muted)
+            })
             .collect();
         if let Err(error) = self.store.apply_muted_states(&muted) {
             self.report(format!("cannot refresh muted chats: {error}"));
@@ -687,14 +753,17 @@ impl<R: Remote> SyncEngine<R> {
         self.store.upsert_chats(&records)?;
         self.fill_kept_previews(&records)?;
         self.store.remove_chats(&hidden)?;
-        let muted: Vec<(String, bool)> = {
-            let states = self.chat_states.lock().unwrap();
-            records
-                .iter()
-                .filter_map(|record| states.get(&record.id))
-                .map(|state| (state.id.clone(), state.muted))
-                .collect()
-        };
+        self.apply_known_mutes(&records)
+    }
+
+    fn apply_known_mutes(&self, records: &[ChatRecord]) -> Result<()> {
+        // Held until the store has it: a chat muted in between would be reset.
+        let states = self.chat_states.lock().unwrap();
+        let muted: Vec<(String, bool)> = records
+            .iter()
+            .filter_map(|record| states.get(&record.id))
+            .map(|state| (state.id.clone(), state.muted))
+            .collect();
         self.store.apply_muted_states(&muted)?;
         Ok(())
     }
@@ -828,17 +897,20 @@ impl<R: Remote> SyncEngine<R> {
             Err(error) => return Err(error),
         };
         let records: Vec<_> = teams.iter().map(team_record).collect();
-        self.store.upsert_teams(&records)?;
         let team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
         self.store.remove_teams_except(&team_ids)?;
-        refresh.teams = records.len();
         let listings = match listed {
-            Some(listed) => listed
+            Some(listed) => Ok(listed
                 .into_iter()
                 .map(|team| Ok(team.channels.into_iter().map(listed_channel).collect()))
-                .collect(),
-            None => self.remote.channels_for_teams(&team_ids).await?,
+                .collect()),
+            None => self.remote.channels_for_teams(&team_ids).await,
         };
+        // After the channels arrived: the window may read the store in between, and a team without
+        // its channels would show as an empty one.
+        self.store.upsert_teams(&records)?;
+        refresh.teams = records.len();
+        let listings: Vec<_> = listings?;
         let deleted = self.deleted_channel_ids();
         for (team_id, listing) in team_ids.iter().zip(listings) {
             match listing {
