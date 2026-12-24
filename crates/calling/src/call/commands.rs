@@ -775,7 +775,11 @@ pub(super) async fn on_command(
             } else if s.next.is_some() {
                 s.share_pending = Some(source);
                 control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
-            } else if direct && s.local_video.share_sending() {
+            } else if direct
+                && s.local_video.share_sending()
+                && !s.deferred_changes.contains(&Change::Share(false))
+            {
+                // While a stop waits, the running change may already withdraw this line.
                 match s.local_video.start_share(&source) {
                     Ok(()) => announce_share(control, &source),
                     Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
@@ -955,6 +959,15 @@ pub(super) async fn on_command(
                 on_heap(|| offer_share_stop(s, timeline)).await;
             } else if s.local_video.sharing() {
                 stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
+                // The server moves this call to the mixer. If that fails, the direct peer still
+                // has our line; a move that works clears this again.
+                if s.layout == Layout::OneToOne
+                    && s.next
+                        .as_ref()
+                        .is_some_and(|next| next.offered.is_none() && !next.recovery)
+                {
+                    s.deferred_changes.push(Change::Share(false));
+                }
             }
         }
         Some(CallCommand::SetShareSound(on)) => {

@@ -951,10 +951,13 @@ mod tests {
         );
     }
 
-    const TEST_LIMITS: CaptureLimits = CaptureLimits {
-        first_picture: Duration::from_millis(60),
-        source_gone: Duration::from_millis(20),
-    };
+    /// Lets time pass for the loop without waiting for it.
+    fn age<R: Fn(String)>(watch: &CaptureWatch<R>, by: Duration) {
+        watch.start.lock().unwrap().started -= by;
+        if let Some(since) = watch.gone_since.lock().unwrap().as_mut() {
+            *since -= by;
+        }
+    }
 
     /// Runs the capture loop over a fake capturer and returns why it ended and what it reported.
     fn run_capture(
@@ -969,7 +972,7 @@ mod tests {
         let reason = watch.run(
             &stop,
             &AtomicU32::new(500),
-            TEST_LIMITS,
+            CAPTURE_LIMITS,
             || source_listed,
             || capture(&watch, &stop),
         );
@@ -979,8 +982,10 @@ mod tests {
 
     #[test]
     fn a_capture_that_only_drops_frames_ends_with_a_reason() {
-        let (reason, lines) =
-            run_capture(true, |watch, _| watch.note_error(CaptureError::Temporary));
+        let (reason, lines) = run_capture(true, |watch, _| {
+            watch.note_error(CaptureError::Temporary);
+            age(watch, FIRST_PICTURE_LIMIT);
+        });
         assert_eq!(reason, Some(STOP_REASON_NO_PICTURE));
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("no picture after"), "{lines:?}");
@@ -990,6 +995,7 @@ mod tests {
     fn a_capture_that_cannot_start_is_not_a_source_that_is_gone() {
         let fail = |watch: &CaptureWatch<_>, _: &AtomicBool| {
             watch.note_error(CaptureError::Permanent);
+            age(watch, SOURCE_GONE_AFTER);
         };
         let (reason, lines) = run_capture(true, fail);
         assert_eq!(reason, Some(STOP_REASON_NO_PICTURE));
@@ -1003,6 +1009,7 @@ mod tests {
         let (reason, lines) = run_capture(true, |watch, _| {
             if std::mem::replace(&mut shown, true) {
                 watch.note_error(CaptureError::Permanent);
+                age(watch, SOURCE_GONE_AFTER);
             } else {
                 watch.note_frame(true);
             }
@@ -1025,17 +1032,15 @@ mod tests {
 
     #[test]
     fn dropped_frames_after_a_picture_do_not_end_a_share() {
-        let begun = Instant::now();
-        let mut shown = false;
+        let mut captures = 0;
         let (reason, lines) = run_capture(true, |watch, stop| {
-            if std::mem::replace(&mut shown, true) {
-                watch.note_error(CaptureError::Temporary);
-            } else {
-                watch.note_frame(true);
+            captures += 1;
+            match captures {
+                1 => watch.note_frame(true),
+                2..5 => watch.note_error(CaptureError::Temporary),
+                _ => stop.store(true, Ordering::SeqCst),
             }
-            if begun.elapsed() > TEST_LIMITS.first_picture * 2 {
-                stop.store(true, Ordering::SeqCst);
-            }
+            age(watch, FIRST_PICTURE_LIMIT);
         });
         assert_eq!(reason, None);
         assert_eq!(lines.len(), 1);

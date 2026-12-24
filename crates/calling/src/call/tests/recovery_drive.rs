@@ -2571,6 +2571,133 @@ async fn a_lost_capture_does_not_end_the_share_that_followed_it() {
     .await;
 }
 
+/// Runs a share that the mixer accepted and hands it to `then`.
+async fn accepted_share(
+    mut then: impl FnMut(
+        &mut setup::DriveState,
+        &mpsc::UnboundedSender<TrouterCallback>,
+        &mpsc::UnboundedSender<CallCommand>,
+        &mut Vec<CallUpdate>,
+        &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> bool
+    + Send,
+) -> Vec<Value> {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, requests| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if !update_md_bodies(&requests.lock().unwrap()).is_empty()
+                && !s.share_takeover.awaits_answer()
+                && s.local_video.share_sending() =>
+            {
+                phase = 2;
+                return then(s, callbacks, commands, updates, requests);
+            }
+            2 => return then(s, callbacks, commands, updates, requests),
+            _ => {}
+        }
+        false
+    })
+    .await
+    .1
+}
+
+/// A direct call can move to the mixer with the answer that a stop waited for.
+#[tokio::test]
+async fn a_waiting_stop_reaches_the_mixer_after_its_answer() {
+    let mut stopped = false;
+    let bodies = accepted_share(|s, _, _, _, requests| {
+        if !stopped {
+            s.local_video.stop_share();
+            s.deferred_changes.push(Change::Share(false));
+            stopped = true;
+            return false;
+        }
+        if update_md_bodies(&requests.lock().unwrap()).len() < 2 {
+            return false;
+        }
+        assert!(!s.deferred_changes.contains(&Change::Share(false)));
+        true
+    })
+    .await;
+    assert!(bodies[1].to_string().contains("recvonly"), "{}", bodies[1]);
+}
+
+#[tokio::test]
+async fn a_new_share_waits_while_the_lost_one_is_withdrawn() {
+    let mut lost = false;
+    accepted_share(|s, _, commands, updates, _| {
+        if !lost {
+            s.layout = Layout::OneToOne;
+            s.negotiator.answered_incoming(false);
+            s.glare_resend = Some(GlareResend {
+                change: Change::Camera(false),
+                reply_tags: Vec::new(),
+                at: Instant::now() + Duration::from_secs(300),
+            });
+            let generation = s.local_video.share_generation();
+            commands.send(CallCommand::ShareLost(generation)).unwrap();
+            commands
+                .send(CallCommand::StartShare(share_source()))
+                .unwrap();
+            lost = true;
+            return false;
+        }
+        if !updates.contains(&CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into())) {
+            return false;
+        }
+        assert!(!s.local_video.sharing());
+        s.glare_resend = None;
+        true
+    })
+    .await;
+}
+
+/// The direct peer keeps our line when the server's move to the mixer fails.
+#[tokio::test]
+async fn a_capture_lost_during_a_server_escalation_keeps_the_stop_for_the_direct_peer() {
+    let mut phase = 0u8;
+    let mut answer = None;
+    accepted_share(|s, callbacks, commands, _, _| {
+        let answer: &mut String = answer
+            .get_or_insert_with(|| conference_answer_sdp(s.offered.as_ref().expect("our offer")));
+        match phase {
+            0 => {
+                s.layout = Layout::OneToOne;
+                s.is_meeting = false;
+                s.negotiator.answered_incoming(false);
+                let mut callback = direct_offer(answer, "inactive");
+                let mut body: Value = serde_json::from_str(&callback.body).unwrap();
+                body["mediaRenegotiation"]["mediaContent"]["newOffer"] = json!(true);
+                body["mediaRenegotiation"]["mediaContent"]["escalationOccurring"] = json!(true);
+                callback.body = body.to_string();
+                callback.path =
+                    format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+                callbacks.send(callback).unwrap();
+                phase = 1;
+            }
+            1 if s.next.is_some() => {
+                let generation = s.local_video.share_generation();
+                commands.send(CallCommand::ShareLost(generation)).unwrap();
+                phase = 2;
+            }
+            2 if !s.local_video.sharing() => {
+                assert!(s.next.is_some());
+                assert!(s.deferred_changes.contains(&Change::Share(false)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// A new link of the mixer must not swallow a stop it has not accepted yet.
 #[tokio::test]
 async fn a_stop_survives_a_new_link_of_the_mixer() {
@@ -2660,13 +2787,21 @@ async fn a_start_survives_a_new_link_after_our_answer() {
                 let answer = conference_answer_sdp(s.offered.as_ref().expect("meeting offer"));
                 let mut offer = direct_offer(&answer, "sendrecv");
                 offer.path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
-                callbacks.send(offer).unwrap();
                 // The page sends one request at a time, so the answer waits for the start. The
                 // start must stay open until the offer is being handled: accepted before, it has
                 // nothing left to send to the new link.
+                let peer = s.current.peer.clone();
+                let remote = move || {
+                    peer.current_remote_description()
+                        .map(|description| description.to_string())
+                };
+                let before = remote();
+                callbacks.send(offer).unwrap();
                 let release = release.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    while remote() == before {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
                     release.notify_one();
                 });
                 phase = 2;
