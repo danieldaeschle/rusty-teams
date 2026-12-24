@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use app_ui_kit::emoticons::{Still, StillSource, set_still_source};
 use gpui_kit::{App, Entity, EntityId, Subscription, WeakEntity};
@@ -14,25 +15,33 @@ use crate::app_state::{AppEvent, AppState};
 /// Makes the emoji pictures of the pickers, reactions and quick bar come from `app`'s picture cache.
 pub fn install_still_source(app: &Entity<AppState>, cx: &mut App) {
     let account = app.read(cx).account.clone();
-    // Opened on first use: reading the folder's index costs a directory listing.
-    let folder = std::cell::OnceCell::new();
-    let on_disk: OnDisk = Box::new(move |url| {
-        folder
-            .get_or_init(|| {
-                crate::backend::image_directory(&account).and_then(|directory| {
-                    store::ImageFileCache::open(&directory, crate::backend::IMAGE_CACHE_MAX_BYTES)
-                        .ok()
-                })
-            })
-            .as_ref()?
-            .path(url)
-    });
-    let stills = DirectoryStills::new(app, on_disk, cx);
+    let folder = Arc::new(OnceLock::<Option<store::ImageFileCache>>::new());
+    let read = folder.clone();
+    let on_disk: OnDisk = Box::new(move |url| read.get()?.as_ref()?.path(url));
+    let mut stills = DirectoryStills::new(app, on_disk, cx);
+    // On first use, and never while drawing: the index needs the details of every saved picture.
+    stills.open_folder = Some(Box::new(move |waiting, cx| {
+        let opened = cx.background_executor().spawn(async move {
+            let directory = crate::backend::image_directory(&account);
+            let cache = directory.and_then(|directory| {
+                store::ImageFileCache::open(&directory, crate::backend::IMAGE_CACHE_MAX_BYTES).ok()
+            });
+            let _ = folder.set(cache);
+        });
+        cx.spawn(async move |cx| {
+            opened.await;
+            cx.update(|cx| wake_all(&waiting, cx));
+        })
+        .detach();
+    }));
     set_still_source(stills, cx);
 }
 
 /// Where the account keeps a downloaded picture on disk, by URL.
 type OnDisk = Box<dyn Fn(&str) -> Option<std::path::PathBuf>>;
+
+/// Opens the folder in the background and wakes the waiting views when it can be read.
+type OpenFolder = Box<dyn FnOnce(Waiting, &mut App)>;
 
 /// The views waiting for each still, by URL. A URL in it has been asked for, or was drawn before sign-in.
 type Waiting = Rc<RefCell<HashMap<String, Vec<EntityId>>>>;
@@ -41,6 +50,7 @@ struct DirectoryStills {
     app: WeakEntity<AppState>,
     waiting: Waiting,
     on_disk: OnDisk,
+    open_folder: Option<OpenFolder>,
     _images: Subscription,
 }
 
@@ -55,13 +65,15 @@ impl DirectoryStills {
                 }
             }
             AppEvent::EngineReady => settle(&app, &woken, true, cx),
-            AppEvent::Refresh => settle(&app, &woken, false, cx),
+            // A personal session tells of itself with `Directory`.
+            AppEvent::Refresh | AppEvent::Directory => settle(&app, &woken, false, cx),
             _ => {}
         });
         Self {
             app: app.downgrade(),
             waiting,
             on_disk,
+            open_folder: None,
             _images: images,
         }
     }
@@ -84,6 +96,11 @@ impl DirectoryStills {
         let views = waiting.entry(url.to_owned()).or_default();
         if !views.contains(&view) {
             views.push(view);
+        }
+        drop(waiting);
+        if let Some(open_folder) = self.open_folder.take() {
+            let waiting = self.waiting.clone();
+            cx.defer(move |cx| open_folder(waiting, cx));
         }
         Still::Unavailable
     }
@@ -159,6 +176,13 @@ fn settle(app: &Entity<AppState>, waiting: &Waiting, engine_ready: bool, cx: &mu
         .cloned()
         .collect();
     for url in settled {
+        wake(waiting, &url, cx);
+    }
+}
+
+fn wake_all(waiting: &Waiting, cx: &mut App) {
+    let urls: Vec<String> = waiting.borrow().keys().cloned().collect();
+    for url in urls {
         wake(waiting, &url, cx);
     }
 }
@@ -369,6 +393,53 @@ mod tests {
         app.update(cx, |_, cx| cx.emit(AppEvent::EngineReady));
         cx.run_until_parked();
         assert_eq!(redraws.get(), 1, "drawn again, to ask the engine");
+    }
+
+    #[gpui_kit::test]
+    fn the_saved_pictures_are_opened_once_and_then_drawn(cx: &mut TestAppContext) {
+        let app = before_the_engine(cx);
+        let url = teams_still("like");
+        let path = PathBuf::from("/data/images/like.png");
+        let is_open = Rc::new(Cell::new(false));
+        let (view, redraws) = probe(cx);
+        let mut stills = cx.update(|cx| {
+            let (read, saved) = (is_open.clone(), path.clone());
+            let on_disk: OnDisk = Box::new(move |_| read.get().then(|| saved.clone()));
+            DirectoryStills::new(&app, on_disk, cx)
+        });
+        let opens = Rc::new(Cell::new(0));
+        let (opened, count) = (is_open.clone(), opens.clone());
+        stills.open_folder = Some(Box::new(move |waiting, cx| {
+            opened.set(true);
+            count.set(count.get() + 1);
+            super::wake_all(&waiting, cx);
+        }));
+        let mut draw = |cx: &mut TestAppContext| {
+            let drawn = cx.update(|cx| stills.still(&url, view.entity_id(), cx));
+            cx.run_until_parked();
+            drawn
+        };
+        assert_eq!(draw(cx), Still::Unavailable, "drawing does not wait for it");
+        assert_eq!((opens.get(), redraws.get()), (1, 1));
+        assert_eq!(draw(cx), Still::Ready(path));
+        assert_eq!(opens.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_personal_session_lets_a_still_drawn_before_it_be_asked_for(cx: &mut TestAppContext) {
+        let app = before_the_engine(cx);
+        let url = teams_still("like");
+        let (view, redraws) = probe(cx);
+        let mut stills = stills(&app, cx);
+        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Unavailable));
+        app.update(cx, |state, cx| {
+            // Stands for the session: something can take the request now.
+            state.mode.demo = true;
+            cx.emit(AppEvent::Directory)
+        });
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 1);
+        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Pending));
     }
 
     #[gpui_kit::test]
