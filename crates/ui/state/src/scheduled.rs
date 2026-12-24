@@ -78,7 +78,7 @@ impl AppState {
         let write = !self.mode.read_only;
         let receiver = runtime::spawn(async move {
             let _one_at_a_time = lock.lock().await;
-            sync_drafts(&engine, &store, write).await
+            sync_drafts(&*engine, &store, write).await
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(synced)) = receiver.await {

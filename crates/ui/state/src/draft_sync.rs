@@ -217,6 +217,10 @@ pub(crate) struct SyncedDrafts {
     pub replaced: bool,
 }
 
+fn note(what: &str) {
+    app_base::diagnostics::record(format!("drafts: one {what}"));
+}
+
 /// One conversation's drafts brought in step. Answers whether the local draft was replaced.
 async fn sync_one(
     server: &impl DraftServer,
@@ -297,6 +301,7 @@ async fn sync_one(
             };
             if store.replace_draft(conversation_id, payload.as_deref(), Some(&record))? {
                 store.save_draft_sync(&state(draft, Some(draft.version), Some(record.payload)))?;
+                note("taken from Teams");
                 return Ok(true);
             }
         }
@@ -304,6 +309,7 @@ async fn sync_one(
             let removed = store.replace_draft(conversation_id, payload.as_deref(), None)?;
             if removed {
                 store.delete_draft_sync(conversation_id)?;
+                note("removed here");
             }
             return Ok(removed && payload.is_some());
         }
@@ -319,6 +325,7 @@ async fn sync_one(
                     )
                     .await?;
                 store.save_draft_sync(&state(draft, None, payload))?;
+                note("changed in Teams");
             }
         }
         (Step::DeleteRemote, _) if write => {
@@ -328,6 +335,7 @@ async fn sync_one(
                 sync.payload = None;
                 sync.version = None;
                 store.save_draft_sync(&sync)?;
+                note("removed in Teams");
             }
         }
         (Step::Create, _) if write => {
@@ -358,6 +366,7 @@ async fn create(
         .save(conversation_id, content, &sync.client_message_id, None)
         .await?;
     store.save_draft_sync(&sync)?;
+    note("created in Teams");
     // The POST answers without the draft id.
     for attempt in 0..CREATED_LOOKUPS {
         if attempt > 0 {
@@ -396,7 +405,7 @@ pub(crate) async fn sync_drafts(
     for conversation_id in conversations {
         match sync_one(server, store, &conversation_id, &listed.compose, write).await {
             Ok(changed) => replaced |= changed,
-            Err(error) => log::warn!("a draft was not synced: {error}"),
+            Err(error) => note(&format!("not synced: {error}")),
         }
     }
     Ok(SyncedDrafts {
