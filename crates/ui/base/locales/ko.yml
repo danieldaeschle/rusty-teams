@@ -541,6 +541,7 @@ app_menu:
   zoom_in: "확대"
   zoom_out: "축소"
   full_screen: "전체 화면 시작"
+  exit_full_screen: "전체 화면 종료"
   close: "닫기"
   bring_all_to_front: "모두 앞으로 가져오기"
   help: "%{app} 도움말"

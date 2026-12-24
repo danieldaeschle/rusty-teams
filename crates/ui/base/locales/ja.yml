@@ -483,6 +483,7 @@ app_menu:
   zoom_in: 拡大
   zoom_out: 縮小
   full_screen: 全画面表示にする
+  exit_full_screen: 全画面表示を終了
   close: 閉じる
   bring_all_to_front: すべてを手前に移動
   help: "%{app} ヘルプ"

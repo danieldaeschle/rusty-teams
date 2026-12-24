@@ -337,6 +337,7 @@ app_menu:
   zoom_in: Acercar
   zoom_out: Alejar
   full_screen: Entrar en pantalla completa
+  exit_full_screen: Salir de pantalla completa
   close: Cerrar
   bring_all_to_front: Traer todo al frente
   help: "Ayuda de %{app}"

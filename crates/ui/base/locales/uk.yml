@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Збільшити
   zoom_out: Зменшити
   full_screen: Увімкнути повноекранний режим
+  exit_full_screen: Вимкнути повноекранний режим
   close: Закрити
   bring_all_to_front: Перемістити все на передній план
   help: "Довідка %{app}"

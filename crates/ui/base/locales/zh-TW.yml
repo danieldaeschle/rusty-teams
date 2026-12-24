@@ -541,6 +541,7 @@ app_menu:
   zoom_in: 放大
   zoom_out: 縮小
   full_screen: 進入全螢幕
+  exit_full_screen: 離開全螢幕
   close: 關閉
   bring_all_to_front: 將此程式所有視窗移至最前
   help: "%{app} 說明"

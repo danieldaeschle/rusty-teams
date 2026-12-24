@@ -386,6 +386,8 @@ fn main() {
     // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
     #[cfg(target_os = "macos")]
     mac_terminate::install();
+    #[cfg(target_os = "macos")]
+    app_menu::keep_one_full_screen_item();
 
     application
         .with_assets(app_ui_kit::assets::AppAssets)

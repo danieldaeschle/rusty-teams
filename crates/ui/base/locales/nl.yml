@@ -327,6 +327,7 @@ app_menu:
   zoom_in: Inzoomen
   zoom_out: Uitzoomen
   full_screen: Schermvullende weergave
+  exit_full_screen: Schermvullende weergave uitzetten
   close: Sluiten
   bring_all_to_front: Alles naar voren brengen
   help: "Help voor %{app}"

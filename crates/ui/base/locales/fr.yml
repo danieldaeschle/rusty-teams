@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Zoom avant
   zoom_out: Zoom arrière
   full_screen: Passer en plein écran
+  exit_full_screen: Quitter le plein écran
   close: Fermer
   bring_all_to_front: Tout ramener au premier plan
   help: "Aide de %{app}"

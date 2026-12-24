@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Ampliar
   zoom_out: Reduzir
   full_screen: Entrar em Tela Cheia
+  exit_full_screen: Sair da Tela Cheia
   close: Fechar
   bring_all_to_front: Trazer Todas para a Frente
   help: "Ajuda do %{app}"

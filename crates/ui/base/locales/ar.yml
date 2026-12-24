@@ -541,6 +541,7 @@ app_menu:
   zoom_in: تكبير
   zoom_out: تصغير
   full_screen: الدخول إلى ملء الشاشة
+  exit_full_screen: الخروج من ملء الشاشة
   close: إغلاق
   bring_all_to_front: إحضار الكل إلى المقدمة
   help: "مساعدة %{app}"
