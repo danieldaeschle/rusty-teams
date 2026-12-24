@@ -909,19 +909,36 @@ impl AgentRuns {
 
     pub(super) fn cancel_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.held_wakeups.remove(session_id);
-        // The one that could not be read too.
-        if self.wakeups_unread.is_some()
-            && let Some(run_id) = self.latest_run_of(session_id)
-            && let Some(run) = self.run_mut(run_id)
-            && !std::mem::replace(&mut run.while_unread.cancelled, true)
-        {
-            self.persist(cx);
+        if self.wakeups_unread.is_some() {
+            self.cancel_unread_wakeup(session_id, cx);
         }
         if let Some(wakeup) = self.wakeup_of(session_id).cloned() {
             self.wakeups.retain(|kept| *kept != wakeup);
             // Saved before it is deleted: a run that waits with it would still bring it otherwise.
             self.forget_copies(&wakeup, cx);
             self.delete_wakeup(&wakeup, cx);
+        }
+    }
+
+    /// The wakeup of the session that could not be read, if it has one. A run can still bring it,
+    /// or keep it for Retry.
+    fn cancel_unread_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if let Some(run_id) = self.latest_run_of(session_id)
+            && let Some(run) = self.run_mut(run_id)
+            && !std::mem::replace(&mut run.while_unread.cancelled, true)
+        {
+            self.persist(cx);
+        }
+        let carried = self.woke_for.iter().filter(|(run_id, wakeup)| {
+            // Not one its agent has.
+            let ended = self.get(**run_id).and_then(|run| run.ended_wakeup.as_ref());
+            wakeup.session_id == session_id
+                && !self.wakeups.contains(wakeup)
+                && ended.is_none_or(|ended| ended.due_at != wakeup.due_at)
+        });
+        let carried: Vec<PendingWakeup> = carried.map(|(_, wakeup)| wakeup.clone()).collect();
+        for wakeup in carried {
+            self.forget_copies(&wakeup, cx);
         }
     }
 

@@ -5348,7 +5348,15 @@ pub(super) mod tests {
                     runs.next_id = limit + 6;
                     runs.prune_finished();
                     runs.persist(cx);
+                    // A run that failed keeps it for Retry.
+                    let failed = limit + 6;
+                    runs.runs.push(failed_continuation(failed, "session-2"));
+                    runs.next_id = failed + 1;
+                    runs.woke_for.insert(failed, wakeups[1].clone());
                     runs.cancel_wakeup("session-2", cx);
+                    assert!(runs.woke_for.is_empty(), "{key}");
+                    let outdated = Err(tr("agent_run.wakeup_outdated"));
+                    assert_eq!(runs.retry(failed, cx), outdated);
                     // An agent that had its wakeup before the start is resumed.
                     let run = runs.run_mut(2).unwrap();
                     run.state = RunState::Running;
