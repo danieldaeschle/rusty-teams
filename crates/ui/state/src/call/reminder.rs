@@ -38,9 +38,20 @@ pub struct MeetingToast {
     pub event_key: String,
     pub event_id: String,
     pub phase: ReminderPhase,
+    /// As in the calendar, so empty for an untitled event. Show `shown_subject` instead.
     pub subject: String,
     pub start: DateTime<Utc>,
     pub join_url: String,
+}
+
+impl MeetingToast {
+    pub fn shown_subject(&self) -> String {
+        if self.subject.trim().is_empty() {
+            app_base::ui_locale::tr("calendar.peek.no_title")
+        } else {
+            self.subject.clone()
+        }
+    }
 }
 
 fn event_key(event: &CalendarEvent) -> String {
@@ -317,11 +328,6 @@ impl MeetingToasts {
             let Some(join_url) = event.join_url.clone() else {
                 continue;
             };
-            let subject = if event.subject.is_empty() {
-                app_base::ui_locale::tr("calendar.peek.no_title")
-            } else {
-                event.subject.clone()
-            };
             if chime_due {
                 self.chimed.insert(key.clone());
                 chime = true;
@@ -332,7 +338,7 @@ impl MeetingToasts {
                 event_key: key,
                 event_id: event.object_id.clone(),
                 phase,
-                subject,
+                subject: event.subject.clone(),
                 start: event.start,
                 join_url,
             });
@@ -578,10 +584,7 @@ impl AppState {
             return;
         };
         cx.emit(AppEvent::MeetingReminder);
-        self.join_meeting_link(&toast.join_url, cx);
-        if let Some(pending) = self.prejoin.as_mut() {
-            pending.join.title = toast.subject;
-        }
+        self.join_event_meeting(&toast.join_url, &toast.subject, cx);
     }
 
     pub fn join_latest_meeting_toast(&mut self, cx: &mut Context<Self>) {
@@ -1069,6 +1072,25 @@ mod tests {
             toasts.latest().map(|toast| toast.subject.as_str()),
             Some("Meeting b")
         );
+    }
+
+    #[test]
+    fn only_the_shown_subject_says_that_an_event_has_no_title() {
+        for (subject, shown) in [
+            ("", "(No title)"),
+            ("  ", "(No title)"),
+            ("Planning", "Planning"),
+        ] {
+            let untitled = CalendarEvent {
+                subject: subject.into(),
+                ..event("a")
+            };
+            let mut toasts = MeetingToasts::default();
+            tick(&mut toasts, &[untitled], at(8, 56, 0), true);
+            let toast = toasts.latest().unwrap();
+            assert_eq!(toast.subject, subject);
+            assert_eq!(toast.shown_subject(), shown);
+        }
     }
 
     #[test]

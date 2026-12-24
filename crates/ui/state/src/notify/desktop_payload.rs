@@ -230,7 +230,7 @@ pub fn meeting_payload(toast: &MeetingToast, body: &str, labels: &MeetingLabels)
     DesktopPayload {
         key: DesktopKey::Meeting(toast.id),
         replace_key: format!("meeting:{}", toast.event_key),
-        summary: toast.subject.clone(),
+        summary: toast.shown_subject(),
         body: body.to_owned(),
         actions,
         timeout_ms: 0,
@@ -467,6 +467,23 @@ mod tests {
         let ids: Vec<_> = payload.actions.iter().map(|a| a.id).collect();
         assert_eq!(ids, vec![action::SNOOZE, action::JOIN]);
         assert_eq!(payload.timeout_ms, 0);
+    }
+
+    #[test]
+    fn a_meeting_notification_names_an_untitled_event() {
+        for (subject, summary) in [("", "(No title)"), ("Standup", "Standup")] {
+            let toast = MeetingToast {
+                id: 1,
+                event_key: "e@1".into(),
+                event_id: "e".into(),
+                phase: ReminderPhase::Soon,
+                subject: subject.into(),
+                start: chrono::Utc::now(),
+                join_url: "https://example.invalid".into(),
+            };
+            let payload = meeting_payload(&toast, "in 5 minutes", &meeting_labels());
+            assert_eq!(payload.summary, summary);
+        }
     }
 
     #[test]

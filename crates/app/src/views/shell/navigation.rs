@@ -21,14 +21,18 @@ pub(super) struct Place {
 }
 
 impl AppShell {
-    /// What the window shows now. Saved, drafts, mentions, a new chat and the manage team page
-    /// are not places: Back closes them first.
+    /// What the window shows now. Saved, drafts, mentions, a new chat, the manage team page
+    /// and the search results are not places: Back closes them first.
     fn current_place(&self, cx: &App) -> Option<Place> {
         if cx.has_global::<LastViewWaits>() {
             return None;
         }
         let state = self.state.read(cx);
-        if state.quick_view.is_some() || state.new_chat || state.manage_team.is_some() {
+        if state.quick_view.is_some()
+            || state.new_chat
+            || state.manage_team.is_some()
+            || state.search_page.is_some()
+        {
             return None;
         }
         let tab = self.sidebar.read(cx).tab();
@@ -155,10 +159,13 @@ impl AppShell {
             || self.shows_cloud_picker(cx)
     }
 
-    /// Saved, drafts, mentions, a new chat or Manage team is open on top of the place.
+    /// Saved, drafts, mentions, a new chat, Manage team or the search results are open on top of the place.
     fn transient_open(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
-        state.quick_view.is_some() || state.new_chat || state.manage_team.is_some()
+        state.quick_view.is_some()
+            || state.new_chat
+            || state.manage_team.is_some()
+            || state.search_page.is_some()
     }
 
     /// Closes what is open on top of the place.
@@ -167,6 +174,7 @@ impl AppShell {
             state.close_quick_view(cx);
             state.close_new_chat(cx);
             state.close_manage_team(cx);
+            state.close_search_page(cx);
         });
     }
 

@@ -47,7 +47,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use gpui::{ClipboardItem, Image, ImageFormat, hash};
+use gpui::{ClipboardEntry, ClipboardItem, ClipboardString, Image, ImageFormat, hash};
 use strum::IntoEnumIterator;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
@@ -1054,22 +1054,34 @@ impl Clipboard {
             if result.format == format_atom {
                 let bytes = result.bytes;
                 let id = hash(&bytes);
-                return Ok(ClipboardItem::new_image(&Image {
+                let mut item = ClipboardItem::new_image(&Image {
                     id,
                     format: image_format,
                     bytes,
-                }));
+                });
+                // Office apps offer copied cells as a picture and as text. The app picks.
+                if let Ok(text) = self.inner.read(text_format_atoms, selection)
+                    && let Ok(text) = self.decode_text(text)
+                    && !text.is_empty()
+                {
+                    item.entries
+                        .push(ClipboardEntry::String(ClipboardString::new(text)));
+                }
+                return Ok(item);
             }
         }
 
-        let text = if result.format == self.inner.atoms.STRING {
+        Ok(ClipboardItem::new_string(self.decode_text(result)?))
+    }
+
+    fn decode_text(&self, data: ClipboardData) -> Result<String> {
+        if data.format == self.inner.atoms.STRING {
             // ISO Latin-1
             // See: https://stackoverflow.com/questions/28169745/what-are-the-options-to-convert-iso-8859-1-latin-1-to-a-string-utf-8
-            result.bytes.into_iter().map(|c| c as char).collect()
+            Ok(data.bytes.into_iter().map(|c| c as char).collect())
         } else {
-            String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
-        };
-        Ok(ClipboardItem::new_string(text))
+            String::from_utf8(data.bytes).map_err(|_| Error::ConversionFailure)
+        }
     }
 
     pub fn is_owner(&self, selection: ClipboardKind) -> bool {
