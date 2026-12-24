@@ -1,7 +1,7 @@
 use super::*;
 
 use super::super::channel_tabs::ChannelPane;
-use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
+use super::super::jump_highlight::{JUMP_HIGHLIGHT_PERIOD, JumpHighlight};
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
@@ -689,16 +689,26 @@ impl ConversationView {
         }
     }
     pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
-        self.highlighted_message = Some(key);
+        self.highlight = Some(JumpHighlight::new(
+            key,
+            self.highlight.as_ref(),
+            Instant::now(),
+        ));
         cx.notify();
+        // A new jump drops the timer of the one before.
         self.highlight_end = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(JUMP_HIGHLIGHT_PERIOD).await;
             this.update(cx, |this, cx| {
-                this.highlighted_message = None;
+                this.highlight = None;
                 cx.notify();
             })
             .ok();
         }));
+    }
+    #[cfg(test)]
+    pub(super) fn highlighted_key(&self) -> Option<&str> {
+        let highlight = self.highlight.as_ref()?;
+        Some(highlight.message_key.as_str())
     }
     /// What [`Self::open`] could not read without a session. Runs before anything marks the
     /// conversation read, so the unread line still finds its place.

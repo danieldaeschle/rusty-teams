@@ -22,6 +22,7 @@ use crate::views::attachments::ImageActions;
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
+use crate::views::jump_highlight::JumpHighlight;
 use crate::views::message_appear::Appear;
 use crate::views::message_context_menu::message_context_menu;
 use crate::views::message_row::{
@@ -35,7 +36,7 @@ use crate::views::translation_line::{LineAction, TranslationActions};
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
     pub app: Entity<AppState>,
-    pub highlighted: Option<String>,
+    pub highlight: Option<JumpHighlight>,
     pub drafting: bool,
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
@@ -450,7 +451,10 @@ impl RenderEnv {
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
-            highlighted: self.highlighted.as_deref() == Some(message.key.as_str()),
+            highlight: self
+                .highlight
+                .clone()
+                .filter(|highlight| highlight.message_key == message.key),
             saved: self
                 .app
                 .read(cx)

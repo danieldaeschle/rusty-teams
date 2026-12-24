@@ -74,6 +74,7 @@ use super::channel_tabs::ChannelPane;
 use super::composer::{Composer, ComposerEvent, Outgoing};
 use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
 use super::group_name::GroupNameSlot;
+use super::jump_highlight::JumpHighlight;
 use super::message_actions::{Action, DelegateEntry, MessageMenu};
 use super::message_context_menu::OpenContextMenu;
 use super::message_row::{
@@ -385,7 +386,7 @@ pub struct ConversationView {
     recent: Entity<emoji::Recent>,
     picker: Entity<ReactionPicker>,
     reaction_details: Option<ReactionDetails>,
-    highlighted_message: Option<String>,
+    highlight: Option<JumpHighlight>,
     highlight_end: Option<Task<()>>,
     fetched_jump: Option<String>,
     loading_post: Option<String>,
@@ -1108,7 +1109,7 @@ impl ConversationView {
             recent,
             picker,
             reaction_details: None,
-            highlighted_message: None,
+            highlight: None,
             highlight_end: None,
             fetched_jump: None,
             loading_post: None,
@@ -2127,7 +2128,7 @@ impl Render for ConversationView {
         let env = RenderEnv {
             view: cx.weak_entity(),
             app: self.app.clone(),
-            highlighted: self.highlighted_message.clone(),
+            highlight: self.highlight.clone(),
             drafting,
             reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
             timeline: self.timeline_bounds.clone(),
@@ -2968,7 +2969,7 @@ mod tests {
         cx.update(|cx| {
             let this = view.read(cx);
             assert!(app.read(cx).pending_jump.is_none());
-            assert_eq!(this.highlighted_message.as_deref(), Some("older-100"));
+            assert_eq!(this.highlighted_key(), Some("older-100"));
             assert!(
                 this.rows
                     .borrow()
@@ -2976,6 +2977,47 @@ mod tests {
                     .any(|row| row.key() == "older-100")
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_second_jump_to_a_message_is_not_ended_by_the_first(cx: &mut TestAppContext) {
+        let (view, ..) = long_cached_chat(cx);
+        let jump = |cx: &mut TestAppContext| {
+            view.update(cx, |view, cx| view.highlight("older-100".into(), cx));
+        };
+        let wait = |cx: &mut TestAppContext, millis: u64| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(millis));
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| view.highlighted_key().is_some())
+        };
+        jump(cx);
+        assert!(wait(cx, 1500));
+        jump(cx);
+        assert!(wait(cx, 1500), "the end of the first jump");
+        assert!(!wait(cx, 1000));
+    }
+
+    #[gpui_kit::test]
+    fn older_messages_above_a_tinted_one_do_not_start_its_tint_again(cx: &mut TestAppContext) {
+        let (view, _, total) = long_cached_chat(cx);
+        let jumped_to = |view: &ConversationView| {
+            let rows = view.rows.borrow();
+            let index = rows.iter().position(|row| row.key() == "older-010");
+            (index.unwrap(), view.highlight.clone().unwrap())
+        };
+        let before = view.update(cx, |view, cx| {
+            view.highlight("older-010".into(), cx);
+            jumped_to(view)
+        });
+        view.update(cx, |view, cx| {
+            view.current.as_mut().unwrap().loaded_limit = total;
+            view.rebuild(false, cx);
+        });
+        cx.run_until_parked();
+        let after = view.read_with(cx, |view, _| jumped_to(view));
+        assert!(after.0 > before.0, "older messages came in above");
+        assert_eq!(after.1, before.1);
     }
 
     #[gpui_kit::test]
@@ -2995,7 +3037,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(app.read(cx).pending_jump.is_none());
-            assert!(view.read(cx).highlighted_message.is_none());
+            assert!(view.read(cx).highlight.is_none());
         });
         assert_eq!(loaded_and_loader(&view, cx), (super::CHAT_OPEN_LIMIT, true));
     }
