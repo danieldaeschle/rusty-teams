@@ -27,7 +27,7 @@ use crate::agent_api::{
 use crate::app_state::{AppEvent, AppState, chat_title};
 use crate::chat_filter::{fewer_filters, more_filters};
 use crate::data::{Directory, ImageEntry, is_one_on_one};
-use crate::emoticons::emoji_presentation;
+use crate::emoticons::picture;
 use crate::format;
 use crate::people::resolve_names;
 use crate::rows::{custom_emoji_image, reaction_text};
@@ -635,7 +635,7 @@ impl<'a> ReactionImages<'a> {
             return (
                 marker
                     .font_family(theme::EMOJI_FONT_FAMILY)
-                    .child(emoji_presentation(glyph)),
+                    .child(picture(glyph, KIND_MARKER_SIZE - 2.)),
                 detail_text(text),
             );
         };

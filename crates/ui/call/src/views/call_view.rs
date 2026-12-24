@@ -199,7 +199,11 @@ fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
         .rounded_full()
         .bg(theme::popup())
         .text_size(px(if emoji { 20. } else { 13. }))
-        .child(glyph)
+        .child(if emoji {
+            crate::emoticons::picture(&glyph, 20.).into_any_element()
+        } else {
+            glyph.into_any_element()
+        })
         .with_animation(
             ("call-reaction", serial as usize),
             Animation::new(REACTION_SHOWN),
@@ -1188,7 +1192,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                         .text_size(px(24.))
                         .cursor_pointer()
                         .hover(|cell| cell.bg(theme::border_strong()))
-                        .child(reaction_glyph(&reaction))
+                        .child(crate::emoticons::picture(&reaction_glyph(&reaction), 24.))
                         .on_click(move |_, window, cx| {
                             app.update(cx, |state, cx| {
                                 state.send_call_reaction(reaction.clone(), cx)
