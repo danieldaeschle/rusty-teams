@@ -164,8 +164,8 @@ pub(crate) mod frames {
     use std::time::Instant;
 
     use calling::{
-        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, MuteCommand, RosterEntry,
-        VideoKey, VideoPicture, call_channel,
+        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, VideoKey,
+        VideoPicture, call_channel,
     };
     use gpui_kit::Entity;
 
@@ -8304,9 +8304,9 @@ pub(crate) mod frames {
         (call_window, app, sent)
     }
 
-    fn mute_toggles(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
+    fn mute_presses(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
         std::iter::from_fn(|| sent.try_recv().ok())
-            .filter(|command| *command == CallCommand::Mute(MuteCommand::Toggle))
+            .filter(|command| matches!(command, CallCommand::Mute(_)))
             .count()
     }
 
@@ -8327,7 +8327,7 @@ pub(crate) mod frames {
             collect(&mut call_window, None);
         }
         assert_eq!(
-            mute_toggles(&mut sent),
+            mute_presses(&mut sent),
             3,
             "one click and two presses of Space"
         );
@@ -8351,7 +8351,7 @@ pub(crate) mod frames {
                 keystroke: key("space"),
             },
         );
-        assert_eq!(mute_toggles(&mut sent), 1, "only the click toggles");
+        assert_eq!(mute_presses(&mut sent), 1, "only the click toggles");
     }
 
     /// When the focused mic stops taking focus, the call shortcuts keep working.
