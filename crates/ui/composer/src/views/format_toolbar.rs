@@ -9,9 +9,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::FormatState;
 
-use super::shortcuts::display_keys;
+use super::shortcuts::keys_for_label;
 use super::widgets::{icon, symbol};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::theme::{self, ElevatedSurface as _};
 
 const PADDING: f32 = 4.;
@@ -183,10 +183,8 @@ pub fn toggle_tooltip(open: bool) -> String {
     } else {
         "composer.format.show"
     };
-    tr_args(
-        key,
-        &HashMap::from([("shortcut".to_owned(), display_keys("ctrl-shift-x"))]),
-    )
+    let shortcut = keys_for_label("Expand compose box").unwrap_or_default();
+    tr_args(key, &HashMap::from([("shortcut".to_owned(), shortcut)]))
 }
 
 pub fn toggle_symbol(open: bool) -> &'static str {
@@ -232,9 +230,9 @@ impl ButtonState {
 impl FormatButton {
     fn tooltip(self) -> String {
         match self {
-            FormatButton::Bold => tr("composer.format.bold"),
-            FormatButton::Italic => tr("composer.format.italic"),
-            FormatButton::Underline => tr("composer.format.underline"),
+            FormatButton::Bold => tr_shortcut("composer.format.bold"),
+            FormatButton::Italic => tr_shortcut("composer.format.italic"),
+            FormatButton::Underline => tr_shortcut("composer.format.underline"),
             FormatButton::Strike => tr("composer.format.strike"),
             FormatButton::Superscript => tr("composer.format.superscript"),
             FormatButton::Subscript => tr("composer.format.subscript"),
@@ -242,7 +240,7 @@ impl FormatButton {
             FormatButton::SizeNormal => tr("composer.format.size_normal"),
             FormatButton::SizeLarge => tr("composer.format.size_large"),
             FormatButton::Code => tr("composer.format.code"),
-            FormatButton::Link => tr("composer.format.link"),
+            FormatButton::Link => tr_shortcut("composer.format.link"),
             FormatButton::Bulleted => tr("composer.format.bulleted"),
             FormatButton::Numbered => tr("composer.format.numbered"),
             FormatButton::Quote => tr("composer.format.quote"),
@@ -323,7 +321,7 @@ impl FormatButton {
                 .gap(px(4.))
                 .items_center()
                 .justify_between()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(color)
                 .child(label.unwrap_or_default())
                 .child(icon(IconName::ChevronDown, 12., color))
@@ -621,7 +619,7 @@ fn menu_row(
         .child(
             div()
                 .flex_1()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text())
                 .child(format.menu_label()),
         )
@@ -668,7 +666,7 @@ fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler
                 .rounded(px(6.))
                 .bg(theme::accent())
                 .text_color(theme::on_accent())
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.9))
@@ -684,7 +682,7 @@ fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler
             div()
                 .pt(px(4.))
                 .px(px(2.))
-                .text_size(px(11.5))
+                .text_size(theme::text_caption())
                 .text_color(theme::red_soft())
                 .child(tr("composer.format.link_invalid")),
         )
@@ -757,7 +755,8 @@ mod tests {
 
     use super::{
         ARROW_MARGIN, BAR_GROUPS, BUTTON, ButtonState, FormatButton, FormatState, SELECTION_GROUPS,
-        bar_width, fit_groups, groups_width, menu_groups, place, toggle_symbol, toggle_tooltip,
+        bar_width, fit_groups, groups_width, keys_for_label, menu_groups, place, toggle_symbol,
+        toggle_tooltip,
     };
 
     #[test]
@@ -925,15 +924,35 @@ mod tests {
 
     #[test]
     fn the_format_toggle_reads_like_teams() {
-        assert_eq!(
-            toggle_tooltip(false),
-            "Show Formatting options (Ctrl+Shift+X)"
-        );
-        assert_eq!(
-            toggle_tooltip(true),
-            "Hide Formatting options (Ctrl+Shift+X)"
-        );
+        let keys = if cfg!(target_os = "macos") {
+            "Cmd+Shift+X"
+        } else {
+            "Ctrl+Shift+X"
+        };
+        let show = format!("Show Formatting options ({keys})");
+        assert_eq!(toggle_tooltip(false), show);
+        let hide = format!("Hide Formatting options ({keys})");
+        assert_eq!(toggle_tooltip(true), hide);
         assert_ne!(toggle_symbol(false), toggle_symbol(true));
         assert_eq!(FormatButton::Strike.tooltip(), "Strikethrough (Ctrl+Alt+X)");
+    }
+
+    /// Only some of these keys are on Cmd on a Mac.
+    #[test]
+    fn the_tooltips_name_the_keys_that_work_here() {
+        for (button, label) in [
+            (FormatButton::Bold, "Bold"),
+            (FormatButton::Italic, "Italic"),
+            (FormatButton::Underline, "Underline"),
+            (FormatButton::Strike, "Strikethrough"),
+            (FormatButton::Code, "Code"),
+            (FormatButton::Link, "Insert link"),
+            (FormatButton::Quote, "Quote"),
+            (FormatButton::CodeBlock, "Code block"),
+        ] {
+            let keys = keys_for_label(label).unwrap();
+            let tooltip = button.tooltip();
+            assert!(tooltip.ends_with(&format!("({keys})")), "{tooltip}: {keys}");
+        }
     }
 }

@@ -10,6 +10,7 @@ use crate::agent_api::ProposalEntry;
 #[cfg(any(test, feature = "test-support"))]
 use crate::agent_api::{ProposalPicture, body::body_blocks};
 use crate::i18n::{tr, tr_with};
+use crate::theme;
 
 pub const BUTTON_HEIGHT: f32 = 28.;
 
@@ -60,7 +61,7 @@ pub fn card_button(
         .items_center()
         .rounded(px(BUTTON_RADIUS))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .bg(background)
         .text_color(color)
@@ -120,6 +121,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
                 })
                 .collect(),
             images: Vec::new(),
+            files: Vec::new(),
             free_writing_ask: None,
             agent: None,
             writer: None,

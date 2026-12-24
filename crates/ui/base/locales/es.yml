@@ -29,6 +29,16 @@ common:
   settings: Configuración
   open: Abrir
   quit: Salir
+  upload: Cargar
+  copy: Copiar
+  open_link: Abrir enlace
+  copy_link: Copiar enlace
+  open_in: Abrir en
+  open_in_app: Abrir en la aplicación de escritorio
+  open_in_browser: Abrir en el navegador
+  preview: Vista previa
+  search: Buscar
+  unknown: Desconocido
 notice:
   generic_detail: "Algo ha ido mal: %{detail}"
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
@@ -232,6 +242,9 @@ settings:
     position_detail: Esquina de la pantalla principal
     test: Notificación de prueba
     test_detail: Muestra un aviso con los ajustes de arriba
+    system_notifications: Usar notificaciones del sistema para los mensajes
+    system_notifications_detail: Permite las notificaciones en los ajustes del sistema y envía una prueba abajo.
+    unread_badge: Mostrar el número de mensajes sin leer en el icono
     send_test: Enviar notificación de prueba
     notification_sound: Sonido de notificación
     urgent_sound: Sonido urgente
@@ -275,6 +288,10 @@ settings:
     separate: "Separada"
     density: Densidad de los mensajes
     read_receipts: Confirmaciones de lectura
+    status_icons: "Iconos de estado de los mensajes"
+    status_icons_detail: "Cómo muestran tus propios mensajes que se han enviado y visto"
+    status_icons_teams: "Teams (círculo y ojo)"
+    status_icons_ticks: "Marcas de verificación"
     message_actions: Mostrar acciones del mensaje con el clic derecho
     muted_section: Mostrar los elementos silenciados en su propia sección
     enter_to: Al escribir un mensaje, pulsa Entrar para
@@ -320,6 +337,7 @@ app_menu:
   zoom_in: Acercar
   zoom_out: Alejar
   full_screen: Entrar en pantalla completa
+  exit_full_screen: Salir de pantalla completa
   close: Cerrar
   bring_all_to_front: Traer todo al frente
   help: "Ayuda de %{app}"
@@ -347,6 +365,17 @@ tray:
   notifications: Notificaciones
   mute_sound: Silenciar el sonido
 notify:
+  delivery_app: "Banners en la aplicación."
+  delivery_system: "Notificaciones del sistema seleccionadas. Envía una prueba."
+  delivery_off: "Notificaciones desactivadas. La prueba omite las reglas de mensajes."
+  delivery_bundle: "Abre Rusty Teams.app instalada para usar las notificaciones del sistema."
+  delivery_denied: "Notificaciones bloqueadas. Permite Rusty Teams en Ajustes del Sistema → Notificaciones."
+  delivery_accepted: "macOS aceptó la notificación. Concentración puede ocultar los banners."
+  delivery_error: "macOS no aceptó la notificación. Revisa Ajustes del Sistema → Notificaciones."
+  badge_test: "Insignia del icono"
+  badge_button: "Probar insignia"
+  badge_running: "Prueba de cuatro segundos…"
+  badge_detail: "Muestra 1 durante cuatro segundos en sistemas compatibles sin modificar los mensajes no leídos."
   mark_read: Marcar como leído
   reply: Responder
   decline: Rechazar
@@ -395,6 +424,7 @@ install:
 calls:
   notice:
     not_connected: Aún no hay conexión con Teams
+    already_in_call: "Ya estás en una llamada"
     call_elsewhere: "Ya estás en una llamada en otra organización"
     read_only: Las llamadas están desactivadas en el modo de solo lectura
     not_callable: No se puede llamar a este chat
@@ -499,6 +529,9 @@ calls:
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
     no_share_sources: No hay pantallas ni ventanas disponibles para compartir
+    present_instead_title: "¿Presentar en su lugar?"
+    present_instead_detail: "%{name} está presentando. Si compartes ahora, esa presentación terminará."
+    present_instead_confirm: "Presentar"
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo
@@ -572,7 +605,6 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
-    teams_link_added: Se añade el enlace de la reunión de Teams
 calendar:
   peek:
     all_day: Todo el día
@@ -635,6 +667,32 @@ calendar:
     add_calendar: Añadir calendario
     my_calendars: Mis calendarios
     outlook_groups: Grupos
+    people_calendars: "Calendarios de personas"
+    show_this_only: "Mostrar solo este"
+    hide_calendar: "Ocultar este calendario"
+    people_not_saved: "El cambio no se guardó en tu cuenta."
+    person_not_loaded: "No se pudo cargar este calendario."
+    color: "Color"
+    color_automatic: "Automático"
+    color_custom: "Personalizado"
+    color_hue: "Tono"
+    color_saturation: "Saturación"
+    color_brightness: "Brillo"
+    move_up: "Subir"
+    move_down: "Bajar"
+    move_to: "Mover a"
+    rename_group: "Cambiar nombre"
+    delete_group: "Eliminar"
+    delete_group_text: "Se eliminará el grupo %{name}."
+    new_group: "Nuevo grupo de calendarios"
+    group_name: "Nombre del grupo"
+    arrange_by_name: "Organizar por nombre"
+    add_from_directory: "Agregar desde el directorio"
+    add_from_directory_hint: "Selecciona personas de tu organización para ver sus calendarios."
+    add_other_calendar: "Otros calendarios"
+    merge: "Combinar"
+    merge_tip: "Mostrar todos los calendarios seleccionados en una vista"
+    split_tip: "Mostrar los calendarios en paralelo"
     outlook_no_access: Sin acceso
     show_all: Mostrar todo
     show_fewer: Mostrar menos
@@ -697,7 +755,7 @@ agents:
     note: Los agentes reciben el mensaje, quién lo envió y hasta 20 mensajes anteriores. No se envía nada a Teams sin ti.
     on_this_computer: EN ESTE EQUIPO
     scan_again: Volver a buscar
-    no_cli_found: No hay ninguna CLI de Claude, Copilot, Codex, Cursor o Antigravity esperando para añadirse.
+    no_cli_found: No hay ninguna CLI de Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness o Hermes Agent esperando para añadirse.
     agents_header: AGENTES
     actions_header: ACCIONES, EN ESTE ORDEN EN EL MENÚ
     write_with: Escribir con
@@ -780,6 +838,13 @@ sidebar:
   rename_section: Cambiar el nombre de la sección
   move_up: Subir
   move_down: Bajar
+  sort: Ordenar
+  sort_custom: Personalizado
+  sort_most_recent: Más recientes
+  view: "Vista"
+  view_all: "Todo"
+  view_unread_only: "Solo no leídos"
+  see_read: "Ver leídos"
   delete_section: Eliminar sección
   delete_section_title: "¿Eliminar la sección «%{name}»?"
   delete_section_detail: Los chats que contiene vuelven a Chats.
@@ -861,3 +926,10 @@ shared_tab:
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
+proposal:
+  return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
+  composer_busy: Termina o borra el borrador actual antes de editar este.
+  needs_review: "ahora necesita tu revisión"
+chat_pop_out:
+  new_window: "Abrir en una ventana nueva"
+  new_window_thread: "Abrir la conversación en una ventana nueva"

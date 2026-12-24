@@ -572,14 +572,12 @@ async fn sync_once(
         .filter(|chat| chat_changed(stored.get(store, &chat.id).as_ref(), chat))
         .cloned()
         .collect();
-    if !changed_chats.is_empty() {
-        let _ = store.upsert_chats(&changed_chats);
-    }
-    if !changed_chats.is_empty() || folders_changed || removed_hidden > 0 {
+    if store_changed_chats(store, &changed_chats) || folders_changed || removed_hidden > 0 {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
-    let read = fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
+    let FetchedMessages { read, changed } =
+        fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
     let fetched = read.len();
     for chat in chats.iter().filter(|chat| refresh.contains(&chat.id)) {
         if read.contains(&chat.id) {
@@ -607,11 +605,14 @@ async fn sync_once(
             .filter(|chat| read.contains(&chat.id))
             .map(|chat| (chat.id.clone(), last_message_of(chat))),
     );
-    // Names and previews come from stored messages. Run preview backfill on every pass where
-    // messages were fetched or when a chat still has a blank preview / deleted latest message.
-    let titles_changed = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
+    // Names only arrive with messages, so a pass that fetched nothing has nothing to retitle.
+    // Previews are filled from the stored messages on every pass, for a chat that still has a
+    // blank preview or a deleted latest message.
+    let retitled = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
     let previews_changed = backfill_missing_previews(store, &to_read);
-    if titles_changed || previews_changed {
+    // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
+    // deletion) reload the chat list too.
+    if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
     Ok(())
@@ -1052,6 +1053,23 @@ fn stored_native_members(chat: &store::ChatRecord) -> Vec<NativeMember> {
         .collect()
 }
 
+/// Stores the changed chats and says whether the store now holds any of them differently. The
+/// store keeps some of what a listing names (an older line, one it cannot read), so a chat it
+/// keeps as it was does not reload the chat list. The store compares each row in its write, so a
+/// write the app made meanwhile (a chat marked unread) is not missed.
+fn store_changed_chats(store: &Store, chats: &[store::ChatRecord]) -> bool {
+    if chats.is_empty() {
+        return false;
+    }
+    match store.upsert_chats_changed(chats) {
+        Ok(changed) => changed,
+        Err(error) => {
+            log::warn!("personal chats not stored: {error}");
+            false
+        }
+    }
+}
+
 fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord) -> bool {
     let Some(stored) = stored else {
         return true;
@@ -1061,13 +1079,18 @@ fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord
         || stored.member_summary != incoming.member_summary
         || stored.members != incoming.members
         || !same_millis(stored.last_message_at, incoming.last_message_at)
-        || !same_millis(stored.preview_at, incoming.preview_at)
-        || stored.last_message_preview != incoming.last_message_preview
-        || stored.last_message_deleted != incoming.last_message_deleted
+        // The store keeps the line when the listed message has none of its own (a call, a
+        // departure, a rename); its newer time still counts above.
+        || (!incoming.keeps_stored_preview
+            && (!same_millis(stored.preview_at, incoming.preview_at)
+                || stored.last_message_preview != incoming.last_message_preview
+                || stored.last_message_deleted != incoming.last_message_deleted))
         || !same_millis(stored.last_read_at, incoming.last_read_at)
-        || stored.unread != incoming.unread
-        || stored.picture_url != incoming.picture_url
-        || stored.picture_known != incoming.picture_known
+        // The store keeps the unread state when the listed message is a system event.
+        || (!incoming.last_event_system && stored.unread != incoming.unread)
+        // The store takes the picture only from a listing that knows it, and does not keep
+        // whether it did.
+        || (incoming.picture_known && stored.picture_url != incoming.picture_url)
 }
 
 /// Classifies a consumer chatsvc conversation into `"oneOnOne"`, `"group"`, `"meeting"`, or
@@ -1261,11 +1284,26 @@ fn merge_chats(
                     existing.picture_known = incoming.picture_known;
                 }
                 if incoming.last_message_at > existing.last_message_at {
+                    // A newer time asks for the chat's messages. Without a message it can read
+                    // (a property change, a type it cannot map), the other list's line stays
+                    // and the store keeps the chat at its newest stored message, as when one
+                    // list names it alone; otherwise everything that describes the newer
+                    // message comes along, so the store and the change check read the line and
+                    // flags of one message.
                     existing.last_message_at = incoming.last_message_at;
-                    existing.preview_at = incoming.preview_at;
-                    existing.last_message_preview = incoming.last_message_preview;
-                    existing.last_message_deleted = incoming.last_message_deleted;
                     existing.unread = incoming.unread;
+                    if incoming.without_last_message {
+                        existing.without_last_message = true;
+                    } else {
+                        existing.preview_at = incoming.preview_at;
+                        existing.last_message_preview = incoming.last_message_preview;
+                        existing.last_message_sender_id = incoming.last_message_sender_id;
+                        existing.last_message_sender_name = incoming.last_message_sender_name;
+                        existing.last_message_deleted = incoming.last_message_deleted;
+                        existing.last_event_system = incoming.last_event_system;
+                        existing.keeps_stored_preview = incoming.keeps_stored_preview;
+                        existing.without_last_message = false;
+                    }
                 }
                 if incoming.last_read_at > existing.last_read_at {
                     existing.last_read_at = incoming.last_read_at;
@@ -1313,8 +1351,9 @@ async fn fetch_changed_messages(
     events: &EventSender,
     chats: &[store::ChatRecord],
     refresh: &HashSet<String>,
-) -> HashSet<String> {
+) -> FetchedMessages {
     let mut read = HashSet::new();
+    let mut changed = false;
     let mut wanted: Vec<_> = chats
         .iter()
         .filter(|chat| refresh.contains(&chat.id))
@@ -1364,7 +1403,9 @@ async fn fetch_changed_messages(
             .collect();
         if !records.is_empty() {
             let newest = records.iter().map(|record| record.created_at).max();
-            if let Err(error) = store.upsert_messages_with_sync_state(
+            // What the store wrote, not what the read names: the store keeps what a read lacks
+            // (link previews, a subject), so a message read again unchanged writes nothing.
+            match store.upsert_messages_with_sync_state(
                 &chat_id,
                 &records,
                 false,
@@ -1372,8 +1413,13 @@ async fn fetch_changed_messages(
                     note_newest_page(state, &page, newest, prior_newest);
                 },
             ) {
-                log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
-                continue;
+                Ok((_, written)) => {
+                    changed |= !written.added.is_empty() || !written.updated.is_empty();
+                }
+                Err(error) => {
+                    log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
+                    continue;
+                }
             }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
                 conversation_id: chat_id.clone(),
@@ -1381,10 +1427,13 @@ async fn fetch_changed_messages(
         }
         read.insert(chat_id);
     }
-    if show_progress {
-        let _ = events.send(BackendEvent::SyncProgress(None));
-    }
-    read
+    FetchedMessages { read, changed }
+}
+
+/// What a pass's message reads did: the chats read, and whether any message was new or changed.
+struct FetchedMessages {
+    read: HashSet<String>,
+    changed: bool,
 }
 
 fn covered_from(page: &MessagesPage) -> Option<DateTime<Utc>> {
@@ -2232,7 +2281,10 @@ fn folder_record(folder: &Folder) -> FolderRecord {
         name: folder.name.clone(),
         kind: kind.to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort_type.clone(),
+        unread_only: folder.unread_only,
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -3043,6 +3095,9 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
+                    sort_type: Some("MostRecent".into()),
+                    unread_only: false,
+                    emoji: None,
                 },
                 Folder {
                     id: "custom".into(),
@@ -3050,6 +3105,9 @@ mod tests {
                     kind: FolderKind::UserCreated,
                     expanded: false,
                     conversation_ids: vec!["19:proj-a@thread.v2".into()],
+                    sort_type: None,
+                    unread_only: false,
+                    emoji: None,
                 },
                 Folder {
                     id: "recent".into(),
@@ -3057,11 +3115,21 @@ mod tests {
                     kind: FolderKind::Recent,
                     expanded: true,
                     conversation_ids: Vec::new(),
+                    sort_type: None,
+                    unread_only: false,
+                    emoji: None,
                 },
             ],
         };
         assert!(store_personal_folders(&store, &folders));
         assert!(!store_personal_folders(&store, &folders));
+        let sort_types: Vec<_> = store
+            .folders()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.sort_type)
+            .collect();
+        assert_eq!(sort_types, [Some("MostRecent".to_owned()), None, None]);
         store.set_folder_expanded("fav", false).unwrap();
         assert!(!store_personal_folders(&store, &folders));
         let stored = store.folders().unwrap();
@@ -3203,5 +3271,185 @@ mod tests {
         assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
         assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
         assert!(!hidden.contains_key("19:visible@thread.v2"));
+    }
+
+    #[test]
+    fn a_merged_chat_takes_the_whole_newer_last_message() {
+        let at = |time: &str| format!("2026-12-01T{time}:00Z").parse().ok();
+        let text = ChatRecord {
+            id: "19:g@thread.v2".to_owned(),
+            last_message_at: at("10:00"),
+            preview_at: at("10:00"),
+            last_message_preview: Some("hello".to_owned()),
+            last_message_sender_id: Some("u".to_owned()),
+            ..ChatRecord::default()
+        };
+        let call = ChatRecord {
+            id: text.id.clone(),
+            last_message_at: at("11:00"),
+            last_event_system: true,
+            keeps_stored_preview: true,
+            ..ChatRecord::default()
+        };
+
+        // The message list names the newer call: its flags come along with its time.
+        let merged = merge_chats(vec![text.clone()], vec![call.clone()]).remove(0);
+        assert!(merged.keeps_stored_preview && merged.last_event_system);
+        assert_eq!(merged.last_message_sender_id, None);
+        let store = store::Store::open_in_memory().unwrap();
+        store.upsert_chats(&[text.clone()]).unwrap();
+        store.upsert_chats(&[merged.clone()]).unwrap();
+        let stored = store.chat(&text.id).unwrap();
+        assert_eq!(
+            stored.as_ref().unwrap().last_message_preview.as_deref(),
+            Some("hello")
+        );
+        assert!(!chat_changed(stored.as_ref(), &merged));
+
+        // The other way round, a newer text does not keep the call's flags.
+        let later = ChatRecord {
+            last_message_at: at("12:00"),
+            preview_at: at("12:00"),
+            last_message_preview: Some("later".to_owned()),
+            ..text
+        };
+        let merged = merge_chats(
+            vec![ChatRecord {
+                without_last_message: true,
+                ..call
+            }],
+            vec![later.clone()],
+        )
+        .remove(0);
+        assert!(!merged.keeps_stored_preview && !merged.last_event_system);
+        assert!(!merged.without_last_message);
+        assert_eq!(merged.last_message_preview.as_deref(), Some("later"));
+        assert_eq!(merged.last_message_sender_id.as_deref(), Some("u"));
+
+        // A newer time without a message (a property change) leaves the line, and the store
+        // keeps the chat at its newest message, as when one list names it alone.
+        let without_message = ChatRecord {
+            id: later.id.clone(),
+            last_message_at: at("13:00"),
+            without_last_message: true,
+            ..ChatRecord::default()
+        };
+        let merged = merge_chats(vec![later.clone()], vec![without_message]).remove(0);
+        assert_eq!(
+            merged,
+            ChatRecord {
+                last_message_at: at("13:00"),
+                without_last_message: true,
+                ..later.clone()
+            }
+        );
+        let store = store::Store::open_in_memory().unwrap();
+        store.upsert_chats(&[later.clone()]).unwrap();
+        store
+            .upsert_messages(&[MessageRecord {
+                conversation_id: later.id.clone(),
+                message_id: "later".into(),
+                sender_id: Some("u".into()),
+                body_html: "<p>later</p>".into(),
+                created_at: at("12:00").unwrap(),
+                ..MessageRecord::default()
+            }])
+            .unwrap();
+        store.upsert_chats(&[merged]).unwrap();
+        let stored = store.chat(&later.id).unwrap().unwrap();
+        assert_eq!(stored.last_message_at, at("12:00"));
+        assert_eq!(stored.last_message_preview.as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn a_listed_call_after_the_line_is_no_change_on_the_next_pass() {
+        let store = store::Store::open_in_memory().unwrap();
+        let listed = |preview: serde_json::Value| -> ChatRecord {
+            let chat: graph::Chat = serde_json::from_value(json!({
+                "id": "19:g@thread.v2",
+                "chatType": "group",
+                "topic": "Planning",
+                "lastMessagePreview": preview,
+            }))
+            .unwrap();
+            teams_core::chat_record(&chat, "me")
+        };
+        let message = listed(json!({
+            "id": "1", "messageType": "message", "createdDateTime": "2026-12-01T10:00:00Z",
+            "body": {"contentType": "text", "content": "hello"}, "from": {"user": {"id": "u"}},
+        }));
+        store.upsert_chats(&[message]).unwrap();
+        let call = listed(json!({
+            "id": "2", "messageType": "systemEventMessage", "createdDateTime": "2026-12-01T11:00:00Z",
+            "eventDetail": {
+                "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+                "callId": "c",
+                "callDuration": "PT1M",
+            },
+        }));
+        let stored = store.chat("19:g@thread.v2").unwrap();
+        assert!(chat_changed(stored.as_ref(), &call));
+        store.upsert_chats(&[call.clone()]).unwrap();
+        let stored = store.chat("19:g@thread.v2").unwrap();
+        assert_eq!(
+            stored.as_ref().unwrap().last_message_preview.as_deref(),
+            Some("hello")
+        );
+        assert!(!chat_changed(stored.as_ref(), &call));
+    }
+
+    #[test]
+    fn a_listed_group_picture_is_no_change_on_the_next_pass() {
+        let store = store::Store::open_in_memory().unwrap();
+        let listed = |picture: Option<&str>| -> ChatRecord {
+            let chat: graph::Chat = serde_json::from_value(json!({
+                "id": "19:g@thread.v2",
+                "chatType": "group",
+                "topic": "Planning",
+                "pictureUrl": picture,
+                "pictureKnown": true,
+            }))
+            .unwrap();
+            teams_core::chat_record(&chat, "me")
+        };
+        for picture in [None, Some("https://example.invalid/picture")] {
+            let chat = listed(picture);
+            store.upsert_chats(&[chat.clone()]).unwrap();
+            let stored = store.chat(&chat.id).unwrap();
+            assert!(!chat_changed(stored.as_ref(), &chat), "{picture:?}");
+        }
+        let stored = store.chat("19:g@thread.v2").unwrap();
+        assert!(chat_changed(stored.as_ref(), &listed(None)));
+    }
+
+    #[test]
+    fn a_chat_the_store_keeps_as_it_was_does_not_reload_the_chat_list() {
+        let store = store::Store::open_in_memory().unwrap();
+        let at = |time: &str| format!("2026-12-01T{time}:00Z").parse().ok();
+        let chat = ChatRecord {
+            id: "19:g@thread.v2".to_owned(),
+            kind: "group".to_owned(),
+            last_message_at: at("10:00"),
+            preview_at: at("10:00"),
+            last_message_preview: Some("Sent a file".to_owned()),
+            ..ChatRecord::default()
+        };
+        assert!(store_changed_chats(&store, &[chat.clone()]));
+        // A listing that names the same message but cannot read its line.
+        let unreadable = ChatRecord {
+            preview_at: None,
+            last_message_preview: None,
+            ..chat.clone()
+        };
+        let stored = store.chat(&chat.id).unwrap();
+        assert!(chat_changed(stored.as_ref(), &unreadable));
+        assert!(!store_changed_chats(&store, &[unreadable]));
+        let newer = ChatRecord {
+            last_message_at: at("11:00"),
+            preview_at: at("11:00"),
+            last_message_preview: Some("later".to_owned()),
+            ..chat
+        };
+        assert!(store_changed_chats(&store, &[newer]));
     }
 }

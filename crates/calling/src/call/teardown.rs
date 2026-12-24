@@ -65,6 +65,7 @@ pub(super) async fn stop_local_publish(
     if descriptions.is_empty() {
         return;
     }
+    requests.reset_leg();
     let id = requests.next_id();
     match remote
         .signaling

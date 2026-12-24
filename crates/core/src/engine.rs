@@ -149,6 +149,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
     pub(crate) confirmed_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
+    /// Apart from the chats: their listing is another request and may lag behind chatsvc.
+    pub(crate) confirmed_channel_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<ImageFileCache>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
@@ -173,6 +175,10 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) departure_tries_lock: Mutex<()>,
     pub(crate) mark_all_channels_lock: tokio::sync::Mutex<()>,
     pub(crate) activity: Mutex<crate::activity_sync::ActivityState>,
+    /// The last feed fetch for a tag mention: when it started and what it found. Held while one
+    /// runs, so the lookups share it.
+    pub(crate) tag_mention_fetch:
+        tokio::sync::Mutex<Option<(tokio::time::Instant, Vec<chatsvc::MentionActivity>)>>,
     pub(crate) chat_paging: Mutex<ChatPaging>,
     pub(crate) locally_hidden_lock: Mutex<()>,
     pub(crate) bot_partners: Mutex<crate::bot_partners::BotPartners>,
@@ -222,6 +228,7 @@ impl<R: Remote> SyncEngine<R> {
             avatars_in_flight: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
+            confirmed_channel_reads: Mutex::default(),
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),
@@ -242,6 +249,7 @@ impl<R: Remote> SyncEngine<R> {
             departure_tries_lock: Mutex::default(),
             mark_all_channels_lock: tokio::sync::Mutex::new(()),
             activity: Mutex::new(crate::activity_sync::ActivityState::default()),
+            tag_mention_fetch: tokio::sync::Mutex::new(None),
             folder_chat_paging: Mutex::new(chat_paging.clone()),
             chat_paging: Mutex::new(chat_paging),
             locally_hidden_lock: Mutex::new(()),

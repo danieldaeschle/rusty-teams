@@ -9,16 +9,16 @@ use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
     button::ButtonVariants as _,
     input::{
-        InlineToken, InputContent, InputEvent, InputState, RangeDecorationCollection,
+        InlineToken, InputContent, InputEvent, InputState, Paste, RangeDecorationCollection,
         TextDecoration, TextDecorationCollection, TextareaMode, TextareaState,
     },
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, EnterKeyBehavior,
-    MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle, UpArrowBehavior,
-    UploadedFile, changed_span, map_offset, reverse_edits,
+    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, EnterKeyBehavior, FormatState,
+    MarkKind, MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle,
+    UpArrowBehavior, UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
 mod attach_menu;
@@ -27,6 +27,7 @@ mod code_language;
 mod custom_emoji;
 pub mod delivery;
 mod drafts;
+mod emoji_pictures;
 mod format_menus;
 pub mod plus_menu;
 mod post;
@@ -154,7 +155,7 @@ struct MentionPopup {
     candidates: Vec<MentionCandidate>,
     /// Offers "Add someone to the chat" as the row below the candidates.
     add_someone: bool,
-    /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
+    /// `None` while nobody matches: Enter then sends the message, unless a row was `displaced`.
     highlighted: Option<usize>,
     /// The user moved the highlight, so an answer for the same text keeps it.
     moved: bool,
@@ -236,6 +237,8 @@ pub struct Composer {
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
+    /// The text the edit started from.
+    edited_text: Option<String>,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -264,7 +267,6 @@ pub struct Composer {
     paste_hint: Option<Task<()>>,
     /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
     paste: Option<Task<()>>,
-    copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
@@ -279,6 +281,10 @@ pub struct Composer {
     draft_save: Option<Task<()>>,
     draft_writes: drafts::DraftWrites,
     saved_images: Option<drafts::ImageFingerprint>,
+    /// The draft as this composer last loaded or stored it, `None` while that is not known.
+    synced_draft: Option<drafts::DraftContent>,
+    /// When that draft was saved, in milliseconds.
+    synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
     scheduling: Option<String>,
     scheduling_for: Option<String>,
@@ -390,6 +396,7 @@ impl Composer {
             inline: false,
             reply: None,
             editing: None,
+            edited_text: None,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -421,7 +428,6 @@ impl Composer {
             pasted_markdown: None,
             paste_hint: None,
             paste: None,
-            copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
             link_editor: None,
@@ -436,6 +442,8 @@ impl Composer {
             draft_save: None,
             draft_writes: drafts::DraftWrites::default(),
             saved_images: None,
+            synced_draft: None,
+            synced_at: None,
             schedule: None,
             scheduling: None,
             scheduling_for: None,
@@ -492,6 +500,7 @@ impl Composer {
         }
         if matches!(event, InputEvent::Change) {
             self.on_change(window, cx);
+            self.sync_text_pictures(window, cx);
             self.update_emoji(cx);
             self.update_mention(cx);
             self.update_slash(cx);
@@ -577,11 +586,15 @@ impl Composer {
             return;
         }
         let typed = emoji::typed_char(&previous, self.draft.text(), cursor);
-        if typed.is_some()
-            && !self.app.read(cx).markdown_mode
-            && self.convert_markdown(cursor, window, cx)
-        {
-            return;
+        if typed.is_some() {
+            let converted = if self.app.read(cx).markdown_mode {
+                self.close_code_block(cursor, window, cx)
+            } else {
+                self.convert_markdown(cursor, window, cx)
+            };
+            if converted {
+                return;
+            }
         }
         if matches!(typed, Some(' ' | '\n')) && self.convert_link(cursor, window, cx) {
             return;
@@ -611,6 +624,22 @@ impl Composer {
         };
         self.finish_conversion(before, cursor, window, cx);
         self.pending_style = (!style.is_empty()).then_some(style);
+        true
+    }
+
+    /// Enter after a ``` opens a code block in Markdown mode too, so a typed ``` closes it.
+    fn close_code_block(
+        &mut self,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let before = self.draft.clone();
+        let Some(cursor) = self.draft.close_typed_fence(cursor) else {
+            self.draft.take_edits();
+            return false;
+        };
+        self.finish_conversion(before, cursor, window, cx);
         true
     }
 
@@ -934,13 +963,18 @@ impl Composer {
     }
 
     fn paste_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cell = self.focused_cell_input(window, cx);
+        if cell.is_none() && !self.input.focus_handle(cx).is_focused(window) {
+            window.dispatch_action(Box::new(Paste), cx);
+            return;
+        }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         let text = text
             .replace("\r\n", "\n")
             .replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
-        if let Some(input) = self.focused_cell_input(window, cx) {
+        if let Some(input) = cell {
             input.update(cx, |state, cx| state.replace(text, window, cx));
             return;
         }
@@ -977,30 +1011,15 @@ impl Composer {
         if text.is_empty() {
             return true;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
-            text.clone(),
-            lines.clone(),
-        ));
-        self.copied = Some((text, lines));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
         true
     }
 
-    fn copied_lines(&self, item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
-        item.entries()
-            .iter()
-            .find_map(|entry| match entry {
-                ClipboardEntry::String(string) if string.text() == text => {
-                    string.metadata_json::<Vec<DraftLine>>()
-                }
-                _ => None,
-            })
-            .or_else(|| {
-                let normalized = text.replace("\r\n", "\n");
-                self.copied
-                    .as_ref()
-                    .filter(|(copied, _)| *copied == normalized)
-                    .map(|(_, lines)| lines.clone())
-            })
+    fn copied_lines(item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
+        item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::String(string) if string.text() == text => string.metadata_json(),
+            _ => None,
+        })
     }
 
     fn remember_emoji(&mut self, glyph: &str, cx: &App) {
@@ -1060,6 +1079,17 @@ impl Composer {
             }),
             cx,
         );
+        let glyphs: Vec<String> = popup
+            .matches
+            .iter()
+            .filter_map(|found| match found {
+                emoji::Suggestion::BuiltIn(found) => {
+                    Some(crate::emoticons::with_tone(found.glyph, popup.skin_tone))
+                }
+                _ => None,
+            })
+            .collect();
+        self.request_pictures_of(glyphs.iter().map(String::as_str), cx);
         self.emoji_popup = Some(popup);
     }
 
@@ -1111,7 +1141,7 @@ impl Composer {
         })
     }
 
-    fn popup_takes_enter(&self) -> bool {
+    fn popup_row_is_highlighted(&self) -> bool {
         self.popup_is_open()
             && (self.slash_popup.is_some()
                 || self.emoji_popup.is_some()
@@ -1119,6 +1149,20 @@ impl Composer {
                     .popup
                     .as_ref()
                     .is_some_and(|popup| popup.highlighted.is_some()))
+    }
+
+    /// Whether Up moves in the open list. A mention list without a picked row closes: the key
+    /// belongs to the caret then, as in "@nobody".
+    fn popup_takes_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let displaced = self.popup.as_ref().is_some_and(|popup| popup.displaced);
+        if displaced || self.popup_row_is_highlighted() {
+            return true;
+        }
+        if self.popup.is_some() {
+            self.close_mention_popup();
+            cx.notify();
+        }
+        false
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message
@@ -1206,6 +1250,7 @@ impl Composer {
             self.preserve_stored_draft = None;
             self.draft_save = None;
             self.saved_images = None;
+            self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
@@ -1342,16 +1387,36 @@ impl Composer {
             draft.replace(range.clone(), "");
         }
         draft.take_edits();
-        let mentions: Vec<MentionInput> = state
+        let placed_mentions: Vec<(MentionInput, Range<usize>)> = state
             .tokens()
             .iter()
             .filter_map(|span| {
                 let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
                 input.text = span.token().text().strip_prefix('@')?.to_owned();
-                input.at_offset(&draft, map_offset(&removed_images, span.range().start))
+                let start = map_offset(&removed_images, span.range().start);
+                Some((input, start..start + span.range().len()))
             })
             .collect();
-        let mut draft = draft.trimmed();
+        let mut mentions: Vec<MentionInput> = placed_mentions
+            .iter()
+            .filter_map(|(input, range)| input.clone().at_offset(&draft, range.start))
+            .collect();
+        let untrimmed = draft;
+        let mut draft = untrimmed.trimmed();
+        // Only blank text is trimmed off, so the first match is the draft itself.
+        let trimmed_start = untrimmed.text().find(draft.text());
+        let typed = match self
+            .edited_text
+            .as_deref()
+            .filter(|_| self.editing.is_some())
+        {
+            Some(sent) if sent == untrimmed.text() => None,
+            Some(sent) => {
+                let (start, _, end) = changed_span(sent, untrimmed.text());
+                Some(start..end)
+            }
+            None => Some(0..untrimmed.text().len()),
+        };
         let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
@@ -1360,8 +1425,23 @@ impl Composer {
             draft.replace(range, glyph);
             draft.take_edits();
         }
-        if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
-            draft = draft.into_markdown();
+        if self.app.read(cx).markdown_mode
+            && let Some(cut) = trimmed_start
+            && let Some(placed) = placed_mentions
+                .into_iter()
+                .map(|(input, range)| {
+                    Some((
+                        input,
+                        range.start.checked_sub(cut)?..range.end.checked_sub(cut)?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+            && let Some(converted) = draft.markdown_with_mentions(
+                &placed,
+                typed.map(|typed| typed.start.saturating_sub(cut)..typed.end.saturating_sub(cut)),
+            )
+        {
+            (draft, mentions) = converted;
         }
         Outgoing {
             draft,
@@ -1456,9 +1536,44 @@ impl Composer {
     }
 
     fn insert_emoji(&mut self, glyph: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // IME text can sit in the field before the draft has it, and the selection counts it.
+        self.on_change(window, cx);
         let range = self.selection(cx);
         let cursor = range.end;
-        self.replace_text(range, glyph, cursor, window, cx);
+        // A custom emoji is an object, so it cannot take the Code format of the text it replaces
+        // or of the style switched on at the caret.
+        let into_code = self.draft.in_code(range.start)
+            || match self.draft.text()[range.clone()].chars().next() {
+                Some(first) => {
+                    let first = range.start..range.start + first.len_utf8();
+                    self.draft.state(first, &MarkKind::Code) == FormatState::On
+                }
+                None => self.pending_style.as_ref().is_some_and(|style| {
+                    style.at == range.start && style.add.contains(&MarkKind::Code)
+                }),
+            };
+        match chatsvc::custom_emoji(glyph) {
+            Some(_) if !into_code => {
+                let start = range.start;
+                let style = self.pending_style.take().filter(|style| style.at == start);
+                let before = self.draft.clone();
+                let end = self.draft.replace_with_custom_emoji(range, glyph);
+                self.finish_conversion(before, end, window, cx);
+                // The format switched on at the caret goes on after the emoji.
+                self.pending_style = style.map(|style| TypingStyle { at: end, ..style });
+                // Backspace removes the emoji, there is no typed text to bring back.
+                self.conversion = None;
+                self.schedule_draft_save(cx);
+            }
+            // Code keeps plain text.
+            Some(emoji) => {
+                let name = format!(":{}:", emoji.name);
+                self.replace_text(range, &name, cursor, window, cx);
+            }
+            None => {
+                self.replace_text(range, glyph, cursor, window, cx);
+            }
+        }
         self.remember_emoji(glyph, cx);
         cx.notify();
     }
@@ -1555,8 +1670,10 @@ impl Composer {
         self.load_draft(outgoing.draft.clone(), content, window, cx);
         self.reply = outgoing.reply.clone();
         self.editing = outgoing.edit.clone();
+        self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
+            self.importance = outgoing.importance;
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
                 cx.emit(ComposerEvent::RestorePost(outgoing.subject.clone()));

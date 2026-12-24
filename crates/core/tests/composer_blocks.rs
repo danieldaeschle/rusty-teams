@@ -1633,3 +1633,232 @@ fn indented_list_continuation_closes_nested_children_by_raw_depth() {
         "<ul><li>parent<ul><li>child</li></ul>after</li></ul>"
     );
 }
+
+/// What Windows hands over for cells copied from Excel: the part between `StartFragment` and
+/// `EndFragment`, which leaves the `<table>` tag out.
+const EXCEL_FRAGMENT: &str = "\r\n <col width=64 style='width:48pt'>\r\n \
+    <col width=88 style='mso-width-source:userset;mso-width-alt:3128;width:66pt'>\r\n \
+    <tr height=20 style='height:15.0pt'>\r\n  \
+    <td height=20 class=xl65 width=64 style='height:15.0pt;width:48pt'>Item</td>\r\n  \
+    <td class=xl65 width=88 style='border-left:none;width:66pt'>Price</td>\r\n </tr>\r\n \
+    <tr height=20 style='height:15.0pt'>\r\n  \
+    <td height=20 style='height:15.0pt'>Laptop</td>\r\n  \
+    <td align=right x:num=\"1234.5\">1 234,50</td>\r\n </tr>\r\n";
+
+fn only_table(html: &str) -> Table {
+    let draft = pasted(html);
+    let tables: Vec<_> = (0..draft.lines().len())
+        .filter_map(|line| draft.table(line))
+        .collect();
+    assert_eq!((tables.len(), draft.lines().len()), (1, 1), "{html}");
+    tables[0].clone()
+}
+
+#[test]
+fn cells_copied_from_excel_on_windows_paste_as_a_table() {
+    let table = only_table(EXCEL_FRAGMENT);
+    assert_eq!(table.rows, [["Item", "Price"], ["Laptop", "1 234,50"]]);
+    assert!(!table.has_header());
+}
+
+#[test]
+fn a_table_fragment_pastes_like_the_whole_table_wherever_it_starts() {
+    let starts = [
+        "<col width=64><col width=64>",
+        "<colgroup><col span=2></colgroup>",
+        "<colgroup><col span=2></colgroup><tbody>",
+        "<thead><tr><th>H1</th><th>H2</th></tr></thead><tbody>",
+        "<tbody>",
+        "",
+    ];
+    let rows = [
+        "<tr><td>a</td><td>b</td><td>c</td></tr>",
+        "<tr><td>a</td></tr><tr><td>b</td></tr><tr><td>c</td></tr>",
+        "<tr><td></td><td>&nbsp;</td></tr><tr><td>x</td><td></td></tr>",
+        "<tr><td>a|b</td><td>| c |</td></tr><tr><td>---</td><td>\\|</td></tr>",
+        "<tr><td>one<br style='mso-data-placement:same-cell;'>\r\n    two</td><td>x</td></tr>",
+        "<tr><td><b>bold</b> <i>it</i></td><td><a href=\"https://example.com/a\">link</a></td></tr>",
+        "<tr><td align=right>1,5</td><td align=right>-0,25</td></tr>",
+        "<tr><td dir=RTL>שלום עולם</td><td>مرحبا</td></tr><tr><td>日本語</td><td>é😀</td></tr>",
+        "<tr><td colspan=2>merged</td></tr><tr><td>a</td><td>b</td></tr>",
+        "<tr><td><table><tr><td>inner</td></tr></table></td><td>x</td></tr>",
+    ];
+    let leads = [
+        "",
+        "\r\n ",
+        "<!--StartFragment-->",
+        " <!-- <table> --> \n<!---->\t",
+    ];
+    for start in starts {
+        for row in rows {
+            let whole = only_table(&format!("<table>{start}{row}</table>"));
+            for lead in leads {
+                let fragment = format!("{lead}{start}{row}<!--EndFragment-->");
+                assert_eq!(only_table(&fragment), whole, "{fragment}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bare_cells_paste_as_one_row() {
+    for (html, cells) in [
+        ("<td>a</td>\r\n  <td></td><td>c</td>", vec!["a", "", "c"]),
+        ("<TD>a</TD><TD>b</TD>", vec!["a", "b"]),
+        ("<td\nwidth=64>a</td><td>b</td>", vec!["a", "b"]),
+    ] {
+        assert_eq!(only_table(html).rows, [cells], "{html}");
+    }
+    let rows = only_table("<td>a</td><td>b</td></tr><tr><td>c</td><td>d</td>").rows;
+    assert_eq!(rows, [["a", "b"], ["c", "d"]]);
+}
+
+#[test]
+fn merged_cells_leave_the_other_cells_in_their_columns() {
+    for (html, rows) in [
+        (
+            "<tr><td colspan=2>Q1</td><td colspan=2>Q2</td></tr>\
+             <tr><td>a</td><td>b</td><td>c</td><td>d</td></tr>",
+            vec![vec!["Q1", "", "Q2", ""], vec!["a", "b", "c", "d"]],
+        ),
+        (
+            "<tr><td rowspan=2>Team</td><td>a</td></tr><tr><td>b</td></tr>\
+             <tr><td>c</td><td>d</td></tr>",
+            vec![vec!["Team", "a"], vec!["", "b"], vec!["c", "d"]],
+        ),
+        (
+            "<tr><td>a</td><td rowspan=3 colspan=2>x</td><td>b</td></tr>\
+             <tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr>",
+            vec![vec!["a", "x", "b"], vec!["c", "", "d"], vec!["e", "", "f"]],
+        ),
+        (
+            "<tr><td rowspan=2>a</td><td>b</td><td rowspan=2>c</td><td>d</td></tr>\
+             <tr><td>e</td><td>f</td></tr>",
+            vec![vec!["a", "b", "c", "d"], vec!["", "e", "", "f"]],
+        ),
+        (
+            "<tr><td colspan=0 rowspan=x>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr>",
+            vec![vec!["a", "b"], vec!["c", "d"]],
+        ),
+        (
+            // No cell starts in the covered columns.
+            "<tr><td colspan=6>L</td><td colspan=6>R</td></tr><tr><td colspan=6>l</td><td>r</td></tr>",
+            vec![vec!["L", "R"], vec!["l", "r"]],
+        ),
+        (
+            "<thead><tr><th rowspan=9>H</th><th>I</th></tr></thead>\
+             <tbody><tr><td>a</td><td>b</td></tr></tbody>",
+            vec![vec!["H", "I"], vec!["a", "b"]],
+        ),
+        (
+            "<tr><td colspan=2>a</td><td>b</td></tr><tr><td>c</td><td>d</td><td>e</td></tr>\
+             <tr height=0 style='display:none'><td width=64></td><td width=64></td><td></td></tr>",
+            vec![vec!["a", "", "b"], vec!["c", "d", "e"]],
+        ),
+        (
+            // The blank hidden row still counts for the cell merged over it.
+            "<tr><td rowspan=3>A</td><td>1</td></tr><tr style='display:none'><td></td></tr>\
+             <tr><td>3</td></tr><tr><td>B</td><td>4</td></tr>",
+            vec![vec!["A", "1"], vec!["", "3"], vec!["B", "4"]],
+        ),
+        (
+            "<tr style='display:none'><td>hidden by the user</td></tr><tr><td>a</td></tr>",
+            vec![vec!["hidden by the user"], vec!["a"]],
+        ),
+    ] {
+        assert_eq!(only_table(html).rows, rows, "{html}");
+        assert_eq!(only_table(&format!("<table>{html}</table>")).rows, rows);
+    }
+}
+
+#[test]
+fn huge_merged_cells_add_a_limited_number_of_cells() {
+    let row = "<tr><td colspan=60000 rowspan=60000>a</td><td>b</td></tr>";
+    let table = only_table(&row.repeat(50));
+    assert_eq!(table.rows.len(), 50);
+    assert_eq!(table.rows[0].len(), 3);
+    let full = format!("<tr>{}</tr>", "<td>x</td>".repeat(300));
+    let wide = format!("{full}{}", row.repeat(5));
+    assert_eq!(only_table(&wide).rows[1].len(), 300);
+    let hostile = format!("{full}{}", row.repeat(50));
+    assert!(Draft::from_pasted_html(&hostile).is_none());
+}
+
+#[test]
+fn a_cell_of_a_table_fragment_keeps_its_lines_and_formats() {
+    let table = only_table(
+        "<tr><td>one<br style='mso-data-placement:same-cell;'>\r\n    two</td>\
+         <td><b>bold</b> <a href=\"https://example.com/a\">link</a></td></tr>",
+    );
+    assert_eq!(table.cell(Cell::new(0, 0)), Some("one\ntwo"));
+    let html = table.to_html();
+    assert!(html.contains("<b>bold</b>"), "{html}");
+    assert!(html.contains("href=\"https://example.com/a\""), "{html}");
+}
+
+#[test]
+fn more_cells_than_the_composer_can_show_stay_plain_text() {
+    let fragment = |rows: usize| {
+        let row = |row| format!("<tr><td><b>{row}</b></td><td>value {row}</td></tr>");
+        format!(
+            "<col width=64 span=2>{}",
+            (0..rows).map(row).collect::<String>()
+        )
+    };
+    let table = only_table(&fragment(1000));
+    assert_eq!(table.rows.len(), 1000);
+    assert_eq!(table.rows[999], ["999", "value 999"]);
+    let whole = |rows| format!("<p>Prices</p><table>{}</table>", fragment(rows));
+    assert!(Draft::from_pasted_html(&whole(1000)).is_some());
+    for too_large in [fragment(1001), whole(1001)] {
+        assert!(Draft::from_pasted_html(&too_large).is_none());
+    }
+}
+
+#[test]
+fn one_copied_cell_pastes_as_text() {
+    for html in ["<tr><td>one</td></tr>", "<td height=20>one</td>"] {
+        assert!(Draft::from_pasted_html(html).is_none(), "{html}");
+    }
+    for html in [
+        "<col width=64><tr><td><b>one</b></td></tr>",
+        "<td><a href=\"https://example.com/a\">one</a></td>",
+    ] {
+        let draft = pasted(html);
+        assert_eq!(
+            (draft.text(), draft.lines()),
+            ("one", &[LineKind::Text][..])
+        );
+    }
+}
+
+#[test]
+fn whole_tables_of_other_spreadsheets_still_paste_as_one_table() {
+    for html in [
+        "<meta charset='utf-8'><google-sheets-html-origin><style type=\"text/css\"><!--td {border: 1px solid #ccc;}--></style><table xmlns=\"http://www.w3.org/1999/xhtml\" data-sheets-root=\"1\"><colgroup><col width=\"100\"/><col width=\"100\"/></colgroup><tbody><tr><td>a</td><td>b</td></tr></tbody></table>",
+        "<!DOCTYPE html><html><head><meta name=\"generator\" content=\"LibreOffice 25.2 (Linux)\"/></head><body><table cellspacing=\"0\" border=\"0\"><colgroup span=\"2\" width=\"85\"></colgroup><tr><td height=\"17\" align=\"left\">a</td><td>b</td></tr></table></body></html>",
+        "<html xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><body><table><!--StartFragment--><col width=64><tr><td>a</td><td>b</td></tr><!--EndFragment--></table></body></html>",
+    ] {
+        assert_eq!(only_table(html).rows, [["a", "b"]], "{html}");
+    }
+}
+
+#[test]
+fn html_that_does_not_start_inside_a_table_gets_no_table() {
+    for (html, text) in [
+        ("<b>bold</b> and <i>it</i>", "bold and it"),
+        ("<b>&lt;td&gt;</b>", "<td>"),
+        ("a <b>b</b><td>c</td>", "a bc"),
+        ("<!-- <tr><td> --><b>x</b>", "x"),
+        ("<td-card><b>x</b></td-card>", "x"),
+        ("<column><b>x</b></column>", "x"),
+        ("<track><b>x</b>", "x"),
+    ] {
+        let draft = pasted(html);
+        assert_eq!(draft.text(), text, "{html}");
+        assert_eq!(draft.lines(), [LineKind::Text], "{html}");
+    }
+    for html in ["", "  ", "<", "<!-- <tr>", "a\tb\nc\td", "<!---->"] {
+        assert!(Draft::from_pasted_html(html).is_none(), "{html}");
+    }
+}

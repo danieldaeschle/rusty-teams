@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 
 use chatsvc::HistoryShare;
@@ -547,6 +548,9 @@ impl AppState {
 
     fn restore_chat_locally(&mut self, chat: &ChatRecord, cx: &mut Context<Self>) {
         let _ = restore_chat(&self.store, chat);
+        if let Some(engine) = &self.engine {
+            engine.recount_opened_chat(&chat.id);
+        }
         self.reload_sidebar(cx);
     }
 
@@ -580,13 +584,25 @@ impl AppState {
             .map(|id| self.list_selection(id))
     }
 
+    /// Teams keeps the open chat and chats with a draft in a section that lists only unread ones.
+    pub fn chats_kept_when_read(&self) -> HashSet<String> {
+        let open = self.selection.as_ref();
+        self.local_previews
+            .keys()
+            .cloned()
+            .chain(open.map(|open| open.conversation_id().to_owned()))
+            .collect()
+    }
+
     fn chat_sections(&self) -> Vec<Section> {
+        let kept_when_read = self.chats_kept_when_read();
         let input = SectionInput {
             chats: &self.sidebar.chats,
             teams: &self.sidebar.teams,
             directory: &self.directory,
             collapsed: &self.collapsed,
             expanded_lists: &self.expanded_lists,
+            kept_when_read: &kept_when_read,
             typing: &self.typing,
             now: Utc::now(),
             offset: app_base::format::Zone::Local,

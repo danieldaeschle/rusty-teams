@@ -8,10 +8,10 @@ use teams_core::{PinnedMessage, SavedMessage};
 use crate::app_state::{AppEvent, AppState, Selection, selection_for};
 use crate::channel_menu::{post_pin_failure, post_pin_notice};
 use crate::format;
-use crate::forward_selection::FORWARD_SELECTION_LIMIT;
+use crate::forward_selection::{FORWARD_IMAGE_LIMIT, FORWARD_SELECTION_LIMIT, image_limit_reason};
 use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
-use crate::rows::{message_text, reply_excerpt};
+use crate::rows::{ReadBy, message_text, read_by, reply_excerpt};
 use crate::runtime;
 
 #[derive(Default)]
@@ -103,6 +103,18 @@ impl AppState {
             .ok()?
             .remove(message_id)
             .filter(|record| !record.deleted)
+    }
+
+    /// Teams names nobody while the own read receipts are off.
+    pub fn message_read_by(&self, chat_id: &str, message_id: &str) -> Option<ReadBy> {
+        if self.mode.demo {
+            return crate::demo::read_by(chat_id);
+        }
+        let engine = self.engine.as_ref()?;
+        self.account_chat_settings()
+            .read_receipts
+            .then(|| read_by(engine.receipt_state(chat_id, message_id)))
+            .flatten()
     }
 
     pub fn is_saved(&self, conversation_id: &str, message_id: &str) -> bool {
@@ -393,6 +405,10 @@ impl AppState {
         }
         records.sort_by_key(|record| record.created_at);
         records.truncate(FORWARD_SELECTION_LIMIT);
+        if records.iter().map(image_count).sum::<usize>() > FORWARD_IMAGE_LIMIT {
+            self.raise_notice(image_limit_reason(), None, cx);
+            return;
+        }
         let now = Local::now();
         self.forward_request = Some(ForwardSource {
             conversation_id: records[0].conversation_id.clone(),
@@ -484,6 +500,11 @@ impl AppState {
         };
         self.mark_chat_unread_from(chat_id, Some(record.created_at), cx);
     }
+}
+
+/// Teams refuses to forward more than [`FORWARD_IMAGE_LIMIT`] pictures at once.
+fn image_count(record: &MessageRecord) -> usize {
+    teams_core::images(record).len()
 }
 
 fn forward_time(time: DateTime<Utc>, now: DateTime<Local>) -> String {

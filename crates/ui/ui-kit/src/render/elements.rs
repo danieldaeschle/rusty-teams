@@ -1,4 +1,4 @@
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -6,10 +6,11 @@ use gpui_kit::*;
 
 use super::blocks::{Block, Inline, Script, StyleFlags, TableCell};
 use super::flow_text::{FlowSegment, FlowText};
-use super::hooks::jump_to_quoted;
+use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
 use super::syntax::{self, Token};
 use crate::emoji::fluent;
+use crate::scroll_edge::{EdgeTags, edge_lines};
 use crate::theme;
 use crate::widgets::symbol;
 use app_base::ui_locale::tr;
@@ -37,9 +38,17 @@ pub const CODE_BODY_TAG: &str = "message/code-block-body";
 pub const CODE_LINES_TAG: &str = "message/code-block-lines";
 pub const TABLE_TAG: &str = "message/table";
 pub const TABLE_SCROLL_TAG: &str = "message/table-scroll";
+pub const TABLE_MORE_TAG: &str = "message/table-more";
+pub const TABLE_BEFORE_TAG: &str = "message/table-before";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
     render_blocks_with_images(blocks, id, own, None, cx, &|_, _| None)
+}
+
+/// For a small area that scrolls the blocks itself and must not hide any of them: code wraps and
+/// takes its full height, and a wide table marks that it goes on.
+pub fn render_blocks_in_full(blocks: &[Block], id: &str, cx: &App) -> AnyElement {
+    render_block_list(blocks, id, false, 0, 6., None, true, cx, &|_, _| None)
 }
 
 type ImageView<'a> = dyn Fn(&str, &str) -> Option<AnyElement> + 'a;
@@ -53,7 +62,7 @@ pub fn render_blocks_with_images(
     cx: &App,
     image: &ImageView<'_>,
 ) -> AnyElement {
-    render_block_list(blocks, id, own, 0, 6., trailing_room, cx, image)
+    render_block_list(blocks, id, own, 0, 6., trailing_room, false, cx, image)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -64,6 +73,7 @@ fn render_block_list(
     depth: usize,
     gap: f32,
     trailing_room: Option<usize>,
+    in_full: bool,
     cx: &App,
     image: &ImageView<'_>,
 ) -> AnyElement {
@@ -73,17 +83,28 @@ fn render_block_list(
         .gap(px(gap))
         .children(blocks.iter().enumerate().map(|(index, block)| {
             let room = trailing_room.filter(|_| index == last_index);
-            render_block(block, format!("{id}-{index}"), own, depth, room, cx, image)
+            render_block(
+                block,
+                format!("{id}-{index}"),
+                own,
+                depth,
+                room,
+                in_full,
+                cx,
+                image,
+            )
         }))
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_block(
     block: &Block,
     id: String,
     own: bool,
     depth: usize,
     trailing_room: Option<usize>,
+    in_full: bool,
     cx: &App,
     image: &ImageView<'_>,
 ) -> AnyElement {
@@ -102,7 +123,9 @@ fn render_block(
             .font_weight(FontWeight::BOLD)
             .child(render_inline(inline, id, own, cx))
             .into_any_element(),
-        Block::Code { language, code } => render_code(language.as_deref(), code, id, own, cx),
+        Block::Code { language, code } => {
+            render_code(language.as_deref(), code, id, own, in_full, cx)
+        }
         Block::CodeLine { code } => render_code_line(code, id, own, cx),
         Block::Reply {
             message_id,
@@ -111,12 +134,13 @@ fn render_block(
             .id(SharedString::from(format!("{id}-reply")))
             .w_full()
             .when_some(message_id.clone(), |quote, message_id| {
+                let jump = quote_jump();
                 quote
                     .cursor_pointer()
                     .hover(|quote| quote.bg(theme::row_hover()))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        jump_to_quoted(message_id.clone(), cx);
+                        jump(message_id.clone(), cx);
                     })
             })
             .px(px(8.))
@@ -125,10 +149,10 @@ fn render_block(
             .border_color(theme::accent())
             .rounded_r(px(4.))
             .bg(theme::quote_fill())
-            .text_size(px(12.5))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(render_block_list(
-                children, &id, own, depth, 6., None, cx, image,
+                children, &id, own, depth, 6., None, in_full, cx, image,
             ))
             .into_any_element(),
         Block::Quote(children) => div()
@@ -141,14 +165,14 @@ fn render_block(
             .bg(theme::quote_fill())
             .text_color(theme::text_soft())
             .child(render_block_list(
-                children, &id, own, depth, 6., None, cx, image,
+                children, &id, own, depth, 6., None, in_full, cx, image,
             ))
             .into_any_element(),
         Block::Indent { level, children } => div()
             .w_full()
             .pl(px(f32::from(*level) * INDENT_STEP))
             .child(render_block_list(
-                children, &id, own, depth, 6., None, cx, image,
+                children, &id, own, depth, 6., None, in_full, cx, image,
             ))
             .into_any_element(),
         Block::List {
@@ -163,12 +187,15 @@ fn render_block(
                 depth + 1,
                 LIST_GAP,
                 trailing_room.filter(|_| index + 1 == items.len()),
+                in_full,
                 cx,
                 image,
             )
         }),
         Block::Image { url } => image(url, &id).unwrap_or_else(|| div().into_any_element()),
-        Block::Table { header, rows } => render_table(*header, rows, &id, own, cx, &|_| None),
+        Block::Table { header, rows } => {
+            render_table(*header, rows, &id, own, in_full, cx, &|_| None)
+        }
         Block::Rule => div()
             .w_full()
             .h(px(1.))
@@ -186,20 +213,58 @@ fn heading_size(level: u8) -> f32 {
     }
 }
 
-fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &App) -> AnyElement {
+fn render_code(
+    language: Option<&str>,
+    code: &str,
+    id: String,
+    own: bool,
+    in_full: bool,
+    cx: &App,
+) -> AnyElement {
     let highlights = language
         .and_then(|language| syntax::highlight(code, language))
         .unwrap_or_default()
         .into_iter()
         .map(|(range, token)| (range, token_style(token)))
         .collect();
+    let body = if in_full {
+        wrapped_code(code, &highlights, &id, own)
+    } else {
+        scrolling_code(code, highlights, &id, own)
+    };
+    v_flex()
+        .debug_selector(|| CODE_BLOCK_TAG.into())
+        .w_full()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme::code_frame())
+        .bg(theme::code_surface())
+        .text_color(theme::text_strong())
+        .font_family(code_font(cx))
+        .text_size(theme::text_small())
+        .line_height(relative(1.5))
+        .child(code_header(
+            {
+                let id = language.unwrap_or(teams_core::PLAIN_LANGUAGE);
+                teams_core::code_language(id).map_or(id, |language| language.name)
+            },
+            code,
+            &id,
+            own,
+        ))
+        .child(body)
+        .into_any_element()
+}
+
+/// Lines do not wrap, so the numbers stay beside their lines; a long line scrolls sideways
+/// and a tall block scrolls up and down with its numbers.
+fn scrolling_code(code: &str, highlights: TextStyles, id: &str, own: bool) -> AnyElement {
     let (highlights, fonts) = code_emoji_fonts(code, highlights);
     let numbers = (1..=code.split('\n').count())
         .map(|number| number.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    // Lines do not wrap, so the numbers stay beside their lines; a long line scrolls sideways
-    // and a tall block scrolls up and down with its numbers.
     let rows = h_flex()
         .w_full()
         // The scroll area is a row flex box: without this the rows stretch to its height and
@@ -226,40 +291,89 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
                 .debug_selector(|| CODE_LINES_TAG.into())
                 .child(
                     SelectableRichText::new(
-                        ElementId::Name(id.clone().into()),
+                        ElementId::Name(id.to_owned().into()),
                         code.to_owned(),
                         highlights,
                     )
                     .font_overrides(fonts),
                 ),
         );
-    let body = CodeBody {
+    CodeBody {
         id: ElementId::Name(format!("{id}-body").into()),
         rows,
-    };
+    }
+    .into_any_element()
+}
+
+/// Every line with its number; a long line wraps beside it.
+fn wrapped_code(code: &str, highlights: &TextStyles, id: &str, own: bool) -> AnyElement {
+    let digits = code.split('\n').count().to_string().len();
+    let mut first_number = 1;
     v_flex()
-        .debug_selector(|| CODE_BLOCK_TAG.into())
+        .debug_selector(|| CODE_LINES_TAG.into())
         .w_full()
-        .rounded(px(8.))
-        .overflow_hidden()
-        .border_1()
-        .border_color(theme::code_frame())
-        .bg(theme::code_surface())
-        .text_color(theme::text_strong())
-        .font_family(code_font(cx))
-        .text_size(px(12.5))
-        .line_height(relative(1.5))
-        .child(code_header(
-            {
-                let id = language.unwrap_or(teams_core::PLAIN_LANGUAGE);
-                teams_core::code_language(id).map_or(id, |language| language.name)
-            },
-            code,
-            &id,
-            own,
-        ))
-        .child(body)
+        .py(px(8.))
+        .children(wrapped_code_parts(code).into_iter().map(|part| {
+            let lines = &code[part.clone()];
+            let next_number = first_number + lines.split('\n').count();
+            let numbers: Vec<_> = (first_number..next_number)
+                .map(|number| format!("{number:>digits$}"))
+                .collect();
+            let text_id = ElementId::Name(format!("{id}-{first_number}").into());
+            first_number = next_number;
+            let (highlights, fonts) = code_emoji_fonts(lines, highlights_within(highlights, part));
+            h_flex()
+                .w_full()
+                .items_start()
+                .px(px(10.))
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(code_meta(own))
+                        .child(numbers.join("\n")),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        SelectableRichText::new(text_id, lines.to_owned(), highlights)
+                            .font_overrides(fonts),
+                    ),
+                )
+        }))
         .into_any_element()
+}
+
+/// Each line, together with the blank lines before it: on its own a blank line is not copied,
+/// and it never wraps, so the numbers beside it stay in place.
+fn wrapped_code_parts(code: &str) -> Vec<std::ops::Range<usize>> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut end = 0;
+    for line in code.split('\n') {
+        end += line.len();
+        if !line.trim().is_empty() || end == code.len() {
+            parts.push(start..end);
+            start = end + 1;
+        }
+        end += 1;
+    }
+    parts
+}
+
+/// The highlights inside `part` of the text, counted from its start. They are in order, so a
+/// line looks only at its own ones.
+fn highlights_within(highlights: &TextStyles, part: std::ops::Range<usize>) -> TextStyles {
+    let first = highlights.partition_point(|(range, _)| range.end <= part.start);
+    highlights[first..]
+        .iter()
+        .take_while(|(range, _)| range.start < part.end)
+        .map(|(range, style)| {
+            let inside = range.start.max(part.start)..range.end.min(part.end);
+            (inside, *style)
+        })
+        .filter(|(inside, _)| !inside.is_empty())
+        .map(|(inside, style)| (inside.start - part.start..inside.end - part.start, style))
+        .collect()
 }
 
 /// Colours for a whole file in `language`; empty when the language has no grammar. Skips the
@@ -275,8 +389,8 @@ pub fn highlight_styles(
         .collect()
 }
 
-/// Code row text size and line height, the same as the chat's code blocks.
-const CODE_ROW_TEXT: f32 = 12.5;
+/// Code row text size and line height, the same as the chat's code blocks (`theme::text_small`).
+const CODE_ROW_TEXT: f32 = theme::TEXT_SMALL;
 const CODE_ROW_LINE: f32 = 1.5;
 /// The height of one unwrapped code row.
 pub const CODE_ROW_HEIGHT: f32 = CODE_ROW_TEXT * CODE_ROW_LINE;
@@ -424,7 +538,7 @@ fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(theme::code_frame())
                 .font_family(code_font(cx))
-                .text_size(px(12.5))
+                .text_size(theme::text_small())
                 .line_height(relative(1.5))
                 .text_color(code_text(own))
                 .child(
@@ -472,7 +586,7 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
         .justify_between()
         .items_center()
         .font_family(theme::font_family())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(muted)
         .child(language.to_owned())
         .child(
@@ -627,12 +741,13 @@ fn render_list(
 }
 
 /// `image` draws an image of a cell and gives its width; cells without a drawn image show only
-/// their text.
+/// their text. `in_full` marks a table that goes on beside its view.
 pub fn render_table(
     header: bool,
     rows: &[Vec<TableCell>],
     id: &str,
     own: bool,
+    in_full: bool,
     cx: &App,
     image: &dyn Fn(&str) -> Option<(AnyElement, f32)>,
 ) -> AnyElement {
@@ -682,21 +797,41 @@ pub fn render_table(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                 })
-                .children(widths.iter().enumerate().map(|(column, width)| {
+                .children(widths.iter().enumerate().filter_map(|(column, _)| {
+                    let place = row.get(column).map(|cell| cell.place).unwrap_or_default();
+                    let end = (column + place.columns()).min(widths.len());
+                    let (over, shrink) = (&widths[column..end], &shrink[column..end]);
+                    if over.is_empty() {
+                        return None;
+                    }
+                    let basis = over
+                        .iter()
+                        .map(|width| width.preferred + CELL_EDGE)
+                        .sum::<f32>();
+                    // Gives up as much room as the columns it covers do together.
+                    let given_up: f32 = over
+                        .iter()
+                        .zip(shrink)
+                        .map(|(width, shrink)| width.preferred * shrink)
+                        .sum();
+                    let shrink = match over {
+                        [_] => shrink[0],
+                        _ => given_up / (basis - CELL_EDGE).max(1.),
+                    };
                     let cell = div()
-                        .flex_basis(px(width.preferred + CELL_EDGE))
-                        .flex_shrink(shrink[column])
-                        .min_w(px(width.floor() + CELL_EDGE))
+                        .flex_basis(px(basis))
+                        .flex_shrink(shrink)
+                        .min_w(px(over.iter().map(|width| width.floor() + CELL_EDGE).sum()))
                         .px(px(CELL_PADDING_X))
                         .py(px(4.))
                         .border_r_1()
-                        .border_b_1()
+                        .when(!place.open(), |cell| cell.border_b_1())
                         .border_color(theme::border_strong());
                     let cell_images = row_images
                         .get_mut(column)
                         .map(std::mem::take)
                         .unwrap_or_default();
-                    match row.get(column) {
+                    Some(match row.get(column) {
                         Some(content) => cell
                             .when(content.align == Align::Center, |cell| cell.text_center())
                             .when(content.align == Align::Right, |cell| cell.text_right())
@@ -713,12 +848,13 @@ pub fn render_table(
                                 ))
                             }),
                         None => cell,
-                    }
+                    })
                 }))
         }));
     TableScroll {
         id: SharedString::from(format!("{id}-scroll")).into(),
         table,
+        marked: in_full,
     }
     .into_any_element()
 }
@@ -727,6 +863,7 @@ pub fn render_table(
 struct TableScroll {
     id: ElementId,
     table: Div,
+    marked: bool,
 }
 
 impl RenderOnce for TableScroll {
@@ -752,9 +889,27 @@ impl RenderOnce for TableScroll {
                     .restrict_scroll_to_axis()
                     .track_scroll(&handle)
                     .debug_selector(|| TABLE_SCROLL_TAG.into())
+                    .when(self.marked, |viewport| viewport.pb(px(TABLE_BAR_ROOM)))
                     .child(self.table.flex_none().debug_selector(|| TABLE_TAG.into())),
             )
-            .horizontal_scrollbar(&handle)
+            .map(|area| {
+                if !self.marked {
+                    return area.horizontal_scrollbar(&handle);
+                }
+                let bar = Scrollbar::horizontal(&handle)
+                    .id("bar")
+                    .mode(ScrollbarMode::Always)
+                    .viewport_from_layout();
+                area.child(div().absolute().inset_0().child(bar))
+                    .child(edge_lines(
+                        &handle,
+                        Axis::Horizontal,
+                        EdgeTags {
+                            start: TABLE_BEFORE_TAG,
+                            end: TABLE_MORE_TAG,
+                        },
+                    ))
+            })
     }
 }
 
@@ -796,6 +951,8 @@ fn table_width(widths: &[ColumnWidth]) -> f32 {
 }
 
 const TABLE_TEXT_SIZE: f32 = 13.;
+/// Room below a marked table for its scrollbar, which stays visible.
+const TABLE_BAR_ROOM: f32 = 14.;
 const CELL_PADDING_X: f32 = 8.;
 /// Both paddings and the right border of a cell.
 const CELL_EDGE: f32 = 2. * CELL_PADDING_X + 1.;
@@ -857,6 +1014,7 @@ fn table_column_widths(
     for (row, widths) in rows.iter().zip(image_widths) {
         row.len().hash(&mut hasher);
         for (cell, width) in row.iter().zip(widths) {
+            cell.place.columns().hash(&mut hasher);
             cell.inline.text.hash(&mut hasher);
             for segment in &cell.inline.segments {
                 (segment.range.clone(), segment.emoji.is_some()).hash(&mut hasher);
@@ -918,6 +1076,7 @@ fn column_widths(
     advances: &mut dyn FnMut(&TableCell, usize) -> Vec<(char, f32)>,
 ) -> Vec<ColumnWidth> {
     let mut widths = vec![ColumnWidth::default(); columns];
+    let mut wide = Vec::new();
     for (row_index, row) in rows.iter().enumerate() {
         for (column, cell) in row.iter().enumerate() {
             let (mut preferred, mut min) = line_and_word_width(&advances(cell, row_index));
@@ -930,10 +1089,23 @@ fn column_widths(
                 preferred = preferred.max(image);
                 min = min.max(image.min(IMAGE_CELL_MIN));
             }
+            if cell.place.columns() > 1 {
+                wide.push((column, cell.place.columns(), preferred));
+                continue;
+            }
             let known = &mut widths[column];
             known.preferred = known.preferred.max(preferred);
             known.min = known.min.max(min);
         }
+    }
+    // A merged cell that needs more room than its columns have widens them evenly.
+    for (column, count, preferred) in wide {
+        let end = (column + count).min(widths.len());
+        let over = &mut widths[column..end];
+        let edges = CELL_EDGE * over.len().saturating_sub(1) as f32;
+        let has = over.iter().map(|width| width.preferred).sum::<f32>() + edges;
+        let more = (preferred - has).max(0.) / over.len().max(1) as f32;
+        over.iter_mut().for_each(|width| width.preferred += more);
     }
     widths
 }
@@ -1581,6 +1753,11 @@ fn highlight_for(style: StyleFlags, own: bool) -> HighlightStyle {
     } else {
         theme::accent_text()
     };
+    let accent = if style.mention_of_me {
+        theme::red_soft()
+    } else {
+        accent
+    };
     if style.mention {
         highlight.font_weight = Some(FontWeight::BOLD);
         highlight.color = Some(accent);
@@ -1659,11 +1836,59 @@ mod tests {
     use super::{
         ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, code_emoji_fonts, column_widths, contrast,
         cut_out, emoji_glyph_ranges, emoji_glyphs, emoji_label_runs, emoji_text_styles,
-        flow_segments, hide_ranges, inline_font_overrides, keycap_ranges, line_and_word_width,
-        readable, shrink_factors, split_highlights,
+        flow_segments, hide_ranges, highlights_within, inline_font_overrides, keycap_ranges,
+        line_and_word_width, readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
     use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, Segment, StyleFlags};
+
+    #[test]
+    fn my_name_is_red_also_inside_a_link() {
+        let color = |mention_of_me, link| {
+            let style = StyleFlags {
+                mention: true,
+                mention_of_me,
+                link,
+                ..StyleFlags::default()
+            };
+            super::highlight_for(style, false).color
+        };
+        for link in [false, true] {
+            assert_eq!(color(true, link), Some(theme::red_soft()));
+            assert_eq!(color(false, link), Some(theme::accent_text()));
+        }
+    }
+
+    #[test]
+    fn wrapped_code_keeps_blank_lines_with_the_line_after_them() {
+        let parts = |code: &'static str| -> Vec<_> {
+            let parts = super::wrapped_code_parts(code);
+            parts.into_iter().map(|part| &code[part]).collect()
+        };
+        assert_eq!(parts("a\n\n  \nb\nc"), ["a", "\n  \nb", "c"]);
+        assert_eq!(parts("\na\n"), ["\na", ""]);
+        assert_eq!(parts("a\n\n"), ["a", "\n"]);
+        assert_eq!(parts(""), [""]);
+        for code in ["a\n\nb", "\r\n\r\né\n", "\n\n\n"] {
+            assert_eq!(parts(code).join("\n"), code);
+        }
+    }
+
+    #[test]
+    fn a_line_of_code_keeps_its_share_of_the_highlights() {
+        let style = gpui_kit::HighlightStyle::default();
+        let comment_over_two_lines = vec![(2..12, style), (14..16, style)];
+        let ranges = |part| -> Vec<_> {
+            highlights_within(&comment_over_two_lines, part)
+                .into_iter()
+                .map(|(range, _)| (range.start, range.end))
+                .collect()
+        };
+        assert_eq!(ranges(0..5), [(2, 5)]);
+        assert_eq!(ranges(6..13), [(0, 6)]);
+        assert_eq!(ranges(14..20), [(0, 2)]);
+        assert!(ranges(12..14).is_empty() && ranges(5..5).is_empty());
+    }
 
     /// Ten pixels a character.
     fn tens(text: &str) -> Vec<(char, f32)> {
@@ -1878,6 +2103,7 @@ mod tests {
     #[test]
     fn a_column_takes_its_widest_cell_and_an_image_its_width() {
         let cell = |text: &str| TableCell {
+            place: Default::default(),
             inline: crate::render::blocks::Inline::plain(text),
             images: Vec::new(),
             align: Default::default(),

@@ -26,13 +26,14 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXTS = ROOT / "packaging" / "licenses"
 APP = "app"
 
-# The platforms build.yml releases, plus Intel Macs and ARM Linux, which build from source.
+# The platforms build.yml releases, plus Intel Macs, which build from source.
 TARGETS = (
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -164,6 +165,12 @@ def shipped_packages(metadata: dict) -> list[dict]:
     return sorted(third_party, key=lambda package: (package["name"], package["version"]))
 
 
+def shipped_on_any(targets: Iterable[dict]) -> list[dict]:
+    """The packages the app links on at least one target, from the metadata of each target."""
+    shipped = {package["id"]: package for metadata in targets for package in shipped_packages(metadata)}
+    return sorted(shipped.values(), key=lambda package: (package["name"], package["version"]))
+
+
 def notice_files(folder: Path) -> list[Path]:
     found = []
     for path in folder.rglob("*"):
@@ -253,14 +260,16 @@ def render(packages: list[dict], assets: list[tuple[str, str, list[str]]], texts
 
 def generate(root: Path) -> str:
     check_pins(root)
-    command = ["cargo", "metadata", "--format-version", "1", "--locked"]
-    for target in TARGETS:
-        command += ["--filter-platform", target]
-    metadata = json.loads(subprocess.run(command, cwd=root, check=True, stdout=subprocess.PIPE).stdout)
+    # One target per call: on a Mac, cargo 1.100 panics when it filters for Linux and Windows together.
+    command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform"]
+    packages = shipped_on_any(
+        json.loads(subprocess.run([*command, target], cwd=root, check=True, stdout=subprocess.PIPE).stdout)
+        for target in TARGETS
+    )
     assets = [
         (name, license_name, [read(root / file) for file in files]) for name, license_name, files in ASSETS
     ]
-    return render(shipped_packages(metadata), assets, TEXTS)
+    return render(packages, assets, TEXTS)
 
 
 def main() -> int:

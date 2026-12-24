@@ -29,6 +29,7 @@ pub enum CoreEvent {
         keys: Vec<String>,
     },
     FoldersChanged,
+    DraftsChanged,
     PresenceChanged,
     PresenceStatusChanged(PresenceStatus),
     Error {

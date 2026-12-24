@@ -33,6 +33,9 @@ common:
   copied: Skopiowano
   open_link: Otwórz link
   copy_link: Kopiuj link
+  open_in: "Otwórz w"
+  open_in_app: "Otwórz w aplikacji klasycznej"
+  open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
@@ -45,6 +48,25 @@ notice:
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
   personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
   personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
+search_page:
+  all: "Wszystkie"
+  channel: "Kanał"
+  clear: "Wyczyść"
+  clear_all: "Wyczyść wszystko"
+  from_day: "Od"
+  hide_apps: "Ukryj aplikacje i boty"
+  in: "W"
+  messages: "Wiadomości"
+  more_channels: "Więcej kanałów"
+  more_files: "Więcej plików"
+  more_group_chats: "Więcej czatów grupowych"
+  more_messages: "Więcej wiadomości"
+  more_people: "Więcej osób"
+  no_results: "Nie można odnaleźć żadnych wyników dla zapytania „%{term}”."
+  person: "Osoba"
+  select_date: "Wybierz datę"
+  to_day: "Do"
+  type: "Typ"
 settings:
   search:
     no_results: Nie znaleziono ustawień
@@ -118,6 +140,8 @@ settings:
     copy_button: Kopiuj
     open_logs: Folder logów
     open_logs_detail: diagnostics.log i zrzuty połączeń
+    third_party: "Powiadomienia dotyczące innych firm"
+    third_party_detail: "Licencje kodu, czcionek i obrazów w tej aplikacji"
   caption:
     system: SYSTEM
     browser: PRZEGLĄDARKA
@@ -138,6 +162,7 @@ settings:
     diagnostics: "DIAGNOSTYKA"
     install: "INSTALACJA"
     meetings_and_calls: "SPOTKANIA I POŁĄCZENIA"
+    out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
     server: "SERWER"
@@ -245,10 +270,24 @@ settings:
     confirm_quit_in_call_detail_macos: "Pyta, zanim ⌘Q, Zakończ na pasku menu lub zamknięcie okna przerwie trwające połączenie"
     ask_where_to_save: Zawsze pytaj, gdzie zapisać pliki
     ask_where_to_save_detail: Pokazuje okno zapisu dla każdego pobieranego pliku. Wyłączone zapisuje w folderze Pobrane
+    away_after: "Pokazuj mnie jako Nieobecny po"
+    away_after_detail: "Czas bez użycia klawiatury lub myszy, po którym status zmieni się na Nieobecny. Nigdy zachowuje status Dostępny, dopóki aplikacja działa, także przy zablokowanym ekranie"
+    away_after_never: "Nigdy"
     sign_in_browser: Przeglądarka sesji Teams
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_port_note: "Ta przeglądarka utrzymuje otwarty lokalny port debugowania, przez który inne programy na tym komputerze mogą sterować Twoją sesją Teams. Przeglądarka oparta na Chromium tego unika."
     sign_in_browser_automatic: Automatycznie
+    sign_in_browser_other: Inna przeglądarka…
+    sign_in_browser_path: Ścieżka przeglądarki
+    sign_in_browser_path_detail: "Ścieżka do pliku wykonywalnego przeglądarki opartej na Firefoksie lub Chromium albo do pakietu .app macOS. Użyj jej dla przeglądarki na innym dysku lub poza skanowanymi folderami."
+    sign_in_browser_path_placeholder: Ścieżka do pliku wykonywalnego przeglądarki lub pakietu .app
+    sign_in_browser_path_use: Użyj tej przeglądarki
+    sign_in_browser_path_empty: Wpisz ścieżkę przeglądarki.
+    sign_in_browser_path_not_found: Nie znaleziono przeglądarki pod tą ścieżką.
+    sign_in_browser_path_not_executable: Pliku pod tą ścieżką nie można uruchomić.
+    sign_in_browser_path_unsupported: To nie jest obsługiwana przeglądarka oparta na Chromium lub Firefoksie.
+    sign_in_browser_path_save_failed: Nie udało się zapisać wyboru przeglądarki.
+    sign_in_browser_restart_failed: Nie udało się ponownie uruchomić aplikacji, aby użyć nowej przeglądarki.
     external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa
@@ -262,6 +301,11 @@ settings:
     behavior_auto: Automatycznie tłumacz wszystkie wiadomości
     behavior_never: Nigdy nie tłumacz
     never_translate: Nigdy nie tłumacz wiadomości w tych językach
+    out_of_office: "Poza biurem"
+    out_of_office_detail: "Ustaw odpowiedzi automatyczne i wiadomość o nieobecności"
+    out_of_office_on: "Odpowiedzi automatyczne są włączone"
+    out_of_office_scheduled: "Zaplanowano: %{start} – %{end}"
+    schedule: "Zaplanuj"
     spellcheck: Sprawdzanie pisowni
     spellcheck_detail: Podkreślaj błędnie napisane słowa w polu tworzenia wiadomości
     spellcheck_languages: Języki
@@ -278,6 +322,8 @@ settings:
     scheduled_now: "Zaplanowana przerwa trwa"
     end_manual: "Zakończ ręczną przerwę"
     schedule_error: "Nie udało się zapisać cotygodniowej przerwy."
+    turn_off_all: Wyłącz wszystkie powiadomienia
+    turn_off_all_detail: "Bez wyskakujących okienek, powiadomień pulpitu, dźwięków, dzwonienia, przypomnień o spotkaniach i migania paska zadań. Oznaczenia nieprzeczytanych zostają"
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
@@ -290,6 +336,9 @@ settings:
     position_detail: Róg ekranu głównego
     test: Powiadomienie testowe
     test_detail: Pokazuje powiadomienie z powyższymi ustawieniami
+    system_notifications: Używaj powiadomień systemowych o wiadomościach
+    system_notifications_detail: Zezwól na powiadomienia w ustawieniach systemu i wyślij test poniżej.
+    unread_badge: Pokaż liczbę nieprzeczytanych wiadomości na ikonie
     send_test: Wyślij powiadomienie testowe
     notification_sound: Dźwięk powiadomienia
     urgent_sound: Dźwięk pilnego powiadomienia
@@ -300,6 +349,8 @@ settings:
     show_preview: Pokazuj podgląd wiadomości
     channel_mentions: "@wzmianki kanału"
     everyone_mentions: "@wzmianki wszystkich na czacie"
+    in_app_only: "Pokazuj powiadomienia tylko w Rusty Teams"
+    in_app_only_detail: "Karty pojawiają się w rogu głównego okna, bez osobnych okien i bez powiadomień pulpitu. Widoczne tylko wtedy, gdy okno jest na ekranie"
     personal_mentions: "Osobiste @wzmianki"
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
@@ -349,6 +400,10 @@ settings:
     channel_posts_detail: "Kolejność wpisów na karcie Wpisy kanału"
     density: Gęstość wiadomości
     read_receipts: Potwierdzenia przeczytania
+    status_icons: "Ikony stanu wiadomości"
+    status_icons_detail: "Jak Twoje wiadomości pokazują, że zostały wysłane i zobaczone"
+    status_icons_teams: "Teams (kółko i oko)"
+    status_icons_ticks: "Znaczniki wyboru"
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
@@ -395,6 +450,9 @@ settings:
     all_chats: "Wszystkie czaty"
     calendar: "Kalendarz i spotkania"
     calendar_detail: "Godziny, tytuły, organizatorzy, linki do dołączenia"
+    calendar_details: "Szczegóły kalendarza"
+    calendar_details_detail: "Opisy, uczestnicy, lokalizacje i identyfikatory iCal; tekst napisany przez innych jest niezaufany"
+    calendar_details_needs_calendar: "Najpierw włącz Kalendarz i spotkania"
     channels: "Kanały"
     channels_selected: "Wybrane: %{count}"
     chats: "Czaty"
@@ -483,6 +541,7 @@ app_menu:
   zoom_in: Powiększ
   zoom_out: Pomniejsz
   full_screen: Pełny ekran
+  exit_full_screen: Opuść pełny ekran
   close: Zamknij
   bring_all_to_front: Przenieś wszystko na wierzch
   help: "%{app} - pomoc"
@@ -514,6 +573,17 @@ tray:
   notifications: Powiadomienia
   mute_sound: Wycisz dźwięk
 notify:
+  delivery_app: "Banery w aplikacji."
+  delivery_system: "Wybrano powiadomienia systemowe. Wyślij test."
+  delivery_off: "Powiadomienia wyłączone. Test pomija reguły wiadomości."
+  delivery_bundle: "Otwórz zainstalowaną aplikację Rusty Teams.app, aby używać powiadomień systemowych."
+  delivery_denied: "Powiadomienia zablokowane. Zezwól na Rusty Teams w Ustawienia systemowe → Powiadomienia."
+  delivery_accepted: "macOS przyjął powiadomienie. Tryb skupienia może ukryć banery."
+  delivery_error: "macOS odrzucił powiadomienie. Sprawdź Ustawienia systemowe → Powiadomienia."
+  badge_test: "Plakietka ikony"
+  badge_button: "Test plakietki"
+  badge_running: "Test trwa cztery sekundy…"
+  badge_detail: "Wyświetla 1 przez cztery sekundy na obsługiwanych systemach bez zmiany stanu wiadomości."
   mark_read: Oznacz jako przeczytane
   reply: Odpowiedz
   decline: Odrzuć
@@ -563,6 +633,9 @@ install:
   update_checking: Sprawdzanie aktualizacji...
   auto_updates: Aktualizacje
   auto_updates_detail: Sprawdzaj nowe wydania. Zainstalowana kopia aktualizuje się sama, inne kopie otwierają stronę wydania
+  nightly_updates: "Otrzymuj kompilacje nightly"
+  nightly_updates_detail: "Proponuj także kompilacje nightly i wersje wstępne"
+  nightly_updates_stay_detail: "Pozostaje na tej wersji do czasu wydania nowszej wersji stabilnej"
   update_available_title: Dostępna aktualizacja
   update_available_body: "Dostępna jest wersja Rusty Teams %{version}. Masz %{current}."
   update_now: Aktualizuj
@@ -579,6 +652,7 @@ install:
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams
+    already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
     read_only: Połączenia są wyłączone w trybie tylko do odczytu
     not_callable: Z tym czatem nie można się połączyć
@@ -673,6 +747,7 @@ calls:
     device_disconnected_using: "Odłączono: %{detail}. Używane jest: %{detail2}."
     stop_reason_macos: "macOS zatrzymał przechwytywanie"
     stop_reason_system: "system zatrzymał przechwytywanie"
+    stop_reason_no_picture: "system nie dostarczył obrazu"
   page:
     title: Połączenia
     history: Historia
@@ -707,6 +782,9 @@ calls:
     no_camera: Nie znaleziono kamery
     sharing_when_connected: Udostępnianie rozpocznie się po nawiązaniu połączenia
     no_share_sources: Brak ekranów lub okien do udostępnienia
+    present_instead_title: "Prezentować zamiast tej osoby?"
+    present_instead_detail: "%{name} teraz prezentuje. Jeśli zaczniesz udostępniać, ta prezentacja się zakończy."
+    present_instead_confirm: "Prezentuj"
     no_windows: Nie znaleziono okien
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: Uwzględnij dźwięk komputera
@@ -759,6 +837,10 @@ calls:
     speaker: Głośnik
     join_now: Dołącz teraz
     choose_av: "Wybierz ustawienia wideo i audio, a potem dołącz"
+    joined_one: "Dołączyła 1 inna osoba"
+    joined_many: "Pozostałe osoby, które dołączyły: %{count}"
+    joined_over_99: "Dołączyło ponad 99 innych osób"
+    in_meeting: "Na tym spotkaniu"
   join_dialog:
     title: Dołącz przy użyciu identyfikatora spotkania
     meeting_id: Identyfikator spotkania
@@ -787,14 +869,27 @@ calls:
     room_unavailable: "Niedostępna"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
-    teams_link_added: Dodano link do spotkania w Teams
+    optional_people: "Uczestnicy opcjonalni"
+    add_optional: "Dodaj uczestnika opcjonalnego"
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    reminder_at_start: "W momencie wydarzenia"
+    week_before: "%{count} tydzień przed"
+    category: "Kategoria"
+    category_none: "Brak kategorii"
+    private: "Prywatne"
+    err_calendars: "Nie udało się zapisać spotkania w: %{calendars}."
     show_as: Pokaż jako
     show_as_free: Wolny
     show_as_working_elsewhere: Pracuję w innym miejscu
     show_as_tentative: Wstępnie
     show_as_busy: Zajęty
     show_as_out_of_office: Poza biurem
+    edit_title: "Edytuj spotkanie"
+    send_update: "Wyślij aktualizację"
     err_read_only: "W trybie tylko do odczytu nie można planować spotkań."
+    err_edit_read_only: "W trybie tylko do odczytu nie można edytować spotkań."
+    err_edit_outdated: "To spotkanie zmieniono w innym miejscu albo nie udało się odczytać go w całości. Otwórz je ponownie lub zmień szczegóły i osoby w Outlooku."
     err_title: "Dodaj tytuł."
     err_date: "Wybierz datę."
     err_start: "Taka godzina rozpoczęcia nie istnieje."
@@ -918,16 +1013,23 @@ calls:
     show_more_people: "Pokaż więcej osób"
     show_speaker_only: "Pokaż tylko aktywnego mówcę"
   health:
+    bitrate: "Wysyłana szybkość transmisji"
     cpu_banner: "Komputer jest przeciążony. Wyłączenie efektów wideo może pomóc."
     encryption: "Szyfrowanie"
+    frame_rate: "Wysyłana liczba klatek"
+    limited_bandwidth: "Przepustowość"
+    limited_by: "Ograniczenie"
     measuring: "Pomiar..."
     network: "Sieć"
     network_banner: "Sieć jest niestabilna. Wyłączenie przychodzącego wideo może pomóc."
     quality: "Jakość"
+    resolution: "Wysyłana rozdzielczość"
+    screen_sharing: "Udostępnianie ekranu"
     secured: "Zabezpieczone szyfrowaniem Teams"
     title: "Stan połączenia"
     turn_off_effects: "Wyłącz efekty"
     turn_off_incoming: "Wyłącz przychodzące wideo"
+    video: "Wideo"
   hold:
     local_detail: "%{name} nie słyszy Cię, a Ty nie słyszysz tej osoby."
     remote_detail: "%{name} wstrzymuje połączenie."
@@ -940,6 +1042,7 @@ calls:
     without_video: "Bez wideo: %{count}"
   mini:
     back_to_call: "Wróć do połączenia"
+    hide: "Ukryj"
   options:
     attendee_camera: "Zezwalaj uczestnikom na kamerę"
     attendee_mic: "Zezwalaj uczestnikom na mikrofon"
@@ -1057,6 +1160,7 @@ calls:
     only_while_sharing: "Tylko gdy ktoś udostępnia"
 calendar:
   peek:
+    edit: "Edytuj"
     all_day: Cały dzień
     teams_meeting: Spotkanie w aplikacji Microsoft Teams
     google_meet: Google Meet
@@ -1125,6 +1229,32 @@ calendar:
     add_calendar: Dodaj kalendarz
     my_calendars: Moje kalendarze
     outlook_groups: Grupy
+    people_calendars: "Kalendarze osób"
+    show_this_only: "Pokaż tylko ten"
+    hide_calendar: "Ukryj ten kalendarz"
+    people_not_saved: "Zmiana nie została zapisana na Twoim koncie."
+    person_not_loaded: "Nie można załadować tego kalendarza."
+    color: "Kolor"
+    color_automatic: "Automatyczny"
+    color_custom: "Niestandardowy"
+    color_hue: "Odcień"
+    color_saturation: "Nasycenie"
+    color_brightness: "Jasność"
+    move_up: "Przenieś w górę"
+    move_down: "Przenieś w dół"
+    move_to: "Przenieś do"
+    rename_group: "Zmień nazwę"
+    delete_group: "Usuń"
+    delete_group_text: "Grupa %{name} zostanie usunięta."
+    new_group: "Nowa grupa kalendarzy"
+    group_name: "Nazwa grupy"
+    arrange_by_name: "Rozmieść według nazwy"
+    add_from_directory: "Dodaj z katalogu"
+    add_from_directory_hint: "Wybierz osoby z organizacji, aby zobaczyć ich kalendarze."
+    add_other_calendar: "Inne kalendarze"
+    merge: "Scal"
+    merge_tip: "Pokaż wszystkie wybrane kalendarze w jednym widoku"
+    split_tip: "Pokaż kalendarze obok siebie"
     outlook_no_access: Brak dostępu
     show_all: Pokaż wszystkie
     show_fewer: Pokaż mniej
@@ -1160,6 +1290,20 @@ calendar:
     m12: Grudzień
   dialog:
     request_cancelled: "Żądanie zostało anulowane."
+  actions:
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    propose_time: "Zaproponuj nowy czas"
+    categorize: "Kategoryzuj"
+    clear_categories: "Wyczyść wszystkie kategorie"
+    tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
+    decline_and_propose: "Odrzuć i zaproponuj nowy czas"
+    delete_title: "Usunąć \"%{title}\"?"
+    duplicate: "Duplikuj"
+    err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
+    err_failed: "Nie można zmienić spotkania"
+    note: "Odpowiedz z notatką"
+    week_before: "1 tydzień wcześniej"
   forward:
     title: Prześlij dalej spotkanie
     series_title: Prześlij dalej serię
@@ -1195,9 +1339,14 @@ agents:
     note: "Agenci dostają wiadomość, jej nadawcę i do 20 wcześniejszych wiadomości. Bez Twojej zgody nic nie trafia do Teams."
     on_this_computer: NA TYM KOMPUTERZE
     scan_again: Wyszukaj ponownie
-    no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor ani Antigravity nie czeka na dodanie."
+    no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ani Hermes Agent nie czeka na dodanie."
     agents_header: AGENCI
     actions_header: AKCJE - W TEJ KOLEJNOŚCI W MENU
+    session_folders_header: "FOLDERY SESJI"
+    add_folder: "+ Dodaj folder"
+    session_folders_hint: "Uruchomione sesje agentów są odczytywane z ~/.claude i z tych folderów. Na razie tylko Claude Code rejestruje tu swoje sesje: dodaj folder konfiguracji każdego profilu Claude, który uruchamiasz z CLAUDE_CONFIG_DIR."
+    session_folder: "Folder sesji"
+    session_folder_hint: "Folder konfiguracji agenta, na przykład ~/.claude-work dla profilu Claude uruchamianego z CLAUDE_CONFIG_DIR. ~ i ścieżki względne zaczynają się w folderze domowym agenta."
     write_with: Pisz za pomocą
     rewrite_hint: Przepisuje w polu tworzenia wiadomości i na wyspie asystenta czatu. Microsoft Copilot wymaga licencji.
     answer_with: "Odpowiedz za pomocą: %{name}"
@@ -1325,6 +1474,7 @@ status:
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: Pokazuj, gdy ktoś do mnie pisze
   clear_message: Wyczyść komunikat
+  schedule_out_of_office: "Zaplanuj nieobecność"
 downloads:
   title: "Pobrane"
   empty: "Pliki z czatów i kanałów, które pobierzesz, pojawią się tutaj."
@@ -1375,6 +1525,13 @@ sidebar:
   rename_section: Zmień nazwę sekcji
   move_up: Przenieś w górę
   move_down: Przenieś w dół
+  sort: "Sortuj"
+  sort_custom: "Niestandardowe"
+  sort_most_recent: "Najnowsze"
+  view: "Widok"
+  view_all: "Wszystkie"
+  view_unread_only: "Tylko nieprzeczytane"
+  see_read: "Pokaż przeczytane"
   delete_section: Usuń sekcję
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.
@@ -1428,6 +1585,7 @@ sidebar:
     recording_ready: "Nagranie jest gotowe"
     transcript: "Transkrypcja jest dostępna"
     user_added: "Dodano użytkownika"
+    bot_added: "Dodano bota"
     user_joined: "Użytkownik dołączył"
 shortcuts:
   search: "Szukaj według akcji lub klawiszy"
@@ -1471,10 +1629,13 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtruj listę czatów: tylko nieprzeczytane"
     find_in_chat: "Znajdź w czacie"
     full_screen: "Pełny ekran"
+    go_back: "Przejdź wstecz"
+    go_forward: "Przejdź dalej"
     go_to_a_specific_chat_or_channel: "Przejdź do wybranego czatu lub kanału"
     go_to_compose_box: "Przejdź do pola tworzenia wiadomości"
     go_to_next_unread_conversation: "Przejdź do następnej nieprzeczytanej rozmowy"
     go_to_previous_unread_conversation: "Przejdź do poprzedniej nieprzeczytanej rozmowy"
+    go_to_search: "Przejdź do wyszukiwania"
     hang_up_or_leave: "Rozłącz lub opuść"
     heading_1: "Nagłówek 1"
     heading_2: "Nagłówek 2"
@@ -1734,12 +1895,15 @@ proposal:
   minutes_ago: "%{count} min temu"
   hours_ago: "%{count} godz. temu"
   days_ago: "%{count} d temu"
+  return_to_posts: "Wróć do wpisów kanału, aby edytować tę wersję roboczą."
+  composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
   proposes_reply: "%{agent} proponuje odpowiedź"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"
   not_connected: "jeszcze brak połączenia"
+  needs_review: "teraz wymaga Twojego sprawdzenia"
   mentions: "Wzmianki: %{names}"
   edit: Edytuj
   discard: Odrzuć
@@ -2125,6 +2289,7 @@ state:
   replies:
     count_one: "%{count} odpowiedź"
     count_other: "%{count} odpowiedzi"
+    last_reply: "Ostatnia odpowiedź %{time}"
     from_one: "%{count} odpowiedź od: %{people}"
     from_other: "%{count} odpowiedzi od: %{people}"
     two: "%{first} i %{second}"
@@ -2188,6 +2353,7 @@ state:
     turn_on_failed: "Nie udało się włączyć powiadomień"
     turn_off_failed: "Nie udało się wyłączyć powiadomień"
   presence:
+    last_seen: "Ostatnio widziano %{time}"
     notify_when_available: "Powiadom, gdy będzie dostępny"
     manage_notifications: "Zarządzaj powiadomieniami o stanie"
     notifications_description: "Śledź stan wybranej osoby i otrzymuj powiadomienia, gdy będzie dostępna lub offline."
@@ -2451,6 +2617,8 @@ chat_menu:
   remove_history_title: "Usunąć historię czatu?"
   unmute: "Wyłącz wyciszenie"
 chat_pop_out:
+  new_window: "Otwórz w nowym oknie"
+  new_window_thread: "Otwórz konwersację w nowym oknie"
   pop_in: "Przywróć do głównego okna"
   pop_out: "Otwórz czat w osobnym oknie"
 emoji_popup:
@@ -2506,6 +2674,7 @@ members:
   remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
 message_menu:
+  read_by: "Przeczytane przez %{count} z %{total}"
   agents: "Agenci"
   copy_text: "Kopiuj tekst"
   edit: "Edytuj"
@@ -2563,6 +2732,7 @@ profile_card:
 quick_view:
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
+  saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
 reactions:
   choose_emoji: "Wybierz emoji"
   customize_description: "Kliknij reakcję poniżej, a potem wybierz emoji, które ją zastąpi."
@@ -2600,6 +2770,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Nazwa sekcji"
   rename: "Zmień nazwę"
+  icon_add_tooltip: "Dodaj ikonę sekcji"
+  icon_menu_header: "Ikona sekcji"
+  icon_change: "Zmień ikonę"
+  icon_remove: "Usuń ikonę"
 share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
@@ -2623,16 +2797,23 @@ shared_tab:
   saved: "Zapisano"
   size: "Rozmiar"
 switcher:
-  message_in_conversation: "w: %{conversation}"
+  created_by: "Utworzone przez %{author}"
+  find_in_this_channel: "Znajdź w tym kanale"
+  find_in_this_chat: "Znajdź w tym czacie"
   group_channels: "Kanały"
   group_chat_subtitle: "Czat grupowy, uczestnicy: %{count}"
-  group_chats: "Czaty"
-  group_messages: "Wiadomości"
+  group_chat_with_member: "Czat grupowy, w którym jest %{name}, uczestnicy: %{count}"
+  group_files: "Pliki"
+  group_group_chats: "Czaty grupowe"
   group_people: "Osoby"
+  group_recent_messages: "Ostatnie wiadomości"
+  group_suggestions: "Sugestie"
+  hint_all_results: "Naciśnij klawisz {key}, aby wyświetlić wszystkie wyniki"
   hint_close: "Esc, aby zamknąć"
   hint_open: "Enter, aby otworzyć"
   hint_select: "Strzałki, aby wybrać"
-  placeholder: "Przejdź do czatu, kanału, osoby lub wiadomości"
+  more_messages_for: "Zobacz więcej wiadomości dla"
+  placeholder: "Wyszukaj osoby, wiadomości, pliki i nie tylko"
   unknown_sender: "Nieznany"
 team_page:
   loading: "Wczytywanie członków..."
@@ -2645,7 +2826,9 @@ team_page:
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
 title_bar:
+  back: "Wstecz"
   demo: "Demo"
+  forward: "Dalej"
   read_only: "Tylko do odczytu"
 transfer:
   consult_first: "Najpierw skonsultuj"
@@ -2819,3 +3002,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "nieoczekiwana odpowiedź: %{error}"
     launch: "uruchomienie nie powiodło się: %{error}"
+out_of_office:
+  title: "Poza biurem"
+  turn_on: "Włącz odpowiedzi automatyczne"
+  intro: "Ustaw wiadomość, aby poinformować innych, że jesteś na urlopie lub nie możesz odpowiedzieć. Twój status poza biurem będzie też synchronizowany z kalendarzem Outlook."
+  message_label: "Wiadomość o nieobecności"
+  message_info: "Twoja wiadomość pojawi się, gdy ktoś skontaktuje się z Tobą w Teams lub otworzy Twój profil. Zostanie też wysłana jako automatyczna odpowiedź w Outlooku."
+  message_placeholder: "Wpisz tutaj wiadomość o nieobecności"
+  outside_org: "Wysyłaj odpowiedzi poza moją organizację"
+  contacts_only: "Tylko do moich kontaktów"
+  all_outside: "Wszyscy zewnętrzni nadawcy"
+  external_placeholder: "Wpisz wiadomość o nieobecności dla osób spoza organizacji"
+  time_period: "Wysyłaj odpowiedzi tylko w określonym przedziale czasu"
+  start: "Początek"
+  end: "Koniec"
+  err_empty_message: "Wpisz wiadomość odpowiedzi automatycznej"
+  err_order: "Godzina zakończenia powinna być późniejsza niż godzina rozpoczęcia"
+  err_date: "Wybierz datę rozpoczęcia i zakończenia"
+  err_time: "Wpisz prawidłową godzinę rozpoczęcia i zakończenia"
+  loading: "Ładowanie ustawień nieobecności..."
+  load_failed: "Nie udało się wczytać ustawień nieobecności"
+  saving: "Zapisywanie..."
+  save_failed: "Nie udało się zapisać ustawień nieobecności"
+  conflict: "Ustawienia nieobecności zmieniono w programie Outlook. Wczytano najnowsze ustawienia."

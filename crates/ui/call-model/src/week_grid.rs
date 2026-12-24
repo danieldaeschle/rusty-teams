@@ -1,12 +1,12 @@
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
+pub use app_base::month_grid::{MONTH_GRID_DAYS, first_of_month, month_grid_start, week_start};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
-pub const MONTH_GRID_DAYS: i64 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeekBlock {
@@ -71,11 +71,6 @@ impl WeekLayout {
             current
         })
     }
-}
-
-pub fn week_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    let back = (7 + date.weekday().num_days_from_monday() - first_day.num_days_from_monday()) % 7;
-    date - Duration::days(i64::from(back))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -166,14 +161,6 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
                 .collect()
         }
     }
-}
-
-pub fn first_of_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
-}
-
-pub fn month_grid_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    week_start(first_of_month(date), first_day)
 }
 
 /// The grid starts up to six days before the 1st, so a week in is always inside the shown month.
@@ -384,13 +371,34 @@ pub fn is_effective_all_day<Tz: TimeZone + Copy>(event: &CalendarEvent, zone: Tz
         && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap()
 }
 
+/// A timed event of 24 hours or more. The week and month grids draw it as one bar across its
+/// days in the all-day row, as Teams does, instead of a block per day. It keeps its times:
+/// unlike [`is_effective_all_day`], the event dialog and the agenda still show them.
+/// The length is elapsed time, so a 09:00 → 09:00 meeting across a daylight saving change
+/// (23 or 25 hours) is a bar only in autumn.
+fn lasts_a_day_or_longer(event: &CalendarEvent) -> bool {
+    event.end - event.start >= Duration::hours(24)
+}
+
+/// The start time a month view bar shows when it is a timed event and this part of the bar
+/// begins on the day the event starts. `None` for all-day events and for the parts that
+/// continue it on later rows, which would otherwise repeat a start time that is not theirs.
+pub fn bar_start_time<Tz: TimeZone + Copy>(
+    event: &CalendarEvent,
+    first_day: NaiveDate,
+    zone: Tz,
+) -> Option<DateTime<Tz>> {
+    let start = event.start.with_timezone(&zone);
+    (!is_effective_all_day(event, zone) && start.date_naive() == first_day).then_some(start)
+}
+
 pub fn all_day_dates<Tz: TimeZone + Copy>(
     event: &CalendarEvent,
     zone: Tz,
 ) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
-        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
-        (nearest_midnight(event.start), nearest_midnight(event.end))
+        let date = |midnight| chatsvc::all_day_date(event, midnight, &zone);
+        (date(event.start), date(event.end))
     } else {
         let end = event.end.with_timezone(&zone);
         let end_day = end.date_naive();
@@ -434,7 +442,7 @@ pub fn week_days<Tz: TimeZone + Copy>(
                 if event.end <= day_start || event.start >= day_end {
                     continue;
                 }
-                if is_effective_all_day(event, zone) {
+                if is_effective_all_day(event, zone) || lasts_a_day_or_longer(event) {
                     all_day.push(index);
                     continue;
                 }
@@ -543,7 +551,8 @@ pub fn hour_label(hour: u32, twelve_hour: bool) -> String {
     }
 }
 
-/// One all-day event drawn as a single bar across the days of a row, as Outlook does.
+/// One all-day event, or timed event of a day or longer, drawn as a single bar across the days
+/// of a row, as Outlook does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllDayBar {
     pub event_index: usize,
@@ -554,7 +563,7 @@ pub struct AllDayBar {
     pub lane: usize,
 }
 
-/// Lays the all-day events of one row of days (a week) out as bars: an event listed on
+/// Lays the all-day row's events of one row of days (a week) out as bars: an event listed on
 /// neighbouring days becomes one bar, and each bar takes the lowest free line. Bars that
 /// start earlier, and among those the longer ones, take the top lines.
 pub fn all_day_bars(days: &[WeekDay]) -> Vec<AllDayBar> {
@@ -896,6 +905,145 @@ mod tests {
     }
 
     #[test]
+    fn a_timed_event_of_a_day_or_longer_is_one_bar_across_its_days() {
+        // Monday 14:00 → Wednesday 10:00, not all-day.
+        let trip = event(14, 0, 44 * 60);
+        let days = week_days(std::slice::from_ref(&trip), &run(nov(9), 5), utc());
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [1, 1, 1, 0, 0]);
+        assert!(days.iter().all(|day| day.blocks.is_empty()));
+        let bars = all_day_bars(&days);
+        let spans: Vec<_> = bars.iter().map(|bar| (bar.first, bar.last)).collect();
+        assert_eq!(spans, [(0, 2)]);
+        // It keeps its times: only its place in the grid changes.
+        assert!(!is_effective_all_day(&trip, utc()));
+    }
+
+    #[test]
+    fn a_long_timed_event_is_placed_on_the_local_days_it_touches() {
+        // 20:00 UTC Monday → 20:00 UTC Tuesday is 22:00 → 22:00 in UTC+2.
+        let trip = event(20, 0, 24 * 60);
+        let plus_two = FixedOffset::east_opt(2 * 3600).unwrap();
+        let days = week_days(std::slice::from_ref(&trip), &run(nov(9), 3), plus_two);
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [1, 1, 0]);
+        // In UTC-5 it is 15:00 Monday → 15:00 Tuesday: the same two days.
+        let minus_five = FixedOffset::west_opt(5 * 3600).unwrap();
+        let days = week_days(std::slice::from_ref(&trip), &run(nov(9), 3), minus_five);
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [1, 1, 0]);
+    }
+
+    #[test]
+    fn a_long_timed_event_shown_from_its_middle_starts_at_the_first_column() {
+        // Monday 14:00 → Thursday 10:00, shown from Tuesday.
+        let trip = event(14, 0, 68 * 60);
+        let days = week_days(std::slice::from_ref(&trip), &run(nov(10), 4), utc());
+        let bars = all_day_bars(&days);
+        let spans: Vec<_> = bars.iter().map(|bar| (bar.first, bar.last)).collect();
+        assert_eq!(spans, [(0, 2)]);
+        // Only the part that begins on the start day shows the start time.
+        assert_eq!(bar_start_time(&trip, nov(10), utc()), None);
+        assert_eq!(
+            bar_start_time(&trip, nov(9), utc()).map(|start| start.time()),
+            NaiveTime::from_hms_opt(14, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_bar_shows_the_start_time_of_its_own_season() {
+        let rome = chrono_tz::Europe::Rome;
+        // 13:00 and 22:30 UTC on 9 November are 14:00 and 23:30 in winter time. In summer time
+        // the later one would already be on the 10th.
+        let shown =
+            |event: &CalendarEvent, day| bar_start_time(event, day, rome).map(|start| start.time());
+        let trip = event(13, 0, 44 * 60);
+        assert_eq!(shown(&trip, nov(9)), NaiveTime::from_hms_opt(14, 0, 0));
+        let late = event(22, 30, 44 * 60);
+        assert_eq!(shown(&late, nov(9)), NaiveTime::from_hms_opt(23, 30, 0));
+        assert_eq!(shown(&late, nov(10)), None);
+        // The same UTC time in July is an hour later on the wall clock.
+        let mut summer = trip.clone();
+        summer.start = Utc.with_ymd_and_hms(2026, 7, 6, 13, 0, 0).unwrap();
+        summer.end = summer.start + Duration::hours(44);
+        let day = NaiveDate::from_ymd_opt(2026, 7, 6).unwrap();
+        assert_eq!(shown(&summer, day), NaiveTime::from_hms_opt(15, 0, 0));
+    }
+
+    #[test]
+    fn a_day_long_event_across_a_switch_counts_elapsed_hours() {
+        let rome = chrono_tz::Europe::Rome;
+        // 09:00 → 09:00 the next day in Rome, over the night the clock changes.
+        let nine_to_nine = |first: NaiveDate| {
+            let nine = |day: NaiveDate| {
+                rome.from_local_datetime(&day.and_hms_opt(9, 0, 0).unwrap())
+                    .unwrap()
+                    .to_utc()
+            };
+            let mut event = event(0, 0, 0);
+            event.start = nine(first);
+            event.end = nine(first + Duration::days(1));
+            event
+        };
+        // Spring: 23 hours, a block on each day.
+        let first = NaiveDate::from_ymd_opt(2027, 3, 27).unwrap();
+        let days = week_days(&[nine_to_nine(first)], &run(first, 2), rome);
+        assert!(days.iter().all(|day| day.all_day.is_empty()));
+        assert!(days.iter().all(|day| day.blocks.len() == 1));
+        // Autumn: 25 hours, one bar with its start time on the first day.
+        let first = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+        let event = nine_to_nine(first);
+        let days = week_days(std::slice::from_ref(&event), &run(first, 2), rome);
+        assert!(days.iter().all(|day| day.all_day == [0]));
+        assert!(days.iter().all(|day| day.blocks.is_empty()));
+        assert_eq!(
+            bar_start_time(&event, first, rome).map(|start| start.time()),
+            NaiveTime::from_hms_opt(9, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_declined_long_timed_event_is_left_out() {
+        let mut trip = event(14, 0, 44 * 60);
+        trip.response = ResponseType::Declined;
+        let days = week_days(std::slice::from_ref(&trip), &run(nov(9), 3), utc());
+        assert!(
+            days.iter()
+                .all(|day| day.all_day.is_empty() && day.blocks.is_empty())
+        );
+    }
+
+    #[test]
+    fn an_all_day_bar_shows_no_start_time() {
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.all_day = true;
+        let conference = event(0, 0, 3 * 24 * 60 - 1);
+        assert_eq!(bar_start_time(&holiday, nov(9), utc()), None);
+        assert_eq!(bar_start_time(&conference, nov(9), utc()), None);
+    }
+
+    #[test]
+    fn a_timed_event_shorter_than_a_day_keeps_a_block_per_day() {
+        let overnight = event(22, 0, 4 * 60);
+        let almost_a_day = event(9, 0, 24 * 60 - 1);
+        let days = week_days(&[overnight, almost_a_day], &run(nov(9), 2), utc());
+        assert!(days.iter().all(|day| day.all_day.is_empty()));
+        let blocks: Vec<Vec<_>> = days
+            .iter()
+            .map(|day| day.blocks.iter().map(|block| block.event_index).collect())
+            .collect();
+        assert_eq!(blocks, [vec![1, 0], vec![1, 0]]);
+    }
+
+    #[test]
+    fn a_timed_event_of_exactly_a_day_is_a_bar() {
+        let day_long = event(9, 0, 24 * 60);
+        let days = week_days(std::slice::from_ref(&day_long), &run(nov(9), 3), utc());
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [1, 1, 0]);
+    }
+
+    #[test]
     fn a_one_day_all_day_event_covers_one_day_in_any_time_zone() {
         let mut holiday = event(0, 0, 24 * 60);
         holiday.all_day = true;
@@ -916,6 +1064,19 @@ mod tests {
         holiday.end -= Duration::hours(2);
         holiday.all_day = true;
         assert_eq!(all_day_dates(&holiday, warsaw), (nov(9), nov(10)));
+    }
+
+    #[test]
+    fn a_new_zealand_all_day_event_keeps_its_day() {
+        let auckland = chrono_tz::Pacific::Auckland;
+        let berlin = chrono_tz::Europe::Berlin;
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(13);
+        holiday.end -= Duration::hours(13);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, auckland), (nov(9), nov(10)));
+        holiday.time_zone = Some("New Zealand Standard Time".into());
+        assert_eq!(all_day_dates(&holiday, berlin), (nov(9), nov(10)));
     }
 
     #[test]

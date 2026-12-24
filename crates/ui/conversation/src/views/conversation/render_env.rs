@@ -29,7 +29,7 @@ use crate::views::message_row::{
 };
 use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
-use crate::views::toolbar_placement::TimelineBounds;
+use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
 
 pub(super) struct RenderEnv {
@@ -39,6 +39,7 @@ pub(super) struct RenderEnv {
     pub drafting: bool,
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
+    pub post_message_bounds: PostMessageBounds,
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
@@ -131,6 +132,19 @@ impl RenderEnv {
                 });
             });
         }
+    }
+
+    /// Asks for the bar's org emoji pictures that are not in yet, while a message shows the bar.
+    fn request_quick_reaction_images(&self, quick: &[String], cx: &mut App) {
+        if !quick.iter().any(|key| chatsvc::custom_emoji(key).is_some()) {
+            return;
+        }
+        let (app, quick) = (self.app.clone(), quick.to_vec());
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| {
+                state.request_custom_emoji_images(&quick, cx)
+            });
+        });
     }
 
     fn reaction_pill(&self, message: &MessageRow) -> Option<ReactionPill> {
@@ -292,6 +306,9 @@ impl RenderEnv {
                 (menu, Some(react), controls, adder)
             })
             .unwrap_or((None, None, None, None));
+        if let Some(menu) = &menu {
+            self.request_quick_reaction_images(&menu.quick, cx);
+        }
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
         let open_context = (right_click_opens_actions && actionable).then(|| {
             let (view, key) = (view.clone(), message.key.clone());
@@ -321,6 +338,7 @@ impl RenderEnv {
                 Some((menu, open, closing, outside))
             })
             .map(|(menu, open, closing, outside)| {
+                self.request_quick_reaction_images(&menu.quick, cx);
                 message_context_menu(
                     menu,
                     &open,
@@ -448,6 +466,7 @@ impl RenderEnv {
             reaction_proposal,
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
             compact: self.show_own_sender(cx),
+            status_icons: self.app.read(cx).status_icons,
             appear: self.appearing.get(&message.key).copied(),
         }
     }
@@ -628,6 +647,7 @@ impl RenderEnv {
             open_thread,
             open_reply,
             reply_editor,
+            message_bounds: self.post_message_bounds.clone(),
         }
     }
 

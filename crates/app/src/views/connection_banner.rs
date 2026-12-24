@@ -82,7 +82,7 @@ pub fn render_connection_banner(
         })
 }
 
-pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
+pub(crate) fn banner_button(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -96,18 +96,20 @@ pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
         .child(label)
 }
 
-pub fn render_sync_progress_banner(progress: &SyncProgress, left: f32) -> impl IntoElement {
-    let percent = progress.percent();
-    let label = if progress.total > 0 {
-        format!(
-            "{} · {}/{} ({percent}%)",
-            progress.phase, progress.done, progress.total
-        )
-    } else {
-        progress.phase.clone()
-    };
+/// A call that is ringing while all notifications are off: shown in the window, without sound.
+pub fn render_pending_call_banner(
+    ring_id: u64,
+    left: f32,
+    caller: String,
+    subtitle: &'static str,
+    ends_current_call: Option<String>,
+    decline_label: String,
+    accept_label: &'static str,
+    on_decline: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_accept: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     h_flex()
-        .debug_selector(|| "shell/sync-progress-banner".into())
+        .debug_selector(|| "shell/pending-call-banner".into())
         .flex_none()
         .h(px(BANNER_HEIGHT))
         .ml(px(left))
@@ -117,31 +119,38 @@ pub fn render_sync_progress_banner(progress: &SyncProgress, left: f32) -> impl I
         .gap(px(8.))
         .items_center()
         .rounded(px(8.))
-        .bg(theme::accent().opacity(0.12))
+        .bg(theme::green().opacity(0.16))
         .text_size(px(BANNER_TEXT_SIZE))
         .text_color(theme::text())
-        .child(
-            icon(IconName::Loader, BANNER_ICON_SIZE, theme::accent()).with_animation(
-                "sync-progress-spinner",
-                Animation::new(std::time::Duration::from_millis(900)).repeat(),
-                |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
-            ),
-        )
-        .child(div().min_w_0().truncate().child(label))
+        .child(icon(IconName::Phone, BANNER_ICON_SIZE, theme::green()))
         .child(
             div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(caller),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::text_muted())
+                .child(subtitle),
+        )
+        .children(ends_current_call.map(|warning| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::amber())
+                .child(warning)
+        }))
+        .child(
+            banner_button(("pending-call-decline", ring_id), decline_label)
                 .ml_auto()
-                .w(px(96.))
-                .h(px(4.))
-                .rounded_full()
-                .bg(theme::surface_raised())
-                .overflow_hidden()
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(percent as f32 / 100.))
-                        .rounded_full()
-                        .bg(theme::accent()),
-                ),
+                .on_click(on_decline),
+        )
+        .child(
+            banner_button(("pending-call-accept", ring_id), accept_label.to_owned())
+                .on_click(on_accept),
         )
 }

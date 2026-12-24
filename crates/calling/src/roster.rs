@@ -8,6 +8,8 @@ const ACTIVE: &str = "active";
 const AUDIO: &str = "audio";
 const VIDEO: &str = "video";
 const SCREEN: &str = "applicationsharing-video";
+const X_SCREEN: &str = "xapplicationsharing-video";
+const RECVONLY: &str = "recvonly";
 const SENDING_DIRECTIONS: [&str; 2] = ["sendonly", "sendrecv"];
 const RAISE_HANDS: &str = "raiseHands";
 const SPOTLIGHT: &str = "spotlight";
@@ -127,6 +129,30 @@ pub struct CaptionBot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenStream {
+    pub endpoint_id: String,
+    pub participant_id: Option<String>,
+    pub direction: String,
+    pub source_id: Option<u32>,
+    pub md_request_id: Option<u32>,
+}
+
+/// Identifies a specific active screen-sharing endpoint in the roster.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ActivePresenter {
+    pub mri: String,
+    pub endpoint_id: String,
+    pub source_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnShareState {
+    Absent,
+    Sending,
+    Downgraded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub mri: String,
     pub display_name: String,
@@ -134,9 +160,12 @@ pub struct Member {
     pub on_hold: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
+    pub(crate) joined: bool,
+    pub(crate) membership_since: u64,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
+    pub screen_streams: Vec<ScreenStream>,
     pub streams: Vec<String>,
     pub hand: Option<RaisedHand>,
     pub spotlight: Option<Spotlight>,
@@ -176,6 +205,9 @@ pub struct Roster {
     /// were in the meeting.
     meeting_floor: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
+    // A count drop invalidates names without proving anyone specific left.
+    // A full list at that same sequence can still confirm them.
+    preview_cutoffs: BTreeMap<String, u64>,
     /// Present people a partial answer listed: updates at or below its sequence number are
     /// older than the answer's state for them.
     listed_floors: BTreeMap<String, u64>,
@@ -218,10 +250,15 @@ impl Roster {
         if body["type"] == "MultiPartyEndpoint" {
             return self.apply_snapshot(body);
         }
-        self.apply_update(body)
+        self.apply_update(body, false, None)
     }
 
-    fn apply_update(&mut self, body: &Value) -> bool {
+    fn apply_update(
+        &mut self,
+        body: &Value,
+        infer_active: bool,
+        full_sequence: Option<u64>,
+    ) -> bool {
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
         if let Some(count) = body["participantCounts"]["lobbyParticipants"].as_u64() {
@@ -237,6 +274,9 @@ impl Roster {
         for (mri, participant) in ordered {
             let state = participant["state"].as_str().or_else(|| {
                 let endpoints = participant["endpoints"].as_object()?;
+                if infer_active {
+                    return Some(ACTIVE);
+                }
                 // Full endpoint rosters need not carry the Delta membership
                 // state. Do not turn preview subscribers into live tiles.
                 if body["type"] != "MultiPartyEndpoint" {
@@ -265,6 +305,13 @@ impl Roster {
                         .filter(|_| departed || state == Some(ACTIVE))
                 })
                 .unwrap_or_default();
+            // Confirmation supersedes the count, but never changes a member's
+            // own version. A later list may advance it by just one.
+            let cutoff = self.preview_cutoffs.get(mri).copied();
+            let confirmed = full_sequence.filter(|seq| cutoff.is_some_and(|floor| *seq >= floor));
+            if confirmed.is_none() && cutoff.is_some_and(|floor| version <= floor) {
+                continue;
+            }
             if self
                 .departed_versions
                 .get(mri)
@@ -275,7 +322,10 @@ impl Roster {
             let known = self.members.iter().position(|member| &member.mri == mri);
             // An omitted participant was absent at the full snapshot, even if a
             // queued delta naming them only arrives after the conversation answer.
-            if known.is_none() && self.absence_floor.is_some_and(|seq| version <= seq) {
+            if known.is_none()
+                && confirmed.is_none()
+                && self.absence_floor.is_some_and(|seq| version <= seq)
+            {
                 continue;
             }
             if known.is_none()
@@ -303,8 +353,12 @@ impl Roster {
                 }
                 continue;
             }
+            self.preview_cutoffs.remove(mri);
             self.departed_versions.remove(mri);
             self.listed_floors.remove(mri);
+            if let Some(sequence) = confirmed {
+                self.listed_floors.insert(mri.clone(), sequence);
+            }
             let member = member_from(
                 mri,
                 participant,
@@ -325,6 +379,35 @@ impl Roster {
             }
         }
         self.members != before || self.lobby_count != old_lobby_count
+    }
+
+    /// Partial answers (seen in channel meetings) can omit people who are still present.
+    /// Keep accepting updates for them until a full snapshot or a departure arrives.
+    pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
+        self.apply_full(snapshot, false)
+    }
+
+    pub(crate) fn apply_preview_snapshot(&mut self, snapshot: &Value) {
+        // The preview also tracks subscribers for headcount exclusions.
+        self.apply_full(snapshot, snapshot["type"] == "MultiPartyEndpoint");
+    }
+
+    pub(crate) fn retain_preview_members(
+        &mut self,
+        sequence: Option<u64>,
+        keep: impl Fn(&Member) -> bool,
+    ) {
+        self.members.retain(|member| {
+            if keep(member) {
+                return true;
+            }
+            // A delayed delta must not restore a name invalidated by a headcount.
+            let floor = member.version.max(sequence.unwrap_or_default());
+            if floor > 0 {
+                self.preview_cutoffs.insert(member.mri.clone(), floor);
+            }
+            false
+        });
     }
 
     pub(crate) fn stale_snapshot(&self, snapshot: &Value) -> bool {
@@ -377,10 +460,7 @@ impl Roster {
             .is_some_and(|endpoints| endpoints.values().any(|ep| ep.get("call").is_some()))
     }
 
-    /// A conversation answer lists everyone present; deltas only ever name who changed.
-    /// Some answers list only part of the meeting (seen in channel meetings): then it is no
-    /// proof that someone it leaves out is gone, and their updates still count.
-    pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
+    fn apply_full(&mut self, snapshot: &Value, infer_active: bool) -> bool {
         if self.stale_snapshot(snapshot) {
             return false;
         }
@@ -394,7 +474,10 @@ impl Roster {
         } else {
             self.lift_listed_floors(snapshot)
         };
-        self.apply_update(snapshot);
+        let full_sequence = snapshot["sequenceNumber"]
+            .as_u64()
+            .filter(|_| !partial && !waiting);
+        self.apply_update(snapshot, infer_active, full_sequence);
         if partial && !waiting {
             self.floor_listed(snapshot);
             return self.members != before || self.lobby_count != old_lobby_count;
@@ -436,6 +519,7 @@ impl Roster {
             }
             self.snapshot_sequence = Some(self.snapshot_sequence.unwrap_or_default().max(sequence));
             self.absence_floor = Some(self.absence_floor.unwrap_or_default().max(sequence));
+            self.preview_cutoffs.retain(|_, floor| *floor > sequence);
             // Departures below the meeting floor stay covered after admission
             // lowers the absence floor to it.
             if in_meeting {
@@ -651,6 +735,162 @@ impl Roster {
             .find_map(|member| Some((member.mri.clone(), member.screen_source?)))
     }
 
+    /// Returns the first active screen share from any endpoint other than our
+    /// own local endpoint, including companion devices signed in under `own_mri`.
+    pub fn screen_share_for(
+        &self,
+        own_mri: &str,
+        own_endpoint_id: &str,
+        own_participant_id: &str,
+    ) -> Option<(String, u32)> {
+        self.members
+            .iter()
+            .filter(|member| !member.in_lobby && !member.on_hold)
+            .find_map(|member| {
+                let source = member
+                    .screen_streams
+                    .iter()
+                    .filter(|stream| {
+                        SENDING_DIRECTIONS.contains(&stream.direction.as_str())
+                            && !is_own_screen_stream(
+                                &member.mri,
+                                stream,
+                                own_mri,
+                                own_endpoint_id,
+                                own_participant_id,
+                            )
+                    })
+                    .find_map(|stream| stream.source_id)?;
+                Some((member.mri.clone(), source))
+            })
+    }
+
+    /// All active screen-sharing endpoints other than our own local endpoint,
+    /// including companion devices signed in under `own_mri`.
+    pub fn other_screen_sharers(
+        &self,
+        own_mri: &str,
+        own_endpoint_id: &str,
+        own_participant_id: &str,
+    ) -> std::collections::BTreeSet<ActivePresenter> {
+        let mut sharers = std::collections::BTreeSet::new();
+        for member in &self.members {
+            if member.in_lobby || member.on_hold {
+                continue;
+            }
+            for stream in &member.screen_streams {
+                if !SENDING_DIRECTIONS.contains(&stream.direction.as_str()) {
+                    continue;
+                }
+                if !is_own_screen_stream(
+                    &member.mri,
+                    stream,
+                    own_mri,
+                    own_endpoint_id,
+                    own_participant_id,
+                ) {
+                    sharers.insert(ActivePresenter {
+                        mri: member.mri.clone(),
+                        endpoint_id: stream.endpoint_id.clone(),
+                        source_id: stream.source_id,
+                    });
+                }
+            }
+        }
+        sharers
+    }
+
+    /// `mdRequestId` values currently echoed as sending on our own local
+    /// endpoint's screen-sharing streams.
+    pub fn own_sending_share_request_ids(
+        &self,
+        own_mri: &str,
+        own_endpoint_id: &str,
+        own_participant_id: &str,
+    ) -> Vec<u32> {
+        let Some(member) = self.members.iter().find(|member| member.mri == own_mri) else {
+            return Vec::new();
+        };
+        if member.on_hold || member.in_lobby {
+            return Vec::new();
+        }
+        member
+            .screen_streams
+            .iter()
+            .filter(|stream| {
+                is_own_screen_stream(
+                    &member.mri,
+                    stream,
+                    own_mri,
+                    own_endpoint_id,
+                    own_participant_id,
+                ) && SENDING_DIRECTIONS.contains(&stream.direction.as_str())
+            })
+            .filter_map(|stream| stream.md_request_id)
+            .collect()
+    }
+
+    /// Checks whether our own endpoint's sharing stream in the roster confirms
+    /// our latest `UpdateMediaDescriptions` request or was downgraded to
+    /// `recvonly` without any sending stream (matching Teams'
+    /// `checkOwnSharingStreamTakenOverViaRoster`).
+    pub fn own_share_state(
+        &self,
+        own_mri: &str,
+        own_endpoint_id: &str,
+        own_participant_id: &str,
+        request_id: u32,
+        confirmed: bool,
+    ) -> OwnShareState {
+        let Some(member) = self.members.iter().find(|member| member.mri == own_mri) else {
+            return OwnShareState::Absent;
+        };
+        if member.on_hold || member.in_lobby {
+            return OwnShareState::Absent;
+        }
+        let own_streams: Vec<&ScreenStream> = member
+            .screen_streams
+            .iter()
+            .filter(|stream| {
+                is_own_screen_stream(
+                    &member.mri,
+                    stream,
+                    own_mri,
+                    own_endpoint_id,
+                    own_participant_id,
+                )
+            })
+            .collect();
+        let is_sending =
+            |stream: &&ScreenStream| SENDING_DIRECTIONS.contains(&stream.direction.as_str());
+        let matching_request: Vec<&ScreenStream> = own_streams
+            .iter()
+            .copied()
+            .filter(|stream| stream.md_request_id == Some(request_id))
+            .collect();
+        if !matching_request.is_empty() {
+            if matching_request.iter().any(is_sending) {
+                return OwnShareState::Sending;
+            }
+            if matching_request
+                .iter()
+                .any(|stream| stream.direction == RECVONLY)
+            {
+                return OwnShareState::Downgraded;
+            }
+            return OwnShareState::Absent;
+        }
+        if confirmed
+            && !own_streams.iter().any(is_sending)
+            && own_streams
+                .iter()
+                .any(|stream| stream.md_request_id.is_none() && stream.direction == RECVONLY)
+        {
+            return OwnShareState::Downgraded;
+        }
+        OwnShareState::Absent
+    }
+
     pub fn mris_for_sources(&self, sources: &[u32]) -> Vec<String> {
         self.members
             .iter()
@@ -727,24 +967,50 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         .map(str::to_owned)
         .or_else(|| previous.map(|member| member.display_name.clone()))
         .unwrap_or_default();
-    let endpoints: Vec<&Value> = participant["endpoints"]
+    let endpoint_entries: Vec<(&str, &Value)> = participant["endpoints"]
         .as_object()
-        .map(|endpoints| endpoints.values().collect())
+        .map(|endpoints| {
+            endpoints
+                .iter()
+                .map(|(id, endpoint)| (id.as_str(), endpoint))
+                .collect()
+        })
         .unwrap_or_default();
+    let endpoints: Vec<&Value> = endpoint_entries
+        .iter()
+        .map(|(_, endpoint)| *endpoint)
+        .collect();
+    let in_call_entries: Vec<(&str, &Value)> = endpoint_entries
+        .iter()
+        .copied()
+        .filter(|(_, endpoint)| endpoint.get("call").is_some())
+        .collect();
     let in_call: Vec<&&Value> = endpoints
         .iter()
         .filter(|endpoint| endpoint.get("call").is_some())
         .collect();
-    let in_lobby = in_call.is_empty()
-        && endpoints
-            .iter()
-            .any(|endpoint| endpoint.get("lobby").is_some());
-    let muted = if participant.get("endpoints").is_none() {
+    let has_endpoints = participant.get("endpoints").is_some();
+    let in_lobby = if !has_endpoints {
+        previous.is_some_and(|member| member.in_lobby)
+    } else {
+        in_call.is_empty()
+            && endpoints
+                .iter()
+                .any(|endpoint| endpoint.get("lobby").is_some())
+    };
+    // A roster-only subscriber can have an endpoint without a call. A reduced
+    // roster can also omit endpoint information altogether.
+    let joined = if !has_endpoints {
+        previous.is_none_or(|member| member.joined)
+    } else {
+        in_call.iter().any(|endpoint| live_endpoint(endpoint))
+    };
+    let muted = if !has_endpoints {
         previous.is_some_and(|member| member.muted)
     } else {
         !in_call.is_empty() && in_call.iter().all(|endpoint| endpoint_muted(endpoint))
     };
-    let server_muted = if participant.get("endpoints").is_none() {
+    let server_muted = if !has_endpoints {
         previous.is_some_and(|member| member.server_muted)
     } else {
         in_call
@@ -753,7 +1019,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
     };
     // Teams checks the first unmapped endpoint, not the mute flag or the
     // participant's membership state. Reduced updates can omit endpoints.
-    let on_hold = if participant.get("endpoints").is_none() {
+    let on_hold = if !has_endpoints {
         previous.is_some_and(|member| member.on_hold)
     } else {
         !in_lobby
@@ -773,11 +1039,17 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
                             .all(|stream| stream["direction"] == "inactive")
                 })
     };
-    let audio_sources = in_call
-        .iter()
-        .flat_map(|endpoint| audio_streams(endpoint))
-        .filter_map(|stream| source_id(&stream["sourceId"]))
-        .collect();
+    let audio_sources = if !has_endpoints {
+        previous
+            .map(|member| member.audio_sources.clone())
+            .unwrap_or_default()
+    } else {
+        in_call
+            .iter()
+            .flat_map(|endpoint| audio_streams(endpoint))
+            .filter_map(|stream| source_id(&stream["sourceId"]))
+            .collect()
+    };
     // Reduced updates can omit the role too.
     let role = if ROLE_KEYS.iter().all(|key| participant.get(*key).is_none()) {
         previous.and_then(|member| member.role)
@@ -794,14 +1066,44 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         on_hold,
         server_muted,
         in_lobby,
+        joined,
+        // Metadata changes do not start a new stay, but lobby admission does.
+        membership_since: previous
+            .filter(|member| member.joined == joined)
+            .map_or(version, |member| member.membership_since),
         audio_sources,
-        video_source: (!on_hold)
-            .then(|| sending_source(&in_call, VIDEO))
-            .flatten(),
-        screen_source: (!on_hold)
-            .then(|| sending_source(&in_call, SCREEN))
-            .flatten(),
-        streams: stream_summaries(&in_call),
+        video_source: if !has_endpoints {
+            (!on_hold)
+                .then(|| previous.and_then(|member| member.video_source))
+                .flatten()
+        } else {
+            (!on_hold)
+                .then(|| sending_source(&in_call, VIDEO))
+                .flatten()
+        },
+        screen_source: if !has_endpoints {
+            (!on_hold)
+                .then(|| previous.and_then(|member| member.screen_source))
+                .flatten()
+        } else {
+            (!on_hold)
+                .then(|| sending_source(&in_call, SCREEN))
+                .flatten()
+        },
+        screen_streams: if !has_endpoints {
+            previous
+                .map(|member| member.screen_streams.clone())
+                .unwrap_or_default()
+        } else {
+            screen_streams(&in_call_entries)
+        },
+        streams: if !has_endpoints {
+            previous
+                .map(|member| member.streams.clone())
+                .unwrap_or_default()
+        } else {
+            stream_summaries(&in_call)
+        },
         hand: published_state(participant, &endpoints, RAISE_HANDS),
         spotlight: published_state(participant, &endpoints, SPOTLIGHT),
         organizer: role == Some(MeetingRole::Organizer),
@@ -911,6 +1213,66 @@ fn stream_summaries(in_call: &[&&Value]) -> Vec<String> {
         .collect()
 }
 
+fn is_own_screen_stream(
+    member_mri: &str,
+    stream: &ScreenStream,
+    own_mri: &str,
+    own_endpoint_id: &str,
+    own_participant_id: &str,
+) -> bool {
+    member_mri == own_mri
+        && ((!own_endpoint_id.is_empty()
+            && stream.endpoint_id.eq_ignore_ascii_case(own_endpoint_id))
+            || (!own_participant_id.is_empty()
+                && stream
+                    .participant_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(own_participant_id))))
+}
+
+fn is_screen_type(kind: &str) -> bool {
+    kind == SCREEN || kind == X_SCREEN
+}
+
+fn is_screen_stream(stream: &Value) -> bool {
+    match stream["type"].as_str() {
+        Some(kind) if is_screen_type(kind) => true,
+        Some(VIDEO) => stream["label"].as_str().is_some_and(is_screen_type),
+        _ => false,
+    }
+}
+
+fn screen_streams(in_call: &[(&str, &Value)]) -> Vec<ScreenStream> {
+    in_call
+        .iter()
+        .flat_map(|(key, endpoint)| {
+            let endpoint_id = endpoint["endpointId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .unwrap_or(key);
+            let participant_id = endpoint["participantId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            endpoint["call"]["mediaStreams"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|stream| is_screen_stream(stream))
+                .map(move |stream| ScreenStream {
+                    endpoint_id: endpoint_id.to_owned(),
+                    participant_id: participant_id.clone(),
+                    direction: stream["direction"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase(),
+                    source_id: source_id(&stream["sourceId"]),
+                    md_request_id: source_id(&stream["mdRequestId"]),
+                })
+        })
+        .collect()
+}
+
 fn sending_source(in_call: &[&&Value], stream_type: &str) -> Option<u32> {
     in_call
         .iter()
@@ -922,7 +1284,8 @@ fn sending_source(in_call: &[&&Value], stream_type: &str) -> Option<u32> {
         })
         .filter(|stream| {
             let kind = match stream["type"].as_str() {
-                Some(VIDEO) if stream["label"].as_str() == Some(SCREEN) => Some(SCREEN),
+                Some(VIDEO) if stream["label"].as_str().is_some_and(is_screen_type) => Some(SCREEN),
+                Some(kind) if is_screen_type(kind) => Some(SCREEN),
                 kind => kind,
             };
             kind == Some(stream_type)
@@ -1039,6 +1402,7 @@ mod tests {
         assert!(roster.entries()[0].on_hold);
         assert!(!roster.entries()[0].has_video);
         assert_eq!(roster.members()[0].mri, "ana");
+        assert!(roster.members()[0].joined);
         roster.apply(&delta(json!({"ana": {"version": 3, "state": "active"}})));
         assert!(roster.entries()[0].on_hold);
 
@@ -1411,6 +1775,20 @@ mod tests {
             json!({"ana":participant("Ana", 8, ACTIVE, false, 201)}),
         ));
         assert!(!roster.entries()[0].muted);
+    }
+
+    #[test]
+    fn live_rosters_do_not_infer_membership_from_preview_endpoints() {
+        let body = json!({"type":"MultiPartyEndpoint", "sequenceNumber":5, "participants":{
+            "subscriber":{"endpoints":{"ep":{}}},
+            "preheated":{"endpoints":{"ep":{"call":{}, "endpointState":{"endpointProperties":{"preheatProperties":1}}}}},
+            "waiting":{"state":"active", "endpoints":{"ep":{"lobby":{}}}}
+        }});
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&body);
+        roster.apply(&body);
+        assert_eq!(roster.entries().len(), 1);
+        assert_eq!(roster.lobby_mris(), ["waiting"]);
     }
 
     #[test]
@@ -2240,5 +2618,179 @@ mod tests {
             json!({"8:orgid:ana": participant("Ana", 1, "active", false, 10)}),
         ));
         assert_eq!(without_links.transfer_replacement("8:orgid:me"), None);
+    }
+
+    #[test]
+    fn own_share_state_tracks_matching_endpoint_md_request_id_and_downgrades() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        let self_with = |version: u64, streams: Value, other_streams: Option<Value>| {
+            let mut endpoints = json!({
+                "ep-pc": {
+                    "participantId": "leg-pc",
+                    "call": {"mediaStreams": streams},
+                }
+            });
+            if let Some(other) = other_streams {
+                endpoints["ep-phone"] = json!({
+                    "participantId": "leg-phone",
+                    "call": {"mediaStreams": other},
+                });
+            }
+            delta(json!({
+                "8:orgid:me": {
+                    "version": version,
+                    "state": ACTIVE,
+                    "endpoints": endpoints,
+                }
+            }))
+        };
+
+        // Older mdRequestId=1 recvonly does not count as a downgrade of request 2.
+        roster.apply(&self_with(
+            1,
+            json!([{"type": "applicationsharing-video", "direction": "recvonly", "mdRequestId": 1}]),
+            Some(json!([{"type": "applicationsharing-video", "direction": "recvonly", "mdRequestId": 2}])),
+        ));
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, false),
+            OwnShareState::Absent
+        );
+
+        // Request 2 echoed as sendonly confirms our share (including string mdRequestId and xapplicationsharing-video).
+        roster.apply(&self_with(
+            2,
+            json!([{"type": "xapplicationsharing-video", "direction": "sendonly", "mdRequestId": "2"}]),
+            None,
+        ));
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, false),
+            OwnShareState::Sending
+        );
+
+        // Mixer downgrades our stream to recvonly while still echoing mdRequestId=2,
+        // even if a stale stream with an older mdRequestId is still marked sendonly.
+        roster.apply(&self_with(
+            3,
+            json!([
+                {"type": "applicationsharing-video", "direction": "sendonly", "mdRequestId": 1},
+                {"type": "applicationsharing-video", "direction": "recvonly", "mdRequestId": 2}
+            ]),
+            None,
+        ));
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, false),
+            OwnShareState::Downgraded
+        );
+        // Also matches by participant_id when endpoint key differs.
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "other-key", "leg-pc", 2, false),
+            OwnShareState::Downgraded
+        );
+
+        // Server clears mdRequestId on downgrade: only treated as Downgraded once confirmed.
+        roster.apply(&self_with(
+            4,
+            json!([{"type": "applicationsharing-video", "direction": "recvonly"}]),
+            None,
+        ));
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, false),
+            OwnShareState::Absent
+        );
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, true),
+            OwnShareState::Downgraded
+        );
+
+        // On hold or reduced delta while on hold never reports Downgraded.
+        roster.apply(&self_with(
+            5,
+            json!([
+                {"type": "audio", "direction": "inactive"},
+                {"type": "applicationsharing-video", "direction": "inactive", "mdRequestId": 2}
+            ]),
+            None,
+        ));
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, true),
+            OwnShareState::Absent
+        );
+        roster.apply(&delta(json!({
+            "8:orgid:me": {"version": 6, "state": ACTIVE}
+        })));
+        assert_eq!(
+            roster.own_share_state("8:orgid:me", "ep-pc", "leg-pc", 2, true),
+            OwnShareState::Absent
+        );
+    }
+
+    #[test]
+    fn screen_share_recognizes_xapplicationsharing_video_companion_endpoints_and_reduced_deltas() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&delta(json!({
+            "8:orgid:me": {
+                "version": 1,
+                "state": ACTIVE,
+                "endpoints": {
+                    "ep-pc": {"participantId": "leg-pc", "call": {"mediaStreams": [{
+                        "type": "applicationsharing-video", "direction": "recvonly", "sourceId": 100
+                    }]}},
+                    "ep-phone": {"participantId": "leg-phone", "call": {"mediaStreams": [{
+                        "type": "xapplicationsharing-video", "direction": "sendonly", "sourceId": 101
+                    }]}}
+                }
+            },
+            "8:orgid:ana": {
+                "version": 1,
+                "state": ACTIVE,
+                "endpoints": {"ep-ana": {"call": {"mediaStreams": [{
+                    "type": "xapplicationsharing-video",
+                    "direction": "sendonly",
+                    "sourceId": 412,
+                }]}}}
+            }
+        })));
+        assert_eq!(
+            roster.screen_share("8:orgid:me"),
+            Some(("8:orgid:ana".into(), 412))
+        );
+        let others = roster.other_screen_sharers("8:orgid:me", "ep-pc", "leg-pc");
+        assert_eq!(others.len(), 2);
+        assert!(others.contains(&ActivePresenter {
+            mri: "8:orgid:me".into(),
+            endpoint_id: "ep-phone".into(),
+            source_id: Some(101),
+        }));
+        assert!(others.contains(&ActivePresenter {
+            mri: "8:orgid:ana".into(),
+            endpoint_id: "ep-ana".into(),
+            source_id: Some(412),
+        }));
+        assert_eq!(
+            roster.screen_share_for("8:orgid:me", "ep-pc", "leg-pc"),
+            Some(("8:orgid:me".into(), 101))
+        );
+        assert_eq!(
+            roster.screen_share_for("8:orgid:me", "ep-phone", "leg-phone"),
+            Some(("8:orgid:ana".into(), 412))
+        );
+
+        // A reduced delta omitting `endpoints` preserves screen_source and screen_streams.
+        roster.apply(&delta(json!({
+            "8:orgid:ana": {"version": 2, "state": ACTIVE, "meetingRole": "presenter"}
+        })));
+        assert_eq!(
+            roster.screen_share("8:orgid:me"),
+            Some(("8:orgid:ana".into(), 412))
+        );
+        assert!(
+            roster
+                .other_screen_sharers("8:orgid:me", "ep-pc", "leg-pc")
+                .contains(&ActivePresenter {
+                    mri: "8:orgid:ana".into(),
+                    endpoint_id: "ep-ana".into(),
+                    source_id: Some(412),
+                })
+        );
     }
 }

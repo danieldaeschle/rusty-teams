@@ -18,9 +18,9 @@ use super::call_view::{own_tile, person_tile};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
-    ActiveCall, CallLayout, CallModel, GRID_PADDING, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP,
-    Tile, TileSize, focus_stage_size, gallery_grid, gallery_page, measured_stage, shown_bubbles,
-    speaker_split, strip_split,
+    ActiveCall, CallLayout, CallModel, GRID_PADDING, PAGER_HEIGHT, STRIP_GAP, SpeakerSplit,
+    StripSplit, TILE_GAP, Tile, TileSize, gallery_page, gallery_page_grid, measured_stage,
+    shown_bubbles, speaker_split, strip_split,
 };
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -41,15 +41,18 @@ const BUBBLE_FADE_FROM: f32 = 0.9;
 const BUBBLE_BACKGROUND: f32 = 0.72;
 const CHIP_BACKGROUND: f32 = 0.6;
 pub const GALLERY_PAGER_TAG: &str = "shell/islands/main/call-stage/pager";
-const PAGER_HEIGHT: f32 = 32.;
 const PAGER_BUTTON: f32 = 28.;
 const PAGER_ICON: f32 = 16.;
 
 fn measure_stage(call: &ActiveCall) -> impl IntoElement {
     let stage_size = call.stage_size.clone();
+    let stage_scale = call.stage_scale.clone();
+    let stage_drawn = call.stage_drawn.clone();
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
+            stage_scale.set(window.scale_factor());
+            stage_drawn.set(Some(Instant::now()));
             let measured = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let known = stage_size.get();
             if (known.0 - measured.0).abs() > MEASURE_TOLERANCE
@@ -445,14 +448,7 @@ fn gallery_body(
 ) -> AnyElement {
     let page = gallery_page(model);
     let paged = page.pages > 1;
-    let pager_room = if paged { PAGER_HEIGHT + TILE_GAP } else { 0. };
-    let cells = page.tiles.len() + usize::from(page.own);
-    let grid = gallery_grid(
-        cells,
-        stage.0 - 2. * GRID_PADDING,
-        stage.1 - 2. * GRID_PADDING - pager_room,
-        TILE_GAP,
-    );
+    let grid = gallery_page_grid(&page, stage);
     let size = TileSize::sixteen_by_nine(grid.tile_width.floor());
     let mut tiles: Vec<AnyElement> = page
         .tiles
@@ -485,20 +481,15 @@ fn speaker_body(
     now: Instant,
     stage: (f32, f32),
 ) -> AnyElement {
+    let split = speaker_split(model, stage);
+    let size = TileSize::sixteen_by_nine(split.tile_width());
+    let focus_size = split.focus_size(stage);
     let SpeakerSplit {
         focus,
         others,
         own_cells,
         plan,
-    } = speaker_split(model, stage);
-    let size = TileSize::sixteen_by_nine(plan.tile_width.floor());
-    let has_filmstrip = plan.overflow.shown + own_cells + usize::from(plan.overflow.hidden > 0) > 0;
-    let focus_size = focus_stage_size(
-        stage,
-        GRID_PADDING,
-        TILE_GAP,
-        has_filmstrip.then_some(size.height),
-    );
+    } = split;
     let main = focus
         .as_ref()
         .and_then(|focus| render_focus_stage(app, state, focus, focus_size, now));

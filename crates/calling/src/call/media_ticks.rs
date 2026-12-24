@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use super::followed_streams::follow_streams;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
@@ -10,6 +11,14 @@ const ICE_RESTART_OFFER_LIMIT: Duration = Duration::from_secs(7);
 /// A restart answer that has not come this soon is lost with the old route: offer again.
 const ICE_RESTART_ANSWER_LIMIT: Duration = Duration::from_secs(8);
 const RESTART_RETRY_AFTER: Duration = Duration::from_secs(5);
+const FOLLOW_RETRY_TICKS: u32 = 10;
+
+/// Drains queued GPU compositor lifecycle transitions into the call timeline.
+pub(crate) fn record_compositor_events(local_video: &LocalVideo, timeline: &Timeline) {
+    for event in local_video.drain_compositor_events() {
+        timeline.record("camera compositor", event);
+    }
+}
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_stats(
@@ -27,6 +36,7 @@ pub(super) async fn on_stats(
         timeline.record("camera effects failed", "segmentation model did not load");
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
+    commands::retry_share_continue(s, options, live, control, timeline);
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
     if speaking != s.speaking_sources {
@@ -55,6 +65,31 @@ pub(super) async fn on_stats(
     }
     let snapshot = collect_stats(&s.current.peer, &s.layout_plan.screen_share_mids).await;
     s.ticks += 1;
+    if s.video.retry_failed(std::time::Instant::now()) {
+        send_receive_change(control, s.video.reselect(&s.roster));
+    }
+    if s.layout == Layout::OneToOne
+        && s.negotiator.path() == MediaPath::Direct
+        && s.ticks >= s.follow_streams_from_tick
+    {
+        match follow_streams(&s.current.peer, &snapshot.inbound_video).await {
+            Ok(moves) => {
+                for (mid, named, arriving) in moves {
+                    timeline.record(
+                        "video stream",
+                        format!(
+                            "mid {mid} arrives {} off the announced id",
+                            i64::from(arriving) - i64::from(named)
+                        ),
+                    );
+                }
+            }
+            Err(error) => {
+                s.follow_streams_from_tick = s.ticks + FOLLOW_RETRY_TICKS;
+                timeline.record("video stream not followed", error.to_string());
+            }
+        }
+    }
     if !s.remote_audio_received && snapshot.inbound_packets > 0 {
         s.remote_audio_received = true;
         timeline.record(
@@ -142,6 +177,18 @@ pub(super) async fn on_stats(
                 crate::host_load::thermal_state(),
             ),
         );
+    }
+    if s.ticks
+        .is_multiple_of(TICKS_PER_SECOND * VIDEO_RECEIVE_LOG_SECONDS)
+    {
+        let router = s.video.router();
+        if let Some(line) = s.video_receive_log.line(
+            &snapshot.video_decodes,
+            f64::from(VIDEO_RECEIVE_LOG_SECONDS),
+            |mid| router.key_for(mid).map(|key| router.width_for(&key)),
+        ) {
+            timeline.record("video receive", line);
+        }
     }
     if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS) {
         control.send(CallUpdate::Sample(StatsSample {
@@ -249,6 +296,7 @@ pub(super) async fn on_stats(
             inbound_packets: snapshot.inbound_packets,
             outbound_packets: snapshot.outbound_packets,
         });
+        record_compositor_events(&s.local_video, timeline);
         timeline.record(
                         "stats",
                         format!(
@@ -347,7 +395,7 @@ pub(super) fn refresh_devices(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
     notification: Option<&[String]>,
 ) -> bool {
@@ -427,11 +475,13 @@ pub(super) fn refresh_devices(
     if ((resuming || input_changed) && s.software_audio.is_some())
         || (resuming && wanted.is_some() && !s.mic.pending())
     {
+        let on_hold = s.direct_hold(control);
         sync_software_audio(
             &s.factory,
             options,
             &s.input,
             resuming || s.muted || s.local_hold,
+            on_hold,
             s.remote_audio.clone(),
             &s.current.peer,
             &s.track,
@@ -516,34 +566,16 @@ pub(super) async fn on_next_peer_timeout(
             control.send(CallUpdate::Camera(false));
         }
         if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
-            sync_software_audio(
-                &s.factory,
-                options,
-                &s.input,
-                s.muted || s.local_hold,
-                s.remote_audio.clone(),
-                &s.current.peer,
-                &s.track,
-                software_wanted(
-                    s.mic_settings,
-                    s.share_sound_wanted,
-                    &s.local_video,
-                    live.audio.as_ref(),
-                ),
-                false,
-                &mut s.software_audio,
-                control,
-                timeline,
-            );
+            sync_share_software_audio(s, options, live, control, timeline);
         }
         s.portal_pending = None;
-        settle_failed_escalation(
-            pending.offered.is_none(),
-            s.layout,
-            &mut s.negotiator,
-            &mut s.deferred_changes,
-            &mut s.local_video,
+        super::signaling_loop::settle_failed_drive_escalation(
+            s,
+            options,
+            live,
             control,
+            timeline,
+            pending.offered.is_none(),
         );
         timeline.record(
             "escalation failed",
@@ -569,6 +601,11 @@ pub(super) async fn on_glare(
     state: &mut CallState,
     report: &mut CallReport,
 ) -> Result<DriveStep> {
+    if s.negotiator.path() == MediaPath::Direct
+        && defer_share_stop_resend(&mut s.glare_resend, &mut s.deferred_changes)
+    {
+        return Ok(DriveStep::Next);
+    }
     let Some(resend) = s.glare_resend.take() else {
         return Ok(DriveStep::Stay);
     };
@@ -581,7 +618,14 @@ pub(super) async fn on_glare(
     }
     if s.same_peer.is_some() || s.next.is_some() {
         timeline.record("glare", "another change took over, ours is dropped");
-        undo_change(resend.change, &mut s.local_video, control);
+        super::signaling_loop::undo_drive_change(
+            s,
+            options,
+            live,
+            control,
+            timeline,
+            resend.change,
+        );
     } else if s.is_meeting
         && s.meeting_hold.requested.is_some()
         && matches!(resend.change, Change::Hold { .. } | Change::Resume)
@@ -612,17 +656,19 @@ pub(super) async fn on_glare(
             .await;
             if pending.is_none() {
                 s.start_camera_pending = false;
-                drop_local_media(&mut s.local_video, control);
+                super::signaling_loop::drop_drive_local_media(s, options, live, control, timeline);
             }
             s.next = pending.or(s.next.take());
         } else {
-            undo_change(resend.change, &mut s.local_video, control);
+            super::signaling_loop::undo_drive_change(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                resend.change,
+            );
         }
-    } else if resend.change == Change::Share(false)
-        && s.layout == Layout::OneToOne
-        && s.negotiator.path() == MediaPath::Direct
-    {
-        commands::offer_share_stop_once(s, timeline).await;
     } else {
         let (hold, camera) = match resend.change {
             Change::Hold { .. } => (true, false),
@@ -643,8 +689,8 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
-            (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
-                .then_some(&mut *control),
+            matches!(resend.change, Change::Hold { .. } | Change::Resume)
+                .then(|| hold_offer(s.is_meeting, control)),
         )
         .await
         {
@@ -668,7 +714,14 @@ pub(super) async fn on_glare(
             }
             Err(error) => {
                 timeline.record("offer after glare failed", error.to_string());
-                undo_change(resend.change, &mut s.local_video, control);
+                super::signaling_loop::undo_drive_change(
+                    s,
+                    options,
+                    live,
+                    control,
+                    timeline,
+                    resend.change,
+                );
             }
         }
     }
@@ -723,7 +776,14 @@ pub(super) async fn on_same_peer_grace(
         s.negotiator.same_peer_offer_failed();
         rollback_offer(&s.current.peer).await;
         if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
-            undo_change(pending.change, &mut s.local_video, control);
+            super::signaling_loop::undo_drive_change(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                pending.change,
+            );
         }
     }
 

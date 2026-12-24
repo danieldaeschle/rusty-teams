@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -15,7 +16,7 @@ use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
 use crate::motion::{LumaGrid, estimate, propagate, warp};
-use crate::segmentation::LadderSegmenter;
+use crate::segmentation::{LadderSegmenter, PreferredSegmenter};
 use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
@@ -93,12 +94,15 @@ struct Background {
 }
 
 impl Background {
-    fn set_enabled(&mut self, enabled: bool) {
+    /// Returns `true` when background transitions from non-`Enabled` to `Enabled`.
+    fn set_enabled(&mut self, enabled: bool) -> bool {
+        let was_enabled = self.mode == BackgroundMode::Enabled;
         self.mode = if enabled {
             BackgroundMode::Enabled
         } else {
             BackgroundMode::Off
         };
+        enabled && !was_enabled
     }
 
     fn wait(&mut self) {
@@ -124,6 +128,9 @@ impl PictureLoad {
         if background.mode == BackgroundMode::Pending && background.request == self.request {
             background.picture = Some(Arc::new(picture?));
             background.mode = BackgroundMode::Enabled;
+            settings
+                .background_activation
+                .fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -133,34 +140,56 @@ impl PictureLoad {
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct EffectSteps {
     pub frames: u32,
+    pub gpu_frames: u32,
     /// Taking the newest mask and moving it to the current frame.
     pub mask: Duration,
-    /// Snapping the mask to the edges of the picture.
+    /// Snapping the mask to the edges of the picture (CPU path).
     pub matte: Duration,
-    /// Blurring or replacing the background.
+    /// Blurring or replacing the background (CPU path).
     pub background: Duration,
+    /// Combined matte and background compose time on the GPU.
+    pub gpu_compose: Duration,
 }
 
 impl EffectSteps {
-    fn summary(&self, inference: Duration) -> Option<String> {
+    fn summary(&self, inference: Duration, composed_on_gpu: bool) -> Option<String> {
         if self.frames == 0 {
             return None;
         }
-        let each = |total: Duration| total.as_secs_f64() * 1000. / f64::from(self.frames);
-        Some(format!(
-            " effects mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
-            each(self.mask),
-            each(self.matte),
-            each(self.background),
-            inference.as_secs_f64() * 1000.
-        ))
+        let each = |total: Duration, count: u32| {
+            if count == 0 {
+                0.0
+            } else {
+                total.as_secs_f64() * 1000. / f64::from(count)
+            }
+        };
+        if composed_on_gpu {
+            Some(format!(
+                " effects compose=gpu mask={:.1}ms gpu={:.1}ms inference={:.1}ms",
+                each(self.mask, self.frames),
+                each(self.gpu_compose, self.gpu_frames),
+                inference.as_secs_f64() * 1000.
+            ))
+        } else {
+            let cpu_frames = self.frames.saturating_sub(self.gpu_frames);
+            Some(format!(
+                " effects compose=cpu mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
+                each(self.mask, self.frames),
+                each(self.matte, cpu_frames),
+                each(self.background, cpu_frames),
+                inference.as_secs_f64() * 1000.
+            ))
+        }
     }
 }
+
+const MAX_COMPOSITOR_EVENTS: usize = 64;
 
 /// Shared between the UI command and the camera thread.
 #[derive(Default)]
 pub struct BlurSettings {
     background: Mutex<Background>,
+    background_activation: AtomicU64,
     standout: AtomicBool,
     average_micros: AtomicU32,
     steps: Mutex<EffectSteps>,
@@ -170,6 +199,7 @@ pub struct BlurSettings {
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
     composed_on_gpu: AtomicBool,
+    compositor_events: Mutex<VecDeque<String>>,
     send_max_fs: AtomicU32,
 }
 
@@ -183,16 +213,23 @@ impl BlurSettings {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.background
-            .lock()
-            .expect("background lock")
-            .set_enabled(enabled);
+        let mut background = self.background.lock().expect("background lock");
+        if background.set_enabled(enabled) {
+            self.background_activation.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
         let mut background = self.background.lock().expect("background lock");
         background.picture = picture;
-        background.set_enabled(enabled);
+        if background.set_enabled(enabled) {
+            self.background_activation.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Monotonic counter incremented each time background transitions into `Enabled`.
+    pub(crate) fn background_activation(&self) -> u64 {
+        self.background_activation.load(Ordering::Relaxed)
     }
 
     pub fn wait_for_background(&self) {
@@ -221,6 +258,11 @@ impl BlurSettings {
         if !standout {
             self.set_cutout(None);
         }
+    }
+
+    /// Whether anything needs to know where the person is.
+    pub fn wants_mask(&self) -> bool {
+        self.standout() || self.background() != BackgroundMode::Off || self.effects().needs_mask()
     }
 
     pub fn standout(&self) -> bool {
@@ -288,6 +330,33 @@ impl BlurSettings {
         steps.background += background;
     }
 
+    pub(crate) fn note_gpu_steps(&self, mask: Duration, gpu_compose: Duration) {
+        let mut steps = self.steps.lock().expect("steps lock");
+        steps.frames += 1;
+        steps.gpu_frames += 1;
+        steps.mask += mask;
+        steps.gpu_compose += gpu_compose;
+    }
+
+    pub fn push_compositor_event(&self, event: impl Into<String>) {
+        let mut events = self
+            .compositor_events
+            .lock()
+            .expect("compositor events lock");
+        if events.len() >= MAX_COMPOSITOR_EVENTS {
+            events.pop_front();
+        }
+        events.push_back(event.into());
+    }
+
+    pub fn drain_compositor_events(&self) -> Vec<String> {
+        self.compositor_events
+            .lock()
+            .expect("compositor events lock")
+            .drain(..)
+            .collect()
+    }
+
     pub(crate) fn set_inference(&self, inference: Duration) {
         self.inference_micros
             .store(inference.as_micros() as u64, Ordering::Relaxed);
@@ -297,7 +366,7 @@ impl BlurSettings {
     pub(crate) fn take_steps_summary(&self) -> Option<String> {
         let steps = std::mem::take(&mut *self.steps.lock().expect("steps lock"));
         let inference = Duration::from_micros(self.inference_micros.load(Ordering::Relaxed));
-        steps.summary(inference)
+        steps.summary(inference, self.composed_on_gpu())
     }
 
     pub fn set_average_ms(&self, average_ms: f64) {
@@ -728,7 +797,7 @@ impl MaskSource {
         Ok(Self::spawn(|shared| {
             let mut ladder = LadderSegmenter::new().ok()?;
             ladder.await_choice(|| shared.inbox.is_closed());
-            Some(ladder)
+            Some(PreferredSegmenter::new(ladder))
         }))
     }
 
@@ -1554,6 +1623,38 @@ mod tests {
         );
     }
 
+    struct FlickeringSegmenter {
+        frames: u32,
+    }
+
+    impl MaskInference for FlickeringSegmenter {
+        fn infer(&mut self, _frame: I420Buffer) -> Result<Mask> {
+            self.frames += 1;
+            if self.frames <= 2 {
+                Ok(Mask::filled(MASK_WIDTH, MASK_HEIGHT, 1.))
+            } else {
+                Err(crate::error::Error::Webrtc("no mask".into()))
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_segmenter_publishes_an_empty_mask_instead_of_the_person_from_before() {
+        let mut source = MaskSource::with_inference(FlickeringSegmenter { frames: 0 });
+        let frame = || i420_from_rgba(&vec![128u8; 16 * 16 * 4], 16, 16);
+        assert!(wait_for_mask(&mut source, &frame));
+        assert!(!source.mask().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !source.mask().is_empty() && Instant::now() < deadline {
+            source.refresh(&frame);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            source.mask().is_empty(),
+            "the person from before the error must not stay"
+        );
+    }
+
     #[test]
     fn model_crossfade_blends_smoothly_over_300ms_instead_of_jumping() {
         let outgoing = Mask::filled(320, 192, 1.).into_matte();
@@ -1618,5 +1719,68 @@ mod tests {
             }
             CrossfadeOutput::Separate(_, _) => panic!("expected blended path for same matte mode"),
         }
+    }
+
+    #[test]
+    fn compositor_event_queue_is_bounded_and_drains_in_order() {
+        let settings = BlurSettings::default();
+        for index in 0..70 {
+            settings.push_compositor_event(format!("event-{index}"));
+        }
+        let drained = settings.drain_compositor_events();
+        assert_eq!(drained.len(), 64);
+        assert_eq!(drained.first().map(String::as_str), Some("event-6"));
+        assert_eq!(drained.last().map(String::as_str), Some("event-69"));
+        assert!(settings.drain_compositor_events().is_empty());
+    }
+
+    #[test]
+    fn steps_summary_emits_compose_gpu_with_timing_and_compose_cpu() {
+        let settings = BlurSettings::default();
+        settings.set_inference(Duration::from_millis(4));
+
+        settings.set_composed_on_gpu(true);
+        settings.note_gpu_steps(Duration::from_millis(1), Duration::from_millis(3));
+        let gpu_summary = settings
+            .take_steps_summary()
+            .expect("gpu steps produce summary");
+        assert!(
+            gpu_summary.contains("compose=gpu"),
+            "missing compose=gpu: {gpu_summary}"
+        );
+        assert!(
+            gpu_summary.contains("gpu=3.0ms"),
+            "missing gpu timing: {gpu_summary}"
+        );
+        assert!(
+            gpu_summary.contains("mask=1.0ms"),
+            "missing mask timing: {gpu_summary}"
+        );
+        assert!(
+            gpu_summary.contains("inference=4.0ms"),
+            "missing inference timing: {gpu_summary}"
+        );
+
+        settings.set_composed_on_gpu(false);
+        settings.note_steps(
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            Duration::from_millis(5),
+        );
+        let cpu_summary = settings
+            .take_steps_summary()
+            .expect("cpu steps produce summary");
+        assert!(
+            cpu_summary.contains("compose=cpu"),
+            "missing compose=cpu: {cpu_summary}"
+        );
+        assert!(
+            cpu_summary.contains("matte=2.0ms"),
+            "missing matte timing: {cpu_summary}"
+        );
+        assert!(
+            cpu_summary.contains("background=5.0ms"),
+            "missing background timing: {cpu_summary}"
+        );
     }
 }

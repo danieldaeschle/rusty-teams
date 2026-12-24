@@ -8,6 +8,9 @@ use super::transport::CsaTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
 
+const VIEW_ALL: &str = "All";
+const VIEW_UNREAD_ONLY: &str = "UnreadOnly";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderKind {
     Favorites,
@@ -23,7 +26,13 @@ pub struct Folder {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    /// Raw `sortType` as the server sends it, e.g. `UserDefinedCustomOrder` or `MostRecent`.
+    pub sort_type: Option<String>,
+    /// `viewType` is `UnreadOnly`; the key is missing on a folder whose view was never changed.
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
+    /// Teams emoji metadata id for a user-created section icon, when one is set.
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +129,11 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
             .get("isExpanded")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        unread_only: folder.get("viewType").and_then(Value::as_str) == Some(VIEW_UNREAD_ONLY),
+        sort_type: folder
+            .get("sortType")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         conversation_ids: folder
             .get("conversationFolderItems")
             .and_then(Value::as_array)
@@ -131,6 +145,12 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
                     .collect()
             })
             .unwrap_or_default(),
+        // Only user-created sections carry an icon in Teams.
+        emoji: (kind == FolderKind::UserCreated)
+            .then(|| folder.get("emojiMetadataId").and_then(Value::as_str))
+            .flatten()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -255,12 +275,50 @@ fn is_full_state(body: &Value) -> bool {
 }
 
 /// A write answer may omit folders without the partial flag (seen as a sidebar left with only the
-/// target section after a chat move); it counts as the state only when it keeps every known folder.
+/// target section after a chat move); it counts as the state only when it keeps every known folder,
+/// and the sort and view of each folder that had one.
 fn keeps_folders(before: &Folders, after: &Folders) -> bool {
-    before
+    before.folders.iter().all(|folder| {
+        after.folders.iter().any(|kept| {
+            kept.id == folder.id
+                && (folder.sort_type.is_none() || kept.sort_type.is_some())
+                && (!folder.unread_only || kept.unread_only)
+        })
+    })
+}
+
+fn new_user_folders<'a>(before: &Folders, state: &'a Folders) -> Vec<&'a Folder> {
+    state
         .folders
         .iter()
-        .all(|folder| after.folders.iter().any(|kept| kept.id == folder.id))
+        .filter(|folder| {
+            folder.kind == FolderKind::UserCreated
+                && !before.folders.iter().any(|old| old.id == folder.id)
+        })
+        .collect()
+}
+
+fn normalized_emoji(emoji: Option<&str>) -> Option<&str> {
+    emoji.filter(|id| !id.is_empty())
+}
+
+fn folder_emoji_field(emoji: Option<&str>) -> Value {
+    json!(normalized_emoji(emoji).unwrap_or(""))
+}
+
+fn folder_create_fields(name: &str, emoji: Option<&str>) -> Value {
+    json!({
+        "folderName": name,
+        "emojiMetadataId": folder_emoji_field(emoji),
+        "actions": [{"action": "AddFolder"}],
+    })
+}
+
+fn folder_rename_fields(name: &str, emoji: Option<&str>) -> Value {
+    json!({
+        "folderName": name,
+        "emojiMetadataId": folder_emoji_field(emoji),
+    })
 }
 
 impl<T: CsaTransport> Pins<T> {
@@ -304,26 +362,135 @@ impl<T: CsaTransport> Pins<T> {
         .await
     }
 
-    pub async fn create_folder(&self, name: &str) -> Result<Folders> {
-        self.write(|_| {
-            Ok(Some(FolderWrite::reread(
-                Method::Post,
-                None,
-                json!({"folderName": name, "actions": [{"action": "AddFolder"}]}),
-            )))
-        })
-        .await
+    pub async fn create_folder(&self, name: &str, emoji: Option<&str>) -> Result<Folders> {
+        let emoji = normalized_emoji(emoji);
+        let (folders, answer, before) = self
+            .write_answer(|_| {
+                Ok(Some(FolderWrite::reread(
+                    Method::Post,
+                    None,
+                    folder_create_fields(name, emoji),
+                )))
+            })
+            .await?;
+        if let Some(emoji) = emoji {
+            // Compare against the snapshot the successful POST was planned from, not an earlier
+            // read, so another section created before planning does not look like ours.
+            // Tie confirmation to the folder created by the POST when its answer identifies one;
+            // a later replacement with the same name and icon must not count as success.
+            let written_id = answer.as_ref().and_then(|state| {
+                let created = new_user_folders(&before, state);
+                (created.len() == 1 && created[0].name == name).then(|| created[0].id.clone())
+            });
+            let created = match written_id {
+                Some(id) => folders.folders.iter().find(|folder| folder.id == id),
+                None => {
+                    let new = new_user_folders(&before, &folders);
+                    if new.len() != 1 || new[0].name != name {
+                        return Err(Error::UnexpectedAnswer(format!(
+                            "new folder {name} could not be identified unambiguously"
+                        )));
+                    }
+                    Some(new[0])
+                }
+            };
+            if created.and_then(|folder| folder.emoji.as_deref()) != Some(emoji) {
+                return Err(Error::UnexpectedAnswer(format!(
+                    "new folder {name} was not created with the selected icon"
+                )));
+            }
+        }
+        Ok(folders)
     }
 
-    pub async fn rename_folder(&self, folder_id: &str, name: &str) -> Result<Folders> {
+    /// Changes the name, the icon, or both. `name: None` keeps the current name and
+    /// `emoji: None` keeps the current icon; `emoji: Some(None)` clears it. Untouched fields are
+    /// taken from the freshly read folder, so a concurrent change to the other field is not
+    /// overwritten with a stale dialog value.
+    pub async fn rename_folder(
+        &self,
+        folder_id: &str,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
+    ) -> Result<Folders> {
+        let requested_emoji = emoji.map(|value| normalized_emoji(value).map(str::to_owned));
+        let folders = self
+            .write(|state| {
+                let folder = state.user_created(folder_id)?;
+                let next_name = name.unwrap_or(&folder.name);
+                let next_emoji = match &requested_emoji {
+                    Some(value) => value.clone(),
+                    None => folder.emoji.clone(),
+                };
+                if next_name == folder.name && next_emoji == folder.emoji {
+                    return Ok(None);
+                }
+                Ok(Some(FolderWrite::reread(
+                    Method::Put,
+                    Some(folder_id),
+                    folder_rename_fields(next_name, next_emoji.as_deref()),
+                )))
+            })
+            .await?;
+        let updated = folders
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| Error::UnknownFolder(folder_id.to_owned()))?;
+        if let Some(name) = name
+            && updated.name != name
+        {
+            return Err(Error::UnexpectedAnswer(format!(
+                "folder {folder_id} was not renamed to {name}"
+            )));
+        }
+        if let Some(emoji) = emoji
+            && updated.emoji.as_deref() != normalized_emoji(emoji)
+        {
+            return Err(Error::UnexpectedAnswer(format!(
+                "folder {folder_id} icon change was not confirmed"
+            )));
+        }
+        Ok(folders)
+    }
+
+    pub async fn set_folder_sort(&self, folder_id: &str, sort_type: &str) -> Result<Folders> {
         self.write(|state| {
-            if state.user_created(folder_id)?.name == name {
+            let folder = state.find(folder_id)?;
+            if !matches!(folder.kind, FolderKind::Favorites | FolderKind::UserCreated) {
+                return Err(Error::SystemFolder(folder_id.to_owned()));
+            }
+            if folder.sort_type.as_deref() == Some(sort_type) {
                 return Ok(None);
             }
             Ok(Some(FolderWrite::reread(
                 Method::Put,
                 Some(folder_id),
-                json!({"folderName": name}),
+                json!({"sortType": sort_type}),
+            )))
+        })
+        .await
+    }
+
+    /// Sets whether Teams lists all chats of the folder or only the unread ones.
+    pub async fn set_folder_unread_only(
+        &self,
+        folder_id: &str,
+        unread_only: bool,
+    ) -> Result<Folders> {
+        self.write(|state| {
+            if state.find(folder_id)?.unread_only == unread_only {
+                return Ok(None);
+            }
+            let view = if unread_only {
+                VIEW_UNREAD_ONLY
+            } else {
+                VIEW_ALL
+            };
+            Ok(Some(FolderWrite::reread(
+                Method::Put,
+                Some(folder_id),
+                json!({"viewType": view}),
             )))
         })
         .await
@@ -402,11 +569,22 @@ impl<T: CsaTransport> Pins<T> {
         &self,
         plan: impl Fn(&Folders) -> Result<Option<FolderWrite>>,
     ) -> Result<Folders> {
+        Ok(self.write_answer(plan).await?.0)
+    }
+
+    /// Applies a write and also returns the full folder state carried by its 2xx answer, when
+    /// there was one. The state may still be followed by a reread when the answer is not trusted
+    /// as the final state.
+    async fn write_answer(
+        &self,
+        plan: impl Fn(&Folders) -> Result<Option<FolderWrite>>,
+    ) -> Result<(Folders, Option<Folders>, Folders)> {
         let mut state = self.folders().await?;
         for attempt in 0..2 {
             let Some(write) = plan(&state)? else {
-                return Ok(state);
+                return Ok((state.clone(), None, state));
             };
+            let planned_from = state.clone();
             let path = match &write.folder_id {
                 Some(folder_id) => format!("conversationFolders/{}", encode(folder_id)),
                 None => "conversationFolders".to_owned(),
@@ -417,16 +595,18 @@ impl<T: CsaTransport> Pins<T> {
             let answer = self.transport.send(request).await?;
             match answer.status {
                 200..=299 => {
-                    return match parse_folders(&answer.body) {
-                        Ok(current)
-                            if write.answer_is_state
-                                && is_full_state(&answer.body)
-                                && keeps_folders(&state, &current) =>
-                        {
-                            Ok(current)
-                        }
-                        _ => self.folders().await,
-                    };
+                    let parsed = parse_folders(&answer.body)
+                        .ok()
+                        .filter(|_| is_full_state(&answer.body));
+                    if write.answer_is_state
+                        && parsed
+                            .as_ref()
+                            .is_some_and(|current| keeps_folders(&state, current))
+                    {
+                        return Ok((parsed.expect("checked"), None, planned_from));
+                    }
+                    let folders = self.folders().await?;
+                    return Ok((folders, parsed, planned_from));
                 }
                 412 if attempt == 0 => {
                     // The conflict answer is trusted on the same terms as a success answer, and
@@ -444,7 +624,7 @@ impl<T: CsaTransport> Pins<T> {
                 }
                 412 => return Err(Error::VersionConflict),
                 400 if error_code(&answer.body).is_some_and(|code| NO_OP_CODES.contains(&code)) => {
-                    return self.folders().await;
+                    return Ok((self.folders().await?, None, planned_from));
                 }
                 _ => return Err(api_error(&answer)),
             }
@@ -524,6 +704,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_sort_and_view_of_each_folder() {
+        let body = json!({
+            "folderHierarchyVersion": 5,
+            "conversationFolders": [
+                {"id": "f", "folderType": "Favorites", "sortType": "MostRecent", "viewType": "All", "conversationFolderItems": []},
+                {"id": "a", "name": "A", "folderType": "UserCreated", "sortType": "UserDefinedCustomOrder", "viewType": "UnreadOnly", "conversationFolderItems": []},
+                {"id": "r", "folderType": "RecentChats", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        let sorts: Vec<Option<&str>> = parsed
+            .folders
+            .iter()
+            .map(|folder| folder.sort_type.as_deref())
+            .collect();
+        assert_eq!(
+            sorts,
+            [Some("MostRecent"), Some("UserDefinedCustomOrder"), None]
+        );
+        let unread_only: Vec<bool> = parsed.folders.iter().map(|it| it.unread_only).collect();
+        assert_eq!(unread_only, [false, true, false]);
+    }
+
+    #[test]
     fn reorder_swaps_with_an_adjacent_target_in_both_directions() {
         let order: Vec<String> = ["q", "a", "f", "r", "m"].map(String::from).to_vec();
         assert_eq!(
@@ -550,7 +754,10 @@ mod tests {
                     name: (*id).to_owned(),
                     kind: *kind,
                     expanded: true,
+                    sort_type: None,
+                    unread_only: false,
                     conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+                    emoji: None,
                 })
                 .collect(),
             order: Vec::new(),
@@ -630,6 +837,58 @@ mod tests {
                 "supportsSliceItems": true,
                 "isExpanded": false,
             })
+        );
+    }
+
+    #[test]
+    fn folder_icons_read_emoji_metadata_and_ignore_empty_values() {
+        let body = json!({
+            "folderHierarchyVersion": 2,
+            "conversationFolders": [
+                {"id": "a", "name": "Work", "folderType": "UserCreated", "emojiMetadataId": "rocket", "conversationFolderItems": []},
+                {"id": "b", "name": "Cleared", "folderType": "UserCreated", "emojiMetadataId": "", "conversationFolderItems": []},
+                {"id": "c", "name": "Plain", "folderType": "UserCreated", "conversationFolderItems": []},
+                {"id": "f", "name": "Favorites", "folderType": "Favorites", "emojiMetadataId": "star", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.folders[0].emoji.as_deref(), Some("rocket"));
+        assert_eq!(parsed.folders[1].emoji, None);
+        assert_eq!(parsed.folders[2].emoji, None);
+        assert_eq!(parsed.folders[3].emoji, None);
+    }
+
+    #[test]
+    fn non_string_or_empty_icons_are_ignored() {
+        let body = json!({
+            "folderHierarchyVersion": 2,
+            "conversationFolders": [
+                {"id": "a", "name": "Work", "folderType": "UserCreated", "emojiMetadataId": 42, "conversationFolderItems": []},
+                {"id": "b", "name": "Empty", "folderType": "UserCreated", "emojiMetadataId": "   ", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.folders[0].emoji, None);
+        assert_eq!(parsed.folders[1].emoji.as_deref(), Some("   "));
+    }
+
+    #[test]
+    fn create_and_rename_send_the_icon_and_an_empty_value_clears_it() {
+        assert_eq!(
+            folder_create_fields("Work", Some("rocket")),
+            json!({"folderName": "Work", "emojiMetadataId": "rocket", "actions": [{"action": "AddFolder"}]})
+        );
+        assert_eq!(
+            folder_create_fields("Work", None),
+            json!({"folderName": "Work", "emojiMetadataId": "", "actions": [{"action": "AddFolder"}]})
+        );
+        assert_eq!(
+            folder_rename_fields("Work", Some("rocket")),
+            json!({"folderName": "Work", "emojiMetadataId": "rocket"})
+        );
+        assert_eq!(
+            folder_rename_fields("Work", Some("")),
+            json!({"folderName": "Work", "emojiMetadataId": ""})
         );
     }
 }

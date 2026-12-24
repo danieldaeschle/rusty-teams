@@ -1,4 +1,4 @@
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{tr, tr_shortcut, tr_with};
 use crate::views::image_memory::{bounded, cached_image, preview};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -268,7 +268,7 @@ pub(super) fn sender_heading(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(white())
                         .child(author),
@@ -276,7 +276,7 @@ pub(super) fn sender_heading(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(white().opacity(0.6))
                         .child(subtitle),
                 ),
@@ -907,7 +907,7 @@ impl ImageViewer {
                     .child(control_button(
                         "viewer-zoom-out",
                         "zoom_out",
-                        tr("image_viewer.zoom_out"),
+                        tr_shortcut("image_viewer.zoom_out"),
                         can_zoom_out,
                         cx.listener(|this, _, window, cx| this.zoom_step(-1, window, cx)),
                     ))
@@ -916,14 +916,14 @@ impl ImageViewer {
                             .w(px(ZOOM_LABEL_WIDTH))
                             .flex_none()
                             .text_center()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(white().opacity(0.8))
                             .child(zoom_label),
                     )
                     .child(control_button(
                         "viewer-zoom-in",
                         "zoom_in",
-                        tr("image_viewer.zoom_in"),
+                        tr_shortcut("image_viewer.zoom_in"),
                         can_zoom_in,
                         cx.listener(|this, _, window, cx| this.zoom_step(1, window, cx)),
                     ))
@@ -937,14 +937,14 @@ impl ImageViewer {
                     .child(control_button(
                         "viewer-copy",
                         "content_copy",
-                        tr("image_viewer.copy_image"),
+                        tr_shortcut("image_viewer.copy_image"),
                         complete,
                         cx.listener(|this, _, _, cx| this.copy_image(cx)),
                     ))
                     .child(control_button(
                         "viewer-save",
                         "download",
-                        tr("image_viewer.save_as"),
+                        tr_shortcut("image_viewer.save_as"),
                         complete,
                         cx.listener(|this, _, _, cx| this.save_as(cx)),
                     ))
@@ -1270,7 +1270,7 @@ impl ImageViewer {
                     .flex_none()
                     .truncate()
                     .text_center()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(white().opacity(0.9))
                     .child(caption),
             )
@@ -1278,7 +1278,7 @@ impl ImageViewer {
                 div()
                     .h(px(STATUS_HEIGHT))
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(white().opacity(0.6))
                     .child(status),
             )
@@ -1303,7 +1303,7 @@ fn status_placeholder(text: String) -> Div {
         .child(symbol("image", 28., white().opacity(0.5)))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(white().opacity(0.6))
                 .child(text),
         )
