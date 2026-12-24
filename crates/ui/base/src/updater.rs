@@ -44,13 +44,12 @@ pub enum UpdateStatus {
 #[derive(Debug, Clone, Copy)]
 pub struct IdleInputs {
     pub window_active: bool,
-    pub composer_empty: bool,
-    pub send_in_flight: bool,
+    pub unsent_message: bool,
     pub in_call: bool,
 }
 
 pub fn is_idle(inputs: IdleInputs) -> bool {
-    !inputs.window_active && inputs.composer_empty && !inputs.send_in_flight && !inputs.in_call
+    !inputs.window_active && !inputs.unsent_message && !inputs.in_call
 }
 
 pub fn update_is_ready(running: &str, published: Option<&str>, update_exe_exists: bool) -> bool {
@@ -337,8 +336,7 @@ mod tests {
     fn idle() -> IdleInputs {
         IdleInputs {
             window_active: false,
-            composer_empty: true,
-            send_in_flight: false,
+            unsent_message: false,
             in_call: false,
         }
     }
@@ -351,11 +349,7 @@ mod tests {
             ..idle()
         }));
         assert!(!is_idle(IdleInputs {
-            composer_empty: false,
-            ..idle()
-        }));
-        assert!(!is_idle(IdleInputs {
-            send_in_flight: true,
+            unsent_message: true,
             ..idle()
         }));
         assert!(!is_idle(IdleInputs {

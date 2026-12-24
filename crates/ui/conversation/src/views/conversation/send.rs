@@ -636,6 +636,8 @@ impl ConversationView {
         })
         .detach();
     }
+
+    /// Whether the first message of a new chat waits or failed: only this view has it.
     pub(super) fn has_draft_pending(&self) -> bool {
         self.draft_active
             && self
