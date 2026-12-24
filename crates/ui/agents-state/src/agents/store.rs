@@ -1247,21 +1247,32 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
 /// of those places.
 /// False when the store refused.
 pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
-    let kept = kept_runs(runs, kept_apart);
-    let json = serde_json::to_string(&kept);
-    let saved = serde_json::to_string(&SavedRuns::of(kept));
-    let (Ok(json), Ok(saved)) = (json, saved) else {
-        return false;
-    };
-    store
-        .set_metas(&[(RUNS_KEY, &json), (SAVED_RUNS_KEY, &saved)])
-        .is_ok()
+    save_runs_with(store, runs, kept_apart, true, &[]).is_ok()
 }
 
 /// As [`save_runs`], but the runs an earlier version of the app started can still be told apart.
 pub fn save_runs_only(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
-    serde_json::to_string(&kept_runs(runs, kept_apart))
-        .is_ok_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
+    save_runs_with(store, runs, kept_apart, false, &[]).is_ok()
+}
+
+/// As [`save_runs`] when `known`, else as [`save_runs_only`], and `others` with the runs: all of
+/// it is stored, or nothing.
+pub fn save_runs_with(
+    store: &Store,
+    runs: &[AgentRun],
+    kept_apart: &HashSet<u64>,
+    known: bool,
+    others: &[(&str, &str)],
+) -> Result<(), String> {
+    let kept = kept_runs(runs, kept_apart);
+    let json = serde_json::to_string(&kept).map_err(|error| error.to_string())?;
+    let saved = serde_json::to_string(&SavedRuns::of(kept)).map_err(|error| error.to_string())?;
+    let mut pairs = vec![(RUNS_KEY, json.as_str())];
+    if known {
+        pairs.push((SAVED_RUNS_KEY, saved.as_str()));
+    }
+    pairs.extend_from_slice(others);
+    store.set_metas(&pairs).map_err(|error| error.to_string())
 }
 
 /// The runs as this version of the app saved them last: what differs since was an earlier

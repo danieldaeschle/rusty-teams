@@ -422,11 +422,9 @@ impl AgentRuns {
         let mut wakeups = self.wakeups.clone();
         wakeups.retain(|existing| existing.session_id != session_id);
         wakeups.push(pending.clone());
-        save(&self.app.read(cx).store, &wakeups, |wakeup| {
-            self.is_saved_apart(wakeup)
-        })
-        .map_err(|error| format!("could not save the wake-up: {error}"))?;
         let replaced = self.wakeup_of(&session_id).cloned();
+        self.save_replacing(&wakeups, replaced.as_ref(), cx)
+            .map_err(|error| format!("could not save the wake-up: {error}"))?;
         self.wakeups = wakeups;
         if let Some(replaced) = replaced {
             self.forget_copies(&replaced, cx);
@@ -441,6 +439,34 @@ impl AgentRuns {
         self.persist(cx);
         cx.notify();
         Ok(())
+    }
+
+    /// Saves `wakeups`, and in the same step the runs without the `replaced` one: an app that ends
+    /// in between must neither send that from a run that waits with it, nor lose the new one.
+    pub(super) fn save_replacing(
+        &self,
+        wakeups: &[PendingWakeup],
+        replaced: Option<&PendingWakeup>,
+        cx: &App,
+    ) -> Result<(), String> {
+        let store = &self.app.read(cx).store;
+        let apart = |wakeup: &PendingWakeup| self.is_saved_apart(wakeup);
+        let carries = |run: &AgentRun| replaced.is_some() && self.woke_for.get(&run.id) == replaced;
+        let Some(replaced) = replaced.filter(|_| self.runs.iter().any(carries)) else {
+            return save(store, wakeups, apart);
+        };
+        let mut runs = self.runs.clone();
+        for run in runs.iter_mut().filter(|run| carries(run)) {
+            run.forget_wakeup();
+            run.end_wakeup(replaced, true);
+        }
+        let (ahead, held) = wakeup_records(wakeups, apart)?;
+        let records = [
+            (WAKEUPS_KEY, ahead.as_str()),
+            (HELD_WAKEUPS_KEY, held.as_str()),
+        ];
+        let kept_apart = self.wakeup_carriers();
+        run_store::save_runs_with(store, &runs, &kept_apart, !self.held_outdated, &records)
     }
 
     pub fn wakeup_of(&self, session_id: &str) -> Option<&PendingWakeup> {

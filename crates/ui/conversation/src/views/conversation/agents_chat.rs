@@ -189,6 +189,9 @@ struct ResetState {
     stored: Option<(u64, u64)>,
     /// One for each store write of a New chat, closed once that write ended, stored or failed.
     writes: ResetWrites,
+    /// The resets that failed: each token and the generation its pane had before. That can be the
+    /// token of another one that fails too, which the store never held.
+    failed: HashMap<u64, u64>,
 }
 
 /// Lets the registry remember in `store`, and stops what an earlier start of the app left running
@@ -607,6 +610,18 @@ impl PanelChats {
             state.stored = Some((generation, sequence));
             self.generations.insert(key.clone(), generation);
         }
+    }
+
+    /// The New chat `token` failed, in a pane that had `previous` before. Gives the generation the
+    /// pane goes back to: that of the last one before it that did not fail.
+    fn reset_failed(&mut self, key: &(String, String), token: u64, previous: u64) -> u64 {
+        let failed = &mut self.resets.entry(key.clone()).or_default().failed;
+        failed.insert(token, previous);
+        let mut generation = previous;
+        while let Some(before) = failed.get(&generation) {
+            generation = *before;
+        }
+        generation
     }
 
     /// The pane's own New chat for the key is not stored yet. Every reset stored so far is older
@@ -2791,6 +2806,7 @@ impl ConversationView {
             cx.spawn(async move |this, cx| {
                 let result = result_rx.await;
                 // The shared state is settled even when this pane closed meanwhile.
+                let mut previous_generation = previous_generation;
                 let superseded = cx.update(|cx| {
                     let registry = cx.default_global::<PanelSessionRegistry>();
                     let stored = match &result {
@@ -2806,6 +2822,8 @@ impl ConversationView {
                             return chats.generations.get(&key) != Some(&committed.generation);
                         }
                         _ => {
+                            previous_generation =
+                                chats.reset_failed(&key, generation_token, previous_generation);
                             // The store kept the old record and its session: so does this app.
                             // Only this reset's claim goes: a session another New chat cleared
                             // too stays cleared.
@@ -6718,6 +6736,10 @@ mod tests {
         chats.settle_reset(&key, 55, None);
         assert_eq!(chats.generations[&key], 50);
         assert!(!chats.reset_pending_elsewhere(&key, c));
+        assert_eq!(chats.reset_failed(&key, 55, 50), 50);
+        // The next one was clicked before the pane went back, and fails too: the store never
+        // held the generation of the first.
+        assert_eq!(chats.reset_failed(&key, 66, 55), 50);
     }
 
     #[test]

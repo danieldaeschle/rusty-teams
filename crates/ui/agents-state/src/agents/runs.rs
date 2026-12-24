@@ -4581,6 +4581,19 @@ pub(super) mod tests {
                     prompt: "later".to_owned(),
                     reason: "later".to_owned(),
                 };
+                // Saved in one step: an app that ends right after it does not send the old one.
+                let next = PendingWakeup {
+                    prompt: "later".to_owned(),
+                    ..wakeup_of(session_id)
+                };
+                let old = runs.wakeup_of(session_id).cloned();
+                runs.save_replacing(std::slice::from_ref(&next), old.as_ref(), cx)
+                    .unwrap();
+                let saved = run_store::load_runs(&store);
+                let carrier = saved.iter().find(|run| run.id == 4).unwrap();
+                assert_eq!(carrier.state, RunState::Stopped);
+                assert!(carrier.pending_prompt.is_none() && carrier.wakeup_cancelled());
+                assert_eq!(super::wakeups::load(&store, &saved).0, [next]);
                 runs.schedule_wakeup(3, later, cx).unwrap();
                 stopped(runs, 4);
                 assert_eq!(runs.wakeup_of(session_id).unwrap().prompt, "later");
