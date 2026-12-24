@@ -130,8 +130,9 @@ fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, D
     ))
 }
 
+/// The people of an existing meeting come with an address and an empty user id.
 fn same_person(one: &Invitee, other: &Invitee) -> bool {
-    one.user_id == other.user_id
+    (!one.user_id.is_empty() && one.user_id == other.user_id)
         || one
             .mail
             .as_ref()

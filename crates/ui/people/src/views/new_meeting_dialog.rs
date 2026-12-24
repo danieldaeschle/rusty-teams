@@ -13,7 +13,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_chat::{NewChatDraft, NewChatEvent, Pick};
+use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
 use super::scheduler::{Scheduler, TimeChanged};
 use crate::app_state::AppState;
@@ -755,11 +755,17 @@ pub fn open_new_meeting_at(
     open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
 }
 
+/// The people of an existing meeting are known by address only. As typed addresses they keep it
+/// when a search in the field does not find them.
 fn picks(invitees: &[Invitee]) -> Vec<Pick> {
     invitees
         .iter()
         .map(|invitee| Pick {
-            user_id: invitee.user_id.clone(),
+            user_id: invitee
+                .mail
+                .as_deref()
+                .and_then(email_pick)
+                .map_or_else(|| invitee.user_id.clone(), |typed| typed.user_id),
             name: invitee.name.clone(),
             mail: invitee.mail.clone(),
             aliases: Vec::new(),
@@ -1072,6 +1078,20 @@ mod tests {
         assert_eq!(window(&visual).1, 30);
         click(&mut visual, ALL_DAY_TAG);
         assert_eq!(window(&visual), ("15:00".to_owned(), 24 * 60));
+    }
+
+    #[test]
+    fn the_people_of_an_existing_meeting_have_ids_of_their_own() {
+        let guest = |name: &str| crate::call::Invitee {
+            user_id: String::new(),
+            name: name.into(),
+            mail: Some(format!("{name}@example.invalid")),
+        };
+        let picks = super::picks(&[guest("mara"), guest("jonas")]);
+        assert_eq!(picks[0].name, "mara");
+        assert_eq!(picks[0].mail.as_deref(), Some("mara@example.invalid"));
+        assert_eq!(picks[0].user_id, "email:mara@example.invalid");
+        assert_eq!(picks[1].user_id, "email:jonas@example.invalid");
     }
 
     #[gpui_kit::test]
