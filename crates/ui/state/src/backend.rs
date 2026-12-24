@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::account_context::TeamsContext;
@@ -62,6 +62,11 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(8),
 ];
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
+/// First wait before a failed presence refresh after a reconnect runs again; it doubles up to the cap.
+const PRESENCE_REFRESH_RETRY: Duration = Duration::from_secs(10);
+const PRESENCE_REFRESH_RETRY_MAX: Duration = Duration::from_secs(160);
+/// About twenty minutes of retries; an error that lasts longer waits for the next reconnect.
+const PRESENCE_REFRESH_ATTEMPTS: u32 = 10;
 const MAX_ERROR_CHARS: usize = 120;
 const IMAGE_DIRECTORY: &str = "images";
 pub(crate) const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
@@ -1198,6 +1203,10 @@ async fn realtime_loop(
     let mut last_failure = None;
     let mut last_forget = None;
     let mut last_awaited_sign_in = false;
+    // Counts presence refreshes after a reconnect or wake, so that a newer one ends an older retry.
+    // The guard counts once more when this loop ends or is aborted with its org, which ends them all.
+    let presence_pass = Arc::new(AtomicU64::new(0));
+    let _end_presence_retries = EndPresenceRetries(presence_pass.clone());
     loop {
         let _ = events.send(BackendEvent::Live(LiveState::Connecting));
         let config = RealtimeConfig {
@@ -1254,6 +1263,7 @@ async fn realtime_loop(
                             let resend = resend.clone();
                             let live_retry = live_retry.clone();
                             let first_read_started = first_read_started.clone();
+                            let presence_pass = presence_pass.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let probe_started = Instant::now();
                                 let outcome =
@@ -1274,13 +1284,15 @@ async fn realtime_loop(
                                     let _ = nudge.send(Resync::Full);
                                 }
                                 if action.refresh_presence {
-                                    tokio::spawn(async move {
-                                        if let Err(error) = engine.presence_reconnected().await {
-                                            crate::diagnostics::record(format!(
-                                                "presence: refresh after wake failed: {error}"
-                                            ));
-                                        }
-                                    });
+                                    tokio::spawn(refresh_presence_until_done(
+                                        next_presence_pass(&presence_pass),
+                                        presence_pass,
+                                        "wake",
+                                        move || {
+                                            let engine = engine.clone();
+                                            async move { engine.presence_reconnected().await }
+                                        },
+                                    ));
                                 }
                             })));
                             continue;
@@ -1334,13 +1346,15 @@ async fn realtime_loop(
                             if status.kind == StatusKind::Connected && !was_live {
                                 // statuses pushed while we where down are gone, read them again
                                 let engine = engine.clone();
-                                tokio::spawn(async move {
-                                    if let Err(error) = engine.presence_reconnected().await {
-                                        crate::diagnostics::record(format!(
-                                            "presence: refresh after reconnect failed: {error}"
-                                        ));
-                                    }
-                                });
+                                tokio::spawn(refresh_presence_until_done(
+                                    next_presence_pass(&presence_pass),
+                                    presence_pass.clone(),
+                                    "reconnect",
+                                    move || {
+                                        let engine = engine.clone();
+                                        async move { engine.presence_reconnected().await }
+                                    },
+                                ));
                             }
                             let read_started = first_read_started.load(Ordering::SeqCst);
                             if let Some(resync) = gap.resync_after(status.kind, read_started) {
@@ -1633,6 +1647,63 @@ fn failures_after_error(failed_starts: u32, awaits_sign_in: bool) -> u32 {
 /// The wait before the next start; after a start that worked and then ended, the base wait.
 fn realtime_retry(failed_starts: u32) -> Duration {
     crate::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
+}
+
+/// The number of a new presence refresh pass, taken when it is spawned: a loop that ends before
+/// the task first runs still ends it.
+fn next_presence_pass(pass: &AtomicU64) -> u64 {
+    pass.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Ends every presence refresh retry of a realtime loop once that loop is gone.
+struct EndPresenceRetries(Arc<AtomicU64>);
+
+impl Drop for EndPresenceRetries {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Subscribes to presence again and reads every watched person once, after the live link or the
+/// computer came back. A failed pass would leave everyone as they were before the gap, a call
+/// that ended still red, until each person changes again: so it runs again, with a growing wait,
+/// until it works, a newer pass or the end of the realtime loop takes over, or the attempts run out.
+async fn refresh_presence_until_done<F, Fut>(
+    mine: u64,
+    pass: Arc<AtomicU64>,
+    after: &'static str,
+    mut refresh: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = teams_core::Result<()>>,
+{
+    let mut failures = 0u32;
+    while pass.load(Ordering::SeqCst) == mine {
+        let Err(error) = refresh().await else {
+            if failures > 0 {
+                crate::diagnostics::record(format!(
+                    "presence: refresh after {after} worked after {failures} retries"
+                ));
+            }
+            return;
+        };
+        failures += 1;
+        if failures == 1 {
+            crate::diagnostics::record(format!("presence: refresh after {after} failed: {error}"));
+        }
+        if failures >= PRESENCE_REFRESH_ATTEMPTS {
+            crate::diagnostics::record(format!(
+                "presence: refresh after {after} gave up after {failures} attempts: {error}"
+            ));
+            return;
+        }
+        let wait = crate::live_backoff::doubling(
+            PRESENCE_REFRESH_RETRY,
+            PRESENCE_REFRESH_RETRY_MAX,
+            failures,
+        );
+        tokio::time::sleep(wait).await;
+    }
 }
 
 async fn presence_resubscribe_loop(engine: Arc<Engine>) {
@@ -2622,5 +2693,117 @@ mod tests {
             RetryOutcome::Elapsed
         );
         assert_eq!(started.elapsed(), Duration::from_secs(5));
+    }
+
+    fn refused() -> teams_core::Result<()> {
+        Err(teams_core::Error::Io(std::io::Error::other(
+            "Access is denied for this document",
+        )))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_presence_refresh_runs_again_until_it_works() {
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let started = Instant::now();
+        refresh_presence_until_done(1, Arc::new(AtomicU64::new(1)), "reconnect", move || {
+            let call = counted.fetch_add(1, Ordering::SeqCst);
+            async move { if call < 2 { refused() } else { Ok(()) } }
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(started.elapsed(), PRESENCE_REFRESH_RETRY * 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_newer_presence_refresh_ends_the_older_retry() {
+        let pass = Arc::new(AtomicU64::new(0));
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let older = tokio::spawn(refresh_presence_until_done(
+            next_presence_pass(&pass),
+            pass.clone(),
+            "reconnect",
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            },
+        ));
+        while calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(pass.load(Ordering::SeqCst), 1);
+        refresh_presence_until_done(next_presence_pass(&pass), pass, "wake", || async { Ok(()) })
+            .await;
+        older.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_of_the_realtime_loop_ends_its_retries() {
+        let pass = Arc::new(AtomicU64::new(0));
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let guard = EndPresenceRetries(pass.clone());
+        let retry = tokio::spawn(refresh_presence_until_done(
+            next_presence_pass(&pass),
+            pass,
+            "reconnect",
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            },
+        ));
+        while calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        drop(guard);
+        retry.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_loop_that_ends_before_its_retry_first_runs_still_ends_it() {
+        let pass = Arc::new(AtomicU64::new(0));
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let guard = EndPresenceRetries(pass.clone());
+        let retry =
+            refresh_presence_until_done(next_presence_pass(&pass), pass, "reconnect", move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            });
+        drop(guard);
+        retry.await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_that_lasts_stops_the_retries() {
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        refresh_presence_until_done(1, Arc::new(AtomicU64::new(1)), "reconnect", move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            async { refused() }
+        })
+        .await;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            u64::from(PRESENCE_REFRESH_ATTEMPTS)
+        );
+    }
+
+    #[test]
+    fn presence_refresh_retries_stay_within_a_few_minutes() {
+        let wait = |failures| {
+            crate::live_backoff::doubling(
+                PRESENCE_REFRESH_RETRY,
+                PRESENCE_REFRESH_RETRY_MAX,
+                failures,
+            )
+        };
+        assert_eq!(wait(1), Duration::from_secs(10));
+        assert_eq!(wait(4), Duration::from_secs(80));
+        assert_eq!(wait(9), PRESENCE_REFRESH_RETRY_MAX);
     }
 }
