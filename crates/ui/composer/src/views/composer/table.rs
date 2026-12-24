@@ -16,7 +16,7 @@ use teams_core::{
     TABLE_MARK, Table, TableEdit, TypingStyle,
 };
 
-use super::{Composer, DraftDecorations, StepKind, custom_emoji};
+use super::{Composer, DraftDecorations, StepKind, custom_emoji, emoji_pictures};
 use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::actions::{
@@ -188,7 +188,11 @@ fn cell_content(table: &Table, cell: Cell) -> InputContent {
                 .unwrap_or(content);
         }
     }
-    content
+    emoji_pictures::with_pictures(content)
+}
+
+fn needs_tokens(text: &str) -> bool {
+    text.contains(CUSTOM_EMOJI_MARK) || !emoji_pictures::pictures(text).is_empty()
 }
 
 impl Composer {
@@ -253,6 +257,7 @@ impl Composer {
         self.sync_rules(window, cx);
         self.sync_code_headers(window, cx);
         self.sync_custom_emoji(window, cx);
+        self.sync_emoji_pictures(window, cx);
     }
 
     fn sync_table_view(
@@ -274,7 +279,7 @@ impl Composer {
                     let cell = Cell::new(row, column);
                     let state = input.read(cx);
                     let text = table.cell(cell).unwrap_or_default();
-                    if state.value().as_ref() == text && !text.contains(CUSTOM_EMOJI_MARK) {
+                    if state.value().as_ref() == text && !needs_tokens(text) {
                         continue;
                     }
                     // Undo can replace the emoji ID without changing the marker text.
@@ -311,7 +316,7 @@ impl Composer {
                         let input = cx.new(|cx| {
                             let mut state =
                                 TextareaState::new(window, cx).auto_grow(1, CELL_MAX_ROWS);
-                            if text.contains(CUSTOM_EMOJI_MARK) {
+                            if needs_tokens(text) {
                                 state.set_value(cell_content(table, cell), window, cx);
                                 state
                             } else {
@@ -464,7 +469,7 @@ impl Composer {
         token_id: &str,
         cell: Cell,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -493,6 +498,7 @@ impl Composer {
                 let Some(mut table) = self.draft.table(index).cloned() else {
                     return;
                 };
+                emoji_pictures::add_pictures(&input, |_| false, window, cx);
                 if table.cell(cell) == Some(text.as_str()) {
                     return;
                 }
@@ -1102,6 +1108,7 @@ impl Composer {
                     let menu_composer = cell_composer.clone();
                     let menu_table_id = token_id.clone();
                     let press_composer = cell_composer.clone();
+                    let picture_composer = cell_composer.clone();
                     let press_table_id = token_id.clone();
                     let press = view.context_press.clone();
                     let release = press.clone();
@@ -1168,7 +1175,14 @@ impl Composer {
                         })
                         .child(
                             Textarea::new(input)
-                                .token(|context, _, _| {
+                                .token(move |context, _, cx| {
+                                    let picture = picture_composer.read_with(cx, |composer, cx| {
+                                        let directory = &composer.app.read(cx).directory;
+                                        emoji_pictures::render(context, directory)
+                                    });
+                                    if let Ok(Some(picture)) = picture {
+                                        return picture;
+                                    }
                                     div()
                                         .h(context.line_height())
                                         .when(context.is_selected(), |cell| {

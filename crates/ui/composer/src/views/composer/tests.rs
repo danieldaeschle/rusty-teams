@@ -947,6 +947,75 @@ mod keys {
         assert!(caret_is_visible(&mut typist));
     }
 
+    fn picture_ranges(typist: &mut Typist<'_>) -> Vec<std::ops::Range<usize>> {
+        let composer = typist.composer.clone();
+        typist.cx.update(|cx| {
+            let state = composer.read(cx).input.read(cx);
+            let spans = state.tokens().iter();
+            spans
+                .filter(|span| span.token().id().starts_with("emoji:"))
+                .map(|span| span.range())
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn emoji_show_their_picture_and_stay_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("ok ");
+        typist.act(|window, cx| window.input("👍🏽", cx));
+        typist.type_text("!");
+        let emoji = 3..3 + "👍🏽".len();
+        assert_eq!(picture_ranges(&mut typist), std::slice::from_ref(&emoji));
+        assert_eq!(typist.value(), "ok 👍🏽!");
+        assert_eq!(typist.draft().text(), "ok 👍🏽!");
+
+        typist.press("left backspace");
+        assert_eq!(typist.value(), "ok !", "one key takes the whole emoji");
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "ok 👍🏽!");
+        assert_eq!(picture_ranges(&mut typist), [emoji]);
+        typist.type_text("x");
+        assert_eq!(typist.value().matches("👍🏽").count(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn emoji_from_a_smiley_or_a_paste_show_their_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(":) ");
+        assert_eq!(picture_ranges(&mut typist).len(), 1);
+        typist.press("secondary-z");
+        assert_eq!(
+            typist.value(),
+            ":) ",
+            "undo still brings the typed smiley back"
+        );
+        assert!(picture_ranges(&mut typist).is_empty());
+
+        typist.press("secondary-a");
+        typist.act(|window, cx| window.input("🎉🎉 1 # done", cx));
+        assert_eq!(picture_ranges(&mut typist), [0..4, 4..8]);
+        typist.press("secondary-a");
+        typist.act(|window, cx| window.input(&"🎉".repeat(300), cx));
+        assert!(picture_ranges(&mut typist).is_empty(), "a wall stays text");
+    }
+
+    #[gpui_kit::test]
+    fn emoji_in_code_and_in_a_mention_have_no_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("`");
+        typist.act(|window, cx| window.input("a🎉b", cx));
+        typist.type_text("` ");
+        assert!(typist.draft().in_code(2));
+        assert!(picture_ranges(&mut typist).is_empty());
+
+        let entry =
+            app_widgets::views::proposal_parts::sample_entry("@Ada 🎉", &[("u1", "Ada 🎉")], &[]);
+        load(&mut typist, &entry);
+        assert!(picture_ranges(&mut typist).is_empty());
+        assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
     #[gpui_kit::test]
     fn deleting_the_token_drops_the_image_and_undo_brings_it_back(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

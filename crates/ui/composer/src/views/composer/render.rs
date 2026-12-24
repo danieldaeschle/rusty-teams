@@ -514,6 +514,12 @@ impl Render for Composer {
                         .child(image)
                         .into_any_element();
                 }
+                let picture = tokens_composer.read_with(cx, |this, cx| {
+                    emoji_pictures::render(context, &this.app.read(cx).directory)
+                });
+                if let Ok(Some(picture)) = picture {
+                    return picture;
+                }
                 if context.is_block() && is_code_header_token(context.token()) {
                     let weak = tokens_composer.clone();
                     let (at, width) = (context.range().start, context.available_width());

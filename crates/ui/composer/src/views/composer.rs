@@ -27,6 +27,7 @@ mod code_language;
 mod custom_emoji;
 pub mod delivery;
 mod drafts;
+mod emoji_pictures;
 mod format_menus;
 pub mod plus_menu;
 mod post;
@@ -493,6 +494,7 @@ impl Composer {
         }
         if matches!(event, InputEvent::Change) {
             self.on_change(window, cx);
+            self.sync_emoji_pictures(window, cx);
             self.update_emoji(cx);
             self.update_mention(cx);
             self.update_slash(cx);
@@ -1071,6 +1073,17 @@ impl Composer {
             }),
             cx,
         );
+        let glyphs: Vec<String> = popup
+            .matches
+            .iter()
+            .filter_map(|found| match found {
+                emoji::Suggestion::BuiltIn(found) => {
+                    Some(crate::emoticons::with_tone(found.glyph, popup.skin_tone))
+                }
+                _ => None,
+            })
+            .collect();
+        self.request_pictures_of(glyphs.iter().map(String::as_str), cx);
         self.emoji_popup = Some(popup);
     }
 
