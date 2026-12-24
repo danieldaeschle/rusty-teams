@@ -147,6 +147,24 @@ pub(super) async fn sync_meeting_hold(
     DriveStep::Stay
 }
 
+/// Shows our own hold of a direct call and silences the other side, from the click on. Otherwise
+/// the user looks at an active call while nobody hears them. A meeting does both in
+/// `set_meeting_media_hold`.
+pub(super) fn settle_direct_hold(s: &mut DriveState, control: &mut CallControl) {
+    if s.is_meeting {
+        return;
+    }
+    let audible = s.hears_others(control);
+    for track in s.audio_receivers() {
+        track.set_enabled(audible);
+    }
+    let shown = HoldState::from_flags(s.direct_hold(control), s.remote_hold);
+    if shown != s.shown_hold {
+        s.shown_hold = shown;
+        control.send(CallUpdate::Hold(shown));
+    }
+}
+
 /// Keeps the screen from leaving during our own hold of a direct call, also while the hold is only
 /// asked for. Every way out of the hold lets the share continue. A meeting ends the share instead.
 pub(super) fn settle_share_pause(
