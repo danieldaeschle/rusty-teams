@@ -650,6 +650,8 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "graph",
+ "serde",
+ "serde_json",
  "store",
  "teams-core",
  "tokio",

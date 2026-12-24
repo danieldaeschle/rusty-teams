@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Checked in order: the first marker found in the URL names the family.
-const FAMILIES: [(&str, &str); 13] = [
+const FAMILIES: [(&str, &str); 16] = [
     ("/conversationFolders", "csa folders"),
     ("/pinnedChannels", "csa pinned channels"),
     ("/api/csa/", "csa other"),
@@ -16,6 +16,9 @@ const FAMILIES: [(&str, &str); 13] = [
     ("/users/ME/drafts", "chatsvc drafts"),
     ("/consumptionhorizons", "chatsvc read receipts"),
     ("/v1/threads/", "chatsvc threads"),
+    ("/properties?name=consumptionhorizon", "chatsvc read marks"),
+    ("/rcmetadata", "chatsvc post metadata"),
+    ("/properties?name=", "chatsvc conversation settings"),
     ("/v1/users/ME/conversations/", "chatsvc conversations"),
     ("/api/chatsvc/", "chatsvc other"),
     ("graph.microsoft.com", "graph other"),
@@ -104,6 +107,12 @@ mod tests {
         assert_eq!(
             family(&format!(
                 "{CHATSVC}/conversations/19%3Aa%40thread.v2/properties?name=favorite"
+            )),
+            "chatsvc conversation settings"
+        );
+        assert_eq!(
+            family(&format!(
+                "{CHATSVC}/conversations/19%3Aa%40thread.v2?view=msnp24Equivalent"
             )),
             "chatsvc conversations"
         );

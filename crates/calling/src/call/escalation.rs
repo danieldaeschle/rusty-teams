@@ -236,7 +236,6 @@ pub(super) async fn answer_on_new_peer(
     hold: bool,
     camera_on: bool,
     camera: Option<&RtcVideoTrack>,
-    share: Option<&RtcVideoTrack>,
 ) -> Result<(PeerSession, AnsweredMedia)> {
     let session = open_peer(factory, grant, &options.relay_host, false)?;
     // Keep every video mid from the mixer offer (camera, gallery, share).
@@ -254,7 +253,8 @@ pub(super) async fn answer_on_new_peer(
         None,
         video,
         None,
-        share,
+        // The screen follows once this peer has a line for it.
+        None,
         camera_on,
         None,
         true,
@@ -296,7 +296,6 @@ async fn first_replacement_answer_preserves_meeting_hold_only_on_the_wire() {
             include_str!("../../tests/fixtures/teams_p2p_offer.sdp"),
             held,
             false,
-            None,
             None,
         )
         .await
@@ -807,7 +806,8 @@ pub(super) fn defer_to_new_peer(
     }
     match change {
         Change::Camera(true) => {
-            control.send(CallUpdate::Camera(true));
+            // A hold may have stopped the camera since the offer.
+            control.send(CallUpdate::Camera(local_video.camera_on()));
             deferred.push(change);
         }
         Change::Share(_) => deferred.push(change),

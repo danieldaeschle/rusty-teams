@@ -1254,9 +1254,14 @@ mod tests {
     };
     use crate::app_state::{AppEvent, AppState, CaptionLine, Mode};
 
-    fn propose_file(cx: &mut TestAppContext) -> Proposal {
-        let store = Arc::new(Store::open_in_memory().unwrap());
+    /// The demo's agent server answers from the network thread.
+    fn start_demo(store: Arc<Store>, cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(|cx| init(store, true, cx));
+    }
+
+    fn propose_file(cx: &mut TestAppContext) -> Proposal {
+        start_demo(Arc::new(Store::open_in_memory().unwrap()), cx);
         let draft = cx.update(|cx| {
             handle(cx)
                 .unwrap()
@@ -1380,8 +1385,8 @@ mod tests {
     fn captions_of_a_watched_org_reach_the_hub_and_end_with_the_call(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
+        start_demo(store.clone(), cx);
         let app = cx.update(|cx| {
-            init(store.clone(), true, cx);
             update_policy(cx, |policy| policy.transcripts = true);
             let app = cx.new(|_| AppState::new(store, Mode::default()));
             watch(&app, cx);
