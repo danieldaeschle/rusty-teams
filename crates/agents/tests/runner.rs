@@ -173,17 +173,18 @@ async fn an_agent_stopped_while_its_start_is_recorded_does_not_get_its_question(
     for _ in 0..5 {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let (stop_sender, stop) = oneshot::channel();
-        let question = "What is new?\n";
-        let run = tokio::spawn(run(
-            plan("sh", &["-c", &script], Some(question)),
+        // Sent before the run, so that it always waits when the start is recorded: the run looks
+        // for it only then.
+        stop_sender.send(()).unwrap();
+        let outcome = run(
+            plan("sh", &["-c", &script], Some("What is new?\n")),
             OutputFormat::ClaudeStreamJson,
             sender,
             stop,
-        ));
-        // Its process is known, and the system is asked when it started.
-        assert!(receiver.recv().await.is_some());
-        stop_sender.send(()).unwrap();
-        assert_eq!(run.await.unwrap().status, RunStatus::Stopped);
+        )
+        .await;
+        assert_eq!(outcome.status, RunStatus::Stopped);
+        assert!(receiver.recv().await.is_some(), "it had started");
         assert!(!got.exists());
     }
 }
