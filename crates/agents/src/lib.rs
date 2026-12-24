@@ -53,7 +53,9 @@ pub use sessions::{
     ExternalSession, RunningSession, encode_project_dir, live_session_names, resolve_project_dir,
     running_sessions, scan_external_sessions,
 };
-pub use settings::{AgentSettings, RECENT_WORKING_DIR_LIMIT, SETTINGS_KEY, SettingsProblem};
+pub use settings::{
+    AcpAgent, AgentSettings, RECENT_WORKING_DIR_LIMIT, SETTINGS_KEY, SettingsProblem,
+};
 pub use template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
 pub fn new_session_id() -> String {

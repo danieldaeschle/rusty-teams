@@ -3876,7 +3876,16 @@ async fn act_through_launcher(
     };
     let mut action = AgentAction::answer_this("acp-launcher");
     action.working_dir = dir.path().to_string_lossy().into_owned();
-    let plan = build_invocation(&profile, &action, prompt, "sid-launcher", None, None).unwrap();
+    let mut plan = build_invocation(&profile, &action, prompt, "sid-launcher", None, None).unwrap();
+    // As for an agent in a WSL distro, whose processes a command there ends.
+    let distro_stop = dir.path().join("distro-stopped");
+    plan.stop = Some(agents::Invocation {
+        program: "touch".to_owned(),
+        args: vec![distro_stop.to_string_lossy().into_owned()],
+        cwd: None,
+        stdin: None,
+        env: Vec::new(),
+    });
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (stop_tx, stop_rx) = oneshot::channel();
     let running = tokio::spawn(run(plan, OutputFormat::Acp, tx, stop_rx));
@@ -3909,6 +3918,8 @@ async fn act_through_launcher(
         worker.chars().all(|character| character.is_ascii_digit()) && !worker.is_empty(),
         "{worker}"
     );
+    let completed = matches!(outcome.status, RunStatus::Completed { .. });
+    assert_eq!(distro_stop.exists(), !completed);
     (outcome, worker)
 }
 

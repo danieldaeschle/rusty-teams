@@ -9,7 +9,8 @@ use crate::agents::store::{
     SavedPanelSession, SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session,
     forget_deleted_panel_agents, load_panel_processes, load_unconfirmed_panel_sessions,
     reset_panel_session, rollback_panel_handoff, save_panel_processes,
-    save_unconfirmed_panel_sessions, take_back_panel_session, upsert_panel_session,
+    save_unconfirmed_panel_sessions, take_back_panel_session, try_find_panel_session,
+    upsert_panel_session,
 };
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -887,7 +888,7 @@ pub(super) struct AgentsChatPane {
     placeholder_stale: bool,
     /// The handed-off session the user asked to continue here, until they confirm that the
     /// terminal no longer uses it.
-    taking_back: Option<String>,
+    taking_back: Option<(String, u64)>,
     /// The epoch in which Open in terminal waits for the panel's process to exit.
     handoff_pending: Option<u64>,
     model_cache: HashMap<String, CachedAgentModels>,
@@ -1307,10 +1308,17 @@ impl ConversationView {
 
     /// Makes a handed-off session the panel's again. Only called once the user confirmed that the
     /// terminal no longer uses it.
-    fn take_back_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+    fn take_back_session(
+        &mut self,
+        session_id: String,
+        handoff_number: u64,
+        cx: &mut Context<Self>,
+    ) {
         self.agents_chat.taking_back = None;
         self.sync_reset_generation(cx);
-        if self.handed_off_session(cx).as_deref() != Some(session_id.as_str()) {
+        if self.handed_off_session(cx).as_deref() != Some(session_id.as_str())
+            || self.agents_chat.handoff_number != handoff_number
+        {
             cx.notify();
             return;
         }
@@ -1347,7 +1355,6 @@ impl ConversationView {
                 .collect(),
         };
         let taken = session_id.clone();
-        let handoff_number = pane.handoff_number;
         self.enqueue_panel_persist(
             Box::new(move || {
                 let _ = result_tx.send(take_back_panel_session(
@@ -1371,22 +1378,22 @@ impl ConversationView {
                     Ok(saved) => {
                         this.apply_take_back(&key, store_generation, &session_id, saved, cx)
                     }
-                    Err(error) => this.app.update(cx, |state, cx| {
-                        state.raise_notice(
-                            tr_with(
-                                "conversation.agents.history_save_failed",
-                                &[("error", error.as_str())],
-                            ),
-                            None,
-                            cx,
-                        )
-                    }),
+                    Err(error) => this.say_take_back_failed(&error, cx),
                 }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    fn say_take_back_failed(&self, error: &str, cx: &mut Context<Self>) {
+        let notice = tr_with(
+            "conversation.agents.history_save_failed",
+            &[("error", error)],
+        );
+        self.app
+            .update(cx, |state, cx| state.raise_notice(notice, None, cx));
     }
 
     /// `saved` is `None` when the store holds neither the record nor a fence that names the
@@ -1403,7 +1410,12 @@ impl ConversationView {
         // terminal again first, and even start and hand off another one. The store holds that later
         // handoff now, and it stays.
         let store = self.app.read(cx).store.clone();
-        let saved = find_panel_session(&store, &key.0, &key.1)
+        let current = match try_find_panel_session(&store, &key.0, &key.1) {
+            Ok(current) => current,
+            // It may. The session stays handed off, for the user to try again.
+            Err(error) => return self.say_take_back_failed(&error, cx),
+        };
+        let saved = current
             .filter(|current| current.generation == generation && current.is_handed_off(session_id))
             .or(saved);
         let still_fenced = saved
@@ -1461,7 +1473,10 @@ impl ConversationView {
 
     fn handed_off_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session_id = self.handed_off_session(cx)?;
-        let confirming = self.agents_chat.taking_back.as_ref() == Some(&session_id);
+        // Asked again once the session went to another terminal meanwhile: the user said that of
+        // the one before.
+        let handoff = (session_id, self.agents_chat.handoff_number);
+        let confirming = self.agents_chat.taking_back.as_ref() == Some(&handoff);
         let action = |id: &'static str, label: String| {
             Button::new(id)
                 .label(label)
@@ -1469,38 +1484,37 @@ impl ConversationView {
                 .compact()
                 .rounded(px(8.))
         };
-        let buttons =
-            if confirming {
-                let taken = session_id.clone();
-                h_flex()
-                    .gap(px(4.))
-                    .child(
-                        action("agents-chat-take-back-cancel", tr("common.cancel")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.agents_chat.taking_back = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        action(
-                            "agents-chat-take-back-confirm",
-                            tr("conversation.agents.take_back_confirm"),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.take_back_session(taken.clone(), cx)
-                        })),
-                    )
-            } else {
-                h_flex().child(
-                    action("agents-chat-take-back", tr("conversation.agents.take_back")).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.agents_chat.taking_back = Some(session_id.clone());
+        let buttons = if confirming {
+            let (taken, number) = handoff;
+            h_flex()
+                .gap(px(4.))
+                .child(
+                    action("agents-chat-take-back-cancel", tr("common.cancel")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.agents_chat.taking_back = None;
                             cx.notify();
                         }),
                     ),
                 )
-            };
+                .child(
+                    action(
+                        "agents-chat-take-back-confirm",
+                        tr("conversation.agents.take_back_confirm"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.take_back_session(taken.clone(), number, cx)
+                    })),
+                )
+        } else {
+            h_flex().child(
+                action("agents-chat-take-back", tr("conversation.agents.take_back")).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.agents_chat.taking_back = Some(handoff.clone());
+                        cx.notify();
+                    }),
+                ),
+            )
+        };
         let note = if confirming {
             tr("conversation.agents.take_back_warning")
         } else {
@@ -7774,6 +7788,92 @@ mod tests {
         let shown = (Some("sid-2".to_owned()), None, last);
         assert_eq!(apply(late, cx), shown);
         assert!(hand_off("sid-1").superseded);
+    }
+
+    #[gpui_kit::test]
+    fn a_handoff_that_can_not_be_read_stays_until_it_can(cx: &mut TestAppContext) {
+        const SESSIONS: &str = "agents.panel_sessions";
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let key = ("chat".to_owned(), "mine".to_owned());
+        let write = |session_id: SessionIdWrite, handoff: HandoffWrite| PanelSessionWrite {
+            conversation_id: key.0.clone(),
+            agent_id: key.1.clone(),
+            generation: 4,
+            session_id,
+            context_sent: true,
+            handoff,
+            destination: None,
+            destination_version: 0,
+            turns: Vec::new(),
+        };
+        let session = || SessionIdWrite::Set("sid-1".to_owned());
+        upsert_panel_session(&store, write(session(), HandoffWrite::Keep)).unwrap();
+        let detach = SessionIdWrite::Detach {
+            expected: "sid-1".to_owned(),
+        };
+        let hand_off = write(detach, HandoffWrite::Set("sid-1".to_owned()));
+        let number = crate::agents::store::commit_panel_handoff(&store, hand_off, "sid-1")
+            .unwrap()
+            .saved
+            .handoff_number;
+        let take_back = || {
+            let write = write(session(), HandoffWrite::Keep);
+            crate::agents::store::take_back_panel_session(&store, write, "sid-1", number).unwrap()
+        };
+        let fence = super::PanelSessionRegistry::key("mine", "sid-1");
+        let taken = take_back();
+        let readable = store.meta(SESSIONS).unwrap().unwrap();
+        store.set_meta(SESSIONS, "{not json").unwrap();
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(key.clone());
+                this.agents_chat.store_generation = 4;
+                this.agents_chat.session_id = None;
+                this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                this.agents_chat.handoff_number = number;
+                cx.default_global::<super::PanelSessionRegistry>()
+                    .handed_off
+                    .insert(fence.clone());
+                // Another pane may have opened it in a terminal again.
+                this.apply_take_back(&key, 4, "sid-1", taken, cx);
+                assert_eq!(this.agents_chat.session_id, None);
+                assert_eq!(this.handed_off_session(cx).as_deref(), Some("sid-1"));
+                assert!(this.app.read(cx).notice.is_some());
+            });
+        });
+        store.set_meta(SESSIONS, &readable).unwrap();
+        // The user clicks Continue here again.
+        let taken = take_back();
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.apply_take_back(&key, 4, "sid-1", taken, cx);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-1"));
+                assert_eq!(this.handed_off_session(cx), None);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn continue_here_only_takes_back_the_handoff_the_user_confirmed(cx: &mut TestAppContext) {
+        let (_handle, view, _runs, _store) = agent_mode_view(cx);
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(("chat".to_owned(), "mine".to_owned()));
+                this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                // The session went to another terminal while the question was open.
+                this.agents_chat.taking_back = Some(("sid-1".to_owned(), 1));
+                this.agents_chat.handoff_number = 2;
+                this.take_back_session("sid-1".to_owned(), 1, cx);
+                assert_eq!(this.agents_chat.taking_back, None);
+                assert_eq!(this.agents_chat.handoff_pending, None);
+                assert_eq!(this.handed_off_session(cx).as_deref(), Some("sid-1"));
+
+                this.take_back_session("sid-1".to_owned(), 2, cx);
+                assert!(this.agents_chat.handoff_pending.is_some());
+            });
+        });
     }
 
     #[gpui_kit::test]

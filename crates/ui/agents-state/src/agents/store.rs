@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,8 +13,8 @@ const RUNS_KEY: &str = "agents.runs";
 /// [`SavedRuns`] of the last save. An earlier version of the app does not know the key, and
 /// leaves it as it is.
 const SAVED_RUNS_KEY: &str = "agents.saved_runs";
-/// [`AgentSettings::acp_agents`]. Not in the settings: an earlier version drops what it does not
-/// know of them.
+/// [`AgentSettings::acp_agents`]. The settings say it too, but an earlier version drops what it
+/// does not know of them: this is read for the agents it saved.
 const ACP_AGENTS_KEY: &str = "agents.acp_agents";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
@@ -432,13 +432,24 @@ pub fn find_panel_session(
     conversation_id: &str,
     agent_id: &str,
 ) -> Option<SavedPanelSession> {
+    try_find_panel_session(store, conversation_id, agent_id)
+        .ok()
+        .flatten()
+}
+
+/// As [`find_panel_session`], but tells when the store could not be read.
+pub fn try_find_panel_session(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+) -> Result<Option<SavedPanelSession>, String> {
     panel_records(store)
         .find(|record| {
             record.as_ref().map_or(true, |record| {
                 record.conversation_id == conversation_id && record.agent_id == agent_id
             })
-        })?
-        .ok()
+        })
+        .transpose()
 }
 
 /// What a view learns of a key whose record was evicted: only its fence.
@@ -1298,12 +1309,20 @@ pub fn load_settings(store: &Store) -> AgentSettings {
         .meta(SETTINGS_KEY)
         .ok()
         .flatten()
-        .and_then(|json| AgentSettings::from_json(&json).ok())
-        .map(|mut settings| {
-            if let Ok(Some(acp)) = read_meta(store, ACP_AGENTS_KEY) {
-                settings.restore_acp(&acp);
+        .and_then(|json| {
+            let mut settings = AgentSettings::from_json(&json).ok()?;
+            let unknown = AgentSettings::saved_without_protocol(&json);
+            if !unknown.is_empty() {
+                match read_meta::<BTreeMap<String, agents::AcpAgent>>(store, ACP_AGENTS_KEY) {
+                    Ok(acp) => {
+                        let mut acp = acp.unwrap_or_default();
+                        acp.retain(|id, _| unknown.contains(id));
+                        settings.restore_acp(&acp);
+                    }
+                    Err(error) => log::warn!("agents: could not read which speak ACP: {error}"),
+                }
             }
-            settings
+            Some(settings)
         })
         .unwrap_or_default()
 }
@@ -1466,6 +1485,16 @@ mod tests {
         settings.agents[0].output = agents::OutputFormat::Acp;
         settings.agents[0].acp_teams_tools = Some(false);
         save_settings(&store, &settings);
+        assert_eq!(load_settings(&store), settings);
+        // What is kept for the settings of an earlier version is not needed for these, and does
+        // not change them.
+        store.set_meta(ACP_AGENTS_KEY, "{not json").unwrap();
+        assert_eq!(load_settings(&store), settings);
+        save_settings(&store, &settings);
+        let acp = store.meta(ACP_AGENTS_KEY).unwrap().unwrap();
+        settings.agents[0].output = agents::OutputFormat::Text;
+        save_settings(&store, &settings);
+        store.set_meta(ACP_AGENTS_KEY, &acp).unwrap();
         assert_eq!(load_settings(&store), settings);
     }
 

@@ -2501,6 +2501,7 @@ pub(crate) async fn run_oneshot_action(
             // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
             wsl_stop: plan.stop.clone(),
             tree: Some(tree),
+            may_leave: false,
             process: PanelProcess::default(),
             updates: Some(events.clone()),
         }
@@ -2710,6 +2711,7 @@ pub(crate) async fn run_oneshot_action(
     // panel the next question may use the same session.
     if !in_panel_session() && matches!(outcome, PanelTurnOutcome::Completed { .. }) {
         proc.agent.tree = None;
+        proc.agent.may_leave = true;
     }
     let stopped = if keep_process {
         proc.shutdown().await

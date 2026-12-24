@@ -2443,11 +2443,14 @@ impl AgentHub {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            // Checked after `enable`, so a token taken back in between still wakes the wait.
-            if !self.call_live(credential) {
-                return (Vec::new(), cursor);
-            }
-            let (events, next) = self.events_after(cursor, writers);
+            // Looked at after `enable`, so a token taken back in between still wakes the wait.
+            let (events, next) = {
+                let state = self.lock();
+                if !self.live(&state, credential) {
+                    return (Vec::new(), cursor);
+                }
+                events_after(&state, cursor, writers)
+            };
             if !events.is_empty() {
                 return (events, next);
             }
@@ -2532,20 +2535,9 @@ impl AgentHub {
         let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
     }
 
+    #[cfg(test)]
     fn events_after(&self, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
-        let state = self.lock();
-        let policy = effective_policy(&state);
-        let writers = writers.map(|writers| writers_now(&state, writers));
-        let writers = writers.as_deref();
-        let events = state
-            .events
-            .iter()
-            .filter(|event| event.seq > cursor)
-            .filter(|event| event.kind.visible(&policy))
-            .filter(|event| addressed_to(event, &state, writers))
-            .map(|event| as_told_to(event, writers))
-            .collect();
-        (events, state.last_seq.max(cursor))
+        events_after(&self.lock(), cursor, writers)
     }
 
     fn stale_pending(&self, conversation_id: &str) {
@@ -2949,6 +2941,22 @@ fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
         at,
         id: uuid::Uuid::new_v4().simple().to_string(),
     });
+}
+
+/// The events after `cursor` that `writers` may see, and the cursor for the next look.
+fn events_after(state: &HubState, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
+    let policy = effective_policy(state);
+    let writers = writers.map(|writers| writers_now(state, writers));
+    let writers = writers.as_deref();
+    let events = state
+        .events
+        .iter()
+        .filter(|event| event.seq > cursor)
+        .filter(|event| event.kind.visible(&policy))
+        .filter(|event| addressed_to(event, state, writers))
+        .map(|event| as_told_to(event, writers))
+        .collect();
+    (events, state.last_seq.max(cursor))
 }
 
 fn needs_review(state: &HubState, conversation_id: &str, writer: Option<&str>) -> bool {

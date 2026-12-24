@@ -109,6 +109,9 @@ fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<Settings
     }
 }
 
+/// Whether a saved agent speaks ACP: its `output` does not say so (`AgentSettings::to_json`).
+const SPEAKS_ACP: &str = "speaks_acp";
+
 /// See [`AgentSettings::acp_agents`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpAgent {
@@ -179,13 +182,15 @@ impl AgentSettings {
     /// An agent that speaks ACP is saved as one with `Text` output, and apart from the settings as
     /// one of the [`AgentSettings::acp_agents`]: a version of the app from before ACP cannot read
     /// settings that name an output it does not know, and would save its defaults over all of
-    /// them. What it does not know in them is gone once it saves them.
+    /// them. What it does not know in them, such as `SPEAKS_ACP`, is gone once it saves them.
     pub fn to_json(&self) -> String {
         let mut json = serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}));
         for agent in saved_agents(&mut json) {
-            if agent.get("output") == Some(&serde_json::json!(OutputFormat::Acp)) {
+            let acp = agent.get("output") == Some(&serde_json::json!(OutputFormat::Acp));
+            if acp {
                 agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Text));
             }
+            agent.insert(SPEAKS_ACP.to_owned(), acp.into());
         }
         json.to_string()
     }
@@ -205,6 +210,16 @@ impl AgentSettings {
             .collect()
     }
 
+    /// The ids of the agents an earlier version saved last: the settings `json` does not say
+    /// whether they speak ACP. Those get it back from [`AgentSettings::restore_acp`].
+    pub fn saved_without_protocol(json: &str) -> Vec<String> {
+        let mut raw = serde_json::from_str(json).unwrap_or_default();
+        saved_agents(&mut raw)
+            .filter(|agent| !agent.contains_key(SPEAKS_ACP))
+            .filter_map(|agent| Some(agent.get("id")?.as_str()?.to_owned()))
+            .collect()
+    }
+
     /// An agent that got another command or another output in an earlier version is not the one
     /// that spoke ACP any more.
     pub fn restore_acp(&mut self, saved: &BTreeMap<String, AcpAgent>) {
@@ -220,7 +235,12 @@ impl AgentSettings {
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let raw: serde_json::Value = serde_json::from_str(json)?;
+        let mut raw: serde_json::Value = serde_json::from_str(json)?;
+        for agent in saved_agents(&mut raw) {
+            if agent.get(SPEAKS_ACP) == Some(&true.into()) {
+                agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Acp));
+            }
+        }
         // Installs that already picked an API chat profile for «Write with» get the Agents
         // panel with that profile. A missing field marks settings saved before the switch existed.
         let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
@@ -779,9 +799,20 @@ mod tests {
             let output = agent["output"].as_str().unwrap();
             assert!(["ClaudeStreamJson", "CopilotJsonl", "Text"].contains(&output));
         }
-        let mut loaded = AgentSettings::from_json(&json).unwrap();
+        assert_eq!(AgentSettings::from_json(&json).unwrap(), settings);
+        assert!(AgentSettings::saved_without_protocol(&json).is_empty());
         // The earlier version saves them without what it does not know.
-        loaded.agents[0].acp_teams_tools = None;
+        let mut saved = saved;
+        for agent in saved["agents"].as_array_mut().unwrap() {
+            let agent = agent.as_object_mut().unwrap();
+            agent.remove("speaks_acp");
+            agent.remove("acp_teams_tools");
+        }
+        let json = saved.to_string();
+        let ids: Vec<_> = settings.agents.iter().map(|it| it.id.clone()).collect();
+        assert_eq!(AgentSettings::saved_without_protocol(&json), ids);
+        let mut loaded = AgentSettings::from_json(&json).unwrap();
+        assert_eq!(loaded.agents[0].output, OutputFormat::Text);
         let mut edited = loaded.clone();
         loaded.restore_acp(&settings.acp_agents());
         assert_eq!(loaded.agents[0], settings.agents[0]);
