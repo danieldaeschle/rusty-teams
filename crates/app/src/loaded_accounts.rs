@@ -12,11 +12,12 @@ use app_base::orgs::Org;
 use app_base::user_activity::UserInput;
 pub use app_widgets::loaded_accounts::slot_of;
 use app_widgets::loaded_accounts::{
-    AccountHooks, AccountOrgs, AccountRow, AccountSettings, OrgRow,
+    AccountHooks, AccountModuleCounts, AccountOrgs, AccountRow, AccountSettings, OrgRow,
 };
 use gpui_kit::*;
 use state::account_context::{AccountContext, TeamsContext};
 use state::presence_link;
+use state::sidebar_model::{channel_shown, channel_shows_unread};
 
 use crate::Arguments;
 use crate::account_session::{self, AccountSession, SessionStop};
@@ -128,6 +129,7 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
         rows,
         accounts_with_orgs,
         account_settings,
+        module_counts,
         show_account,
         open_in_org,
         open_account,
@@ -332,6 +334,13 @@ pub fn account_settings(cx: &App) -> Vec<AccountSettings> {
             })
             .collect()
     })
+}
+
+/// Every loaded account's per-module unread, in the account menu's order. Derived on demand from
+/// the state each module keeps: real-time, with nothing kept between calls. A module whose state
+/// an account does not have counts 0, never a made-up number.
+pub fn module_counts(cx: &App) -> Vec<(Slot, AccountModuleCounts)> {
+    handle(cx).map_or_else(Vec::new, |accounts| accounts.read(cx).module_counts(cx))
 }
 
 /// `--account`: shows that account, after opening it when it is not loaded yet. Deferred: the
@@ -935,6 +944,32 @@ impl LoadedAccounts {
             .collect()
     }
 
+    /// The per-module unread of every loaded account, derived from the state each module keeps.
+    /// The home org stands for the account, as the account menu's unread does.
+    pub fn module_counts(&self, cx: &App) -> Vec<(Slot, AccountModuleCounts)> {
+        self.accounts
+            .iter()
+            .enumerate()
+            .map(|(index, loaded)| {
+                let home = loaded.orgs.read(cx).home().clone();
+                let state = home.read(cx);
+                let counts = AccountModuleCounts {
+                    activity: crate::views::shell::activity_for(&home, cx)
+                        .map_or(0, |activity| activity.read(cx).feed().unread_count()),
+                    chat: loaded.unread,
+                    teams: unread_channel_count(&state.sidebar),
+                    calendar: state.meeting_toasts.entries().len(),
+                    calls: usize::from(state.call.is_some()),
+                    // Agents act on the first account only: another account's count is a real 0.
+                    agents: (index == 0)
+                        .then(|| crate::agent_api::unseen_proposal_count(cx))
+                        .unwrap_or(0),
+                };
+                (loaded.slot.clone(), counts)
+            })
+            .collect()
+    }
+
     pub fn shown(&self, cx: &App) -> Option<Entity<AppState>> {
         let loaded = self.accounts.get(self.shown)?;
         Some(loaded.orgs.read(cx).shown().clone())
@@ -1113,6 +1148,23 @@ fn account_label(home: &AppState) -> Option<String> {
         .as_ref()
         .map(|me| me.display_name.clone())
         .filter(|name| !name.is_empty())
+}
+
+/// Channels with new messages in a sidebar's teams, beyond the chats: the channel rows the Teams
+/// list shows as unread, the hidden ones only while they hold personal @mentions.
+fn unread_channel_count(sidebar: &store::Sidebar) -> usize {
+    sidebar
+        .teams
+        .iter()
+        .filter(|team| !team.hidden)
+        .map(|team| {
+            team.channels
+                .iter()
+                .filter(|channel| channel_shown(team, &channel.id))
+                .filter(|channel| channel_shows_unread(team, channel))
+                .count()
+        })
+        .sum()
 }
 
 /// The main window's root: the shown org's views. Each org keeps its own views once shown, so
@@ -1482,6 +1534,27 @@ pub(crate) mod tests {
             assert!(accounts.iter().all(|account| account.row.unread > 0));
             assert!(accounts[3].orgs[1].unread > 0);
             assert!(accounts[2].orgs.is_empty(), "one org needs no org icons");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn module_counts_cover_every_loaded_account(cx: &mut TestAppContext) {
+        let (accounts, homes) = demo_accounts("module-counts", cx);
+        cx.update(|cx| {
+            let counts = super::module_counts(cx);
+            let rows = accounts.read(cx).rows(cx);
+            assert_eq!(counts.len(), homes.len());
+            for ((slot, count), row) in counts.iter().zip(&rows) {
+                assert_eq!(slot, &row.slot);
+                assert_eq!(count.chat, row.unread, "chat is the account menu's unread");
+            }
+            assert!(rows[0].shown, "the first account is shown");
+            assert!(
+                rows.iter().all(|row| row.unread > 0),
+                "the demo has chats with new messages"
+            );
+            // Agents act on the first account only: every later account's count is a real 0.
+            assert!(counts[1..].iter().all(|(_, count)| count.agents == 0));
         });
     }
 

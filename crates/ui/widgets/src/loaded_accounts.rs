@@ -48,6 +48,17 @@ pub struct AccountOrgs {
     pub orgs: Vec<OrgRow>,
 }
 
+/// One loaded account's per-module unread, for the expanded account tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AccountModuleCounts {
+    pub activity: usize, // activity-center unread of the account
+    pub chat: usize,     // == AccountRow::unread
+    pub teams: usize,    // channel/team unread beyond chats, when the state exposes one
+    pub calendar: usize, // pending reminders/reminders-awaiting-response
+    pub calls: usize,    // missed calls / active call indicator, when present
+    pub agents: usize,   // pending agent proposals (first account only, per PR limit)
+}
+
 /// One loaded account as Settings > Accounts and orgs lists it.
 pub struct AccountSettings {
     pub row: AccountRow,
@@ -67,6 +78,7 @@ pub struct AccountHooks {
     pub rows: fn(&App) -> Vec<AccountRow>,
     pub accounts_with_orgs: fn(&App) -> Vec<AccountOrgs>,
     pub account_settings: fn(&App) -> Vec<AccountSettings>,
+    pub module_counts: fn(&App) -> Vec<(Slot, AccountModuleCounts)>,
     pub show_account: fn(Slot, &mut App),
     pub open_in_org: fn(Slot, Org, Option<String>, &mut App),
     pub open_account: fn(&str, &mut App),
@@ -116,6 +128,12 @@ pub fn accounts_with_orgs(cx: &App) -> Vec<AccountOrgs> {
 /// The loaded accounts with all their orgs, the ones turned off too.
 pub fn account_settings(cx: &App) -> Vec<AccountSettings> {
     hooks(cx).map_or_else(Vec::new, |hooks| (hooks.account_settings)(cx))
+}
+
+/// Every loaded account's per-module unread, in the account menu's order. Computed on demand:
+/// nothing is kept between calls.
+pub fn module_counts(cx: &App) -> Vec<(Slot, AccountModuleCounts)> {
+    hooks(cx).map_or_else(Vec::new, |hooks| (hooks.module_counts)(cx))
 }
 
 /// Shows the loaded account of `slot` in the window, in the org it showed last. Deferred.
