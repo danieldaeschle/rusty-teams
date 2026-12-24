@@ -1,30 +1,76 @@
 use gpui_kit::*;
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::{StripLoader, emoji_presentation, resolve, still_image_url};
+use super::{StripLoader, StripSource, emoji_presentation, resolve, still_image_url};
 use crate::emoji::fluent;
 use crate::render::paint_inline_frames;
 use crate::theme;
 
+/// A reaction can group several skin tones in one label.
+pub fn reaction_label(label: &str, side: f32) -> impl IntoElement {
+    gpui_kit::component::h_flex()
+        .flex_none()
+        .children(reaction_glyphs(label).map(|glyph| picture(glyph, side)))
+}
+
+fn reaction_glyphs(label: &str) -> impl Iterator<Item = &str> {
+    label.graphemes(true)
+}
+
 pub fn picture(glyph: &str, side: f32) -> impl IntoElement {
-    tile(glyph, side, true)
-}
-
-/// Grids can show hundreds of cells. Fetch animation strips only on hover.
-pub fn thumbnail(glyph: &str, side: f32) -> impl IntoElement {
-    tile(glyph, side, false)
-}
-
-fn tile(glyph: &str, side: f32, animate: bool) -> impl IntoElement {
     let glyph = emoji_presentation(glyph);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
-            let play = animate || bounds.contains(&window.mouse_position());
+            let play = bounds.contains(&window.mouse_position())
+                && window
+                    .content_mask()
+                    .bounds
+                    .contains(&window.mouse_position());
             paint(&glyph, bounds, play, window, cx);
         },
     )
     .size(px(side))
     .flex_none()
+}
+
+// GPUI keeps completed assets (including errors) until explicitly evicted.
+#[derive(Default)]
+struct PickerCache {
+    recent: VecDeque<StripSource>,
+    failures: HashMap<u64, Instant>,
+}
+impl Global for PickerCache {}
+
+impl PickerCache {
+    fn touch(&mut self, source: &StripSource) -> Option<StripSource> {
+        self.recent.retain(|s| s != source);
+        self.recent.push_back(source.clone());
+        if self.recent.len() > 8 {
+            self.recent.pop_front()
+        } else {
+            None
+        }
+    }
+}
+
+fn load<A, T, E>(source: &A::Source, window: &mut Window, cx: &mut App) -> Option<Result<T, E>>
+where
+    A: Asset<Output = Result<T, E>>,
+{
+    let result = window.use_asset::<A>(source, cx);
+    if matches!(result, Some(Err(_))) {
+        let key = hash(&(std::any::TypeId::of::<A>(), source));
+        let failures = &mut cx.default_global::<PickerCache>().failures;
+        if failures.entry(key).or_insert_with(Instant::now).elapsed() >= Duration::from_secs(30) {
+            failures.remove(&key);
+            cx.remove_asset::<A>(source);
+            return window.use_asset::<A>(source, cx);
+        }
+    }
+    result
 }
 
 fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, cx: &mut App) {
@@ -34,13 +80,18 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
     let side = bounds.size.width.min(bounds.size.height);
     let center = point(bounds.center().x, bounds.top());
     let animation = if play && !cx.reduce_motion() && window.is_window_active() {
-        resolve(None, glyph).map_or(Artwork::Unavailable, |emoji| {
-            Artwork::from_asset(
-                window
-                    .use_asset::<StripLoader>(&emoji.strip_source(), cx)
-                    .map(|result| result.map(|strip| strip.animated.clone())),
-            )
-        })
+        resolve(None, glyph)
+            .filter(|emoji| emoji.emoticon.frames > 1)
+            .map_or(Artwork::Unavailable, |emoji| {
+                let source = emoji.strip_source();
+                if let Some(old) = cx.default_global::<PickerCache>().touch(&source) {
+                    cx.remove_asset::<StripLoader>(&old);
+                }
+                Artwork::from_asset(
+                    load::<StripLoader, _, _>(&source, window, cx)
+                        .map(|result| result.map(|strip| strip.animated.clone())),
+                )
+            })
     } else {
         Artwork::Unavailable
     };
@@ -49,7 +100,7 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
             .map(|url| Resource::Uri(url.into()))
             .or_else(|| fluent::picture_path(glyph).map(|path| Resource::Embedded(path.into())));
         source.map_or(Artwork::Unavailable, |source| {
-            Artwork::from_asset(window.use_asset::<ImgResourceLoader>(&source, cx))
+            Artwork::from_asset(load::<ImgResourceLoader, _, _>(&source, window, cx))
         })
     });
     match artwork {
@@ -128,6 +179,26 @@ impl<T> Artwork<T> {
 #[cfg(test)]
 mod tests {
     use super::Artwork::{self, *};
+
+    #[test]
+    fn grouped_tones_get_separate_slots_and_joined_emoji_stay_whole() {
+        assert_eq!(
+            super::reaction_glyphs("👍🏻👍🏿👩‍💻").collect::<Vec<_>>(),
+            ["👍🏻", "👍🏿", "👩‍💻"]
+        );
+    }
+
+    #[test]
+    fn hover_cache_evicts_old_strips_and_keeps_repeated_visits() {
+        let mut cache = super::PickerCache::default();
+        let mut source = super::resolve(None, "👍").unwrap().strip_source();
+        for i in 0..10 {
+            source.url = format!("demo-{i}").into();
+            assert_eq!(cache.touch(&source).is_some(), i >= 8);
+            assert!(cache.touch(&source).is_none());
+        }
+        assert_eq!(cache.recent.len(), 8);
+    }
 
     #[test]
     fn cold_picker_waits_for_artwork_before_using_the_font() {

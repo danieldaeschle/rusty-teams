@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
 use crate::data::Directory;
-use crate::emoticons::picture;
+use crate::emoticons::reaction_label;
 use crate::reaction_model::{
     ReactionEntry, ReactionTab, Reactor, chip_tooltip, reaction_entries, reaction_tabs,
     reaction_time_label, shows_faces,
@@ -80,7 +80,7 @@ fn faces_width(count: usize) -> f32 {
 
 fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) -> AnyElement {
     let Some(image) = custom_emoji_image(glyph) else {
-        return picture(label, size).into_any_element();
+        return reaction_label(label, size).into_any_element();
     };
     match directory.image(&image.url) {
         Some(entry) => img(bounded(entry.path.clone()))

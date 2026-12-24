@@ -585,7 +585,7 @@ impl FunPicker {
                     Some(name) => cell
                         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                         .child(custom_image(glyph, &self.app.read(cx).directory, 22.)),
-                    None => cell.child(emoticons::thumbnail(&shown, 20.)),
+                    None => cell.child(emoticons::picture(&shown, 20.)),
                 })
                 .when(toneable, |cell| {
                     let base = glyph.clone();

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use teams_core::EmoticonTag;
 
-pub use picture::{picture, thumbnail};
+pub use picture::{picture, reaction_label};
 pub use presentation::{emoji_presentation, jumbo_presentation, shows_as_emoji};
 pub use strip::{StripImages, StripLoader, StripSource, split_strip};
 
