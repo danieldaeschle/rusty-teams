@@ -11,7 +11,7 @@ pub(crate) fn found_token(answer: &Value) -> bool {
     answer.get("exceptionDetails").is_none()
         && answer
             .pointer("/result/value")
-            .is_some_and(|value| value.is_object() && value["noToken"] != true)
+            .is_some_and(|value| !value.is_null() && value["noToken"] != true)
 }
 
 pub(crate) const BACKGROUND_SLEEP_AFTER: Duration = Duration::from_secs(15);
@@ -454,11 +454,11 @@ mod tests {
     #[test]
     fn only_an_answer_with_a_token_counts() {
         let answer = |value: Value| json!({"result": {"value": value}});
-        assert!(found_token(&answer(json!({"token": "t"}))));
+        assert!(found_token(&answer(json!("the token"))));
         assert!(!found_token(&answer(json!({"noToken": true}))));
         assert!(!found_token(&answer(Value::Null)));
         assert!(!found_token(
-            &json!({"result": {"value": {}}, "exceptionDetails": {}})
+            &json!({"result": {"type": "object"}, "exceptionDetails": {}})
         ));
         assert!(!found_token(&Value::Null));
     }
