@@ -338,6 +338,9 @@ settings:
     position_detail: Corner of the main screen
     test: Test notification
     test_detail: Shows a toast with the settings above
+    system_notifications: Use system notifications for messages
+    system_notifications_detail: Allow notifications in your system settings, then send a test below.
+    unread_badge: Show the unread count on the app icon
     send_test: Send test notification
     notification_sound: Notification sound
     urgent_sound: Urgent sound
@@ -569,6 +572,17 @@ tray:
   notifications: Notifications
   mute_sound: Mute sound
 notify:
+  delivery_app: "Messages use in-app banners."
+  delivery_system: "System notifications selected. Send a test to check delivery."
+  delivery_off: "Notifications are off. A test bypasses message rules."
+  delivery_bundle: "Open the installed Rusty Teams.app to use system notifications."
+  delivery_denied: "Notifications blocked. Allow Rusty Teams in System Settings → Notifications."
+  delivery_accepted: "macOS accepted the last notification. Focus may silence banners."
+  delivery_error: "macOS could not accept the last notification. Check System Settings → Notifications."
+  badge_test: "App icon badge"
+  badge_button: "Test badge"
+  badge_running: "Testing for four seconds…"
+  badge_detail: "Show 1 for four seconds on supported desktops. Your unread messages stay unchanged."
   mark_read: Mark as read
   reply: Reply
   decline: Decline
@@ -1572,6 +1586,7 @@ sidebar:
     recording_ready: "Recording is ready"
     transcript: "Transcript is available"
     user_added: "User added"
+    bot_added: "Bot added"
     user_joined: "User joined"
 shortcuts:
   search: "Search by action or keys"

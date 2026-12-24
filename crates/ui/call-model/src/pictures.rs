@@ -57,6 +57,13 @@ impl CallPictures {
             .map(|shown| shown.image.clone())
     }
 
+    /// Pixels of the last picture, also when it is too old to show: a pause does not change the
+    /// shape of a camera.
+    pub fn size(&self, key: &VideoKey) -> Option<(u32, u32)> {
+        let size = self.shown.get(key)?.image.size(0);
+        Some((size.width.0 as u32, size.height.0 as u32))
+    }
+
     pub fn forget(&mut self, key: &VideoKey, cx: &mut App) {
         if let Some(previous) = self.shown.remove(key) {
             cx.drop_image(previous.image, None);

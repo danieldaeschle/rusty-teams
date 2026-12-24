@@ -147,6 +147,9 @@ fn localized_preview(text: &str) -> String {
         core::TRANSCRIPT_PREVIEW => "sidebar.preview.transcript",
         core::USER_ADDED_PREVIEW => "sidebar.preview.user_added",
         core::USER_JOINED_PREVIEW => "sidebar.preview.user_joined",
+        core::BOT_ADDED_PREVIEW => "sidebar.preview.bot_added",
+        core::MEETING_STARTED_PREVIEW => "state.call.title_meeting_started",
+        core::MEETING_ENDED_PREVIEW => "state.call.title_meeting_ended",
         _ => return text.to_owned(),
     };
     tr(key)

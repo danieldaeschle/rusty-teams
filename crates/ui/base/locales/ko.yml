@@ -336,6 +336,9 @@ settings:
     position_detail: "주 화면의 모서리"
     test: "테스트 알림"
     test_detail: "위 설정으로 팝업 알림을 표시합니다"
+    system_notifications: 메시지에 시스템 알림 사용
+    system_notifications_detail: 시스템 설정에서 알림을 허용한 후 아래에서 테스트하세요.
+    unread_badge: 앱 아이콘에 읽지 않은 메시지 수 표시
     send_test: "테스트 알림 보내기"
     notification_sound: "알림 소리"
     urgent_sound: "긴급 알림 소리"
@@ -569,6 +572,17 @@ tray:
   notifications: "알림"
   mute_sound: "소리 끄기"
 notify:
+  delivery_app: "앱 내 배너를 사용합니다."
+  delivery_system: "시스템 알림을 선택했습니다. 테스트를 보내세요."
+  delivery_off: "알림이 꺼져 있습니다. 테스트는 메시지 규칙을 무시합니다."
+  delivery_bundle: "시스템 알림을 사용하려면 설치한 Rusty Teams.app을 여세요."
+  delivery_denied: "알림이 차단되었습니다. 시스템 설정 → 알림에서 Rusty Teams를 허용하세요."
+  delivery_accepted: "macOS가 알림을 수락했습니다. 집중 모드는 배너를 숨길 수 있습니다."
+  delivery_error: "macOS가 알림을 수락하지 못했습니다. 시스템 설정 → 알림을 확인하세요."
+  badge_test: "앱 아이콘 배지"
+  badge_button: "배지 테스트"
+  badge_running: "4초 동안 테스트 중…"
+  badge_detail: "지원되는 데스크톱에서 읽지 않은 메시지를 변경하지 않고 4초 동안 1을 표시합니다."
   mark_read: "읽음으로 표시"
   reply: "회신"
   decline: "거절"
@@ -1572,6 +1586,7 @@ sidebar:
     recording_ready: "녹화 가능"
     transcript: "대화 기록 제공"
     user_added: "사용자 추가됨"
+    bot_added: "봇 추가됨"
     user_joined: "사용자가 참여함"
 shortcuts:
   search: "동작 또는 키로 검색"
