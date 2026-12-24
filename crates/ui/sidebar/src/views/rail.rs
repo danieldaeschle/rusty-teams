@@ -13,9 +13,10 @@ use crate::app_state::{AppEvent, AppState};
 use crate::i18n::tr;
 use crate::sidebar_model::{any_unread_channel, unread_chat_count};
 use crate::theme;
-use app_ui_kit::layout::{RAIL_ITEM_WIDTH, RAIL_WIDTH};
+use app_ui_kit::layout::{RAIL_ITEM_HEIGHT, RAIL_ITEM_WIDTH, RAIL_WIDTH};
 
 const ITEM_GAP: f32 = 2.;
+const ITEM_RADIUS: f32 = 8.;
 const ICON_SIZE: f32 = 20.;
 /// The bar beside the open entry, as in Teams.
 const OPEN_BAR: (f32, f32) = (4., 24.);
@@ -184,11 +185,12 @@ struct TabGhost(IconName);
 impl Render for TabGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .size(px(RAIL_ITEM_WIDTH))
+            .w(px(RAIL_ITEM_WIDTH))
+            .h(px(RAIL_ITEM_HEIGHT))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(10.))
+            .rounded(px(ITEM_RADIUS))
             .bg(theme::surface_raised())
             .opacity(0.9)
             .child(icon(self.0, ICON_SIZE, theme::text()))
@@ -227,12 +229,13 @@ fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
             move || format!("rail/{}", order_text(&[tab]))
         })
         .relative()
-        .size(px(RAIL_ITEM_WIDTH))
+        .w(px(RAIL_ITEM_WIDTH))
+        .h(px(RAIL_ITEM_HEIGHT))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(10.))
+        .rounded(px(ITEM_RADIUS))
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(item.label.clone())
@@ -242,20 +245,6 @@ fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
             filled_icon(item.icon, ICON_SIZE, color)
         } else {
             icon(item.icon, ICON_SIZE, color)
-        })
-        .when(active, |button| {
-            let (width, height) = OPEN_BAR;
-            button.child(
-                div()
-                    .debug_selector(|| RAIL_OPEN_BAR_TAG.into())
-                    .absolute()
-                    .left_0()
-                    .top(px((RAIL_ITEM_WIDTH - height) / 2.))
-                    .w(px(width))
-                    .h(px(height))
-                    .rounded_full()
-                    .bg(theme::accent()),
-            )
         })
         .children(badge(item.badge))
         .when(names, |button| {
@@ -324,7 +313,7 @@ impl RailView {
         let sidebar = self.sidebar.clone();
         let rail = cx.weak_entity();
         let shown = shown.to_vec();
-        item_element(item, active, !self.menu_open)
+        let entry = item_element(item, active, !self.menu_open)
             .on_click(move |_, _, cx| {
                 sidebar.update(cx, |sidebar, cx| sidebar.open_tab(tab, cx));
             })
@@ -362,7 +351,14 @@ impl RailView {
                 } else {
                     menu
                 }
-            })
+            });
+        div()
+            .relative()
+            .w_full()
+            .flex()
+            .justify_center()
+            .children(active.then(open_bar))
+            .child(entry)
             .into_any_element()
     }
 
@@ -385,13 +381,27 @@ fn rail_event(event: &AppEvent) -> bool {
     )
 }
 
+/// Beside the entry, not on it: hovering colours only the entry.
+fn open_bar() -> Div {
+    let (width, height) = OPEN_BAR;
+    div()
+        .debug_selector(|| RAIL_OPEN_BAR_TAG.into())
+        .absolute()
+        .left(px((RAIL_WIDTH - RAIL_ITEM_WIDTH) / 2. - width))
+        .top(px((RAIL_ITEM_HEIGHT - height) / 2.))
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .bg(theme::accent())
+}
+
 fn badge(badge: RailBadge) -> Option<Div> {
     Some(match badge {
         RailBadge::None => return None,
         RailBadge::Dot => div()
             .absolute()
             .top(px(13.))
-            .left(px(31.))
+            .left(px(33.))
             .size(px(7.))
             .rounded_full()
             .bg(theme::accent()),
@@ -399,7 +409,7 @@ fn badge(badge: RailBadge) -> Option<Div> {
             badge_pill(count, RAIL_BADGE, theme::accent(), theme::on_accent())
                 .absolute()
                 .top(px(10.))
-                .left(px(28.))
+                .left(px(30.))
         }
     })
 }
@@ -451,7 +461,7 @@ impl Render for RailView {
                 cx.listener(move |rail, event: &DragMoveEvent<DraggedTab>, _, cx| {
                     let tab = event.drag(cx).0;
                     let below = f32::from(event.event.position.y - event.bounds.top()).max(0.);
-                    let to = (below / (RAIL_ITEM_WIDTH + ITEM_GAP)) as usize;
+                    let to = (below / (RAIL_ITEM_HEIGHT + ITEM_GAP)) as usize;
                     rail.move_tab(tab, &shown, to, cx);
                 }),
             )
