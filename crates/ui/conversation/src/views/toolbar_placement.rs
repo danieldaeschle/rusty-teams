@@ -1,10 +1,13 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::*;
 
 pub type HoverChange = Rc<dyn Fn(bool, &mut App)>;
 pub type TimelineBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
+/// Where the messages inside a post were last painted, by message key.
+pub type PostMessageBounds = Rc<RefCell<HashMap<String, Bounds<Pixels>>>>;
 
 pub const TOOLBAR_HEIGHT: f32 = 36.;
 const TOOLBAR_GAP: f32 = 4.;
@@ -30,6 +33,20 @@ pub fn record_bounds(timeline: &TimelineBounds, top_inset: Pixels) -> impl IntoE
     .left_0()
     .right_0()
     .bottom_0()
+}
+
+pub fn record_message_bounds(messages: &PostMessageBounds, key: &str) -> impl IntoElement {
+    let (messages, key) = (messages.clone(), key.to_owned());
+    canvas(
+        move |bounds, _, _| {
+            messages.borrow_mut().insert(key, bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

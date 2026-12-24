@@ -20,7 +20,7 @@ use crate::people::resolve_names;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::profile_model::{
     ContactKind, ContactRow, StatusBox, contact_rows, has_organization, local_time_label,
-    mailto_url, status_box, status_line, work_location_label,
+    mailto_url, overlay_own_status, status_box, status_line, work_location_label,
 };
 use crate::theme::{self, ElevatedSurface as _};
 
@@ -350,20 +350,21 @@ impl ProfileCard {
 
     fn status_box(&self, status: &StatusBox) -> AnyElement {
         let (background, foreground) = if status.out_of_office {
-            (theme::amber().opacity(0.12), theme::amber())
+            (theme::out_of_office().opacity(0.12), theme::out_of_office())
         } else {
             (theme::surface(), theme::text_soft())
         };
         let full_text = status.text.clone();
         div()
             .id("profile-status")
+            .debug_selector(|| "profile-status".into())
             .w_full()
             .px(px(10.))
             .py(px(8.))
             .rounded(px(6.))
             .bg(background)
             .text_color(foreground)
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .line_height(relative(1.4))
             .child(
                 div()
@@ -516,7 +517,7 @@ impl ProfileCard {
             .gap(px(4.))
             .items_center()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_muted())
             .child(icon(
@@ -597,7 +598,7 @@ impl ProfileCard {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text())
                     .child(self.text(
                         &format!("contact-{index}"),
@@ -657,7 +658,7 @@ impl ProfileCard {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text())
                     .child(name),
             )
@@ -706,7 +707,7 @@ impl ProfileCard {
                     .py(px(3.))
                     .items_center()
                     .cursor_pointer()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_soft())
                     .child(label)
                     .child(icon(
@@ -755,7 +756,7 @@ impl ProfileCard {
     fn failure(&self, cx: &mut Context<Self>) -> Div {
         h_flex()
             .gap(px(6.))
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::red_soft())
             .child(tr("profile_card.load_failed"))
             .child(
@@ -810,7 +811,7 @@ struct EntryState {
 
 fn muted_text(text: impl IntoElement) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(text)
 }
@@ -868,7 +869,7 @@ fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool)
         .cursor_pointer()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .hover(|button| button.opacity(0.9))
         .child(icon(glyph, 14., foreground))
@@ -880,9 +881,13 @@ impl Render for ProfileCard {
         if self.dismissed {
             return div().into_any_element();
         }
-        let entry_state = self
-            .app
-            .read(cx)
+        let state = self.app.read(cx);
+        let is_me = state
+            .directory
+            .me
+            .as_ref()
+            .is_some_and(|me| me.user_id == self.user_id);
+        let mut entry_state = state
             .profiles
             .get(&self.user_id)
             .map(|entry| EntryState {
@@ -893,6 +898,12 @@ impl Render for ProfileCard {
                 profile: None,
                 failed: false,
             });
+        if is_me
+            && let Some(profile) = entry_state.profile.as_deref()
+            && (state.mode.demo || !state.own_status.availability.is_empty())
+        {
+            entry_state.profile = Some(Arc::new(overlay_own_status(profile, &state.own_status)));
+        }
         let profile = entry_state.profile.clone();
         let header = self.header(profile.as_deref(), entry_state.failed, cx);
         let body = self.body(entry_state, cx);
@@ -902,7 +913,7 @@ impl Render for ProfileCard {
                 .gap(px(4.))
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .hover(|button| button.text_color(theme::text()))
                 .child(icon(IconName::ArrowLeft, 14., theme::text_muted()))

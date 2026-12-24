@@ -10,6 +10,7 @@ pub mod call_people;
 pub mod call_pop_out;
 pub mod call_record;
 pub mod call_share_gallery;
+pub mod call_share_prompt;
 pub mod call_stage;
 pub mod call_toolbar;
 pub mod call_transcript;
@@ -19,6 +20,7 @@ pub mod call_window;
 pub mod calls_page;
 pub mod prejoin_view;
 pub mod share_bar;
+pub mod share_panel;
 pub mod transfer_picker;
 
 pub(crate) use app_conversation::views::conversation;

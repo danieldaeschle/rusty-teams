@@ -22,28 +22,30 @@ use crate::views::attachments::ImageActions;
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
-use crate::views::message_appear::AppearKind;
+use crate::views::jump_highlight::JumpHighlight;
+use crate::views::message_appear::Appear;
 use crate::views::message_context_menu::message_context_menu;
 use crate::views::message_row::{
     DeliveryActions, RightPress, RowActions, RowSelect, SharedRowAction,
 };
 use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
-use crate::views::toolbar_placement::TimelineBounds;
+use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
 
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
     pub app: Entity<AppState>,
-    pub highlighted: Option<String>,
+    pub highlight: Option<JumpHighlight>,
     pub drafting: bool,
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
+    pub post_message_bounds: PostMessageBounds,
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
     pub right_press: RightPress,
-    pub appearing: HashMap<String, AppearKind>,
+    pub appearing: HashMap<String, Appear>,
 }
 
 fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
@@ -131,6 +133,19 @@ impl RenderEnv {
                 });
             });
         }
+    }
+
+    /// Asks for the bar's org emoji pictures that are not in yet, while a message shows the bar.
+    fn request_quick_reaction_images(&self, quick: &[String], cx: &mut App) {
+        if !quick.iter().any(|key| chatsvc::custom_emoji(key).is_some()) {
+            return;
+        }
+        let (app, quick) = (self.app.clone(), quick.to_vec());
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| {
+                state.request_custom_emoji_images(&quick, cx)
+            });
+        });
     }
 
     fn reaction_pill(&self, message: &MessageRow) -> Option<ReactionPill> {
@@ -292,6 +307,9 @@ impl RenderEnv {
                 (menu, Some(react), controls, adder)
             })
             .unwrap_or((None, None, None, None));
+        if let Some(menu) = &menu {
+            self.request_quick_reaction_images(&menu.quick, cx);
+        }
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
         let open_context = (right_click_opens_actions && actionable).then(|| {
             let (view, key) = (view.clone(), message.key.clone());
@@ -321,6 +339,7 @@ impl RenderEnv {
                 Some((menu, open, closing, outside))
             })
             .map(|(menu, open, closing, outside)| {
+                self.request_quick_reaction_images(&menu.quick, cx);
                 message_context_menu(
                     menu,
                     &open,
@@ -432,7 +451,10 @@ impl RenderEnv {
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
-            highlighted: self.highlighted.as_deref() == Some(message.key.as_str()),
+            highlight: self
+                .highlight
+                .clone()
+                .filter(|highlight| highlight.message_key == message.key),
             saved: self
                 .app
                 .read(cx)
@@ -448,7 +470,8 @@ impl RenderEnv {
             reaction_proposal,
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
             compact: self.show_own_sender(cx),
-            appear: self.appearing.get(&message.key).copied(),
+            status_icons: self.app.read(cx).status_icons,
+            appear: self.appearing.get(&message.key).cloned(),
         }
     }
 
@@ -628,6 +651,7 @@ impl RenderEnv {
             open_thread,
             open_reply,
             reply_editor,
+            message_bounds: self.post_message_bounds.clone(),
         }
     }
 

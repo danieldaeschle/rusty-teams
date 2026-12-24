@@ -39,17 +39,50 @@ pub struct ChatFolder {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
+    pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
+}
+
+/// The sorts Teams offers for Favorites and custom sections (section menu > Sort).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderSort {
+    Custom,
+    MostRecent,
+}
+
+impl FolderSort {
+    pub fn server_value(self) -> &'static str {
+        match self {
+            FolderSort::Custom => "UserDefinedCustomOrder",
+            FolderSort::MostRecent => "MostRecent",
+        }
+    }
+
+    /// Teams remaps `UnreadThenMostRecent` to `MostRecent`; a missing or unknown value falls back
+    /// to Teams' default for the folder: custom order for Favorites and custom sections.
+    pub fn of(sort_type: Option<&str>) -> FolderSort {
+        match sort_type {
+            Some("MostRecent" | "UnreadThenMostRecent") => FolderSort::MostRecent,
+            _ => FolderSort::Custom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderChange {
     Create {
         name: String,
+        emoji: Option<String>,
     },
     Rename {
         folder_id: String,
-        name: String,
+        /// `None` keeps the current name.
+        name: Option<String>,
+        /// `None` keeps the current icon; `Some(None)` clears it.
+        emoji: Option<Option<String>>,
     },
     Delete {
         folder_id: String,
@@ -57,6 +90,15 @@ pub enum FolderChange {
     Move {
         folder_id: String,
         target_folder_id: String,
+    },
+    Sort {
+        folder_id: String,
+        sort: FolderSort,
+    },
+    /// Section menu > View.
+    View {
+        folder_id: String,
+        unread_only: bool,
     },
 }
 
@@ -390,15 +432,40 @@ impl FolderSource for ChatsvcFolderSource {
     fn change_folders(&self, change: FolderChange) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
         Box::pin(async move {
             let folders = match &change {
-                FolderChange::Create { name } => self.pins.create_folder(name).await?,
-                FolderChange::Rename { folder_id, name } => {
-                    self.pins.rename_folder(folder_id, name).await?
+                FolderChange::Create { name, emoji } => {
+                    self.pins.create_folder(name, emoji.as_deref()).await?
+                }
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    self.pins
+                        .rename_folder(
+                            folder_id,
+                            name.as_deref(),
+                            emoji.as_ref().map(|emoji| emoji.as_deref()),
+                        )
+                        .await?
                 }
                 FolderChange::Delete { folder_id } => self.pins.delete_folder(folder_id).await?,
                 FolderChange::Move {
                     folder_id,
                     target_folder_id,
                 } => self.pins.move_folder(folder_id, target_folder_id).await?,
+                FolderChange::Sort { folder_id, sort } => {
+                    self.pins
+                        .set_folder_sort(folder_id, sort.server_value())
+                        .await?
+                }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    self.pins
+                        .set_folder_unread_only(folder_id, *unread_only)
+                        .await?
+                }
             };
             Ok(convert(folders))
         })
@@ -420,7 +487,10 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
                 chatsvc::FolderKind::Muted => FolderKind::Muted,
             },
             expanded: folder.expanded,
+            sort_type: folder.sort_type,
+            unread_only: folder.unread_only,
             conversation_ids: folder.conversation_ids,
+            emoji: folder.emoji,
         })
         .collect()
 }
@@ -527,6 +597,7 @@ fn layout_record(
                 general: channel.general,
                 hidden: channel.hidden,
                 substrate_group_id: channel.substrate_group_id,
+                threaded: channel.threaded,
                 tabs: channel
                     .tabs
                     .into_iter()
@@ -569,7 +640,10 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         }
         .to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort_type.clone(),
+        unread_only: folder.unread_only,
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -585,7 +659,10 @@ fn from_record(record: FolderRecord) -> ChatFolder {
             _ => FolderKind::UserCreated,
         },
         expanded: record.expanded,
+        sort_type: record.sort_type,
+        unread_only: record.unread_only,
         conversation_ids: record.conversation_ids,
+        emoji: record.emoji,
     }
 }
 
@@ -646,11 +723,18 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn refresh_folders(&self) -> Result<()> {
+        let list = self.refresh_folder_list().await;
+        self.finish_folder_refresh(list).await
+    }
+
+    /// The first part of [`Self::refresh_folders`]: its answer says whether the login works now,
+    /// before the slower reads.
+    pub async fn refresh_folder_list(&self) -> Result<()> {
         let source = self.folder_source()?;
         // The reads below can wait a long time for a token. A section created while they are in
         // flight is newer than their answer, which would drop it from the list (issue #290).
         let mark = self.folder_writes.mark();
-        let folders = match tokio::try_join!(source.folders(), source.pinned_channels()) {
+        match tokio::try_join!(source.folders(), source.pinned_channels()) {
             Ok((folders, channels)) => {
                 let _guard = self.folder_write_lock.lock().await;
                 if self.folder_writes.none_since(mark) {
@@ -660,10 +744,18 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// The rest of [`Self::refresh_folders`], also after a failed `list`.
+    pub async fn finish_folder_refresh(&self, list: Result<()>) -> Result<()> {
+        let source = match self.folder_source() {
+            Ok(source) => source,
+            Err(error) => return list.and(Err(error)),
         };
         self.refresh_section_settings(source).await;
         let layout = self.refresh_team_layout(source, false).await;
-        match (folders, layout) {
+        match (list, layout) {
             (Err(folders_error), Err(layout_error)) => {
                 Err(Error::Folders(format!("{folders_error}; {layout_error}")))
             }
@@ -874,11 +966,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
-        let _write = self.folder_writes.begin();
+        let write = self.folder_writes.begin();
         let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
-        let folders = self.folder_source()?.change_folders(change).await?;
+        let folders = match self.folder_source()?.change_folders(change).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                // End this write before the recovery read, so a refresh that started earlier
+                // cannot store its older answer over the reconciliation.
+                drop(write);
+                // A write can fail after Teams applied part of the change (for example a renamed
+                // section whose icon was rejected). Reconcile the store with what Teams actually
+                // has before telling the UI the write failed.
+                let _ = self.refresh_folders().await;
+                return Err(error);
+            }
+        };
         let _guard = self.folder_write_lock.lock().await;
-        self.store_folder_answer(folders, toggles)
+        let stored = self.store_folder_answer(folders, toggles);
+        drop(write);
+        stored
     }
 
     /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number. The
@@ -957,7 +1063,24 @@ mod tests {
             tabs: Vec::new(),
             notifications,
             followed,
+            threaded: false,
         }
+    }
+
+    #[test]
+    fn a_threads_channel_stays_one_on_its_way_to_the_store() {
+        let mut threads = channel(None, false);
+        threads.threaded = true;
+        let team = chatsvc::TeamLayout {
+            team_id: "t".into(),
+            group_id: None,
+            hidden: false,
+            rights: Default::default(),
+            channels: vec![threads, channel(None, false)],
+        };
+        let record = layout_record(team, &HashMap::new());
+        let flags: Vec<bool> = record.channels.iter().map(|c| c.threaded).collect();
+        assert_eq!(flags, [true, false]);
     }
 
     fn level(level: ChannelNotificationLevel, include_replies: bool) -> ChannelNotifications {

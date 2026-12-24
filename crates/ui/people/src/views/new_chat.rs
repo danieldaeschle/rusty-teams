@@ -412,7 +412,12 @@ pub fn email_invite_pick(
     {
         return None;
     }
-    Some(Pick {
+    email_pick(email)
+}
+
+/// Somebody to invite by address alone, `None` when it is not one.
+pub fn email_pick(email: &str) -> Option<Pick> {
+    is_invite_address(email).then(|| Pick {
         user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
         name: email.to_owned(),
         mail: Some(email.to_owned()),
@@ -551,6 +556,8 @@ pub struct NewChatDraft {
     excluded: Vec<String>,
     form_field: bool,
     floating: bool,
+    /// Its people are being saved: nobody can be added or removed.
+    locked: bool,
     results_scroll: ScrollHandle,
     /// Where the field was drawn, for the floating list.
     bounds: Bounds<Pixels>,
@@ -592,6 +599,7 @@ impl NewChatDraft {
             excluded: Vec::new(),
             form_field: false,
             floating: false,
+            locked: false,
             results_scroll: ScrollHandle::new(),
             bounds: Bounds::default(),
             allow_email_invite: false,
@@ -640,6 +648,11 @@ impl NewChatDraft {
         self
     }
 
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        cx.notify();
+    }
+
     pub fn chips(&self) -> &[Pick] {
         &self.chips
     }
@@ -653,6 +666,11 @@ impl NewChatDraft {
 
     pub fn group_name(&self, cx: &App) -> String {
         self.name.read(cx).value().trim().to_owned()
+    }
+
+    pub fn set_group_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
     }
 
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -994,6 +1012,9 @@ impl NewChatDraft {
     }
 
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
         fill_pick_from_lookup(&mut pick, &self.remote, demo);
@@ -1019,7 +1040,7 @@ impl NewChatDraft {
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.chips.len() {
+        if index < self.chips.len() && !self.locked {
             self.chips.remove(index);
             self.highlighted = 0;
             cx.emit(NewChatEvent::Changed);
@@ -1093,7 +1114,7 @@ impl NewChatDraft {
                 div()
                     .max_w(px(CHIP_NAME_MAX_WIDTH))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(chip.name.clone()),
             )
@@ -1160,7 +1181,7 @@ impl NewChatDraft {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(theme::text_label())
                                 .text_color(theme::text())
                                 .child(title),
                         )
@@ -1168,7 +1189,7 @@ impl NewChatDraft {
                             column.child(
                                 div()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(theme::text_caption())
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             )
@@ -1182,7 +1203,7 @@ impl NewChatDraft {
             div()
                 .px(px(6.))
                 .py(px(8.))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(color)
                 .child(text)
         };
@@ -1200,7 +1221,7 @@ impl NewChatDraft {
                     div()
                         .px(px(6.))
                         .pb(px(4.))
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_muted())
                         .child(label),
@@ -1274,7 +1295,7 @@ impl NewChatDraft {
             None => INPUT_MIN_WIDTH,
         };
         let label = div()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(theme::text_muted())
             .child(tr("new_chat.to_label"));
         let lead = if narrow.is_some() {
@@ -1342,7 +1363,7 @@ impl NewChatDraft {
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .text_color(theme::text_muted())
                         .child(tr("new_chat.name")),
                 )
@@ -1398,7 +1419,7 @@ impl NewChatDraft {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("new_chat.starting_hint")),
                 )
@@ -1412,14 +1433,14 @@ impl NewChatDraft {
                 ))
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(theme::text_heading())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(chip.name.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("new_chat.no_messages")),
                 )
@@ -1430,7 +1451,7 @@ impl NewChatDraft {
                     .when(!title.is_empty(), |column| {
                         column.child(
                             div()
-                                .text_size(px(16.))
+                                .text_size(theme::text_heading())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(title.to_owned()),
@@ -1438,7 +1459,7 @@ impl NewChatDraft {
                     })
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_muted())
                             .child(tr_with(
                                 "new_chat.new_group",

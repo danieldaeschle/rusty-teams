@@ -91,7 +91,7 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 <summary><b>Agents (MCP)</b></summary>
 
 - Local MCP server, off by default (Settings > MCP)
-- Choose which chats and channels agents can read. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
+- Choose which chats and channels agents can read, with their pictures and attached files. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
 - You review each change by default. You can [skip review temporarily in one chat](docs/agent-actions.md#message-permissions).
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
@@ -113,7 +113,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Supported | x64 and ARM64 | x86_64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
+| Supported | x64 and ARM64 | x86_64 and ARM64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
 | Download | `.exe` | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
@@ -122,7 +122,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 <details>
 <summary><b>Sign-in on Linux and macOS</b></summary>
 
-- Uses your default browser if it is Chromium- or Firefox-based, else the first one installed: Chrome, Chromium, Edge, Brave, Helium, Vivaldi, Firefox, Zen, LibreWolf, Floorp.
+- Uses your default browser if it is Chromium- or Firefox-based, else the first one installed: Chrome, Chromium, Edge, Brave, Brave Origin, Helium, Vivaldi, Firefox, Zen, LibreWolf, Floorp.
 - Settings > General > Teams session browser picks another one.
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
@@ -214,6 +214,8 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | Live | `chatsvc` keeps the Trouter socket open. An event only says "something changed", the content is then fetched fresh |
 | Write | Sends, edits and reactions go out through Graph or the chat service, then the cache updates |
 | Search | Local FTS5 index over cached messages |
+
+The SQLite cache migrates forward only. A newer build can raise its schema version (for example schema 44 adds section icons) and an older build then refuses that database with a schema-too-new error. To go back to an older build, keep using the newer build for that data folder, or restore a copy of `cache.sqlite3` (with its `-wal` and `-shm` files, if present) taken before the newer build started; deleting the database also starts signed out and loses local-only cached state.
 
 </details>
 

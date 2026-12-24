@@ -18,7 +18,8 @@ use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
 use teams_core::{
-    Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, data_url_image, has_markdown,
+    Edit, FileReference, OBJECT_MARK, PastedHtml, TABLE_MARK, UploadedFile, data_url_image,
+    has_markdown,
 };
 
 #[cfg(not(test))]
@@ -251,6 +252,23 @@ impl Composer {
         }
         cx.notify();
     }
+    /// Loading a proposal drops the pictures in the tray and keeps its file chips.
+    pub fn has_room_for_proposal(&mut self, needed: usize, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        self.tray.check_room(needed)
+    }
+    pub fn add_proposal_files(&mut self, files: &[mcp::ProposalFile], cx: &mut Context<Self>) {
+        self.make_room(files.len(), cx);
+        for file in files {
+            if let Some(job) = self
+                .tray
+                .add_document(file.name.clone(), file.bytes.clone())
+            {
+                self.start_upload(job, cx);
+            }
+        }
+    }
+
     pub(super) fn make_room(&mut self, needed: usize, cx: &App) {
         if self.tray.items().len() + needed > MAX_ATTACHMENTS {
             let referenced: Vec<u64> = self
@@ -339,7 +357,8 @@ impl Composer {
             }
         }
         let Some(text) = item.text() else {
-            return false;
+            self.paste_html_without_text(false, window, cx);
+            return true;
         };
         if text.contains([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK]) {
             let cleaned = text.replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
@@ -350,7 +369,7 @@ impl Composer {
         if self.draft.in_code(self.selection(cx).start) {
             return false;
         }
-        if let Some(lines) = self.copied_lines(item, &text) {
+        if let Some(lines) = Self::copied_lines(item, &text) {
             let cursor = self.draft.paste_lines(self.selection(cx), &lines);
             self.commit(Some(cursor), window, cx);
             return true;
@@ -364,12 +383,11 @@ impl Composer {
 
     /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
     /// clipboard.
-    fn paste_rich(
+    fn with_clipboard_html(
         &mut self,
-        text: String,
-        image_fallback: Option<Image>,
         window: &mut Window,
         cx: &mut Context<Self>,
+        paste: impl FnOnce(&mut Self, Option<String>, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let earlier = self.paste.take();
         self.paste = Some(cx.spawn_in(window, async move |this, cx| {
@@ -380,40 +398,93 @@ impl Composer {
                 .background_executor()
                 .spawn(async { clipboard_html() })
                 .await;
-            this.update_in(cx, |this, window, cx| {
-                // Keep structured HTML such as a table with a bitmap preview. For
-                // image-only HTML, prefer the local clipboard image over its URL.
-                let markdown_mode = this.app.read(cx).markdown_mode;
-                let pasted = html
-                    .as_deref()
-                    .filter(|_| !markdown_mode)
-                    .and_then(Draft::from_pasted_html)
-                    .filter(|pasted| {
-                        (this.editing.is_none() && image_fallback.is_none()) || pasted.has_text()
-                    });
-                if let Some(pasted) = pasted {
-                    let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
-                    this.commit(Some(cursor), window, cx);
-                    if !images.is_empty() {
-                        this.paste_step = Some(this.history_index);
-                    }
-                    this.add_pasted_sources(images, window, cx);
-                    return;
-                }
-                if this.editing.is_none()
-                    && let Some(image) = image_fallback
-                {
-                    this.add_pasted_image(image, window, cx);
-                    return;
-                }
-                let text = text.replace("\r\n", "\n");
-                this.pasted_markdown =
-                    (!markdown_mode && has_markdown(&text)).then(|| text.clone());
-                this.input
-                    .update(cx, |state, cx| state.replace(text, window, cx));
-            })
-            .ok();
+            this.update_in(cx, |this, window, cx| paste(this, html, window, cx))
+                .ok();
         }));
+    }
+
+    fn paste_rich(
+        &mut self,
+        text: String,
+        image_fallback: Option<Image>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_clipboard_html(window, cx, move |this, html, window, cx| {
+            // Keep structured HTML such as a table with a bitmap preview. For
+            // image-only HTML, prefer the local clipboard image over its URL.
+            let markdown_mode = this.app.read(cx).markdown_mode;
+            let pasted = html
+                .as_deref()
+                .filter(|_| !markdown_mode)
+                .and_then(Draft::from_pasted_html)
+                .filter(|pasted| {
+                    (this.editing.is_none() && image_fallback.is_none()) || pasted.has_text()
+                });
+            if let Some(pasted) = pasted {
+                this.insert_pasted_html(&pasted, window, cx);
+                return;
+            }
+            if this.editing.is_none()
+                && let Some(image) = image_fallback
+            {
+                this.add_pasted_image(image, window, cx);
+                return;
+            }
+            let text = text.replace("\r\n", "\n");
+            this.pasted_markdown = (!markdown_mode && has_markdown(&text)).then(|| text.clone());
+            this.input
+                .update(cx, |state, cx| state.replace(text, window, cx));
+        });
+    }
+
+    /// Some tools put only HTML on the clipboard, like `Set-Clipboard -AsHtml` in PowerShell.
+    pub(super) fn paste_html_without_text(
+        &mut self,
+        only_text: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.focused_cell_input(window, cx);
+        self.with_clipboard_html(window, cx, move |this, html, window, cx| {
+            let Some(html) = html else {
+                return;
+            };
+            let takes_formatting = !only_text
+                && cell.is_none()
+                && !this.app.read(cx).markdown_mode
+                && !this.draft.in_code(this.selection(cx).start);
+            let html = html.replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
+            let pasted = takes_formatting
+                .then(|| Draft::from_pasted_html(&html))
+                .flatten()
+                .filter(|pasted| this.editing.is_none() || pasted.has_text());
+            if let Some(pasted) = pasted {
+                this.insert_pasted_html(&pasted, window, cx);
+                return;
+            }
+            let text = Draft::pasted_html_text(&html)
+                .replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
+            if !text.trim().is_empty() {
+                this.pasted_markdown = None;
+                cell.unwrap_or_else(|| this.input.clone())
+                    .update(cx, |state, cx| state.replace(text, window, cx));
+            }
+        });
+    }
+
+    fn insert_pasted_html(
+        &mut self,
+        pasted: &PastedHtml,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (cursor, images) = self.draft.insert_pasted(self.selection(cx), pasted);
+        self.commit(Some(cursor), window, cx);
+        if !images.is_empty() {
+            self.paste_step = Some(self.history_index);
+        }
+        self.add_pasted_sources(images, window, cx);
     }
 
     /// Each image of a rich paste goes in at its place once fetched, then uploads like a pasted

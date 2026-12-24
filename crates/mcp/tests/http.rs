@@ -1,14 +1,15 @@
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome, MentionInfo,
-    MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo,
-    ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
+    FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee,
+    MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome,
+    PersonAvailability, QuoteInfo, ReactionInfo, SavedFile, ServerHandle, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -20,7 +21,8 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
-    ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, Store, TeamRecord,
+    ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SavedRecording,
+    Store, SyncState, TeamRecord,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -32,8 +34,14 @@ const CHANNEL: &str = "19:channel@thread.tacv2";
 const MEETING_CHAT: &str = "19:meeting_abc@thread.v2";
 const LIVE_MEETING_CHAT: &str = "19:meeting_live@thread.v2";
 const HIDDEN_MEETING_CHAT: &str = "19:meeting_hidden@thread.v2";
+/// Allowed in Settings > MCP but not cached yet.
+const NEW_MEETING_CHAT: &str = "19:meeting_new@thread.v2";
 const RICH_MESSAGE: &str = "m5";
 const RICH_IMAGE: &str = "0-1a2b3c4d";
+const RICH_FILE: &str = "F1";
+/// The text of the rich message once its sender took everything out of it.
+const WITHDRAWN: &str = "withdrawn";
+const RICH_PICTURE_FILE: &str = "F2";
 const PIXEL_PNG: [u8; 67] = [
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
@@ -42,9 +50,23 @@ const PIXEL_PNG: [u8; 67] = [
     0x42, 0x60, 0x82,
 ];
 
+/// A chat whose messages can't be fetched.
+const UNREACHABLE_CHAT: &str = "19:user_offline@unq.gbl.spaces";
+
+/// The older pages Teams still has: the time each one reaches back to, and its messages.
+type OlderPages = Arc<Mutex<VecDeque<(DateTime<Utc>, Vec<MessageRecord>)>>>;
+
 struct FakeSource {
     store: Arc<Store>,
+    older_pages: OlderPages,
+    /// The longest calendar interval the fake serves; longer reads fail.
+    calendar_limit: Option<chrono::Duration>,
+    files: tempfile::TempDir,
+    /// Runs while a file downloads, once.
+    during_download: DuringDownload,
 }
+
+type DuringDownload = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl TeamsSource for FakeSource {
     fn store(&self) -> Result<Arc<Store>, SourceError> {
@@ -57,7 +79,7 @@ impl TeamsSource for FakeSource {
 
     fn message_extras(&self, message: &MessageRecord, _my_user_id: Option<&str>) -> MessageExtras {
         let text = store::plain_text(&message.body_html);
-        if message.message_id != RICH_MESSAGE {
+        if message.message_id != RICH_MESSAGE || text == WITHDRAWN {
             return MessageExtras {
                 text,
                 ..MessageExtras::default()
@@ -79,12 +101,22 @@ impl TeamsSource for FakeSource {
                 name: "Bob Sample".to_owned(),
                 user_id: Some("user-bob".to_owned()),
             }],
-            files: vec![FileInfo {
-                name: "Plan.docx".to_owned(),
-                size: None,
-                file_type: Some("word".to_owned()),
-                link: "https://example.sharepoint.com/Plan.docx".to_owned(),
-            }],
+            files: vec![
+                FileInfo {
+                    file_id: Some(RICH_FILE.to_owned()),
+                    name: "Plan.docx".to_owned(),
+                    size: None,
+                    file_type: Some("word".to_owned()),
+                    link: "https://example.sharepoint.com/Plan.docx".to_owned(),
+                },
+                FileInfo {
+                    file_id: Some(RICH_PICTURE_FILE.to_owned()),
+                    name: "cat.png".to_owned(),
+                    size: None,
+                    file_type: Some("image".to_owned()),
+                    link: "https://example.sharepoint.com/cat.png".to_owned(),
+                },
+            ],
             quote: Some(QuoteInfo {
                 message_id: "m1".to_owned(),
                 sender: Some("Ada Example".to_owned()),
@@ -120,6 +152,36 @@ impl TeamsSource for FakeSource {
                 alt: Some("dancing cat".to_owned()),
                 width: 1,
                 height: 1,
+            })
+        })
+    }
+
+    fn file<'a>(
+        &'a self,
+        _message: &'a MessageRecord,
+        file_id: &'a str,
+        _max_edge: u32,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async move {
+            if let Some(change) = self.during_download.lock().unwrap().take() {
+                change();
+            }
+            let picture = file_id == RICH_PICTURE_FILE;
+            let path = self
+                .files
+                .path()
+                .join(if picture { "cat.png" } else { "Plan.docx" });
+            std::fs::write(&path, b"budget").unwrap();
+            Ok(SavedFile {
+                path,
+                size: 6,
+                text: (!picture).then(|| "budget".to_owned()),
+                picture: picture.then(|| FilePicture {
+                    bytes: PIXEL_PNG.to_vec(),
+                    mime_type: "image/png".to_owned(),
+                    width: 1,
+                    height: 1,
+                }),
             })
         })
     }
@@ -173,28 +235,134 @@ impl TeamsSource for FakeSource {
         markdown.to_owned()
     }
 
-    fn refresh_recent(&self, _conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
+        let store = self.store.clone();
+        Box::pin(async move {
+            for id in conversation_ids {
+                if id == UNREACHABLE_CHAT {
+                    return Err(SourceError::Failed("no network".to_owned()));
+                }
+                if id == "19:user_other@unq.gbl.spaces"
+                    || id == "19:selected_uncached@unq.gbl.spaces"
+                {
+                    let chat = ChatRecord {
+                        id: id.clone(),
+                        title: "Refreshed DM".to_owned(),
+                        kind: "oneOnOne".to_owned(),
+                        ..ChatRecord::default()
+                    };
+                    let msg = MessageRecord {
+                        conversation_id: id,
+                        message_id: "m-refreshed".to_owned(),
+                        sender_id: Some("user-other".to_owned()),
+                        sender_name: Some("Other".to_owned()),
+                        body_html: "older dm message".to_owned(),
+                        created_at: Utc::now(),
+                        ..MessageRecord::default()
+                    };
+                    store.upsert_chats(&[chat]).unwrap();
+                    store.upsert_messages(&[msg]).unwrap();
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            if conversation_id == SILENT_CHAT {
+                return Ok(());
+            }
+            let mut pages = self.older_pages.lock().unwrap();
+            let (oldest, messages) = pages.pop_front().ok_or(SourceError::NotConnected)?;
+            self.store.upsert_messages(&messages).unwrap();
+            let state = SyncState {
+                oldest_loaded: Some(oldest),
+                has_more: !pages.is_empty(),
+                ..SyncState::default()
+            };
+            self.store.set_sync_state(&conversation_id, &state).unwrap();
+            Ok(())
+        })
     }
 
     fn reaction_supported(&self, emoji: &str) -> bool {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
-    fn calendar(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> SourceFuture<'_, Vec<Meeting>> {
-        let meeting = Meeting {
-            title: "Sprint review".to_owned(),
-            start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
-            end: Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap(),
+    fn calendar(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        include_details: bool,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        let meeting_on = |day: u32, title: &str, hour: u32, chat_id: &str| Meeting {
+            title: title.to_owned(),
+            start: Utc.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, day, hour + 1, 0, 0).unwrap(),
             all_day: false,
             organizer: Some("Ada Example".to_owned()),
             join_url: Some("https://teams.example/join".to_owned()),
-            meeting_chat_id: Some(MEETING_CHAT.to_owned()),
+            meeting_chat_id: Some(chat_id.to_owned()),
+            has_transcript: None,
+            recording_id: None,
+            id: None,
+            ical_uid: None,
+            event_type: None,
+            series: None,
+            series_master_id: None,
+            is_series_master: None,
+            cancelled: None,
+            last_modified: None,
+            time_zone: None,
+            show_as: None,
+            sensitivity: None,
+            location: None,
+            description: None,
+            attendees: Vec::new(),
         };
+        let meeting = |title: &str, hour: u32, chat_id: &str| meeting_on(7, title, hour, chat_id);
+        let meeting_between = |day: u32, title: &str, from: (u32, u32), to: (u32, u32)| Meeting {
+            start: Utc
+                .with_ymd_and_hms(2026, 10, day, from.0, from.1, 0)
+                .unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, day, to.0, to.1, 0).unwrap(),
+            ..meeting_on(day, title, 9, MEETING_CHAT)
+        };
+        let meetings = vec![
+            meeting("Sprint review", 9, MEETING_CHAT),
+            meeting("Live sync", 11, LIVE_MEETING_CHAT),
+            meeting("Board meeting", 13, HIDDEN_MEETING_CHAT),
+            // Two occurrences of one recurring meeting on the same day share its chat.
+            meeting_on(8, "Sprint review", 9, MEETING_CHAT),
+            meeting_on(8, "Sprint review", 14, MEETING_CHAT),
+            // Back to back: the first one's recording becomes ready during the second.
+            meeting_on(12, "Sprint review", 9, MEETING_CHAT),
+            meeting_on(12, "Sprint review", 10, MEETING_CHAT),
+            meeting_on(12, "Kickoff", 13, NEW_MEETING_CHAT),
+            // A short occurrence, then a long one that starts five minutes after it ends.
+            meeting_between(14, "Sprint review", (9, 30), (10, 25)),
+            meeting_between(14, "Sprint review workshop", (10, 30), (18, 0)),
+            // A long occurrence that began more than the reach before the next one.
+            meeting_between(15, "Sprint review marathon", (0, 0), (9, 25)),
+            meeting_between(15, "Sprint review", (9, 30), (10, 30)),
+            // The next occurrence starts exactly the reach (6 h 30) after this one ends.
+            meeting_on(16, "Sprint review", 9, MEETING_CHAT),
+            meeting_between(16, "Sprint review late", (16, 30), (17, 30)),
+        ];
+        let too_wide = self.calendar_limit.is_some_and(|limit| end - start > limit);
         Box::pin(async move {
-            Ok(vec![meeting]
+            if too_wide {
+                return Err(SourceError::Failed("calendar interval too long".to_owned()));
+            }
+            Ok(meetings
                 .into_iter()
-                .filter(|meeting| meeting.start >= start && meeting.start < end)
+                // Like the Teams calendar view: every meeting that overlaps the interval.
+                .filter(|meeting| meeting.start < end && meeting.end > start)
+                .map(|meeting| match include_details {
+                    true => with_details(meeting),
+                    false => meeting,
+                })
                 .collect())
         })
     }
@@ -237,6 +405,7 @@ impl TeamsSource for FakeSource {
                 ));
             }
             Ok(Transcript {
+                recording_url: Some(recording_url("r1")),
                 recording_name: Some("Sprint review".to_owned()),
                 created_at: None,
                 turns: vec![TranscriptTurn {
@@ -248,12 +417,65 @@ impl TeamsSource for FakeSource {
             })
         })
     }
+
+    fn recording_transcript<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+        recording: SavedRecording,
+    ) -> SourceFuture<'a, Transcript> {
+        Box::pin(async move {
+            if recording.message_id.starts_with("gone") {
+                return Err(SourceError::Failed(
+                    "no access to the recording or its transcript".to_owned(),
+                ));
+            }
+            Ok(Transcript {
+                recording_url: Some(recording.url),
+                recording_name: recording.name,
+                // Transcripts are often created a day after the recording.
+                created_at: Some("2026-10-01T09:00:00Z".to_owned()),
+                turns: vec![TranscriptTurn {
+                    speaker: "Ada Example".to_owned(),
+                    start_seconds: 0.0,
+                    end_seconds: 1.0,
+                    text: format!("Recording {}", recording.message_id),
+                }],
+            })
+        })
+    }
+}
+
+fn with_details(meeting: Meeting) -> Meeting {
+    Meeting {
+        id: Some("evt-sprint".to_owned()),
+        ical_uid: Some("uid-sprint".to_owned()),
+        event_type: Some("occurrence".to_owned()),
+        series: Some(true),
+        series_master_id: Some("evt-sprint-master".to_owned()),
+        is_series_master: Some(false),
+        cancelled: Some(false),
+        last_modified: Some(Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap()),
+        time_zone: Some("Europe/Zurich".to_owned()),
+        show_as: Some("busy".to_owned()),
+        sensitivity: Some("private".to_owned()),
+        location: Some("Room A".to_owned()),
+        description: Some("Sprint agenda".to_owned()),
+        attendees: vec![MeetingAttendee {
+            name: "Ada Example".to_owned(),
+            address: Some("ada@example.com".to_owned()),
+            response: "accepted".to_owned(),
+            required: true,
+        }],
+        ..meeting
+    }
 }
 
 struct Harness {
     store: Arc<Store>,
+    older_pages: OlderPages,
     hub: Arc<AgentHub>,
     server: ServerHandle,
+    during_download: DuringDownload,
 }
 
 impl Harness {
@@ -262,6 +484,25 @@ impl Harness {
     }
 
     async fn start_with(write: bool, calendar: bool, transcripts: bool) -> Harness {
+        Harness::start_limited(write, calendar, false, transcripts, None).await
+    }
+
+    async fn start_with_details(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+    ) -> Harness {
+        Harness::start_limited(write, calendar, calendar_details, transcripts, None).await
+    }
+
+    async fn start_limited(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+        calendar_limit: Option<chrono::Duration>,
+    ) -> Harness {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let policy = AgentPolicy {
@@ -270,26 +511,40 @@ impl Harness {
                 ALLOWED_CHAT.to_owned(),
                 MEETING_CHAT.to_owned(),
                 LIVE_MEETING_CHAT.to_owned(),
+                NEW_MEETING_CHAT.to_owned(),
             ])),
             channels: Access::Selected(BTreeSet::from([CHANNEL.to_owned()])),
             write,
             calendar,
+            calendar_details,
             transcripts,
             ..AgentPolicy::default()
         };
         let (ui, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), policy, ui);
+        let older_pages = OlderPages::default();
+        let during_download = DuringDownload::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
                 store: store.clone(),
+                older_pages: older_pages.clone(),
+                calendar_limit,
+                files: tempfile::tempdir().unwrap(),
+                during_download: during_download.clone(),
             }),
             0,
             TOKEN.to_owned(),
         )
         .await
         .unwrap();
-        Harness { store, hub, server }
+        Harness {
+            store,
+            older_pages,
+            hub,
+            server,
+            during_download,
+        }
     }
 
     fn url(&self) -> String {
@@ -413,6 +668,115 @@ fn seed(store: &Store) {
         .unwrap();
 }
 
+/// The finished recordings the transcript tests read. Kept out of `seed` so the other tests
+/// see only chat messages.
+fn store_recordings(store: &Store, recordings: &[MessageRecord]) {
+    store.upsert_messages(recordings).unwrap();
+}
+
+fn seed_recordings(store: &Store) {
+    store
+        .upsert_messages(&[
+            recording_event(
+                MEETING_CHAT,
+                "r1",
+                Utc.with_ymd_and_hms(2026, 10, 7, 10, 20, 0).unwrap(),
+            ),
+            recording_event(
+                MEETING_CHAT,
+                "r0",
+                Utc.with_ymd_and_hms(2026, 9, 30, 10, 20, 0).unwrap(),
+            ),
+            // Began at 8:35, before the scheduled start.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "a0",
+                Utc.with_ymd_and_hms(2026, 10, 8, 8, 50, 0).unwrap(),
+                900,
+            ),
+            // Began at 9:10 in the first back-to-back occurrence, ready during the second.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "b0",
+                Utc.with_ymd_and_hms(2026, 10, 12, 10, 5, 0).unwrap(),
+                3300,
+            ),
+            // Began at 9:45, still in the first one, close to the second one's start.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "b1",
+                Utc.with_ymd_and_hms(2026, 10, 12, 10, 50, 0).unwrap(),
+                3900,
+            ),
+            recording_event(
+                MEETING_CHAT,
+                "a2",
+                Utc.with_ymd_and_hms(2026, 10, 8, 14, 40, 0).unwrap(),
+            ),
+            recording_event(
+                LIVE_MEETING_CHAT,
+                "gone1",
+                Utc.with_ymd_and_hms(2026, 9, 23, 11, 50, 0).unwrap(),
+            ),
+            recording_event(
+                LIVE_MEETING_CHAT,
+                "r2",
+                Utc.with_ymd_and_hms(2026, 9, 30, 11, 50, 0).unwrap(),
+            ),
+            recording_event(
+                HIDDEN_MEETING_CHAT,
+                "r3",
+                Utc.with_ymd_and_hms(2026, 10, 7, 13, 50, 0).unwrap(),
+            ),
+        ])
+        .unwrap();
+}
+
+fn recording_url(message_id: &str) -> String {
+    format!("https://contoso.sharepoint.com/{message_id}.mp4")
+}
+
+/// A stored "Recording is ready" event, as the engine saves it.
+fn recording_event(conversation_id: &str, message_id: &str, at: DateTime<Utc>) -> MessageRecord {
+    recording_event_lasting(conversation_id, message_id, at, 3600)
+}
+
+/// A recording that became ready at `at`, after `seconds` of recording.
+fn recording_event_lasting(
+    conversation_id: &str,
+    message_id: &str,
+    at: DateTime<Utc>,
+    seconds: u64,
+) -> MessageRecord {
+    MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.to_owned(),
+        created_at: at,
+        attachments_json: "[]".to_owned(),
+        reactions_json: "[]".to_owned(),
+        mentions_json: "[]".to_owned(),
+        links_json: "[]".to_owned(),
+        call_event_json: Some(
+            json!({
+                "phase": "RecordingSaved",
+                "call_type": "Meeting",
+                "call_id": "call-1",
+                "duration_seconds": seconds,
+                "initiator_id": null,
+                "initiator_name": null,
+                "participant_ids": [],
+                "recording": {
+                    "name": "Sprint review-20261007_102000-Meeting Recording.mp4",
+                    "url": recording_url(message_id),
+                    "organizer_id": null
+                }
+            })
+            .to_string(),
+        ),
+        ..MessageRecord::default()
+    }
+}
+
 async fn call(
     client: &RunningService<rmcp::RoleClient, ClientConfig>,
     tool: &'static str,
@@ -468,7 +832,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
+async fn lists_all_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -509,6 +873,7 @@ async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
             "delete_message",
             "edit_message",
             "find_availability",
+            "get_file",
             "get_image",
             "get_transcript",
             "list_channels",
@@ -702,6 +1067,145 @@ async fn skills_extension_is_declared_in_discover_with_cacheable_results() {
 }
 
 #[tokio::test]
+async fn serves_mcp_events_poll_subscriptions() {
+    let harness = Harness::start(false).await;
+    let client = harness.discovery_client().await;
+
+    let info = client.peer_info().unwrap();
+    assert_eq!(
+        info.capabilities
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("io.modelcontextprotocol/events"),
+        Some(&serde_json::Map::new())
+    );
+
+    let listed = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap();
+    let rmcp::model::ServerResult::CustomResult(listed) = listed else {
+        panic!("expected custom result");
+    };
+    assert_eq!(listed.0["resultType"], "complete");
+    let types = listed.0["events"].as_array().unwrap();
+    let received = types
+        .iter()
+        .find(|event| event["name"] == "teams.message_received")
+        .expect("message event type");
+    assert_eq!(received["delivery"], json!(["poll"]));
+    assert_eq!(received["inputSchema"]["type"], "object");
+    assert_eq!(received["payloadSchema"]["type"], "object");
+
+    let start = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({"name": "teams.message_received", "cursor": null})),
+        )))
+        .await
+        .unwrap();
+    let rmcp::model::ServerResult::CustomResult(start) = start else {
+        panic!("expected custom result");
+    };
+    assert_eq!(start.0["resultType"], "complete");
+    assert!(start.0["events"].as_array().unwrap().is_empty());
+    let cursor = start.0["cursor"].as_str().unwrap().to_owned();
+
+    harness.hub.message_arrived(
+        ALLOWED_CHAT,
+        "m-event",
+        false,
+        Utc::now(),
+        Some("Ada Example".to_owned()),
+        "hello event",
+    );
+    harness.hub.message_arrived(
+        HIDDEN_CHAT,
+        "m-hidden",
+        false,
+        Utc::now(),
+        Some("Bob Sample".to_owned()),
+        "secret event",
+    );
+    let polled = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({"name": "teams.message_received", "cursor": cursor})),
+        )))
+        .await
+        .unwrap();
+    let rmcp::model::ServerResult::CustomResult(polled) = polled else {
+        panic!("expected custom result");
+    };
+    let events = polled.0["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["name"], "teams.message_received");
+    assert_eq!(events[0]["data"]["conversation_id"], ALLOWED_CHAT);
+    assert_eq!(events[0]["data"]["message_id"], "m-event");
+    assert_eq!(events[0]["data"]["preview"], "hello event");
+    assert_eq!(polled.0["hasMore"], false);
+    assert!(events[0].get("cursor").is_none());
+
+    let forbidden = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({
+                "name": "teams.message_received",
+                "arguments": {"conversation_id": HIDDEN_CHAT},
+                "cursor": polled.0["cursor"]
+            })),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = forbidden else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode(-32024));
+
+    let missing = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({"name": "teams.missing", "cursor": polled.0["cursor"]})),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = missing else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode(-32023));
+
+    let unknown = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/unknown",
+            None,
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = unknown else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
+
+    let legacy = harness.client().await;
+    assert!(legacy.peer_info().unwrap().protocol_version < ProtocolVersion::V_2026_07_28);
+    let legacy_list = legacy
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = legacy_list else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
+}
+
+#[tokio::test]
 async fn rejects_missing_token_bad_host_and_serves_healthz() {
     let harness = Harness::start(true).await;
     let addr = harness.server.addr;
@@ -752,6 +1256,223 @@ async fn lists_only_allowed_conversations() {
 }
 
 #[tokio::test]
+async fn read_messages_loads_a_known_chat_without_messages() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let chat = |id: &str| ChatRecord {
+        id: id.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        ..ChatRecord::default()
+    };
+    let loaded = "19:user_other@unq.gbl.spaces";
+    let chats = [chat(loaded), chat(UNREACHABLE_CHAT)];
+    harness.store.upsert_chats(&chats).unwrap();
+    let read =
+        async |id: &str| call(&client, "read_messages", json!({"conversation_id": id})).await;
+
+    let (is_error, text) = read(loaded).await;
+    assert!(is_error && text.contains("not allowed"), "{text}");
+    assert!(harness.store.messages(loaded, None, 1).unwrap().is_empty());
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    });
+    let (is_error, text) = read(loaded).await;
+    assert!(!is_error && text.contains("older dm message"), "{text}");
+
+    // Also the second time, an empty list would look like a chat without messages.
+    for _ in 0..2 {
+        let (is_error, text) = read(UNREACHABLE_CHAT).await;
+        assert!(is_error && text.contains("no network"), "{text}");
+    }
+}
+
+const LONG_CHAT: &str = "19:long@thread.v2";
+/// A chat for which Teams returns nothing older, without saying that it is complete.
+const SILENT_CHAT: &str = "19:user_silent@unq.gbl.spaces";
+
+fn minute(minute: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 10, 1, 9, minute, 0).unwrap()
+}
+
+fn long_chat_message(at: u32) -> MessageRecord {
+    MessageRecord {
+        conversation_id: LONG_CHAT.to_owned(),
+        message_id: format!("m{at}"),
+        created_at: minute(at),
+        body_html: format!("message {at}"),
+        ..MessageRecord::default()
+    }
+}
+
+/// Messages 10 to 12 are cached, and 1 from before the gap. Teams has the pages of 2 to 9.
+async fn harness_with_a_long_chat(allowed: Access) -> Harness {
+    let harness = Harness::start(true).await;
+    let chat = ChatRecord {
+        id: LONG_CHAT.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let cached = [1, 10, 11, 12].map(long_chat_message);
+    harness.store.upsert_messages(&cached).unwrap();
+    let state = SyncState {
+        oldest_loaded: Some(minute(10)),
+        has_more: true,
+        ..SyncState::default()
+    };
+    harness.store.set_sync_state(LONG_CHAT, &state).unwrap();
+    let mut only_deleted = [6, 5].map(long_chat_message);
+    for message in &mut only_deleted {
+        message.deleted = true;
+    }
+    *harness.older_pages.lock().unwrap() = VecDeque::from([
+        (minute(7), [9, 8, 7].map(long_chat_message).into()),
+        (minute(5), only_deleted.into()),
+        // Nothing to show on this page, only events.
+        (minute(4), Vec::new()),
+        (minute(0), [3, 2].map(long_chat_message).into()),
+    ]);
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: allowed,
+        ..AgentPolicy::default()
+    });
+    harness
+}
+
+async fn read_long_chat(harness: &Harness, limit: usize, before: &Value) -> (bool, String) {
+    let client = harness.client().await;
+    let arguments = json!({
+        "conversation_id": LONG_CHAT,
+        "limit": limit,
+        "before_message_id": before,
+    });
+    call(&client, "read_messages", arguments).await
+}
+
+#[tokio::test]
+async fn read_messages_goes_back_to_the_first_message_without_a_gap() {
+    for limit in [1, 2, 3, 5, 200] {
+        let harness = harness_with_a_long_chat(Access::All).await;
+        let mut read = Vec::new();
+        let mut before = Value::Null;
+        for _ in 0..20 {
+            let (is_error, page) = read_long_chat(&harness, limit, &before).await;
+            assert!(!is_error, "{page}");
+            let page: Value = serde_json::from_str(&page).unwrap();
+            let messages = page["messages"].as_array().unwrap();
+            let ids = messages.iter().rev().map(|message| &message["message_id"]);
+            read.extend(ids.map(|id| id.as_str().unwrap().to_owned()));
+            before = page["next_before_message_id"].clone();
+            if before.is_null() {
+                break;
+            }
+        }
+        let expected = [12, 11, 10, 9, 8, 7, 3, 2, 1].map(|at| format!("m{at}"));
+        assert_eq!(read, expected, "limit {limit}");
+        assert!(before.is_null(), "limit {limit}");
+    }
+}
+
+#[tokio::test]
+async fn read_messages_keeps_the_cached_part_when_teams_is_out_of_reach() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    harness.older_pages.lock().unwrap().clear();
+    let (is_error, page) = read_long_chat(&harness, 30, &Value::Null).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(page["next_before_message_id"], "m10");
+
+    let (is_error, text) = read_long_chat(&harness, 30, &json!("m10")).await;
+    assert!(is_error && text.contains("not connected"), "{text}");
+}
+
+#[tokio::test]
+async fn read_messages_says_when_an_old_message_is_before_a_gap() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let more = [2, 3].map(long_chat_message);
+    harness.store.upsert_messages(&more).unwrap();
+    let (is_error, page) = read_long_chat(&harness, 30, &json!("m3")).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(page["may_have_gaps"], true);
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 4, "no load");
+
+    // With nothing cached there, the gap is filled first.
+    let (is_error, page) = read_long_chat(&harness, 30, &json!("m1")).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["next_before_message_id"], Value::Null);
+    assert!(harness.older_pages.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn read_messages_never_sends_an_agent_in_circles() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let client = harness.client().await;
+    let chat = ChatRecord {
+        id: SILENT_CHAT.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let new_chat = json!({"conversation_id": SILENT_CHAT});
+    let (is_error, page) = call(&client, "read_messages", new_chat).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"], json!([]));
+    assert_eq!(page["next_before_message_id"], Value::Null);
+
+    let only = MessageRecord {
+        conversation_id: SILENT_CHAT.to_owned(),
+        ..long_chat_message(1)
+    };
+    harness.store.upsert_messages(&[only]).unwrap();
+    let older = json!({"conversation_id": SILENT_CHAT, "before_message_id": "m1"});
+    let (is_error, text) = call(&client, "read_messages", older).await;
+    assert!(is_error && text.contains("no older messages"), "{text}");
+}
+
+#[tokio::test]
+async fn read_messages_does_not_call_many_pages_of_events_the_end() {
+    let harness = harness_with_a_long_chat(Access::All).await;
+    let quiet = "19:quiet@thread.v2";
+    let chat = ChatRecord {
+        id: quiet.to_owned(),
+        kind: "group".to_owned(),
+        ..ChatRecord::default()
+    };
+    harness.store.upsert_chats(&[chat]).unwrap();
+    let message = MessageRecord {
+        conversation_id: quiet.to_owned(),
+        ..long_chat_message(1)
+    };
+    let events = (2..12).rev().map(|at| (minute(at), Vec::new()));
+    *harness.older_pages.lock().unwrap() = events.chain([(minute(0), vec![message])]).collect();
+    let client = harness.client().await;
+    let newest = json!({"conversation_id": quiet});
+    let (is_error, text) = call(&client, "read_messages", newest.clone()).await;
+    assert!(is_error && text.contains("try again"), "{text}");
+    let (is_error, page) = call(&client, "read_messages", newest).await;
+    assert!(!is_error, "{page}");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["messages"][0]["message_id"], "m1");
+    assert_eq!(page["next_before_message_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn read_messages_loads_nothing_for_a_chat_that_is_not_allowed() {
+    let harness = harness_with_a_long_chat(Access::Selected(BTreeSet::new())).await;
+    let (is_error, text) = read_long_chat(&harness, 30, &Value::Null).await;
+    assert!(is_error && text.contains("not allowed"), "{text}");
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
 async fn read_messages_respects_scope_and_paging() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
@@ -774,6 +1495,65 @@ async fn read_messages_respects_scope_and_paging() {
     .await;
     assert!(is_error);
     assert_eq!(unknown, text);
+
+    let (is_error, selected_dm) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_other@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(selected_dm, text);
+
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::Selected(BTreeSet::from([
+            "19:selected_uncached@unq.gbl.spaces".to_owned()
+        ])),
+        ..AgentPolicy::default()
+    });
+    let (is_error, selected_uncached) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:selected_uncached@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(!is_error, "{selected_uncached}");
+    let selected_uncached: Value = serde_json::from_str(&selected_uncached).unwrap();
+    assert_eq!(selected_uncached["messages"][0]["text"], "older dm message");
+
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    });
+    let (is_error, uncached_dm) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_other@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(!is_error, "{uncached_dm}");
+    let uncached_dm: Value = serde_json::from_str(&uncached_dm).unwrap();
+    assert_eq!(uncached_dm["messages"][0]["text"], "older dm message");
+
+    let (is_error, not_loaded) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_gone@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(not_loaded.contains("could not be loaded"), "{not_loaded}");
+
+    let (is_error, uncached_group) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:nope@thread.v2"}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(uncached_group, text);
 
     let (is_error, body) = call(
         &client,
@@ -970,7 +1750,7 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "app-run".to_owned(),
-            None,
+            AppSession::default(),
         )]));
     harness.hub.grant_free_writing(
         ALLOWED_CHAT,
@@ -1001,11 +1781,16 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
 #[tokio::test]
 async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     let harness = Harness::start(true).await;
+    let wakeable = AppSession {
+        can_be_woken: true,
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), None),
-            ("second".to_owned(), None),
+            ("first".to_owned(), wakeable.clone()),
+            ("second".to_owned(), wakeable),
+            ("no-resume".to_owned(), AppSession::default()),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))
@@ -1022,6 +1807,14 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
         let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
         assert!(error, "{body}");
     }
+    let no_resume = harness
+        .client_with_token(&harness.hub.session_token("no-resume"))
+        .await;
+    for session in ["no-resume", "first"] {
+        let (error, body) = call(&no_resume, "schedule_wakeup", args(session, "check")).await;
+        assert!(error, "{body}");
+        assert!(body.contains("can't be woken"), "{body}");
+    }
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");
     assert!(body.contains("prompt"), "{body}");
@@ -1030,11 +1823,15 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
 #[tokio::test]
 async fn a_claimed_session_id_never_borrows_another_runs_window() {
     let harness = Harness::start(true).await;
+    let claude = AppSession {
+        agent: Some("claude".to_owned()),
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), Some("claude".to_owned())),
-            ("second".to_owned(), Some("claude".to_owned())),
+            ("first".to_owned(), claude.clone()),
+            ("second".to_owned(), claude),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))
@@ -1109,7 +1906,13 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
     let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui);
     let result = mcp::start(
         hub,
-        Arc::new(FakeSource { store }),
+        Arc::new(FakeSource {
+            store,
+            older_pages: OlderPages::default(),
+            calendar_limit: None,
+            files: tempfile::tempdir().unwrap(),
+            during_download: DuringDownload::default(),
+        }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
     )
@@ -1170,8 +1973,331 @@ async fn list_meetings_returns_the_window() {
 }
 
 #[tokio::test]
+async fn list_meetings_flags_meetings_with_a_finished_recording() {
+    let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
+    let harness = Harness::start_with(true, true, true).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(&client, "list_meetings", window.clone()).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["has_transcript"], true);
+    assert_eq!(body["meetings"][0]["recording_id"], "r1");
+    // Only an older occurrence of the live sync was recorded.
+    assert_eq!(body["meetings"][1]["has_transcript"], false);
+    assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    // A recorded meeting whose chat the user did not allow tells nothing.
+    assert_eq!(body["meetings"][2]["has_transcript"], Value::Null);
+    assert_eq!(body["meetings"][2]["recording_id"], Value::Null);
+
+    // Each occurrence of the recurring meeting keeps its own recording, including the one
+    // that finished before the scheduled start.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-08T00:00:00Z", "end": "2026-10-09T00:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["recording_id"], "a0");
+    assert_eq!(body["meetings"][1]["recording_id"], "a2");
+
+    // The afternoon occurrence still owns its recording when the window stops before it.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-08T00:00:00Z", "end": "2026-10-08T12:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["recording_id"], "a0");
+
+    // A recording belongs to the occurrence it began in, not the one it became ready in.
+    // An allowed meeting chat that is not cached yet has no transcript, not "not checked".
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-12T00:00:00Z", "end": "2026-10-13T00:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["recording_id"], "b1");
+    assert_eq!(body["meetings"][1]["has_transcript"], false);
+    assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    assert_eq!(body["meetings"][2]["has_transcript"], false);
+
+    // Listed alone, the second occurrence still leaves the first one's recording alone.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-12T10:00:00Z", "end": "2026-10-12T11:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+
+    // has_transcript false for an allowed chat that is not cached yet: get_transcript can try.
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": NEW_MEETING_CHAT}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(body.contains("no finished recording"), "{body}");
+
+    let harness = Harness::start_with(true, true, false).await;
+    let client = harness.client().await;
+    let (_, body) = call(&client, "list_meetings", window).await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["has_transcript"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_recording_announced_late_stays_with_the_meeting_it_began_in() {
+    // Began at 9:59 in the first of two back-to-back occurrences, half an hour long, but ready
+    // only at 10:32: ready time minus length is 10:02, in the second one.
+    let ready = recording_event_lasting(
+        MEETING_CHAT,
+        "late",
+        Utc.with_ymd_and_hms(2026, 10, 12, 10, 32, 0).unwrap(),
+        1800,
+    );
+    let mut began = ready.clone();
+    began.message_id = "late-start".to_owned();
+    began.created_at = Utc.with_ymd_and_hms(2026, 10, 12, 9, 59, 0).unwrap();
+    began.call_event_json = began
+        .call_event_json
+        .map(|event| event.replace("RecordingSaved", "RecordingStarted"));
+    for (recordings, first) in [
+        (vec![began, ready.clone()], json!("late")),
+        // Without the start event it cannot be told which one it belongs to.
+        (vec![ready], Value::Null),
+    ] {
+        let harness = Harness::start_with(true, true, true).await;
+        store_recordings(&harness.store, &recordings);
+        let client = harness.client().await;
+        let (is_error, body) = call(
+            &client,
+            "list_meetings",
+            json!({"start": "2026-10-12T00:00:00Z", "end": "2026-10-13T00:00:00Z"}),
+        )
+        .await;
+        assert!(!is_error, "{body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["meetings"][0]["recording_id"], first);
+        assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn list_meetings_reads_neighbours_from_the_start_of_a_meeting_that_began_earlier() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 10:10 in the short occurrence, twenty minutes before the long one.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "e0",
+            Utc.with_ymd_and_hms(2026, 10, 14, 10, 20, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    // The window starts more than the reach after the short occurrence: it is read anyway,
+    // from the long meeting's own start, and keeps its recording.
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-14T17:00:00Z", "end": "2026-10-14T18:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["title"], "Sprint review workshop");
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+    assert_eq!(body["meetings"][0]["recording_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn list_meetings_sees_a_neighbour_that_began_before_the_read() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 9:20, in the long occurrence, ten minutes before the next one.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "m0",
+            Utc.with_ymd_and_hms(2026, 10, 15, 9, 30, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    // The read starts at 3:00, after the long occurrence began: the calendar still returns it
+    // because it overlaps, so the recording stays with it.
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-15T09:30:00Z", "end": "2026-10-15T10:30:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["title"], "Sprint review");
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+}
+
+#[tokio::test]
+async fn list_meetings_sees_a_neighbour_that_starts_exactly_at_the_reach() {
+    let harness = Harness::start_with(true, true, true).await;
+    let ready = recording_event_lasting(
+        MEETING_CHAT,
+        "b0",
+        Utc.with_ymd_and_hms(2026, 10, 16, 16, 10, 0).unwrap(),
+        600,
+    );
+    // Without its start event a recording this close to two meetings has no sure owner.
+    let mut began = ready.clone();
+    began.message_id = "b0-start".to_owned();
+    began.created_at = Utc.with_ymd_and_hms(2026, 10, 16, 16, 0, 0).unwrap();
+    began.call_event_json = began
+        .call_event_json
+        .map(|event| event.replace("RecordingSaved", "RecordingStarted"));
+    store_recordings(
+        &harness.store,
+        // Began at 16:00: six hours after the first occurrence ended, thirty minutes before the
+        // next one starts. Both bounds count, and the occurrence about to start wins.
+        &[began, ready],
+    );
+    let client = harness.client().await;
+    let owner = |body: &str| {
+        let body: Value = serde_json::from_str(body).unwrap();
+        body["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|meeting| meeting["recording_id"] == "b0")
+            .map(|meeting| meeting["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // The window ends with the first occurrence: the next one starts right after the reach.
+    let (is_error, narrow) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-16T09:00:00Z", "end": "2026-10-16T10:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{narrow}");
+    assert!(owner(&narrow).is_empty(), "{narrow}");
+    // A window with both gives the recording to the same occurrence.
+    let (is_error, wide) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-16T00:00:00Z", "end": "2026-10-17T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{wide}");
+    assert_eq!(owner(&wide), ["Sprint review late"], "{wide}");
+}
+
+#[tokio::test]
+async fn list_meetings_still_lists_the_window_when_the_wider_read_fails() {
+    let harness =
+        Harness::start_limited(true, true, false, true, Some(chrono::Duration::days(1))).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meetings = body["meetings"].as_array().unwrap();
+    assert_eq!(meetings.len(), 3);
+    // Listed, but not checked: the recordings could not be attributed.
+    for meeting in meetings {
+        assert_eq!(meeting["has_transcript"], Value::Null);
+        assert_eq!(meeting["recording_id"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn get_transcript_reads_the_recording_of_one_occurrence() {
+    let harness = Harness::start_with(true, true, true).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": MEETING_CHAT, "recording_id": "r0"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["turns"][0]["text"], "Recording r0");
+    assert_eq!(body["recording_id"], "r0");
+    assert_eq!(body["created_at"], "2026-09-30T10:20:00+00:00");
+
+    // A recording of another meeting chat, or a message that is no recording, is refused.
+    for recording_id in ["r2", "m1"] {
+        let (is_error, text) = call(
+            &client,
+            "get_transcript",
+            json!({"meeting_chat_id": MEETING_CHAT, "recording_id": recording_id}),
+        )
+        .await;
+        assert!(is_error);
+        assert!(text.contains("not a finished recording"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn list_meetings_shows_details_only_with_the_calendar_details_permission() {
+    let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
+    let basic = Harness::start_with_details(true, true, false, false).await;
+    let (is_error, body) = call(&basic.client().await, "list_meetings", window.clone()).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meeting = &body["meetings"][0];
+    assert_eq!(meeting["title"], "Sprint review");
+    assert!(meeting.get("ical_uid").is_none());
+    assert!(meeting.get("attendees").is_none());
+    assert!(meeting.get("description").is_none());
+
+    let detailed = Harness::start_with_details(true, true, true, false).await;
+    let (is_error, body) = call(&detailed.client().await, "list_meetings", window).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meeting = &body["meetings"][0];
+    assert_eq!(meeting["id"], "evt-sprint");
+    assert_eq!(meeting["ical_uid"], "uid-sprint");
+    assert_eq!(meeting["event_type"], "occurrence");
+    assert_eq!(meeting["series"], true);
+    assert_eq!(meeting["series_master_id"], "evt-sprint-master");
+    assert_eq!(meeting["is_series_master"], false);
+    assert_eq!(meeting["cancelled"], false);
+    assert_eq!(meeting["last_modified"], "2026-10-01T12:00:00Z");
+    assert_eq!(meeting["time_zone"], "Europe/Zurich");
+    assert_eq!(meeting["show_as"], "busy");
+    assert_eq!(meeting["sensitivity"], "private");
+    assert_eq!(meeting["location"], "Room A");
+    assert_eq!(meeting["description"], "Sprint agenda");
+    assert_eq!(meeting["attendees"][0]["name"], "Ada Example");
+    assert_eq!(meeting["attendees"][0]["address"], "ada@example.com");
+    assert_eq!(meeting["attendees"][0]["response"], "accepted");
+    assert_eq!(meeting["attendees"][0]["required"], true);
+}
+
+#[tokio::test]
 async fn get_transcript_returns_turns_and_live_captions() {
     let harness = Harness::start_with(true, false, true).await;
+    seed_recordings(&harness.store);
     let client = harness.client().await;
     let (is_error, body) = call(
         &client,
@@ -1183,6 +2309,9 @@ async fn get_transcript_returns_turns_and_live_captions() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["turns"][0]["text"], "Welcome everyone");
     assert!(body["live_captions"].as_array().unwrap().is_empty());
+    // The recording the source read, found by its link, dates the transcript.
+    assert_eq!(body["recording_id"], "r1");
+    assert_eq!(body["created_at"], "2026-10-07T10:20:00+00:00");
 
     let (is_error, text) = call(
         &client,
@@ -1215,6 +2344,28 @@ async fn get_transcript_returns_turns_and_live_captions() {
     assert!(body["turns"].as_array().unwrap().is_empty());
     assert_eq!(body["live_captions"][0]["speaker"], "Bo");
     assert_eq!(body["live_captions"][0]["text"], "Hi all");
+
+    // A chosen older recording comes without the captions of the meeting running now.
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": live_chat, "recording_id": "r2"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["recording_id"], "r2");
+    assert!(body["live_captions"].as_array().unwrap().is_empty());
+
+    // A chosen recording that cannot be read is an error, even while captions run.
+    let (is_error, text) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": live_chat, "recording_id": "gone1"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("no access"), "{text}");
 }
 
 #[tokio::test]
@@ -1286,6 +2437,7 @@ async fn read_messages_adds_rich_fields_only_where_present() {
     );
     assert_eq!(rich["files"][0]["name"], "Plan.docx");
     assert_eq!(rich["files"][0]["type"], "word");
+    assert_eq!(rich["files"][0]["file_id"], RICH_FILE);
     assert_eq!(rich["quote"]["message_id"], "m1");
     assert_eq!(rich["forwarded"][0]["sender"], "Cleo Example");
     assert_eq!(rich["forwarded"][0]["text"], "original words");
@@ -1399,6 +2551,120 @@ async fn get_image_refuses_foreign_hidden_and_unknown_targets() {
     .await;
     assert!(is_error);
     assert!(text.contains("unknown image_id"), "{text}");
+}
+
+#[tokio::test]
+async fn get_file_returns_the_path_and_the_content_that_fits() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let file = |file_id: &str| json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": file_id});
+    let result = call_raw(&client, "get_file", file(RICH_FILE)).await;
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(result.content.len(), 1);
+    let saved = json_of(&result.content[0].as_text().unwrap().text);
+    let path = std::path::Path::new(saved["path"].as_str().unwrap());
+    assert!(path.is_absolute());
+    assert_eq!(std::fs::read(path).unwrap(), b"budget");
+    assert_eq!(saved["name"], "Plan.docx");
+    assert_eq!(saved["size"], 6);
+    assert_eq!(saved["type"], "word");
+    assert_eq!(saved["text"], "budget");
+
+    let result = call_raw(&client, "get_file", file(RICH_PICTURE_FILE)).await;
+    let image = result.content[0].as_image().unwrap();
+    assert_eq!(image.mime_type, "image/png");
+    assert_eq!(STANDARD.decode(&image.data).unwrap(), PIXEL_PNG);
+    let saved = json_of(&result.content[1].as_text().unwrap().text);
+    assert_eq!(saved["name"], "cat.png");
+    assert_eq!(saved["width"], 1);
+    assert!(saved.get("text").is_none());
+}
+
+#[tokio::test]
+async fn get_file_refuses_foreign_hidden_deleted_and_unknown_targets() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let link = "https://example.sharepoint.com/Plan.docx";
+    for (conversation_id, message_id, file_id, expected) in [
+        (HIDDEN_CHAT, "m3", RICH_FILE, "not allowed"),
+        (HIDDEN_CHAT, RICH_MESSAGE, RICH_FILE, "not allowed"),
+        (ALLOWED_CHAT, "m3", RICH_FILE, "unknown message_id"),
+        (ALLOWED_CHAT, "m1", RICH_FILE, "unknown file_id"),
+        (ALLOWED_CHAT, RICH_MESSAGE, "F9", "unknown file_id"),
+        (ALLOWED_CHAT, RICH_MESSAGE, link, "unknown file_id"),
+    ] {
+        let (is_error, text) = call(
+            &client,
+            "get_file",
+            json!({"conversation_id": conversation_id, "message_id": message_id, "file_id": file_id}),
+        )
+        .await;
+        assert!(is_error);
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+
+    change_message(&harness.store, RICH_MESSAGE, |message| {
+        message.deleted = true;
+    });
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("unknown message_id"), "{text}");
+}
+
+fn change_message(store: &Store, message_id: &str, change: impl FnOnce(&mut MessageRecord)) {
+    let mut message = store
+        .messages_by_id(ALLOWED_CHAT, &[message_id.to_owned()])
+        .unwrap()
+        .remove(message_id)
+        .unwrap();
+    change(&mut message);
+    store.upsert_messages(&[message]).unwrap();
+}
+
+#[tokio::test]
+async fn get_file_gives_nothing_when_access_ends_during_the_download() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let hub = harness.hub.clone();
+    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(BTreeSet::new()),
+            ..hub.saved_policy()
+        });
+    }));
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("not allowed"), "{text}");
+}
+
+#[tokio::test]
+async fn get_file_gives_nothing_when_the_file_is_removed_during_the_download() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let store = harness.store.clone();
+    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+        change_message(&store, RICH_MESSAGE, |message| {
+            message.body_html = WITHDRAWN.to_owned();
+        });
+    }));
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("unknown file_id"), "{text}");
 }
 
 fn since_start_of_seed() -> Value {
@@ -1651,6 +2917,287 @@ async fn write_rejects_mentions_that_do_not_fit_the_text_or_the_chat() {
     .await;
     assert!(is_error);
     assert!(text.contains("not known in this conversation"), "{text}");
+}
+
+#[tokio::test]
+async fn write_accepts_documents_alone_or_alongside_text_and_images() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let files = ["notes.md", "report.pdf", "draft.docx", "data.xlsx"]
+        .map(|name| json!({"name": name, "data_base64": STANDARD.encode(name)}));
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "files": files}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(proposal.text.is_empty());
+    assert!(!proposal.direct);
+    assert_eq!(proposal.files.len(), 4);
+    assert_eq!(proposal.files[2].bytes.as_slice(), b"draft.docx");
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": CHANNEL, "subject":"Report","text":"Summary",
+            "images":[image_argument(&PIXEL_PNG, "image/png")], "files":[files[0]]}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let post = harness.hub.pending_proposal(CHANNEL).unwrap();
+    assert_eq!(post.files[0].name, "notes.md");
+    assert_eq!(post.images.len(), 1);
+    assert_eq!(post.subject.as_deref(), Some("Report"));
+}
+
+/// The folder as the app shows it: links followed, without the `\\\\?\\` of Windows.
+fn shown(path: &std::path::Path) -> String {
+    let real = std::fs::canonicalize(path).unwrap();
+    let real = real.to_str().unwrap();
+    real.strip_prefix(r"\\?\").unwrap_or(real).to_owned()
+}
+
+#[tokio::test]
+async fn a_file_on_this_computer_is_attached_by_its_path() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let (notes, report) = (path("Notas a\u{f1}o 2026.md"), path("report.pdf"));
+    std::fs::write(&notes, "# Reviewed").unwrap();
+    std::fs::write(&report, b"%PDF").unwrap();
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "files": [
+            {"path": notes}, {"path": report}, {"name": "inline.csv", "data_base64": "YQ=="},
+        ]}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    std::fs::write(&notes, "# Changed after the review").unwrap();
+    let files = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().files;
+    assert_eq!(files[0].name, "Notas a\u{f1}o 2026.md");
+    assert_eq!(files[0].path, Some(shown(std::path::Path::new(&notes))));
+    assert_eq!(files[0].bytes.as_slice(), b"# Reviewed");
+    assert_eq!(files[1].bytes.as_slice(), b"%PDF");
+    assert_eq!(files[2].path, None);
+}
+
+/// A link with a harmless name must not hide a private file from the review.
+#[tokio::test]
+async fn the_draft_names_the_real_file_behind_a_path() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let (private, docs) = (root.path().join("private"), root.path().join("docs"));
+    std::fs::create_dir(&private).unwrap();
+    let key = private.join("key.txt");
+    std::fs::write(&key, "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&private, &docs).unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&docs, &private])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut paths = vec![
+        docs.join("key.txt"),
+        private.join(".").join(".").join("key.txt"),
+        docs.join("..").join("private").join("key.txt"),
+    ];
+    if cfg!(windows) {
+        paths.push(format!(r"{}\.", key.display()).into());
+    }
+    #[cfg(unix)]
+    {
+        let notes = root.path().join("notes.md");
+        std::os::unix::fs::symlink(&key, &notes).unwrap();
+        paths.push(notes);
+    }
+    for path in paths {
+        let message = json!({"conversation_id": ALLOWED_CHAT, "files": [{"path": path}]});
+        let (error, body) = call(&client, "write_message", message).await;
+        assert!(!error, "{}: {body}", path.display());
+        let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+        assert_eq!(draft.files[0].name, "key.txt", "{}", path.display());
+        assert_eq!(draft.files[0].path, Some(shown(&key)), "{}", path.display());
+    }
+}
+
+#[tokio::test]
+async fn a_file_read_from_this_computer_always_waits_for_the_user() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let mut policy = harness.hub.saved_policy();
+    policy.review = false;
+    harness.hub.set_policy(policy);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), "private").unwrap();
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "hi", "files": [{"path": file.path()}]}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(result["state"], "pending");
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(!draft.direct);
+    let next = json!({"conversation_id": ALLOWED_CHAT, "text": "nothing is uploading"});
+    let (error, body) = call(&client, "write_message", next).await;
+    assert!(!error, "{body}");
+}
+
+#[tokio::test]
+async fn a_path_that_is_not_a_plain_local_file_is_refused() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name).to_str().unwrap().to_owned();
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(root.path().join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        path(name)
+    };
+    let (notes, same_name) = (write("notes.md", b"a"), write("other/Notes.MD", b"b"));
+    let empty = write("empty.md", b"");
+    let hidden = write("not\u{202e}es.md", b"a");
+    let large = write("large.bin", b"");
+    let sixteen_mebibytes = 16 * 1024 * 1024;
+    std::fs::File::options()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(sixteen_mebibytes + 1)
+        .unwrap();
+    let by_path = |path: &str| json!([{"path": path}]);
+    for (files, reason) in [
+        (by_path("notes.md"), "absolute path"),
+        (by_path(""), "absolute path"),
+        (by_path("notes.md"), "data_base64"),
+        (by_path(&hidden), "a name"),
+        (by_path(&path("missing.md")), "cannot be read"),
+        (by_path(&path("missing.md")), "data_base64"),
+        (by_path(&path("other")), "cannot be read"),
+        (by_path(&empty), "is empty"),
+        (by_path(&large), "exceed 16 MiB"),
+        (
+            json!([{"path": notes}, {"path": same_name}]),
+            "duplicate name",
+        ),
+        (
+            json!([{"path": notes, "name": "report.pdf"}]),
+            "either path",
+        ),
+        (
+            json!([{"path": notes, "data_base64": "YQ=="}]),
+            "either path",
+        ),
+        (json!([{"name": "notes.md"}]), "either path"),
+        (json!([{}]), "either path"),
+    ] {
+        let message = json!({"conversation_id": ALLOWED_CHAT, "files": files});
+        let text = write_error(&client, message).await;
+        assert!(text.contains(reason), "{files}: {text}");
+    }
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+}
+
+/// Opening a share would sign in to a server the agent picked.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_network_or_device_path_is_refused_unopened() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    for path in [
+        r"\\server\share\notes.md",
+        "//server/share/notes.md",
+        r"\\?\UNC\server\share\notes.md",
+        r"\\.\pipe\notes.md",
+        r"\notes.md",
+        r"C:notes.md",
+    ] {
+        let message = json!({"conversation_id": ALLOWED_CHAT, "files": [{"path": path}]});
+        let text = write_error(&client, message).await;
+        assert!(text.contains("absolute path"), "{path}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn documents_follow_the_existing_write_and_review_permissions() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let message =
+        json!({"conversation_id":ALLOWED_CHAT, "files":[{"name":"notes.md","data_base64":"YQ=="}]});
+    write_error(&client, message.clone()).await;
+    assert!(harness.store.pending_agent_proposals().unwrap().is_empty());
+    let mut policy = harness.hub.saved_policy();
+    policy.write = true;
+    policy.review = false;
+    harness.hub.set_policy(policy);
+    let (error, body) = call(&client, "write_message", message).await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(result["state"], "sending");
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().direct);
+}
+
+#[tokio::test]
+async fn a_message_after_a_file_waits_for_the_upload() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let file =
+        json!({"conversation_id":ALLOWED_CHAT, "files":[{"name":"notes.md","data_base64":"YQ=="}]});
+    let (error, body) = call(&client, "write_message", file).await;
+    assert!(!error, "{body}");
+    let uploading = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(harness.hub.begin_upload(&uploading));
+    let text = json!({"conversation_id":ALLOWED_CHAT, "text":"here it is"});
+    let refusal = write_error(&client, text.clone()).await;
+    assert!(refusal.contains("still uploading"), "{refusal}");
+    harness.hub.hold(&uploading.id);
+    let (error, body) = call(&client, "write_message", text).await;
+    assert!(!error, "{body}");
+}
+
+#[tokio::test]
+async fn invalid_files_do_not_replace_a_pending_message() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text":"keep me"}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let valid = json!({"name":"notes.md","data_base64":"YQ=="});
+    for files in [
+        vec![json!({"name":"../secret","data_base64":"YQ=="})],
+        vec![json!({"name":"C:\\secret","data_base64":"YQ=="})],
+        vec![json!({"name":"bad.md","data_base64":"?"})],
+        vec![json!({"name":"empty.md","data_base64":""})],
+        vec![valid.clone(), valid.clone()],
+        vec![valid.clone(); 5],
+    ] {
+        write_error(
+            &client,
+            json!({"conversation_id":ALLOWED_CHAT, "files":files}),
+        )
+        .await;
+    }
+    assert_eq!(
+        harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().text,
+        "keep me"
+    );
 }
 
 #[tokio::test]

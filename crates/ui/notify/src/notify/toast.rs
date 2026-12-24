@@ -44,6 +44,8 @@ pub struct ToastView {
     reaction_leave: Option<Task<()>>,
     reaction_pending: bool,
     reaction_failed: bool,
+    /// Drawn inside the main window: no window title or activation of its own.
+    embedded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,8 +95,14 @@ impl ToastView {
             reaction_leave: None,
             reaction_pending: false,
             reaction_failed: false,
+            embedded: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -118,7 +126,9 @@ impl ToastView {
 
     fn activate_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_reply(cx);
-        if let Some(native) = platform::native_handle(window) {
+        if !self.embedded
+            && let Some(native) = platform::native_handle(window)
+        {
             platform::set_activatable(native, true);
         }
     }
@@ -179,7 +189,7 @@ fn flat_button(
         .items_center()
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .hover(move |button| button.bg(hover_fill))
@@ -345,7 +355,7 @@ impl ToastView {
             .into_any_element();
         }
         div()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(model.time.clone())
             .into_any_element()
@@ -370,7 +380,7 @@ impl ToastView {
                 .child(symbol("image", 16., theme::text_muted()))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text())
                         .child(text.preview.clone()),
                 )
@@ -398,7 +408,7 @@ impl ToastView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
@@ -418,7 +428,7 @@ impl ToastView {
                     .gap(px(4.))
                     .items_center()
                     .h(px(16.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .children(subtitle_icon.map(|name| symbol(name, 14., theme::text_muted())))
                     .child(
@@ -728,7 +738,7 @@ impl ToastView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(label),
@@ -736,7 +746,7 @@ impl ToastView {
             .when(sent, |row| {
                 row.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(model.time.clone()),
                 )
@@ -780,7 +790,9 @@ impl Render for ToastView {
             .as_ref()
             .map_or_else(|| text.narration(), |agent| agent.title.clone());
         if narration != self.last_title {
-            window.set_window_title(&narration);
+            if !self.embedded {
+                window.set_window_title(&narration);
+            }
             self.last_title = narration;
         }
         let mention = model.mentions_me;
@@ -899,7 +911,7 @@ impl Render for PillView {
             .bg(theme::popup())
             .cursor_pointer()
             .hover(|bar| bar.bg(theme::popup_hover()))
-            .text_size(px(12.5))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
             .child(tr("notify.hide_all"))

@@ -1,9 +1,14 @@
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const READ_FLAG: &str = "IsRead";
 const MESSAGE_ID_MARKER: &str = ";messageid=";
+
+pub const PEOPLE_GROUP: &str = "People";
+pub const CHAT_GROUP: &str = "Chat";
+pub const CHANNEL_GROUP: &str = "Channel";
+const MESSAGE_GROUP: &str = "Message";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Suggestions {
@@ -18,6 +23,25 @@ pub struct Suggestions {
     pub best_matches: Vec<BestMatch>,
 }
 
+impl Suggestions {
+    /// Within each group, the ones that Teams names as its best matches lead.
+    pub fn put_best_matches_first(&mut self) {
+        let best = &self.best_matches;
+        let place = |group: &str, reference_id: &Option<String>| {
+            let is_best = |best: &BestMatch| best.is(group, reference_id.as_deref());
+            best.iter().position(is_best).unwrap_or(best.len())
+        };
+        self.people
+            .sort_by_key(|person| place(PEOPLE_GROUP, &person.reference_id));
+        self.chats
+            .sort_by_key(|chat| place(CHAT_GROUP, &chat.reference_id));
+        self.channels
+            .sort_by_key(|channel| place(CHANNEL_GROUP, &channel.reference_id));
+        self.messages
+            .sort_by_key(|message| place(MESSAGE_GROUP, &message.reference_id));
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueryResults {
     pub messages: ResultPage<SearchMessage>,
@@ -25,6 +49,7 @@ pub struct QueryResults {
     pub chats: ResultPage<SearchChat>,
     pub channels: ResultPage<SearchChannel>,
     pub files: ResultPage<SearchFile>,
+    pub events: ResultPage<SearchEvent>,
     pub search_terms: Vec<String>,
 }
 
@@ -51,7 +76,14 @@ pub struct BestMatch {
     pub reference_id: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+impl BestMatch {
+    pub fn is(&self, group: &str, reference_id: Option<&str>) -> bool {
+        self.group == group && reference_id == Some(self.reference_id.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchPerson {
     pub reference_id: Option<String>,
     pub user_id: Option<String>,
@@ -123,7 +155,8 @@ pub struct SearchMessage {
     pub has_attachments: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchFile {
     pub reference_id: Option<String>,
     pub name: String,
@@ -147,7 +180,8 @@ pub struct SearchEvent {
     pub web_link: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchText {
     pub reference_id: Option<String>,
     pub text: String,
@@ -246,19 +280,19 @@ pub fn parse_suggestions(body: &Value) -> Suggestions {
     for group in wire.groups {
         let items = group.suggestions.iter();
         match group.group_type.as_str() {
-            "People" => suggestions
+            PEOPLE_GROUP => suggestions
                 .people
                 .extend(items.filter_map(|item| person(item))),
-            "Chat" => suggestions
+            CHAT_GROUP => suggestions
                 .chats
                 .extend(items.filter_map(|item| chat(item))),
-            "Channel" => suggestions
+            CHANNEL_GROUP => suggestions
                 .channels
                 .extend(items.filter_map(|item| channel(item))),
             "Team" => suggestions
                 .teams
                 .extend(items.filter_map(|item| team(item))),
-            "Message" => suggestions
+            MESSAGE_GROUP => suggestions
                 .messages
                 .extend(items.filter_map(|item| message(item, None))),
             "File" => suggestions
@@ -299,6 +333,9 @@ pub fn parse_query_results(body: &Value) -> QueryResults {
                 }),
                 "File" => fill(&mut results.files, &result_set, |result| {
                     file(&result.source)
+                }),
+                "Event" => fill(&mut results.events, &result_set, |result| {
+                    event(&result.source)
                 }),
                 _ => {}
             }
@@ -527,13 +564,29 @@ fn file(value: &Value) -> Option<SearchFile> {
     })
 }
 
+/// Exchange also writes a time as an object, and without an offset, which is then UTC.
+fn event_time(value: &Value, key: &str) -> Option<DateTime<Utc>> {
+    time(value, key).or_else(|| {
+        let written = value.get(key)?;
+        let text = written
+            .get("DateTime")
+            .and_then(Value::as_str)
+            .or(written.as_str())?;
+        let naive = text.parse::<chrono::NaiveDateTime>().ok()?;
+        Some(naive.and_utc())
+    })
+}
+
 fn event(value: &Value) -> Option<SearchEvent> {
     Some(SearchEvent {
         reference_id: string(value, "ReferenceId"),
         subject: string(value, "Subject")?,
-        organizer_name: string(value, "OrganizerName"),
-        start: time(value, "Start"),
-        end: time(value, "End"),
+        organizer_name: string(value, "OrganizerName").or_else(|| {
+            let organizer = value.get("Organizer")?;
+            string(organizer.get("EmailAddress").unwrap_or(organizer), "Name")
+        }),
+        start: event_time(value, "Start"),
+        end: event_time(value, "End"),
         location: string(value, "Location"),
         teams_meeting_url: string(value, "SkypeTeamsMeetingUrl"),
         web_link: string(value, "WebLink"),

@@ -24,8 +24,8 @@ pub use app::{
     App, MCAS_SUFFIX, RETIRED_HOSTS, Target, find_app_tab, has_login_tab, is_login_url,
     is_mcas_url, is_provider_url, unproxied_host,
 };
-pub use error::{Error, Result};
-pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
+pub use error::{Error, Result, text_asks_for_sign_in, text_network_failed, text_sign_in_pending};
+pub use events::{CallReason, TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use forget_sign_in::{AfterForget, forget_sign_in_script};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;

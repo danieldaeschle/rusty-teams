@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-use super::host::is_trouter_host;
+use super::host::is_trouter_host_for;
 use crate::error::{Error, Result};
 
 const MAX_FIELD_LENGTH: usize = 256;
@@ -21,6 +21,7 @@ pub enum EventKind {
     Typing,
     ReadReceipt,
     PinsChanged,
+    DraftsChanged,
     ThreadActivity,
     Control,
     #[serde(other)]
@@ -141,6 +142,10 @@ enum Wire {
 }
 
 pub fn decode_payload(payload: &str) -> Result<RealtimeEvent> {
+    decode_payload_for(payload, false)
+}
+
+pub(super) fn decode_payload_for(payload: &str, personal: bool) -> Result<RealtimeEvent> {
     let wire: Wire =
         serde_json::from_str(payload).map_err(|error| Error::Decode(error.to_string()))?;
     match wire {
@@ -215,7 +220,7 @@ pub fn decode_payload(payload: &str) -> Result<RealtimeEvent> {
                 .strip_prefix(HTTPS_PREFIX)
                 .and_then(|rest| rest.split('/').next())
                 .map(without_port)
-                .filter(|host| is_trouter_host(host));
+                .filter(|host| is_trouter_host_for(host, personal));
             if host.is_none() || endpoint_id.is_empty() {
                 return Err(Error::Decode("endpoint rejected".into()));
             }

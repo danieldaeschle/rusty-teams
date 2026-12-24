@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use agents::{AgentAction, Environment};
+use agents::{AgentAction, AgentProfile, Environment};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, h_flex,
-    input::{InputEvent, Textarea, TextareaState},
+    input::{Enter, InputEvent, Textarea, TextareaState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -47,6 +47,7 @@ pub struct StartDialog {
     app: Entity<AppState>,
     request: StartRequest,
     action: AgentAction,
+    profile: Option<AgentProfile>,
     subtitle: String,
     sender: String,
     quote: String,
@@ -135,12 +136,14 @@ impl StartDialog {
             offers_sessions,
             asks_for_directory,
             scans_external: profile
+                .as_ref()
                 .is_some_and(|profile| profile.output == agents::OutputFormat::ClaudeStreamJson)
                 && offers_sessions,
             run_sessions,
             external_sessions: Vec::new(),
             selected_session: None,
             action,
+            profile,
         };
         dialog.load_external(cx);
         dialog
@@ -151,20 +154,22 @@ impl StartDialog {
             return;
         }
         let environment = self.environment.clone();
-        let known_session_ids = runs_handle(cx)
-            .map(|runs| runs.read(cx).session_ids())
+        let (known_session_ids, session_folders) = runs_handle(cx)
+            .map(|runs| {
+                let runs = runs.read(cx);
+                (runs.session_ids(), runs.settings().session_folders.clone())
+            })
             .unwrap_or_default();
         let demo = crate::agent_api::is_demo(cx);
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { load_sessions(&environment, demo) })
+                .spawn(async move { load_sessions(&environment, demo, &session_folders) })
                 .await;
             this.update(cx, |this, cx| {
                 this.external_sessions = merged_options(
                     &loaded.desktop,
-                    &loaded.running,
-                    &loaded.sessions_dir,
+                    &loaded.registries,
                     &known_session_ids,
                     Utc::now(),
                 );
@@ -293,9 +298,18 @@ impl StartDialog {
         cx.emit(StartDialogEvent::Close);
     }
 
+    /// The text field turns Ctrl+Enter (Cmd+Enter on a Mac) into a new line before a key listener sees it.
+    fn on_enter(&mut self, enter: &Enter, _: &mut Window, cx: &mut Context<Self>) {
+        if enter.secondary {
+            self.start(cx);
+            cx.stop_propagation();
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => cx.emit(StartDialogEvent::Close),
+            // Ctrl+Enter on a Mac: there the text field only takes Cmd+Enter.
             "enter" if event.keystroke.modifiers.control => self.start(cx),
             _ => return,
         }
@@ -320,7 +334,7 @@ impl StartDialog {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(self.subtitle.clone()),
                     ),
@@ -355,7 +369,7 @@ impl StartDialog {
             .py(px(8.))
             .rounded(px(8.))
             .bg(theme::reply_surface())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .line_height(relative(1.4))
             .text_color(theme::text_soft())
             .line_clamp(QUOTE_LINES)
@@ -503,7 +517,7 @@ impl StartDialog {
             .gap(px(6.))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_faint())
                     .child(if self.selected_session.is_some() {
@@ -535,7 +549,7 @@ impl StartDialog {
             .gap(px(4.))
             .items_center()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .hover(|toggle| toggle.text_color(theme::text_soft()))
             .child(icon(
@@ -556,17 +570,17 @@ impl StartDialog {
 
     fn prompt_box(&self, cx: &mut Context<Self>) -> Div {
         let extra = self.input.read(cx).value().trim().to_owned();
-        let prompt = if self.selected_session.is_some() {
-            extra
-        } else {
-            message_context::preview_prompt(
+        let prompt = match &self.profile {
+            Some(profile) if self.selected_session.is_none() => message_context::preview_prompt(
                 self.app.read(cx),
                 &self.action,
+                profile,
                 &self.request.conversation_id,
                 &self.request.message_id,
                 &extra,
             )
-            .unwrap_or_default()
+            .unwrap_or_default(),
+            _ => extra,
         };
         div()
             .w_full()
@@ -609,7 +623,7 @@ impl StartDialog {
                     .cursor_pointer()
                     .bg(theme::surface_raised())
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .child(tr("common.cancel"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(StartDialogEvent::Close))),
             )
@@ -622,7 +636,7 @@ impl StartDialog {
                     .rounded(px(8.))
                     .bg(theme::accent())
                     .text_color(theme::on_accent())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(start_label)
                     .when(blocked, |button| button.opacity(DISABLED_OPACITY))
@@ -672,13 +686,14 @@ impl Render for StartDialog {
                     .dialog_surface()
                     .text_color(theme::text())
                     .occlude()
+                    .capture_action(cx.listener(Self::on_enter))
                     .capture_key_down(cx.listener(Self::on_key_down))
                     .child(self.header(cx))
                     .child(self.quote())
                     .when(self.needs_allow, |card| {
                         card.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_soft())
                                 .child(tr("agents.start.chat_invisible")),
                         )
@@ -688,5 +703,171 @@ impl Render for StartDialog {
                     .when(self.show_prompt, |card| card.child(self.prompt_box(cx)))
                     .child(self.buttons(cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use agents::{AgentAction, AgentProfile, AgentSettings};
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use store::{MessageRecord, Store};
+
+    use super::{SessionOption, StartDialog, StartDialogEvent, StartRequest};
+    use crate::agents::{install, runs_handle};
+    use crate::app_state::{AppState, Mode};
+
+    const AGENT: &str = "claude";
+    const CHAT: &str = "19:chat";
+    const MESSAGE: &str = "m1";
+
+    /// What a key press left behind.
+    #[derive(Debug, PartialEq)]
+    struct Outcome {
+        requested_runs: Vec<String>,
+        times_closed: usize,
+        text: String,
+    }
+
+    fn started(text: &str) -> Outcome {
+        Outcome {
+            requested_runs: vec![text.to_owned()],
+            times_closed: 1,
+            text: text.to_owned(),
+        }
+    }
+
+    fn still_open(text: &str) -> Outcome {
+        Outcome {
+            requested_runs: Vec::new(),
+            times_closed: 0,
+            text: text.to_owned(),
+        }
+    }
+
+    fn cancelled(text: &str) -> Outcome {
+        Outcome {
+            times_closed: 1,
+            ..still_open(text)
+        }
+    }
+
+    fn store_with_message() -> Arc<Store> {
+        let store = Arc::new(Store::open_in_memory().expect("in-memory store"));
+        let message = MessageRecord {
+            conversation_id: CHAT.to_owned(),
+            message_id: MESSAGE.to_owned(),
+            ..MessageRecord::default()
+        };
+        store.upsert_messages(&[message]).expect("stored message");
+        store
+    }
+
+    /// Without a command and arguments a requested run is recorded but starts no program.
+    fn settings_without_command() -> AgentSettings {
+        AgentSettings {
+            agents: vec![AgentProfile {
+                id: AGENT.to_owned(),
+                ..AgentProfile::default()
+            }],
+            actions: vec![AgentAction {
+                extra_args: String::new(),
+                ..AgentAction::answer_this(AGENT)
+            }],
+            ..AgentSettings::default()
+        }
+    }
+
+    fn open_dialog(cx: &mut TestAppContext) -> (Entity<StartDialog>, &mut VisualTestContext) {
+        let app = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+            let app = cx.new(|_| AppState::new(store_with_message(), Mode::default()));
+            install(app.clone(), cx);
+            let runs = runs_handle(cx).expect("installed runs");
+            runs.update(cx, |runs, cx| {
+                runs.update_settings(|settings| *settings = settings_without_command(), cx)
+            });
+            app
+        });
+        let action = AgentAction::answer_this(AGENT);
+        let request = StartRequest {
+            action_id: action.id.clone(),
+            conversation_id: CHAT.to_owned(),
+            message_id: MESSAGE.to_owned(),
+        };
+        cx.add_window_view(|window, cx| {
+            let mut dialog = StartDialog::new(app, request, action, "Claude Code", window, cx);
+            // Without this the run waits for the MCP server, which the test does not have.
+            dialog.needs_allow = false;
+            dialog
+        })
+    }
+
+    fn type_and_press(
+        cx: &mut VisualTestContext,
+        dialog: &Entity<StartDialog>,
+        text: &str,
+        keys: &str,
+    ) -> Outcome {
+        let times_closed = Rc::new(Cell::new(0));
+        let counter = times_closed.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(dialog, move |_, _: &StartDialogEvent, _| {
+                counter.set(counter.get() + 1)
+            })
+            .detach()
+        });
+        cx.simulate_input(text);
+        cx.simulate_keystrokes(keys);
+        cx.update(|_, cx| {
+            let runs = runs_handle(cx).expect("installed runs").read(cx);
+            Outcome {
+                requested_runs: runs
+                    .for_agent(AGENT)
+                    .iter()
+                    .map(|run| run.extra.clone())
+                    .collect(),
+                times_closed: times_closed.get(),
+                text: dialog.read(cx).input.read(cx).value().to_string(),
+            }
+        })
+    }
+
+    #[gpui_kit::test]
+    fn only_ctrl_or_cmd_enter_requests_a_run_with_the_typed_text(cx: &mut TestAppContext) {
+        for (keys, expected) in [
+            ("secondary-enter", started("Hi")),
+            ("ctrl-enter", started("Hi")),
+            ("enter", still_open("Hi\n")),
+            ("shift-enter", still_open("Hi\n")),
+            ("escape", cancelled("Hi")),
+        ] {
+            let (dialog, cx) = open_dialog(cx);
+            assert_eq!(type_and_press(cx, &dialog, "Hi", keys), expected, "{keys}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_message_to_a_session_is_not_sent(cx: &mut TestAppContext) {
+        for (text, expected) in [("", still_open("")), ("Hi", started("Hi"))] {
+            let (dialog, cx) = open_dialog(cx);
+            let session = SessionOption {
+                session_id: "session-1".to_owned(),
+                working_dir: "~".to_owned(),
+                label: "Release notes".to_owned(),
+                meta: String::new(),
+                running: false,
+                inbox: None,
+            };
+            dialog.update_in(cx, |dialog, window, cx| {
+                dialog.choose_session(Some(session), window, cx)
+            });
+            let outcome = type_and_press(cx, &dialog, text, "secondary-enter");
+            assert_eq!(outcome, expected, "{text:?}");
+        }
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 
 use chatsvc::HistoryShare;
@@ -7,7 +8,8 @@ use store::{ChannelNotifications, ChatRecord, MemberRecord};
 use teams_core::GroupPicture;
 use teams_core::roster_event::{RosterChange, RosterEvent, SharedHistory, merge_members};
 
-use crate::app_state::{AppState, Selection, chat_title};
+use crate::app_state::{AppState, NewChatStart, Selection, chat_title};
+use crate::data::existing_one_on_one;
 use crate::notice::{NoticeAction, short_error, truncated};
 use crate::sidebar_model::{
     Section, SectionInput, Step, build_sections, next_chat_id, step_id, step_unread_id,
@@ -477,7 +479,83 @@ impl AppState {
 
     /// Teams turns adding people to a 1:1 into a new group chat draft with everyone.
     pub fn start_group_chat_with(&mut self, people: Vec<MemberRecord>, cx: &mut Context<Self>) {
-        self.new_chat_people = people;
+        self.new_chat_start = NewChatStart {
+            people,
+            ..NewChatStart::default()
+        };
+        self.start_new_chat(cx);
+    }
+
+    /// A Teams "chat with" link: the chat with that person, or a new one with everybody, with the
+    /// text in the compose box. False when nobody can be looked up.
+    pub(crate) fn open_new_chat_link(
+        &mut self,
+        link: &str,
+        addresses: Vec<String>,
+        group_name: Option<String>,
+        text: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.mode.read_only {
+            return false;
+        }
+        let start = move |people| NewChatStart {
+            people,
+            group_name,
+            text,
+        };
+        if self.mode.demo {
+            let people = addresses
+                .iter()
+                .map(|address| crate::demo::member_for_address(address))
+                .collect::<Option<Vec<_>>>();
+            let found = people.is_some();
+            if let Some(people) = people {
+                self.start_chat(start(people), cx);
+            }
+            return found;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return false;
+        };
+        let link = link.to_owned();
+        let before = (self.selection.clone(), self.new_chat);
+        let lookup =
+            app_base::runtime::spawn(crate::app_state::people_of_addresses(engine, addresses));
+        cx.spawn(async move |this, cx| {
+            let people = lookup.await.ok().flatten();
+            this.update(cx, |state, cx| {
+                // The user went somewhere else meanwhile.
+                if (state.selection.clone(), state.new_chat) != before {
+                    return;
+                }
+                match people {
+                    Some(people) => state.start_chat(start(people), cx),
+                    None => crate::external_browser::open_url(cx, &state.store.clone(), &link),
+                }
+            })
+            .ok();
+        })
+        .detach();
+        true
+    }
+
+    fn start_chat(&mut self, mut start: NewChatStart, cx: &mut Context<Self>) {
+        let me = self.directory.me.as_ref().map(|me| me.user_id.clone());
+        let mut seen = HashSet::new();
+        start
+            .people
+            .retain(|person| person.user_id != me && seen.insert(person.user_id.clone()));
+        if let ([person], None) = (start.people.as_slice(), &start.text)
+            && let Some(user_id) = person.user_id.as_deref()
+            && let Some(chat) =
+                existing_one_on_one(&self.sidebar.chats, self.directory.me.as_ref(), user_id)
+        {
+            let chat = Selection::Chat(chat.id.clone());
+            self.select(chat, cx);
+            return;
+        }
+        self.new_chat_start = start;
         self.start_new_chat(cx);
     }
 
@@ -547,6 +625,9 @@ impl AppState {
 
     fn restore_chat_locally(&mut self, chat: &ChatRecord, cx: &mut Context<Self>) {
         let _ = restore_chat(&self.store, chat);
+        if let Some(engine) = &self.engine {
+            engine.recount_opened_chat(&chat.id);
+        }
         self.reload_sidebar(cx);
     }
 
@@ -580,13 +661,25 @@ impl AppState {
             .map(|id| self.list_selection(id))
     }
 
+    /// Teams keeps the open chat and chats with a draft in a section that lists only unread ones.
+    pub fn chats_kept_when_read(&self) -> HashSet<String> {
+        let open = self.selection.as_ref();
+        self.local_previews
+            .keys()
+            .cloned()
+            .chain(open.map(|open| open.conversation_id().to_owned()))
+            .collect()
+    }
+
     fn chat_sections(&self) -> Vec<Section> {
+        let kept_when_read = self.chats_kept_when_read();
         let input = SectionInput {
             chats: &self.sidebar.chats,
             teams: &self.sidebar.teams,
             directory: &self.directory,
             collapsed: &self.collapsed,
             expanded_lists: &self.expanded_lists,
+            kept_when_read: &kept_when_read,
             typing: &self.typing,
             now: Utc::now(),
             offset: app_base::format::Zone::Local,

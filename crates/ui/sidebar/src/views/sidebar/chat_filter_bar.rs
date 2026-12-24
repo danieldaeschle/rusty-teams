@@ -12,7 +12,7 @@ use crate::chat_filter::{
     ChatFilterPill, filter_clear_all, filter_clear_text, filter_close_box, filter_no_matches,
     filter_placeholder, filter_show_box, mentioned_conversations,
 };
-use crate::i18n::tr_args;
+use crate::i18n::{platform_keys, tr_args};
 use crate::theme;
 use crate::views::widgets::icon;
 
@@ -118,7 +118,8 @@ impl SidebarView {
             .tooltip(move |window, cx| {
                 let mut args = std::collections::HashMap::new();
                 args.insert("label".to_owned(), label.clone());
-                Tooltip::new(tr_args("sidebar.filter.show_shortcut", &args)).build(window, cx)
+                let text = tr_args("sidebar.filter.show_shortcut", &args);
+                Tooltip::new(platform_keys(&text)).build(window, cx)
             })
             .child(icon(
                 IconName::Funnel,
@@ -233,7 +234,7 @@ impl SidebarView {
             .flex_none()
             .items_center()
             .rounded_full()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |chip| {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -263,7 +264,8 @@ impl SidebarView {
             .items_center()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_center()
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(filter_no_matches()),
             )
@@ -276,7 +278,7 @@ impl SidebarView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::surface_raised()))
                     .child(filter_clear_all())

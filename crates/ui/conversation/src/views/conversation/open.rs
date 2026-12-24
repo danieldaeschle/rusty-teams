@@ -1,7 +1,7 @@
 use super::*;
 
 use super::super::channel_tabs::ChannelPane;
-use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
+use super::super::jump_highlight::{JUMP_HIGHLIGHT_PERIOD, JumpHighlight};
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
@@ -11,7 +11,7 @@ use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, place_local_rows,
+    diff_keys, forward_sender_ids, latest_day, open_day, place_local_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -25,6 +25,15 @@ use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_
 
 /// How long an opened conversation may take to build its rows before the skeleton shows.
 const SKELETON_AFTER: Duration = Duration::from_millis(150);
+
+/// Idle only when the last sample was idle too, so the next active sample retries the read.
+pub(super) fn user_active(cx: &App) -> bool {
+    cx.try_global::<UserInputHandle>()
+        .is_none_or(|input| input.0.active_now())
+        || cx
+            .try_global::<UserActive>()
+            .is_some_and(|active| *active.0.borrow())
+}
 
 impl ConversationView {
     pub(super) fn open(
@@ -154,8 +163,10 @@ impl ConversationView {
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
-        // A meeting panel must not consume navigation meant for the main window.
-        if self.pinned_thread.is_none() {
+        if let Some((selection, message_id, root_id)) = self.saved_jump.take() {
+            self.jump_to_target(&selection, &message_id, root_id.as_deref(), cx);
+        } else if !self.pinned && self.pinned_thread.is_none() {
+            // A pinned or meeting panel must not consume navigation meant for the main window.
             self.apply_pending_jump(cx);
         }
     }
@@ -226,11 +237,15 @@ impl ConversationView {
             self.on_draft_changed(window, cx);
             self.rebuild(true, cx);
         }
-        let people = self
+        let start = self
             .app
-            .update(cx, |state, _| std::mem::take(&mut state.new_chat_people));
-        if !people.is_empty() {
-            let chips = people
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
+        if !start.people.is_empty() || start.text.is_some() {
+            self.drop_link_text(window, cx);
+        }
+        if !start.people.is_empty() {
+            let chips = start
+                .people
                 .into_iter()
                 .filter_map(|person| {
                     Some(Pick {
@@ -242,12 +257,38 @@ impl ConversationView {
                     })
                 })
                 .collect();
-            self.draft
-                .update(cx, |draft, cx| draft.set_chips(chips, cx));
+            self.draft.update(cx, |draft, cx| {
+                draft.set_group_name(start.group_name.as_deref().unwrap_or_default(), window, cx);
+                draft.set_chips(chips, cx);
+            });
+        }
+        if let Some(text) = start.text {
+            // Opens the chat with that person first: it has a compose text of its own.
+            self.on_draft_changed(window, cx);
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_empty(cx) {
+                    composer.set_text(&text, window, cx);
+                    self.link_text = composer.unsent(cx).map(|unsent| unsent.text().to_owned());
+                }
+                composer.focus(window, cx);
+            });
+            cx.notify();
+            return;
         }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
+    }
+    fn drop_link_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.link_text.take() else {
+            return;
+        };
+        self.composer.update(cx, |composer, cx| {
+            let unsent = composer.unsent(cx);
+            if unsent.is_some_and(|unsent| unsent.text() == text) {
+                composer.set_text("", window, cx);
+            }
+        });
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_active = false;
@@ -377,6 +418,36 @@ impl ConversationView {
         });
         cx.notify();
     }
+    /// Opens `selection` in a pinned conversation view and jumps to the saved message.
+    pub(crate) fn show_saved_message(
+        &mut self,
+        selection: Selection,
+        message_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = (!root_id.is_empty()).then_some(root_id);
+        let switching = self
+            .current
+            .as_ref()
+            .is_none_or(|current| current.selection != selection);
+        if switching || self.is_opening() {
+            self.saved_jump = Some((
+                selection.clone(),
+                message_id.to_owned(),
+                root.map(str::to_owned),
+            ));
+            if switching {
+                self.open(selection, window, cx);
+            }
+            return;
+        }
+        self.pane = ChannelPane::Posts;
+        self.channel_details_open = false;
+        self.jump_to_target(&selection, message_id, root, cx);
+    }
+
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
         // A jump needs the rows; `finish_open` applies it once they land.
         if self.is_opening() {
@@ -392,14 +463,35 @@ impl ConversationView {
         }) else {
             return;
         };
-        let conversation_id = jump.selection.conversation_id();
-        if let (Selection::Channel(_), Some(root_id)) = (&jump.selection, jump.root_message_id)
+        self.jump_to_target(
+            &jump.selection,
+            &jump.message_id,
+            jump.root_message_id.as_deref(),
+            cx,
+        );
+    }
+
+    fn jump_to_target(
+        &mut self,
+        selection: &Selection,
+        message_id: &str,
+        root_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation_id = selection.conversation_id();
+        if let (Selection::Channel(_), Some(root_id)) = (selection, root_id)
             && !root_id.is_empty()
-            && root_id != jump.message_id
+            && root_id != message_id
         {
-            self.jump_to_post(conversation_id, &root_id, Some(jump.message_id), true, cx);
+            self.jump_to_post(
+                conversation_id,
+                root_id,
+                Some(message_id.to_owned()),
+                true,
+                cx,
+            );
         } else {
-            self.jump_to_message(conversation_id, &jump.message_id, cx);
+            self.jump_to_message(conversation_id, message_id, cx);
         }
     }
     pub(super) fn jump_to_message(
@@ -627,19 +719,26 @@ impl ConversationView {
         }
     }
     pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
-        self.highlighted_message = Some(key.clone());
+        self.highlight = Some(JumpHighlight::new(
+            key,
+            self.highlight.as_ref(),
+            Instant::now(),
+        ));
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        // A new jump drops the timer of the one before.
+        self.highlight_end = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(JUMP_HIGHLIGHT_PERIOD).await;
             this.update(cx, |this, cx| {
-                if this.highlighted_message.as_deref() == Some(key.as_str()) {
-                    this.highlighted_message = None;
-                    cx.notify();
-                }
+                this.highlight = None;
+                cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
+    }
+    #[cfg(test)]
+    pub(super) fn highlighted_key(&self) -> Option<&str> {
+        let highlight = self.highlight.as_ref()?;
+        Some(highlight.message_key.as_str())
     }
     /// What [`Self::open`] could not read without a session. Runs before anything marks the
     /// conversation read, so the unread line still finds its place.
@@ -917,6 +1016,7 @@ impl ConversationView {
             missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
+            channel_kind: self.channel_kind(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -968,6 +1068,7 @@ impl ConversationView {
             current.loaded_count = records.len();
         }
         current.has_older = built.has_older;
+        self.last_feed_shape = (plan.channel_kind, plan.channel_post_order);
         current.more_cached = loaded.more_cached;
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
@@ -984,9 +1085,17 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local, plan.channel_post_order);
+            place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
-            rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
+            // Without the history nobody knows yet whether today already has its line.
+            let opens_days = !built.placeholders && !local.is_empty();
+            let mut last_day = opens_days.then(|| latest_day(&rows, &context)).flatten();
+            for mut row in local {
+                if opens_days && !matches!(row.delivery, Delivery::Scheduled(_)) {
+                    open_day(&mut last_day, &mut row, &context);
+                }
+                rows.push(Row::Message(Box::new(row)));
+            }
         }
         let (mut receipts, receipt_labels) = self.receipts(&records, cx);
         if self.track_receipt_fades(&mut receipts) {
@@ -1498,11 +1607,7 @@ impl ConversationView {
             if let Some(label) = crate::rows::receipt_label(&receipt_state) {
                 labels.insert(record.message_id.clone(), label);
             }
-            let receipt = match receipt_state {
-                teams_core::ReceiptState::Read { .. } => Receipt::Read,
-                teams_core::ReceiptState::Sent => Receipt::Sent,
-                teams_core::ReceiptState::Unknown => Receipt::Hidden,
-            };
+            let receipt = state.status_icons.receipt(&receipt_state);
             receipts.insert(record.message_id.clone(), receipt);
         }
         (receipts, labels)
@@ -1596,17 +1701,10 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        // Refuse only when the last sample was idle too, so the next active sample retries the read.
-        let user_active = cx
-            .try_global::<UserInputHandle>()
-            .is_none_or(|input| input.0.active_now())
-            || cx
-                .try_global::<UserActive>()
-                .is_some_and(|active| *active.0.borrow());
         let Some(plan) = plan_read(
             self.window_active,
             self.covered,
-            user_active,
+            user_active(cx),
             unread,
             trigger,
         ) else {

@@ -34,9 +34,15 @@ notice:
   refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
   refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
 settings:
+  files:
+    office: "Word-, PowerPoint- en Excel-bestanden altijd openen in"
+    office_detail: "Geldt voor dit apparaat. Via het menu van een bestand kan het ook ergens anders."
+    desktop_app: "Bureaublad-app"
+    browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
   nav:
+    files: "Bestanden en koppelingen"
     general: Algemeen
     notifications: Meldingen en activiteit
     appearance: Uiterlijk en toegankelijkheid
@@ -232,6 +238,9 @@ settings:
     position_detail: Hoek van het hoofdscherm
     test: Testmelding
     test_detail: Toont een melding met de instellingen hierboven
+    system_notifications: Systeemmeldingen gebruiken voor berichten
+    system_notifications_detail: Sta meldingen toe in de systeeminstellingen en stuur hieronder een test.
+    unread_badge: Aantal ongelezen berichten op het pictogram tonen
     send_test: Testmelding verzenden
     notification_sound: Meldingsgeluid
     urgent_sound: Urgent geluid
@@ -275,6 +284,10 @@ settings:
     separate: "Gescheiden"
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
+    status_icons: "Statuspictogrammen voor berichten"
+    status_icons_detail: "Hoe je eigen berichten laten zien dat ze zijn verzonden en gezien"
+    status_icons_teams: "Teams (cirkel en oog)"
+    status_icons_ticks: "Vinkjes"
     message_actions: Berichtacties tonen bij rechtsklikken
     muted_section: Gedempte items in een eigen sectie tonen
     enter_to: Als je een bericht schrijft, druk op Enter om
@@ -285,10 +298,8 @@ settings:
 rail:
   activity: Activiteit
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Agenda
-  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -320,6 +331,7 @@ app_menu:
   zoom_in: Inzoomen
   zoom_out: Uitzoomen
   full_screen: Schermvullende weergave
+  exit_full_screen: Schermvullende weergave uitzetten
   close: Sluiten
   bring_all_to_front: Alles naar voren brengen
   help: "Help voor %{app}"
@@ -347,6 +359,17 @@ tray:
   notifications: Meldingen
   mute_sound: Geluid dempen
 notify:
+  delivery_app: "Banners in de app."
+  delivery_system: "Systeemmeldingen gekozen. Stuur een test."
+  delivery_off: "Meldingen staan uit. De test negeert berichtregels."
+  delivery_bundle: "Open de geïnstalleerde Rusty Teams.app voor systeemmeldingen."
+  delivery_denied: "Meldingen geblokkeerd. Sta Rusty Teams toe in Systeeminstellingen → Meldingen."
+  delivery_accepted: "macOS heeft de melding geaccepteerd. Focus kan banners verbergen."
+  delivery_error: "macOS weigerde de melding. Controleer Systeeminstellingen → Meldingen."
+  badge_test: "Badge op appicoon"
+  badge_button: "Badge testen"
+  badge_running: "Test van vier seconden…"
+  badge_detail: "Toont vier seconden lang 1 op ondersteunde desktops zonder de leesstatus te wijzigen."
   mark_read: Markeren als gelezen
   reply: Beantwoorden
   decline: Weigeren
@@ -395,6 +418,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    already_in_call: "Je bent al in een gesprek"
     call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
@@ -488,9 +512,7 @@ calls:
     open_chat: Chat openen
     close_chat: Chat sluiten
     share_entire_screen: Heel scherm delen
-    share_screen_n: "Scherm %{n} delen"
     share_window: Een venster delen
-    share_window_ellipsis: Een venster delen...
     computer_sound_on: Computergeluid aan
     computer_sound_off: Computergeluid uit
     sharing_label: "Je deelt: %{label}"
@@ -499,6 +521,9 @@ calls:
     no_camera: Geen camera gevonden
     sharing_when_connected: Delen begint zodra het gesprek is verbonden
     no_share_sources: Geen schermen of vensters beschikbaar om te delen
+    present_instead_title: "In plaats daarvan presenteren?"
+    present_instead_detail: "%{name} presenteert nu. Als je nu deelt, stopt die presentatie."
+    present_instead_confirm: "Presenteren"
     no_windows: Geen vensters gevonden
     lobby_waiting: Wachten in de lobby...
     include_computer_sound: Computergeluid opnemen
@@ -572,7 +597,6 @@ calls:
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
     rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
-    teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
 calendar:
   peek:
     all_day: Hele dag
@@ -635,6 +659,32 @@ calendar:
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
     outlook_groups: Groepen
+    people_calendars: "Agenda's van personen"
+    show_this_only: "Alleen deze weergeven"
+    hide_calendar: "Deze agenda verbergen"
+    people_not_saved: "De wijziging is niet opgeslagen in je account."
+    person_not_loaded: "Deze agenda kan niet worden geladen."
+    color: "Kleur"
+    color_automatic: "Automatisch"
+    color_custom: "Aangepast"
+    color_hue: "Tint"
+    color_saturation: "Verzadiging"
+    color_brightness: "Helderheid"
+    move_up: "Omhoog"
+    move_down: "Omlaag"
+    move_to: "Verplaatsen naar"
+    rename_group: "Naam wijzigen"
+    delete_group: "Verwijderen"
+    delete_group_text: "De groep %{name} wordt verwijderd."
+    new_group: "Nieuwe agendagroep"
+    group_name: "Groepsnaam"
+    arrange_by_name: "Op naam rangschikken"
+    add_from_directory: "Toevoegen uit adreslijst"
+    add_from_directory_hint: "Selecteer personen uit je organisatie om hun agenda's te zien."
+    add_other_calendar: "Andere agenda's"
+    merge: "Samenvoegen"
+    merge_tip: "Alle geselecteerde agenda's in één weergave tonen"
+    split_tip: "Agenda's naast elkaar tonen"
     outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
@@ -697,7 +747,7 @@ agents:
     note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
     on_this_computer: OP DEZE COMPUTER
     scan_again: Opnieuw zoeken
-    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor- of Antigravity-CLI om te worden toegevoegd.
+    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor-, Antigravity-, DeepSeek Harness- of Hermes Agent-CLI om te worden toegevoegd.
     agents_header: AGENTS
     actions_header: ACTIES, IN DEZE VOLGORDE IN HET MENU
     write_with: Schrijven met
@@ -723,7 +773,7 @@ auth:
     loading_chats: Je chats laden
     syncing: Nieuwe berichten synchroniseren
     opening: "%{title} openen"
-    cannot_reach: Teams is niet bereikbaar, opnieuw proberen
+    cannot_reach: Teams is niet bereikbaar, er wordt opnieuw geprobeerd
     personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
   banner:
     connecting: Verbinden...
@@ -781,6 +831,13 @@ sidebar:
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen
   move_down: Omlaag verplaatsen
+  sort: Sorteren
+  sort_custom: Aangepast
+  sort_most_recent: Meest recent
+  view: "Weergave"
+  view_all: "Alles"
+  view_unread_only: "Alleen ongelezen"
+  see_read: "Gelezen weergeven"
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.
@@ -862,3 +919,6 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+chat_pop_out:
+  new_window: "Openen in nieuw venster"
+  new_window_thread: "Gesprek openen in nieuw venster"

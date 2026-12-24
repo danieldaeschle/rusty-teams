@@ -293,7 +293,7 @@ impl ConversationView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::row_hover()))
@@ -311,10 +311,13 @@ impl ConversationView {
             subline = note;
             subline_device_icon = None;
         }
+        self.header_in_meeting.set(self.is_in_meeting(app));
+        self.header_has_copilot.set(self.copilot_offered(cx));
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
         } else {
-            header_call_controls(&self.app, app, &current.selection, self.header_overflows())
+            let compact = self.header_overflows() || self.call_labels_overflow();
+            header_call_controls(&self.app, app, &current.selection, compact)
         };
         let sync = &current.sync;
         let loading_window = current.window_request.is_some();
@@ -339,7 +342,7 @@ impl ConversationView {
             .foldable_chat_id()
             .filter(|_| !overflow)
             .map(|chat_id| {
-                if self.header_fit.measure(chat_id) {
+                if self.header_fit.measure(&self.header_layout_id(chat_id)) {
                     window.request_animation_frame();
                 }
                 &self.header_fit
@@ -425,7 +428,7 @@ impl ConversationView {
                             h_flex()
                                 .gap(px(4.))
                                 .items_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .when_some(subline_device_icon, |row, icon| {
                                     row.child(
@@ -459,13 +462,11 @@ impl ConversationView {
             .children(fit.map(HeaderFit::content_end_marker))
     }
     pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
-        let Selection::Chat(chat_id) = &current.selection else {
-            return None;
-        };
         if !self.popped_out {
             return None;
         }
-        let (app, chat_id) = (self.app.clone(), chat_id.clone());
+        let app = self.app.clone();
+        let (selection, thread_root) = (current.selection.clone(), self.pinned_thread.clone());
         Some(
             Button::new("chat-pop-in")
                 .icon(IconName::SquareArrowDownLeft)
@@ -474,7 +475,8 @@ impl ConversationView {
                 .rounded(px(8.))
                 .tooltip(chat_pop_out::pop_in_tooltip())
                 .on_click(move |_, window, cx| {
-                    chat_pop_out::return_to_main_window(&app, &chat_id, window, cx)
+                    let (selection, thread_root) = (selection.clone(), thread_root.clone());
+                    chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx)
                 })
                 .into_any_element(),
         )

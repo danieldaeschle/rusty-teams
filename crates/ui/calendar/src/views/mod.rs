@@ -1,12 +1,15 @@
+pub mod add_person_calendar;
 pub mod calendar_date_picker;
 pub mod calendar_event_dialog;
-pub mod calendar_mini_month;
 pub mod calendar_month;
 pub mod calendar_picker;
 pub mod calendar_view;
 pub mod forward_meeting_dialog;
 pub mod join_dialog;
 pub mod meeting_proposal_card;
+pub mod people_group_dialogs;
+pub mod person_color_dialog;
+mod propose_time_dialog;
 pub mod rsvp_menu;
 
 pub(crate) use app_people::views::{new_chat, new_meeting_dialog};

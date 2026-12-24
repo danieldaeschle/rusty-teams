@@ -10,7 +10,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use crate::app_state::Selection;
 use crate::chat_settings_actions::ChannelPostOrder;
+use crate::sidebar_model::{ChannelKind, channel_kind_of};
 
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
@@ -48,8 +50,40 @@ impl ConversationView {
                 .is_some_and(|current| current.mode == ViewMode::ThreadList)
     }
 
+    pub(super) fn channel_kind(&self, cx: &App) -> ChannelKind {
+        match self.current.as_ref().map(|current| &current.selection) {
+            Some(Selection::Channel(channel_id)) => {
+                channel_kind_of(&self.app.read(cx).sidebar, channel_id)
+            }
+            _ => ChannelKind::Posts,
+        }
+    }
+
+    pub(super) fn feed_shape(&self, cx: &App) -> (ChannelKind, ChannelPostOrder) {
+        (self.channel_kind(cx), self.channel_post_order(cx))
+    }
+
+    /// Cards and bubbles are different rows, and the order moves the composer and the loader: a
+    /// feed built for another layout or order is built again from the start.
+    pub(super) fn rebuild_for_feed_shape(&mut self, cx: &mut Context<Self>) {
+        if self.feed_shape(cx) == self.last_feed_shape {
+            self.rebuild_in_background(cx);
+            return;
+        }
+        self.feed_stash = None;
+        if self.in_feed() {
+            self.rebuild(true, cx);
+        } else {
+            self.rebuild_in_background(cx);
+        }
+    }
+
+    /// A Threads channel reads like a chat, the newest at the bottom, whatever the setting says.
     pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
-        self.app.read(cx).channel_post_order
+        match self.channel_kind(cx) {
+            ChannelKind::Threads => ChannelPostOrder::OldestFirst,
+            ChannelKind::Posts => self.app.read(cx).channel_post_order,
+        }
     }
 
     pub(super) fn feed_newest_first(&self, cx: &App) -> bool {
@@ -210,6 +244,20 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.channel_kind(cx) == ChannelKind::Threads {
+            // The reply goes into the main composer: an edit still open there would take it.
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_editing() {
+                    composer.cancel_edit(window, cx);
+                }
+            });
+            self.open_thread(root_id, window, cx);
+            if quote.is_some() {
+                self.composer
+                    .update(cx, |composer, cx| composer.set_reply(quote, cx));
+            }
+            return;
+        }
         let composer = self.reply_composer(window, cx);
         let previous = self.reply_root.replace(root_id.clone());
         let changed = previous.as_deref() != Some(root_id.as_str());
@@ -488,6 +536,29 @@ impl ConversationView {
         self.open_thread(root_id.to_owned(), window, cx);
     }
 
+    /// Shows the posts of the open channel, or one of its threads, for Back and Forward.
+    pub fn show_thread(
+        &mut self,
+        channel_id: &str,
+        root_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.open_thread_root();
+        if self.conversation_id().as_deref() != Some(channel_id) || open.as_deref() == root_id {
+            return;
+        }
+        if open.is_some() {
+            self.back_to_threads(cx);
+        }
+        // A thread opened offline may have only replies cached: any message of it will do.
+        let Some(root_id) = root_id else { return };
+        let cached = self.app.read(cx).store.thread_messages(channel_id, root_id);
+        if self.in_feed() && cached.is_ok_and(|messages| !messages.is_empty()) {
+            self.open_thread(root_id.to_owned(), window, cx);
+        }
+    }
+
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {
         self.stop_typing(cx);
         let restored = self.enter_feed_mode();
@@ -615,7 +686,7 @@ mod tests {
         app.update(cx, |state, cx| state.jump_to(jump("cached"), cx));
         view.update(cx, |view, cx| {
             assert_eq!(view.open_thread_root().as_deref(), Some("root"));
-            assert_eq!(view.highlighted_message.as_deref(), Some("cached"));
+            assert_eq!(view.highlighted_key(), Some("cached"));
             view.back_to_threads(cx);
         });
 
@@ -631,7 +702,7 @@ mod tests {
                 replies_loaded: true,
             };
             view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            assert_eq!(view.highlighted_key(), Some("first"));
             view.back_to_threads(cx);
         });
 
@@ -648,7 +719,7 @@ mod tests {
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
             store.upsert_messages(&[reply("second")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("second"));
+            assert_eq!(view.highlighted_key(), Some("second"));
         });
 
         // A newer pick supersedes the missing reply even in the same thread.
@@ -657,7 +728,86 @@ mod tests {
         view.update(cx, |view, cx| {
             store.upsert_messages(&[reply("late")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            assert_eq!(view.highlighted_key(), Some("first"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn picking_the_open_channel_again_leaves_the_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let channel = "19:reviews@thread.tacv2";
+        store
+            .upsert_messages(&[MessageRecord {
+                conversation_id: channel.into(),
+                message_id: "root".into(),
+                body_html: "<p>Review</p>".into(),
+                created_at: chrono::Utc::now(),
+                ..Default::default()
+            }])
+            .unwrap();
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Default::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        cx.run_until_parked();
+        let open_post = |cx: &mut TestAppContext| {
+            app.update(cx, |state, cx| {
+                state.jump_to(
+                    MessageJump {
+                        selection: Selection::Channel(channel.into()),
+                        message_id: "root".into(),
+                        root_message_id: Some("root".into()),
+                    },
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                assert_eq!(view.open_thread_root().as_deref(), Some("root"));
+            });
+        };
+
+        open_post(cx);
+        app.update(cx, |state, cx| {
+            state.select_channel_from_sidebar(channel, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.open_thread_root(), None));
+
+        // A post that is still opening stays closed.
+        app.update(cx, |state, cx| {
+            state.jump_to(
+                MessageJump {
+                    selection: Selection::Channel(channel.into()),
+                    message_id: "root".into(),
+                    root_message_id: Some("root".into()),
+                },
+                cx,
+            );
+            state.select_channel_from_sidebar(channel, cx);
+            assert!(state.pending_jump.is_none());
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.open_thread_root(), None));
+
+        // Picking another channel's row does not touch this post.
+        open_post(cx);
+        app.update(cx, |_, cx| {
+            cx.emit(crate::app_state::AppEvent::ChannelPicked("19:other".into()))
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.open_thread_root().as_deref(), Some("root"));
         });
     }
 }

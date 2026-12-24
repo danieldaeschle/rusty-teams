@@ -21,7 +21,7 @@ Wayland is the supported Linux session. X11 is a best-effort fallback, not a ful
 |---|---|
 | Name the model | Every pull request names the tool and model that wrote the change. It tells the reviewer how closely to look. "None" is a valid answer. |
 | Review before the PR | At least two independent reviews of the local diff, each by a reviewer that did not write the change (a fresh agent session or subagent, or a review command). Fix or answer every valid finding and list them in the PR. Details in [AGENTS.md](AGENTS.md#before-you-open-the-pr). |
-| Report only what ran | Say what you tested and what you could not run. No "works" without a run. A change under `crates/` or `vendor/` names the app version and the OS (`Tested: 0.6.1 on Linux`). A bug report names the same version and OS where it happens. |
+| Report only what ran | Say what you tested and what you could not run. No "works" without a run. A change under `crates/` or `vendor/` names the app version and the OS with its version (`Tested: 0.6.1 on Linux (Fedora 43)`, not only `on Linux`). A bug report names the same version and OS where it happens. |
 | Keep it short | A summary of a few sentences. Long generated descriptions get sent back. |
 | No real data | Nothing from a real Teams account in code, tests, logs or screenshots: no names, chats, ids or tokens. Use `--demo`. |
 
@@ -45,7 +45,8 @@ Open a PR ready for review once it is done, not as a draft: a draft is not revie
 | Problem | No link to an issue (`#123`, `Closes #123`, `Part of #123` or the issue URL): a Problem section says what is wrong or missing, when a user hits it (steps or when/then) and what should happen instead |
 | Issue first | A `feat` PR links an issue labelled `status: accepted`. Any link counts, `Closes` is not needed |
 | Screenshot | A change to UI code (`views/`, `settings/` and `agents/` in `app` and the feature crates, toasts and call cards in `notify/`, `crates/ui/ui-kit/src/`, `locales/`) shows the changed area with demo data, or ticks "No visible change" with a reason |
-| Tests | What ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS (`Tested: 0.6.1 on Linux`). A change to Windows-only code says whether it was built on Windows |
+| Tests | What ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS with its version (`Tested: 0.6.1 on Linux (Fedora 43)`, not only `on Linux`). A change to Windows-only code says whether it was built on Windows |
+| Affects | A change under `crates/` or `vendor/` says on which systems the app changes: `Affects: all`, a list (`Affects: Linux, macOS`), or `Affects: none` for a refactor or test nobody notices. The triage bot sets the `platform:` labels from it |
 | Review | At least two independent reviews, each finding fixed or answered |
 | Scope | No planning folders (`openspec/`, `.specify/`, `.kiro/`). A change to `vendor/` says why in the description |
 | Open PRs | At most 5 open PRs, drafts included |
@@ -66,7 +67,7 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `priority: P1` | Next release: an important feature is broken, or the app clearly differs from Teams | Maintainers, triage bot |
 | `priority: P2` | Normal: the default for accepted work | Maintainers, triage bot |
 | `priority: P3` | Some day: nice to have, or a large feature without a plan (the backlog) | Maintainers, triage bot |
-| `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. The version label is the minor release a bug was reported on | Triage bot, maintainers |
+| `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. On a PR the platform labels say which systems the change affects, all three for `Affects: all`. The version label is the minor release a bug was reported on | Triage bot, maintainers |
 | `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
 | `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
 | `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |

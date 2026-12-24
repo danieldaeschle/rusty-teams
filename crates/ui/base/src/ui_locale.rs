@@ -224,20 +224,48 @@ pub fn tr_with(key: &str, args: &[(&str, &str)]) -> String {
     rust_i18n::replace_patterns(&tr(key), &patterns, &values)
 }
 
+/// [`tr`] for a text that names a shortcut with Ctrl, which is on Cmd on a Mac.
+pub fn tr_shortcut(key: &str) -> String {
+    platform_keys(&tr(key))
+}
+
+/// A text with the names of the keys that this computer has.
+pub fn platform_keys(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        with_mac_keys(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn with_mac_keys(text: &str) -> String {
+    text.replace("Ctrl", "Cmd").replace("Strg", "Cmd")
+}
+
 /// Separator between an i18n key and a detail payload in `CallUpdate::Notice`.
 pub const NOTICE_DETAIL_SEP: char = '\u{1f}';
 
-/// Resolve a call/UI notice payload: bare key, or `key` + detail after [`NOTICE_DETAIL_SEP`].
+/// Resolve a call/UI notice payload: a bare key, or a key with up to two details (`%{detail}`,
+/// `%{detail2}`) after [`NOTICE_DETAIL_SEP`]. A detail that is itself a `calls.notice.` key is
+/// translated first.
 pub fn localize_notice(payload: &str) -> String {
-    if let Some((key, detail)) = payload.split_once(NOTICE_DETAIL_SEP) {
-        let mut args = HashMap::new();
-        args.insert("detail".to_owned(), detail.to_owned());
-        return tr_args(key, &args);
+    let mut parts = payload.split(NOTICE_DETAIL_SEP);
+    let key = parts.next().unwrap_or_default();
+    let details: Vec<String> = parts
+        .map(|detail| {
+            if detail.starts_with("calls.notice.") && !detail.contains(' ') {
+                tr(detail)
+            } else {
+                detail.to_owned()
+            }
+        })
+        .collect();
+    match details.as_slice() {
+        [] if payload.contains('.') && !payload.contains(char::is_whitespace) => tr(payload),
+        [] => payload.to_owned(),
+        [first] => tr_with(key, &[("detail", first)]),
+        [first, second, ..] => tr_with(key, &[("detail", first), ("detail2", second)]),
     }
-    if payload.contains('.') && !payload.contains(char::is_whitespace) {
-        return tr(payload);
-    }
-    payload.to_owned()
 }
 
 /// Held by a test that reads or sets the UI language. It serialises such tests (the language of
@@ -380,6 +408,39 @@ mod tests {
         names
     }
 
+    /// The texts that `tr_shortcut` and `platform_keys` change.
+    #[test]
+    fn a_mac_reads_cmd_in_every_language() {
+        const KEYS: [&str; 11] = [
+            "sidebar.new_chat_shortcut",
+            "sidebar.filter.show_shortcut",
+            "composer.format.bold",
+            "composer.format.italic",
+            "composer.format.underline",
+            "composer.format.link",
+            "image_viewer.zoom_in",
+            "image_viewer.zoom_out",
+            "image_viewer.copy_image",
+            "image_viewer.save_as",
+            "settings.account.enter_new_line",
+        ];
+        let catalogs = catalogs();
+        for key in KEYS {
+            assert!(catalogs["en"].contains_key(key), "{key}");
+            for (code, text) in catalogs
+                .iter()
+                .filter_map(|(code, c)| Some((code, c.get(key)?)))
+            {
+                let shown = with_mac_keys(text);
+                assert!(shown.contains("Cmd"), "{code}: {shown}");
+                assert!(
+                    !shown.contains("Ctrl") && !shown.contains("Strg"),
+                    "{code}: {shown}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn calendar_strings_exist_in_english_and_german() {
         const PREFIXES: [&str; 5] = [
@@ -452,7 +513,7 @@ mod tests {
 
     fn literal_tr_keys(source: &str) -> Vec<String> {
         let mut keys = Vec::new();
-        for call in ["tr(", "tr_with(", "tr_args("] {
+        for call in ["tr(", "tr_with(", "tr_args(", "tr_shortcut("] {
             for (start, _) in source.match_indices(call) {
                 let preceded_by_identifier = source[..start]
                     .chars()
@@ -505,7 +566,7 @@ mod tests {
     /// Languages that still lack keys, which then show in English. Every other language has
     /// every key of `en.yml`, so a change that adds a key translates it into each of them. Once
     /// a language here is complete, the test below asks to take it off, and it stays complete.
-    const PARTIAL_LOCALES: [&str; 4] = ["es", "ja", "nl", "pt-BR"];
+    const PARTIAL_LOCALES: [&str; 3] = ["es", "ja", "nl"];
 
     #[test]
     fn locale_files_share_placeholders_and_complete_languages_stay_complete() {
@@ -737,6 +798,27 @@ mod tests {
         apply_locale("de");
         let localized = localize_notice("calls.notice.on_hold");
         assert_eq!(localized, "Setzen Sie den Anruf zuerst fort");
+    }
+
+    #[test]
+    fn a_notice_with_two_details_names_both() {
+        let _guard = locale_test_lock();
+        apply_locale("en");
+        assert_eq!(
+            localize_notice(
+                "calls.notice.device_disconnected_using\u{1f}Headset\u{1f}Built-in Speakers"
+            ),
+            "Headset disconnected. Using Built-in Speakers."
+        );
+        assert_eq!(
+            localize_notice("calls.notice.device_disconnected\u{1f}Headset"),
+            "Headset disconnected."
+        );
+        assert_eq!(
+            localize_notice("calls.notice.sharing_start\u{1f}calls.notice.on_hold"),
+            format!("Sharing could not start: {}", tr("calls.notice.on_hold"))
+        );
+        assert_eq!(localize_notice("Plain text. Stays."), "Plain text. Stays.");
     }
 
     #[test]

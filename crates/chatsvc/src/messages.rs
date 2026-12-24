@@ -266,6 +266,25 @@ impl<T: MessageTransport> Messages<T> {
             .await
     }
 
+    /// Tries `keys` in turn until Teams takes one; only a refused key (400) leads to the next.
+    pub async fn set_first_accepted_emotion(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        let mut refused = Error::UnexpectedAnswer("no reaction key".into());
+        for key in keys {
+            match self.set_emotion(conversation, message_id, key).await {
+                Err(error @ Error::Session(session::Error::Api { status: 400, .. })) => {
+                    refused = error;
+                }
+                outcome => return outcome,
+            }
+        }
+        Err(refused)
+    }
+
     pub async fn unset_emotion(
         &self,
         conversation: &ConversationRef,
@@ -395,7 +414,7 @@ fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;
 
 /// Teams web: two random `uint32` as decimal strings, joined and cut to 19 characters.
-pub(crate) fn new_client_message_id() -> String {
+pub fn new_client_message_id() -> String {
     let random = uuid::Uuid::new_v4().as_u128();
     let first = (random >> 96) as u32;
     let second = (random >> 64) as u32;
@@ -482,6 +501,7 @@ fn response_shape(body: &Value) -> String {
 }
 
 const MISSING_THREAD_SUB_CODE: &str = "LocationLookupFailed";
+const NO_CONVERSATION: &str = "Conversation was not found";
 
 /// A failed message post is reported by status and response shape only; the body can hold
 /// private error text. Of it only the sub code that asks for a new 1:1 thread is kept.
@@ -539,8 +559,17 @@ pub(crate) fn acl_check_failed(body: &Value) -> bool {
         && has_sub_code(body, "AclCheckFailed")
 }
 
+/// The answer names the thread when it reads or writes messages, and only says that there is no
+/// such conversation when it writes a property, such as hide.
 pub fn missing_thread(status: u16, body: &Value) -> bool {
-    status == 404 && has_sub_code(body, MISSING_THREAD_SUB_CODE)
+    status == 404 && (has_sub_code(body, MISSING_THREAD_SUB_CODE) || says_not_found(body))
+}
+
+fn says_not_found(body: &Value) -> bool {
+    body["message"]
+        .as_str()
+        .and_then(|message| serde_json::from_str::<Value>(message).ok())
+        .is_some_and(|inner| inner["message"] == NO_CONVERSATION)
 }
 
 #[cfg(test)]
@@ -573,6 +602,24 @@ mod acl_check_tests {
         assert!(!super::missing_thread(403, &missing));
         assert!(!super::missing_thread(403, &denied()));
         assert!(!super::missing_thread(404, &denied()));
+    }
+
+    #[test]
+    fn a_property_of_an_unknown_conversation_counts_as_a_missing_thread() {
+        let answer = |message: &str| json!({"errorCode": 404, "message": message});
+        let unknown = answer(
+            r#"{"errorCode":404,"message":"Conversation was not found","subErrorCode":"x"}"#,
+        );
+        assert!(super::missing_thread(404, &unknown));
+        assert!(!super::missing_thread(500, &unknown));
+        assert!(!super::missing_thread(
+            404,
+            &answer("Conversation was not found")
+        ));
+        assert!(!super::missing_thread(
+            404,
+            &answer(r#"{"message":"Message was not found"}"#)
+        ));
     }
 
     #[test]

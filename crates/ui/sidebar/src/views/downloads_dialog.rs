@@ -327,21 +327,21 @@ impl DownloadsDialog {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(entry.name.clone()),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .child(entry.source.clone()),
                     )
                     .children(failed_reason.map(|reason| {
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::red_soft())
                             .child(tr_with("downloads.failed", &[("reason", reason.as_str())]))
                     })),
@@ -364,7 +364,7 @@ impl DownloadsDialog {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .child(percent_label(*percent)),
                     )
@@ -432,7 +432,7 @@ impl DownloadsDialog {
                 .items_center()
                 .justify_center()
                 .py(px(32.))
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(tr("downloads.empty"))
                 .into_any_element();

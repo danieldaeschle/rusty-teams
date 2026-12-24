@@ -8,6 +8,7 @@ use store::MessageRecord;
 
 use crate::adaptive_card::{AdaptiveCard, card_content_text};
 use crate::ams_video::{thumbnail_video_url, video_thumbnail_url};
+use crate::edited_media::{PlacedMedia, placed_media, with_media};
 use crate::external_image::{external_image_url, is_giphy_url};
 use crate::forwarded::{
     ForwardHeader, ForwardInfo, forwarded_texts, inline_forwards, no_forward_header,
@@ -281,10 +282,8 @@ impl MentionInfo {
         match self.group_kind {
             Some(GroupMentionKind::Channel) => Some(MentionInput::channel(target, text)),
             Some(GroupMentionKind::Chat) => Some(MentionInput::everyone(target, text)),
-            // Team and tag mentions have no chatsvc ids at hand, so a channel edit that
-            // still carries them falls back to Graph PATCH and fails. Leave them as text
-            // until that save path exists.
-            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) => None,
+            Some(GroupMentionKind::Team) => Some(MentionInput::team(target, text)),
+            Some(GroupMentionKind::Tag) => Some(MentionInput::tag(target, text)),
             None => self
                 .bot_id()
                 .map(|bot_id| MentionInput::bot(bot_id, None, text)),
@@ -475,13 +474,18 @@ pub fn images(record: &MessageRecord) -> Vec<ImageRef> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EditPreserved {
-    pub images_html: String,
+    pub media: Vec<PlacedMedia>,
     pub quote_html: String,
     pub files: Vec<graph::FileReference>,
     pub kept: Vec<graph::KeptAttachment>,
 }
 
 impl EditPreserved {
+    /// The edited text with the pictures and clips back at their lines.
+    pub fn with_media(&self, text_html: &str) -> String {
+        with_media(text_html, &self.media)
+    }
+
     /// Keep the attachment markers the renderer and the next edit match against the stored metadata.
     pub fn wrap_body_html(&self, text_html: &str) -> String {
         let mut html = self.quote_html.clone();
@@ -491,8 +495,7 @@ impl EditPreserved {
                 escape_html(&attachment.id)
             ));
         }
-        html.push_str(text_html);
-        html.push_str(&self.images_html);
+        html.push_str(&self.with_media(text_html));
         for file in &self.files {
             html.push_str(&format!(
                 r#"<attachment id="{}"></attachment>"#,
@@ -536,7 +539,23 @@ fn restore_cached_sender_name(attachment: &mut AttachmentInfo) {
 /// Inline replies, pictures, video clips and attachments outside the editable text.
 pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
     let fragment = Html::parse_fragment(&record.body_html);
-    let mut preserved = EditPreserved::default();
+    let is_emoji = |element: ElementRef<'_>| {
+        element.value().attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE) || itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+        })
+    };
+    let mut preserved = EditPreserved {
+        media: placed_media(
+            &fragment,
+            |element| is_reply_blockquote(&element),
+            |element| {
+                (!is_emoji(element))
+                    .then(|| preserved_media(element))
+                    .flatten()
+            },
+        ),
+        ..EditPreserved::default()
+    };
     let mut tag_ids: Vec<&str> = Vec::new();
     let mut inline_quotes = Vec::new();
     for element in fragment
@@ -555,19 +574,11 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
             continue;
         }
         let value = element.value();
-        let is_emoji = value.attr("itemtype").is_some_and(|itemtype| {
-            itemtype.contains(EMOJI_ITEMTYPE) || itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
-        });
         match value.name() {
             "blockquote" if is_reply_blockquote(&element) => {
                 if let Some((_, quote, time)) = crate::native::inline_quotes(&element.html()).next()
                 {
                     inline_quotes.push((quote, time));
-                }
-            }
-            "img" | "video" if !is_emoji => {
-                if let Some(html) = preserved_media(element) {
-                    preserved.images_html.push_str(&html);
                 }
             }
             "attachment" => tag_ids.extend(value.attr("id")),
@@ -1596,7 +1607,7 @@ mod tests {
             "[]",
         );
         assert_eq!(
-            edit_preserved(&original).images_html,
+            edit_preserved(&original).with_media(""),
             r#"<p><img src="mine"></p>"#
         );
     }
@@ -1608,10 +1619,10 @@ mod tests {
         let preserved = edit_preserved(&record(html, attachments));
         assert!(
             preserved
-                .images_html
+                .with_media("")
                 .starts_with("<p><img src=\"https://graph.microsoft.com/")
         );
-        assert!(!preserved.images_html.contains("text"));
+        assert!(!preserved.with_media("").contains("text"));
         assert_eq!(preserved.files.len(), 1);
         assert_eq!(preserved.files[0].attachment_id, "G1");
         assert_eq!(preserved.files[0].content_url, "https://x/a.pdf");
@@ -1641,7 +1652,7 @@ mod tests {
         assert!(!preserved.quote_html.contains("onclick"));
         assert!(!preserved.quote_html.contains("script"));
         assert!(!preserved.quote_html.contains("<img"));
-        assert!(preserved.images_html.is_empty());
+        assert!(preserved.with_media("").is_empty());
 
         let plain = edit_preserved(&record("<blockquote>markdown quote</blockquote>", "[]"));
         assert!(plain.quote_html.is_empty());
@@ -1659,11 +1670,15 @@ mod tests {
             r#"<p>caption</p><p><video src="{clip}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" data-duration="PT14S" style="width:540px; height:960px"></video></p>"#
         );
         let preserved = edit_preserved(&record(&html, "[]"));
-        assert!(preserved.images_html.contains("<video"));
-        assert!(preserved.images_html.contains(clip));
-        assert!(preserved.images_html.contains("AMSVideo"));
-        assert!(preserved.images_html.contains(r#"data-duration="PT14S""#));
-        assert!(!preserved.images_html.contains("caption"));
+        assert!(preserved.with_media("").contains("<video"));
+        assert!(preserved.with_media("").contains(clip));
+        assert!(preserved.with_media("").contains("AMSVideo"));
+        assert!(
+            preserved
+                .with_media("")
+                .contains(r#"data-duration="PT14S""#)
+        );
+        assert!(!preserved.with_media("").contains("caption"));
         let mut message = record(&html, "[]");
         for text in ["<p>after</p>", "<p>again</p>"] {
             message.body_html = edit_preserved(&message).wrap_body_html(text);
@@ -1672,48 +1687,53 @@ mod tests {
             assert_eq!(message.body_html.matches(clip).count(), 1);
         }
         let empty = edit_preserved(&record("<p><video></video></p>", "[]"));
-        assert!(empty.images_html.is_empty());
+        assert!(empty.with_media("").is_empty());
 
         let self_closed = format!(r#"<p>before</p><p><video src="{clip}"/></p><p>after</p>"#);
         let preserved = edit_preserved(&record(&self_closed, "[]"));
-        assert_eq!(preserved.images_html.matches("<video").count(), 1);
-        assert!(preserved.images_html.contains(clip));
-        assert!(!preserved.images_html.contains("after"));
+        assert_eq!(preserved.with_media("").matches("<video").count(), 1);
+        assert!(preserved.with_media("").contains(clip));
+        assert!(!preserved.with_media("").contains("after"));
 
         let nested = format!(
             r#"<video src="{clip}"><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></video>"#
         );
         let preserved = edit_preserved(&record(&nested, "[]"));
-        assert_eq!(preserved.images_html.matches("<video").count(), 1);
-        assert!(!preserved.images_html.contains("<img"));
+        assert_eq!(preserved.with_media("").matches("<video").count(), 1);
+        assert!(!preserved.with_media("").contains("<img"));
 
         let handler = format!(r#"<video src="{clip}" onerror="alert(1)"></video>"#);
         let preserved = edit_preserved(&record(&handler, "[]"));
-        assert!(preserved.images_html.contains("<video"));
-        assert!(!preserved.images_html.contains("onerror"));
-        assert!(!preserved.images_html.contains("alert(1)"));
+        assert!(preserved.with_media("").contains("<video"));
+        assert!(!preserved.with_media("").contains("onerror"));
+        assert!(!preserved.with_media("").contains("alert(1)"));
 
         let bad_scheme = edit_preserved(&record(
             r#"<video src="javascript:alert(1)"></video>"#,
             "[]",
         ));
-        assert!(bad_scheme.images_html.is_empty());
+        assert!(bad_scheme.with_media("").is_empty());
 
         let padded = format!(r#"<video src="  {clip}  "></video>"#);
         let preserved = edit_preserved(&record(&padded, "[]"));
-        assert!(preserved.images_html.contains(&format!(r#"src="{clip}""#)));
+        assert!(
+            preserved
+                .with_media("")
+                .contains(&format!(r#"src="{clip}""#))
+        );
 
         let fallback =
             r#"<video><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></video>"#;
         let preserved = edit_preserved(&record(fallback, "[]"));
-        assert!(preserved.images_html.contains("<img"));
-        assert!(!preserved.images_html.contains("<video"));
+        assert!(preserved.with_media("").contains("<img"));
+        assert!(!preserved.with_media("").contains("<video"));
 
         let two = format!(r#"<video src="{clip}"></video><video src="{clip}?b"></video>"#);
         let preserved = edit_preserved(&record(&two, "[]"));
-        assert_eq!(preserved.images_html.matches("<video").count(), 2);
+        assert_eq!(preserved.with_media("").matches("<video").count(), 2);
         assert!(
-            preserved.images_html.find(clip).unwrap() < preserved.images_html.find("?b").unwrap()
+            preserved.with_media("").find(clip).unwrap()
+                < preserved.with_media("").find("?b").unwrap()
         );
     }
 
@@ -2135,7 +2155,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_input_keeps_channel_and_everyone_mentions() {
+    fn edit_input_keeps_group_mentions() {
         let channel = MentionInfo {
             user_id: None,
             name: "General".into(),
@@ -2164,14 +2184,20 @@ mod tests {
             name: "Squad".into(),
             ..channel.clone()
         };
-        assert_eq!(team.edit_input("Squad"), None);
+        assert_eq!(
+            team.edit_input("Squad"),
+            Some(MentionInput::team("team-1", "Squad"))
+        );
         let tag = MentionInfo {
             group_kind: Some(GroupMentionKind::Tag),
             target_id: Some("tag-1".into()),
             name: "Design".into(),
             ..channel
         };
-        assert_eq!(tag.edit_input("Design"), None);
+        assert_eq!(
+            tag.edit_input("Design"),
+            Some(MentionInput::tag("tag-1", "Design"))
+        );
     }
 
     #[test]

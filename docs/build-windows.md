@@ -1,12 +1,11 @@
 # Build the Windows exe (no admin, no Visual Studio)
 
-Cross-compile from WSL with `cargo-xwin`. Verified 2026-10-07 on `spikes/gpui-list` (gpui-kit 0.7.1, gpui-pre-windows 0.3.8).
+Cross-compile from WSL with `cargo-xwin`. First verified 2026-10-07.
 
 ## Commands
 
 | Step | Command |
 |---|---|
-| Build spike | `scripts/build-windows.sh` |
 | Build app | `scripts/build-windows.sh crates/app teams` (arg 2 = binary name) |
 | Deploy app | `scripts/deploy-windows.sh`: copies the exe to `%LOCALAPPDATA%\Programs\ms-teams-linux\update\`. The running app swaps itself when idle, or on click in the status bar. Refuses an exe whose build stamp is not the checkout's HEAD (stale build in a shared `CARGO_TARGET_DIR`) |
 | Output | `<crate>/target/x86_64-pc-windows-msvc/release/<name>.exe` (`CARGO_TARGET_DIR` overrides, default `<crate>/target`) |

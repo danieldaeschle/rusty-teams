@@ -6,7 +6,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes_chat};
 
-use super::app_hooks::pop_out_chat;
+use super::app_hooks::pop_out_conversation;
 use super::proposal_parts::duration_label;
 use super::widgets::menu_icon;
 use crate::agent_api;
@@ -245,7 +245,7 @@ fn pop_out_item(context: &MenuContext, target: &ChatMenuTarget) -> PopupMenuItem
     let (state, chat_id) = (context.state.clone(), target.id.clone());
     PopupMenuItem::new(tr("chat_pop_out.pop_out"))
         .icon(menu_icon(IconName::ExternalLink))
-        .on_click(move |_, _, cx| pop_out_chat(&state, &chat_id, cx))
+        .on_click(move |_, _, cx| pop_out_conversation(&state, &chat_id, cx))
 }
 
 const CHAT_NOTIFICATION_MODES: [(&str, ChatNotificationMode); 2] = [

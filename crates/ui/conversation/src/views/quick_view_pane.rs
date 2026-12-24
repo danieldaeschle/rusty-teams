@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use app_base::format::Zone;
 use app_ui_kit::render::elements::emoji_text;
@@ -8,38 +9,53 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::SavedMessage;
+use store::Sidebar;
+use teams_core::{SavedMessage, team_avatar_key};
 
-use super::avatar::person_avatar;
+use super::avatar::{
+    collect_missing_faces, person_avatar, spec_avatar, team_avatar, with_presence,
+};
+use super::conversation::{ConversationView, hosted_conversation};
 use super::scroll_edge::with_top_edge;
 use super::widgets::icon;
 use crate::activity::{Entry, Kind};
 use crate::activity_center::ActivityCenter;
 use crate::i18n::tr;
-use store::Sidebar;
 
-use crate::app_state::{AppEvent, AppState, QuickView, selection_for, selection_title};
+use crate::app_state::{
+    AppEvent, AppState, QuickView, selection_for, selection_for_or_store, selection_title,
+};
+use crate::data::Person;
 use crate::format;
 use crate::local_previews::LocalPreview;
+use crate::sidebar_model::{AvatarSpec, avatar_for, chat_is_group, chat_presence_user};
 use crate::theme;
 
 const QUICK_VIEW_SCROLL_DIVIDER: &str = "shell/islands/main/quick-view-divider-scroll";
+pub const QUICK_VIEW_EMPTY: &str = "shell/islands/main/quick-view-empty";
 const HEADER_HEIGHT: f32 = 60.;
 const HEADER_PADDING: f32 = 20.;
 const AVATAR_SIZE: f32 = 32.;
+const SENDER_AVATAR_SIZE: f32 = 16.;
 const BUTTON_SIZE: f32 = 24.;
 const PREVIEW_LINES: usize = 2;
 const LIST_MAX_WIDTH: f32 = 860.;
+const SAVED_LIST_WIDTH: f32 = 500.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickRow {
     pub conversation_id: String,
     pub message_id: Option<String>,
+    pub root_id: Option<String>,
     pub author_id: Option<String>,
     pub author: String,
     pub place: String,
     pub time: String,
     pub preview: String,
+    pub avatar: Option<AvatarSpec>,
+    pub team_avatar: Option<(String, String)>,
+    pub presence_user: Option<String>,
+    pub is_group: bool,
     pub saved: Option<SavedMessage>,
 }
 
@@ -69,6 +85,7 @@ pub fn mention_rows(
             QuickRow {
                 conversation_id: entry.conversation_id.clone(),
                 message_id: Some(entry.message_id.clone()).filter(|id| !id.is_empty()),
+                root_id: None,
                 author_id: actor.and_then(|actor| actor.user_id.clone()),
                 author: actor
                     .map(|actor| actor.name.clone())
@@ -78,6 +95,10 @@ pub fn mention_rows(
                     .unwrap_or_default(),
                 time: time_label(entry.updated_at, today, offset),
                 preview: entry.preview.clone(),
+                avatar: None,
+                team_avatar: None,
+                presence_user: None,
+                is_group: false,
                 saved: None,
             }
         })
@@ -95,11 +116,16 @@ pub fn draft_rows(previews: &HashMap<String, LocalPreview>, sidebar: &Sidebar) -
             Some(QuickRow {
                 conversation_id: conversation_id.clone(),
                 message_id: None,
+                root_id: None,
                 author_id: None,
                 author: place.clone(),
                 place: String::new(),
                 time: String::new(),
                 preview: text.clone(),
+                avatar: None,
+                team_avatar: None,
+                presence_user: None,
+                is_group: false,
                 saved: None,
             })
         })
@@ -111,25 +137,54 @@ pub fn draft_rows(previews: &HashMap<String, LocalPreview>, sidebar: &Sidebar) -
 pub fn saved_rows(
     items: &[SavedMessage],
     sidebar: &Sidebar,
+    me: Option<&Person>,
     today: NaiveDate,
     offset: Zone,
 ) -> Vec<QuickRow> {
     items
         .iter()
-        .map(|item| QuickRow {
-            conversation_id: item.conversation_id.clone(),
-            message_id: Some(item.message_id.clone()),
-            author_id: item.author_id.clone(),
-            author: item
+        .map(|item| {
+            let chat = sidebar
+                .chats
+                .iter()
+                .find(|chat| chat.id == item.conversation_id);
+            let team = sidebar.teams.iter().find(|entry| {
+                entry
+                    .channels
+                    .iter()
+                    .any(|channel| channel.id == item.conversation_id)
+            });
+            let author = item
                 .author_name
-                .clone()
-                .unwrap_or_else(|| tr("quick_view.unknown_author")),
-            place: place_of(sidebar, &item.conversation_id)
-                .or_else(|| item.topic.clone())
-                .unwrap_or_default(),
-            time: time_label(item.saved_at, today, offset),
-            preview: item.preview.clone(),
-            saved: Some(item.clone()),
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| tr("quick_view.unknown_author"));
+            let place = place_of(sidebar, &item.conversation_id)
+                .or_else(|| {
+                    item.topic
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|topic| !topic.is_empty())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| author.clone());
+            QuickRow {
+                conversation_id: item.conversation_id.clone(),
+                message_id: Some(item.message_id.clone()),
+                root_id: Some(item.root_id.clone()),
+                author_id: item.author_id.clone(),
+                author,
+                place,
+                time: time_label(item.saved_at, today, offset),
+                preview: item.preview.clone(),
+                avatar: chat.map(|chat| avatar_for(chat, me)),
+                team_avatar: team.map(|entry| (entry.team.id.clone(), entry.team.name.clone())),
+                presence_user: chat.and_then(|chat| chat_presence_user(chat, me)),
+                is_group: chat.map_or_else(|| team.is_some(), chat_is_group),
+                saved: Some(item.clone()),
+            }
         })
         .collect()
 }
@@ -145,6 +200,9 @@ pub struct QuickViewPane {
     app: Entity<AppState>,
     activity: Entity<ActivityCenter>,
     scroll: ScrollHandle,
+    selected_saved: Option<(String, String)>,
+    detail_conversation: Option<Entity<ConversationView>>,
+    covered: bool,
     _observations: [Subscription; 2],
 }
 
@@ -155,6 +213,7 @@ fn quick_event(event: &AppEvent) -> bool {
         event,
         AppEvent::Saved
             | AppEvent::LocalPreviews
+            | AppEvent::StoredDrafts
             | AppEvent::Sidebar
             | AppEvent::Directory
             | AppEvent::Messages(_)
@@ -171,10 +230,22 @@ impl QuickViewPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let observations = [
-            cx.subscribe(&app, |_, _, event: &AppEvent, cx| {
-                if quick_event(event) {
-                    cx.notify();
+            cx.subscribe(&app, |this, app, event: &AppEvent, cx| {
+                if !quick_event(event) {
+                    return;
                 }
+                let state = app.read(cx);
+                if state.quick_view != Some(QuickView::Saved) {
+                    this.hide_detail(cx);
+                } else if let Some((conversation_id, message_id)) = &this.selected_saved {
+                    let still_saved = state.saved.items().iter().any(|item| {
+                        &item.conversation_id == conversation_id && &item.message_id == message_id
+                    });
+                    if !still_saved {
+                        this.hide_detail(cx);
+                    }
+                }
+                cx.notify();
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
         ];
@@ -182,7 +253,33 @@ impl QuickViewPane {
             app,
             activity,
             scroll: ScrollHandle::new(),
+            selected_saved: None,
+            detail_conversation: None,
+            covered: false,
             _observations: observations,
+        }
+    }
+
+    /// Updates whether the quick-view pane is hidden behind another tab or overlay.
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        self.cover_detail(cx);
+    }
+
+    /// The view stays: a reply begun under a channel post is stored nowhere else.
+    fn hide_detail(&mut self, cx: &mut Context<Self>) {
+        self.selected_saved = None;
+        self.cover_detail(cx);
+    }
+
+    /// A detail nobody sees must not mark its chat read, and hands its draft over.
+    fn cover_detail(&self, cx: &mut Context<Self>) {
+        let covered = self.covered || self.selected_saved.is_none();
+        if let Some(detail) = &self.detail_conversation {
+            detail.update(cx, |view, cx| view.set_covered(covered, cx));
         }
     }
 
@@ -198,8 +295,70 @@ impl QuickViewPane {
                 offset,
             ),
             QuickView::Drafts => draft_rows(&state.local_previews, &state.sidebar),
-            QuickView::Saved => saved_rows(state.saved.items(), &state.sidebar, today, offset),
+            QuickView::Saved => saved_rows(
+                state.saved.items(),
+                &state.sidebar,
+                state.directory.me.as_ref(),
+                today,
+                offset,
+            ),
         }
+    }
+
+    fn request_lazy_data(
+        &self,
+        faces: Vec<String>,
+        presence_users: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if faces.is_empty() && presence_users.is_empty() {
+            return;
+        }
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| {
+                state.request_avatars(faces, cx);
+                state.request_presence(presence_users, cx);
+            });
+        });
+    }
+
+    fn select_saved(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = {
+            let state = self.app.read(cx);
+            selection_for_or_store(&state.sidebar, &state.store, conversation_id)
+        };
+        let Some(selection) = selection else {
+            return;
+        };
+        self.selected_saved = Some((conversation_id.to_owned(), message_id.to_owned()));
+        let detail = match &self.detail_conversation {
+            Some(detail) => detail.clone(),
+            None => {
+                let app = self.app.clone();
+                let initial = selection.clone();
+                let covered = self.covered;
+                let entity = cx.new(|cx| {
+                    let mut view = ConversationView::for_saved(app, initial, window, cx);
+                    view.set_covered(covered, cx);
+                    view
+                });
+                self.detail_conversation = Some(entity.clone());
+                entity
+            }
+        };
+        self.cover_detail(cx);
+        detail.update(cx, |view, cx| {
+            view.show_saved_message(selection, message_id, root_id, window, cx);
+        });
+        cx.notify();
     }
 
     fn header(&self, view: QuickView, count: usize) -> Div {
@@ -211,52 +370,62 @@ impl QuickViewPane {
             .items_center()
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(theme::text_heading())
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::text())
                     .child(view.title()),
             )
-            .when(count > 0, |header| {
+            .when(view != QuickView::Saved && count > 0, |header| {
                 header.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(count.to_string()),
                 )
             })
     }
 
-    fn row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
+    fn unsave_button(
+        &self,
+        item: SavedMessage,
+        index: usize,
+        group: SharedString,
+    ) -> Stateful<Div> {
         let app = self.app.clone();
+        div()
+            .id(ElementId::Name(format!("quick-unsave-{index}").into()))
+            .absolute()
+            .right(px(8.))
+            .top(px(8.))
+            .size(px(BUTTON_SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .invisible()
+            .group_hover(group, |button| button.visible())
+            .hover(|button| button.bg(theme::popup_hover()))
+            .child(icon(IconName::BookmarkOff, 14., theme::text_muted()))
+            .tooltip(|window, cx| Tooltip::new(tr("quick_view.unsave")).build(window, cx))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let entry = item.clone();
+                app.update(cx, |state, cx| state.set_saved(entry, false, cx));
+            })
+    }
+
+    fn row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
         let group = SharedString::from(format!("quick-row-group-{index}"));
         let (conversation_id, message_id) = (row.conversation_id.clone(), row.message_id.clone());
-        let unsave = row.saved.clone().map(|item| {
-            div()
-                .id(ElementId::Name(format!("quick-unsave-{index}").into()))
-                .absolute()
-                .right(px(8.))
-                .top(px(8.))
-                .size(px(BUTTON_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .invisible()
-                .group_hover(group.clone(), |button| button.visible())
-                .hover(|button| button.bg(theme::popup_hover()))
-                .child(icon(IconName::BookmarkOff, 14., theme::text_muted()))
-                .tooltip(|window, cx| Tooltip::new(tr("quick_view.unsave")).build(window, cx))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let entry = item.clone();
-                    app.update(cx, |state, cx| state.set_saved(entry, false, cx));
-                })
-        });
+        let unsave = row
+            .saved
+            .clone()
+            .map(|item| self.unsave_button(item, index, group.clone()));
         let directory = &self.app.read(cx).directory;
         h_flex()
             .id(ElementId::Name(format!("quick-row-{index}").into()))
-            .group(group.clone())
+            .group(group)
             .relative()
             .w_full()
             .p(px(12.))
@@ -283,7 +452,7 @@ impl QuickViewPane {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(row.author.clone()),
@@ -293,7 +462,7 @@ impl QuickViewPane {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(row.place.clone()),
                             )
@@ -301,7 +470,7 @@ impl QuickViewPane {
                                 div()
                                     .flex_none()
                                     .pr(px(BUTTON_SIZE + 8.))
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(row.time.clone()),
                             ),
@@ -310,7 +479,7 @@ impl QuickViewPane {
                         div()
                             .line_clamp(PREVIEW_LINES)
                             .text_ellipsis()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .line_height(relative(1.4))
                             .text_color(theme::text_soft())
                             .child(emoji_text(row.preview.clone())),
@@ -325,41 +494,213 @@ impl QuickViewPane {
             }))
             .into_any_element()
     }
-}
 
-impl Render for QuickViewPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = self.app.read(cx).quick_view.unwrap_or(QuickView::Saved);
-        let rows = self.rows(view, cx);
-        let mut list: Vec<AnyElement> = rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| self.row(row, index, cx))
-            .collect();
+    fn saved_avatar(&self, row: &QuickRow, ring: Hsla, cx: &App) -> AnyElement {
+        let directory = &self.app.read(cx).directory;
+        if let Some(spec) = &row.avatar {
+            let base = spec_avatar(directory, spec, AVATAR_SIZE, ring);
+            return if let Some(user_id) = row.presence_user.as_deref() {
+                with_presence(base, directory.presence_of(user_id), AVATAR_SIZE, ring)
+                    .into_any_element()
+            } else {
+                base
+            };
+        }
+        if let Some((team_id, team_name)) = &row.team_avatar {
+            return team_avatar(
+                directory.avatar(&team_avatar_key(team_id)),
+                team_name,
+                team_id,
+                AVATAR_SIZE,
+                6.,
+            )
+            .into_any_element();
+        }
+        person_avatar(
+            directory,
+            row.author_id.as_deref(),
+            &row.author,
+            AVATAR_SIZE,
+        )
+    }
+
+    fn saved_message_line(&self, row: &QuickRow, cx: &App) -> AnyElement {
+        let preview_text = |text: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_clamp(PREVIEW_LINES)
+                .text_ellipsis()
+                .text_size(theme::text_label())
+                .line_height(relative(1.4))
+                .text_color(theme::text_soft())
+                .child(emoji_text(text))
+        };
+        if !row.is_group {
+            return preview_text(row.preview.clone()).into_any_element();
+        }
+        let directory = &self.app.read(cx).directory;
+        let line_text = if row.preview.is_empty() {
+            row.author.clone()
+        } else {
+            format!("{}: {}", row.author, row.preview)
+        };
+        h_flex()
+            .gap(px(6.))
+            .items_start()
+            .child(
+                div()
+                    .flex_none()
+                    .mt(px(2.))
+                    .size(px(SENDER_AVATAR_SIZE))
+                    .child(person_avatar(
+                        directory,
+                        row.author_id.as_deref(),
+                        &row.author,
+                        SENDER_AVATAR_SIZE,
+                    )),
+            )
+            .child(preview_text(line_text))
+            .into_any_element()
+    }
+
+    fn saved_row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
+        let group = SharedString::from(format!("quick-saved-group-{index}"));
+        let selected = self
+            .selected_saved
+            .as_ref()
+            .is_some_and(|(conversation_id, message_id)| {
+                conversation_id == &row.conversation_id
+                    && Some(message_id.as_str()) == row.message_id.as_deref()
+            });
+        let ring = if selected {
+            theme::surface_raised()
+        } else {
+            theme::surface()
+        };
+        let avatar = self.saved_avatar(row, ring, cx);
+        let message_line = self.saved_message_line(row, cx);
+        let unsave = row
+            .saved
+            .clone()
+            .map(|item| self.unsave_button(item, index, group.clone()));
+        let conversation_id = row.conversation_id.clone();
+        let message_id = row.message_id.clone();
+        let root_id = row.root_id.clone();
+        h_flex()
+            .id(ElementId::Name(format!("quick-row-{index}").into()))
+            .group(group.clone())
+            .relative()
+            .w_full()
+            .p(px(12.))
+            .gap(px(12.))
+            .items_start()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .when(selected, |row| row.bg(theme::surface_raised()))
+            .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
+            .child(div().flex_none().size(px(AVATAR_SIZE)).child(avatar))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .items_baseline()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(theme::text_body())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .child(emoji_text(row.place.clone())),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(theme::text_small())
+                                    .text_color(theme::text_muted())
+                                    .group_hover(group, |time| time.invisible())
+                                    .child(row.time.clone()),
+                            ),
+                    )
+                    .child(message_line),
+            )
+            .children(unsave)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_saved(
+                    &conversation_id,
+                    message_id.as_deref().unwrap_or_default(),
+                    root_id.as_deref().unwrap_or_default(),
+                    window,
+                    cx,
+                );
+            }))
+            .into_any_element()
+    }
+
+    fn saved_detail_pane(&self, cx: &App) -> AnyElement {
+        if self.selected_saved.is_some()
+            && let Some(detail) = &self.detail_conversation
+        {
+            return hosted_conversation(detail.clone(), cx).into_any_element();
+        }
+        v_flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .px(px(32.))
+            .gap(px(16.))
+            .child(
+                div()
+                    .size(px(64.))
+                    .rounded_full()
+                    .bg(theme::surface_raised())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(IconName::Bookmark, 28., theme::accent_text())),
+            )
+            .child(
+                div()
+                    .max_w(px(320.))
+                    .text_center()
+                    .text_size(theme::text_body())
+                    .line_height(relative(1.45))
+                    .text_color(theme::text_muted())
+                    .child(tr("quick_view.saved_detail_empty")),
+            )
+            .into_any_element()
+    }
+
+    fn list_column(
+        &self,
+        view: QuickView,
+        mut list: Vec<AnyElement>,
+        count: usize,
+        mut max_row_width: Option<f32>,
+    ) -> Div {
         if list.is_empty() {
+            max_row_width = None;
             list.push(
                 div()
+                    .debug_selector(|| QUICK_VIEW_EMPTY.into())
                     .py(px(32.))
                     .px(px(24.))
-                    .flex()
-                    .justify_center()
                     .text_center()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(view.empty_text())
                     .into_any_element(),
             );
         }
         v_flex()
-            .debug_selector(|| "shell/islands/main".into())
-            .flex_1()
-            .w_full()
-            .min_w_0()
-            .h_full()
-            .rounded(px(10.))
-            .bg(theme::surface())
-            .overflow_hidden()
-            .child(self.header(view, rows.len()))
+            .child(self.header(view, count))
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
             .child(with_top_edge(
                 v_flex()
@@ -370,10 +711,104 @@ impl Render for QuickViewPane {
                     .py(px(8.))
                     .overflow_y_scrollbar()
                     .track_scroll(&self.scroll)
-                    .child(v_flex().w_full().max_w(px(LIST_MAX_WIDTH)).children(list)),
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .when_some(max_row_width, |column, max_w| column.max_w(px(max_w)))
+                            .children(list),
+                    ),
                 &self.scroll,
                 QUICK_VIEW_SCROLL_DIVIDER,
             ))
+    }
+}
+
+impl Render for QuickViewPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = self.app.read(cx).quick_view.unwrap_or(QuickView::Saved);
+        let rows = self.rows(view, cx);
+        if view == QuickView::Saved {
+            let mut faces = Vec::new();
+            let mut presence_users = Vec::new();
+            {
+                let state = self.app.read(cx);
+                let directory = &state.directory;
+                let pushed = state.presence_pushed();
+                let presence_now = Instant::now();
+                for row in &rows {
+                    if let Some(spec) = &row.avatar {
+                        collect_missing_faces(spec, directory, &mut faces);
+                    } else if let Some((team_id, _)) = &row.team_avatar {
+                        let key = team_avatar_key(team_id);
+                        if directory.needs_avatar(&key) {
+                            faces.push(key);
+                        }
+                    } else if let Some(author_id) = row.author_id.as_deref()
+                        && directory.needs_avatar(author_id)
+                    {
+                        faces.push(author_id.to_owned());
+                    }
+                    if row.is_group
+                        && let Some(author_id) = row.author_id.as_deref()
+                        && directory.needs_avatar(author_id)
+                    {
+                        faces.push(author_id.to_owned());
+                    }
+                    if let Some(user_id) = row.presence_user.as_deref()
+                        && directory.needs_presence(user_id, presence_now, pushed)
+                    {
+                        presence_users.push(user_id.to_owned());
+                    }
+                }
+            }
+            self.request_lazy_data(faces, presence_users, cx);
+
+            let list: Vec<AnyElement> = rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| self.saved_row(row, index, cx))
+                .collect();
+            return h_flex()
+                .debug_selector(|| "shell/islands/main".into())
+                .flex_1()
+                .w_full()
+                .min_w_0()
+                .h_full()
+                .rounded(px(10.))
+                .bg(theme::surface())
+                .overflow_hidden()
+                .child(
+                    self.list_column(view, list, rows.len(), None)
+                        .w(px(SAVED_LIST_WIDTH))
+                        .max_w(relative(0.55))
+                        .flex_none()
+                        .h_full(),
+                )
+                .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.saved_detail_pane(cx)),
+                )
+                .into_any_element();
+        }
+        let list: Vec<AnyElement> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| self.row(row, index, cx))
+            .collect();
+        self.list_column(view, list, rows.len(), Some(LIST_MAX_WIDTH))
+            .debug_selector(|| "shell/islands/main".into())
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .h_full()
+            .rounded(px(10.))
+            .bg(theme::surface())
+            .overflow_hidden()
+            .into_any_element()
     }
 }
 
@@ -382,11 +817,14 @@ mod tests {
     use std::collections::HashMap;
 
     use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
-    use store::Sidebar;
+    use store::{ChatRecord, MemberRecord, Sidebar};
+    use teams_core::SavedMessage;
 
-    use super::{draft_rows, mention_rows};
+    use super::{draft_rows, mention_rows, saved_rows};
     use crate::activity::{Actor, Entry, Kind};
+    use crate::data::Person;
     use crate::local_previews::LocalPreview;
+    use crate::sidebar_model::AvatarSpec;
 
     fn entry(id: &str, kind: Kind, minute: u32) -> Entry {
         Entry {
@@ -429,5 +867,90 @@ mod tests {
             ("19:chat".to_owned(), LocalPreview::NotSent),
         ]);
         assert!(draft_rows(&previews, &Sidebar::default()).is_empty());
+    }
+
+    #[test]
+    fn saved_rows_distinguish_one_on_one_and_group_chats() {
+        let me = Person {
+            user_id: "me".to_owned(),
+            display_name: "Me".to_owned(),
+        };
+        let sidebar = Sidebar {
+            chats: vec![
+                ChatRecord {
+                    id: "19:one-on-one".to_owned(),
+                    kind: "oneOnOne".to_owned(),
+                    title: "Ada Example".to_owned(),
+                    members: vec![
+                        MemberRecord {
+                            user_id: Some("me".to_owned()),
+                            display_name: "Me".to_owned(),
+                        },
+                        MemberRecord {
+                            user_id: Some("ada".to_owned()),
+                            display_name: "Ada Example".to_owned(),
+                        },
+                    ],
+                    ..ChatRecord::default()
+                },
+                ChatRecord {
+                    id: "19:group".to_owned(),
+                    kind: "group".to_owned(),
+                    title: String::new(),
+                    members: vec![
+                        MemberRecord {
+                            user_id: Some("me".to_owned()),
+                            display_name: "Me".to_owned(),
+                        },
+                        MemberRecord {
+                            user_id: Some("ada".to_owned()),
+                            display_name: "Ada Example".to_owned(),
+                        },
+                        MemberRecord {
+                            user_id: Some("bob".to_owned()),
+                            display_name: "Bob Builder".to_owned(),
+                        },
+                    ],
+                    ..ChatRecord::default()
+                },
+            ],
+            ..Sidebar::default()
+        };
+        let saved = vec![
+            SavedMessage {
+                conversation_id: "19:one-on-one".to_owned(),
+                message_id: "m1".to_owned(),
+                root_id: "m1".to_owned(),
+                author_id: Some("ada".to_owned()),
+                author_name: Some("Ada Example".to_owned()),
+                preview: "Hey".to_owned(),
+                saved_at: Utc.with_ymd_and_hms(2026, 10, 5, 9, 0, 0).unwrap(),
+                topic: None,
+            },
+            SavedMessage {
+                conversation_id: "19:group".to_owned(),
+                message_id: "m2".to_owned(),
+                root_id: "m2".to_owned(),
+                author_id: Some("bob".to_owned()),
+                author_name: Some("Bob Builder".to_owned()),
+                preview: "See you".to_owned(),
+                saved_at: Utc.with_ymd_and_hms(2026, 10, 5, 10, 0, 0).unwrap(),
+                topic: None,
+            },
+        ];
+        let offset = FixedOffset::east_opt(0).unwrap().into();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+        let rows = saved_rows(&saved, &sidebar, Some(&me), today, offset);
+        assert_eq!(rows.len(), 2);
+
+        assert!(!rows[0].is_group);
+        assert_eq!(rows[0].place, "Ada Example");
+        assert_eq!(rows[0].presence_user.as_deref(), Some("ada"));
+        assert!(matches!(rows[0].avatar, Some(AvatarSpec::Single(_))));
+
+        assert!(rows[1].is_group);
+        assert_eq!(rows[1].author, "Bob Builder");
+        assert_eq!(rows[1].presence_user, None);
+        assert!(matches!(rows[1].avatar, Some(AvatarSpec::Pair(_, _))));
     }
 }

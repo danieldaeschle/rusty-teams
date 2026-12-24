@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,6 +58,11 @@ impl Layout {
     pub fn desktop_file(&self) -> PathBuf {
         self.applications_dir()
             .join(format!("{DESKTOP_ID}.desktop"))
+    }
+
+    fn account_desktop_file(&self, account: &str) -> PathBuf {
+        self.applications_dir()
+            .join(format!("{DESKTOP_ID}-{account}.desktop"))
     }
 
     pub fn icons_dir(&self) -> PathBuf {
@@ -140,6 +146,20 @@ const INSTALLER_NOTICES: [&str; 2] = ["teams-LICENSE", "teams-THIRD_PARTY_LICENS
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
     remove(layout.chosen_icon_marker())?;
     remove(layout.desktop_file())?;
+    for entry in fs::read_dir(layout.applications_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_account_entry_name)
+            && fs::read_to_string(entry.path()).is_ok_and(|text| text.contains(ACCOUNT_CLASS))
+        {
+            remove(entry.path())?;
+        }
+    }
     let install_dir = layout.install_dir();
     remove(layout.installed_binary())?;
     remove(install_dir.join(format!("{BINARY_FILE_NAME}.old")))?;
@@ -234,6 +254,9 @@ fn exec_quoted(path: &Path) -> String {
     quoted.replace('\\', r"\\")
 }
 
+/// The entry declares `StartupNotify=false`: the app never completes a
+/// startup-notification sequence, and a launcher that waits for one (GNOME
+/// Shell) keeps the busy cursor until the launch times out.
 pub fn desktop_entry(executable: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -245,6 +268,7 @@ pub fn desktop_entry(executable: &Path) -> String {
          TryExec={try_exec}\n\
          Icon={ICON_NAME}\n\
          StartupWMClass={DESKTOP_ID}\n\
+         StartupNotify=false\n\
          Terminal=false\n\
          Categories=Network;InstantMessaging;Chat;\n\
          Keywords=Teams;Chat;Microsoft;\n",
@@ -254,9 +278,194 @@ pub fn desktop_entry(executable: &Path) -> String {
     )
 }
 
+const ACCOUNT_CLASS: &str = "StartupWMClass=rusty-teams-";
+
+fn is_account_entry_name(name: &str) -> bool {
+    name.starts_with("rusty-teams-") && name.ends_with(".desktop")
+}
+
+/// The windows of `--account work` have the app id `rusty-teams-work`, and Wayland takes a
+/// window's icon only from the entry of that name. `NoDisplay` keeps it out of the menu.
+fn account_desktop_entry(executable: &Path, account: &str) -> String {
+    let exec = exec_quoted(executable);
+    desktop_entry(executable)
+        .replacen(
+            &format!("Exec={exec}\n"),
+            &format!(
+                "Exec={exec} {} {account}\nNoDisplay=true\n",
+                store::account::ACCOUNT_FLAG
+            ),
+            1,
+        )
+        .replacen(
+            &format!("StartupWMClass={DESKTOP_ID}\n"),
+            &format!("{ACCOUNT_CLASS}{account}\n"),
+            1,
+        )
+}
+
+/// Writes the entry of a named account once, atomically (see `write_entry`).
+/// Returns true when it wrote one. The absent-check and the publication are not
+/// one atomic step: an entry created in between can be overwritten by the
+/// publication (last publisher wins), exactly as with the previous in-place
+/// write (a no-replace publication such as a hard link would close it; out of
+/// scope for #1604).
+pub fn write_account_desktop_entry(layout: &Layout, executable: &Path, account: &str) -> bool {
+    let path = layout.account_desktop_file(account);
+    fs::symlink_metadata(&path).is_err()
+        && fs::create_dir_all(layout.applications_dir()).is_ok()
+        && write_entry(&path, &account_desktop_entry(executable, account)).is_ok()
+}
+
+/// Writes the menu entry atomically (see `write_entry`), so an interrupted
+/// install or replace leaves no truncated entry behind.
 pub fn write_desktop_entry(layout: &Layout, executable: &Path) -> io::Result<()> {
     fs::create_dir_all(layout.applications_dir())?;
-    fs::write(layout.desktop_file(), desktop_entry(executable))
+    write_entry(&layout.desktop_file(), &desktop_entry(executable))
+}
+
+/// Keys the current template gained over the previous one. An entry that still
+/// matches the previous template byte for byte gets them on the next start, so
+/// an update reaches existing installs; a customized entry is left untouched.
+const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
+
+/// Replaces `path` with `fresh` only while it still holds `expected`, through a
+/// temporary file renamed into place like `copy_file` does for the binary. A
+/// failed or interrupted write leaves the previous entry intact instead of a
+/// truncated one, and an edit another writer made before the re-check below is
+/// detected and left untouched. Two residual windows are accepted and documented
+/// here: between the metadata/read pair of the re-check, and between the
+/// re-check and the rename (one syscall each); closing them needs writers that
+/// cooperate. The temporary file is created with `create_new` under a per-attempt
+/// name (pid + nonce), so it never clobbers or follows a file another writer left
+/// behind and a leftover file cannot block a later start; only the files this
+/// call created are cleaned up. The permission copy is required: if it fails the
+/// migration aborts and retries on the next start rather than installing default
+/// bits over a restrictive entry. Returns true when it replaced the entry.
+fn replace_entry_if_unchanged(path: &Path, expected: &str, fresh: &str) -> bool {
+    replace_entry_at(path, &partial_path(path), expected, fresh)
+}
+
+/// The temporary file for one attempt: same directory as the entry (the rename
+/// must stay on one file system), named with this process's id plus a nanosecond
+/// nonce so a leftover file from a killed attempt cannot collide with a later
+/// start that reuses the pid.
+fn partial_path(path: &Path) -> PathBuf {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    path.with_extension(format!("partial-{}-{nonce}", std::process::id()))
+}
+
+/// Writes `contents` to `path` through the per-attempt temporary file, so an
+/// interrupted first write leaves no truncated entry behind: either no entry
+/// (the missing-entry path repairs it) or a complete one. When `path` already
+/// exists its permission bits are carried over. Returns the io result.
+fn write_entry(path: &Path, contents: &str) -> io::Result<()> {
+    write_entry_at(path, &partial_path(path), contents)
+}
+
+/// The attempt behind `write_entry` with an explicit temporary path, so tests
+/// can inject collisions deterministically. A `create_new` collision propagates
+/// without cleanup because this call created nothing; every later error removes
+/// only the temporary file this call created.
+fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(partial)?;
+    if let Err(error) = file.write_all(contents.as_bytes()) {
+        let _ = fs::remove_file(partial);
+        return Err(error);
+    }
+    // Carry the existing entry's permission bits over the rename. Only a
+    // missing target (first write) proceeds without them; any other metadata
+    // error aborts and retries later rather than installing default bits.
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            if let Err(error) = fs::set_permissions(partial, metadata.permissions()) {
+                let _ = fs::remove_file(partial);
+                return Err(error);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let _ = fs::remove_file(partial);
+            return Err(error);
+        }
+    }
+    if let Err(error) = fs::rename(partial, path) {
+        let _ = fs::remove_file(partial);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) -> bool {
+    let Ok(mut file) = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(partial)
+    else {
+        // Not created by this call: leave whatever is there alone.
+        return false;
+    };
+    if file.write_all(fresh.as_bytes()).is_err() {
+        let _ = fs::remove_file(partial);
+        return false;
+    }
+    // Keep the entry's permission bits across the rename; if the copy fails the
+    // migration aborts and retries on the next start rather than installing
+    // default bits over a restrictive entry.
+    let Ok(metadata) = fs::metadata(path) else {
+        let _ = fs::remove_file(partial);
+        return false;
+    };
+    if fs::set_permissions(partial, metadata.permissions()).is_err() {
+        let _ = fs::remove_file(partial);
+        return false;
+    }
+    let unchanged = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+        && fs::read_to_string(path).is_ok_and(|now| now == expected);
+    if !unchanged {
+        let _ = fs::remove_file(partial);
+        return false;
+    }
+    fs::rename(partial, path)
+        .inspect_err(|_| {
+            let _ = fs::remove_file(partial);
+        })
+        .is_ok()
+}
+
+/// Rewrites the menu entry only when it is a regular file byte-identical to the
+/// previous template, adding the keys it gained since. A symlink, a special file
+/// or any customization is left untouched, like AppRun leaves foreign launchers.
+/// The rewrite goes through `replace_entry_if_unchanged`, so a failed or
+/// interrupted write cannot damage the entry and an edit made before its
+/// re-check is left untouched; the residual windows around the re-check are
+/// documented on the helper.
+/// Returns true when it rewrote the entry.
+pub fn migrate_desktop_entry(layout: &Layout, executable: &Path) -> bool {
+    let path = layout.desktop_file();
+    let Ok(metadata) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !metadata.file_type().is_file() {
+        return false;
+    }
+    let Ok(existing) = fs::read_to_string(&path) else {
+        return false;
+    };
+    let fresh = desktop_entry(executable);
+    let mut previous = fresh.clone();
+    for key in TEMPLATE_ADDITIONS {
+        previous = previous.replacen(key, "", 1);
+    }
+    if existing != previous {
+        return false;
+    }
+    replace_entry_if_unchanged(&path, &previous, &fresh)
 }
 
 /// Lets the menu and task manager pick up a new entry or icon right away. Every tool
@@ -450,6 +659,7 @@ mod tests {
         );
         assert!(entry.contains("Icon=rusty-teams\n"));
         assert!(entry.contains("StartupWMClass=rusty-teams\n"));
+        assert!(entry.contains("StartupNotify=false\n"));
     }
 
     fn assert_installed(installed: &Path, layout: &Layout, content: &[u8]) {
@@ -506,6 +716,29 @@ mod tests {
         assert!(binary.exists());
         assert_installed(&installed, &layout, b"v2");
         assert!(!layout.install_dir().join("teams.partial").exists());
+    }
+
+    #[test]
+    fn a_named_account_gets_a_hidden_entry_for_its_window_icon() {
+        let folder = tempfile::tempdir().unwrap();
+        let layout = Layout::new(folder.path());
+        let teams = Path::new("/opt/my apps/teams");
+        assert!(write_account_desktop_entry(&layout, teams, "work"));
+        assert!(!write_account_desktop_entry(&layout, teams, "work"));
+        let path = layout.applications_dir().join("rusty-teams-work.desktop");
+        let entry = fs::read_to_string(&path).unwrap();
+        for line in [
+            "Exec=\"/opt/my apps/teams\" --account work",
+            "NoDisplay=true",
+            "Icon=rusty-teams",
+            "StartupWMClass=rusty-teams-work",
+        ] {
+            assert!(entry.lines().any(|found| found == line), "{line}: {entry}");
+        }
+        let foreign = layout.applications_dir().join("rusty-teams-mine.desktop");
+        fs::write(&foreign, "[Desktop Entry]\n").unwrap();
+        uninstall(&layout).unwrap();
+        assert!(!path.exists() && foreign.exists());
     }
 
     #[test]
@@ -583,5 +816,217 @@ mod tests {
             assert_eq!((written.width(), written.height()), (size, size));
         }
         assert!(install_icon(&layout, b"not an image").is_err());
+    }
+
+    #[test]
+    fn an_unmodified_old_entry_gains_the_new_keys() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let fresh = desktop_entry(&executable);
+        let previous = fresh.replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        fs::write(layout.desktop_file(), &previous).unwrap();
+        assert!(migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
+        // Already migrated: left alone.
+        assert!(!migrate_desktop_entry(&layout, &executable));
+    }
+
+    #[test]
+    fn a_customized_entry_is_never_rewritten() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let previous = desktop_entry(&executable).replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        // An extra key, or a different Exec line: both count as customization.
+        let other_exec = previous.replacen(
+            &format!("Exec={}\n", exec_quoted(&executable)),
+            "Exec=/usr/bin/other\n",
+            1,
+        );
+        assert_ne!(other_exec, previous);
+        for customized in [format!("{previous}X-Custom=1\n"), other_exec] {
+            fs::write(layout.desktop_file(), &customized).unwrap();
+            assert!(!migrate_desktop_entry(&layout, &executable));
+            assert_eq!(
+                fs::read_to_string(layout.desktop_file()).unwrap(),
+                customized
+            );
+        }
+    }
+
+    #[test]
+    fn a_linked_entry_is_never_rewritten() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let previous = desktop_entry(&executable).replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        let target = home.path().join("elsewhere.desktop");
+        fs::write(&target, &previous).unwrap();
+        std::os::unix::fs::symlink(&target, layout.desktop_file()).unwrap();
+        assert!(!migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(&target).unwrap(), previous);
+    }
+
+    #[test]
+    fn a_leftover_temporary_file_is_not_clobbered_and_the_migration_retries() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let fresh = desktop_entry(&executable);
+        let previous = fresh.replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        fs::write(layout.desktop_file(), &previous).unwrap();
+        // A leftover temporary file at the attempt's path: create_new refuses
+        // to clobber it, so the attempt aborts and both files stay byte-identical.
+        let partial = layout.desktop_file().with_extension("partial-test");
+        fs::write(&partial, "someone else's file").unwrap();
+
+        assert!(!replace_entry_at(
+            &layout.desktop_file(),
+            &partial,
+            &previous,
+            &fresh
+        ));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), previous);
+        assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
+
+        // A skipped attempt can be retried: the real migration runs end to end
+        // and leaves no temporary file behind (the per-attempt name is not
+        // predictable, so the directory is scanned for leftovers).
+        fs::remove_file(&partial).unwrap();
+        assert!(migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
+        let leftovers: Vec<_> = fs::read_dir(layout.applications_dir())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".partial-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "leftover temporary files: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn an_edit_made_after_the_first_check_is_not_overwritten() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let partial = home.path().join("rusty-teams.partial-test");
+        let previous = "[Desktop Entry]\nExec=/old\n";
+        let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
+        // Another writer saved the entry after the first byte-match check.
+        let edited = "[Desktop Entry]\nExec=/usr/bin/other\n";
+        fs::write(&path, edited).unwrap();
+
+        assert!(!replace_entry_at(&path, &partial, previous, fresh));
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        assert!(!partial.exists());
+
+        // While the entry still holds the expected bytes, the replace goes
+        // through and keeps the entry's permission bits across the rename.
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::write(&path, previous).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(replace_entry_at(&path, &partial, previous, fresh));
+        assert_eq!(fs::read_to_string(&path).unwrap(), fresh);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_symlink_appearing_before_the_rename_is_not_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let partial = home.path().join("rusty-teams.partial-test");
+        let previous = "[Desktop Entry]\nExec=/old\n";
+        let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
+        // The entry was swapped for a symlink whose referent holds the expected
+        // bytes: the re-check must see the link, not the referent.
+        let referent = home.path().join("elsewhere.desktop");
+        fs::write(&referent, previous).unwrap();
+        std::os::unix::fs::symlink(&referent, &path).unwrap();
+
+        assert!(!replace_entry_at(&path, &partial, previous, fresh));
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&referent).unwrap(), previous);
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_first_write_collision_leaves_both_files_intact() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let partial = home.path().join("rusty-teams.partial-test");
+        // A leftover temporary file at the attempt's path: create_new refuses
+        // to clobber it, the error propagates and nothing is touched.
+        fs::write(&partial, "someone else's file").unwrap();
+
+        assert!(write_entry_at(&path, &partial, "[Desktop Entry]\n").is_err());
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
+
+        // Same with an existing entry: the old content survives the collision.
+        fs::write(&path, "[Desktop Entry]\nExec=/old\n").unwrap();
+        assert!(write_entry_at(&path, &partial, "[Desktop Entry]\nExec=/new\n").is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[Desktop Entry]\nExec=/old\n"
+        );
+        assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
+    }
+
+    #[test]
+    fn a_first_write_leaves_no_temporary_file_and_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let no_leftovers = |layout: &Layout| {
+            fs::read_dir(layout.applications_dir())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().contains(".partial-"))
+                .count()
+                == 0
+        };
+
+        // Fresh install: the entry appears complete and no temp file is left.
+        write_desktop_entry(&layout, &executable).unwrap();
+        assert_eq!(
+            fs::read_to_string(layout.desktop_file()).unwrap(),
+            desktop_entry(&executable)
+        );
+        assert!(no_leftovers(&layout));
+
+        // Replace flow: the new content lands atomically and the existing
+        // permission bits survive the rename.
+        fs::write(layout.desktop_file(), "[Desktop Entry]\nExec=/old\n").unwrap();
+        fs::set_permissions(layout.desktop_file(), fs::Permissions::from_mode(0o600)).unwrap();
+        write_desktop_entry(&layout, &executable).unwrap();
+        assert_eq!(
+            fs::read_to_string(layout.desktop_file()).unwrap(),
+            desktop_entry(&executable)
+        );
+        assert_eq!(
+            fs::metadata(layout.desktop_file())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert!(no_leftovers(&layout));
     }
 }

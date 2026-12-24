@@ -194,6 +194,7 @@ impl AccountSession {
         user_input: &Arc<user_activity::UserInput>,
         #[cfg(windows)] sign_in_title: String,
     ) {
+        user_input.set_away_after(user_activity::load_away_after(&self.store));
         if self.mode.demo || self.mode.needs_email_prompt {
             return;
         }
@@ -227,7 +228,7 @@ impl AccountSession {
             self.store.clone(),
             transport,
             !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track(user_input.clone()),
+            user_activity::track_presence(user_input.clone()),
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
@@ -384,15 +385,24 @@ impl SessionEvents {
             while let Some(event) = receiver.recv().await {
                 let kind = event.kind();
                 let started = std::time::Instant::now();
+                // The sign-in window can restart the browser. The state comes again until the
+                // sign-in, so the window opens after the call; the banner shows meanwhile.
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                let waits_for_call = matches!(
+                    event,
+                    BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired)
+                ) && cx.update(|cx| crate::loaded_orgs::any_in_call(cx));
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let Some(browser) = &browser
                     && !guest
+                    && !waits_for_call
                 {
                     browser.note_backend_event(&event);
                 }
                 #[cfg(windows)]
                 if let Some(browser) = &browser
                     && !guest
+                    && !waits_for_call
                 {
                     match &event {
                         BackendEvent::Connection(
@@ -418,9 +428,13 @@ impl SessionEvents {
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
                     && !state.read_with(cx, |state, _| state.in_call())
-                    && browser.request_guest_sign_in(tenant_id)
                 {
-                    continue;
+                    // Another org's call needs the browser. The refusal comes again after it.
+                    if cx.update(|cx| crate::loaded_orgs::any_in_call(cx))
+                        || browser.request_guest_sign_in(tenant_id)
+                    {
+                        continue;
+                    }
                 }
                 state.update(cx, |state, cx| state.apply(event, cx));
                 app_base::diagnostics::record_if_slow(&kind, started.elapsed());
@@ -437,14 +451,20 @@ pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-pub(crate) fn open_store(path: &Path) -> Store {
+fn open_store(path: &Path) -> Store {
+    open_store_after_restart(path).expect("cache database")
+}
+
+/// The process before a restart may still hold the cache a moment longer, hence the retries. They
+/// do not help when the file itself is broken or from a newer version.
+pub(crate) fn open_store_after_restart(path: &Path) -> store::Result<Store> {
     for _ in 1..STORE_OPEN_ATTEMPTS {
         match Store::open(path) {
-            Ok(store) => return store,
-            Err(_) => std::thread::sleep(STORE_OPEN_INTERVAL),
+            Err(error) if !error.is_permanent() => std::thread::sleep(STORE_OPEN_INTERVAL),
+            opened => return opened,
         }
     }
-    Store::open(path).expect("cache database")
+    Store::open(path)
 }
 
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused

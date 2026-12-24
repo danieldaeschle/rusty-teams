@@ -24,7 +24,7 @@ use teams_core::native::{
 use teams_core::{CoreEvent, chat_record, message_record};
 
 use crate::account_context::{AccountContext, TeamsContext};
-use crate::backend::{BackendEvent, ConnectionState, EventSender};
+use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
@@ -1343,6 +1343,67 @@ fn set_chats_to_read(store: &Store, chat_ids: &HashSet<String>) {
     }
 }
 
+/// Shorter syncs say nothing.
+const PROGRESS_AFTER: Duration = Duration::from_secs(1);
+
+/// Tells the chat list how far a longer sync is. Dropping it ends the display, so a sync that
+/// fails or is stopped leaves nothing behind.
+struct ProgressReport {
+    events: EventSender,
+    started: Instant,
+    progress: SyncProgress,
+    shown: bool,
+}
+
+impl ProgressReport {
+    fn new(events: EventSender, total: usize) -> Self {
+        ProgressReport {
+            events,
+            started: Instant::now(),
+            progress: SyncProgress { done: 0, total },
+            shown: false,
+        }
+    }
+
+    fn read_one(&mut self) {
+        self.progress.done += 1;
+        if self.started.elapsed() >= PROGRESS_AFTER {
+            self.show();
+        }
+    }
+
+    fn show(&mut self) {
+        if self.progress.total > 1 {
+            self.shown = true;
+            let _ = self
+                .events
+                .send(BackendEvent::SyncProgress(Some(self.progress)));
+        }
+    }
+
+    /// Waits for the next chat. A slow one must not keep the progress away.
+    async fn during<T>(&mut self, next: impl Future<Output = T>) -> T {
+        let mut next = std::pin::pin!(next);
+        if !self.shown {
+            let left = PROGRESS_AFTER.saturating_sub(self.started.elapsed());
+            tokio::select! {
+                biased;
+                answer = &mut next => return answer,
+                () = tokio::time::sleep(left) => self.show(),
+            }
+        }
+        next.await
+    }
+}
+
+impl Drop for ProgressReport {
+    fn drop(&mut self) {
+        if self.shown {
+            let _ = self.events.send(BackendEvent::SyncProgress(None));
+        }
+    }
+}
+
 /// Fetches and stores messages for the chats named by `refresh`. Returns the chats that were read,
 /// and those the server refuses for good.
 async fn fetch_changed_messages(
@@ -1359,12 +1420,14 @@ async fn fetch_changed_messages(
         .filter(|chat| refresh.contains(&chat.id))
         .collect();
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
-    let wanted = wanted.into_iter().map(|chat| chat.id.clone()).collect();
+    let wanted: Vec<String> = wanted.into_iter().map(|chat| chat.id.clone()).collect();
+    let mut progress = ProgressReport::new(events.clone(), wanted.len());
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
         let page = fetch_messages_page(lane, &chat_id, None).await;
         (chat_id, page)
     }));
-    while let Some((chat_id, answer)) = answers.next().await {
+    while let Some((chat_id, answer)) = progress.during(answers.next()).await {
+        progress.read_one();
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
@@ -2263,7 +2326,10 @@ fn folder_record(folder: &Folder) -> FolderRecord {
         name: folder.name.clone(),
         kind: kind.to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort_type.clone(),
+        unread_only: folder.unread_only,
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -2489,6 +2555,47 @@ mod tests {
             chatsvc::personal::mri_for_user_id("listed.skype.name"),
             "8:listed.skype.name"
         );
+    }
+
+    #[test]
+    fn only_a_longer_sync_shows_its_progress_and_it_always_ends() {
+        let shown = |started: Duration, total: usize| {
+            let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            let mut report = ProgressReport::new(events, total);
+            report.started = Instant::now() - started;
+            report.read_one();
+            drop(report);
+            std::iter::from_fn(|| receiver.try_recv().ok())
+                .map(|event| match event {
+                    BackendEvent::SyncProgress(progress) => {
+                        progress.map(|progress| (progress.done, progress.total))
+                    }
+                    _ => panic!("another event"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(Duration::ZERO, 8), []);
+        assert_eq!(shown(PROGRESS_AFTER, 1), []);
+        assert_eq!(shown(PROGRESS_AFTER, 8), [Some((1, 8)), None]);
+    }
+
+    #[tokio::test]
+    async fn a_slow_chat_does_not_keep_the_progress_away() {
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut report = ProgressReport::new(events, 8);
+        report.started = Instant::now() - PROGRESS_AFTER;
+        report
+            .during(tokio::time::sleep(Duration::from_millis(5)))
+            .await;
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(BackendEvent::SyncProgress(Some(SyncProgress {
+                done: 0,
+                total: 8
+            })))
+        ));
+        report.during(std::future::ready(())).await;
+        assert!(receiver.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -3074,6 +3181,9 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
+                    sort_type: Some("MostRecent".into()),
+                    unread_only: false,
+                    emoji: None,
                 },
                 Folder {
                     id: "custom".into(),
@@ -3081,6 +3191,9 @@ mod tests {
                     kind: FolderKind::UserCreated,
                     expanded: false,
                     conversation_ids: vec!["19:proj-a@thread.v2".into()],
+                    sort_type: None,
+                    unread_only: false,
+                    emoji: None,
                 },
                 Folder {
                     id: "recent".into(),
@@ -3088,11 +3201,21 @@ mod tests {
                     kind: FolderKind::Recent,
                     expanded: true,
                     conversation_ids: Vec::new(),
+                    sort_type: None,
+                    unread_only: false,
+                    emoji: None,
                 },
             ],
         };
         assert!(store_personal_folders(&store, &folders));
         assert!(!store_personal_folders(&store, &folders));
+        let sort_types: Vec<_> = store
+            .folders()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.sort_type)
+            .collect();
+        assert_eq!(sort_types, [Some("MostRecent".to_owned()), None, None]);
         store.set_folder_expanded("fav", false).unwrap();
         assert!(!store_personal_folders(&store, &folders));
         let stored = store.folders().unwrap();

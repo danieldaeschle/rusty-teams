@@ -148,6 +148,7 @@ mod tests {
             id: 1,
             conversation_id: "c".into(),
             message_id: "m".into(),
+            message_at: None,
             kind,
             chat_title: "Retro-Team".into(),
             sender_id: None,

@@ -2,7 +2,9 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use teams_core::{Align, FontSize, PROFILE_LINK_PREFIX, Span};
+use teams_core::{Align, Cell, CellPlace, FontSize, PROFILE_LINK_PREFIX, Span};
+
+use crate::search_filters::same_user;
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
 pub const CODE_PADDING: &str = "\u{2004}";
@@ -29,6 +31,8 @@ pub struct StyleFlags {
     pub italic: bool,
     pub code: bool,
     pub mention: bool,
+    /// A mention of the signed-in user.
+    pub mention_of_me: bool,
     pub link: bool,
     pub strike: bool,
     pub underline: bool,
@@ -246,6 +250,17 @@ impl Inline {
     }
 }
 
+impl Segment {
+    fn is_mention_of(&self, user_id: &str) -> bool {
+        self.style.mention
+            && self
+                .link
+                .as_deref()
+                .and_then(|link| link.strip_prefix(PROFILE_LINK_PREFIX))
+                .is_some_and(|mentioned| same_user(mentioned, user_id))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     Paragraph(Inline),
@@ -290,6 +305,7 @@ pub struct TableCell {
     /// Images inside the cell, drawn in the cell by a renderer that knows them.
     pub images: Vec<String>,
     pub align: Align,
+    pub place: CellPlace,
 }
 
 impl TableCell {
@@ -303,6 +319,7 @@ impl TableCell {
             inline.without(IMAGE_PLACEHOLDER)
         };
         TableCell {
+            place: CellPlace::default(),
             inline,
             images,
             align,
@@ -459,6 +476,32 @@ fn unlink(blocks: &mut [Block]) {
             | Block::Indent { children, .. } => unlink(children),
             Block::List { items, .. } => items.iter_mut().for_each(|item| unlink(item)),
             _ => {}
+        }
+    }
+}
+
+/// Marks the mentions of the signed-in user, but not those in a quoted message.
+pub fn mark_mentions_of_me(blocks: &mut [Block], my_user_id: &str) {
+    let mark = |inline: &mut Inline| {
+        for segment in &mut inline.segments {
+            segment.style.mention_of_me = segment.is_mention_of(my_user_id);
+        }
+    };
+    let mut pending: Vec<&mut Block> = blocks.iter_mut().collect();
+    while let Some(block) = pending.pop() {
+        match block {
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => mark(inline),
+            Block::Table { rows, .. } => rows
+                .iter_mut()
+                .flatten()
+                .for_each(|cell| mark(&mut cell.inline)),
+            Block::Quote(children) | Block::Indent { children, .. } => pending.extend(children),
+            Block::List { items, .. } => pending.extend(items.iter_mut().flatten()),
+            Block::Reply { .. }
+            | Block::Code { .. }
+            | Block::CodeLine { .. }
+            | Block::Rule
+            | Block::Image { .. } => {}
         }
     }
 }
@@ -629,9 +672,10 @@ fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<B
                 header_rows,
                 aligns,
                 rows,
+                merged,
             } => {
                 flush(&mut current, &mut blocks, frame_code);
-                let rows: Vec<Vec<TableCell>> = rows
+                let mut rows: Vec<Vec<TableCell>> = rows
                     .iter()
                     .map(|row| {
                         (row.iter().enumerate())
@@ -641,6 +685,15 @@ fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<B
                             .collect()
                     })
                     .collect();
+                if !merged.is_empty() {
+                    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+                    for (row_index, row) in rows.iter_mut().enumerate() {
+                        row.resize_with(columns, || TableCell::of(&[], Align::Left));
+                        for (column, cell) in row.iter_mut().enumerate() {
+                            cell.place = CellPlace::of(merged, Cell::new(row_index, column));
+                        }
+                    }
+                }
                 if !rows.is_empty() {
                     blocks.push(Block::Table {
                         header: *header_rows > 0,
@@ -1265,6 +1318,29 @@ mod tests {
     }
 
     #[test]
+    fn only_mentions_of_me_are_marked() {
+        let mention = |user: &str| Span::Mention {
+            name: user.into(),
+            id: Some(format!("{PROFILE_LINK_PREFIX}{user}")),
+        };
+        let marked = |spans: &[Span]| {
+            let mut blocks = layout_message_blocks(spans);
+            mark_mentions_of_me(&mut blocks, "me");
+            format!("{blocks:?}").matches("mention_of_me: true").count()
+        };
+        let both = [mention("ada"), text(" and "), mention("me")];
+        assert_eq!(marked(&both), 1);
+        assert_eq!(marked(&[mention("8:orgid:ME")]), 1, "with the prefix");
+        assert_eq!(marked(&[Span::BlockQuote(vec![mention("me")])]), 1);
+        assert_eq!(marked(&[mention("ada"), text("me")]), 0);
+        let quoted_message = Span::Quote {
+            message_id: None,
+            children: vec![mention("me")],
+        };
+        assert_eq!(marked(&[quoted_message]), 0);
+    }
+
+    #[test]
     fn mention_gets_an_at_sign_once() {
         let blocks = layout_blocks(&[
             Span::Mention {
@@ -1358,6 +1434,7 @@ mod tests {
 
     fn cell(text: &str) -> TableCell {
         TableCell {
+            place: CellPlace::default(),
             inline: Inline::plain(text),
             images: Vec::new(),
             align: Align::Left,
@@ -1371,6 +1448,7 @@ mod tests {
         };
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            merged: Vec::new(),
             aligns: vec![],
             rows: vec![vec![vec![image], vec![text("words")]]],
         }]);
@@ -1387,6 +1465,7 @@ mod tests {
     fn a_cell_takes_its_column_alignment() {
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            merged: Vec::new(),
             aligns: vec![Align::Center],
             rows: vec![vec![vec![text("a")], vec![text("b")]]],
         }]);
@@ -1409,6 +1488,7 @@ mod tests {
             Span::Rule,
             Span::Table {
                 header_rows: 1,
+                merged: Vec::new(),
                 aligns: vec![],
                 rows: vec![vec![vec![text("a")], vec![text("b")]]],
             },

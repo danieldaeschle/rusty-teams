@@ -134,7 +134,7 @@ impl CameraCaptureStats {
         Arc::new(Self::default())
     }
 
-    fn set_format(&self, label: impl Into<String>) {
+    pub(crate) fn set_format(&self, label: impl Into<String>) {
         if let Ok(mut slot) = self.format.lock() {
             *slot = label.into();
         }
@@ -899,11 +899,13 @@ impl CameraBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum CameraStart {
     Off,
     Saved,
     Preview(CameraBinding),
+    /// The join preview's camera, already open.
+    Running(crate::running_camera::RunningCamera),
 }
 
 /// An ordinary selection follows the system default if missing. A preview

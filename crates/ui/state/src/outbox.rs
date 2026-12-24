@@ -192,6 +192,42 @@ fn is_duplicate(
         })
 }
 
+/// A file-only message has no caption to compare, and repeated captions can refer to
+/// different uploads. Match the full set of references in the original thread.
+fn sent_files_match(
+    message: &MessageRecord,
+    outgoing: &Outgoing,
+    thread_root: Option<&str>,
+) -> bool {
+    if message.reply_to_id.as_deref() != thread_root {
+        return false;
+    }
+    // A cloud reference can be intentionally shared again with another caption.
+    if outgoing.files.iter().all(|file| file.uploaded.is_none())
+        && comparable(&plain_text(&message.body_html)) != comparable(&outgoing.text())
+    {
+        return false;
+    }
+    let mut stored = teams_core::attachments(message);
+    stored.retain(|attachment| attachment.is_file());
+    if stored.len() != outgoing.files.len() {
+        return false;
+    }
+    for file in &outgoing.files {
+        let reference = &file.reference;
+        let Some(index) = stored.iter().position(|attachment| {
+            attachment.id.as_deref().is_some_and(|id| {
+                !id.is_empty() && id.eq_ignore_ascii_case(&reference.attachment_id)
+            }) || (!reference.content_url.is_empty()
+                && attachment.url.as_deref() == Some(&reference.content_url))
+        }) else {
+            return false;
+        };
+        stored.swap_remove(index);
+    }
+    true
+}
+
 /// Personal replay has no client message id. A row left behind after a successful post is
 /// treated as delivered when the same text is already in the chat.
 async fn personal_already_sent(
@@ -233,6 +269,15 @@ async fn already_sent(
     let recent = engine
         .store()
         .messages(&record.conversation_id, None, RECENT_MESSAGES)?;
+    if !outgoing.files.is_empty() {
+        let since = record.created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
+        return Ok(recent.iter().any(|message| {
+            !message.deleted
+                && message.sender_id.as_deref() == Some(&me.user_id)
+                && message.created_at >= since
+                && sent_files_match(message, outgoing, record.thread_root_id.as_deref())
+        }));
+    }
     Ok(is_duplicate(
         &recent,
         &me.user_id,
@@ -1102,6 +1147,39 @@ mod tests {
             saved_before(vec![sending("c1", "c", 5)], sent_at(5), &released).len(),
             1
         );
+    }
+
+    #[test]
+    fn interrupted_file_sends_match_the_attachment_and_thread_even_without_text() {
+        let mut outgoing = reply_with_images();
+        outgoing.draft = Draft::plain("");
+        outgoing.images.clear();
+        outgoing.reply = None;
+        outgoing.files.push(OutgoingFile {
+            name: "report.pdf".into(),
+            size: 10,
+            kind: teams_core::FileKind::Pdf,
+            reference: teams_core::FileReference {
+                attachment_id: "guid-1".into(),
+                content_url: "https://files.example/report.pdf".into(),
+                name: "report.pdf".into(),
+            },
+            uploaded: None,
+            share_on_send: None,
+        });
+        let mut sent = message("me", 31, "");
+        sent.attachments_json = r#"[{"content_type":"reference","id":"GUID-1","url":"https://files.example/share","name":"report.pdf","text":null}]"#.into();
+        assert!(sent_files_match(&sent, &outgoing, None));
+        assert!(!sent_files_match(&sent, &outgoing, Some("other-thread")));
+        sent.body_html = "Here".into();
+        assert!(!sent_files_match(&sent, &outgoing, None));
+        outgoing.draft = Draft::plain("Here");
+        outgoing.files[0].reference.attachment_id = "other".into();
+        assert!(!sent_files_match(&sent, &outgoing, None));
+        outgoing.files[0].reference.content_url = "https://files.example/share".into();
+        assert!(sent_files_match(&sent, &outgoing, None));
+        outgoing.files.push(outgoing.files[0].clone());
+        assert!(!sent_files_match(&sent, &outgoing, None));
     }
 
     #[test]

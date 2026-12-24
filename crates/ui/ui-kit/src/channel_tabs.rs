@@ -92,7 +92,7 @@ pub fn visible_tab_count(tabs: &[ChannelTabRecord], available_width: f32) -> usi
         .count()
 }
 
-fn tab_label(
+pub fn tab_label(
     id: ElementId,
     text: &str,
     active: bool,

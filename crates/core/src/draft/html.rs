@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use crate::markdown::escape_html;
 use crate::mentions::MentionInput;
-use crate::spans::{FontSize, Span, pasted_html_to_spans};
+use crate::spans::{FontSize, Span, pasted_html_to_spans, pasted_spans};
 use crate::stored::MentionInfo;
 use crate::table::{TABLE_MARK, Table, markdown_table};
 
@@ -33,42 +33,27 @@ pub(super) fn hex_color(color: u32) -> String {
     format!("#{:06X}", color & 0xFF_FFFF)
 }
 
-pub(super) fn joined_inline(lines: &[DraftLine]) -> String {
-    lines
-        .iter()
-        .map(|line| inline_html(&line.content, &line.marks))
-        .collect::<Vec<_>>()
-        .join("<br>")
-}
-
 /// The empty paragraph Teams sends for an empty line.
 const EMPTY_PARAGRAPH: &str = "<p>&nbsp;</p>";
 
-fn inline_run_html(run: &[DraftLine], block_before: bool, block_after: bool) -> String {
-    let blank = |line: &&DraftLine| line.content.trim().is_empty() && line.marks.is_empty();
-    let leading = if block_before {
-        run.iter().take_while(blank).count()
-    } else {
-        0
+/// A line of text is a paragraph, as Enter makes one in Teams. A `<br>` would come back from the
+/// service with a line feed after it, which phones show as a space at the start of the line.
+fn paragraphs_html(run: &[DraftLine], block_after: bool) -> String {
+    let blank = |line: &DraftLine| line.content.trim().is_empty() && line.marks.is_empty();
+    // The last empty line is only the place to go on writing.
+    let run = match run {
+        [before @ .., last] if !block_after && blank(last) => before,
+        _ => run,
     };
-    if leading == run.len() {
-        return if block_after {
-            EMPTY_PARAGRAPH.repeat(run.len())
-        } else {
-            joined_inline(run)
-        };
-    }
-    let trailing = if block_after {
-        run.iter().rev().take_while(blank).count()
-    } else {
-        0
-    };
-    format!(
-        "{}{}{}",
-        EMPTY_PARAGRAPH.repeat(leading),
-        joined_inline(&run[leading..run.len() - trailing]),
-        EMPTY_PARAGRAPH.repeat(trailing)
-    )
+    run.iter()
+        .map(|line| {
+            if blank(line) {
+                EMPTY_PARAGRAPH.to_owned()
+            } else {
+                format!("<p>{}</p>", inline_html(&line.content, &line.marks))
+            }
+        })
+        .collect()
 }
 
 fn quote_html(run: &[DraftLine]) -> String {
@@ -85,7 +70,7 @@ fn quote_html(run: &[DraftLine]) -> String {
         if in_list {
             html.push_str(&list_html(part));
         } else {
-            html.push_str(&inline_run_html(part, index > 0, end < run.len()));
+            html.push_str(&paragraphs_html(part, end < run.len()));
         }
         index = end;
     }
@@ -287,6 +272,11 @@ pub(super) fn list_open(ordered: bool, number: Option<u32>) -> String {
         (true, Some(start)) if start != 1 => format!("<ol start=\"{start}\">"),
         (true, _) => "<ol>".to_owned(),
     }
+}
+
+/// The body the composer would send for this text.
+pub(crate) fn sent_html(markdown: &str) -> String {
+    Draft::from_markdown(markdown).to_html()
 }
 
 /// Text that `from_markdown` would format: pasting it converts.
@@ -841,6 +831,15 @@ fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
     Some(key)
 }
 
+/// A table has every row as long as its longest one. One long row over many short ones would take
+/// millions of empty cells.
+fn is_mostly_filler<T>(rows: &[Vec<T>]) -> bool {
+    const FILLED_CELLS: usize = 100_000;
+    let longest = rows.iter().map(Vec::len).max().unwrap_or(0);
+    rows.len().saturating_mul(longest) > FILLED_CELLS
+        && rows.len() * longest / 10 > rows.iter().map(Vec::len).sum::<usize>()
+}
+
 fn cell_content(spans: &[Span], pasted: bool) -> (String, Vec<Mark>) {
     let mut builder = SpanLines {
         pasted,
@@ -890,9 +889,20 @@ impl SpanLines<'_> {
 
     fn append(&mut self, text: &str, kind: &LineKind, marks: &[MarkKind]) {
         let cleaned;
-        let text = if self.images.is_some() && text.contains(IMAGE_SLOT) {
-            cleaned = text.replace(IMAGE_SLOT, "");
-            cleaned.as_str()
+        let is_emoji = marks
+            .iter()
+            .any(|kind| matches!(kind, MarkKind::CustomEmoji(_)));
+        // Also decoded from an entity: in the message box these characters stand for something.
+        let taken = |character: char| {
+            (self.images.is_some() && character == IMAGE_SLOT)
+                || (self.pasted
+                    && (character == super::OBJECT_MARK
+                        || character == TABLE_MARK
+                        || (character == super::CUSTOM_EMOJI_MARK && !is_emoji)))
+        };
+        let text = if text.contains(taken) {
+            cleaned = text.replace(taken, "");
+            &cleaned
         } else {
             text
         };
@@ -1085,9 +1095,12 @@ impl SpanLines<'_> {
                     self.open = false;
                 }
                 Span::Table {
-                    header_rows, rows, ..
+                    header_rows,
+                    rows,
+                    merged,
+                    ..
                 } => {
-                    let rows = rows
+                    let rows: Vec<Vec<_>> = rows
                         .iter()
                         .map(|row| {
                             row.iter()
@@ -1095,8 +1108,18 @@ impl SpanLines<'_> {
                                 .collect()
                         })
                         .collect();
+                    if is_mostly_filler(&rows) {
+                        self.lines.extend(rows.iter().map(|row| {
+                            let cells: Vec<&str> = row.iter().map(|(text, _)| &**text).collect();
+                            DraftLine::text(&cells.join("\t").replace('\n', " "))
+                        }));
+                        self.open = false;
+                        continue;
+                    }
                     self.lines.push(table_line(
-                        Table::from_rich_rows(rows).with_header_rows(*header_rows),
+                        Table::from_rich_rows(rows)
+                            .with_header_rows(*header_rows)
+                            .with_merged(merged),
                     ));
                     self.open = false;
                 }
@@ -1177,12 +1200,13 @@ impl Draft {
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
     /// editor's colored code (VS Code) is better served by the plain text.
     pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
+        let spans = pasted_html_to_spans(html)?;
         let mut builder = SpanLines {
             images: Some(Vec::new()),
             pasted: true,
             ..SpanLines::default()
         };
-        builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
+        builder.walk(&spans, &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
         let draft = Draft::from_lines(&builder.finish());
         let formatted = !images.is_empty()
@@ -1194,6 +1218,11 @@ impl Draft {
                 )
             });
         formatted.then_some(PastedHtml { draft, images })
+    }
+
+    /// The text of the clipboard's HTML without pictures, for a clipboard that has no plain text.
+    pub fn pasted_html_text(html: &str) -> String {
+        Draft::from_spans(&pasted_spans(html)).plain_text()
     }
 
     pub(crate) fn inline_lines_html(&self) -> Vec<String> {
@@ -1244,9 +1273,7 @@ impl Draft {
                     .count();
             let run = &lines[index..run_end];
             match kind {
-                LineKind::Text => {
-                    html.push_str(&inline_run_html(run, index > 0, run_end < lines.len()))
-                }
+                LineKind::Text => html.push_str(&paragraphs_html(run, run_end < lines.len())),
                 _ if kind.is_quoted() => {
                     html.push_str("<blockquote>");
                     html.push_str(&quote_html(run));

@@ -3,10 +3,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use teams_core::ChatSettingChange;
+
+use super::avatar::person_avatar;
 use super::shortcuts::{StartAudioCall, StartVideoCall};
 use super::widgets::{icon, menu_icon};
 use crate::app_state::{AppState, Selection};
@@ -14,13 +18,19 @@ use crate::call::{has_group_room, is_echo_chat, plan_for_chat};
 use crate::i18n::tr;
 use crate::theme;
 
-const BUTTON_SIZE: f32 = 30.;
+const BUTTON_SIZE: f32 = 32.;
 const GLYPH_SIZE: f32 = 16.;
-const JOIN_HEIGHT: f32 = 30.;
-const CHEVRON_WIDTH: f32 = 18.;
+const JOIN_HEIGHT: f32 = 32.;
+const OUTLINE: f32 = 1.5;
+const JOIN_AVATAR: f32 = 20.;
+const JOIN_AVATARS: usize = 2;
+const CHEVRON_WIDTH: f32 = 24.;
 const CHEVRON_GLYPH: f32 = 12.;
 pub const HEADER_CALL_TAG: &str = "header-call";
 pub const HEADER_CALL_OPTIONS_TAG: &str = "header-call-options";
+pub const HEADER_JOIN_CALL_TAG: &str = "header-join-call";
+pub const HEADER_JOIN_TAG: &str = "header-join";
+pub const HEADER_BACK_TO_MEETING_TAG: &str = "header-back-to-meeting";
 pub const HEADER_CHANNEL_MEET_TAG: &str = "header-channel-meet";
 const GROUP_KIND: &str = "group";
 const MEETING_KIND: &str = "meeting";
@@ -39,41 +49,23 @@ pub fn header_call_controls(
     };
     let running = state.running_meeting(&conversation_id).is_some();
     let meeting_chat = chat.is_some_and(|chat| chat.kind.eq_ignore_ascii_case(MEETING_KIND));
-    if running || meeting_chat {
-        let join_app = app.clone();
-        let join_id = conversation_id.clone();
-        let (background, foreground) = if running {
-            (theme::green(), theme::white())
-        } else {
-            (theme::accent(), theme::on_accent())
-        };
-        controls.push(
-            h_flex()
-                .id("header-join")
-                .h(px(JOIN_HEIGHT))
-                .px(px(14.))
-                .gap(px(6.))
-                .flex_none()
-                .items_center()
-                .rounded_full()
-                .bg(background)
-                .text_color(foreground)
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .hover(|button| button.opacity(0.85))
-                .when(running, |button| {
-                    button.child(icon(IconName::Phone, 14., foreground))
-                })
-                .child(tr("common.join"))
-                .on_click(move |_, _, cx| {
-                    join_app.update(cx, |state, cx| state.join_chat_meeting(&join_id, cx));
-                })
-                .into_any_element(),
-        );
+    let in_meeting = state.is_in_meeting_of(&conversation_id);
+    if in_meeting {
+        controls.push(back_to_meeting_button(app, &conversation_id, compact));
+    } else if running && chat.is_some_and(has_group_room) {
+        controls.push(join_group_call_button(
+            app,
+            state,
+            &conversation_id,
+            compact,
+        ));
+        return controls;
+    } else if running || meeting_chat {
+        controls.push(join_button(app, &conversation_id, running));
     }
     if let Selection::Channel(channel_id) = selection
         && !running
+        && !in_meeting
         && state.mode.capabilities().calls()
     {
         controls.push(channel_meet_now_button(app, channel_id, compact));
@@ -85,9 +77,143 @@ pub fn header_call_controls(
     });
     if let Some(chat) = chat.filter(|_| callable) {
         let meet_now = chat.kind == GROUP_KIND && !is_echo_chat(chat);
-        controls.push(call_split_button(app, &chat.id, meet_now, compact));
+        let video_first =
+            !meet_now && !is_echo_chat(chat) && state.account_chat_settings().calls_with_video;
+        controls.push(call_split_button(
+            app,
+            &chat.id,
+            meet_now,
+            video_first,
+            compact,
+        ));
     }
     controls
+}
+
+fn join_button(app: &Entity<AppState>, conversation_id: &str, running: bool) -> AnyElement {
+    let app = app.clone();
+    let conversation_id = conversation_id.to_owned();
+    let (background, foreground) = if running {
+        (theme::green(), theme::white())
+    } else {
+        (theme::accent(), theme::on_accent())
+    };
+    meeting_button(HEADER_JOIN_TAG, background, foreground)
+        .when(running, |button| {
+            button.child(icon(IconName::Phone, 14., foreground))
+        })
+        .child(tr("common.join"))
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.join_chat_meeting(&conversation_id, cx)
+            });
+        })
+        .into_any_element()
+}
+
+/// Takes the place of "Meet now" while a call runs in a group chat.
+fn join_group_call_button(
+    app: &Entity<AppState>,
+    state: &AppState,
+    conversation_id: &str,
+    compact: bool,
+) -> AnyElement {
+    let app = app.clone();
+    let conversation_id = conversation_id.to_owned();
+    let people = state
+        .running_meeting(&conversation_id)
+        .filter(|_| !compact)
+        .map_or(&[][..], |call| &call.attendance.people);
+    div()
+        .id(HEADER_JOIN_CALL_TAG)
+        .role(Role::Button)
+        .aria_label(tr("common.join"))
+        .tab_index(0)
+        .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
+        .flex_none()
+        .h(px(JOIN_HEIGHT))
+        .p(px(OUTLINE))
+        .rounded(px(6.))
+        .bg(theme::running_call_outline())
+        .cursor_pointer()
+        .hover(|button| button.opacity(0.85))
+        .child(
+            h_flex()
+                .h_full()
+                .px(px(10.))
+                .gap(px(6.))
+                .items_center()
+                .rounded(px(6. - OUTLINE))
+                .bg(theme::surface())
+                .text_color(theme::text())
+                .text_size(theme::text_label())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon(IconName::AudioLines, GLYPH_SIZE, theme::accent()))
+                .children(people.iter().take(JOIN_AVATARS).map(|person| {
+                    person_avatar(
+                        &state.directory,
+                        person.user_id.as_deref(),
+                        &person.name,
+                        JOIN_AVATAR,
+                    )
+                }))
+                .child(tr("common.join")),
+        )
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.join_chat_meeting(&conversation_id, cx)
+            });
+        })
+        .into_any_element()
+}
+
+/// Takes the place of Join while the running call is this meeting, like in the meeting banner.
+fn back_to_meeting_button(
+    app: &Entity<AppState>,
+    conversation_id: &str,
+    compact: bool,
+) -> AnyElement {
+    let app = app.clone();
+    let conversation_id = conversation_id.to_owned();
+    meeting_button(
+        HEADER_BACK_TO_MEETING_TAG,
+        theme::accent(),
+        theme::on_accent(),
+    )
+    .map(|button| {
+        if compact {
+            button
+                .px(px(10.))
+                .child(icon(IconName::Phone, 14., theme::on_accent()))
+                .tooltip(|window, cx| Tooltip::new(tr("tray.back_to_meeting")).build(window, cx))
+        } else {
+            button.child(tr("tray.back_to_meeting"))
+        }
+    })
+    .on_click(move |_, _, cx| {
+        app.update(cx, |state, cx| {
+            state.return_to_meeting_of(&conversation_id, cx);
+        })
+    })
+    .into_any_element()
+}
+
+fn meeting_button(tag: &'static str, background: Hsla, foreground: Hsla) -> Stateful<Div> {
+    h_flex()
+        .id(tag)
+        .debug_selector(|| tag.into())
+        .h(px(JOIN_HEIGHT))
+        .px(px(14.))
+        .gap(px(6.))
+        .flex_none()
+        .items_center()
+        .rounded_full()
+        .bg(background)
+        .text_color(foreground)
+        .text_size(theme::text_label())
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(|button| button.opacity(0.85))
 }
 
 /// Teams' "Meet now" in a channel header: starts a channel meeting, whose post the calling
@@ -115,7 +241,7 @@ fn channel_meet_now_button(app: &Entity<AppState>, channel_id: &str, compact: bo
                 .when(!compact, |row| {
                     row.child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child(tr("calls.chrome.meet_now")),
@@ -126,6 +252,16 @@ fn channel_meet_now_button(app: &Entity<AppState>, channel_id: &str, compact: bo
             app.update(cx, |state, cx| state.start_channel_meeting(&channel_id, cx));
         })
         .into_any_element()
+}
+
+/// A call picked in the menu: from then on the button beside it starts this kind.
+fn choose_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {
+    app.update(cx, |state, cx| {
+        if state.account_chat_settings().calls_with_video != with_video {
+            state.save_chat_setting(ChatSettingChange::CallsWithVideo(with_video), cx);
+        }
+    });
+    start_call(app, chat_id, with_video, cx);
 }
 
 fn start_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {
@@ -144,6 +280,7 @@ fn call_split_button(
     app: &Entity<AppState>,
     chat_id: &str,
     meet_now: bool,
+    video_first: bool,
     compact: bool,
 ) -> AnyElement {
     let primary_app = app.clone();
@@ -151,9 +288,12 @@ fn call_split_button(
     let primary_chat = chat_id.to_owned();
     let menu_chat = chat_id.to_owned();
     let labelled = meet_now && !compact;
-    let (icon_name, tooltip_key) = match meet_now {
-        true => (IconName::Video, "calls.chrome.meet_now"),
-        false => (IconName::Phone, "calls.chrome.audio_call"),
+    let (icon_name, tooltip_key) = if meet_now {
+        (IconName::Video, "calls.chrome.meet_now")
+    } else if video_first {
+        (IconName::Video, "calls.chrome.video_call")
+    } else {
+        (IconName::Phone, "calls.chrome.audio_call")
     };
     h_flex()
         .flex_none()
@@ -179,14 +319,16 @@ fn call_split_button(
                         .when(labelled, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(tr("calls.chrome.meet_now")),
                             )
                         }),
                 )
-                .on_click(move |_, _, cx| start_call(&primary_app, &primary_chat, meet_now, cx)),
+                .on_click(move |_, _, cx| {
+                    start_call(&primary_app, &primary_chat, meet_now || video_first, cx)
+                }),
         )
         .child(
             Button::new(HEADER_CALL_OPTIONS_TAG)
@@ -209,7 +351,13 @@ fn call_split_button(
                     let audio_item = PopupMenuItem::new(tr("calls.chrome.audio_call"))
                         .icon(menu_icon(IconName::Phone))
                         .action(Box::new(StartAudioCall))
-                        .on_click(move |_, _, cx| start_call(&audio, &audio_chat, false, cx));
+                        .on_click(move |_, _, cx| {
+                            if meet_now {
+                                start_call(&audio, &audio_chat, false, cx)
+                            } else {
+                                choose_call(&audio, &audio_chat, false, cx)
+                            }
+                        });
                     if meet_now {
                         popup.item(audio_item)
                     } else {
@@ -219,7 +367,7 @@ fn call_split_button(
                                     .icon(menu_icon(IconName::Video))
                                     .action(Box::new(StartVideoCall))
                                     .on_click(move |_, _, cx| {
-                                        start_call(&video, &video_chat, true, cx)
+                                        choose_call(&video, &video_chat, true, cx)
                                     }),
                             )
                             .item(audio_item)

@@ -33,6 +33,7 @@ const CHIP_ICON: f32 = 16.;
 pub const REWRITE_CLOSE_TAG: &str = "composer/copilot/close";
 const ADJUST_MENU_WIDTH: f32 = 200.;
 const BUTTON_MIN_COMPOSER_WIDTH: f32 = 320.;
+const UNLICENSED_ANSWER: &str = "Unauthorized";
 const DEMO_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
 #[derive(Default)]
@@ -71,9 +72,12 @@ enum Choice {
 }
 
 impl Composer {
-    fn rewrite_available(&self, cx: &App) -> bool {
+    pub(super) fn rewrite_available(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
-        (state.mode.demo || local_writer(cx).is_some() || state.engine.is_some())
+        let can_answer = state.mode.demo || state.engine.is_some() || local_writer(cx).is_some();
+        can_answer
+            // An open panel keeps its button while it says why Copilot does not answer.
+            && (self.rewrite.open || crate::agents::writer_available(state, cx))
             && self
                 .conversation_id
                 .as_deref()
@@ -224,6 +228,7 @@ impl Composer {
         });
         let demo_answer = demo_rewrite(&draft.plain_text());
         cx.spawn(async move |this, cx| {
+            let mut refused = false;
             let answer = match receiver {
                 None => {
                     cx.background_executor().timer(DEMO_DELAY).await;
@@ -233,10 +238,14 @@ impl Composer {
                     Ok(Ok(html)) => {
                         RewriteAnswer::Ready(Draft::from_spans(&html_to_spans(&html)).trimmed())
                     }
-                    Ok(Err(error)) => RewriteAnswer::Failed(format!(
-                        "{failed} {error} {}",
-                        tr("composer.rewrite.switch_hint")
-                    )),
+                    Ok(Err(error)) => {
+                        // An account without a Copilot license gets this answer every time.
+                        refused = error.to_string().ends_with(UNLICENSED_ANSWER);
+                        RewriteAnswer::Failed(format!(
+                            "{failed} {error} {}",
+                            tr("composer.rewrite.switch_hint")
+                        ))
+                    }
                     Err(error) => RewriteAnswer::Failed(format!(
                         "{failed} {error} {}",
                         tr("composer.rewrite.switch_hint")
@@ -244,6 +253,9 @@ impl Composer {
                 },
             };
             this.update(cx, |this, cx| {
+                if refused {
+                    this.app.update(cx, |state, cx| state.refuse_copilot(cx));
+                }
                 if this.rewrite.generation == generation
                     && let Some(result) = this.rewrite.result.as_mut()
                 {
@@ -458,7 +470,7 @@ impl Composer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|row| row.bg(theme::popup_hover()))
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text())
                 .child(label)
         };
@@ -499,7 +511,7 @@ impl Composer {
             .bg(theme::surface_raised())
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_soft())
                     .child(action_label(&result.action)),
             );
@@ -511,21 +523,21 @@ impl Composer {
                     .child(spinner(16.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .text_color(theme::text_soft())
                             .child(working_message(&writer_display_name(cx))),
                     ),
             ),
             RewriteAnswer::Failed(reason) => card.child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .text_color(theme::text_soft())
                     .child(reason.clone()),
             ),
             RewriteAnswer::Ready(draft) => card
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .text_color(theme::text())
                         .child(draft.plain_text()),
                 )
@@ -545,7 +557,7 @@ impl Composer {
                                 .rounded(px(6.))
                                 .bg(theme::accent())
                                 .text_color(theme::on_accent())
-                                .text_size(px(14.))
+                                .text_size(theme::text_body())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
                                 .hover(|button| button.opacity(0.85))
@@ -556,7 +568,7 @@ impl Composer {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(theme::text_caption())
                                 .text_color(theme::text_muted())
                                 .child(tr(DISCLAIMER)),
                         ),

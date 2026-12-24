@@ -7,6 +7,7 @@ use gpui_kit::Context;
 use super::calendar::GridEvents;
 use super::outlook_reminders::{OutlookReminders, ReminderWrite, WATCH_BEFORE_LEAD_MINUTES};
 use crate::app_state::{AppEvent, AppState};
+use crate::backend::LiveState;
 use crate::data::FolderKind;
 
 pub const LEAD_MINUTES: i64 = 5;
@@ -18,6 +19,8 @@ const LIVE_POLL_SECONDS: i64 = 30;
 const DISCOVERY_BATCH: usize = 6;
 // Recover starts missed during a realtime gap, even after an idle read.
 const REDISCOVER_AFTER: Duration = Duration::minutes(3);
+// While live, Teams pushes a start; every gap starts the discovery over (`rediscover_meetings`).
+const REDISCOVER_WHILE_LIVE: Duration = Duration::minutes(30);
 
 fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
     is_eligible(event)
@@ -38,9 +41,20 @@ pub struct MeetingToast {
     pub event_key: String,
     pub event_id: String,
     pub phase: ReminderPhase,
+    /// As in the calendar, so empty for an untitled event. Show `shown_subject` instead.
     pub subject: String,
     pub start: DateTime<Utc>,
     pub join_url: String,
+}
+
+impl MeetingToast {
+    pub fn shown_subject(&self) -> String {
+        if self.subject.trim().is_empty() {
+            app_base::ui_locale::tr("calendar.peek.no_title")
+        } else {
+            self.subject.clone()
+        }
+    }
 }
 
 fn event_key(event: &CalendarEvent) -> String {
@@ -317,11 +331,6 @@ impl MeetingToasts {
             let Some(join_url) = event.join_url.clone() else {
                 continue;
             };
-            let subject = if event.subject.is_empty() {
-                app_base::ui_locale::tr("calendar.peek.no_title")
-            } else {
-                event.subject.clone()
-            };
             if chime_due {
                 self.chimed.insert(key.clone());
                 chime = true;
@@ -332,7 +341,7 @@ impl MeetingToasts {
                 event_key: key,
                 event_id: event.object_id.clone(),
                 phase,
-                subject,
+                subject: event.subject.clone(),
                 start: event.start,
                 join_url,
             });
@@ -384,7 +393,7 @@ impl AppState {
         self.live_channels_at(Utc::now())
     }
 
-    fn live_channels_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
+    pub(super) fn live_channels_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
         let folder_channels: HashSet<_> = self
             .directory
             .folders
@@ -414,15 +423,33 @@ impl AppState {
                 }
             }
         }
+        // Lost pushes are reported once after a connect, and the connection stays up.
+        let again = if matches!(self.live, LiveState::Live | LiveState::MessageLoss) {
+            REDISCOVER_WHILE_LIVE
+        } else {
+            REDISCOVER_AFTER
+        };
         due.retain(|id, _| eligible.contains(id));
         // Unseen channels first, then oldest deadline. Repeated failures at
         // the top of the sidebar must not consume every batch.
         pending.sort_by_key(|(deadline, _)| *deadline);
         for (_, id) in pending.into_iter().take(DISCOVERY_BATCH) {
-            due.insert(id.clone(), now + REDISCOVER_AFTER);
+            due.insert(id.clone(), now + again);
             channels.push(id.clone());
         }
         channels
+    }
+
+    /// Without live updates nothing tells of a new meeting: channels wait no longer than then.
+    pub(crate) fn rediscover_sooner(&mut self, now: DateTime<Utc>) {
+        for due in self.meeting_toasts.discovery_due.values_mut() {
+            *due = (*due).min(now + REDISCOVER_AFTER);
+        }
+    }
+
+    /// Pushes may have been missed: every channel is asked again.
+    pub(crate) fn rediscover_meetings(&mut self) {
+        self.meeting_toasts.discovery_due.clear();
     }
 
     pub(super) fn retry_live_discovery(&mut self, thread: &str) {
@@ -578,10 +605,7 @@ impl AppState {
             return;
         };
         cx.emit(AppEvent::MeetingReminder);
-        self.join_meeting_link(&toast.join_url, cx);
-        if let Some(pending) = self.prejoin.as_mut() {
-            pending.join.title = toast.subject;
-        }
+        self.join_event_meeting(&toast.join_url, &toast.subject, cx);
     }
 
     pub fn join_latest_meeting_toast(&mut self, cx: &mut Context<Self>) {
@@ -701,6 +725,7 @@ mod tests {
             hidden: false,
             rights: Default::default(),
             hidden_channel_ids: vec![],
+            threaded_channel_ids: Vec::new(),
             notifications: Default::default(),
             mentions: Default::default(),
         });
@@ -728,6 +753,18 @@ mod tests {
     }
 
     #[test]
+    fn channels_wait_no_longer_once_the_live_updates_stop() {
+        let mut state = with_channels(2);
+        state.live = LiveState::Live;
+        let now = at(9, 0, 0);
+        assert_eq!(state.live_channels_at(now).len(), 2);
+        assert!(state.live_channels_at(now + REDISCOVER_AFTER).is_empty());
+        state.live = LiveState::Reconnecting;
+        state.rediscover_sooner(now);
+        assert_eq!(state.live_channels_at(now + REDISCOVER_AFTER).len(), 2);
+    }
+
+    #[test]
     fn hidden_team_channels_in_chat_folders_share_the_discovery_budget() {
         let mut state = with_channels(9);
         state.sidebar.teams[0].hidden = true;
@@ -745,7 +782,10 @@ mod tests {
                 name: ids[0].into(),
                 kind,
                 expanded: None,
+                sort: teams_core::FolderSort::Custom,
+                unread_only: false,
                 conversation_ids: ids.into_iter().map(String::from).collect(),
+                emoji: None,
             });
         }
         assert_eq!(
@@ -1067,6 +1107,25 @@ mod tests {
             toasts.latest().map(|toast| toast.subject.as_str()),
             Some("Meeting b")
         );
+    }
+
+    #[test]
+    fn only_the_shown_subject_says_that_an_event_has_no_title() {
+        for (subject, shown) in [
+            ("", "(No title)"),
+            ("  ", "(No title)"),
+            ("Planning", "Planning"),
+        ] {
+            let untitled = CalendarEvent {
+                subject: subject.into(),
+                ..event("a")
+            };
+            let mut toasts = MeetingToasts::default();
+            tick(&mut toasts, &[untitled], at(8, 56, 0), true);
+            let toast = toasts.latest().unwrap();
+            assert_eq!(toast.subject, subject);
+            assert_eq!(toast.shown_subject(), shown);
+        }
     }
 
     #[test]

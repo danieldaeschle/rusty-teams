@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
+use chatsvc::{
+    Confirmed, PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent,
+};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use store::account::Account;
@@ -105,11 +107,22 @@ pub enum CalendarRequest {
     DropPeekTarget,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewChatStart {
+    pub people: Vec<store::MemberRecord>,
+    pub group_name: Option<String>,
+    /// For the compose box. Nothing is sent.
+    pub text: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
+    SyncProgress,
     Activity,
     Selection,
+    /// The channel already open was picked again in the sidebar: its posts show again.
+    ChannelPicked(String),
     ChatRekeyed {
         old_id: String,
         new_id: String,
@@ -125,6 +138,8 @@ pub enum AppEvent {
     TaskDialog,
     Typing,
     LocalPreviews,
+    /// Drafts from another Teams client replaced local ones.
+    StoredDrafts,
     Outbox(String),
     Scheduled,
     Pins(String),
@@ -236,7 +251,7 @@ pub struct AppState {
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
-    personal_realtime_generation: u64,
+    pub(crate) personal_realtime_generation: u64,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     work_read_marks: crate::read_receipt::WorkReadMarks,
@@ -245,7 +260,8 @@ pub struct AppState {
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
-    pub new_chat_people: Vec<store::MemberRecord>,
+    /// What the New chat page starts with, taken by the view that shows it.
+    pub new_chat_start: NewChatStart,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
     /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
@@ -263,7 +279,13 @@ pub struct AppState {
     pub sign_in_host: Option<String>,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
+    pub sync_progress: Option<crate::backend::SyncProgress>,
     pub mode: Mode,
+    /// Copilot answered that this account may not write with it. Counts only while
+    /// `copilot_licence` is unknown.
+    pub copilot_refused: bool,
+    /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
+    pub copilot_licence: Option<bool>,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -285,6 +307,8 @@ pub struct AppState {
     pub org_opener: Option<crate::backend::OrgOpener>,
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
     pub call_elsewhere: bool,
+    /// The call window comes to the front at its next check, also when it is open already.
+    pub raise_call_window: bool,
     pub pending_jump: Option<MessageJump>,
     /// A message link waiting until a sync brings its conversation into the sidebar.
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
@@ -312,8 +336,13 @@ pub struct AppState {
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
+    pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
+    pub(crate) draft_sync_timer: Option<Task<()>>,
+    pub(crate) draft_sync_retry: Option<Task<()>>,
+    pub(crate) drafts_changed_in_teams: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
     pub downloads_open: bool,
@@ -350,11 +379,23 @@ pub struct AppState {
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
+    pub out_of_office: Option<crate::out_of_office::OutOfOfficeSettings>,
+    pub out_of_office_saving: bool,
+    pub mailbox_time_zone: Option<String>,
+    pub(crate) out_of_office_generation: u64,
+    pub(crate) out_of_office_read_seq: u64,
+    pub(crate) out_of_office_applied_seq: u64,
+    pub out_of_office_snapshot: Option<graph::AutomaticRepliesSetting>,
+    pub(crate) server_out_of_office: Option<(bool, Option<String>)>,
+    pub(crate) out_of_office_timer_target: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) out_of_office_timer: Option<gpui_kit::Task<()>>,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub weekly_pause: crate::notify::pause::WeeklyPause,
     pub own_email: String,
     pub own_time_zone: Option<String>,
     pub own_time_zone_requested: bool,
+    /// The mailbox's Outlook categories in their order. The calendar state reads them.
+    pub outlook_categories: Vec<graph::OutlookCategory>,
     pub status_menu_open: bool,
     pub status_message_request: bool,
     pub profiles: ProfileCache,
@@ -368,8 +409,14 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// A meeting link opened from another app before calls were ready, and since when.
+    pub link_waiting_for_calls: Option<(String, std::time::Instant)>,
+    /// Teardown task for a withdrawn/replaced personal launcher so the next launch waits for it.
+    personal_call_stop: Option<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
+    #[cfg(test)]
+    pub(crate) next_meeting_lookup: Option<crate::call::join::MeetingLookup>,
     pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
@@ -382,6 +429,7 @@ pub struct AppState {
     pub actions_on_right_click: bool,
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
     marking_channels_read: bool,
+    pub status_icons: crate::chat_settings_actions::StatusIcons,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -409,6 +457,7 @@ pub struct AppState {
     pub join_options: crate::call::JoinOptions,
     pub meeting_toasts: crate::call::MeetingToasts,
     pub demo_meetings: Vec<chatsvc::CalendarEvent>,
+    pub(crate) demo_edits: Vec<(String, crate::call::schedule::MeetingDraft)>,
     pub regional_prefs: crate::regional::RegionalPrefs,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub(crate) preview_backgrounds_pending: bool,
@@ -427,6 +476,16 @@ pub struct AppState {
 pub struct AppHandle(pub Entity<AppState>);
 
 impl Global for AppHandle {}
+
+/// Opens a file where the user wants Office files: in the browser or in its desktop app.
+pub fn open_file(url: &str, cx: &mut App) {
+    use app_base::open_link::{desktop_app_opens_links, file_target, load_office_open, open_url};
+    let open = cx
+        .try_global::<AppHandle>()
+        .map(|handle| load_office_open(&handle.0.read(cx).store))
+        .unwrap_or_default();
+    open_url(cx, &file_target(url, open, desktop_app_opens_links()));
+}
 
 impl EventEmitter<AppEvent> for AppState {}
 
@@ -517,6 +576,16 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
     }
 }
 
+/// `TEAMS_DEMO_SYNC=3/8` shows a sync that has read 3 of 8 chats.
+fn demo_sync_progress(demo: bool) -> Option<crate::backend::SyncProgress> {
+    let value = std::env::var("TEAMS_DEMO_SYNC").ok().filter(|_| demo)?;
+    let (done, total) = value.split_once('/')?;
+    Some(crate::backend::SyncProgress {
+        done: done.parse().ok()?,
+        total: total.parse().ok()?,
+    })
+}
+
 impl AppState {
     /// Emit [`AppEvent::Refresh`] and notify observers.
     ///
@@ -538,9 +607,11 @@ impl AppState {
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
+        let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
+        let copilot_licence = crate::copilot_licence::load(&store);
         let mut state = AppState {
             account: Account::default(),
             database: None,
@@ -571,7 +642,7 @@ impl AppState {
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
             new_chat: false,
-            new_chat_people: Vec::new(),
+            new_chat_start: NewChatStart::default(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
             outbox_compose: Arc::new(Mutex::new(HashSet::new())),
@@ -586,7 +657,10 @@ impl AppState {
             sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
+            sync_progress: demo_sync_progress(mode.demo),
             mode,
+            copilot_refused: false,
+            copilot_licence,
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -600,6 +674,7 @@ impl AppState {
             shown: true,
             org_opener: None,
             call_elsewhere: false,
+            raise_call_window: false,
             pending_jump: None,
             pending_link: None,
             cards: CardState::default(),
@@ -624,8 +699,13 @@ impl AppState {
             local_previews: HashMap::new(),
             quick_view: None,
             manage_team: None,
+            search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
+            draft_sync: Default::default(),
+            draft_sync_timer: None,
+            draft_sync_retry: None,
+            drafts_changed_in_teams: false,
             saved: SavedSet::default(),
             downloads: Default::default(),
             downloads_history_loaded: false,
@@ -651,11 +731,22 @@ impl AppState {
             forward_selection: None,
             media_viewer_request: None,
             own_status: PresenceStatus::default(),
+            out_of_office: None,
+            out_of_office_saving: false,
+            mailbox_time_zone: None,
+            out_of_office_generation: 0,
+            out_of_office_read_seq: 0,
+            out_of_office_applied_seq: 0,
+            out_of_office_snapshot: None,
+            server_out_of_office: None,
+            out_of_office_timer_target: None,
+            out_of_office_timer: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),
             own_time_zone: None,
             own_time_zone_requested: false,
+            outlook_categories: Vec::new(),
             status_menu_open: false,
             status_message_request: false,
             profiles: ProfileCache::new(),
@@ -667,8 +758,12 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            link_waiting_for_calls: None,
+            personal_call_stop: None,
             #[cfg(test)]
             next_demo_call: None,
+            #[cfg(test)]
+            next_meeting_lookup: None,
             call_presence: None,
             system_mic: Default::default(),
             call_count: 0,
@@ -681,6 +776,7 @@ impl AppState {
             actions_on_right_click,
             channel_post_order,
             marking_channels_read: false,
+            status_icons,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,
@@ -705,6 +801,7 @@ impl AppState {
             join_options: crate::call::JoinOptions::default(),
             meeting_toasts: crate::call::MeetingToasts::default(),
             demo_meetings: Vec::new(),
+            demo_edits: Vec::new(),
             regional_prefs,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
@@ -1066,99 +1163,38 @@ impl AppState {
         self.directory.mark_avatars_pending(&wanted);
         let store = self.store.clone();
         let personal = self.mode.context == crate::account_context::TeamsContext::Personal;
+        let generation = self.directory.next_avatar_generation();
         cx.spawn(async move |this, cx| {
-            let (cached, uncached) = cx
+            let (cached, to_fetch) = cx
                 .background_executor()
                 .spawn(async move {
+                    let now = chrono::Utc::now();
                     let mut cached = Vec::new();
-                    let mut uncached = Vec::new();
+                    let mut to_fetch = Vec::new();
                     for user_id in wanted {
-                        match cached_avatar_from_store(&store, personal, &user_id) {
-                            Some(avatar) => cached.push((user_id, avatar)),
-                            None => uncached.push(user_id),
+                        let entry = load_cached_avatar(&store, personal, &user_id, now);
+                        if let Some(avatar) = entry.state {
+                            cached.push((user_id.clone(), avatar));
+                        }
+                        if entry.needs_fetch {
+                            to_fetch.push(user_id);
                         }
                     }
-                    (cached, uncached)
+                    (cached, to_fetch)
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 let mut changed = false;
                 for (user_id, avatar) in cached {
-                    state.directory.set_avatar(&user_id, avatar);
-                    changed = true;
-                }
-                if !uncached.is_empty() {
-                    if let Some(engine) = state.engine.clone() {
-                        let done = data::fetch_avatars(&engine, uncached.clone());
-                        state.on_done(done, cx, move |state, cx| {
-                            state.resolve_pending_avatars(&uncached);
-                            cx.emit(AppEvent::Directory);
-                            cx.notify();
-                        });
+                    if state
+                        .directory
+                        .set_avatar_if_newer(&user_id, avatar, generation)
+                    {
                         changed = true;
-                    } else if let Some(session) = state.personal_session.clone() {
-                        let keys = uncached;
-                        changed = true;
-                        let store = state.store.clone();
-                        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-                        app_base::runtime::handle().spawn(async move {
-                            for key in keys {
-                                let result = if let Some(url) = key.strip_prefix("chat-picture:") {
-                                    chatsvc::personal::download_image(&session, url).await
-                                } else {
-                                    chatsvc::personal::download_avatar(&session, &key).await
-                                };
-                                match result {
-                                    Ok(image) if !image.bytes.is_empty() => {
-                                        let _ = store.upsert_avatar(&store::AvatarRecord {
-                                            user_id: key.clone(),
-                                            bytes: Some(image.bytes),
-                                            content_type: image.content_type,
-                                            fetched_at: chrono::Utc::now(),
-                                        });
-                                    }
-                                    Ok(_)
-                                    | Err(chatsvc::Error::Session(session::Error::Api {
-                                        status: 400 | 404,
-                                        ..
-                                    })) => {
-                                        let _ = store.upsert_avatar(&store::AvatarRecord {
-                                            user_id: key.clone(),
-                                            bytes: None,
-                                            content_type: NO_PERSONAL_PICTURE.to_owned(),
-                                            fetched_at: chrono::Utc::now(),
-                                        });
-                                    }
-                                    Err(error) => {
-                                        log::warn!("personal avatar failed: {error}");
-                                        crate::diagnostics::record(format!(
-                                            "personal avatar: {error}"
-                                        ));
-                                    }
-                                }
-                                let _ = tx.send(key);
-                            }
-                        });
-                        cx.spawn(async move |this, cx| {
-                            while let Some(key) = rx.recv().await {
-                                let _ = this.update(cx, |state, cx| {
-                                    state.resolve_single_avatar(&key);
-                                    cx.emit(AppEvent::Directory);
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .detach();
-                    } else {
-                        for user_id in &uncached {
-                            if matches!(
-                                state.directory.avatars.get(user_id),
-                                Some(data::AvatarState::Pending)
-                            ) {
-                                state.directory.avatars.remove(user_id);
-                            }
-                        }
                     }
+                }
+                if state.fetch_avatars_from_backend(to_fetch, cx) {
+                    changed = true;
                 }
                 if changed {
                     cx.emit(AppEvent::Directory);
@@ -1167,6 +1203,133 @@ impl AppState {
             });
         })
         .detach();
+    }
+
+    fn fetch_avatars_from_backend(&mut self, keys: Vec<String>, cx: &mut Context<Self>) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        if let Some(engine) = self.engine.clone() {
+            self.directory.mark_avatars_pending(&keys);
+            let done = data::fetch_avatars(&engine, keys.clone());
+            self.on_done(done, cx, move |state, cx| {
+                state.resolve_pending_avatars(&keys);
+                cx.emit(AppEvent::Directory);
+                cx.notify();
+            });
+            true
+        } else if let Some(session) = self.personal_session.clone() {
+            self.directory.mark_avatars_pending(&keys);
+            let generation = self.directory.next_avatar_generation();
+            let store = self.store.clone();
+            let (tx, mut rx) =
+                tokio::sync::mpsc::unbounded_channel::<(String, Option<data::AvatarState>, bool)>();
+            app_base::runtime::handle().spawn(async move {
+                for key in keys {
+                    let previous = store.avatar(&key).ok().flatten();
+                    let previous_bytes = previous.as_ref().and_then(|r| r.bytes.as_deref());
+                    let had_bytes = previous_bytes.is_some_and(|b| !b.is_empty());
+                    let result = if let Some(url) = key.strip_prefix("chat-picture:") {
+                        chatsvc::personal::download_image(&session, url).await
+                    } else {
+                        chatsvc::personal::download_avatar(&session, &key).await
+                    };
+                    match result {
+                        Ok(image) if !image.bytes.is_empty() => {
+                            let changed = previous_bytes != Some(image.bytes.as_slice());
+                            let _ = store.upsert_avatar(&store::AvatarRecord {
+                                user_id: key.clone(),
+                                bytes: Some(image.bytes.clone()),
+                                content_type: image.content_type.clone(),
+                                fetched_at: chrono::Utc::now(),
+                            });
+                            if changed || !had_bytes {
+                                let state = data::avatar_state_from(
+                                    &image.content_type,
+                                    image.bytes,
+                                    store::is_bot_id(&key),
+                                );
+                                let _ = tx.send((key, Some(state), false));
+                            }
+                        }
+                        Err(chatsvc::Error::Session(session::Error::Api {
+                            status: 404, ..
+                        })) => {
+                            let _ = store.upsert_avatar(&store::AvatarRecord {
+                                user_id: key.clone(),
+                                bytes: None,
+                                content_type: NO_PERSONAL_PICTURE.to_owned(),
+                                fetched_at: chrono::Utc::now(),
+                            });
+                            let _ = tx.send((key, Some(data::AvatarState::Missing), false));
+                        }
+                        Ok(_)
+                        | Err(chatsvc::Error::Session(session::Error::Api {
+                            status: 400, ..
+                        })) => {
+                            if had_bytes {
+                                log::warn!("personal avatar refresh returned empty or 400; keeping cached photo");
+                                crate::diagnostics::record(
+                                    "personal avatar: kept cached photo after empty/400 response",
+                                );
+                            } else {
+                                let _ = store.upsert_avatar(&store::AvatarRecord {
+                                    user_id: key.clone(),
+                                    bytes: None,
+                                    content_type: NO_PERSONAL_PICTURE.to_owned(),
+                                    fetched_at: chrono::Utc::now(),
+                                });
+                                let _ = tx.send((key, Some(data::AvatarState::Missing), false));
+                            }
+                        }
+                        Err(error) => {
+                            log::warn!("personal avatar failed: {error}");
+                            crate::diagnostics::record(format!("personal avatar: {error}"));
+                            if !had_bytes {
+                                let _ = tx.send((key, None, true));
+                            }
+                        }
+                    }
+                }
+            });
+            cx.spawn(async move |this, cx| {
+                while let Some((key, avatar, mark_failed)) = rx.recv().await {
+                    let _ = this.update(cx, |state, cx| {
+                        let changed = match avatar {
+                            Some(avatar) => state
+                                .directory
+                                .set_avatar_if_newer(&key, avatar, generation),
+                            None if mark_failed => {
+                                state.directory.mark_avatar_failed(&key);
+                                true
+                            }
+                            None => false,
+                        };
+                        if changed {
+                            cx.emit(AppEvent::Directory);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+            true
+        } else {
+            if self.mode.demo {
+                for user_id in &keys {
+                    if matches!(
+                        self.directory.avatars.get(user_id),
+                        Some(data::AvatarState::Pending)
+                    ) {
+                        self.directory.avatars.remove(user_id);
+                    }
+                }
+            } else {
+                // They stay pending, so nothing asks for them a second time before the queue does.
+                self.directory.queue_avatars_for_refresh(keys);
+            }
+            false
+        }
     }
 
     fn prefetch_images(
@@ -1197,6 +1360,12 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Whether [`Self::request_images`] has anyone to download with now: the engine, a personal
+    /// session or the demo. Before sign-in finishes it drops what it is asked for.
+    pub fn can_request_images(&self) -> bool {
+        self.engine.is_some() || self.mode.demo || self.personal_session.is_some()
     }
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
@@ -1545,7 +1714,8 @@ impl AppState {
     fn close_pages(&mut self) -> bool {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
-        left_quick_view || left_manage_team
+        let left_search_page = self.search_page.take().is_some();
+        left_quick_view || left_manage_team || left_search_page
     }
 
     fn on_done(
@@ -1561,24 +1731,18 @@ impl AppState {
         .detach();
     }
 
-    fn cached_avatar_for_mode(&self, user_id: &str) -> Option<data::AvatarState> {
-        cached_avatar_from_store(
+    fn cached_avatar_for_mode(&self, user_id: &str) -> CachedAvatar {
+        load_cached_avatar(
             &self.store,
             self.mode.context == crate::account_context::TeamsContext::Personal,
             user_id,
+            chrono::Utc::now(),
         )
-    }
-
-    fn resolve_single_avatar(&mut self, user_id: &str) {
-        match self.cached_avatar_for_mode(user_id) {
-            Some(cached) => self.directory.set_avatar(user_id, cached),
-            None => self.directory.mark_avatar_failed(user_id),
-        }
     }
 
     fn resolve_pending_avatars(&mut self, requested: &[String]) {
         for user_id in self.directory.pending_avatars() {
-            match self.cached_avatar_for_mode(&user_id) {
+            match self.cached_avatar_for_mode(&user_id).state {
                 Some(cached) => self.directory.set_avatar(&user_id, cached),
                 None if requested.contains(&user_id) => self.directory.mark_avatar_failed(&user_id),
                 None => {}
@@ -1595,16 +1759,25 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return Vec::new();
         };
+        let own_user_id = self.directory.me.as_ref().map(|me| me.user_id.clone());
+        let own_oof_known = self.out_of_office.is_some() || self.server_out_of_office.is_some();
         user_ids
             .iter()
             .cloned()
             .filter(|user_id| {
-                let Some(kind) = data::presence_kind(&engine, user_id) else {
+                let Some(raw_kind) = data::presence_kind(&engine, user_id) else {
                     return false;
                 };
-                let activity_changed = self
-                    .directory
-                    .set_activity(user_id, data::presence_activity(&engine, user_id));
+                let raw_activity = data::presence_activity(&engine, user_id);
+                let (kind, activity) = crate::out_of_office::effective_presence(
+                    user_id,
+                    own_user_id.as_deref(),
+                    &self.own_status,
+                    own_oof_known,
+                    raw_kind,
+                    raw_activity,
+                );
+                let activity_changed = self.directory.set_activity(user_id, activity);
                 let previous = self.directory.presence_of(user_id);
                 // After a failed read, only a different value shows that the engine heard of them.
                 let unheard = self.directory.presence_retry.contains(user_id)
@@ -1705,16 +1878,102 @@ impl AppState {
         }
     }
 
+    fn should_replace_personal_call_launcher(&self, old_session_revoked: bool) -> bool {
+        let call_active = self.call.is_some() || self.held_call.is_some();
+        old_session_revoked && !call_active
+    }
+
+    fn refresh_personal_call_launcher(
+        &mut self,
+        old_session_revoked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.should_replace_personal_call_launcher(old_session_revoked) {
+            if let Some(launcher) = self.call_launcher.take() {
+                self.personal_call_stop = launcher.shutdown();
+            }
+            let had_rings = !self.rings.is_empty();
+            self.rings = Rings::default();
+            if had_rings {
+                cx.emit(AppEvent::Ring);
+            }
+        }
+        self.ensure_personal_call_launcher(cx);
+    }
+
+    fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
+        if self.call_launcher.is_some() || self.mode.read_only {
+            return;
+        }
+        let Some(session) = self.personal_session.clone() else {
+            return;
+        };
+        let Some(me) = self.directory.me.as_ref() else {
+            return;
+        };
+        if me.user_id.is_empty() {
+            return;
+        }
+        let identity = calling::signaling::SelfIdentity {
+            object_id: chatsvc::personal::mri_for_user_id(&me.user_id),
+            display_name: me.display_name.clone(),
+        };
+        let (ring_tx, mut ring_rx) = tokio::sync::mpsc::unbounded_channel::<calling::EngineEvent>();
+        let after = self.personal_call_stop.take();
+        let launcher = crate::call::launcher::CallLauncher::start_personal_from_session_after(
+            session,
+            !self.mode.read_only,
+            identity,
+            after,
+            move |event| {
+                let _ = ring_tx.send(event);
+            },
+        );
+        launcher.set_default_camera(self.call_camera.clone());
+        launcher.set_default_mic(self.call_mic);
+        let generation = self.personal_realtime_generation;
+        let expected_launcher = launcher.clone();
+        self.call_launcher = Some(launcher);
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = ring_rx.recv().await {
+                let updated = this.update(cx, |state, cx| {
+                    if state.personal_session.is_none()
+                        || state.personal_realtime_generation != generation
+                        || !state
+                            .call_launcher
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &expected_launcher))
+                    {
+                        return false;
+                    }
+                    state.on_engine_event(event, cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(updated, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn start_personal_realtime(&mut self, session: session::Session, cx: &mut Context<Self>) {
         if self.personal_realtime_started {
             return;
         }
         let generation = self.personal_realtime_generation;
         cx.spawn(async move |this, cx| {
+            let retry = Arc::new(tokio::sync::Notify::new());
+            let start_retry = retry.clone();
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
             let started = app_base::runtime::spawn(async move {
-                Realtime::start_with(&session, RealtimeConfig::personal()).await
+                let config = RealtimeConfig {
+                    retry: Some(start_retry),
+                    ..RealtimeConfig::personal()
+                };
+                Realtime::start_with(&session, config).await
             });
             let mut realtime = match started.await {
                 Ok(Ok(realtime)) => {
@@ -1747,7 +2006,54 @@ impl AppState {
                     return;
                 }
             };
-            while let Some(event) = realtime.recv().await {
+            let (forward_tx, mut forward_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersonalLoopEvent>();
+            let mut wake_rx = crate::wake::subscribe();
+            let bridge = app_base::runtime::spawn(async move {
+                let liveness = realtime.liveness();
+                let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+                let mut wake_open = true;
+                loop {
+                    tokio::select! {
+                        event = realtime.recv() => {
+                            let Some(event) = event else { break };
+                            if forward_tx.send(PersonalLoopEvent::Realtime(event)).is_err() {
+                                break;
+                            }
+                        }
+                        wake = crate::wake::next(&mut wake_rx), if wake_open => {
+                            let Some(wake_event) = wake else {
+                                wake_open = false;
+                                continue;
+                            };
+                            if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                                crate::diagnostics::record("wake: personal realtime probe skipped (already in flight)");
+                                continue;
+                            }
+                            let liveness = liveness.clone();
+                            let retry = retry.clone();
+                            let forward_tx = forward_tx.clone();
+                            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
+                                let started = Instant::now();
+                                let outcome =
+                                    liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
+                                crate::diagnostics::record(format!(
+                                    "wake: personal realtime probe {outcome:?} in {}ms (source={})",
+                                    started.elapsed().as_millis(),
+                                    wake_event.source
+                                ));
+                                if handle_personal_wake(&outcome, &retry) {
+                                    let _ = forward_tx.send(PersonalLoopEvent::Wake);
+                                }
+                            })));
+                        }
+                        _ = forward_tx.closed() => break,
+                    }
+                }
+                drop(probe_task);
+                realtime.stop().await;
+            });
+            while let Some(item) = forward_rx.recv().await {
                 let live = this
                     .update(cx, |state, _| {
                         state.personal_realtime_generation == generation
@@ -1757,27 +2063,50 @@ impl AppState {
                 if !live {
                     break;
                 }
-                match event {
-                    RealtimeEvent::Presence(updates) => {
+                match item {
+                    PersonalLoopEvent::Realtime(RealtimeEvent::Presence(updates)) => {
                         let _ = this.update(cx, |state, cx| {
                             state.apply_personal_presence(updates, generation, cx);
                         });
                     }
-                    RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
+                    PersonalLoopEvent::Realtime(RealtimeEvent::Status(status))
+                        if status.kind != StatusKind::Connected =>
+                    {
                         crate::diagnostics::record(format!(
                             "personal realtime: {:?} {}",
                             status.kind, status.detail
                         ));
                     }
-                    _ => {}
+                    PersonalLoopEvent::Wake => {
+                        let _ = this.update(cx, |state, cx| {
+                            state.handle_personal_realtime_wake(generation, cx);
+                        });
+                    }
+                    PersonalLoopEvent::Realtime(_) => {}
                 }
             }
-            let _ = app_base::runtime::spawn(async move {
-                realtime.stop().await;
-            })
-            .await;
+            drop(forward_rx);
+            let _ = bridge.await;
+            let _ = this.update(cx, |state, _| {
+                state.finish_personal_realtime(generation);
+            });
         })
         .detach();
+    }
+
+    fn handle_personal_realtime_wake(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.personal_realtime_generation != generation || self.personal_session.is_none() {
+            return;
+        }
+        // Force a fresh read: monotonic time may pause during sleep, making cached presence
+        // timestamps look newer than they are.
+        self.refresh_requested_presence_inner(true, cx);
+    }
+
+    fn finish_personal_realtime(&mut self, generation: u64) {
+        if self.personal_realtime_generation == generation {
+            self.personal_realtime_started = false;
+        }
     }
 
     pub fn presence_pushed(&self) -> bool {
@@ -1792,9 +2121,28 @@ impl AppState {
     }
 
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.request_presence_inner(user_ids, false, cx);
+    }
+
+    fn request_presence_inner(
+        &mut self,
+        user_ids: Vec<String>,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
-        let wanted = self.directory.stale_presence(user_ids, now, pushed);
+        let wanted = if force {
+            let mut seen = HashSet::new();
+            user_ids
+                .into_iter()
+                .filter(|user_id| {
+                    !self.directory.presence_pending(user_id) && seen.insert(user_id.clone())
+                })
+                .collect()
+        } else {
+            self.directory.stale_presence(user_ids, now, pushed)
+        };
         if wanted.is_empty() {
             return;
         }
@@ -1897,6 +2245,10 @@ impl AppState {
     /// Refreshes presence for contacts already shown in the app (including while minimized
     /// or closed to tray, when GPUI stops rendering frames that would trigger `request_presence`).
     pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
+        self.refresh_requested_presence_inner(false, cx);
+    }
+
+    fn refresh_requested_presence_inner(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.engine.is_none()
             && !self
                 .personal_session
@@ -1917,9 +2269,14 @@ impl AppState {
                 ids.push(person.user_id.clone());
             }
         }
-        let stale =
+        let stale: Vec<String> = if force {
+            ids.into_iter()
+                .filter(|user_id| !self.directory.presence_pending(user_id))
+                .collect()
+        } else {
             self.directory
-                .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
+                .stale_presence(ids, Instant::now(), self.live == LiveState::Live)
+        };
         if stale.is_empty() {
             return;
         }
@@ -1949,7 +2306,7 @@ impl AppState {
                             return;
                         }
                         for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
-                            state.request_presence(batch.to_vec(), cx);
+                            state.request_presence_inner(batch.to_vec(), force, cx);
                         }
                     });
                 })
@@ -1957,12 +2314,12 @@ impl AppState {
                 return;
             }
             for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
-                self.request_presence(batch.to_vec(), cx);
+                self.request_presence_inner(batch.to_vec(), force, cx);
             }
             return;
         }
         for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS) {
-            self.request_presence(batch.to_vec(), cx);
+            self.request_presence_inner(batch.to_vec(), force, cx);
         }
     }
 
@@ -2308,8 +2665,11 @@ impl AppState {
     }
 
     pub fn open_quick_view(&mut self, view: QuickView, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.new_chat = false;
+        self.search_page = None;
         self.quick_view = Some(view);
         if view == QuickView::Saved {
             self.refresh_saved(cx);
@@ -2327,6 +2687,7 @@ impl AppState {
 
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
+        self.search_page = None;
         self.new_chat = true;
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);
@@ -2343,7 +2704,9 @@ impl AppState {
     }
 
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.call_end = None;
         let was_drafting = std::mem::take(&mut self.new_chat);
         let left_page = self.close_pages();
@@ -2366,6 +2729,19 @@ impl AppState {
         self.refresh_live_meeting(&conversation_id, cx);
         self.refresh_language_stamps(&conversation_id, cx);
         self.refresh_partner_absence(&conversation_id, cx);
+    }
+
+    /// A click on a channel in the sidebar. A click on the channel already open also leaves an
+    /// open post, as in Teams, where picking the same channel shows its posts again.
+    pub fn select_channel_from_sidebar(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let selection = Selection::Channel(channel_id.to_owned());
+        let again = !self.new_chat && self.selection.as_ref() == Some(&selection);
+        self.select(selection, cx);
+        if again {
+            // A post still opening from Activity or search must not open after this click.
+            self.pending_jump = None;
+            cx.emit(AppEvent::ChannelPicked(channel_id.to_owned()));
+        }
     }
 
     fn rekey_chat(
@@ -2529,6 +2905,7 @@ impl AppState {
         let mut presence_changed = false;
         if !self.mode.demo {
             presence_changed = self.reload_directory_without_unread();
+            self.ensure_personal_call_launcher(cx);
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
             self.load_own_time_zone(cx);
@@ -2550,6 +2927,14 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
+                        if let Some(launcher) = self.call_launcher.take() {
+                            self.personal_call_stop = launcher.shutdown();
+                        }
+                        let had_rings = !self.rings.is_empty();
+                        self.rings = Rings::default();
+                        if had_rings {
+                            cx.emit(AppEvent::Ring);
+                        }
                     }
                     self.personal_realtime_started = false;
                     self.personal_realtime_generation =
@@ -2601,7 +2986,10 @@ impl AppState {
                     cx.notify();
                 }
             }
-            BackendEvent::LiveRetry(retry) => self.live_retry = Some(retry),
+            BackendEvent::LiveRetry(retry) => {
+                self.live_retry = Some(retry);
+                cx.notify();
+            }
             BackendEvent::Calls(launcher, session) => {
                 self.live_session = Some(session);
                 launcher.set_default_camera(self.call_camera.clone());
@@ -2615,6 +3003,7 @@ impl AppState {
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
+                self.open_link_waiting_for_calls(cx);
             }
             BackendEvent::CallPresence(handle) => {
                 self.set_call_presence(handle);
@@ -2640,10 +3029,13 @@ impl AppState {
                 self.refresh_translation_settings(cx);
                 self.refresh_recording_policy(cx);
                 self.refresh_messaging_policy(cx);
+                self.refresh_copilot_licence(cx);
                 self.refresh_sound_settings(cx);
                 self.refresh_chat_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
+                let waiting_avatars = self.directory.take_avatars_waiting_refresh();
+                self.fetch_avatars_from_backend(waiting_avatars, cx);
                 self.watch_followed_presence(cx);
                 self.refresh_own_status(cx);
                 cx.emit(AppEvent::Status);
@@ -2669,6 +3061,7 @@ impl AppState {
                 conversation_id,
                 message_ids,
             }) => self.late_arrivals.insert(&conversation_id, message_ids),
+            BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
@@ -2696,6 +3089,50 @@ impl AppState {
                     }
                 }
             }
+            BackendEvent::Core(CoreEvent::AvatarsChanged { mut user_ids }) => {
+                if !self.mode.demo {
+                    user_ids.retain(|user_id| self.directory.avatars.contains_key(user_id));
+                }
+                if !self.mode.demo && !user_ids.is_empty() {
+                    let store = self.store.clone();
+                    let generation = self.directory.next_avatar_generation();
+                    cx.spawn(async move |this, cx| {
+                        let loaded = cx
+                            .background_executor()
+                            .spawn(async move {
+                                user_ids
+                                    .into_iter()
+                                    .filter_map(|user_id| {
+                                        let record = store.avatar(&user_id).ok().flatten()?;
+                                        let state =
+                                            data::avatar_state_from_record(record, &user_id);
+                                        Some((user_id, state))
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .await;
+                        if loaded.is_empty() {
+                            return;
+                        }
+                        let _ = this.update(cx, |state, cx| {
+                            let mut changed = false;
+                            for (user_id, avatar) in loaded {
+                                if state
+                                    .directory
+                                    .set_avatar_if_newer(&user_id, avatar, generation)
+                                {
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                cx.emit(AppEvent::Directory);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            }
             BackendEvent::Core(CoreEvent::PresenceChanged) => {
                 let changed = self.sync_presence();
                 self.announce_followed_changes(cx);
@@ -2719,6 +3156,11 @@ impl AppState {
                     return;
                 }
                 self.live = live;
+                if matches!(live, LiveState::Live | LiveState::MessageLoss) {
+                    self.rediscover_meetings();
+                } else {
+                    self.rediscover_sooner(Utc::now());
+                }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
             }
@@ -2727,6 +3169,7 @@ impl AppState {
                     return;
                 }
                 self.apply_recording_rights();
+                self.changed(cx);
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Opener(opener) => {
@@ -2780,6 +3223,10 @@ impl AppState {
                         }
                     });
                 }
+                if full {
+                    // Teams may not have answered before the sign-in; an answer it gave is reused.
+                    self.refresh_copilot_licence(cx);
+                }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
                 if !first {
@@ -2787,6 +3234,12 @@ impl AppState {
                 }
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
+            }
+            BackendEvent::SyncProgress(progress) => {
+                if self.sync_progress != progress {
+                    self.sync_progress = progress;
+                    cx.emit(AppEvent::SyncProgress);
+                }
             }
             BackendEvent::SwitchToPersonal { account } => {
                 if self.relaunching {
@@ -2868,6 +3321,10 @@ impl AppState {
                 self.relaunch_once(cx, "os sso refused", true, false);
             }
             BackendEvent::PersonalSession(session) => {
+                let old_session_revoked = self
+                    .personal_session
+                    .as_ref()
+                    .is_some_and(session::Session::is_revoked);
                 self.personal_session = Some(session.clone());
                 let waiting = self.directory.waiting_presence_ids();
                 // One request per batch: a failed one must not discard what the others found. An id
@@ -2875,12 +3332,15 @@ impl AppState {
                 for batch in waiting.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
                     self.request_presence(batch.to_vec(), cx);
                 }
+                let waiting_avatars = self.directory.take_avatars_waiting_refresh();
+                self.fetch_avatars_from_backend(waiting_avatars, cx);
                 if std::mem::take(&mut self.custom_emoji_deferred) {
                     // Release any pending shortcode and the picker's loading indicator.
                     cx.emit(AppEvent::CustomEmoji);
                 }
                 self.resend_pending_receipts(&session);
-                self.start_personal_realtime(session, cx);
+                self.start_personal_realtime(session.clone(), cx);
+                self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
             }
@@ -3100,6 +3560,7 @@ impl AppState {
             remember_personal_cache_owner(&self.account, previous);
         }
         crate::account_context::clear_and_skip_profile_detection(&self.account);
+        self.link_waiting_for_calls = None;
         self.relaunch_process(cx, "switch account", false, true);
     }
 
@@ -3202,31 +3663,53 @@ fn section_change_failed(
     }
 }
 
-fn cached_avatar_from_store(
+struct CachedAvatar {
+    state: Option<data::AvatarState>,
+    needs_fetch: bool,
+}
+
+fn load_cached_avatar(
     store: &Store,
     personal: bool,
     user_id: &str,
-) -> Option<data::AvatarState> {
+    now: chrono::DateTime<chrono::Utc>,
+) -> CachedAvatar {
+    let Some(record) = store.avatar(user_id).ok().flatten() else {
+        return CachedAvatar {
+            state: None,
+            needs_fetch: true,
+        };
+    };
     if personal {
-        store
-            .avatar(user_id)
-            .ok()
-            .flatten()
-            .and_then(|record| match record.bytes {
-                Some(bytes) if !bytes.is_empty() => Some(data::avatar_state_from(
+        match record.bytes {
+            Some(bytes) if !bytes.is_empty() => CachedAvatar {
+                state: Some(data::avatar_state_from(
                     &record.content_type,
                     bytes,
                     store::is_bot_id(user_id),
                 )),
-                None if record.content_type == NO_PERSONAL_PICTURE
-                    && chrono::Utc::now() - record.fetched_at < NO_PICTURE_LIFETIME =>
-                {
-                    Some(data::AvatarState::Missing)
+                needs_fetch: record.fetched_at < teams_core::avatar_cutoff(now),
+            },
+            None if record.content_type == NO_PERSONAL_PICTURE
+                && now - record.fetched_at < NO_PICTURE_LIFETIME =>
+            {
+                CachedAvatar {
+                    state: Some(data::AvatarState::Missing),
+                    needs_fetch: false,
                 }
-                _ => None,
-            })
+            }
+            _ => CachedAvatar {
+                state: None,
+                needs_fetch: true,
+            },
+        }
     } else {
-        data::cached_avatar(store, user_id)
+        let needs_fetch = record.fetched_at < teams_core::avatar_cutoff(now);
+        let state = data::avatar_state_from_record(record, user_id);
+        CachedAvatar {
+            state: Some(state),
+            needs_fetch,
+        }
     }
 }
 
@@ -3348,11 +3831,57 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
         }
     }
 
+    test_engine_in(Arc::new(NoBrowser), store)
+}
+
+/// Whose AppState a test looks at.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TestAccount {
+    Work,
+    MemberOrg,
+    Guest,
+    Personal,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl AppState {
+    pub fn set_test_account(&mut self, account: TestAccount) {
+        use app_base::orgs::{Org, Orgs};
+
+        self.mode.context = match account {
+            TestAccount::Personal => crate::account_context::TeamsContext::Personal,
+            _ => crate::account_context::TeamsContext::Work,
+        };
+        self.orgs = match account {
+            TestAccount::MemberOrg | TestAccount::Guest => {
+                let org = Org {
+                    id: "00000000-0000-0000-0000-000000000002".into(),
+                    name: "Fabrikam".into(),
+                    guest: true,
+                    member: account == TestAccount::MemberOrg,
+                };
+                Orgs {
+                    active: Some(org.id.clone()),
+                    list: vec![org],
+                }
+            }
+            _ => Orgs::default(),
+        };
+    }
+}
+
+/// An engine whose Teams page is `browser`.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn test_engine_in(
+    browser: Arc<dyn session::Transport>,
+    store: Arc<Store>,
+) -> Arc<Engine> {
     let session = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
         .block_on(session::Session::with_transport(
-            Arc::new(NoBrowser),
+            browser,
             session::SessionConfig::default(),
         ))
         .unwrap();
@@ -3421,9 +3950,270 @@ mod tests {
         };
         let app = cx.new(|_| AppState::new(store.clone(), mode));
         app.read_with(cx, |state, _| {
-            assert!(state.cached_avatar_for_mode("old-lookup").is_none());
-            assert!(state.cached_avatar_for_mode("recent").is_some());
-            assert!(state.cached_avatar_for_mode("expired").is_none());
+            let old = state.cached_avatar_for_mode("old-lookup");
+            assert!(old.state.is_none() && old.needs_fetch);
+            let recent = state.cached_avatar_for_mode("recent");
+            assert!(recent.state.is_some() && !recent.needs_fetch);
+            let expired = state.cached_avatar_for_mode("expired");
+            assert!(expired.state.is_none() && expired.needs_fetch);
+        });
+    }
+
+    fn test_avatar_png(red: u8) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::RgbImage::from_pixel(4, 4, image::Rgb([red, 20, 40]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
+    #[gpui_kit::test]
+    fn stale_cached_avatars_render_and_queue_refresh_until_connected(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let old_png = test_avatar_png(10);
+        let save = |user_id: &str, bytes: Option<Vec<u8>>, hours_ago: i64| {
+            store
+                .upsert_avatar(&store::AvatarRecord {
+                    user_id: user_id.into(),
+                    bytes,
+                    content_type: "image/png".into(),
+                    fetched_at: Utc::now() - Duration::hours(hours_ago),
+                })
+                .unwrap();
+        };
+        save("stale-work", Some(old_png.clone()), 25);
+        save("fresh-work", Some(old_png.clone()), 1);
+
+        let work_app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        work_app.read_with(cx, |state, _| {
+            let stale = state.cached_avatar_for_mode("stale-work");
+            assert!(matches!(
+                stale.state,
+                Some(crate::data::AvatarState::Ready(_))
+            ));
+            assert!(stale.needs_fetch);
+            let fresh = state.cached_avatar_for_mode("fresh-work");
+            assert!(matches!(
+                fresh.state,
+                Some(crate::data::AvatarState::Ready(_))
+            ));
+            assert!(!fresh.needs_fetch);
+        });
+
+        let personal_mode = Mode {
+            context: crate::account_context::TeamsContext::Personal,
+            ..Mode::default()
+        };
+        let personal_app = cx.new(|_| AppState::new(store.clone(), personal_mode));
+        personal_app.read_with(cx, |state, _| {
+            let stale = state.cached_avatar_for_mode("stale-work");
+            assert!(matches!(
+                stale.state,
+                Some(crate::data::AvatarState::Ready(_))
+            ));
+            assert!(stale.needs_fetch);
+        });
+
+        // Request before engine connects: stale photo is painted and queued for refresh.
+        cx.update(|cx| {
+            work_app.update(cx, |state, cx| {
+                state.request_avatars(vec!["stale-work".into(), "fresh-work".into()], cx);
+            })
+        });
+        cx.run_until_parked();
+        work_app.read_with(cx, |state, _| {
+            assert!(matches!(
+                state.directory.avatar("stale-work"),
+                Some(crate::data::AvatarState::Ready(_))
+            ));
+            assert!(
+                state
+                    .directory
+                    .avatars_waiting_refresh
+                    .contains("stale-work")
+            );
+            assert!(
+                !state
+                    .directory
+                    .avatars_waiting_refresh
+                    .contains("fresh-work")
+            );
+        });
+
+        // Draining the queue and marking pending must preserve Ready for stale entries while
+        // still marking uncached entries Pending (without spawning teams-net tasks in tests).
+        cx.update(|cx| {
+            work_app.update(cx, |state, _| {
+                let waiting = state.directory.take_avatars_waiting_refresh();
+                assert_eq!(waiting, vec!["stale-work".to_owned()]);
+                assert!(state.directory.avatars_waiting_refresh.is_empty());
+                state.directory.mark_avatars_pending(&waiting);
+                state.directory.mark_avatars_pending(&["uncached".into()]);
+                assert!(matches!(
+                    state.directory.avatar("stale-work"),
+                    Some(crate::data::AvatarState::Ready(_))
+                ));
+                assert!(matches!(
+                    state.directory.avatar("uncached"),
+                    Some(crate::data::AvatarState::Pending)
+                ));
+            })
+        });
+
+        // Demo mode never queues disconnected refreshes.
+        let demo_app = cx.new(|_| {
+            AppState::new(
+                store,
+                Mode {
+                    demo: true,
+                    ..Mode::default()
+                },
+            )
+        });
+        cx.update(|cx| {
+            demo_app.update(cx, |state, cx| {
+                state.request_avatars(vec!["stale-work".into()], cx);
+            })
+        });
+        cx.run_until_parked();
+        demo_app.read_with(cx, |state, _| {
+            assert!(state.directory.avatars_waiting_refresh.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn avatars_changed_event_replaces_existing_ready_avatar(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first_png = test_avatar_png(10);
+        let second_png = test_avatar_png(220);
+        store
+            .upsert_avatar(&store::AvatarRecord {
+                user_id: "ada".into(),
+                bytes: Some(first_png.clone()),
+                content_type: "image/png".into(),
+                fetched_at: Utc::now(),
+            })
+            .unwrap();
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.request_avatars(vec!["ada".into()], cx);
+            })
+        });
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| match state.directory.avatar("ada") {
+            Some(crate::data::AvatarState::Ready(photo)) => {
+                assert_eq!(photo.source_bytes(), first_png.as_slice());
+            }
+            _ => panic!("expected Ready avatar"),
+        });
+
+        // Updated photo in SQLite replaces the already-Ready entry on AvatarsChanged.
+        store
+            .upsert_avatar(&store::AvatarRecord {
+                user_id: "ada".into(),
+                bytes: Some(second_png.clone()),
+                content_type: "image/png".into(),
+                fetched_at: Utc::now(),
+            })
+            .unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply(
+                    BackendEvent::Core(CoreEvent::AvatarsChanged {
+                        user_ids: vec!["ada".into()],
+                    }),
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| match state.directory.avatar("ada") {
+            Some(crate::data::AvatarState::Ready(photo)) => {
+                assert_eq!(photo.source_bytes(), second_png.as_slice());
+            }
+            _ => panic!("expected updated Ready avatar"),
+        });
+
+        // Removed photo in SQLite transitions Ready -> Missing.
+        store
+            .upsert_avatar(&store::AvatarRecord {
+                user_id: "ada".into(),
+                bytes: None,
+                content_type: String::new(),
+                fetched_at: Utc::now(),
+            })
+            .unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply(
+                    BackendEvent::Core(CoreEvent::AvatarsChanged {
+                        user_ids: vec!["ada".into()],
+                    }),
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| {
+            assert!(matches!(
+                state.directory.avatar("ada"),
+                Some(crate::data::AvatarState::Missing)
+            ));
+        });
+    }
+
+    #[test]
+    fn out_of_order_avatar_update_does_not_overwrite_newer_avatar() {
+        let mut directory = crate::data::Directory::default();
+        let old_png = test_avatar_png(10);
+        let new_png = test_avatar_png(220);
+        let old_state = crate::data::avatar_state_from("image/png", old_png, false);
+        let new_state = crate::data::avatar_state_from("image/png", new_png.clone(), false);
+        let gen_old = directory.next_avatar_generation();
+        let gen_new = directory.next_avatar_generation();
+
+        assert!(directory.set_avatar_if_newer("ada", new_state, gen_new));
+        assert!(!directory.set_avatar_if_newer("ada", old_state, gen_old));
+        match directory.avatar("ada") {
+            Some(crate::data::AvatarState::Ready(photo)) => {
+                assert_eq!(photo.source_bytes(), new_png.as_slice());
+            }
+            _ => panic!("expected newer Ready avatar to remain"),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn avatars_changed_ignores_untracked_user_ids(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_avatar(&store::AvatarRecord {
+                user_id: "untracked".into(),
+                bytes: Some(test_avatar_png(99)),
+                content_type: "image/png".into(),
+                fetched_at: Utc::now(),
+            })
+            .unwrap();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply(
+                    BackendEvent::Core(CoreEvent::AvatarsChanged {
+                        user_ids: vec!["untracked".into()],
+                    }),
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| {
+            assert!(state.directory.avatar("untracked").is_none());
         });
     }
 
@@ -3472,6 +4262,7 @@ mod tests {
                 }],
                 hidden: false,
                 hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
                 notifications: Default::default(),
                 mentions: Default::default(),
             }],
@@ -3561,6 +4352,22 @@ mod tests {
             assert_eq!(state.quick_view, None);
             assert!(state.pending_jump.is_some());
         });
+    }
+
+    #[test]
+    fn repeated_personal_session_events_keep_live_launcher() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first_session = super::test_engine(store.clone()).remote().session().clone();
+        let state = AppState::new(store, Mode::default());
+        assert!(
+            !state.should_replace_personal_call_launcher(first_session.is_revoked()),
+            "reconnect PersonalSession with live session must keep the launcher"
+        );
+        first_session.revoke();
+        assert!(
+            state.should_replace_personal_call_launcher(first_session.is_revoked()),
+            "revoked PersonalSession with no active call must replace the launcher"
+        );
     }
 
     #[gpui_kit::test]
@@ -4171,6 +4978,78 @@ mod tests {
             vec!["Ada Lovelace".to_owned()]
         );
     }
+
+    #[tokio::test]
+    async fn personal_realtime_wake_handles_unsupported_without_panic() {
+        use super::{Confirmed, handle_personal_wake};
+        let retry = Arc::new(tokio::sync::Notify::new());
+        assert!(handle_personal_wake(&Confirmed::Unsupported, &retry));
+        tokio::time::timeout(std::time::Duration::from_millis(50), retry.notified())
+            .await
+            .expect("retry notified on Unsupported wake");
+
+        assert!(handle_personal_wake(&Confirmed::Alive, &retry));
+        assert!(!handle_personal_wake(&Confirmed::Reconnected, &retry));
+    }
+
+    #[gpui_kit::test]
+    fn personal_realtime_wake_and_exit_ignore_stale_generations(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = super::test_engine(store.clone()).remote().session().clone();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.personal_session = Some(session);
+            state.personal_realtime_started = true;
+            state.personal_realtime_generation = 2;
+            let alice = vec!["alice".to_owned()];
+            // Record a brand-new timestamp (simulating paused monotonic clock on wake).
+            state
+                .directory
+                .mark_presence_requested(&alice, Instant::now());
+            state
+                .directory
+                .set_presence("alice", crate::data::PresenceKind::Available);
+            state.directory.settle_presence(&alice);
+
+            // Stale generation wake/exit must not disturb active generation or trigger refresh.
+            state.handle_personal_realtime_wake(1, cx);
+            state.finish_personal_realtime(1);
+            assert!(state.personal_realtime_started);
+            assert!(!state.directory.presence_pending("alice"));
+
+            // Current generation wake forces refresh even when timestamp is fresh.
+            state.handle_personal_realtime_wake(2, cx);
+            assert!(state.directory.presence_pending("alice"));
+            // Revoke before the spawned task runs so it settles on the test thread without
+            // spawning onto `teams-net` (GPUI's test scheduler forbids cross-thread wakeups).
+            state.personal_session.as_ref().unwrap().revoke();
+
+            // Current generation exit clears started flag so recovery can restart.
+            state.finish_personal_realtime(2);
+            assert!(!state.personal_realtime_started);
+        });
+        cx.run_until_parked();
+    }
+}
+
+enum PersonalLoopEvent {
+    Realtime(RealtimeEvent),
+    Wake,
+}
+
+/// Returns whether personal presence should be refreshed after probing the personal Trouter client.
+/// Personal accounts use the in-page client, whose `liveness` always reports `Unsupported`;
+/// notifying `retry` runs `ensure_and_report()` and `confirmAlive()` (4 s probe + zero-backoff reconnect).
+fn handle_personal_wake(outcome: &Confirmed, retry: &tokio::sync::Notify) -> bool {
+    match outcome {
+        Confirmed::Unsupported => {
+            retry.notify_one();
+            true
+        }
+        Confirmed::Alive => true,
+        Confirmed::Reconnected | Confirmed::Unconfirmed => false,
+    }
 }
 
 /// How many addresses of one event are looked up at once.
@@ -4178,6 +5057,40 @@ const ADDRESS_LOOKUP_GROUP: usize = 8;
 
 /// The user id of whoever has each address in the directory; `None` when nobody has it or the
 /// lookup failed. Only a person whose mail or sign-in name is the address counts.
+/// The people of `addresses` in the same order, `None` as soon as one is not in the directory.
+pub(crate) async fn people_of_addresses(
+    engine: Arc<Engine>,
+    addresses: Vec<String>,
+) -> Option<Vec<store::MemberRecord>> {
+    let mut people = Vec::new();
+    for group in addresses.chunks(ADDRESS_LOOKUP_GROUP) {
+        let lookups = group.iter().map(|address| {
+            let engine = engine.clone();
+            async move { user_of_address(&engine, address).await }
+        });
+        for user in futures_util::future::join_all(lookups).await {
+            let user = user?;
+            people.push(store::MemberRecord {
+                display_name: user.display_name.or(user.mail).unwrap_or_default(),
+                user_id: Some(user.id),
+            });
+        }
+    }
+    Some(people)
+}
+
+async fn user_of_address(engine: &Engine, address: &str) -> Option<graph::User> {
+    let users = engine.search_people(address).await.unwrap_or_default();
+    users.into_iter().find(|user| {
+        !user.id.is_empty()
+            && teams_core::native::user_has_address(
+                user.mail.as_deref(),
+                user.user_principal_name.as_deref(),
+                address,
+            )
+    })
+}
+
 async fn lookup_addresses(
     engine: Arc<Engine>,
     addresses: Vec<String>,
@@ -4186,19 +5099,8 @@ async fn lookup_addresses(
     for address in addresses.clone() {
         let engine = engine.clone();
         lookups.spawn(async move {
-            let users = engine.search_people(&address).await.unwrap_or_default();
-            let user_id = users
-                .into_iter()
-                .find(|user| {
-                    !user.id.is_empty()
-                        && teams_core::native::user_has_address(
-                            user.mail.as_deref(),
-                            user.user_principal_name.as_deref(),
-                            &address,
-                        )
-                })
-                .map(|user| user.id);
-            (address, user_id)
+            let user = user_of_address(&engine, &address).await;
+            (address, user.map(|user| user.id))
         });
     }
     let mut found = Vec::new();

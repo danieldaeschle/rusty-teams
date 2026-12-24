@@ -204,7 +204,7 @@ pub fn draft_from_meeting(
         },
         repeat,
         sequence: 0,
-        transparent: false,
+        ..Default::default()
     }
 }
 

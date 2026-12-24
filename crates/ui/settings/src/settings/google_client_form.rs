@@ -1,11 +1,13 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
-use crate::views::settings_rows::{ROW_INSET, control_row, stacked_field, text_button};
+use crate::views::settings_rows::{
+    ROW_INSET, control_group, control_row, stacked_field, text_button,
+};
 
 pub struct GoogleClientForm {
     app: Entity<AppState>,
@@ -183,8 +185,7 @@ impl Render for GoogleClientForm {
             .child(control_row(
                 tr("settings.calendar.google_client_save"),
                 "",
-                h_flex()
-                    .gap_2()
+                control_group()
                     .child(
                         text_button(
                             "settings-google-client-save",
@@ -221,7 +222,7 @@ fn guide() -> Div {
 fn guide_line(text: String) -> Div {
     div()
         .w_full()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .line_height(px(16.))
         .text_color(theme::text_muted())
         .child(text)
