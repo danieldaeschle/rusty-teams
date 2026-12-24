@@ -3049,6 +3049,16 @@ async fn the_first_answer_on_a_new_peer_never_has_the_screen() {
 /// while nothing arrives.
 #[tokio::test]
 async fn a_share_that_cannot_continue_after_our_hold_ends_with_a_notice() {
+    share_that_cannot_continue(false).await;
+}
+
+/// The request that withdraws the share never finishes.
+#[tokio::test]
+async fn a_hangup_does_not_wait_for_a_share_that_cannot_continue() {
+    share_that_cannot_continue(true).await;
+}
+
+async fn share_that_cannot_continue(stuck_offers: bool) {
     // A sender that is off and refuses changes, because the offer with it was rolled back.
     let factory = devices::shared_factory();
     let other = factory
@@ -3062,7 +3072,13 @@ async fn a_share_that_cannot_continue_after_our_hold_ends_with_a_notice() {
     assert!(LocalVideo::set_sender_active(&line.sender(), true).is_err());
 
     let mut phase = 0u8;
-    let (updates, _) = run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+    let tab = MeetingTab {
+        stuck_offers,
+        ..Default::default()
+    };
+    let mut step = |s: &mut setup::DriveState,
+                    commands: &mpsc::UnboundedSender<CallCommand>,
+                    updates: &mut Vec<CallUpdate>| {
         match phase {
             0 => {
                 make_direct(s);
@@ -3083,15 +3099,19 @@ async fn a_share_that_cannot_continue_after_our_hold_ends_with_a_notice() {
                 phase = 3;
             }
             3 if !s.local_video.share_live() => {
-                assert_eq!(change_in_flight(s), Some(&Change::Share(false)));
                 assert!(updates.contains(&CallUpdate::LocalShare(None)));
-                return true;
+                // The scenario hangs up once the stuck request is out.
+                return stuck_offers || change_in_flight(s) == Some(&Change::Share(false));
             }
             _ => {}
         }
         false
-    })
-    .await;
+    };
+    let (updates, _) =
+        run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, updates, _| {
+            step(s, commands, updates)
+        })
+        .await;
     other.close();
     assert!(updates.iter().any(
         |update| matches!(update, CallUpdate::Notice(text) if text.starts_with(SHARING_START_NOTICE))

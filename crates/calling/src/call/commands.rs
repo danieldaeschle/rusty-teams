@@ -190,7 +190,7 @@ fn pause_share(s: &mut DriveState, paused: bool, timeline: &Timeline) {
 
 /// Tries once more to continue a share that libwebrtc kept paused after our hold. The next offer
 /// would bring it back, but maybe none comes. If it still fails, the share ends with a notice.
-pub(super) async fn retry_share_continue(
+pub(super) fn retry_share_continue(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
@@ -210,7 +210,8 @@ pub(super) async fn retry_share_continue(
     if s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct {
         s.local_video.stop_share();
         end_share(s, options, live, control, timeline, end);
-        on_heap(|| offer_share_stop(s, timeline)).await;
+        // `promote_escalation` offers the stop in the next pass, where a hangup can interrupt it.
+        s.deferred_changes.push(Change::Share(false));
     } else {
         stop_mixer_share(s, options, live, control, timeline, end);
     }

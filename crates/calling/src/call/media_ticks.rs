@@ -36,7 +36,7 @@ pub(super) async fn on_stats(
         timeline.record("camera effects failed", "segmentation model did not load");
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
-    commands::retry_share_continue(s, options, live, control, timeline).await;
+    commands::retry_share_continue(s, options, live, control, timeline);
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
     if speaking != s.speaking_sources {
