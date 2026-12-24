@@ -292,7 +292,7 @@ impl MenuActions {
                     .on_click(move |_, window, cx| reply(window, cx)),
             );
         }
-        if right_click && !self.delegate.is_empty() {
+        if right_click && self.manage_agents.is_some() {
             let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
             popup = popup.submenu_with_icon(
                 Some(IconName::Bot.into()),
@@ -544,7 +544,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
                 .into_any_element(),
         );
     }
-    if !menu.delegate.is_empty() {
+    if menu.manage_agents.is_some() {
         children.push(delegate_button(&menu, cx));
     }
     children.push(more_button(&menu, cx));

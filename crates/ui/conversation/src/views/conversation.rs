@@ -40,6 +40,8 @@ pub use forward_select::{
 };
 mod absence;
 mod activity_read;
+#[cfg(test)]
+mod agent_menu_tests;
 mod appear_tracker;
 mod header;
 mod header_fit;
@@ -1678,29 +1680,23 @@ impl ConversationView {
             return (Vec::new(), None);
         }
         let settings = runs.read(cx).settings();
-        let entries: Vec<DelegateEntry> = settings
-            .actions
-            .iter()
-            .map(|action| {
+        let entries = settings
+            .actions_with_agent()
+            .map(|(action, agent)| {
                 let request = StartRequest {
                     action_id: action.id.clone(),
                     conversation_id: conversation_id.clone(),
                     message_id: key.to_owned(),
                 };
-                let agent_name = settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == action.agent_id)
-                    .map(|agent| agent.name.clone())
-                    .unwrap_or_default();
                 DelegateEntry {
                     label: crate::agents::display_action_label(&action.label),
-                    agent_name,
+                    agent_name: agent.name.clone(),
                     action: Rc::new(move |_, cx| crate::agents::delegate(request.clone(), cx)),
                 }
             })
             .collect();
-        let manage_agents = (!entries.is_empty()).then(|| {
+        // Stays when no action can run, so the user can pick another agent.
+        let manage_agents = (!settings.actions.is_empty()).then(|| {
             Rc::new(|_: &mut Window, cx: &mut App| crate::agents::open_settings(cx)) as Action
         });
         (entries, manage_agents)
