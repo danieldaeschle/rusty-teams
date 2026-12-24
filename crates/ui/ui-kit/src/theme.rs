@@ -8,6 +8,7 @@ use gpui_kit::*;
 pub mod custom;
 mod omarchy;
 mod schemes;
+mod type_scale;
 pub mod watch;
 
 pub use schemes::{
@@ -16,6 +17,8 @@ pub use schemes::{
     palettes, scheme_by_id, schemes, set_active_scheme, set_active_shade, set_thread_scheme,
     set_thread_shade,
 };
+
+pub use type_scale::{text_body, text_caption, text_heading, text_label, text_small, text_title};
 
 const FONT_FAMILY: &str = "Google Sans Flex";
 const MONO_FAMILIES: [&str; 2] = ["Cascadia Code", "Consolas"];

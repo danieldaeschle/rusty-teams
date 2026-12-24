@@ -293,7 +293,7 @@ impl ConversationView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::row_hover()))

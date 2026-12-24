@@ -69,7 +69,7 @@ pub fn render(
         .gap(px(4.))
         .child(
             div()
-                .text_size(px(16.))
+                .text_size(theme::text_heading())
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme::text())
                 .pb(px(8.))
@@ -144,7 +144,7 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
                 .child(
                     div()
                         .pl(px(4.))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(app_base::format::month_year_label(month)),
@@ -749,7 +749,7 @@ fn outlook_row(
         row.child(
             div()
                 .flex_none()
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(tr("calendar.view.outlook_no_access")),
         )
@@ -771,7 +771,7 @@ fn show_all_row(
         .flex()
         .items_center()
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::accent_text())
         .child(if expanded {
             tr("calendar.view.show_fewer")
@@ -977,7 +977,7 @@ fn group(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(title),
@@ -1019,7 +1019,7 @@ fn calendar_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text())
                 .child(label),
         )

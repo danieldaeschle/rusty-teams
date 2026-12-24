@@ -68,7 +68,7 @@ impl Render for MeetingBanner {
                     .justify_center()
                     .rounded_full()
                     .bg(theme::background())
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .child(format!("+{}", roster.count - shown)),
             );
         }
@@ -100,7 +100,7 @@ impl Render for MeetingBanner {
             .gap(px(12.))
             .bg(theme::bubble_own())
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .child(
                 h_flex()
                     .size(px(24.))

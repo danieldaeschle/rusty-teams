@@ -226,7 +226,7 @@ fn call_split_button(
                         .when(labelled, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(tr("calls.chrome.meet_now")),

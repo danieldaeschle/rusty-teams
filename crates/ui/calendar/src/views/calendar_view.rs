@@ -545,7 +545,7 @@ impl CalendarView {
                             .min_w_0()
                             .pl(px(5.))
                             .pr(px(4.))
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .line_height(px(16.))
                             .text_color(theme::accent_text())
                             .truncate()

@@ -122,7 +122,7 @@ pub fn custom_image(key: &str, directory: &Directory, size: f32) -> AnyElement {
             .into_any_element(),
         None => div()
             .truncate()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .child(format!(":{}:", emoji.name))
             .into_any_element(),
     }
@@ -262,7 +262,7 @@ fn hint() -> Div {
         .px(px(8.))
         .gap(px(6.))
         .items_center()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(theme::text_muted())
         .child(key("↑↓"))
         .child(tr("emoji_popup.select"))
