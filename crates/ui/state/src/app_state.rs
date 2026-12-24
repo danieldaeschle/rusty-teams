@@ -332,6 +332,7 @@ pub struct AppState {
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
     pub(crate) draft_sync_timer: Option<Task<()>>,
+    pub(crate) draft_sync_retry: Option<Task<()>>,
     pub(crate) drafts_changed_in_teams: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
@@ -694,6 +695,7 @@ impl AppState {
             scheduled_polling: false,
             draft_sync: Default::default(),
             draft_sync_timer: None,
+            draft_sync_retry: None,
             drafts_changed_in_teams: false,
             saved: SavedSet::default(),
             downloads: Default::default(),
@@ -3141,6 +3143,8 @@ impl AppState {
                 self.live = live;
                 if matches!(live, LiveState::Live | LiveState::MessageLoss) {
                     self.rediscover_meetings();
+                } else {
+                    self.rediscover_sooner(Utc::now());
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);

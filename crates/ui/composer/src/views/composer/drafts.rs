@@ -208,6 +208,11 @@ impl Composer {
             self.draft_save = None;
             return None;
         }
+        let store = &self.app.read(cx).store;
+        let saved_at = store.draft_saved_at(&conversation_id).ok().flatten();
+        if saved_at.is_some() && saved_at != self.synced_at {
+            let _ = store.note_draft_conflict(&conversation_id);
+        }
         let stored = self
             .storable_draft(cx)
             .and_then(|outgoing| Some((draft_preview(&outgoing), encode(&outgoing)?)));

@@ -440,6 +440,13 @@ impl AppState {
         channels
     }
 
+    /// Without live updates nothing tells of a new meeting: channels wait no longer than then.
+    pub(crate) fn rediscover_sooner(&mut self, now: DateTime<Utc>) {
+        for due in self.meeting_toasts.discovery_due.values_mut() {
+            *due = (*due).min(now + REDISCOVER_AFTER);
+        }
+    }
+
     /// Pushes may have been missed: every channel is asked again.
     pub(crate) fn rediscover_meetings(&mut self) {
         self.meeting_toasts.discovery_due.clear();
@@ -743,6 +750,18 @@ mod tests {
         // No thread updates during the gap. Both batches are now overdue.
         assert_eq!(state.live_channels_at(at(9, 10, 0)), second);
         assert_eq!(state.live_channels_at(at(9, 10, 30)), first);
+    }
+
+    #[test]
+    fn channels_wait_no_longer_once_the_live_updates_stop() {
+        let mut state = with_channels(2);
+        state.live = LiveState::Live;
+        let now = at(9, 0, 0);
+        assert_eq!(state.live_channels_at(now).len(), 2);
+        assert!(state.live_channels_at(now + REDISCOVER_AFTER).is_empty());
+        state.live = LiveState::Reconnecting;
+        state.rediscover_sooner(now);
+        assert_eq!(state.live_channels_at(now + REDISCOVER_AFTER).len(), 2);
     }
 
     #[test]

@@ -862,7 +862,14 @@ impl<R: Remote> SyncEngine<R> {
             .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
             .await
         {
-            Ok(()) if is_notes_chat(chat_id) => {}
+            Ok(()) if is_notes_chat(chat_id) => {
+                // The recent chats need not list it again, and the known state would bring it back.
+                let mut known = self.chat_states.lock().unwrap();
+                if let Some(state) = known.get_mut(chat_id) {
+                    state.hidden = Some(true);
+                    state.hidden_at_ms = Some(Utc::now().timestamp_millis());
+                }
+            }
             Ok(()) => {
                 let hidden_after = self
                     .store

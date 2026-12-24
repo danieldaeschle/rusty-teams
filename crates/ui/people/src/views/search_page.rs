@@ -971,14 +971,32 @@ fn cached_messages(
         .map(|from| bare_user_id(&from.user_id));
     let today = today();
     let sent = filters.date.map(|range| range.times(today));
-    let found = match &sender {
-        Some(sender) if query.is_empty() => store.messages_from(sender, sent, CACHED_MESSAGES),
-        _ => {
-            let user_id = sender.as_deref();
-            store.best_messages_within(query, MessageScope { user_id, sent }, CACHED_MESSAGES)
+    // The index compares ids as they were stored, and some answers write them in capitals.
+    let spellings: Vec<Option<String>> = match &sender {
+        Some(sender) if sender.to_uppercase() != *sender => {
+            vec![Some(sender.clone()), Some(sender.to_uppercase())]
         }
+        sender => vec![sender.clone()],
     };
-    let mut hits = found.unwrap_or_default();
+    let mut hits: Vec<SearchHit> = Vec::new();
+    for sender in spellings {
+        let sent = sent.clone();
+        let found = match &sender {
+            Some(sender) if query.is_empty() => store.messages_from(sender, sent, CACHED_MESSAGES),
+            _ => {
+                let user_id = sender.as_deref();
+                store.best_messages_within(query, MessageScope { user_id, sent }, CACHED_MESSAGES)
+            }
+        };
+        let found = found.unwrap_or_default();
+        if !hits.is_empty() && !found.is_empty() {
+            hits.extend(found);
+            hits.sort_by_key(|hit| std::cmp::Reverse(hit.created_at));
+            hits.truncate(CACHED_MESSAGES);
+        } else if hits.is_empty() {
+            hits = found;
+        }
+    }
     if filters.is_active() {
         hits.retain(|hit| {
             let Some((_, selection)) = conversations.get(&hit.conversation_id) else {
@@ -1297,6 +1315,13 @@ mod tests {
         store
             .upsert_messages(&[renamed, nameless, namesake])
             .unwrap();
+        let in_capitals = MessageRecord {
+            sender_id: Some("CARA".into()),
+            ..message("capitals", "Cara")
+        };
+        store.upsert_messages(&[in_capitals]).unwrap();
+        open_person(&app, "Cara", cx);
+        assert_eq!(listed(&view, cx), ["capitals"]);
         open_person(&app, "Ann", cx);
         assert_eq!(listed(&view, cx), ["1", "renamed", "nameless"]);
         view.read_with(cx, |view, _| {
@@ -1307,7 +1332,7 @@ mod tests {
         app.update(cx, |state, cx| {
             state.open_search_page("budget", SearchTab::Messages, cx)
         });
-        assert_eq!(listed(&view, cx).len(), 5);
+        assert_eq!(listed(&view, cx).len(), 6);
         view.update(cx, |view, cx| {
             view.change_filters(|filters| filters.from = Some(person("Ann")), cx)
         });

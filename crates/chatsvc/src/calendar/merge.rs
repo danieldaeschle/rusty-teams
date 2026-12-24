@@ -187,7 +187,14 @@ fn same_meeting_by<'a>(
     right: &CalendarEvent,
     computer_zone: &impl TimeZone,
 ) -> bool {
-    if left.start != right.start && !same_all_day_date(left, right, computer_zone) {
+    // Two all-day events can start at the same moment on different dates, one in Auckland and one
+    // in Samoa.
+    let same_time = if left.all_day && right.all_day {
+        same_all_day_date(left, right, computer_zone)
+    } else {
+        left.start == right.start
+    };
+    if !same_time {
         return false;
     }
     let other_source = left.source != right.source;
@@ -211,7 +218,7 @@ fn same_all_day_date(
     computer_zone: &impl TimeZone,
 ) -> bool {
     let first_day = |event: &CalendarEvent| all_day_date(event, event.start, computer_zone);
-    left.all_day && right.all_day && first_day(left) == first_day(right)
+    first_day(left) == first_day(right)
 }
 
 /// Exchange writes the date of an occurrence into its UID, other calendars give every occurrence
@@ -643,6 +650,24 @@ mod tests {
             })
             .into();
         assert_eq!(merge_events_in_zone(events, None, &zone).len(), 4);
+    }
+
+    #[test]
+    fn all_day_events_of_different_dates_stay_apart_when_they_start_together() {
+        let written = |day, zone: Tz, name: &str| CalendarEvent {
+            time_zone: Some(name.to_owned()),
+            ..outlook_all_day(NaiveDate::from_ymd_opt(2026, 12, day).unwrap(), 1, zone)
+        };
+        let samoa = written(24, Tz::Pacific__Pago_Pago, "Pacific/Pago_Pago");
+        let auckland = written(25, Tz::Pacific__Auckland, "New Zealand Standard Time");
+        assert_eq!(samoa.start, auckland.start);
+        assert!(!same_meeting(&samoa, &auckland));
+        assert!(same_meeting(&samoa, &samoa.clone()));
+        let timed = |event: &CalendarEvent| CalendarEvent {
+            all_day: false,
+            ..event.clone()
+        };
+        assert!(same_meeting(&timed(&samoa), &timed(&auckland)));
     }
 
     #[test]

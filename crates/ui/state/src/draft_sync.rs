@@ -17,6 +17,7 @@ use crate::rows::message_draft_with_mentions;
 use crate::stored_outgoing::{decode, encode};
 
 const CHANGE_DELAY: Duration = Duration::from_secs(2);
+const RETRY_DELAY: Duration = Duration::from_secs(120);
 const CREATED_LOOKUPS: u32 = 3;
 const CREATED_LOOKUP_DELAY: Duration = Duration::from_millis(1500);
 /// Chats, meetings and channels; the notes chat (`48:notes`) takes no server drafts.
@@ -122,9 +123,14 @@ fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
     })
 }
 
+/// Two people can have the same name.
+fn mentioned(outgoing: &Outgoing) -> impl Iterator<Item = &teams_core::MentionTarget> {
+    outgoing.mentions.iter().map(|mention| &mention.target)
+}
+
 fn same_text(left: &Outgoing, right: &Outgoing) -> bool {
     left.draft.clone().trimmed().to_html() == right.draft.clone().trimmed().to_html()
-        && left.mentions.len() == right.mentions.len()
+        && mentioned(left).eq(mentioned(right))
         && left.importance == right.importance
         && right.images.is_empty() == left.images.is_empty()
         && right.reply.is_some() == left.reply.is_some()
@@ -215,6 +221,8 @@ pub(crate) struct SyncedDrafts {
     pub scheduled: Vec<ScheduledDraft>,
     /// A local draft was replaced or removed.
     pub replaced: bool,
+    /// One of them could not be synced.
+    pub failed: bool,
 }
 
 fn note(what: &str) {
@@ -250,9 +258,10 @@ async fn sync_one(
                 .and_then(|sync| sync.payload.as_deref())
                 .and_then(|payload| decode(payload, &[]));
             Remote::Live {
-                changed: known
-                    .is_none_or(|sync| sync.version.is_some_and(|version| version < draft.version))
-                    && !same(synced.as_ref()),
+                changed: known.is_none_or(|sync| match sync.version {
+                    Some(version) => version < draft.version,
+                    None => sync.payload.is_some(),
+                }) && !same(synced.as_ref()),
                 same_as_local: same(local.as_ref().and_then(|local| local.outgoing.as_ref())),
                 readable: taken.is_some(),
             }
@@ -324,7 +333,9 @@ async fn sync_one(
                         Some(&draft.id),
                     )
                     .await?;
-                store.save_draft_sync(&state(draft, None, payload))?;
+                // The version before this write: an older list is no news, and a later edit in
+                // Teams still is.
+                store.save_draft_sync(&state(draft, Some(draft.version), payload))?;
                 note("changed in Teams");
             }
         }
@@ -332,12 +343,13 @@ async fn sync_one(
             if let Some(mut sync) = sync {
                 if let Some(draft) = found {
                     sync.draft_id = draft.id.clone();
+                    sync.version = Some(draft.version);
                 }
                 if sync.draft_id.is_empty() {
                     return Ok(false);
                 }
                 if let Err(error) = server.delete(&sync.draft_id).await {
-                    if found.is_none() {
+                    if found.is_none() && error.is_not_found() {
                         // Too old for the list, and gone on the server as well.
                         store.delete_draft_sync(conversation_id)?;
                     }
@@ -345,7 +357,6 @@ async fn sync_one(
                 }
                 // Kept until the list shows the deletion: an older list must not bring it back.
                 sync.payload = None;
-                sync.version = None;
                 store.save_draft_sync(&sync)?;
                 note("removed in Teams");
             }
@@ -414,15 +425,20 @@ pub(crate) async fn sync_drafts(
             .map(|record| record.conversation_id),
     );
     let mut replaced = false;
+    let mut failed = false;
     for conversation_id in conversations {
         match sync_one(server, store, &conversation_id, &listed.compose, write).await {
             Ok(changed) => replaced |= changed,
-            Err(error) => note(&format!("not synced: {error}")),
+            Err(error) => {
+                failed = true;
+                note(&format!("not synced: {error}"));
+            }
         }
     }
     Ok(SyncedDrafts {
         scheduled: listed.scheduled,
         replaced,
+        failed,
     })
 }
 
@@ -462,7 +478,29 @@ impl AppState {
         }));
     }
 
+    /// After a failure nothing else might ask again: no draft changes and no chat is opened.
+    pub(crate) fn retry_draft_sync(&mut self, cx: &mut Context<Self>) {
+        if self.mode.read_only {
+            return;
+        }
+        let store = self.store.clone();
+        self.draft_sync_retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RETRY_DELAY).await;
+            let waiting = cx
+                .background_spawn(async move { has_local_changes(&store).unwrap_or(false) })
+                .await;
+            if waiting {
+                this.update(cx, |state, cx| state.refresh_scheduled(cx))
+                    .ok();
+            }
+        }));
+    }
+
     pub(crate) fn drafts_synced(&mut self, synced: SyncedDrafts, cx: &mut Context<Self>) {
+        self.draft_sync_retry = None;
+        if synced.failed {
+            self.retry_draft_sync(cx);
+        }
         self.apply_scheduled(synced.scheduled, cx);
         if synced.replaced {
             self.refresh_local_previews(cx);
@@ -744,6 +782,47 @@ mod tests {
         assert_eq!(here(&store), None);
         assert_eq!(teams.writes(), 3);
         assert!(store.draft_syncs().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_edit_in_teams_right_after_a_write_from_here_is_kept() {
+        let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+        for text in ["one", "one two"] {
+            type_here(&store, text);
+            sync_drafts(&teams, &store, true).await.unwrap();
+        }
+        let id = teams.drafts.lock().unwrap()[0].id.clone();
+        teams.put(&id, "c1", Some("<p>one two three</p>"));
+        assert!(sync_drafts(&teams, &store, true).await.unwrap().replaced);
+        assert_eq!(here(&store).as_deref(), Some("one two three"));
+        assert_eq!(teams.writes(), 2);
+    }
+
+    #[tokio::test]
+    async fn text_typed_while_a_draft_arrives_does_not_overwrite_teams() {
+        let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+        teams.put("t1", "c1", Some("<p>from teams</p>"));
+        sync_drafts(&teams, &store, true).await.unwrap();
+        store.note_draft_conflict(CHAT).unwrap();
+        type_here(&store, "typed here");
+        for _ in 0..2 {
+            sync_drafts(&teams, &store, true).await.unwrap();
+        }
+        assert_eq!(teams.texts(), ["from teams"]);
+        assert_eq!(here(&store).as_deref(), Some("typed here"));
+        assert_eq!(teams.writes(), 0);
+    }
+
+    #[test]
+    fn a_mention_of_somebody_else_with_the_same_name_is_another_text() {
+        let html = "<p><span itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">Bo Sample</span></p>";
+        let draft = compose("1", 5, Some(html));
+        let mut other = draft.clone();
+        let mentions = &mut other.message.as_mut().unwrap()["properties"]["mentions"];
+        *mentions = json!(mentions.as_str().unwrap().replace("bob", "bella"));
+        let (draft, other) = (outgoing_of(&draft).unwrap(), outgoing_of(&other).unwrap());
+        assert!(same_text(&draft, &draft));
+        assert!(!same_text(&draft, &other));
     }
 
     #[tokio::test]

@@ -81,7 +81,7 @@ fn edited_marker() -> Div {
         .child(tr("message_row.edited"))
 }
 
-fn pinned_marker() -> Div {
+pub(super) fn pinned_marker() -> Div {
     h_flex()
         .gap(px(3.))
         .items_center()

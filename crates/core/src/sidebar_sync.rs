@@ -91,10 +91,11 @@ impl<R: Remote> SyncEngine<R> {
         let Ok(my_user_id) = self.my_user_id().await else {
             return;
         };
-        let horizon = *self.app_channel_horizon_ms.lock().unwrap();
+        // Held until the states are stored: "Mark all as read" must not come in between.
+        let horizon = self.app_channel_horizon_ms.lock().unwrap();
         let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
         let known = self.confirmed_chat_states(&mut confirmed, std::time::Instant::now());
-        self.apply_channel_read_states(Some(&known), &my_user_id, horizon);
+        self.apply_channel_read_states(Some(&known), &my_user_id, *horizon);
     }
 
     async fn refresh_chats(&self, force: bool, scope: StateScope) -> Result<ChatRefresh> {
