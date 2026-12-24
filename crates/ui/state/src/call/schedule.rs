@@ -47,6 +47,8 @@ pub struct MeetingDraft {
     pub options: EventOptions,
 }
 
+/// The next half hour, for the default length. The form has one date, so a window that runs to
+/// midnight ends at 23:59, as a block picked on the grid does (ADR 0023).
 pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTime, NaiveDateTime) {
     let local = now.with_timezone(zone).naive_local();
     let past_half_hour = i64::from(local.minute()) % HALF_HOUR_MINUTES;
@@ -56,7 +58,10 @@ pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTim
         .unwrap_or(local)
         - Duration::minutes(past_half_hour)
         + Duration::minutes(HALF_HOUR_MINUTES);
-    (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
+    let end = start + Duration::minutes(DEFAULT_LENGTH_MINUTES);
+    let last_minute = start.date().and_time(NaiveTime::MIN)
+        + Duration::minutes(super::week_grid::MINUTES_PER_DAY - 1);
+    (start, end.min(last_minute))
 }
 
 pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
@@ -519,6 +524,16 @@ mod tests {
         let (start, end) = default_window(utc(21, 45, 0), &plus_two());
         assert_eq!(start.to_string(), "2026-10-14 00:00:00");
         assert_eq!(end.to_string(), "2026-10-14 00:30:00");
+    }
+
+    #[test]
+    fn a_default_window_to_midnight_can_be_sent() {
+        for minute in [0, 10, 29] {
+            let (start, end) = default_window(utc(21, minute, 0), &plus_two());
+            assert_eq!(start.to_string(), "2026-10-13 23:30:00");
+            assert_eq!(end.to_string(), "2026-10-13 23:59:00");
+            assert!(form_window(start.date(), start.time(), end.time(), &plus_two()).is_some());
+        }
     }
 
     #[test]
