@@ -513,10 +513,8 @@ settings:
 rail:
   activity: Дії
   chat: Чат
-  chat_short: "Чат"
   teams: Команди
   calendar: Календар
-  calendar_short: "Календар"
   calls: Виклики
   agents: Агенти
   shortcut_activity: Відкрити «Дії»

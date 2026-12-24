@@ -513,10 +513,8 @@ settings:
 rail:
   activity: Aktivität
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Kalender
-  calendar_short: Kalender
   calls: Anrufe
   agents: Agents
   shortcut_activity: Aktivität öffnen

@@ -513,10 +513,8 @@ settings:
 rail:
   activity: Aktivita
   chat: Chat
-  chat_short: Chat
   teams: Tímy
   calendar: Kalendár
-  calendar_short: Kalendár
   calls: Hovory
   agents: Agenti
   shortcut_activity: Otvoriť Aktivitu

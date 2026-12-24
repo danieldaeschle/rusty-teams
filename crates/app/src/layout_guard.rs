@@ -5885,6 +5885,37 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn an_entry_of_the_app_bar_can_be_dragged_to_another_place(cx: &mut TestAppContext) {
+        const CALENDAR: &str = "rail/calendar";
+        const CHAT: &str = "rail/chat";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        collect(&mut visual, Some(CALENDAR));
+        let mut top = |tag| visual.debug_bounds(tag).expect(tag).top();
+        assert!(top(CHAT) < top(CALENDAR));
+        let (from, to) = (
+            visual.debug_bounds(CALENDAR).unwrap().center(),
+            visual.debug_bounds(CHAT).unwrap().center(),
+        );
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        for part in [0.2, 0.6, 1.] {
+            let step = point(from.x, from.y + (to.y - from.y) * part);
+            visual.simulate_mouse_move(step, MouseButton::Left, Default::default());
+        }
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, Some(CALENDAR));
+        let mut top = |tag| visual.debug_bounds(tag).expect(tag).top();
+        assert!(top(CALENDAR) < top(CHAT));
+        let saved = app.read_with(&visual, |state, _| {
+            state.store.meta("appearance.rail_order").unwrap()
+        });
+        assert_eq!(
+            saved.as_deref(),
+            Some("activity,calendar,chat,teams,calls,agents")
+        );
+    }
+
+    #[gpui_kit::test]
     fn header_buttons_and_their_arrows_are_large_enough_to_hit(cx: &mut TestAppContext) {
         use crate::views::call_controls::{HEADER_CALL_OPTIONS_TAG, HEADER_CALL_TAG};
         use crate::views::sidebar::NEW_ITEMS_TAG;

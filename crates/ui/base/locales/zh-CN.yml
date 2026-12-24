@@ -513,10 +513,8 @@ settings:
 rail:
   activity: 活动
   chat: 聊天
-  chat_short: 聊天
   teams: 团队
   calendar: 日历
-  calendar_short: 日历
   calls: 通话
   agents: 智能体
   shortcut_activity: 打开“活动”

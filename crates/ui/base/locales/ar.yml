@@ -513,10 +513,8 @@ settings:
 rail:
   activity: النشاط
   chat: المحادثات
-  chat_short: محادثات
   teams: الفرق
   calendar: التقويم
-  calendar_short: تقويم
   calls: المكالمات
   agents: الوكلاء
   shortcut_activity: فتح النشاط

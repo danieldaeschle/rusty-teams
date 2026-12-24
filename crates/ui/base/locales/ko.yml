@@ -513,10 +513,8 @@ settings:
 rail:
   activity: "활동"
   chat: "채팅"
-  chat_short: "채팅"
   teams: "팀"
   calendar: "일정"
-  calendar_short: "일정"
   calls: "통화"
   agents: "에이전트"
   shortcut_activity: "활동 열기"

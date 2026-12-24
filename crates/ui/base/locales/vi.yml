@@ -513,10 +513,8 @@ settings:
 rail:
   activity: "Hoạt động"
   chat: "Trò chuyện"
-  chat_short: "Chat"
   teams: "Nhóm"
   calendar: "Lịch"
-  calendar_short: "Lịch"
   calls: "Cuộc gọi"
   agents: "Trợ lý AI"
   shortcut_activity: "Mở Hoạt động"

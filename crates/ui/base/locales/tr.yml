@@ -513,10 +513,8 @@ settings:
 rail:
   activity: Etkinlik
   chat: Sohbet
-  chat_short: "Sohbet"
   teams: Ekipler
   calendar: Takvim
-  calendar_short: "Takvim"
   calls: Aramalar
   agents: Agent'lar
   shortcut_activity: Etkinlik'i aç

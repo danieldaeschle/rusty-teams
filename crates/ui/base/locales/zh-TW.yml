@@ -513,10 +513,8 @@ settings:
 rail:
   activity: 最新動態
   chat: 聊天
-  chat_short: 聊天
   teams: 團隊
   calendar: 行事曆
-  calendar_short: 行事曆
   calls: 通話
   agents: 代理程式
   shortcut_activity: 開啟最新動態
