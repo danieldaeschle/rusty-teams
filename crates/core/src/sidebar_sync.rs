@@ -612,6 +612,32 @@ impl<R: Remote> SyncEngine<R> {
         Ok(searched)
     }
 
+    /// Fetches a chat the list does not reach, such as an old one a link leads to. False when the
+    /// user is not in it or hid it.
+    pub async fn load_chat(&self, chat_id: &str) -> Result<bool> {
+        if self.store.chat(chat_id)?.is_some() {
+            return Ok(true);
+        }
+        let me = self.my_user_id().await?;
+        let asked = self.receipts.member_changes.ask();
+        let chat = self.remote.chat(chat_id).await?;
+        if chat.id != chat_id {
+            return Ok(false);
+        }
+        let page = ChatsPage {
+            items: vec![chat],
+            next_link: None,
+        };
+        self.resolve_bot_partners(&page.items, &me).await;
+        self.store_external_people().await?;
+        // A live message may have stored it during the fetch.
+        if self.store.chat(chat_id)?.is_none() {
+            self.store_older_page(&me, &page, asked)?;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(self.store.chat(chat_id)?.is_some())
+    }
+
     pub fn has_older_chats(&self) -> bool {
         self.chat_paging.lock().unwrap().has_more()
     }

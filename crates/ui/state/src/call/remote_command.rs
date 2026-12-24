@@ -205,17 +205,23 @@ impl AppState {
     /// a channel or a team. False for every other link and for a place this org's lists do not
     /// have; those go to the browser.
     pub fn open_clicked_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
-        let find = |state: &Self, id: &str| crate::app_state::selection_for(&state.sidebar, id);
+        let find = |state: &Self, id: &str| {
+            crate::app_state::selection_for_or_store(&state.sidebar, &state.store, id)
+        };
         if let Some(target) = teams_core::parse_message_link(link) {
             let known = find(self, &target.conversation_id).is_some();
-            if known {
-                self.open_message_link(link, cx);
+            if !known {
+                return self.load_linked_chat(link, &target.conversation_id, cx);
             }
-            return known;
+            self.open_message_link(link, cx);
+            return true;
         }
         if let Some(place) = teams_core::parse_place_link(link) {
             let selection = match place {
-                PlaceLink::Conversation(id) => find(self, &id),
+                PlaceLink::Conversation(id) => match find(self, &id) {
+                    Some(selection) => Some(selection),
+                    None => return self.load_linked_chat(link, &id, cx),
+                },
                 PlaceLink::Team {
                     thread_id,
                     group_id,
@@ -242,6 +248,37 @@ impl AppState {
             return false;
         }
         self.join_meeting_link(link, cx);
+        true
+    }
+
+    /// Fetches the chat of a clicked link that the list does not have, then opens the link again.
+    /// The browser gets it when the user is not in the chat.
+    fn load_linked_chat(&mut self, link: &str, chat_id: &str, cx: &mut Context<Self>) -> bool {
+        let channel = chat_id.ends_with("@thread.tacv2") || chat_id.ends_with("@thread.skype");
+        let Some(engine) = self
+            .engine
+            .clone()
+            .filter(|_| chat_id.starts_with("19:") && !channel)
+        else {
+            return false;
+        };
+        let (link, chat_id) = (link.to_owned(), chat_id.to_owned());
+        let before = (self.selection.clone(), self.new_chat);
+        let lookup = app_base::runtime::spawn(async move { engine.load_chat(&chat_id).await });
+        cx.spawn(async move |this, cx| {
+            let loaded = matches!(lookup.await, Ok(Ok(true)));
+            this.update(cx, |state, cx| {
+                // The user went somewhere else meanwhile.
+                if (state.selection.clone(), state.new_chat) != before {
+                    return;
+                }
+                if !loaded || !state.open_clicked_link(&link, cx) {
+                    crate::external_browser::open_url(cx, &state.store.clone(), &link);
+                }
+            })
+            .ok();
+        })
+        .detach();
         true
     }
 
@@ -291,9 +328,11 @@ impl AppState {
             self.drop_pending_link(cx);
             return;
         }
-        let Some(selection) =
-            crate::app_state::selection_for(&self.sidebar, &pending.target.conversation_id)
-        else {
+        let Some(selection) = crate::app_state::selection_for_or_store(
+            &self.sidebar,
+            &self.store,
+            &pending.target.conversation_id,
+        ) else {
             if self.last_sync.is_some() {
                 self.drop_pending_link(cx);
             }
