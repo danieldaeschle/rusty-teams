@@ -41,6 +41,7 @@ pub fn finished_run(id: u64) -> AgentRun {
         renamed_from: Vec::new(),
         ended_wakeup: None,
         while_unread: Default::default(),
+        stop_asked: false,
         unaccepted_prompt: None,
         pending_revisions: Vec::new(),
         launched: true,

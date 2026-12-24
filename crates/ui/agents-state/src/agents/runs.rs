@@ -202,6 +202,9 @@ pub struct AgentRun {
     /// again at its next start (`send_again`), with the changes in `pending_revisions`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unaccepted_prompt: Option<String>,
+    /// The user stopped it. Saved: an app that ends before its agent did must not resume it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_asked: bool,
 }
 
 fn launched_by_default() -> bool {
@@ -341,13 +344,18 @@ impl AgentRun {
 
     fn mark_interrupted(&mut self) {
         self.forget_unaccepted();
+        self.ended_at = Some(Utc::now());
+        if self.stop_asked {
+            self.current_step = tr("agents.run.stopped");
+            self.state = RunState::Stopped;
+            return;
+        }
         let message = tr("agent_run.interrupted");
         self.current_step = message.clone();
         self.state = RunState::Failed {
             message,
             log: Vec::new(),
         };
-        self.ended_at = Some(Utc::now());
     }
 
     /// The process of an earlier start of the app may still run, and its stop is still to come.
@@ -476,6 +484,7 @@ impl AgentRun {
 
 fn can_resume(settings: &AgentSettings, run: &AgentRun) -> bool {
     settings.resume_interrupted_runs
+        && !run.stop_asked
         && run.launched
         && !run.session_id.is_empty()
         && settings
@@ -490,6 +499,7 @@ fn can_resume(settings: &AgentSettings, run: &AgentRun) -> bool {
 fn can_start_again(settings: &AgentSettings, run: &AgentRun) -> bool {
     let mut agents = settings.agents.iter();
     settings.resume_interrupted_runs
+        && !run.stop_asked
         && run.launched
         && run.is_acp()
         && run.sent_to.is_none()
@@ -1521,6 +1531,7 @@ impl AgentRuns {
             renamed_from: Vec::new(),
             ended_wakeup: None,
             while_unread: Default::default(),
+            stop_asked: false,
             unaccepted_prompt: None,
             pending_revisions: Vec::new(),
         });
@@ -2503,7 +2514,9 @@ impl AgentRuns {
             let _ = stop.send(());
             if let Some(run) = self.run_mut(run_id) {
                 run.current_step = tr("agent_run.stopping");
+                run.stop_asked = true;
             }
+            self.persist(cx);
             cx.notify();
         } else if self.get(run_id).is_some_and(AgentRun::is_queued) {
             let session_id = self.get(run_id).map(|run| run.session_id.clone());
@@ -7860,6 +7873,26 @@ pub(super) mod tests {
         assert_eq!(run.steps.len(), 2);
         assert_eq!(run.steps[0], original.steps[0]);
         assert_eq!(run.steps[1].1, "Resumed after restart");
+    }
+
+    #[gpui_kit::test]
+    fn a_run_the_user_stopped_is_not_resumed_when_the_app_ends_first(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, RESUMABLE_COMMAND);
+        let run = cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(running_run(5));
+                // Its agent has not answered the stop yet.
+                let (stop, _agent) = tokio::sync::oneshot::channel();
+                runs.stops.insert(5, stop);
+                runs.stop(5, cx);
+                assert!(runs.get(5).unwrap().is_running());
+            });
+            let reloaded = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            assert!(reloaded.read(cx).resume_queue.is_empty());
+            reloaded.read(cx).get(5).unwrap().clone()
+        });
+        assert_eq!(run.state, RunState::Stopped);
+        assert_eq!(run.current_step, tr("agents.run.stopped"));
     }
 
     #[gpui_kit::test]

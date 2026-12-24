@@ -1164,6 +1164,7 @@ impl AgentRuns {
             started_at: Utc::now(),
             ended_at: None,
             expanded: false,
+            stop_asked: false,
             ..run
         });
         self.dispatch(next, cx);
@@ -1298,6 +1299,7 @@ impl AgentRuns {
             renamed_from: Vec::new(),
             ended_wakeup: None,
             while_unread: Default::default(),
+            stop_asked: false,
             unaccepted_prompt: None,
             pending_revisions: revisions.clone(),
             ..origin
