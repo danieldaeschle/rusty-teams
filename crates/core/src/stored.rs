@@ -282,10 +282,8 @@ impl MentionInfo {
         match self.group_kind {
             Some(GroupMentionKind::Channel) => Some(MentionInput::channel(target, text)),
             Some(GroupMentionKind::Chat) => Some(MentionInput::everyone(target, text)),
-            // Team and tag mentions have no chatsvc ids at hand, so a channel edit that
-            // still carries them falls back to Graph PATCH and fails. Leave them as text
-            // until that save path exists.
-            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) => None,
+            Some(GroupMentionKind::Team) => Some(MentionInput::team(target, text)),
+            Some(GroupMentionKind::Tag) => Some(MentionInput::tag(target, text)),
             None => self
                 .bot_id()
                 .map(|bot_id| MentionInput::bot(bot_id, None, text)),
@@ -2156,7 +2154,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_input_keeps_channel_and_everyone_mentions() {
+    fn edit_input_keeps_group_mentions() {
         let channel = MentionInfo {
             user_id: None,
             name: "General".into(),
@@ -2185,14 +2183,20 @@ mod tests {
             name: "Squad".into(),
             ..channel.clone()
         };
-        assert_eq!(team.edit_input("Squad"), None);
+        assert_eq!(
+            team.edit_input("Squad"),
+            Some(MentionInput::team("team-1", "Squad"))
+        );
         let tag = MentionInfo {
             group_kind: Some(GroupMentionKind::Tag),
             target_id: Some("tag-1".into()),
             name: "Design".into(),
             ..channel
         };
-        assert_eq!(tag.edit_input("Design"), None);
+        assert_eq!(
+            tag.edit_input("Design"),
+            Some(MentionInput::tag("tag-1", "Design"))
+        );
     }
 
     #[test]

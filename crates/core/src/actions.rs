@@ -1115,7 +1115,9 @@ impl<R: Remote> SyncEngine<R> {
                 let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
                 outgoing(&conversation, html, &mentions)?
             }
-            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+            Conversation::Channel { .. } => {
+                outgoing(&conversation, html, &self.with_chatsvc_ids(mentions)?)?
+            }
         };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
