@@ -3192,6 +3192,11 @@ mod tests {
             .update(|_, cx| super::layout::toast_height(center.read(cx).model(id).unwrap(), 2));
         visual.simulate_resize(size(px(360.), px(height)));
         visual.simulate_mouse_move(point(px(-1.), px(-1.)), None, Modifiers::default());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = visual.debug_bounds("toast/reaction-trigger").unwrap();
+        let close = visual.debug_bounds("toast/close").unwrap();
+        assert!(trigger.right() <= close.left());
+        assert_eq!(trigger.center().y, close.center().y);
         visual.update(|_, cx| {
             center.update(cx, |center, cx| {
                 center
@@ -3201,7 +3206,8 @@ mod tests {
             })
         });
         visual.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(visual.debug_bounds("toast/reaction-trigger").is_none());
+        assert_eq!(visual.debug_bounds("toast/reaction-trigger"), Some(trigger));
+        assert_eq!(visual.debug_bounds("toast/close"), Some(close));
         assert!(visual.debug_bounds("toast/reactions").is_none());
 
         let mark_read = visual.debug_bounds("toast/mark-read").unwrap();
@@ -3249,13 +3255,15 @@ mod tests {
         #[cfg(not(target_os = "windows"))]
         visual.update(|_, cx| center.update(cx, |center, cx| center.set_hover(id, true, cx)));
         visual.update(|window, cx| window.draw(cx).clear(cx));
-        let trigger = visual.debug_bounds("toast/reaction-trigger").unwrap();
-        let close = visual.debug_bounds("toast/close").unwrap();
-        assert!(trigger.right() <= close.left());
-        assert_eq!(trigger.center().y, close.center().y);
+        assert_eq!(visual.debug_bounds("toast/reaction-trigger"), Some(trigger));
+        assert_eq!(visual.debug_bounds("toast/close"), Some(close));
         assert!(visual.debug_bounds("toast/reactions").is_none());
 
         visual.simulate_mouse_move(trigger.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let popover = visual.debug_bounds("toast/reactions").unwrap();
         assert!(popover.top() >= trigger.bottom());
@@ -3296,6 +3304,10 @@ mod tests {
         assert!(visual.debug_bounds("toast/reactions").is_none());
         assert!(!visual.update(|_, cx| center.read(cx).model(id).unwrap().reaction_active));
 
+        visual.simulate_mouse_move(point(px(-1.), px(-1.)), None, Modifiers::default());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(visual.debug_bounds("toast/reaction-trigger"), Some(trigger));
+        assert_eq!(visual.debug_bounds("toast/close"), Some(close));
         visual.simulate_mouse_move(trigger.center(), None, Modifiers::default());
         visual.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(visual.debug_bounds("toast/reaction/0"), Some(thumbs_up));

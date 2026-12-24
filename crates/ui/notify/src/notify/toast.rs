@@ -255,7 +255,7 @@ fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
 
 fn side_chip(label: String, mention: bool) -> Div {
     div()
-        .h(px(20.))
+        .h(px(16.))
         .px(px(8.))
         .flex()
         .items_center()
@@ -271,7 +271,7 @@ fn side_chip(label: String, mention: bool) -> Div {
             theme::text()
         })
         .text_size(px(11.))
-        .line_height(px(20.))
+        .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
 }
@@ -311,29 +311,29 @@ impl ToastView {
         }
     }
 
-    fn side_slot(&self, model: &ToastModel, hovered: bool) -> AnyElement {
+    fn close_button(&self) -> Stateful<Div> {
         let id = self.id;
-        if hovered {
-            let center = self.center.clone();
-            return div()
-                .id("toast-close")
-                .debug_selector(|| "toast/close".into())
-                .size(px(CLOSE_SIZE))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme::border_strong())
-                .cursor_pointer()
-                .hover(|button| button.bg(theme::text_faint()))
-                .child(symbol("close", 16., theme::text()))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    center.update(cx, |center, cx| center.dismiss(id, cx));
-                })
-                .into_any_element();
-        }
+        let center = self.center.clone();
+        div()
+            .id("toast-close")
+            .debug_selector(|| "toast/close".into())
+            .size(px(CLOSE_SIZE))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(theme::border_strong())
+            .cursor_pointer()
+            .hover(|button| button.bg(theme::text_faint()))
+            .child(symbol("close", 16., theme::text()))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                center.update(cx, |center, cx| center.dismiss(id, cx));
+            })
+    }
+
+    fn message_metadata(model: &ToastModel) -> AnyElement {
         if model.mentions_me {
             return side_chip(tr("notify.mention"), true).into_any_element();
         }
@@ -355,7 +355,6 @@ impl ToastView {
         &self,
         model: &ToastModel,
         text: &ToastText,
-        hovered: bool,
         reaction_trigger: Option<Stateful<Div>>,
         cx: &mut App,
     ) -> Div {
@@ -411,7 +410,7 @@ impl ToastView {
                             .gap(px(4.))
                             .items_center()
                             .children(reaction_trigger)
-                            .child(self.side_slot(model, hovered)),
+                            .child(self.close_button()),
                     ),
             )
             .child(
@@ -422,7 +421,14 @@ impl ToastView {
                     .text_size(px(12.))
                     .text_color(theme::text_muted())
                     .children(subtitle_icon.map(|name| symbol(name, 14., theme::text_muted())))
-                    .child(div().truncate().child(text.subtitle.clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(text.subtitle.clone()),
+                    )
+                    .child(div().flex_none().child(Self::message_metadata(model))),
             )
             .child(
                 div()
@@ -437,11 +443,6 @@ impl ToastView {
         glyphs: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let hint = if self.reaction_failed {
-            "calls.notice.reaction_failed"
-        } else {
-            "reactions.choose_emoji"
-        };
         let color = if self.reaction_failed {
             theme::red()
         } else {
@@ -456,7 +457,6 @@ impl ToastView {
                     .size(px(CLOSE_SIZE))
                     .debug_selector(|| "toast/reaction-trigger".into())
                     .child(symbol("mood", 16., color))
-                    .tooltip(move |window, cx| Tooltip::new(tr(hint)).build(window, cx))
                     .on_hover(cx.listener(|this, hovered, _, cx| {
                         this.reaction_hover(*hovered, true, cx);
                     }))
@@ -784,9 +784,7 @@ impl Render for ToastView {
             }
             ReplyState::Sent | ReplyState::Failed => self.confirmation(&model, cx),
             ReplyState::Closed | ReplyState::Open | ReplyState::Sending => {
-                let show_header_actions = hovered || model.reply == ReplyState::Open;
-                let reaction_trigger = (show_header_actions
-                    && show_reply_controls(&model)
+                let reaction_trigger = (show_reply_controls(&model)
                     && model.reply != ReplyState::Sending)
                     .then(|| self.center.read(cx).reaction_source(&model, cx))
                     .flatten()
@@ -806,13 +804,7 @@ impl Render for ToastView {
                             .gap(px(AVATAR_GAP))
                             .items_start()
                             .child(self.avatar(&model, fill, cx))
-                            .child(self.body(
-                                &model,
-                                &text,
-                                show_header_actions,
-                                reaction_trigger,
-                                cx,
-                            )),
+                            .child(self.body(&model, &text, reaction_trigger, cx)),
                     )
                     .when(show_reply_controls(&model), |content| {
                         content.child(self.reply_row(&model, window, cx))
