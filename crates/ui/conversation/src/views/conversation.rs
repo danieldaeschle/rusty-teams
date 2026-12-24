@@ -1166,7 +1166,6 @@ impl ConversationView {
         view
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     /// The people of the new chat that the view shows.
     #[cfg(any(test, feature = "test-support"))]
     pub fn drafted_people(&self, cx: &App) -> Option<Vec<String>> {
@@ -1174,6 +1173,7 @@ impl ConversationView {
         Some(chips.iter().map(|pick| pick.name.clone()).collect())
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn opening_title(&self) -> Option<String> {
         let loading = self
             .rows
