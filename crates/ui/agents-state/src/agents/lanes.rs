@@ -178,6 +178,11 @@ impl Lanes {
                 .or_default()
                 .waiting
                 .push_back(info.id);
+            // Its agent was started, and is again once this one is gone.
+            if let Some(kill) = &info.kill {
+                lanes.kill_started(&info.session_id);
+                kills.push((info.id, kill.clone()));
+            }
         }
         Restored {
             lanes,
@@ -363,6 +368,15 @@ mod tests {
         assert_eq!(lanes.get("dead").unwrap().kills_pending, 1);
         assert_eq!(lanes.get("other").unwrap().kills_pending, 1);
         assert!(lanes.idle_sessions().is_empty());
+    }
+
+    #[test]
+    fn a_waiting_run_whose_agent_was_started_waits_for_its_stop() {
+        let restored = Lanes::restore(&[info(7, "s", true, true)], |_| true);
+        assert_eq!(restored.kills.len(), 1);
+        assert_eq!(waiting(&restored.lanes, "s"), [7]);
+        assert!(restored.lanes.idle_sessions().is_empty());
+        assert!(restored.interrupted.is_empty() && restored.resume_queue.is_empty());
     }
 
     #[test]

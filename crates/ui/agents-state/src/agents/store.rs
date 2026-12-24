@@ -83,6 +83,10 @@ pub struct SavedPanelSession {
     /// handoff of the session cannot take back a later one.
     #[serde(default)]
     pub handoff_number: u64,
+    /// The sessions handed to a terminal before that one and not taken back: a view that still
+    /// runs one cannot make it the panel's session again either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_handoffs: Vec<String>,
     /// API recipient fingerprint (backend + normalized `base_url`) for API-backed agents; `None`
     /// for CLI agents. Editing an API profile's destination in place does not inherit prior turns.
     #[serde(default)]
@@ -241,6 +245,9 @@ struct PanelGeneration {
     /// The record's `handoff_number`, kept with the marker.
     #[serde(default)]
     handoff_number: u64,
+    /// The record's `earlier_handoffs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier_handoffs: Vec<String>,
     /// The record's `destination` and `destination_version`: without them a session handed off by
     /// an edited agent would look like one of the agent before the edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,6 +263,7 @@ struct PanelFence {
     generation: u64,
     handoff_session_id: Option<String>,
     handoff_number: u64,
+    earlier_handoffs: Vec<String>,
     destination: Option<String>,
     destination_version: u64,
 }
@@ -266,6 +274,7 @@ impl PanelGeneration {
             generation: self.generation,
             handoff_session_id: self.handoff_session_id.clone(),
             handoff_number: self.handoff_number,
+            earlier_handoffs: self.earlier_handoffs.clone(),
             destination: self.destination.clone(),
             destination_version: self.destination_version,
         }
@@ -323,6 +332,7 @@ fn panel_generations_json(
         generation: fence.generation,
         handoff_session_id: fence.handoff_session_id,
         handoff_number: fence.handoff_number,
+        earlier_handoffs: fence.earlier_handoffs,
         destination: fence.destination,
         destination_version: fence.destination_version,
         updated_at: Utc::now(),
@@ -340,7 +350,7 @@ fn panel_generations_json(
     // New chat or a rollback clears it.
     let mut resets = 0;
     generations.retain(|entry| {
-        if entry.handoff_session_id.is_some() {
+        if entry.handoff_session_id.is_some() || !entry.earlier_handoffs.is_empty() {
             return true;
         }
         resets += 1;
@@ -367,12 +377,13 @@ fn save_panel_sessions_with_fence(
         generation: committed.generation,
         handoff_session_id: committed.handoff_session_id.clone(),
         handoff_number: committed.handoff_number,
+        earlier_handoffs: committed.earlier_handoffs.clone(),
         destination: committed.destination.clone(),
         destination_version: committed.destination_version,
     };
     let needs_fence = match &stored {
         Some(stored) => stored != &wanted,
-        None => wanted.handoff_session_id.is_some(),
+        None => wanted.handoff_session_id.is_some() || !wanted.earlier_handoffs.is_empty(),
     };
     let sessions_json = panel_sessions_json(sessions, Some(key))?;
     if !needs_fence {
@@ -433,6 +444,7 @@ fn fence_record(conversation_id: &str, agent_id: &str, fence: PanelFence) -> Sav
         generation: fence.generation,
         handoff_session_id: fence.handoff_session_id,
         handoff_number: fence.handoff_number,
+        earlier_handoffs: fence.earlier_handoffs,
         destination: fence.destination,
         destination_version: fence.destination_version,
         turns: Vec::new(),
@@ -704,6 +716,11 @@ fn rollback_handoff(
             generation,
             handoff_session_id: previous_handoff_session_id.map(str::to_owned),
             handoff_number,
+            earlier_handoffs: undone(
+                stored.earlier_handoffs,
+                session_id,
+                previous_handoff_session_id,
+            ),
             destination: stored.destination,
             destination_version: stored.destination_version,
         };
@@ -739,6 +756,8 @@ fn rollback_handoff(
         return Ok(Some(record.clone()));
     }
     record.handoff_session_id = previous_handoff_session_id.map(str::to_owned);
+    let earlier = std::mem::take(&mut record.earlier_handoffs);
+    record.earlier_handoffs = undone(earlier, session_id, previous_handoff_session_id);
     if restore_session && record.session_id.is_none() {
         record.session_id = Some(session_id.to_owned());
         record.context_sent = record.context_sent || restore_context_sent;
@@ -748,6 +767,28 @@ fn rollback_handoff(
     let updated = record.clone();
     save_panel_sessions_with_fence(store, &sessions, &updated)?;
     Ok(Some(updated))
+}
+
+/// `earlier_handoffs` once the marker is `now` instead of `before`. A marker that is gone was
+/// taken back or rolled back.
+fn earlier_handoffs(
+    mut earlier: Vec<String>,
+    before: Option<String>,
+    now: &Option<String>,
+) -> Vec<String> {
+    if now.is_some() {
+        earlier.extend(before);
+    }
+    let mut seen = HashSet::new();
+    earlier.retain(|id| Some(id) != now.as_ref() && seen.insert(id.clone()));
+    earlier
+}
+
+/// `earlier_handoffs` once the handoff of `session_id` is undone and the marker is `previous`
+/// again.
+fn undone(mut earlier: Vec<String>, session_id: &str, previous: Option<&str>) -> Vec<String> {
+    earlier.retain(|id| id != session_id && Some(id.as_str()) != previous);
+    earlier
 }
 
 /// `fence` is what the store remembers about the key apart from its transcript (the generation
@@ -767,6 +808,7 @@ fn merge_panel_write(
             generation: write.generation,
             handoff_session_id: None,
             handoff_number: 0,
+            earlier_handoffs: Vec::new(),
             destination: write.destination.clone(),
             destination_version: write.destination_version,
         });
@@ -780,11 +822,16 @@ fn merge_panel_write(
             generation,
             handoff_session_id: fenced_handoff,
             handoff_number: fenced_number,
+            earlier_handoffs: mut earlier,
             destination_version: fenced_version,
             ..
         } = fence;
         // The session handed off belongs to the destination before the change.
         let fenced_handoff = fenced_handoff.filter(|_| !destination_changed);
+        if destination_changed {
+            earlier.clear();
+        }
+        let fenced_before = fenced_handoff.clone();
         let handoff_number =
             fenced_number + u64::from(!stale && matches!(write.handoff, HandoffWrite::Set(_)));
         let mut turns: Vec<SavedPanelTurn> = write
@@ -806,12 +853,13 @@ fn merge_panel_write(
                 }
             }
         };
+        let earlier_handoffs = earlier_handoffs(earlier, fenced_before, &handoff_session_id);
         let (session_id, context_sent) = match write.session_id {
             _ if stale => (None, false),
             // The session was handed to a terminal: a view that still runs it cannot make it
             // the panel's session again, also after the record was evicted.
             SessionIdWrite::Set(id) | SessionIdWrite::Observed(id)
-                if handoff_session_id.as_deref() == Some(id.as_str()) =>
+                if handoff_session_id.as_ref() == Some(&id) || earlier_handoffs.contains(&id) =>
             {
                 (None, false)
             }
@@ -830,6 +878,7 @@ fn merge_panel_write(
             generation,
             handoff_session_id,
             handoff_number,
+            earlier_handoffs,
             destination: write.destination,
             destination_version: write
                 .destination_version
@@ -883,6 +932,8 @@ fn merge_panel_write(
             generation: existing.generation,
             handoff_session_id,
             handoff_number,
+            // Those of the destination before.
+            earlier_handoffs: Vec::new(),
             destination: write.destination,
             destination_version: next_destination_version,
             turns,
@@ -906,8 +957,13 @@ fn merge_panel_write(
             }
         }
     };
+    let mut handoffs = earlier_handoffs(
+        existing.earlier_handoffs.clone(),
+        existing.handoff_session_id.clone(),
+        &next_handoff,
+    );
     if let SessionIdWrite::Set(id) = &write.session_id
-        && next_handoff.as_deref() == Some(id.as_str())
+        && (next_handoff.as_ref() == Some(id) || handoffs.contains(id))
         && existing.session_id.as_deref() != Some(id.as_str())
     {
         // The session was handed to a terminal. A view that still runs it (a pop-out that had
@@ -932,6 +988,7 @@ fn merge_panel_write(
         write.context_sent = false;
         handoff_session_id = existing.handoff_session_id.clone();
         handoff_number = existing.handoff_number;
+        handoffs.clone_from(&existing.earlier_handoffs);
     }
     let mut turns = existing.turns;
     for incoming in write.turns {
@@ -980,6 +1037,7 @@ fn merge_panel_write(
         generation: existing.generation,
         handoff_session_id,
         handoff_number,
+        earlier_handoffs: handoffs,
         destination: write.destination,
         destination_version: existing.destination_version.max(write.destination_version),
         turns,
@@ -1055,6 +1113,7 @@ pub fn reset_panel_session(
         generation,
         handoff_session_id: None,
         handoff_number: 0,
+        earlier_handoffs: Vec::new(),
         destination: destination.clone(),
         destination_version,
         turns: Vec::new(),
@@ -1077,6 +1136,7 @@ pub fn reset_panel_session(
             generation,
             handoff_session_id: None,
             handoff_number: 0,
+            earlier_handoffs: Vec::new(),
             destination,
             destination_version,
         },
@@ -1246,11 +1306,13 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
 /// ([`AgentRun::is_settled`]), and the runs `kept_apart`, stay whatever their number and take none
 /// of those places.
 /// False when the store refused.
+#[cfg(test)]
 pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
     save_runs_with(store, runs, kept_apart, true, &[]).is_ok()
 }
 
 /// As [`save_runs`], but the runs an earlier version of the app started can still be told apart.
+#[cfg(test)]
 pub fn save_runs_only(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
     save_runs_with(store, runs, kept_apart, false, &[]).is_ok()
 }
@@ -1897,6 +1959,7 @@ mod tests {
                 generation: 0,
                 handoff_session_id: None,
                 handoff_number: 0,
+                earlier_handoffs: Vec::new(),
                 destination: None,
                 destination_version: 0,
                 turns: Vec::new(),
@@ -1908,6 +1971,7 @@ mod tests {
             .map(|index| PanelGeneration {
                 handoff_session_id: None,
                 handoff_number: 0,
+                earlier_handoffs: Vec::new(),
                 destination: None,
                 destination_version: 0,
                 conversation_id: format!("other-{index}"),
@@ -2217,6 +2281,51 @@ mod tests {
     }
 
     #[test]
+    fn a_session_handed_off_before_the_last_one_stays_out_of_the_panel() {
+        let store = Store::open_in_memory().unwrap();
+        let set = |id: &str| write(0, SessionIdWrite::Set(id.to_owned()), &[], &[]);
+        for session_id in ["sid-1", "sid-2"] {
+            upsert_panel_session(&store, set(session_id)).unwrap();
+            commit_panel_handoff(&store, detach(session_id), session_id).unwrap();
+        }
+        // A pop-out that had not heard of either saves late, also once only the fence is left.
+        let late = |session_id: &str| {
+            let saved = upsert_panel_session(&store, set(session_id)).unwrap();
+            assert_eq!(saved.session_id, None);
+            assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-2"));
+            assert_eq!(saved.earlier_handoffs, ["sid-1"]);
+        };
+        late("sid-1");
+        late("sid-2");
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        late("sid-1");
+
+        // A terminal that does not open puts the marker before it back, and keeps the others.
+        upsert_panel_session(&store, set("sid-3")).unwrap();
+        let failed = commit_panel_handoff(&store, detach("sid-3"), "sid-3").unwrap();
+        assert_eq!(failed.saved.earlier_handoffs, ["sid-1", "sid-2"]);
+        let number = failed.saved.handoff_number;
+        let kept = write(0, SessionIdWrite::Keep, &[], &[]);
+        let previous = failed.previous_handoff_session_id.as_deref();
+        let back = rollback_panel_handoff(&store, kept, 0, "sid-3", number, true, true, previous)
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.session_id.as_deref(), Some("sid-3"));
+        assert_eq!(back.handoff_session_id.as_deref(), Some("sid-2"));
+        assert_eq!(back.earlier_handoffs, ["sid-1"]);
+
+        // Continue here takes back the one it names only, and New chat starts without any.
+        let kept = write(0, SessionIdWrite::Keep, &[], &[]);
+        let taken = take_back_panel_session(&store, kept, "sid-2", number)
+            .unwrap()
+            .unwrap();
+        assert_eq!(taken.handoff_session_id, None);
+        assert_eq!(taken.earlier_handoffs, ["sid-1"]);
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 1, None, 0).unwrap();
+        assert!(cleared.earlier_handoffs.is_empty());
+    }
+
+    #[test]
     fn continue_here_takes_back_only_the_handoff_its_view_saw() {
         let store = Store::open_in_memory().unwrap();
         let first = turn("t1", "Q1", "A1");
@@ -2470,6 +2579,7 @@ mod tests {
             generation: 1,
             handoff_session_id,
             handoff_number: 1,
+            earlier_handoffs: Vec::new(),
             destination: None,
             destination_version: 0,
             updated_at: later,
@@ -2532,6 +2642,7 @@ mod tests {
             generation: 1,
             handoff_session_id,
             handoff_number: 1,
+            earlier_handoffs: Vec::new(),
             destination: None,
             destination_version: 0,
             updated_at: later,

@@ -2883,6 +2883,7 @@ agent_run:
   feedback_in_terminal: "Táto relácia je otvorená v termináli, preto aplikácia požadované zmeny neodoslala. Povedzte ich agentovi v termináli alebo napíšte správu sami."
   feedback_outdated: "Koncept už nečaká na požadované zmeny, preto aplikácia nič neodoslala."
   wakeup_outdated: "Prebudenie bolo medzitým zrušené alebo nahradené, preto aplikácia nič neodoslala."
+  wakeup_not_saved: "Neodoslané - aplikácia nemohla uložiť toto spustenie, preto agenta nezobudila. Skúste to znova."
   retry_in_terminal: "Táto relácia je otvorená v termináli, preto aplikácia spustenie nezopakovala. Pokračujte v termináli alebo ho zatvorte a pošlite relácii správu odtiaľto."
   waiting_not_sent: "Neodoslané – táto relácia môže byť otvorená v termináli. Uistite sa, že nie je, a skúste to znova."
   resuming: "Relácia sa skončila – obnovuje sa"

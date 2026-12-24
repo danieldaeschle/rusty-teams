@@ -3,10 +3,13 @@ use chrono::Local;
 use super::*;
 
 const WAKEUPS_KEY: &str = "agents.wakeups";
-/// The wakeups of the sessions in a terminal, and those a waiting run already brings. Not in
-/// `WAKEUPS_KEY`: an earlier version of the app knows nothing of the terminals, and would start
-/// the agent beside the user. It starts the waiting run itself, and would wake the agent twice.
+/// The wakeups of the sessions in a terminal, and those a run already brings or keeps for Retry.
+/// Not in `WAKEUPS_KEY`: an earlier version of the app knows nothing of the terminals, and would
+/// start the agent beside the user. It starts a run that waits itself, and would wake the agent
+/// twice, as it would one that may have had the wakeup.
 const HELD_WAKEUPS_KEY: &str = "agents.wakeups_in_terminal";
+/// `AgentRuns::woke_for`, always saved with the runs.
+const WOKE_FOR_KEY: &str = "agents.woke_for";
 const IN_TERMINAL_KEY: &str = "agents.in_terminal";
 const OPENING_KEY: &str = "agents.opening_in_terminal";
 const RUNS_NOT_SAVED: &str = "the agent runs could not be saved";
@@ -73,18 +76,8 @@ impl PendingWakeup {
         )
     }
 
-    fn prompt_text(&self) -> String {
+    pub(super) fn prompt_text(&self) -> String {
         agents::build_wakeup_prompt(&self.reason, &self.prompt)
-    }
-
-    /// The saved `run` waits with this wakeup, or failed before it could start and keeps it for
-    /// Retry. It started once the wakeup was due: one the session asked for since can say the
-    /// same.
-    fn is_brought_by(&self, run: &AgentRun) -> bool {
-        run.session_id == self.session_id
-            && run.keeps_prompt()
-            && self.due_at <= run.started_at
-            && run.pending_prompt.as_deref() == Some(self.prompt_text().as_str())
     }
 
     /// One of the saved `runs` tells that it is spent or cancelled.
@@ -134,6 +127,51 @@ pub(super) fn load(
     (wakeups, outdated)
 }
 
+/// `AgentRuns::woke_for` as it was saved: what a run still brings, or keeps for Retry.
+///
+/// When that cannot be read, a run in progress still tells by its prompt which of the `wakeups` it
+/// was to bring. The second value is true then: one that is due may have been brought by a run
+/// that failed since, so none starts by itself.
+pub(super) fn load_carried(
+    store: &store::Store,
+    runs: &[AgentRun],
+    wakeups: &[PendingWakeup],
+) -> (HashMap<u64, PendingWakeup>, bool) {
+    let carriers = || runs.iter().filter(|run| run.can_carry_wakeup());
+    match run_store::read_meta::<HashMap<u64, PendingWakeup>>(store, WOKE_FOR_KEY) {
+        Ok(carried) => {
+            let mut carried = carried.unwrap_or_default();
+            carried.retain(|run_id, _| carriers().any(|run| run.id == *run_id));
+            (carried, false)
+        }
+        Err(error) => {
+            log::warn!("agents: could not read which run brings which wake-up: {error}");
+            let brought = |run: &AgentRun| {
+                let prompt = run.pending_prompt.as_ref();
+                let prompt = prompt.or(run.unaccepted_prompt.as_ref())?;
+                let of_run = |wakeup: &&PendingWakeup| {
+                    wakeup.session_id == run.session_id && wakeup.prompt_text() == *prompt
+                };
+                Some((run.id, wakeups.iter().find(of_run)?.clone()))
+            };
+            (carriers().filter_map(brought).collect(), true)
+        }
+    }
+}
+
+/// The value of `WOKE_FOR_KEY`, saved with the `runs`: not what one of them no longer brings.
+fn carried_record(
+    runs: &[AgentRun],
+    carried: &HashMap<u64, PendingWakeup>,
+) -> Result<String, String> {
+    let carried: HashMap<u64, &PendingWakeup> = runs
+        .iter()
+        .filter(|run| run.can_carry_wakeup() && !run.wakeup_cancelled())
+        .filter_map(|run| Some((run.id, carried.get(&run.id)?)))
+        .collect();
+    serde_json::to_string(&carried).map_err(|error| error.to_string())
+}
+
 /// Those of the saved `held` wakeups that still count, and those that are out of date.
 fn still_held(
     mut held: Vec<PendingWakeup>,
@@ -153,23 +191,36 @@ fn still_held(
 
 /// No run brings its agent a wakeup that no longer counts: one that waited with it is stopped,
 /// and one that kept it for Retry has nothing left to send. True when there was one.
-pub(super) fn end_outdated(runs: &mut [AgentRun], outdated: &[PendingWakeup]) -> bool {
-    let mut ended = false;
-    for run in runs {
-        if let Some(wakeup) = outdated.iter().find(|wakeup| wakeup.is_brought_by(run)) {
-            run.forget_wakeup();
-            run.end_wakeup(wakeup, true);
-            ended = true;
+pub(super) fn end_outdated(
+    runs: &mut [AgentRun],
+    carried: &mut HashMap<u64, PendingWakeup>,
+    outdated: &[PendingWakeup],
+) -> bool {
+    let ended: Vec<(u64, PendingWakeup)> = carried
+        .extract_if(|_, wakeup| outdated.contains(wakeup))
+        .collect();
+    for (run_id, wakeup) in &ended {
+        if let Some(run) = runs.iter_mut().find(|run| run.id == *run_id) {
+            run.cancel_carried(wakeup);
         }
     }
-    ended
+    !ended.is_empty()
 }
 
 impl AgentRun {
-    /// Its wakeup was cancelled or replaced: it does not start any more.
-    fn forget_wakeup(&mut self) {
+    /// It waits or works, or failed and is kept for Retry.
+    fn can_carry_wakeup(&self) -> bool {
+        self.is_running() || matches!(self.state, RunState::Failed { .. }) && !self.dismissed
+    }
+
+    /// Its wakeup was cancelled or replaced. A run that waits with it does not start any more, and
+    /// one that is starting or keeps it for Retry does not send it again.
+    fn cancel_carried(&mut self, wakeup: &PendingWakeup) {
+        self.end_wakeup(wakeup, true);
+        self.forget_unaccepted();
+        let queued = self.is_queued();
         self.pending_prompt = None;
-        if self.is_running() {
+        if queued {
             self.end_with(Some(stopped_outcome()), Utc::now(), None, false, false);
             self.current_step = tr("agent_run.wakeup_outdated");
         }
@@ -449,24 +500,19 @@ impl AgentRuns {
         replaced: Option<&PendingWakeup>,
         cx: &App,
     ) -> Result<(), String> {
-        let store = &self.app.read(cx).store;
-        let apart = |wakeup: &PendingWakeup| self.is_saved_apart(wakeup);
         let carries = |run: &AgentRun| replaced.is_some() && self.woke_for.get(&run.id) == replaced;
         let Some(replaced) = replaced.filter(|_| self.runs.iter().any(carries)) else {
-            return save(store, wakeups, apart);
+            let store = &self.app.read(cx).store;
+            return save(store, wakeups, |wakeup| self.is_saved_apart(wakeup));
         };
         let mut runs = self.runs.clone();
         for run in runs.iter_mut().filter(|run| carries(run)) {
-            run.forget_wakeup();
-            run.end_wakeup(replaced, true);
+            if self.startup_stop_of(run) {
+                run.mark_stop_pending();
+            }
+            run.cancel_carried(replaced);
         }
-        let (ahead, held) = wakeup_records(wakeups, apart)?;
-        let records = [
-            (WAKEUPS_KEY, ahead.as_str()),
-            (HELD_WAKEUPS_KEY, held.as_str()),
-        ];
-        let kept_apart = self.wakeup_carriers();
-        run_store::save_runs_with(store, &runs, &kept_apart, !self.held_outdated, &records)
+        self.save_as(&runs, wakeups, cx)
     }
 
     pub fn wakeup_of(&self, session_id: &str) -> Option<&PendingWakeup> {
@@ -502,13 +548,17 @@ impl AgentRuns {
             .collect()
     }
 
-    pub(super) fn arm_wakeups(&mut self, cx: &mut Context<Self>) {
+    /// When it is not known which runs bring one (`load_carried`), one that is due waits for the
+    /// next run of its session, as it does for a session in a terminal.
+    pub(super) fn arm_wakeups(&mut self, carriers_unknown: bool, cx: &mut Context<Self>) {
         for wakeup in self.wakeups.clone() {
-            // A run that waited with its prompt when the app ended still brings it to the agent,
-            // or does once the user retries it (`end_handed_off`).
-            let carrier = self.runs.iter().find(|run| wakeup.is_brought_by(run));
-            if let Some(run_id) = carrier.map(|run| run.id) {
-                self.woke_for.insert(run_id, wakeup);
+            // A run that waited with it when the app ended still brings it to the agent, and one
+            // that failed, or whose agent may have had it, does once the user retries it.
+            if self.woke_for.values().any(|carried| *carried == wakeup) {
+                continue;
+            }
+            if carriers_unknown && wakeup.due_at <= Utc::now() {
+                self.held_wakeups.insert(wakeup.session_id);
                 continue;
             }
             self.arm(wakeup, cx);
@@ -700,6 +750,7 @@ impl AgentRuns {
                 .lanes
                 .get(session_id)
                 .is_some_and(|lane| lane.active.contains(&run_id));
+            self.keep_startup_stop(run_id);
             if queued && next_in_lane {
                 // It waits for an earlier stop: the session goes to the run after it.
                 if let Some(run) = self.run_mut(run_id) {
@@ -711,15 +762,9 @@ impl AgentRuns {
                 }
             } else {
                 self.lanes.remove_waiting(session_id, run_id);
-                if let Some(run) = self.run_mut(run_id) {
-                    match queued {
-                        true => run.forget_wakeup(),
-                        false => run.pending_prompt = None,
-                    }
-                }
             }
             if let Some(run) = self.run_mut(run_id) {
-                run.end_wakeup(wakeup, true);
+                run.cancel_carried(wakeup);
             }
         }
         self.persist(cx);
@@ -772,6 +817,15 @@ impl AgentRuns {
             self.held_outdated = true;
             self.ensure_ticking(cx);
         }
+    }
+
+    /// The agent has the prompt it was started with, and what that brings. False when that was
+    /// known. To be saved.
+    pub(super) fn prompt_taken(&mut self, run_id: u64) -> bool {
+        let taken = self
+            .run_mut(run_id)
+            .is_some_and(AgentRun::forget_unaccepted);
+        self.spend_wakeup(run_id) || taken
     }
 
     /// The run's agent has the wakeup it woke for, or the run needs it no more. To be saved with
@@ -828,7 +882,7 @@ impl AgentRuns {
             return;
         }
         // Saved until the agent of the run it starts, the next one, has the prompt (`accept`): a
-        // run that fails before keeps it for Retry and the next start of the app.
+        // run that fails before keeps it for Retry.
         self.woke_for.insert(self.next_id, wakeup.clone());
         let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
         self.resume_session(
@@ -843,11 +897,17 @@ impl AgentRuns {
     /// The agent of `run_id` has its prompt: the wakeup it woke for is spent, and the feedback it
     /// sends need not reach it again as an unseen outcome. It has its session too.
     pub(super) fn accept(&mut self, run_id: u64, cx: &mut Context<Self>) {
-        if self.spend_wakeup(run_id) {
+        let taken = self.prompt_taken(run_id);
+        let carried = self.woke_for.get(&run_id);
+        let wakeup = carried.filter(|carried| self.wakeups.contains(carried));
+        if let Some(wakeup) = wakeup.cloned() {
+            self.wakeups.retain(|kept| *kept != wakeup);
+            if !self.save_wakeups_with_runs(cx) {
+                self.held_outdated = true;
+                self.ensure_ticking(cx);
+            }
+        } else if taken {
             self.persist(cx);
-        }
-        if let Some(wakeup) = self.woke_for.get(&run_id).cloned() {
-            self.drop_wakeup(&wakeup, cx);
         }
         self.forget_resumed_revision_outcomes(run_id, cx);
         self.session_loaded(run_id, cx);
@@ -866,6 +926,14 @@ impl AgentRuns {
             .map(|revision| revision.proposal_id.clone())
             .collect();
         crate::agent_api::withhold_carried(run_id, carried, cx);
+    }
+
+    /// The run ended done or was stopped: it needs the wakeup it woke for no more.
+    pub(super) fn end_wakeup_of(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        self.spend_wakeup(run_id);
+        if let Some(wakeup) = self.woke_for.remove(&run_id) {
+            self.drop_wakeup(&wakeup, cx);
+        }
     }
 
     pub(super) fn drop_wakeup(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
@@ -1086,6 +1154,7 @@ impl AgentRuns {
             ended_with: None,
             renamed_from: Vec::new(),
             ended_wakeup: None,
+            unaccepted_prompt: None,
             pending_revisions: revisions.clone(),
             ..origin
         };
@@ -1095,12 +1164,8 @@ impl AgentRuns {
             self.resuming_revisions.insert(run_id, revisions);
         }
         self.dispatch(run_id, cx);
-        self.persist(cx);
-        if let Some(wakeup) = self.woke_for.get(&run_id)
-            && self.is_saved_apart(wakeup)
-        {
-            self.save_wakeups(cx);
-        }
+        // One that could not be saved with its wakeup was not started (`spawn`).
+        let _ = self.persist_carried(run_id, cx);
         self.ensure_ticking(cx);
         cx.notify();
     }
@@ -1139,6 +1204,66 @@ impl AgentRuns {
         saved.is_ok()
     }
 
+    /// In one step: no restart may find a wakeup gone and its run still about to send it.
+    pub(super) fn save_wakeups_with_runs(&self, cx: &App) -> bool {
+        // Saved with the runs that know its session (`store_renames`).
+        if self.rename_unsaved {
+            return false;
+        }
+        let saved = self.save_as(&self.runs, &self.wakeups, cx);
+        if let Err(error) = &saved {
+            log::warn!("agents: could not save the wake-ups: {error}");
+        }
+        saved.is_ok()
+    }
+
+    fn save_as(
+        &self,
+        runs: &[AgentRun],
+        wakeups: &[PendingWakeup],
+        cx: &App,
+    ) -> Result<(), String> {
+        let (ahead, held) = wakeup_records(wakeups, |wakeup| self.is_saved_apart(wakeup))?;
+        let records = [
+            (WAKEUPS_KEY, ahead.as_str()),
+            (HELD_WAKEUPS_KEY, held.as_str()),
+        ];
+        let store = &self.app.read(cx).store;
+        self.save_runs_and(runs, &records, store)
+    }
+
+    /// Saves `runs`, what they bring their agents, and `records`: all of it, or nothing.
+    pub(super) fn save_runs_and(
+        &self,
+        runs: &[AgentRun],
+        records: &[(&str, &str)],
+        store: &store::Store,
+    ) -> Result<(), String> {
+        let carried = carried_record(runs, &self.woke_for)?;
+        let mut records = records.to_vec();
+        records.push((WOKE_FOR_KEY, carried.as_str()));
+        let kept_apart = self.wakeup_carriers();
+        run_store::save_runs_with(store, runs, &kept_apart, !self.held_outdated, &records)
+    }
+
+    /// Saves the runs, and in the same step the wakeup `run_id` brings its agent, if it brings one:
+    /// apart from those still ahead. When that fails, the agent must not start, as the next start
+    /// of the app would wake it again: the outcome to end the run with is given then.
+    pub(super) fn persist_carried(
+        &mut self,
+        run_id: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<(), RunOutcome> {
+        let carries = self.woke_for.contains_key(&run_id);
+        self.held_outdated |= carries;
+        self.persist(cx);
+        if !carries || !self.held_outdated {
+            return Ok(());
+        }
+        self.ensure_ticking(cx);
+        Err(failed_outcome(tr("agent_run.wakeup_not_saved")))
+    }
+
     /// The session is still in a terminal, and has a run left to continue it.
     fn stays_in_terminal(&self, session_id: &str) -> bool {
         self.latest_run_of(session_id).is_some() && self.is_in_terminal(session_id)
@@ -1147,9 +1272,7 @@ impl AgentRuns {
     /// Under `HELD_WAKEUPS_KEY`.
     fn is_saved_apart(&self, wakeup: &PendingWakeup) -> bool {
         self.stays_in_terminal(&wakeup.session_id)
-            || self.woke_for.iter().any(|(run_id, carried)| {
-                carried == wakeup && self.get(*run_id).is_some_and(AgentRun::is_queued)
-            })
+            || self.woke_for.values().any(|carried| carried == wakeup)
     }
 
     /// Only the sessions that stay in a terminal. With the wakeups, which are saved by whether
