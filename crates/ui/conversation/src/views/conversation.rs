@@ -4096,7 +4096,12 @@ mod tests {
                     assert!(view.composer.read(cx).is_editing());
                     view.open_reply_editor(other.clone(), None, window, cx);
                     assert!(!view.composer.read(cx).is_editing());
-                    assert_eq!(view.open_thread_root(), Some(other));
+                    assert_eq!(view.open_thread_root(), Some(other.clone()));
+
+                    view.back_to_threads(cx);
+                    view.begin_edit(&own, window, cx);
+                    view.open_thread(other, window, cx);
+                    assert!(!view.composer.read(cx).is_editing(), "from the button");
                 });
             })
             .unwrap();

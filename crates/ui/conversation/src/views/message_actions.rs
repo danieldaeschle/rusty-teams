@@ -236,6 +236,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
 #[derive(Clone)]
 pub struct MenuActions {
     reply: Option<Action>,
+    open_thread: Option<Action>,
     forward: Option<Action>,
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
@@ -263,6 +264,7 @@ impl MenuActions {
     pub fn of(menu: &MessageMenu) -> Self {
         MenuActions {
             reply: menu.reply.clone(),
+            open_thread: menu.open_thread.clone(),
             forward: menu.forward.clone(),
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
@@ -315,6 +317,13 @@ impl MenuActions {
                 PopupMenuItem::new(tr("message_menu.reply"))
                     .icon(IconName::Reply)
                     .on_click(move |_, window, cx| reply(window, cx)),
+            );
+        }
+        if right_click && let Some(open_thread) = self.open_thread.clone() {
+            popup = popup.item(
+                PopupMenuItem::new(tr("composer.reply_in_thread"))
+                    .icon(IconName::MessageSquare)
+                    .on_click(move |_, window, cx| open_thread(window, cx)),
             );
         }
         if right_click && self.manage_agents.is_some() {

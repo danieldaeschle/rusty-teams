@@ -339,6 +339,11 @@ impl RenderEnv {
                 if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
                     // The same as the toolbar: Teams has only Reply in thread on these posts.
                     menu.reply = None;
+                    let (view, key) = (view.clone(), message.key.clone());
+                    menu.open_thread = Some(Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
+                            .ok();
+                    }));
                 }
                 let (closing, outside) = (view.clone(), view.clone());
                 Some((menu, open, closing, outside))
