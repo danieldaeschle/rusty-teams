@@ -1156,7 +1156,10 @@ impl ConversationView {
             clip_task: None,
             _subscriptions: subscriptions,
         };
-        if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
+        // The main window comes back from the tray with the chat that was being started.
+        if pinned.is_none() && view.app.read(cx).new_chat {
+            view.enter_draft(window, cx);
+        } else if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
             view.open(selection, window, cx);
         }
         unsent::remember_conversation(cx.weak_entity(), cx);
@@ -3646,6 +3649,40 @@ mod tests {
         let (names, ..) = open(cx, "mara.lindqvist@example.com");
         assert!(names.is_empty());
         assert!(app.read_with(cx, |state, _| !state.new_chat && state.selection.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn a_window_built_during_a_new_chat_shows_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let selection = crate::demo::first_selection();
+        let person = |id: &str, name: &str| store::MemberRecord {
+            user_id: Some(id.to_owned()),
+            display_name: name.to_owned(),
+        };
+        let people = vec![person("a", "Ada"), person("b", "Ben")];
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(selection.clone());
+                state.new_chat = true;
+                state.new_chat_start.people = people;
+                state
+            });
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap();
+            let view = view.read(cx);
+            assert!(view.draft_active && view.conversation_id().is_none());
+            let chips = view.draft.read(cx).chips().iter();
+            assert!(chips.map(|pick| pick.name.as_str()).eq(["Ada", "Ben"]));
+        });
     }
 
     #[gpui_kit::test]

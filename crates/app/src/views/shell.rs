@@ -449,12 +449,14 @@ impl AppShell {
 
     /// Leaves a page that covers the conversation, such as Calendar.
     fn show_selected_conversation(&mut self, cx: &mut Context<Self>) {
-        let selection = self.state.read(cx).selection.clone();
+        let state = self.state.read(cx);
+        let (selection, new_chat) = (state.selection.clone(), state.new_chat);
         let sidebar = self.sidebar.clone();
         cx.defer(move |cx| {
             sidebar.update(cx, |sidebar, cx| match selection {
                 Some(Selection::Channel(_)) => sidebar.show_channels(cx),
                 Some(Selection::Chat(_)) => sidebar.show_chats(cx),
+                None if new_chat => sidebar.show_chats(cx),
                 None => {}
             })
         });

@@ -561,7 +561,6 @@ impl AppState {
     fn show_new_chat(&mut self, start: NewChatStart, cx: &mut Context<Self>) {
         self.new_chat_start = start;
         self.start_new_chat(cx);
-        cx.emit(crate::app_state::AppEvent::ShowConversation);
     }
 
     /// Teams offers no file attachments in a chat with people from another organization.

@@ -132,7 +132,7 @@ pub enum AppEvent {
     Images(Vec<String>),
     CustomEmoji,
     Jump,
-    /// The user asked for the selected conversation: the main window comes to the front and a
+    /// The user asked for the selected conversation or a new chat: the main window comes to the front and a
     /// page that covers it closes.
     ShowConversation,
     Status,
@@ -2696,6 +2696,7 @@ impl AppState {
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
+        cx.emit(AppEvent::ShowConversation);
     }
 
     pub fn close_new_chat(&mut self, cx: &mut Context<Self>) {

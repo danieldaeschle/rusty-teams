@@ -671,6 +671,50 @@ fn a_group_started_from_a_chat_window_shows_the_main_window(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_new_chat_is_never_left_behind_a_page(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for page in [SidebarTab::Calendar, SidebarTab::Calls] {
+        // Nothing is selected after a start on such a page.
+        for selected in [Some(Selection::Chat(OPEN_CHAT.into())), None] {
+            show_page(page, cx);
+            running.home.update(cx, |state, cx| {
+                state.selection = selected.clone();
+                state.start_new_chat(cx)
+            });
+            cx.run_until_parked();
+            let case = format!("{page:?} with {selected:?}");
+            assert!(shown_tab(cx) == SidebarTab::Chats, "{case}");
+            assert!(
+                running.home.read_with(cx, |state, _| state.new_chat),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// A chat window keeps its org when the main window switches to another one.
+#[gpui_kit::test]
+fn a_chat_window_of_another_org_shows_its_org(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let shown = |running: &Running, cx: &TestAppContext| {
+        running.orgs.read_with(cx, |orgs, _| orgs.shown().clone())
+    };
+    ask_for("pop-out", GUEST_CHAT, &running.guest, cx);
+    assert!(shown(&running, cx) == running.guest);
+    assert_eq!(
+        shown_conversation(&running, cx).as_deref(),
+        Some(GUEST_CHAT)
+    );
+
+    running
+        .home
+        .update(cx, |state, cx| state.start_group_chat_with(Vec::new(), cx));
+    cx.run_until_parked();
+    assert!(shown(&running, cx) == running.home);
+    assert!(running.home.read_with(cx, |state, _| state.new_chat));
+}
+
+#[gpui_kit::test]
 fn a_link_clicked_in_a_chat_window_brings_the_main_window_to_the_front(cx: &mut TestAppContext) {
     let running = running_app(cx);
     sync_new_chat(&running.home, cx);

@@ -761,11 +761,12 @@ impl NotificationCenter {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
-            _ if *source != self.app => {}
-            AppEvent::Selection => self.on_selection(cx),
+            // Also from a chat window of another org, which the main window then shows.
             AppEvent::ShowConversation if !self.main_window_active(cx) => {
                 self.raise_main_window(cx)
             }
+            _ if *source != self.app => {}
+            AppEvent::Selection => self.on_selection(cx),
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
