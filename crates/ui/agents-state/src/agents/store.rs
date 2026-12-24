@@ -1320,7 +1320,8 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
         .meta(RUNS_KEY)
         .ok()
         .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
+        .and_then(|json| serde_json::from_str::<Vec<AgentRun>>(&json).ok())
+        .map(|runs| runs.into_iter().map(AgentRun::loaded).collect())
         .unwrap_or_default()
 }
 
@@ -1349,7 +1350,8 @@ pub fn save_runs_with(
     others: &[(&str, &str)],
 ) -> Result<(), String> {
     let kept = kept_runs(runs, kept_apart);
-    let json = serde_json::to_string(&kept).map_err(|error| error.to_string())?;
+    let runs: Vec<_> = kept.iter().map(|run| run.to_save()).collect();
+    let json = serde_json::to_string(&runs).map_err(|error| error.to_string())?;
     let saved = serde_json::to_string(&SavedRuns::of(kept)).map_err(|error| error.to_string())?;
     let mut pairs = vec![(RUNS_KEY, json.as_str())];
     if known {

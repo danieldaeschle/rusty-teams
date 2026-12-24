@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -373,6 +374,36 @@ impl AgentRun {
             self.steps.remove(0);
         }
         self.current_step = text;
+    }
+
+    /// As it is saved: one whose agent has ended, and that waits for the writes of its session
+    /// (`ended_with`), in the state it will have. An earlier version of the app does not know
+    /// what it waits for, and would go on with a turn that is over.
+    pub(super) fn to_save(&self) -> Cow<'_, Self> {
+        let Some(ended) = self.ended_with.as_ref().filter(|_| self.is_running()) else {
+            return Cow::Borrowed(self);
+        };
+        let mut over = self.clone();
+        over.end_with(ended.outcome.clone(), ended.at, None, ended.resuming, false);
+        Cow::Owned(AgentRun {
+            state: over.state,
+            ended_at: over.ended_at,
+            current_step: over.current_step,
+            final_text: over.final_text,
+            ..self.clone()
+        })
+    }
+
+    /// The other way round: such a run still has to end (`AgentRuns::end_waiting_runs`).
+    pub(super) fn loaded(self) -> Self {
+        if self.ended_with.is_none() {
+            return self;
+        }
+        AgentRun {
+            state: RunState::Running,
+            ended_at: None,
+            ..self
+        }
     }
 
     /// Takes the state that `outcome`, what its agent ended with, gives the run, ended `at`.
@@ -6130,6 +6161,13 @@ pub(super) mod tests {
             let ended = saved.ended_with.as_ref().unwrap();
             assert_eq!(ended.carried, [("19:chat".to_owned(), "p1".to_owned())]);
             assert_eq!(ended.writes_pending, write_under_way);
+            // An earlier version of the app, which does not know `ended_with`, finds it done.
+            let json = app.read(cx).store.meta("agents.runs").unwrap().unwrap();
+            let json: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+            let saved = json.iter().find(|run| run["id"] == 2).unwrap();
+            assert_eq!(saved["state"], "Done");
+            assert_eq!(saved["final_text"], "It cannot be shorter.");
+            assert!(saved["ended_at"].is_string());
         });
         let reloaded = cx.update(|cx| {
             let store = app.read(cx).store.clone();
