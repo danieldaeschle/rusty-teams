@@ -957,6 +957,7 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.table_picker.take().is_some()
                     || this.table_menu.take().is_some()
+                    || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {
@@ -1005,6 +1006,7 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
+            .child(self.menu_press_probe(cx))
             .children(notice)
             .children(self.render_reply_strip(cx))
             .children(self.render_edit_strip(cx))

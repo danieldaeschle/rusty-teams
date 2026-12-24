@@ -154,6 +154,9 @@ impl Composer {
             self.close_attach_menu(window, cx);
             return;
         }
+        if self.menus_at_press.attach {
+            return;
+        }
         self.attach_menu.open = true;
         self.plus_menu = false;
         self.load_recent_cloud_files(cx);
