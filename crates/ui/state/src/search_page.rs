@@ -40,18 +40,41 @@ impl SearchTab {
 pub struct SearchPage {
     pub query: String,
     pub tab: SearchTab,
+    /// User id and name of the person whose messages it shows first.
+    pub from: Option<(String, String)>,
 }
 
 impl AppState {
     pub fn open_search_page(&mut self, query: &str, tab: SearchTab, cx: &mut Context<Self>) {
+        let query = query.trim().to_owned();
+        self.show_search_page(
+            SearchPage {
+                query,
+                tab,
+                from: None,
+            },
+            cx,
+        );
+    }
+
+    /// Every message of a person.
+    pub fn open_messages_from(&mut self, user_id: &str, name: &str, cx: &mut Context<Self>) {
+        self.show_search_page(
+            SearchPage {
+                query: String::new(),
+                tab: SearchTab::Messages,
+                from: Some((user_id.to_owned(), name.to_owned())),
+            },
+            cx,
+        );
+    }
+
+    fn show_search_page(&mut self, page: SearchPage, cx: &mut Context<Self>) {
         self.cancel_prejoin(cx);
         self.new_chat = false;
         self.quick_view = None;
         self.manage_team = None;
-        self.search_page = Some(SearchPage {
-            query: query.trim().to_owned(),
-            tab,
-        });
+        self.search_page = Some(page);
         cx.emit(AppEvent::Sidebar);
         cx.notify();
     }

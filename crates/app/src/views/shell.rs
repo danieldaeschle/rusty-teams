@@ -1282,6 +1282,10 @@ impl AppShell {
                 self.state
                     .update(cx, |state, cx| state.open_search_page(query, *tab, cx));
             }
+            SwitcherEvent::ShowMessagesFrom { user_id, name } => {
+                self.state
+                    .update(cx, |state, cx| state.open_messages_from(user_id, name, cx));
+            }
             SwitcherEvent::OpenLink(link) => {
                 let browser = crate::external_browser::load(&self.state.read(cx).store);
                 crate::external_browser::open_url_for_browser(cx, &browser, link);
