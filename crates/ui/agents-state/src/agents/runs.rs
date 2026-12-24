@@ -638,6 +638,10 @@ pub struct AgentRuns {
     /// (`wakeups::drop_outdated`), or one that was cancelled or that its agent has
     /// (`delete_wakeup`).
     held_outdated: bool,
+    /// The store did not give all saved wakeups at the start of the app. Saving any would replace
+    /// them, so none is until the next start: no wakeup is scheduled, no agent is woken, and no
+    /// terminal is opened with a session.
+    wakeups_unread: bool,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token the agent of each run in progress was given, taken back when the
     /// agent ends, or before when the agent is deleted: an ACP run's own, or the session's token
@@ -659,7 +663,7 @@ impl AgentRuns {
         let store = app.read(cx).store.clone();
         let settings = run_store::load_settings(&store);
         let mut runs = run_store::load_runs(&store);
-        let (mut wakeups, mut outdated) = wakeups::load(&store, &runs);
+        let (mut wakeups, mut outdated, wakeups_unread) = wakeups::load(&store, &runs);
         let held_outdated = !wakeups::drop_outdated(&store, &runs);
         // The app ended before all of a renamed session was stored under its new id.
         let renamed: Vec<(String, String)> = runs
@@ -741,6 +745,7 @@ impl AgentRuns {
         // Also what an earlier version saved: from here on its runs are known.
         let unknown = !runs.is_empty()
             && !held_outdated
+            && !wakeups_unread
             && run_store::SavedRuns::load(&store) != Ok(Some(run_store::SavedRuns::of(&runs)));
         let changed = interrupted || ended || unknown;
         if runs.is_empty() && app.read(cx).mode.demo {
@@ -776,6 +781,7 @@ impl AgentRuns {
             in_terminal_unsaved,
             held_wakeups: HashSet::new(),
             held_outdated,
+            wakeups_unread,
             held_revisions: HashMap::new(),
             run_tokens: HashMap::new(),
             resuming_revisions,
@@ -5187,6 +5193,68 @@ pub(super) mod tests {
             let step = &runs.read(cx).get(3).unwrap().current_step;
             assert!(step.contains("definitely-not-a-program"), "{step}");
         });
+    }
+
+    #[gpui_kit::test]
+    fn wakeups_the_store_did_not_give_at_the_start_are_not_replaced(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let sql = |sql: String| {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch(&sql).unwrap();
+        };
+        let app = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            cx.set_global(crate::app_state::AppHandle(app.clone()));
+            app
+        });
+        let start =
+            |cx: &mut TestAppContext| cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+        // One in a terminal, one ahead and due.
+        let wakeups = ["session-1", "session-2"].map(wakeup_of);
+        let runs = start(cx);
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs = vec![finished_run(1), finished_run(2)];
+                runs.next_id = 3;
+                runs.wakeups = wakeups.to_vec();
+                runs.mark_in_terminal("session-1", cx);
+                assert!(runs.save_wakeups_with_runs(cx));
+            })
+        });
+        for key in ["agents.wakeups_in_terminal", "agents.wakeups"] {
+            let saved = store.meta(key).unwrap().unwrap();
+            // Not text: reading it fails.
+            sql(format!(
+                "UPDATE meta SET value = CAST(value AS BLOB) WHERE key = '{key}'"
+            ));
+            let runs = start(cx);
+            cx.run_until_parked();
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    assert_eq!(runs.wakeups.len(), 1);
+                    assert!(runs.get(3).is_none(), "the due one waits too");
+                    assert!(!runs.save_wakeups(cx) && !runs.save_wakeups_with_runs(cx));
+                    assert!(runs.mark_opening("session-2", cx).is_err());
+                    runs.persist(cx);
+                })
+            });
+            assert!(store.meta(key).is_err(), "it is still there");
+            sql(format!(
+                "UPDATE meta SET value = CAST(value AS TEXT) WHERE key = '{key}'"
+            ));
+            assert_eq!(store.meta(key).unwrap().unwrap(), saved);
+        }
+        let known = super::wakeups::load(&store, &run_store::load_runs(&store)).0;
+        assert_eq!(known, [wakeups[1].clone(), wakeups[0].clone()]);
+        // A damaged list never can be read: a copy stays, and wakeups are saved again.
+        store.set_meta("agents.wakeups_in_terminal", "[{").unwrap();
+        let runs = start(cx);
+        assert!(cx.update(|cx| runs.read(cx).save_wakeups(cx)));
+        let copy = store.meta("agents.wakeups_in_terminal.damaged").unwrap();
+        assert_eq!(copy.as_deref(), Some("[{"));
     }
 
     #[gpui_kit::test]

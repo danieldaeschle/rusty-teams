@@ -12,6 +12,8 @@ const HELD_WAKEUPS_KEY: &str = "agents.wakeups_in_terminal";
 const WOKE_FOR_KEY: &str = "agents.woke_for";
 const IN_TERMINAL_KEY: &str = "agents.in_terminal";
 const OPENING_KEY: &str = "agents.opening_in_terminal";
+const WAKEUPS_UNREAD: &str =
+    "the saved wake-ups could not be read; the next start of rusty-teams tries again";
 const RUNS_NOT_SAVED: &str = "the agent runs could not be saved";
 /// The agent that asked for the wakeup reads these.
 const WAKEUP_AFTER_RUN: &str = "this run has ended or is being stopped; nothing is scheduled";
@@ -108,15 +110,39 @@ fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key
     read.ok().flatten().unwrap_or_default()
 }
 
+/// `None` when the store did not give them: they may still be there. A list that is damaged is
+/// copied to another key, as the next save replaces it.
+fn read_list(store: &store::Store, key: &str) -> Option<Vec<PendingWakeup>> {
+    let json = match store.meta(key) {
+        Ok(json) => json.unwrap_or_else(|| "[]".to_owned()),
+        Err(error) => {
+            log::warn!("agents: could not read {key}: {error}");
+            return None;
+        }
+    };
+    match serde_json::from_str(&json) {
+        Ok(wakeups) => Some(wakeups),
+        Err(error) => {
+            log::warn!("agents: {key} is damaged, a copy is kept: {error}");
+            let copied = store.set_meta(&format!("{key}.damaged"), &json);
+            copied.is_ok().then(Vec::new)
+        }
+    }
+}
+
 /// The saved wakeups, and the held ones that no longer count. `runs` are the saved runs: they
-/// tell which do.
+/// tell which do. The third value is true when some could not be read
+/// (`AgentRuns::wakeups_unread`).
 pub(super) fn load(
     store: &store::Store,
     runs: &[AgentRun],
-) -> (Vec<PendingWakeup>, Vec<PendingWakeup>) {
-    let mut wakeups: Vec<PendingWakeup> = load_meta(store, WAKEUPS_KEY);
+) -> (Vec<PendingWakeup>, Vec<PendingWakeup>, bool) {
+    let ahead = read_list(store, WAKEUPS_KEY);
+    let held = read_list(store, HELD_WAKEUPS_KEY);
+    let unread = ahead.is_none() || held.is_none();
+    let mut wakeups = ahead.unwrap_or_default();
     wakeups.retain(|wakeup| !wakeup.has_ended(runs));
-    let (held, mut outdated) = still_held(load_meta(store, HELD_WAKEUPS_KEY), store, runs);
+    let (held, mut outdated) = still_held(held.unwrap_or_default(), store, runs);
     for wakeup in held {
         // One its session asked an earlier version for since has replaced it.
         let replaced = wakeups
@@ -128,7 +154,7 @@ pub(super) fn load(
             wakeups.push(wakeup);
         }
     }
-    (wakeups, outdated)
+    (wakeups, outdated, unread)
 }
 
 /// `AgentRuns::woke_for` as it was saved: what a run still brings, or keeps for Retry.
@@ -328,6 +354,7 @@ fn wakeup_records(
     Ok((json(&ahead)?, json(&held)?))
 }
 
+#[cfg(test)]
 pub(super) fn save(
     store: &store::Store,
     wakeups: &[PendingWakeup],
@@ -507,8 +534,7 @@ impl AgentRuns {
     ) -> Result<(), String> {
         let carries = |run: &AgentRun| replaced.is_some() && self.woke_for.get(&run.id) == replaced;
         let Some(replaced) = replaced.filter(|_| self.runs.iter().any(carries)) else {
-            let store = &self.app.read(cx).store;
-            return save(store, wakeups, |wakeup| self.is_saved_apart(wakeup));
+            return self.save_list(wakeups, cx);
         };
         let mut runs = self.runs.clone();
         for run in runs.iter_mut().filter(|run| carries(run)) {
@@ -900,6 +926,11 @@ impl AgentRuns {
     }
 
     pub(super) fn fire(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
+        // The run could not be saved with it, and its agent would not start (`persist_carried`).
+        // The next start of the app arms it again.
+        if self.wakeups_unread {
+            return;
+        }
         // Nor one a run already brings its agent, or kept for Retry by one that failed.
         if !self.wakeups.contains(wakeup) || self.woke_for.values().any(|carried| carried == wakeup)
         {
@@ -1231,9 +1262,7 @@ impl AgentRuns {
         if self.rename_unsaved {
             return false;
         }
-        let saved = save(&self.app.read(cx).store, &self.wakeups, |wakeup| {
-            self.is_saved_apart(wakeup)
-        });
+        let saved = self.save_list(&self.wakeups, cx);
         if let Err(error) = &saved {
             log::warn!("agents: could not save the wake-ups: {error}");
         }
@@ -1253,13 +1282,31 @@ impl AgentRuns {
         saved.is_ok()
     }
 
+    fn save_list(&self, wakeups: &[PendingWakeup], cx: &App) -> Result<(), String> {
+        let (ahead, held) = self.records_of(wakeups)?;
+        let records = [
+            (WAKEUPS_KEY, ahead.as_str()),
+            (HELD_WAKEUPS_KEY, held.as_str()),
+        ];
+        let store = &self.app.read(cx).store;
+        store.set_metas(&records).map_err(|error| error.to_string())
+    }
+
+    /// As [`wakeup_records`], but nothing replaces those that could not be read.
+    fn records_of(&self, wakeups: &[PendingWakeup]) -> Result<(String, String), String> {
+        if self.wakeups_unread {
+            return Err(WAKEUPS_UNREAD.to_owned());
+        }
+        wakeup_records(wakeups, |wakeup| self.is_saved_apart(wakeup))
+    }
+
     fn save_as(
         &self,
         runs: &[AgentRun],
         wakeups: &[PendingWakeup],
         cx: &App,
     ) -> Result<(), String> {
-        let (ahead, held) = wakeup_records(wakeups, |wakeup| self.is_saved_apart(wakeup))?;
+        let (ahead, held) = self.records_of(wakeups)?;
         let records = [
             (WAKEUPS_KEY, ahead.as_str()),
             (HELD_WAKEUPS_KEY, held.as_str()),
@@ -1279,7 +1326,9 @@ impl AgentRuns {
         let mut records = records.to_vec();
         records.push((WOKE_FOR_KEY, carried.as_str()));
         let kept_apart = self.wakeup_carriers();
-        run_store::save_runs_with(store, runs, &kept_apart, !self.held_outdated, &records)
+        // What an earlier version did is still to be told for the unread ones (`still_held`).
+        let known = !self.held_outdated && !self.wakeups_unread;
+        run_store::save_runs_with(store, runs, &kept_apart, known, &records)
     }
 
     /// Saves the runs, and in the same step the wakeup `run_id` brings its agent, if it brings one:
@@ -1330,7 +1379,7 @@ impl AgentRuns {
             .collect();
         let json = serde_json::to_string(&current).map_err(|error| error.to_string())?;
         let opening = serde_json::to_string(&opening).map_err(|error| error.to_string())?;
-        let (ahead, held) = wakeup_records(&self.wakeups, |wakeup| self.is_saved_apart(wakeup))?;
+        let (ahead, held) = self.records_of(&self.wakeups)?;
         self.app
             .read(cx)
             .store
