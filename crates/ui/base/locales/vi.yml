@@ -826,6 +826,10 @@ calls:
     open_chat_unread: "Mở trò chuyện (%{count})"
     view: "Xem"
   prejoin:
+    joined_one: "1 người khác đã tham gia"
+    joined_many: "%{count} người khác đã tham gia"
+    joined_over_99: "Hơn 99 người khác đã tham gia"
+    in_meeting: "Trong cuộc họp này"
     camera_off: "Camera của bạn đang tắt"
     default_device: "Thiết bị mặc định"
     starting_camera: "Đang khởi động camera..."

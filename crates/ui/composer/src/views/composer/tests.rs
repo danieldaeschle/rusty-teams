@@ -1706,6 +1706,7 @@ mod keys {
         let stored = crate::stored_outgoing::encode(&newer).unwrap();
         let mut record = store.draft("chat").unwrap().unwrap();
         record.payload = stored.payload;
+        record.updated_at += chrono::Duration::seconds(1);
         store.save_draft(&record).unwrap();
         let text_after_save = |typist: &mut Typist<'_>| {
             typist.act(|_, cx| {

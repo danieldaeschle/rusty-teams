@@ -164,6 +164,8 @@ pub struct Directory {
     pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
+    /// When each avatar was last asked for: a shown one is checked again after a day.
+    pub(crate) avatars_asked: HashMap<String, Instant>,
     /// Avatars that need a backend fetch once the engine or personal session connects.
     pub avatars_waiting_refresh: HashSet<String>,
     pub(crate) avatar_generation: u64,
@@ -175,6 +177,7 @@ pub struct Directory {
 }
 
 const IMAGE_RETRY_AFTER: Duration = Duration::from_secs(60);
+const AVATAR_CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// An address nobody had, or whose lookup failed, is asked for again after this long.
 const ADDRESS_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
@@ -289,7 +292,15 @@ impl Directory {
             .avatars_failed
             .get(user_id)
             .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
-        !self.avatars.contains_key(user_id) && !failed_recently
+        let settled = match self.avatars.get(user_id) {
+            None => false,
+            Some(AvatarState::Pending) => true,
+            Some(_) => self
+                .avatars_asked
+                .get(user_id)
+                .is_none_or(|asked| asked.elapsed() < AVATAR_CHECK_EVERY),
+        };
+        !settled && !failed_recently
     }
 
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -354,6 +365,7 @@ impl Directory {
 
     pub fn mark_avatars_pending(&mut self, user_ids: &[String]) {
         for user_id in user_ids {
+            self.avatars_asked.insert(user_id.clone(), Instant::now());
             self.avatars
                 .entry(user_id.clone())
                 .or_insert(AvatarState::Pending);
@@ -1613,6 +1625,23 @@ mod tests {
         directory.mark_avatars_pending(&wanted);
         assert!(directory.missing_avatars(["x".to_owned()]).is_empty());
         assert_eq!(directory.pending_avatars().len(), 2);
+    }
+
+    #[test]
+    fn a_shown_avatar_is_checked_again_after_a_day_and_stays_visible() {
+        let mut directory = Directory::default();
+        let user = "a".to_owned();
+        directory.mark_avatars_pending(std::slice::from_ref(&user));
+        directory.set_avatar(&user, AvatarState::Missing);
+        assert!(directory.missing_avatars([user.clone()]).is_empty());
+        let Some(yesterday) = Instant::now().checked_sub(AVATAR_CHECK_EVERY) else {
+            return;
+        };
+        directory.avatars_asked.insert(user.clone(), yesterday);
+        assert_eq!(directory.missing_avatars([user.clone()]), ["a"]);
+        directory.mark_avatars_pending(std::slice::from_ref(&user));
+        assert!(matches!(directory.avatars[&user], AvatarState::Missing));
+        assert!(directory.missing_avatars([user]).is_empty());
     }
 
     #[test]

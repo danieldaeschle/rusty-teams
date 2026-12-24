@@ -1,5 +1,6 @@
 use chatsvc::substrate_search::{
-    QueryRequest, QueryResults, SearchIdentity, SearchPerson, SearchSession, Suggestions,
+    BestMatch, PEOPLE_GROUP, QueryRequest, QueryResults, SearchIdentity, SearchPerson,
+    SearchSession, Suggestions,
 };
 
 use crate::engine::SyncEngine;
@@ -47,7 +48,7 @@ impl<R: Remote> SyncEngine<R> {
             .await?;
         if resolve_email && needs_email_lookup(&suggestions.people, text) {
             let found = self.people_with_email(text).await;
-            suggestions.people.splice(0..0, found);
+            put_first(&mut suggestions, found);
         }
         Ok(suggestions)
     }
@@ -78,6 +79,25 @@ impl<R: Remote> SyncEngine<R> {
             tenant_id: self.my_tenant_id().await?,
         })
     }
+}
+
+fn put_first(suggestions: &mut Suggestions, mut found: Vec<SearchPerson>) {
+    for person in &mut found {
+        let reference_id = format!(
+            "directory:{}",
+            person.user_id.as_deref().unwrap_or_default()
+        );
+        person.reference_id = Some(reference_id.clone());
+        // Lists sort Teams' best matches to the top, and nothing matches better than an address.
+        suggestions.best_matches.insert(
+            0,
+            BestMatch {
+                group: PEOPLE_GROUP.to_owned(),
+                reference_id,
+            },
+        );
+    }
+    suggestions.people.splice(0..0, found);
 }
 
 /// Whether `text` is a complete email that none of `people` has, so the directory must be asked.
@@ -128,6 +148,32 @@ fn search_person(user: graph::User, query: &str) -> Option<SearchPerson> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_person_with_the_typed_address_stays_above_the_best_matches() {
+        let person = |id: &str| SearchPerson {
+            user_id: Some(id.into()),
+            reference_id: Some(id.into()),
+            ..SearchPerson::default()
+        };
+        let mut suggestions = Suggestions {
+            people: ["a", "b", "c", "d"].map(person).to_vec(),
+            best_matches: ["d", "c", "b", "a"]
+                .map(|id| BestMatch {
+                    group: PEOPLE_GROUP.to_owned(),
+                    reference_id: id.into(),
+                })
+                .to_vec(),
+            ..Suggestions::default()
+        };
+        put_first(&mut suggestions, vec![person("typed")]);
+        suggestions.put_best_matches_first();
+        let ids = suggestions
+            .people
+            .iter()
+            .filter_map(|it| it.user_id.as_deref());
+        assert_eq!(ids.collect::<Vec<_>>(), ["typed", "d", "c", "b", "a"]);
+    }
 
     #[test]
     fn a_principal_name_still_becomes_a_person_row() {

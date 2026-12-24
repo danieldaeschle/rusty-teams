@@ -1274,15 +1274,17 @@ impl AppState {
             .detach();
             true
         } else {
-            for user_id in &keys {
-                if matches!(
-                    self.directory.avatars.get(user_id),
-                    Some(data::AvatarState::Pending)
-                ) {
-                    self.directory.avatars.remove(user_id);
+            if self.mode.demo {
+                for user_id in &keys {
+                    if matches!(
+                        self.directory.avatars.get(user_id),
+                        Some(data::AvatarState::Pending)
+                    ) {
+                        self.directory.avatars.remove(user_id);
+                    }
                 }
-            }
-            if !self.mode.demo {
+            } else {
+                // They stay pending, so nothing asks for them a second time before the queue does.
                 self.directory.queue_avatars_for_refresh(keys);
             }
             false

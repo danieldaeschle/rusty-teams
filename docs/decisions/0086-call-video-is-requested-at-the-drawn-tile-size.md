@@ -4,7 +4,7 @@ date: 2026-12-14
 superseded-by:
 ---
 
-# ADR 0060: Call video is requested at the size of the drawn tile
+# ADR 0086: Call video is requested at the size of the drawn tile
 
 ## Context
 

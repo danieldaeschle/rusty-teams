@@ -1092,7 +1092,8 @@ impl NotificationCenter {
             if let Some(evicted) = self.desktop_targets.remember(
                 model.id,
                 super::desktop_targets::DesktopTarget {
-                    pending: cfg!(target_os = "macos").then(|| Box::new(incoming.clone())),
+                    pending: cfg!(any(target_os = "macos", windows))
+                        .then(|| Box::new(incoming.clone())),
                     mention: model.mentions_me,
                     seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
                         == Some(true),

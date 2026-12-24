@@ -283,6 +283,8 @@ pub struct Composer {
     saved_images: Option<drafts::ImageFingerprint>,
     /// The draft as this composer last loaded or stored it, `None` while that is not known.
     synced_draft: Option<drafts::DraftContent>,
+    /// When that draft was saved, in milliseconds.
+    synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
     scheduling: Option<String>,
     scheduling_for: Option<String>,
@@ -441,6 +443,7 @@ impl Composer {
             draft_writes: drafts::DraftWrites::default(),
             saved_images: None,
             synced_draft: None,
+            synced_at: None,
             schedule: None,
             scheduling: None,
             scheduling_for: None,
