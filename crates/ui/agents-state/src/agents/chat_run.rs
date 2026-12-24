@@ -56,14 +56,25 @@ pub fn cleartext_endpoint(profile: &agents::AgentProfile) -> Option<String> {
     }
 }
 
-/// As [`cleartext_endpoint`], when listing its models would send a secret there: the key, or one
-/// in the address itself. The names of models are none, so a server without a key can be asked.
+/// As [`cleartext_endpoint`], when listing its models could send a secret there: the key, or one in
+/// the address itself. A server without a key can be asked, at an address that has nothing but the
+/// usual path of such an API: any other part of it can be a token.
 pub fn cleartext_models_endpoint(profile: &agents::AgentProfile) -> Option<String> {
     let has_key = match &profile.backend {
         agents::AgentBackend::OpenAi { api_key, .. } => !api_key.trim().is_empty(),
         _ => false,
     };
-    cleartext_endpoint(profile).filter(|url| has_key || url.contains(['@', '?']))
+    cleartext_endpoint(profile).filter(|url| has_key || !is_plain_api_address(url))
+}
+
+fn is_plain_api_address(base_url: &str) -> bool {
+    url::Url::parse(base_url).is_ok_and(|url| {
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && ["", "/v1", "/api", "/api/v1"].contains(&url.path().trim_end_matches('/'))
+    })
 }
 
 /// The message shown when an API agent's endpoint is plain `http://` to another computer.
@@ -578,7 +589,10 @@ mod tests {
         for (base_url, api_key, refused) in [
             ("http://mac-01.lan:11434/v1", "k", true),
             ("http://mac-01.lan:11434/v1", " ", false),
+            ("http://mac-01.lan:11434/", "", false),
             ("http://me:secret@mac-01.lan:11434/v1", "", true),
+            ("http://mac-01.lan:11434/v1?key=secret", "", true),
+            ("http://mac-01.lan:11434/secret/v1", "", true),
             ("https://api.example.com/v1", "k", false),
         ] {
             let mut profile = api(base_url);
