@@ -14,6 +14,7 @@ pub struct DesktopTarget {
     pub org: Option<Org>,
     pub source: Option<Entity<AppState>>,
     pub is_channel: bool,
+    pub seen_unread: bool,
     pub proposal_id: Option<String>,
 }
 
@@ -32,6 +33,41 @@ impl DesktopTargets {
             self.entries.pop_front();
         }
         self.entries.push_back((id, target));
+    }
+
+    pub fn withdraw(&mut self, conversation: Option<(&str, &Entity<AppState>)>) -> Vec<u64> {
+        let mut ids = Vec::new();
+        self.entries.retain(|(id, target)| {
+            let remove = conversation.is_none_or(|(chat, source)| {
+                chat == target.conversation_id && target.source.as_ref() == Some(source)
+            });
+            if remove {
+                ids.push(*id);
+            }
+            !remove
+        });
+        ids
+    }
+
+    // Delivery can precede the sidebar delta. Only dismiss on a known
+    // unread -> read transition for the same account.
+    pub fn read_since(
+        &mut self,
+        mut unread: impl FnMut(&DesktopTarget) -> Option<bool>,
+    ) -> Vec<u64> {
+        let mut ids = Vec::new();
+        self.entries.retain_mut(|(id, target)| {
+            match unread(target) {
+                Some(true) => target.seen_unread = true,
+                Some(false) if target.seen_unread => {
+                    ids.push(*id);
+                    return false;
+                }
+                _ => {}
+            }
+            true
+        });
+        ids
     }
 
     pub fn get(&self, id: u64) -> Option<&DesktopTarget> {
@@ -53,8 +89,50 @@ mod tests {
             org: None,
             source: None,
             is_channel: false,
+            seen_unread: false,
             proposal_id: None,
         }
+    }
+
+    #[gpui_kit::test]
+    fn read_and_muted_notifications_are_withdrawn(cx: &mut gpui_kit::TestAppContext) {
+        use super::AppState;
+        use gpui_kit::AppContext;
+        let source = cx.new(|_| {
+            AppState::new(
+                std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+                Default::default(),
+            )
+        });
+        let target = |id: &str| DesktopTarget {
+            source: Some(source.clone()),
+            ..target(id)
+        };
+        let mut targets = DesktopTargets::default();
+        targets.remember(1, target("a"));
+        targets.remember(2, target("b"));
+        targets.remember(3, target("a"));
+        targets.remember(4, super::tests::target("a"));
+        assert_eq!(targets.withdraw(Some(("a", &source))), [1, 3]);
+        assert!(targets.get(1).is_none());
+        assert_eq!(targets.withdraw(None), [2, 4]);
+        assert!(targets.withdraw(None).is_empty());
+    }
+
+    #[test]
+    fn remote_reads_wait_for_unread_and_known_state() {
+        let mut targets = DesktopTargets::default();
+        targets.remember(1, target("a"));
+        targets.remember(2, target("b"));
+        assert!(targets.read_since(|_| Some(false)).is_empty());
+        assert!(
+            targets
+                .read_since(|t| Some(t.conversation_id == "a"))
+                .is_empty()
+        );
+        assert!(targets.read_since(|_| None).is_empty());
+        assert_eq!(targets.read_since(|_| Some(false)), [1]);
+        assert!(targets.get(2).is_some());
     }
 
     #[test]

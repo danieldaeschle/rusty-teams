@@ -332,6 +332,9 @@ settings:
     position_detail: Canto da tela principal
     test: Notificação de teste
     test_detail: Mostra um aviso com as configurações acima
+    system_notifications: Usar notificações do sistema para mensagens
+    system_notifications_detail: Permita notificações nas configurações do sistema e envie um teste abaixo.
+    unread_badge: Mostrar a contagem de mensagens não lidas no ícone
     send_test: Enviar notificação de teste
     notification_sound: Som de notificação
     urgent_sound: Som urgente
@@ -565,6 +568,17 @@ tray:
   notifications: Notificações
   mute_sound: Silenciar som
 notify:
+  delivery_app: "Banners no aplicativo."
+  delivery_system: "Notificações do sistema selecionadas. Envie um teste."
+  delivery_off: "Notificações desativadas. O teste ignora as regras de mensagens."
+  delivery_bundle: "Abra o Rusty Teams.app instalado para usar as notificações do sistema."
+  delivery_denied: "Notificações bloqueadas. Permita o Rusty Teams em Ajustes do Sistema → Notificações."
+  delivery_accepted: "O macOS aceitou a notificação. O Foco pode ocultar banners."
+  delivery_error: "O macOS recusou a notificação. Confira Ajustes do Sistema → Notificações."
+  badge_test: "Emblema no ícone"
+  badge_button: "Testar emblema"
+  badge_running: "Teste de quatro segundos…"
+  badge_detail: "Mostra 1 por quatro segundos em sistemas compatíveis sem alterar mensagens não lidas."
   mark_read: Marcar como lida
   reply: Responder
   decline: Recusar

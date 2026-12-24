@@ -252,6 +252,17 @@ impl Tray {
         let _ = self.icon.set_icon(Some(icon.clone()));
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn set_unread_count(&self, count: usize) {
+        // tray-icon leaves the old title intact on macOS when passed None.
+        let title = match count {
+            0 => String::new(),
+            1..=99 => count.to_string(),
+            _ => "99+".to_owned(),
+        };
+        self.icon.set_title(Some(title));
+    }
+
     pub fn sync(&self, presence: TrayPresence) {
         self.relocalize();
         let _ = self.status.set_text(&presence.title);

@@ -5,7 +5,7 @@
 //! not-in-a-bundle abort) until the application posts a notification or
 //! registers a response callback.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -102,6 +102,7 @@ impl SystemNotificationState {
 
 struct NotificationCenter {
     center: Retained<UNUserNotificationCenter>,
+    sender: mpsc::UnboundedSender<SystemNotificationResponse>,
     /// The center's `delegate` property is weak; keeping the delegate retained
     /// here keeps response handling alive for the app's lifetime.
     _delegate: Retained<NotificationResponseDelegate>,
@@ -111,7 +112,6 @@ struct NotificationCenter {
     categories: RefCell<
         HashMap<Vec<SystemNotificationAction>, (SharedString, Retained<UNNotificationCategory>)>,
     >,
-    authorization_requested: Cell<bool>,
 }
 
 impl NotificationCenter {
@@ -127,43 +127,18 @@ impl NotificationCenter {
         }
 
         let center = UNUserNotificationCenter::currentNotificationCenter();
-        let delegate = NotificationResponseDelegate::new(sender);
+        let delegate = NotificationResponseDelegate::new(sender.clone());
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
         Some(Self {
             center,
+            sender,
             _delegate: delegate,
             categories: RefCell::new(HashMap::new()),
-            authorization_requested: Cell::new(false),
         })
     }
 
-    fn request_authorization(&self) {
-        if self.authorization_requested.replace(true) {
-            return;
-        }
-        let completion = RcBlock::new(|granted: Bool, error: *mut NSError| {
-            // SAFETY: when non-null, `error` is a valid `NSError` for the
-            // duration of the callback.
-            if let Some(error) = unsafe { error.as_ref() } {
-                log::warn!(
-                    "system notification authorization failed: {}",
-                    error.localizedDescription()
-                );
-            } else if !granted.as_bool() {
-                log::info!("system notification authorization denied");
-            }
-        });
-        self.center
-            .requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                &completion,
-            );
-    }
-
     fn show(&self, notification: SystemNotification) {
-        self.request_authorization();
-
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notification.title));
         content.setBody(&NSString::from_str(&notification.body));
@@ -180,7 +155,46 @@ impl NotificationCenter {
             &content,
             None,
         );
-        let completion = RcBlock::new(|error: *mut NSError| {
+        // Wait for the permission decision before posting the first alert.
+        // Subsequent calls return the system's current choice without prompting.
+        // GPUI exposes a one-way show call. Report results only for Rusty
+        // message tags over the delegate's foreground channel.
+        let sender = self.sender.clone();
+        let tag = notification.tag.clone();
+        let report = move |status: &'static str| {
+            if tag.starts_with("rusty-message-") {
+                let _ = sender.unbounded_send(SystemNotificationResponse {
+                    tag: tag.clone(),
+                    action_id: Some(status.into()),
+                });
+            }
+        };
+        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+            // SAFETY: when non-null, `error` is a valid `NSError` for the
+            // duration of the callback.
+            if let Some(error) = unsafe { error.as_ref() } {
+                log::warn!(
+                    "system notification authorization failed: {}",
+                    error.localizedDescription()
+                );
+                report("rusty:error");
+            } else if !granted.as_bool() {
+                report("rusty:denied");
+            } else {
+                Self::deliver(&request, report.clone());
+            }
+        });
+        self.center
+            .requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert
+                    | UNAuthorizationOptions::Sound
+                    | UNAuthorizationOptions::Badge,
+                &completion,
+            );
+    }
+
+    fn deliver(request: &UNNotificationRequest, report: impl Fn(&'static str) + 'static) {
+        let completion = RcBlock::new(move |error: *mut NSError| {
             // SAFETY: when non-null, `error` is a valid `NSError` for the
             // duration of the callback.
             if let Some(error) = unsafe { error.as_ref() } {
@@ -188,10 +202,13 @@ impl NotificationCenter {
                     "failed to deliver system notification: {}",
                     error.localizedDescription()
                 );
+                report("rusty:error");
+            } else {
+                report("rusty:accepted");
             }
         });
-        self.center
-            .addNotificationRequest_withCompletionHandler(&request, Some(&completion));
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(request, Some(&completion));
     }
 
     fn register_category(&self, actions: &[SystemNotificationAction]) -> SharedString {
