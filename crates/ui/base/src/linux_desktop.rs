@@ -304,17 +304,24 @@ fn account_desktop_entry(executable: &Path, account: &str) -> String {
         )
 }
 
-/// Writes the entry of a named account once. Returns true when it wrote one.
+/// Writes the entry of a named account once, atomically (see `write_entry`).
+/// Returns true when it wrote one. The absent-check and the publication are not
+/// one atomic step: an entry created in between can be overwritten by the
+/// publication (last publisher wins), exactly as with the previous in-place
+/// write (a no-replace publication such as a hard link would close it; out of
+/// scope for #1604).
 pub fn write_account_desktop_entry(layout: &Layout, executable: &Path, account: &str) -> bool {
     let path = layout.account_desktop_file(account);
     fs::symlink_metadata(&path).is_err()
         && fs::create_dir_all(layout.applications_dir()).is_ok()
-        && fs::write(&path, account_desktop_entry(executable, account)).is_ok()
+        && write_entry(&path, &account_desktop_entry(executable, account)).is_ok()
 }
 
+/// Writes the menu entry atomically (see `write_entry`), so an interrupted
+/// install or replace leaves no truncated entry behind.
 pub fn write_desktop_entry(layout: &Layout, executable: &Path) -> io::Result<()> {
     fs::create_dir_all(layout.applications_dir())?;
-    fs::write(layout.desktop_file(), desktop_entry(executable))
+    write_entry(&layout.desktop_file(), &desktop_entry(executable))
 }
 
 /// Keys the current template gained over the previous one. An entry that still
@@ -348,6 +355,50 @@ fn partial_path(path: &Path) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     path.with_extension(format!("partial-{}-{nonce}", std::process::id()))
+}
+
+/// Writes `contents` to `path` through the per-attempt temporary file, so an
+/// interrupted first write leaves no truncated entry behind: either no entry
+/// (the missing-entry path repairs it) or a complete one. When `path` already
+/// exists its permission bits are carried over. Returns the io result.
+fn write_entry(path: &Path, contents: &str) -> io::Result<()> {
+    write_entry_at(path, &partial_path(path), contents)
+}
+
+/// The attempt behind `write_entry` with an explicit temporary path, so tests
+/// can inject collisions deterministically. A `create_new` collision propagates
+/// without cleanup because this call created nothing; every later error removes
+/// only the temporary file this call created.
+fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(partial)?;
+    if let Err(error) = file.write_all(contents.as_bytes()) {
+        let _ = fs::remove_file(partial);
+        return Err(error);
+    }
+    // Carry the existing entry's permission bits over the rename. Only a
+    // missing target (first write) proceeds without them; any other metadata
+    // error aborts and retries later rather than installing default bits.
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            if let Err(error) = fs::set_permissions(partial, metadata.permissions()) {
+                let _ = fs::remove_file(partial);
+                return Err(error);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let _ = fs::remove_file(partial);
+            return Err(error);
+        }
+    }
+    if let Err(error) = fs::rename(partial, path) {
+        let _ = fs::remove_file(partial);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) -> bool {
@@ -911,5 +962,71 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&referent).unwrap(), previous);
         assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_first_write_collision_leaves_both_files_intact() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let partial = home.path().join("rusty-teams.partial-test");
+        // A leftover temporary file at the attempt's path: create_new refuses
+        // to clobber it, the error propagates and nothing is touched.
+        fs::write(&partial, "someone else's file").unwrap();
+
+        assert!(write_entry_at(&path, &partial, "[Desktop Entry]\n").is_err());
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
+
+        // Same with an existing entry: the old content survives the collision.
+        fs::write(&path, "[Desktop Entry]\nExec=/old\n").unwrap();
+        assert!(write_entry_at(&path, &partial, "[Desktop Entry]\nExec=/new\n").is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[Desktop Entry]\nExec=/old\n"
+        );
+        assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
+    }
+
+    #[test]
+    fn a_first_write_leaves_no_temporary_file_and_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let no_leftovers = |layout: &Layout| {
+            fs::read_dir(layout.applications_dir())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().contains(".partial-"))
+                .count()
+                == 0
+        };
+
+        // Fresh install: the entry appears complete and no temp file is left.
+        write_desktop_entry(&layout, &executable).unwrap();
+        assert_eq!(
+            fs::read_to_string(layout.desktop_file()).unwrap(),
+            desktop_entry(&executable)
+        );
+        assert!(no_leftovers(&layout));
+
+        // Replace flow: the new content lands atomically and the existing
+        // permission bits survive the rename.
+        fs::write(layout.desktop_file(), "[Desktop Entry]\nExec=/old\n").unwrap();
+        fs::set_permissions(layout.desktop_file(), fs::Permissions::from_mode(0o600)).unwrap();
+        write_desktop_entry(&layout, &executable).unwrap();
+        assert_eq!(
+            fs::read_to_string(layout.desktop_file()).unwrap(),
+            desktop_entry(&executable)
+        );
+        assert_eq!(
+            fs::metadata(layout.desktop_file())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert!(no_leftovers(&layout));
     }
 }
