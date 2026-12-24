@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
   personal_library_download_unavailable: "Pas encore disponible sur Teams Free personnel : les téléchargements depuis la bibliothèque de fichiers ne sont pas pris en charge"
   personal_link_download_unavailable: "Pas encore disponible sur Teams Free personnel : ce lien de fichier ne peut pas être téléchargé"
+search_page:
+  all: "Tout"
+  channel: "Canal"
+  clear_all: "Effacer tout"
+  in: "Inclus"
+  messages: "Messages"
+  more_channels: "Autres canaux"
+  more_files: "Autres fichiers"
+  more_group_chats: "Autres conversations de groupe"
+  more_messages: "Autres messages"
+  more_people: "Plus de personnes"
+  no_results: "Aucun résultat pour « %{term} »"
+  person: "Personne"
+  type: "Type"
 settings:
   search:
     no_results: Aucun paramètre trouvé
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: "Aller à la zone de rédaction"
     go_to_next_unread_conversation: "Aller à la prochaine conversation non lue"
     go_to_previous_unread_conversation: "Aller à la conversation non lue précédente"
+    go_to_search: "Aller à la recherche"
     hang_up_or_leave: "Raccrocher ou quitter"
     heading_1: "Titre 1"
     heading_2: "Titre 2"
@@ -2749,9 +2764,11 @@ switcher:
   group_people: "Personnes"
   group_recent_messages: "Messages récents"
   group_suggestions: "Suggestions"
+  hint_all_results: "Appuyez sur {key} pour afficher tous les résultats"
   hint_close: "Échap pour fermer"
   hint_open: "Entrée pour ouvrir"
   hint_select: "Flèches pour sélectionner"
+  more_messages_for: "Afficher plus de messages pour"
   placeholder: "Rechercher des personnes, des messages, des fichiers, etc."
   unknown_sender: "Inconnu"
 team_page:

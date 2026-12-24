@@ -705,21 +705,38 @@ fn image_directory() -> PathBuf {
     std::env::temp_dir().join("rusty-teams-demo")
 }
 
+fn searchable_file(name: &str, author: &str) -> SearchFile {
+    SearchFile {
+        name: name.to_owned(),
+        author: Some(author.to_owned()),
+        url: Some(format!("https://example.com/{}", name.replace(' ', "%20"))),
+        ..SearchFile::default()
+    }
+}
+
+/// The files a search for `query` finds.
+pub fn found_files(query: &str) -> Vec<SearchFile> {
+    let query = query.to_lowercase();
+    [
+        ("Release plan.docx", "Mara Lindqvist"),
+        ("Release checklist.xlsx", "Jonas Ortega"),
+        ("Budget 2027.xlsx", "Priya Nair"),
+    ]
+    .into_iter()
+    .filter(|(name, _)| !query.is_empty() && name.to_lowercase().contains(&query))
+    .map(|(name, author)| searchable_file(name, author))
+    .collect()
+}
+
 /// What Teams' search offers for an empty field: earlier searches and files.
 pub fn search_suggestions() -> Suggestions {
     let searched = |text: &str| SearchText {
         text: text.to_owned(),
         ..SearchText::default()
     };
-    let file = |name: &str, author: &str| SearchFile {
-        name: name.to_owned(),
-        author: Some(author.to_owned()),
-        url: Some(format!("https://example.com/{}", name.replace(' ', "%20"))),
-        ..SearchFile::default()
-    };
     Suggestions {
         texts: vec![searched("release checklist"), searched("budget")],
-        files: vec![file("Release plan.docx", "Mara Lindqvist")],
+        files: vec![searchable_file("Release plan.docx", "Mara Lindqvist")],
         ..Suggestions::default()
     }
 }

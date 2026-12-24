@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
   personal_library_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: dosya kitaplığı indirmeleri desteklenmiyor"
   personal_link_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: bu dosya bağlantısı indirilemiyor"
+search_page:
+  all: "Tümü"
+  channel: "Kanal"
+  clear_all: "Tümünü temizle"
+  in: "Konumu"
+  messages: "Mesajlar"
+  more_channels: "Diğer kanallar"
+  more_files: "Diğer dosyalar"
+  more_group_chats: "Diğer grup sohbetleri"
+  more_messages: "Diğer iletiler"
+  more_people: "Diğer kişiler"
+  no_results: "'%{term}' için hiçbir sonuç bulunamadı"
+  person: "Kişi"
+  type: "Tür"
 settings:
   search:
     no_results: Ayar bulunamadı
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git
     go_to_previous_unread_conversation: Önceki okunmamış konuşmaya git
+    go_to_search: "Aramaya git"
     hang_up_or_leave: Aramayı kapat veya ayrıl
     heading_1: Başlık 1
     heading_2: Başlık 2
@@ -2749,9 +2764,11 @@ switcher:
   group_people: Kişiler
   group_recent_messages: "Son mesajlar"
   group_suggestions: "Öneriler"
+  hint_all_results: "Tüm sonuçları görüntülemek için {key} tuşuna basın"
   hint_close: Kapatmak için Esc
   hint_open: Açmak için Enter
   hint_select: Seçmek için ok tuşları
+  more_messages_for: "Şunun için daha fazla ileti göster"
   placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
 team_page:

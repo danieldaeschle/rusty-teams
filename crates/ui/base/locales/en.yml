@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
   personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
   personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
+search_page:
+  all: "All"
+  channel: "Channel"
+  clear_all: "Clear all"
+  in: "In"
+  messages: "Messages"
+  more_channels: "More channels"
+  more_files: "More files"
+  more_group_chats: "More group chats"
+  more_messages: "More messages"
+  more_people: "More people"
+  no_results: "We couldn't find any results for '%{term}'"
+  person: "Person"
+  type: "Type"
 settings:
   search:
     no_results: No settings found
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: "Go to compose box"
     go_to_next_unread_conversation: "Go to next unread conversation"
     go_to_previous_unread_conversation: "Go to previous unread conversation"
+    go_to_search: "Go to search"
     hang_up_or_leave: "Hang up or leave"
     heading_1: "Heading 1"
     heading_2: "Heading 2"
@@ -2749,9 +2764,11 @@ switcher:
   group_people: "People"
   group_recent_messages: "Recent messages"
   group_suggestions: "Suggestions"
+  hint_all_results: "Press {key} to view all results"
   hint_close: "Esc to close"
   hint_open: "Enter to open"
   hint_select: "Arrows to select"
+  more_messages_for: "See more messages for"
   placeholder: "Look for people, messages, files and more"
   unknown_sender: "Unknown"
 team_page:

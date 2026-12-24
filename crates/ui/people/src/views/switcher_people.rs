@@ -195,6 +195,12 @@ impl PeopleIndex {
         Some(names.join(", "))
     }
 
+    /// The other person of a 1:1 chat.
+    pub fn partner(&self, selection: &Selection) -> Option<&str> {
+        let people = self.chats.get(selection.conversation_id())?;
+        people.one_on_one.then(|| people.only_user_id()).flatten()
+    }
+
     pub fn is_one_on_one(&self, selection: &Selection) -> bool {
         self.chats
             .get(selection.conversation_id())

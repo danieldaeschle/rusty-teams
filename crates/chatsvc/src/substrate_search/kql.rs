@@ -1,3 +1,5 @@
+use chrono::{DateTime, SecondsFormat, Utc};
+
 const NOT_SOFT_DELETED: &str = "NOT (isClientSoftDeleted:TRUE)";
 const SENDER_MRI_FIELD: &str =
     "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String";
@@ -6,11 +8,23 @@ const THREAD_TYPE_FIELD: &str =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageFilter {
-    InChat { thread_id: String },
-    InChannel { thread_id: String },
+    InChat {
+        thread_id: String,
+    },
+    InChannel {
+        thread_id: String,
+    },
     MentionsMe,
     HasAttachment,
-    FromSender { mri: String },
+    FromSender {
+        mri: String,
+    },
+    ChatsOnly,
+    ChannelsOnly,
+    Sent {
+        from: DateTime<Utc>,
+        before: DateTime<Utc>,
+    },
 }
 
 impl MessageFilter {
@@ -23,6 +37,12 @@ impl MessageFilter {
             MessageFilter::MentionsMe => format!("mentions:{}", user_id.replace('-', "")),
             MessageFilter::HasAttachment => "hasattachment:yes".to_owned(),
             MessageFilter::FromSender { mri } => format!("({SENDER_MRI_FIELD}:{mri})"),
+            MessageFilter::ChatsOnly => format!("NOT ({THREAD_TYPE_FIELD}:(topic OR space))"),
+            MessageFilter::ChannelsOnly => format!("({THREAD_TYPE_FIELD}:(topic OR space))"),
+            MessageFilter::Sent { from, before } => {
+                let time = |time: &DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
+                format!("sent >= {} AND sent < {}", time(from), time(before))
+            }
         }
     }
 }
@@ -89,5 +109,24 @@ mod tests {
         assert!(query.contains(
             "(Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String:8:orgid:abc)"
         ));
+    }
+
+    #[test]
+    fn dates_and_kinds_are_written_as_teams_writes_them() {
+        let day = |day| chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, day, 23, 0, 0).unwrap();
+        let filters = [
+            MessageFilter::Sent {
+                from: day(23),
+                before: day(24),
+            },
+            MessageFilter::ChannelsOnly,
+        ];
+        assert_eq!(
+            message_query_string("release", &filters, "user"),
+            "NOT (isClientSoftDeleted:TRUE) \
+             AND sent >= 2026-12-23T23:00:00.000Z AND sent < 2026-12-24T23:00:00.000Z \
+             AND (Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(topic OR space)) \
+             AND release"
+        );
     }
 }

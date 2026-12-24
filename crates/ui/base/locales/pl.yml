@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
   personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
   personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
+search_page:
+  all: "Wszystkie"
+  channel: "Kanał"
+  clear_all: "Wyczyść wszystko"
+  in: "W"
+  messages: "Wiadomości"
+  more_channels: "Więcej kanałów"
+  more_files: "Więcej plików"
+  more_group_chats: "Więcej czatów grupowych"
+  more_messages: "Więcej wiadomości"
+  more_people: "Więcej osób"
+  no_results: "Nie można odnaleźć żadnych wyników dla zapytania „%{term}”."
+  person: "Osoba"
+  type: "Typ"
 settings:
   search:
     no_results: Nie znaleziono ustawień
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: "Przejdź do pola tworzenia wiadomości"
     go_to_next_unread_conversation: "Przejdź do następnej nieprzeczytanej rozmowy"
     go_to_previous_unread_conversation: "Przejdź do poprzedniej nieprzeczytanej rozmowy"
+    go_to_search: "Przejdź do wyszukiwania"
     hang_up_or_leave: "Rozłącz lub opuść"
     heading_1: "Nagłówek 1"
     heading_2: "Nagłówek 2"
@@ -2749,9 +2764,11 @@ switcher:
   group_people: "Osoby"
   group_recent_messages: "Ostatnie wiadomości"
   group_suggestions: "Sugestie"
+  hint_all_results: "Naciśnij klawisz {key}, aby wyświetlić wszystkie wyniki"
   hint_close: "Esc, aby zamknąć"
   hint_open: "Enter, aby otworzyć"
   hint_select: "Strzałki, aby wybrać"
+  more_messages_for: "Zobacz więcej wiadomości dla"
   placeholder: "Wyszukaj osoby, wiadomości, pliki i nie tylko"
   unknown_sender: "Nieznany"
 team_page:

@@ -18,13 +18,15 @@ use teams_core::substrate_search::{
 };
 use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
-use super::avatar::{collect_missing_faces, person_avatar, spec_avatar, team_avatar};
-use super::profile_card::previews_profile;
+use super::avatar::{collect_missing_faces, spec_avatar, team_avatar};
 use super::shortcuts::keys_for_label;
+use super::switcher_parts::{
+    AVATAR_SIZE, ROW_INSET, file_row, group_header, icon_frame, icon_row, message_row,
+    person_photo, row_frame, row_id, row_text,
+};
 use super::switcher_people::PeopleIndex;
 use super::switcher_rows::{
-    Block, Entry, FileResult, Group, Row, Step, block_position, blocks, entries, kept_in_place,
-    stepped,
+    Block, Entry, Group, Row, Step, block_position, blocks, entries, kept_in_place, stepped,
 };
 use super::switcher_server::{
     PersonResult, best_match_ids, confirmed_local, file_results, in_server_order, merge_messages,
@@ -37,8 +39,8 @@ use crate::format;
 use crate::runtime;
 use crate::sidebar_model::{AvatarSpec, avatar_for};
 use crate::theme::{self, ElevatedSurface as _};
-use app_ui_kit::file_badge::file_badge;
 use app_ui_kit::scroll_edge::{EdgeTags, edge_lines};
+use state::search_page::SearchTab;
 
 const MAX_RESULTS: usize = 9;
 const MAX_TOP_RESULTS: usize = 3;
@@ -57,6 +59,12 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 580.;
 const CARD_TOP: f32 = 6.;
+const CHIPS: [SearchTab; 4] = [
+    SearchTab::Messages,
+    SearchTab::Files,
+    SearchTab::Channels,
+    SearchTab::GroupChats,
+];
 const ROWS_EDGES: EdgeTags = EdgeTags {
     start: "shell/switcher/divider-scroll",
     end: "shell/switcher/divider-scroll-end",
@@ -68,8 +76,17 @@ pub enum SwitcherEvent {
     PickMessage(MessageJump),
     PickPerson { user_id: String },
     FindInConversation,
+    ShowResults { query: String, tab: SearchTab },
     OpenLink(String),
     Close,
+}
+
+/// What Enter does with the typed text. The search field in Teams shows all results, and the
+/// shortcut to a chat goes to the first one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goal {
+    AllResults,
+    FirstResult,
 }
 
 #[derive(Clone)]
@@ -159,11 +176,15 @@ pub struct Switcher {
     people_index: PeopleIndex,
     /// The typed text without case and accents.
     query: String,
+    typed: String,
     /// All of them, as Teams' answer can remove some of the first ones.
     local_results: Vec<Candidate>,
     /// The latest 1:1 chats with people, by conversation id.
     contacts: Vec<String>,
     open_conversation: Option<Selection>,
+    goal: Goal,
+    /// The chip of the results that Enter shows.
+    chosen_tab: Option<SearchTab>,
     /// Teams' own answer, once it is there.
     suggestions: Option<Suggestions>,
     found_people: Vec<PersonResult>,
@@ -256,6 +277,7 @@ impl Switcher {
         mut candidates: Vec<(String, Candidate)>,
         initial_query: &str,
         open_conversation: Option<Selection>,
+        goal: Goal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -291,9 +313,12 @@ impl Switcher {
             conversations,
             people_index,
             query: String::new(),
+            typed: String::new(),
             local_results: Vec::new(),
             contacts,
             open_conversation,
+            goal,
+            chosen_tab: None,
             suggestions: None,
             found_people: Vec::new(),
             local_messages: Vec::new(),
@@ -315,6 +340,7 @@ impl Switcher {
     fn refresh(&mut self, query: &str, cx: &mut Context<Self>) {
         let wants_messages = query.trim().chars().count() >= MIN_MESSAGE_QUERY_CHARS;
         self.query = folded_name(query.trim());
+        self.typed = query.trim().to_owned();
         self.local_results = self
             .people_index
             .search(query, &self.candidates, usize::MAX);
@@ -583,14 +609,17 @@ impl Switcher {
             ordered
         };
         self.highlighted = match self.highlighted {
-            // Enter opens the first result, but there is none before anything was typed.
-            None if !self.query.is_empty() => Some(0),
+            None if self.goes_to_first() => Some(0),
             highlighted => highlighted,
         }
         .filter(|_| !self.rows.is_empty())
         .map(|index| clamp_highlight(index, 0, self.rows.len()));
         self.load_photos(cx);
         cx.notify();
+    }
+
+    fn goes_to_first(&self) -> bool {
+        self.goal == Goal::FirstResult && self.chosen_tab.is_none() && !self.query.is_empty()
     }
 
     fn load_photos(&self, cx: &mut Context<Self>) {
@@ -705,7 +734,12 @@ impl Switcher {
         let below = others.split_off(others.len().min(MAX_TOP_RESULTS));
         let messages = self.ordered_messages().into_iter().map(Row::Message);
         let mut rows = entries(Group::Top, others);
-        rows.extend(entries(Group::Messages, messages));
+        let messages = entries(Group::Messages, messages);
+        if !messages.is_empty() {
+            rows.extend(messages);
+            let more = Row::MoreMessages(self.typed.clone());
+            rows.extend(entries(Group::Messages, [more]));
+        }
         let in_group = |group| {
             let below = below.iter().filter(move |row| self.group_of(row) == group);
             entries(group, below.cloned())
@@ -792,7 +826,7 @@ impl Switcher {
         &mut self,
         input: &Entity<InputState>,
         event: &InputEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -801,28 +835,34 @@ impl Switcher {
                 self.refresh(&query, cx);
                 cx.notify();
             }
-            InputEvent::PressEnter { .. } => self.pick(window, cx),
+            InputEvent::PressEnter { .. } => self.pick(cx),
             _ => {}
         }
     }
 
-    fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick(&mut self, cx: &mut Context<Self>) {
         if let Some(entry) = self.highlighted.and_then(|index| self.rows.get(index)) {
-            let row = entry.row.clone();
-            self.pick_row(&row, window, cx);
-        } else if self.rows.is_empty() && self.message_search.is_none() {
-            cx.emit(SwitcherEvent::Close);
+            cx.emit(entry.row.pick_event());
+        } else if !self.typed.is_empty() {
+            self.show_results(self.chosen_tab.unwrap_or(SearchTab::All), cx);
         }
     }
 
-    fn pick_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(event) = row.pick_event() {
-            cx.emit(event);
-        } else if let Row::RecentSearch(text) = row {
-            self.input
-                .update(cx, |input, cx| input.set_value(text.clone(), window, cx));
-            self.refresh(text, cx);
+    fn show_results(&self, tab: SearchTab, cx: &mut Context<Self>) {
+        cx.emit(SwitcherEvent::ShowResults {
+            query: self.typed.clone(),
+            tab,
+        });
+    }
+
+    /// A chip opens its results, or waits for a text to look for.
+    fn choose_tab(&mut self, tab: SearchTab, cx: &mut Context<Self>) {
+        if !self.typed.is_empty() {
+            self.show_results(tab, cx);
+            return;
         }
+        self.chosen_tab = (self.chosen_tab != Some(tab)).then_some(tab);
+        cx.notify();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -900,84 +940,6 @@ fn contacts_from(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-const ROW_PADDING: f32 = 6.;
-const ROW_INSET: f32 = 6.;
-const AVATAR_SIZE: f32 = 32.;
-const CONTACT_AVATAR_SIZE: f32 = 40.;
-
-fn group_header(label: String) -> AnyElement {
-    div()
-        .flex_none()
-        .px(px(ROW_INSET + ROW_PADDING))
-        .pt(px(10.))
-        .pb(px(4.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::text_muted())
-        .child(label)
-        .into_any_element()
-}
-
-fn row_id(row: &Row, index: usize) -> ElementId {
-    ElementId::Name(format!("{}-{index}", row.element_id()).into())
-}
-
-fn row_frame(row: &Row, index: usize, highlighted: bool) -> Stateful<Div> {
-    h_flex()
-        .id(row_id(row, index))
-        .flex_none()
-        .mx(px(ROW_INSET))
-        .px(px(ROW_PADDING))
-        .py(px(6.))
-        .min_h(px(44.))
-        .gap(px(10.))
-        .items_center()
-        .rounded(px(6.))
-        .cursor_pointer()
-        .when(highlighted, |row| row.bg(theme::popup_hover()))
-        .hover(|row| row.bg(theme::popup_hover()))
-}
-
-fn row_title(title: String) -> Div {
-    div()
-        .truncate()
-        .text_size(px(14.))
-        .text_color(theme::text())
-        .child(title)
-}
-
-fn row_text(title: String, subtitle: String) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(row_title(title))
-        .when(!subtitle.is_empty(), |column| {
-            column.child(
-                div()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child(subtitle),
-            )
-        })
-}
-
-fn icon_row(frame: Stateful<Div>, name: IconName, label: String) -> Stateful<Div> {
-    frame
-        .child(
-            div()
-                .flex_none()
-                .size(px(AVATAR_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme::surface_raised())
-                .child(icon(name, 16., theme::text_soft())),
-        )
-        .child(row_text(label, String::new()))
-}
-
 fn find_label(open_conversation: &Selection) -> String {
     let label = tr(match open_conversation {
         Selection::Chat(_) => "switcher.find_in_this_chat",
@@ -989,111 +951,7 @@ fn find_label(open_conversation: &Selection) -> String {
     }
 }
 
-fn file_row(frame: Stateful<Div>, file: &FileResult) -> Stateful<Div> {
-    let author = file.author.as_deref().filter(|author| !author.is_empty());
-    let subtitle = author.map_or_else(String::new, |author| {
-        tr_with("switcher.created_by", &[("author", author)])
-    });
-    frame
-        .child(file_badge(
-            teams_core::FileKind::from_name(&file.name),
-            AVATAR_SIZE,
-        ))
-        .child(row_text(file.name.clone(), subtitle))
-}
-
-fn person_photo(
-    person: &PersonResult,
-    app: &Entity<AppState>,
-    directory: &Directory,
-    size: f32,
-) -> AnyElement {
-    previews_profile(
-        div()
-            .id(format!("switch-person-avatar-{}", person.user_id))
-            .flex_none(),
-        app,
-        &person.user_id,
-    )
-    .child(person_avatar(
-        directory,
-        Some(&person.user_id),
-        &person.name,
-        size,
-    ))
-    .into_any_element()
-}
-
-fn message_text(message: &MessageResult) -> StyledText {
-    let sender = format!("{}: ", message.author);
-    let marks: Vec<_> = message
-        .matches
-        .iter()
-        .map(|range| {
-            let mark = HighlightStyle {
-                color: Some(theme::text()),
-                font_weight: Some(FontWeight::BOLD),
-                ..Default::default()
-            };
-            (range.start + sender.len()..range.end + sender.len(), mark)
-        })
-        .collect();
-    StyledText::new(sender + &message.snippet).with_highlights(marks)
-}
-
-fn message_row(
-    frame: Stateful<Div>,
-    message: &MessageResult,
-    directory: &Directory,
-) -> Stateful<Div> {
-    let is_reply = message.jump.root_message_id.is_some();
-    frame
-        .items_start()
-        .child(div().flex_none().pt(px(2.)).child(person_avatar(
-            directory,
-            message.author_id.as_deref(),
-            &message.author,
-            AVATAR_SIZE,
-        )))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(1.))
-                .child(
-                    div()
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .text_size(px(13.))
-                        .text_color(theme::text_soft())
-                        .child(message_text(message)),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(4.))
-                        .items_center()
-                        .when(is_reply, |line| {
-                            line.child(icon(IconName::Reply, 12., theme::text_muted()))
-                        })
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(theme::text_muted())
-                                .child(message.conversation.clone()),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .flex_none()
-                .pt(px(2.))
-                .text_size(px(12.))
-                .text_color(theme::text_muted())
-                .child(message.date.clone()),
-        )
-}
+const CONTACT_AVATAR_SIZE: f32 = 40.;
 
 /// The first and the last name below each other, as Teams shows its contacts.
 fn name_lines(name: &str) -> (String, String) {
@@ -1103,7 +961,100 @@ fn name_lines(name: &str) -> (String, String) {
     }
 }
 
+fn more_messages_row(frame: Stateful<Div>, query: &str) -> Stateful<Div> {
+    let label = format!("{} ", tr("switcher.more_messages_for"));
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        ..Default::default()
+    };
+    let marks = [(label.len()..label.len() + query.len(), bold)];
+    icon_frame(frame, IconName::Search).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(14.))
+            .text_color(theme::text())
+            .child(StyledText::new(label + query).with_highlights(marks)),
+    )
+}
+
+fn hint(before: String, key: String, after: String) -> Div {
+    h_flex()
+        .gap(px(4.))
+        .children((!before.is_empty()).then_some(before))
+        .child(
+            div()
+                .px(px(5.))
+                .rounded(px(4.))
+                .bg(theme::surface_raised())
+                .text_color(theme::text_soft())
+                .child(key),
+        )
+        .children((!after.is_empty()).then_some(after))
+}
+
+/// "Press [Enter] to view all results", with the key where the language puts it.
+fn results_hint() -> Div {
+    let text = tr("switcher.hint_all_results");
+    let (before, after) = text.split_once("{key}").unwrap_or((&text, ""));
+    hint(
+        before.trim().to_owned(),
+        tr("shortcuts.key.enter"),
+        after.trim().to_owned(),
+    )
+}
+
 impl Switcher {
+    fn chips(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .px(px(12.))
+            .pb(px(6.))
+            .gap(px(6.))
+            .children(CHIPS.map(|tab| {
+                let chosen = self.chosen_tab == Some(tab);
+                h_flex()
+                    .id(ElementId::Name(format!("switcher-chip-{tab:?}").into()))
+                    .h(px(26.))
+                    .px(px(12.))
+                    .flex_none()
+                    .items_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .when(chosen, |chip| {
+                        chip.bg(theme::accent()).text_color(theme::on_accent())
+                    })
+                    .when(!chosen, |chip| {
+                        chip.bg(theme::surface_raised())
+                            .text_color(theme::text_soft())
+                            .hover(|chip| chip.bg(theme::border_strong()))
+                    })
+                    .child(tab.label())
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_tab(tab, cx)))
+            }))
+    }
+
+    fn footer(&self) -> Div {
+        let footer = h_flex()
+            .h(px(32.))
+            .flex_none()
+            .px(px(12.))
+            .gap(px(16.))
+            .items_center()
+            .text_size(px(11.))
+            .text_color(theme::text_muted());
+        if self.highlighted.is_none() && !self.typed.is_empty() {
+            footer.child(results_hint())
+        } else {
+            footer
+                .child(tr("switcher.hint_open"))
+                .child(tr("switcher.hint_select"))
+                .child(tr("switcher.hint_close"))
+        }
+    }
+
     fn contact(&self, index: usize, row: &Row, cx: &Context<Self>) -> AnyElement {
         let directory = &self.app.read(cx).directory;
         let (name, photo) = match row {
@@ -1132,7 +1083,7 @@ impl Switcher {
                 .line_height(px(16.))
                 .child(text)
         };
-        let picked = row.clone();
+        let event = row.pick_event();
         v_flex()
             .id(row_id(row, index))
             .w(relative(1. / MAX_CONTACTS as f32))
@@ -1154,7 +1105,7 @@ impl Switcher {
                     .child(line(first).text_color(theme::text()))
                     .child(line(last).text_color(theme::text())),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.pick_row(&picked, window, cx)))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
             .into_any_element()
     }
 
@@ -1166,6 +1117,7 @@ impl Switcher {
             Row::FindInConversation(open) => icon_row(frame, IconName::Search, find_label(open)),
             Row::RecentSearch(text) => icon_row(frame, IconName::Clock, text.clone()),
             Row::File(file) => file_row(frame, file),
+            Row::MoreMessages(query) => more_messages_row(frame, query),
             Row::Conversation(candidate) => frame
                 .child(candidate_avatar(
                     directory,
@@ -1182,9 +1134,9 @@ impl Switcher {
                 .child(row_text(person.name.clone(), person.subtitle.clone())),
             Row::Message(message) => message_row(frame, message, directory),
         };
-        let picked = row.clone();
+        let event = row.pick_event();
         element
-            .on_click(cx.listener(move |this, _, window, cx| this.pick_row(&picked, window, cx)))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
             .into_any_element()
     }
 
@@ -1243,16 +1195,8 @@ impl Render for Switcher {
             }))
             .py_1()
             .children(rows);
-        let footer = h_flex()
-            .h(px(32.))
-            .px(px(12.))
-            .gap(px(16.))
-            .items_center()
-            .text_size(px(11.))
-            .text_color(theme::text_muted())
-            .child(tr("switcher.hint_open"))
-            .child(tr("switcher.hint_select"))
-            .child(tr("switcher.hint_close"));
+        let footer = self.footer();
+        let chips = self.chips(cx);
         div()
             .id("switcher-backdrop")
             .absolute()
@@ -1296,6 +1240,7 @@ impl Render for Switcher {
                                 ),
                             ),
                     )
+                    .child(chips)
                     .child(
                         v_flex()
                             .relative()
@@ -1313,8 +1258,8 @@ impl Render for Switcher {
 #[cfg(test)]
 mod tests {
     use super::{
-        Candidate, CandidateAvatar, MessageResult, Row, Switcher, SwitcherEvent, clamp_highlight,
-        name_lines, parse_snippet,
+        Candidate, CandidateAvatar, Goal, MessageResult, Row, SearchTab, Switcher, SwitcherEvent,
+        clamp_highlight, name_lines, parse_snippet,
     };
     use crate::app_state::Selection;
     use teams_core::substrate_search::{
@@ -1375,7 +1320,17 @@ mod tests {
                 ),
             ];
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Switcher::new(app, candidates, "48217", None, window, cx))
+                cx.new(|cx| {
+                    Switcher::new(
+                        app,
+                        candidates,
+                        "48217",
+                        None,
+                        Goal::FirstResult,
+                        window,
+                        cx,
+                    )
+                })
             })
             .unwrap()
             .1
@@ -1453,7 +1408,7 @@ mod tests {
             let entry = &switcher.rows[switcher.highlighted.unwrap()];
             entry.row.pick_event()
         });
-        let Some(SwitcherEvent::PickMessage(jump)) = picked else {
+        let SwitcherEvent::PickMessage(jump) = picked else {
             panic!("expected a jump to the selected reply");
         };
         assert_eq!(jump.selection, Selection::Channel(CHANNEL.into()));
@@ -1487,6 +1442,7 @@ mod tests {
             Row::RecentSearch(text) => text.as_str(),
             Row::File(file) => file.name.as_str(),
             Row::FindInConversation(_) => "find",
+            Row::MoreMessages(_) => "more",
         })
         .collect()
     }
@@ -1510,10 +1466,10 @@ mod tests {
             switcher.apply_message_query(generation, &[message_in_chat("second")], cx);
             switcher.pointer_moved_over_rows();
             switcher.apply_server(generation, reviews_and_two_messages(), cx);
-            assert_eq!(row_names(switcher), ["second", CHANNEL, "best"]);
+            assert_eq!(row_names(switcher), ["second", "more", CHANNEL, "best"]);
 
             switcher.pointer_left_rows(cx);
-            assert_eq!(row_names(switcher), [CHANNEL, "best", "second"]);
+            assert_eq!(row_names(switcher), [CHANNEL, "best", "second", "more"]);
         });
     }
 
@@ -1528,7 +1484,7 @@ mod tests {
             switcher.navigated = true;
             switcher.pointer_left_rows(cx);
             switcher.apply_server(generation, reviews_and_two_messages(), cx);
-            assert_eq!(row_names(switcher), ["second", CHANNEL, "best"]);
+            assert_eq!(row_names(switcher), ["second", "more", CHANNEL, "best"]);
             assert_eq!(switcher.highlighted, Some(0));
         });
     }
@@ -1539,7 +1495,7 @@ mod tests {
         switcher.update(cx, |switcher, cx| {
             switcher.navigated = true;
             switcher.apply_server(switcher.generation, reviews_and_two_messages(), cx);
-            assert_eq!(row_names(switcher), [CHANNEL, "best", "second"]);
+            assert_eq!(row_names(switcher), [CHANNEL, "best", "second", "more"]);
         });
     }
 
@@ -1557,10 +1513,10 @@ mod tests {
             switcher.apply_message_query(switcher.generation, &[message_in_chat("one")], cx);
             switcher.pointer_moved_over_rows();
             switcher.apply_personal_people(switcher.generation, vec![person], cx);
-            assert_eq!(row_names(switcher), ["one", "Ada"]);
+            assert_eq!(row_names(switcher), ["one", "more", "Ada"]);
 
             switcher.pointer_left_rows(cx);
-            assert_eq!(row_names(switcher), ["Ada", "one"]);
+            assert_eq!(row_names(switcher), ["Ada", "one", "more"]);
         });
     }
 
@@ -1616,12 +1572,12 @@ mod tests {
         };
         switcher.update(cx, |switcher, cx| {
             switcher.apply_server(switcher.generation, answer.clone(), cx);
-            assert_eq!(row_names(switcher), ["chat", CHANNEL, "one", "two"]);
+            assert_eq!(row_names(switcher), ["chat", CHANNEL, "one", "two", "more"]);
 
             let mut with_best = answer.clone();
             with_best.best_matches = vec![best("Message", "two"), best("Channel", "ref.1")];
             switcher.apply_server(switcher.generation, with_best.clone(), cx);
-            assert_eq!(row_names(switcher), [CHANNEL, "chat", "two", "one"]);
+            assert_eq!(row_names(switcher), [CHANNEL, "chat", "two", "one", "more"]);
 
             let mut stranger_first = with_best.clone();
             stranger_first.people = vec![SearchPerson {
@@ -1636,13 +1592,13 @@ mod tests {
             switcher.apply_server(switcher.generation, stranger_first, cx);
             assert_eq!(
                 row_names(switcher),
-                ["Stranger", CHANNEL, "chat", "two", "one"]
+                ["Stranger", CHANNEL, "chat", "two", "one", "more"]
             );
 
             switcher.candidates[0].1.title = "Typed".into();
             switcher.query = "typed".into();
             switcher.apply_server(switcher.generation, with_best, cx);
-            assert_eq!(row_names(switcher), ["chat", CHANNEL, "two", "one"]);
+            assert_eq!(row_names(switcher), ["chat", CHANNEL, "two", "one", "more"]);
         });
     }
 
@@ -1665,7 +1621,7 @@ mod tests {
         use gpui_kit::{AppContext as _, WindowOptions};
         cx.update(gpui_kit::init);
         let open = Selection::Chat("Group".into());
-        let (window, switcher) = cx.update(|cx| {
+        let (_, switcher) = cx.update(|cx| {
             let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
             let app = cx.new(|_| {
                 let mut state = crate::app_state::AppState::new(store, Default::default());
@@ -1682,7 +1638,17 @@ mod tests {
             });
             let candidates = super::candidates_from(app.read(cx));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Switcher::new(app, candidates, "", Some(open), window, cx))
+                cx.new(|cx| {
+                    Switcher::new(
+                        app,
+                        candidates,
+                        "",
+                        Some(open),
+                        Goal::FirstResult,
+                        window,
+                        cx,
+                    )
+                })
             })
             .unwrap()
         });
@@ -1718,15 +1684,15 @@ mod tests {
             };
             assert_eq!(group.subtitle, "ann, ben");
         });
-        let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        visual.update(|window, cx| {
-            switcher.update(cx, |switcher, cx| {
-                switcher.highlighted = Some(3);
-                switcher.pick(window, cx);
-                assert_eq!(switcher.query, "budget");
-                assert_eq!(switcher.input.read(cx).value(), "budget");
-            })
+        let mut events = cx.events(&switcher);
+        switcher.update(cx, |switcher, cx| {
+            switcher.highlighted = Some(3);
+            switcher.pick(cx);
         });
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            SwitcherEvent::ShowResults { query, tab: SearchTab::All } if query == "budget"
+        ));
         switcher.update(cx, |switcher, cx| {
             switcher.refresh("", cx);
             assert_eq!(
@@ -1735,6 +1701,40 @@ mod tests {
                 "the last answer shows at once"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn enter_in_the_search_field_shows_all_results(cx: &mut gpui_kit::TestAppContext) {
+        let switcher = search_switcher(cx);
+        let mut events = cx.events(&switcher);
+        let mut shown = |switcher: &gpui_kit::Entity<Switcher>, cx: &mut _| {
+            let _: &mut gpui_kit::TestAppContext = cx;
+            switcher.update(cx, |switcher, cx| switcher.pick(cx));
+            match events.try_recv() {
+                Ok(SwitcherEvent::ShowResults { query, tab }) => Some((query, tab)),
+                _ => None,
+            }
+        };
+        switcher.update(cx, |switcher, cx| {
+            switcher.goal = Goal::AllResults;
+            switcher.refresh("", cx);
+        });
+        assert_eq!(shown(&switcher, cx), None);
+        switcher.update(cx, |switcher, cx| {
+            switcher.choose_tab(SearchTab::Files, cx);
+            switcher.refresh("Reviews ", cx);
+            assert_eq!(row_names(switcher), [CHANNEL]);
+        });
+        assert_eq!(
+            shown(&switcher, cx),
+            Some(("Reviews".into(), SearchTab::Files))
+        );
+        switcher.update(cx, |switcher, cx| {
+            switcher.chosen_tab = None;
+            switcher.goal = Goal::FirstResult;
+            switcher.refresh("Reviews", cx);
+        });
+        assert_eq!(shown(&switcher, cx), None, "the shortcut goes to the chat");
     }
 
     #[test]

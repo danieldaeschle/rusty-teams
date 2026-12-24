@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
   personal_library_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: sťahovanie z knižnice súborov nie je podporované"
   personal_link_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: tento odkaz na súbor nemožno stiahnuť"
+search_page:
+  all: "Všetko"
+  channel: "Kanál"
+  clear_all: "Vymazať všetko"
+  in: "V"
+  messages: "Správy"
+  more_channels: "Ďalšie kanály"
+  more_files: "Ďalšie súbory"
+  more_group_chats: "Ďalšie skupinové konverzácie"
+  more_messages: "Ďalšie správy"
+  more_people: "Ďalší ľudia"
+  no_results: "Nenašli sme žiadne výsledky pre výraz %{term}"
+  person: "Osoba"
+  type: "Typ"
 settings:
   search:
     no_results: Nenašli sa žiadne nastavenia
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: "Prejsť do poľa na písanie správy"
     go_to_next_unread_conversation: "Prejsť na nasledujúcu neprečítanú konverzáciu"
     go_to_previous_unread_conversation: "Prejsť na predchádzajúcu neprečítanú konverzáciu"
+    go_to_search: "Prejsť na vyhľadávanie"
     hang_up_or_leave: "Ukončiť hovor alebo odísť"
     heading_1: "Nadpis 1"
     heading_2: "Nadpis 2"
@@ -2749,9 +2764,11 @@ switcher:
   group_people: "Ľudia"
   group_recent_messages: "Nedávne správy"
   group_suggestions: "Návrhy"
+  hint_all_results: "Stlačením klávesu {key} zobrazíte všetky výsledky"
   hint_close: "Esc na zatvorenie"
   hint_open: "Enter na otvorenie"
   hint_select: "Šípky na výber"
+  more_messages_for: "Zobraziť ďalšie správy pre"
   placeholder: "Vyhľadajte ľudí, správy, súbory a ďalšie položky"
   unknown_sender: "Neznáme"
 team_page:

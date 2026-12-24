@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Non ancora disponibile in Teams Free personale: è possibile inviare solo semplici messaggi di chat"
   personal_library_download_unavailable: "Non ancora disponibile in Teams Free personale: i download dalla raccolta file non sono supportati"
   personal_link_download_unavailable: "Non ancora disponibile in Teams Free personale: questo collegamento al file non può essere scaricato"
+search_page:
+  all: "Tutti"
+  channel: "Canale"
+  clear_all: "Cancella tutto"
+  in: "In"
+  messages: "Messaggi"
+  more_channels: "Altri canali"
+  more_files: "Altri file"
+  more_group_chats: "Altre chat di gruppo"
+  more_messages: "Altri messaggi"
+  more_people: "Altre persone"
+  no_results: "Impossibile trovare risultati per '%{term}'"
+  person: "Persona"
+  type: "Tipo"
 settings:
   search:
     no_results: Nessuna impostazione trovata
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: Vai alla casella di composizione
     go_to_next_unread_conversation: Vai alla conversazione non letta successiva
     go_to_previous_unread_conversation: Vai alla conversazione non letta precedente
+    go_to_search: "Vai alla ricerca"
     hang_up_or_leave: Riaggancia o abbandona
     heading_1: Titolo 1
     heading_2: Titolo 2
@@ -2749,9 +2764,11 @@ switcher:
   group_people: Persone
   group_recent_messages: "Messaggi recenti"
   group_suggestions: "Suggerimenti"
+  hint_all_results: "Premi {key} per visualizzare tutti i risultati"
   hint_close: Esc per chiudere
   hint_open: Invio per aprire
   hint_select: Frecce per selezionare
+  more_messages_for: "Visualizza altri messaggi per"
   placeholder: "Ricerca persone, messaggi, file e altro"
   unknown_sender: Sconosciuto
 team_page:

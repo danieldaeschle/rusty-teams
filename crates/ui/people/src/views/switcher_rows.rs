@@ -5,6 +5,7 @@ use crate::i18n::tr;
 
 use super::switcher::{Candidate, MessageResult, SwitcherEvent};
 use super::switcher_server::PersonResult;
+use state::search_page::SearchTab;
 
 /// One result of the switcher.
 #[derive(Clone)]
@@ -14,6 +15,7 @@ pub enum Row {
     Conversation(Candidate),
     Person(PersonResult),
     Message(MessageResult),
+    MoreMessages(String),
     File(FileResult),
 }
 
@@ -71,14 +73,21 @@ impl Row {
             Self::Conversation(_) => "switch",
             Self::Person(_) => "switch-person",
             Self::Message(_) => "switch-message",
+            Self::MoreMessages(_) => "switch-more",
             Self::File(_) => "switch-file",
         }
     }
 
-    /// None for a recent search, which goes into the search field instead.
-    pub fn pick_event(&self) -> Option<SwitcherEvent> {
-        Some(match self {
-            Self::RecentSearch(_) => return None,
+    pub fn pick_event(&self) -> SwitcherEvent {
+        match self {
+            Self::RecentSearch(query) => SwitcherEvent::ShowResults {
+                query: query.clone(),
+                tab: SearchTab::All,
+            },
+            Self::MoreMessages(query) => SwitcherEvent::ShowResults {
+                query: query.clone(),
+                tab: SearchTab::Messages,
+            },
             Self::FindInConversation(_) => SwitcherEvent::FindInConversation,
             Self::Conversation(candidate) => SwitcherEvent::Pick(candidate.selection.clone()),
             Self::Person(person) => SwitcherEvent::PickPerson {
@@ -86,7 +95,7 @@ impl Row {
             },
             Self::Message(message) => SwitcherEvent::PickMessage(message.jump.clone()),
             Self::File(file) => SwitcherEvent::OpenLink(file.url.clone()),
-        })
+        }
     }
 
     fn is_same(&self, other: &Self) -> bool {
@@ -96,6 +105,7 @@ impl Row {
             (Self::Conversation(one), Self::Conversation(two)) => one.selection == two.selection,
             (Self::Person(one), Self::Person(two)) => one.user_id == two.user_id,
             (Self::Message(one), Self::Message(two)) => one.key() == two.key(),
+            (Self::MoreMessages(_), Self::MoreMessages(_)) => true,
             (Self::File(one), Self::File(two)) => one.url == two.url,
             _ => false,
         }

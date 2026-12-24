@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui_kit::component::{WindowExt as _, elevation, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::actions::{NewChat, OpenSwitcher, ReplyToHovered, ToggleCallMute};
+use super::actions::{NewChat, OpenSearch, OpenSwitcher, ReplyToHovered, ToggleCallMute};
 use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
 use super::app_hooks::{AppHooks, UserInputHandle};
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
@@ -30,6 +30,7 @@ use super::notice_toast::NoticeToasts;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
+use super::search_page::SearchPageView;
 use super::shortcuts::{
     ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
     FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, HangUpCall,
@@ -44,8 +45,8 @@ use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
 use super::splash::{self, Phase, Splash, StartupFacts};
 use super::status_menu::{own_status_button, settings_more_button};
 use super::status_message_dialog::{StatusMessageDialog, StatusMessageDialogEvent};
-use super::switcher::{Switcher, SwitcherEvent, candidates_from};
-use super::title_bar::{mode_label, render_title_bar, update_button};
+use super::switcher::{Goal, Switcher, SwitcherEvent, candidates_from};
+use super::title_bar::{TitleSearch, mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
@@ -301,6 +302,7 @@ pub struct AppShell {
     calendar: Entity<CalendarView>,
     quick_pane: Entity<QuickViewPane>,
     manage_team_page: Entity<ManageTeamPage>,
+    search_page: Entity<SearchPageView>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
     calls_shown: bool,
@@ -475,6 +477,13 @@ impl AppShell {
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
         let quick_pane = cx.new(|cx| QuickViewPane::new(state.clone(), activity.clone(), cx));
         let manage_team_page = cx.new(|cx| ManageTeamPage::new(state.clone(), window, cx));
+        let search_page = cx.new(|cx| SearchPageView::new(state.clone(), cx));
+        cx.subscribe_in(
+            &search_page,
+            window,
+            |this, _, event: &SwitcherEvent, window, cx| this.on_search_event(event, window, cx),
+        )
+        .detach();
         let calls_page = cx.new(|cx| CallsPage::new(state.clone(), window, cx));
         let agents_panel = crate::agents::runs_handle(cx)
             .map(|runs| cx.new(|cx| crate::agents::AgentsPanel::new(runs, cx)));
@@ -706,6 +715,7 @@ impl AppShell {
             calendar,
             quick_pane,
             manage_team_page,
+            search_page,
             calls_page,
             calendar_shown: false,
             calls_shown: false,
@@ -823,7 +833,7 @@ impl AppShell {
             });
         }
         if let Some(query) = switcher_query {
-            shell.toggle_switcher(&query, window, cx);
+            shell.toggle_switcher(&query, Goal::AllResults, window, cx);
         }
         if composer_text.is_some() || reply_to_last {
             cx.defer_in(window, move |this, window, cx| {
@@ -1192,13 +1202,22 @@ impl AppShell {
         let covered = covers_conversation(self.sidebar.read(cx).tab())
             || state.quick_view.is_some()
             || state.manage_team.is_some()
+            || state.search_page.is_some()
             || state.new_chat;
         state.selection.clone().filter(|_| !covered)
+    }
+
+    /// The search field of the title bar, with the text of the results on screen.
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.state.read(cx).search_page.as_ref();
+        let query = page.map_or_else(String::new, |page| page.query.clone());
+        self.toggle_switcher(&query, Goal::AllResults, window, cx);
     }
 
     fn toggle_switcher(
         &mut self,
         initial_query: &str,
+        goal: Goal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1217,6 +1236,7 @@ impl AppShell {
                 candidates,
                 initial_query,
                 open_conversation,
+                goal,
                 window,
                 cx,
             )
@@ -1224,36 +1244,48 @@ impl AppShell {
         cx.subscribe_in(
             &switcher,
             window,
-            |this, _, event: &SwitcherEvent, window, cx| {
-                match event {
-                    SwitcherEvent::Pick(selection) => {
-                        let selection = selection.clone();
-                        this.state
-                            .update(cx, |state, cx| state.select(selection, cx));
-                    }
-                    SwitcherEvent::PickMessage(jump) => {
-                        this.state
-                            .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
-                    }
-                    SwitcherEvent::PickPerson { user_id } => {
-                        let user_id = user_id.clone();
-                        this.state
-                            .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
-                    }
-                    SwitcherEvent::OpenLink(link) => app_base::open_link::open_url(cx, link),
-                    SwitcherEvent::FindInConversation | SwitcherEvent::Close => {}
-                }
-                this.switcher = None;
-                this.restore_focus(window, cx);
-                if matches!(event, SwitcherEvent::FindInConversation) {
-                    this.conversation
-                        .update(cx, |conversation, cx| conversation.open_find(window, cx));
-                }
-                cx.notify();
-            },
+            |this, _, event: &SwitcherEvent, window, cx| this.on_search_event(event, window, cx),
         )
         .detach();
         self.switcher = Some(switcher);
+        cx.notify();
+    }
+
+    /// What a pick in the search field or on the results page opens.
+    fn on_search_event(
+        &mut self,
+        event: &SwitcherEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SwitcherEvent::Pick(selection) => {
+                let selection = selection.clone();
+                self.state
+                    .update(cx, |state, cx| state.select(selection, cx));
+            }
+            SwitcherEvent::PickMessage(jump) => {
+                self.state
+                    .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
+            }
+            SwitcherEvent::PickPerson { user_id } => {
+                let user_id = user_id.clone();
+                self.state
+                    .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
+            }
+            SwitcherEvent::ShowResults { query, tab } => {
+                self.state
+                    .update(cx, |state, cx| state.open_search_page(query, *tab, cx));
+            }
+            SwitcherEvent::OpenLink(link) => app_base::open_link::open_url(cx, link),
+            SwitcherEvent::FindInConversation | SwitcherEvent::Close => {}
+        }
+        self.switcher = None;
+        self.restore_focus(window, cx);
+        if matches!(event, SwitcherEvent::FindInConversation) {
+            self.conversation
+                .update(cx, |conversation, cx| conversation.open_find(window, cx));
+        }
         cx.notify();
     }
 
@@ -1538,7 +1570,9 @@ impl AppShell {
     /// A quick view or a team page hides the conversation and a file picker left open in it.
     fn shows_cloud_picker(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
-        let hides_conversation = state.quick_view.is_some() || state.manage_team.is_some();
+        let hides_conversation = state.quick_view.is_some()
+            || state.manage_team.is_some()
+            || state.search_page.is_some();
         !hides_conversation && self.conversation.read(cx).picks_cloud_files(cx)
     }
 
@@ -1702,6 +1736,7 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
+        search_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1739,6 +1774,11 @@ impl AppShell {
                     }),
             )
             .child(match () {
+                _ if search_open => self
+                    .search_page
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .into_any_element(),
                 _ if calls_open => self
                     .calls_page
                     .clone()
@@ -1842,17 +1882,18 @@ impl Render for AppShell {
         let chats_tab = self.sidebar.read(cx).tab() == SidebarTab::Chats;
         let calls_tab = self.sidebar.read(cx).tab() == SidebarTab::Calls;
         let splash = self.render_splash(window, cx);
-        let calendar_open = calendar_tab;
-        let calls_open = calls_tab;
-        let show_sidebar = !calendar_open && !calls_open;
+        let search_open = self.state.read(cx).search_page.is_some();
+        let calendar_open = calendar_tab && !search_open;
+        let calls_open = calls_tab && !search_open;
+        let show_sidebar = !calendar_open && !calls_open && !search_open;
         let quick_view_open = chats_tab && self.state.read(cx).quick_view.is_some();
         let manage_team_open =
             !calendar_tab && !calls_tab && self.state.read(cx).manage_team.is_some();
         self.sync_shown(
             calendar_open,
             calls_open,
-            calendar_open || calls_open || quick_view_open || manage_team_open,
-            calendar_open || calls_open || manage_team_open || !quick_view_open,
+            calendar_open || calls_open || quick_view_open || manage_team_open || search_open,
+            calendar_open || calls_open || manage_team_open || search_open || !quick_view_open,
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
@@ -1918,6 +1959,7 @@ impl Render for AppShell {
                 )
             })
             .collect();
+        let search_query = state.search_page.as_ref().map(|page| page.query.clone());
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
@@ -1938,7 +1980,10 @@ impl Render for AppShell {
             ]
             .into_iter()
             .flatten(),
-            cx.listener(|this, _, window, cx| this.toggle_switcher("", window, cx)),
+            TitleSearch {
+                query: search_query,
+                on_open: Box::new(cx.listener(|this, _, window, cx| this.open_search(window, cx))),
+            },
             cx.listener(|this, _, window, cx| {
                 if this.may_close(window, cx) {
                     window.remove_window();
@@ -1961,8 +2006,9 @@ impl Render for AppShell {
         ));
         let shell = on_share_view_keys(shell, &self.state);
         self.team_keys(shell, cx)
+            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
-                this.toggle_switcher("", window, cx);
+                this.toggle_switcher("", Goal::FirstResult, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewChat, window, cx| {
                 this.close_lightbox(window, cx);
@@ -2181,6 +2227,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            search_open,
                             window,
                             cx,
                         ),

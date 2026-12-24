@@ -43,6 +43,20 @@ notice:
   personal_reaction_unavailable: "個人用 Teams Free ではまだ使えません: リアクションは送信されませんでした"
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
+search_page:
+  all: "すべて"
+  channel: "チャネル"
+  clear_all: "すべてクリア"
+  in: "範囲"
+  messages: "メッセージ"
+  more_channels: "その他のチャネル"
+  more_files: "その他のファイル"
+  more_group_chats: "その他のグループ チャット"
+  more_messages: "その他のメッセージ"
+  more_people: "その他のユーザー"
+  no_results: "「%{term}」に該当する結果は見つかりませんでした"
+  person: "ユーザー"
+  type: "種類"
 settings:
   search:
     no_results: 設定が見つかりません
@@ -1440,6 +1454,7 @@ shortcuts:
     go_to_compose_box: "作成ボックスに移動"
     go_to_next_unread_conversation: "次の未読の会話に移動"
     go_to_previous_unread_conversation: "前の未読の会話に移動"
+    go_to_search: "検索に移動"
     hang_up_or_leave: "通話を切る、または退出"
     heading_1: "見出し 1"
     heading_2: "見出し 2"
@@ -2532,9 +2547,11 @@ switcher:
   group_people: "ユーザー"
   group_recent_messages: "最近のメッセージ"
   group_suggestions: "候補"
+  hint_all_results: "{key} キーを押してすべての結果を表示します"
   hint_close: "Esc で閉じる"
   hint_open: "Enter で開く"
   hint_select: "矢印キーで選択"
+  more_messages_for: "その他のメッセージを見る"
   placeholder: "ユーザー、メッセージ、ファイルなどを検索します"
   unknown_sender: "不明"
 team_page:

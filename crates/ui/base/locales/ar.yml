@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "غير متاح على Teams Free الشخصي بعد: يمكن إرسال رسائل المحادثة العادية فقط"
   personal_library_download_unavailable: "غير متاح على Teams Free الشخصي بعد: تنزيل ملفات المكتبة غير مدعوم"
   personal_link_download_unavailable: "غير متاح على Teams Free الشخصي بعد: لا يمكن تنزيل رابط هذا الملف"
+search_page:
+  all: "الكل"
+  channel: "قناة"
+  clear_all: "إلغاء تحديد الكل"
+  in: "في"
+  messages: "الرسائل"
+  more_channels: "مزيد من القنوات"
+  more_files: "الملفات الإضافية"
+  more_group_chats: "المزيد من الدردشات الجماعية"
+  more_messages: "الرسائل الإضافية"
+  more_people: "مزيد من الأشخاص"
+  no_results: "تعذر العثور على أي نتائج لـ '%{term}'"
+  person: "شخص"
+  type: "النوع"
 settings:
   search:
     no_results: لم يتم العثور على أي إعدادات
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: "الانتقال إلى مربع التحرير"
     go_to_next_unread_conversation: "الانتقال إلى المحادثة غير المقروءة التالية"
     go_to_previous_unread_conversation: "الانتقال إلى المحادثة غير المقروءة السابقة"
+    go_to_search: "الانتقال إلى البحث"
     hang_up_or_leave: "إنهاء المكالمة أو المغادرة"
     heading_1: "عنوان 1"
     heading_2: "عنوان 2"
@@ -2749,9 +2764,11 @@ switcher:
   group_people: "أشخاص"
   group_recent_messages: "الرسائل الأخيرة"
   group_suggestions: "الاقتراحات"
+  hint_all_results: "اضغط على {key} لعرض كل النتائج"
   hint_close: "Esc للإغلاق"
   hint_open: "Enter للفتح"
   hint_select: "الأسهم للاختيار"
+  more_messages_for: "عرض المزيد من الرسائل لـ"
   placeholder: "البحث عن الأشخاص والرسائل والملفات والمزيد"
   unknown_sender: "غير معروف"
 team_page:

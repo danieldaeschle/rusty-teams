@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
   personal_library_download_unavailable: "Ainda não disponível no Teams Free pessoal: não há suporte para baixar arquivos da biblioteca"
   personal_link_download_unavailable: "Ainda não disponível no Teams Free pessoal: não é possível baixar o arquivo deste link"
+search_page:
+  all: "Todas"
+  channel: "Canal"
+  clear_all: "Limpar tudo"
+  in: "Em"
+  messages: "Mensagens"
+  more_channels: "Mais canais"
+  more_files: "Mais arquivos"
+  more_group_chats: "Mais chats em grupo"
+  more_messages: "Mais mensagens"
+  more_people: "Mais pessoas"
+  no_results: "Não foi possível encontrar resultados para '%{term}'"
+  person: "Pessoa"
+  type: "Tipo"
 settings:
   search:
     no_results: Nenhuma configuração encontrada
@@ -1586,6 +1600,7 @@ shortcuts:
     go_to_compose_box: "Ir para a caixa de composição"
     go_to_next_unread_conversation: "Ir para a próxima conversa não lida"
     go_to_previous_unread_conversation: "Ir para a conversa não lida anterior"
+    go_to_search: "Ir para a pesquisa"
     hang_up_or_leave: "Desligar ou sair"
     heading_1: "Título 1"
     heading_2: "Título 2"
@@ -2749,9 +2764,11 @@ switcher:
   group_people: "Pessoas"
   group_recent_messages: "Mensagens recentes"
   group_suggestions: "Sugestões"
+  hint_all_results: "Pressione {key} para exibir todos os resultados"
   hint_close: "Esc para fechar"
   hint_open: "Enter para abrir"
   hint_select: "Setas para selecionar"
+  more_messages_for: "Ver mais mensagens para"
   placeholder: "Procure pessoas, mensagens, arquivos e muito mais"
   unknown_sender: "Desconhecido"
 team_page:
