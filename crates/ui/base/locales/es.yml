@@ -29,6 +29,16 @@ common:
   settings: Configuración
   open: Abrir
   quit: Salir
+  upload: Cargar
+  copy: Copiar
+  open_link: Abrir enlace
+  copy_link: Copiar enlace
+  open_in: Abrir en
+  open_in_app: Abrir en la aplicación de escritorio
+  open_in_browser: Abrir en el navegador
+  preview: Vista previa
+  search: Buscar
+  unknown: Desconocido
 notice:
   generic_detail: "Algo ha ido mal: %{detail}"
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
