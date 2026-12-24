@@ -2886,7 +2886,7 @@ agent_run:
   feedback_in_terminal: "Ta sesja jest otwarta w terminalu, więc aplikacja nie wysłała próśb o zmiany. Przekaż je agentowi w terminalu albo napisz wiadomość samodzielnie."
   feedback_outdated: "Wersja robocza nie czeka już na żądane zmiany, więc aplikacja niczego nie wysłała."
   wakeup_outdated: "Wznowienie zostało w międzyczasie anulowane lub zastąpione, więc aplikacja niczego nie wysłała."
-  wakeup_not_saved: "Nie wysłano - aplikacja nie mogła zapisać tego uruchomienia, więc nie obudziła agenta. Ponów próbę."
+  run_not_saved: "Nie wysłano - aplikacja nie mogła zapisać tego uruchomienia, więc nie uruchomiła agenta. Ponów próbę."
   retry_in_terminal: "Ta sesja jest otwarta w terminalu, więc aplikacja nie ponowiła uruchomienia. Kontynuuj w terminalu albo zamknij go i wyślij stąd wiadomość do sesji."
   waiting_not_sent: "Nie wysłano - ta sesja może być otwarta w terminalu. Upewnij się, że nie jest, a potem ponów próbę."
   resuming: "Sesja zakończona - wznawianie"

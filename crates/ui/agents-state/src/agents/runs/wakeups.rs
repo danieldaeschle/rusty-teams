@@ -1420,7 +1420,9 @@ impl AgentRuns {
 
     /// Saves the runs, and in the same step the wakeup `run_id` brings its agent, if it brings one:
     /// apart from those still ahead. When that fails, the agent must not start, as the next start
-    /// of the app would wake it again: the outcome to end the run with is given then.
+    /// of the app would wake it again: the outcome to end the run with is given then. So it is for
+    /// an ACP agent with the Teams tools: saved as still waiting, its run would start again, and
+    /// could write to Teams a second time (`may_have_acted`).
     pub(super) fn persist_carried(
         &mut self,
         run_id: u64,
@@ -1433,11 +1435,15 @@ impl AgentRuns {
         });
         self.held_outdated |= carries;
         self.persist(cx);
-        if !carries || !self.held_outdated {
+        let may_write = self.get(run_id).is_some_and(|run| {
+            let launched_as = run.launched_as.as_ref();
+            launched_as.is_some_and(|launched_as| launched_as.acp && launched_as.teams_mcp)
+        });
+        if !(carries && self.held_outdated || may_write && self.progress_unsaved) {
             return Ok(());
         }
         self.ensure_ticking(cx);
-        Err(failed_outcome(tr("agent_run.wakeup_not_saved")))
+        Err(failed_outcome(tr("agent_run.run_not_saved")))
     }
 
     /// The session is still in a terminal, and has a run left to continue it.

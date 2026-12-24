@@ -1400,7 +1400,9 @@ impl AgentRuns {
         }
     }
 
+    /// What the store refuses is tried again with the ticks (`progress_unsaved`).
     fn persist(&mut self, cx: &App) {
+        let mut saved = false;
         if self.rename_unsaved {
             self.save_renamed_runs(cx);
         }
@@ -1412,14 +1414,14 @@ impl AgentRuns {
                     wakeups::forget_unread(&mut self.runs);
                 }
             }
-            self.save_runs(cx);
+            saved = self.save_runs(cx);
         }
         if self.in_terminal_unsaved {
             self.save_terminals(cx);
         }
         mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         self.progress_saved_at = Some(Instant::now());
-        self.progress_unsaved = false;
+        self.progress_unsaved = !saved;
     }
 
     fn persist_progress(&mut self, cx: &App) {
@@ -2473,7 +2475,8 @@ impl AgentRuns {
     }
 
     fn saves_unfinished(&self) -> bool {
-        self.in_terminal_unsaved
+        self.progress_unsaved
+            || self.in_terminal_unsaved
             || self.rename_unsaved
             || self.rename_unstored
             || (self.held_outdated && self.wakeups_unread.is_none())
@@ -2489,7 +2492,7 @@ impl AgentRuns {
                 cx.background_executor().timer(TICK).await;
                 let keep_going = this
                     .update(cx, |runs, cx| {
-                        if runs.progress_unsaved || runs.saves_unfinished() {
+                        if runs.saves_unfinished() {
                             runs.persist_progress(cx);
                         }
                         runs.ticking = runs.needs_ticks();
@@ -5301,7 +5304,7 @@ pub(super) mod tests {
                      BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
                 );
                 runs.fire(&wakeup, cx);
-                let not_saved = tr("agent_run.wakeup_not_saved");
+                let not_saved = tr("agent_run.run_not_saved");
                 assert_eq!(runs.get(2).unwrap().current_step, not_saved);
                 // Kept for Retry, and saved for a start of the app that knows nothing of the run.
                 assert_eq!(runs.woke_for.get(&2), Some(&wakeup));
@@ -5316,6 +5319,98 @@ pub(super) mod tests {
             let step = &runs.read(cx).get(3).unwrap().current_step;
             assert!(step.contains("definitely-not-a-program"), "{step}");
         });
+    }
+
+    /// A session the user goes on with over ACP, with the Teams tools: saved as still waiting, the
+    /// run would start once more after a restart and could write a second time.
+    #[gpui_kit::test]
+    fn an_acp_agent_with_teams_tools_does_not_start_while_its_run_cannot_be_saved(
+        cx: &mut TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let sql = |sql: &str| {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch(sql).unwrap();
+        };
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            let runs = cx.new(|cx| AgentRuns::new(app, cx));
+            runs.update(cx, |runs, cx| {
+                let starting = |id, teams_mcp| AgentRun {
+                    state: RunState::Running,
+                    unaccepted_prompt: Some("What is new?".to_owned()),
+                    ..acp_run(id, teams_mcp, Some("native-1"))
+                };
+                runs.runs = vec![starting(1, true), starting(2, false)];
+                sql(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON meta WHEN NEW.key = 'agents.runs'
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+                );
+                let refused = runs.persist_carried(1, cx).unwrap_err();
+                let not_saved = super::failed_outcome(tr("agent_run.run_not_saved"));
+                assert_eq!(refused, not_saved);
+                // Nothing it does can be repeated in Teams.
+                assert_eq!(runs.persist_carried(2, cx), Ok(()));
+                sql("DROP TRIGGER refuse;");
+                assert_eq!(runs.persist_carried(1, cx), Ok(()));
+            })
+        });
+    }
+
+    /// The app may end while the last write of the agent is still being handled. The turn is over
+    /// by then, and that has to be known also when the store refused it at first.
+    #[gpui_kit::test]
+    fn the_outcome_of_an_agent_is_saved_once_the_store_takes_it(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let sql = |sql: &str| {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch(sql).unwrap();
+        };
+        let runs = cx.update(|cx| {
+            crate::agent_api::init(store.clone(), false, cx);
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            cx.new(|cx| AgentRuns::new(app, cx))
+        });
+        let saved = || run_store::load_runs(&store)[0].ended_with.is_some();
+        let write = cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs = vec![AgentRun {
+                    state: RunState::Running,
+                    ..finished_run(1)
+                }];
+                runs.persist(cx);
+                runs.ensure_ticking(cx);
+                let write = crate::agent_api::begin_write("session-1", cx);
+                sql(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON meta WHEN NEW.key = 'agents.runs'
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+                );
+                let answered = agents::RunOutcome {
+                    status: agents::RunStatus::Completed {
+                        final_text: "Done.".to_owned(),
+                    },
+                    exit_code: Some(0),
+                    stop_unconfirmed: false,
+                };
+                drop(runs.agent_ended(1, Some(answered), cx));
+                write
+            })
+        });
+        for refused in [true, false] {
+            if !refused {
+                sql("DROP TRIGGER refuse;");
+            }
+            cx.update(|cx| runs.update(cx, |runs, _| runs.progress_saved_at = None));
+            cx.executor().advance_clock(super::TICK);
+            cx.run_until_parked();
+            assert_eq!(saved(), !refused);
+            cx.update(|cx| assert_eq!(runs.read(cx).progress_unsaved, refused));
+        }
+        drop(write);
     }
 
     #[gpui_kit::test]

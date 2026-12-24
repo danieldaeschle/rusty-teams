@@ -213,6 +213,18 @@ fn acp_locations_within_root(tool_call: &Value, root: &str) -> bool {
             return false;
         }
     }
+    // The file a diff changes, which the locations need not name.
+    let diffs = tool_call.get("content").and_then(Value::as_array);
+    for diff in diffs
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "diff")
+    {
+        let path = diff.get("path").and_then(Value::as_str);
+        if !path.is_some_and(|path| is_path_inside_root(path, root)) {
+            return false;
+        }
+    }
     if let Some(raw_input) = tool_call.get("rawInput").and_then(Value::as_object) {
         for key in PATH_KEYS {
             if let Some(path) = raw_input.get(key).and_then(Value::as_str)
@@ -563,6 +575,30 @@ mod tests {
         // With the blank in front, this is a path below whatever folder the agent is in.
         for altered in [format!(" {file}"), format!("{file} "), format!("\t{file}")] {
             assert!(!is_path_inside_root(&altered, &root), "{altered:?}");
+        }
+    }
+
+    #[test]
+    fn a_diff_outside_the_workspace_is_refused_beside_a_location_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let inside = dir.path().join("a.rs").to_string_lossy().into_owned();
+        let outside = std::env::temp_dir().join("b.rs");
+        let outside = outside.to_string_lossy().into_owned();
+        let build = AcpPermissionPolicy::ActionBuild;
+        for (path, expected) in [
+            (json!(inside), true),
+            (json!(outside), false),
+            (json!(null), false),
+        ] {
+            let call = json!({
+                "kind": "edit",
+                "title": "Edit a.rs",
+                "locations": [{ "path": inside }],
+                "content": [{ "type": "diff", "path": path }],
+            });
+            let allowed = is_allowed_acp_tool_call_for(&call, build, Some(&root), false);
+            assert_eq!(allowed, expected, "{call}");
         }
     }
 

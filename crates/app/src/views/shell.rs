@@ -816,7 +816,13 @@ impl AppShell {
             async {}
         })
         .detach();
-        cx.on_release(|this, cx| this.save_last_view(cx)).detach();
+        cx.on_release(|this, cx| {
+            this.save_last_view(cx);
+            // Nobody can stop an agent that goes on in a chat no longer shown.
+            this.conversation
+                .update(cx, |view, cx| view.dispose_agents_chat(cx));
+        })
+        .detach();
         shell
             .state
             .update(cx, |state, cx| state.refresh_connection_banner(cx));
@@ -1560,6 +1566,11 @@ impl AppShell {
                 }
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn conversation(&self) -> Entity<ConversationView> {
+        self.conversation.clone()
     }
 
     pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

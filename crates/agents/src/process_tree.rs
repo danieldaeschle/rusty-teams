@@ -89,7 +89,9 @@ const END_GROUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Kills the process group `$1` whose leader is gone, and waits until nothing of it runs.
 ///
 /// The system gives the leader's id to a new process only once the group is empty, so a process
-/// that has the id now means nothing is left, and its group is not touched. `-s`, not `-9` or
+/// that has the id now means nothing is left, and its group is not touched. What stays possible:
+/// the group empties, its id goes to another program that leads a group, and that leader exits
+/// before the check while its group goes on. `-s`, not `-9` or
 /// `-0`: dash takes no `--` after those. What is left is told by `left`
 /// (`crate::invocation::GROUP_LEFT_FUNCTION`), put before the script.
 #[cfg(unix)]

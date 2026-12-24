@@ -2291,6 +2291,17 @@ impl ConversationView {
         )
     }
 
+    /// Without listing the models of its agent, which the tests of the app cannot wait for.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_agents_chat_open(&mut self) {
+        self.agents_chat.open = true;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_agents_chat_open(&self) -> bool {
+        self.agents_chat.open
+    }
+
     pub(super) fn toggle_agents_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.agents_chat.open = !self.agents_chat.open;
         if self.agents_chat.open {
