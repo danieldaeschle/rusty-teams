@@ -98,6 +98,8 @@ pub struct EventOptions {
     pub private: bool,
     /// The last day of a series. `None` goes on without an end.
     pub repeat_until: Option<NaiveDate>,
+    /// IANA name of the zone the user picked for the times, `None` for their own.
+    pub picked_zone: Option<String>,
 }
 
 impl Default for EventOptions {
@@ -109,6 +111,7 @@ impl Default for EventOptions {
             categories: Vec::new(),
             private: false,
             repeat_until: None,
+            picked_zone: None,
         }
     }
 }

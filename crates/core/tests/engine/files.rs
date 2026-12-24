@@ -380,6 +380,21 @@ async fn download_rejects_a_short_chunk() {
     assert!(result.is_err());
 }
 #[tokio::test]
+async fn a_file_over_the_limit_is_refused_before_it_is_fetched() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let size = 2 * graph::DOWNLOAD_CHUNK_BYTES + 3;
+    let url = "https://files.example/doc";
+    let refused = engine.download_file_up_to(url, size - 1, |_| Ok(())).await;
+    assert!(matches!(
+        refused,
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::FileTooLarge
+    ));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("range")));
+    let shared = engine.download_file_up_to(url, size, |_| Ok(())).await;
+    assert_eq!(shared.unwrap().size, size);
+}
+#[tokio::test]
 async fn download_stops_when_the_writer_fails() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;

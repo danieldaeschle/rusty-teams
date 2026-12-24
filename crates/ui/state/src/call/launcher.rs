@@ -14,7 +14,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{Invitee, MeetingDraft, attendee_for, without_required};
+use super::schedule::{Invitee, MeetingDraft, attendee_for, invite_once};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -513,8 +513,8 @@ impl CallLauncher {
             };
             attendees.push(attendee_for(invitee, looked_up)?);
         }
-        let optional_attendees = attendees.split_off(draft.people.len());
-        let optional_attendees = without_required(optional_attendees, &attendees);
+        let mut optional_attendees = attendees.split_off(draft.people.len());
+        invite_once(&mut attendees, &mut optional_attendees);
         Ok(chatsvc::NewEvent {
             subject: draft.subject,
             start: draft.start,

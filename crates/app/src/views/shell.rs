@@ -1387,6 +1387,16 @@ impl AppShell {
                 let browser = crate::external_browser::load(&self.state.read(cx).store);
                 crate::external_browser::open_url_for_browser(cx, &browser, link);
             }
+            SwitcherEvent::OpenMeeting { start, subject } => {
+                let subjects = vec![subject.clone()];
+                app_calendar_state::calendar(&self.state, cx).update(cx, |calendar, cx| {
+                    calendar.show_calendar_event(*start, subjects, cx)
+                });
+                self.state
+                    .update(cx, |state, cx| state.close_search_page(cx));
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
+            }
             SwitcherEvent::FindInConversation | SwitcherEvent::Close => {}
         }
         let opens_conversation = matches!(

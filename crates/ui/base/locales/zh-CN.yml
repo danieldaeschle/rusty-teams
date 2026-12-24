@@ -60,6 +60,7 @@ search_page:
   more_channels: "更多频道"
   more_files: "更多文件"
   more_group_chats: "更多群组聊天"
+  more_meetings: "更多会议"
   more_messages: "更多消息"
   more_people: "更多人员"
   no_results: "找不到 '%{term}' 的任何结果"
@@ -764,6 +765,16 @@ calls:
     call_back: "回拨"
     open_chat: "打开聊天"
     remove_speed_dial: "从快速拨号中移除"
+  share:
+    entire_screen: "整个屏幕"
+    windows: "窗口"
+    screen_n: "屏幕 %{n}"
+    preview: "预览"
+    options: "共享选项"
+    grid_view: "网格视图"
+    list_view: "列表视图"
+    minimize_preview: "缩小预览"
+    expand_preview: "展开预览"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -777,9 +788,7 @@ calls:
     open_chat: 打开聊天
     close_chat: 关闭聊天
     share_entire_screen: 共享整个屏幕
-    share_screen_n: "共享屏幕 %{n}"
     share_window: 共享窗口
-    share_window_ellipsis: 共享窗口…
     computer_sound_on: 计算机声音已开启
     computer_sound_off: 计算机声音已关闭
     sharing_label: "你正在共享：%{label}"
@@ -794,7 +803,7 @@ calls:
     no_windows: 未找到窗口
     lobby_waiting: 正在大厅中等待…
     include_computer_sound: 包括计算机声音
-    optimize_motion: 针对动态画面进行优化
+    optimize_motion: "针对视频播放进行优化"
     show_me_over_content: 在共享内容上显示我
     camera_on_first: 请先开启摄像头
     noise_suppression: 噪音抑制
@@ -873,6 +882,7 @@ calls:
     rooms_none: "未找到会议室。你仍可输入位置。"
     room_available: "可用"
     room_unavailable: "不可用"
+    you_unavailable: "你没有空"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
     optional_people: "可选与会者"
@@ -920,6 +930,7 @@ calls:
     repeat_no_end: "无结束日期"
     err_repeat_until: "系列不能在第一次会议之前结束。"
     scheduler: "日程安排"
+    time_zone: "时区"
     back_to_form: "返回"
     required_people: "必需与会者"
     availability: "可用性"
@@ -2827,6 +2838,7 @@ switcher:
   group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
   group_files: "文件"
   group_group_chats: "群组聊天"
+  group_meetings: "会议"
   group_people: "人员"
   group_recent_messages: "最近的消息"
   group_suggestions: "建议"

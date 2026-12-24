@@ -524,9 +524,7 @@ calls:
     open_chat: Abrir el chat
     close_chat: Cerrar el chat
     share_entire_screen: Compartir toda la pantalla
-    share_screen_n: "Compartir pantalla %{n}"
     share_window: Compartir una ventana
-    share_window_ellipsis: Compartir una ventana...
     computer_sound_on: Sonido del equipo activado
     computer_sound_off: Sonido del equipo desactivado
     sharing_label: "Estás compartiendo: %{label}"

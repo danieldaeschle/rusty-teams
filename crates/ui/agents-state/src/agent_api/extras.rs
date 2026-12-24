@@ -3,7 +3,7 @@ use mcp::{
     ReactionInfo,
 };
 use store::MessageRecord;
-use teams_core::MentionTarget;
+use teams_core::{FileCard, FileKind, MentionTarget};
 
 pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
     MessageExtras {
@@ -34,9 +34,10 @@ pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> Messa
                 _ => None,
             })
             .collect(),
-        files: teams_core::files(record)
+        files: attached_files(record)
             .into_iter()
-            .map(|file| FileInfo {
+            .map(|(file_id, file)| FileInfo {
+                file_id,
                 name: file.name,
                 size: file.size,
                 file_type: Some(file_type(file.kind).to_owned()),
@@ -68,6 +69,25 @@ pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> Messa
             })
             .collect(),
     }
+}
+
+/// The files of the message itself, not of an original it forwards, with the attachment id that
+/// `get_file` takes. A Loop component is a page and no file, so it has none.
+pub fn attached_files(record: &MessageRecord) -> Vec<(Option<String>, FileCard)> {
+    teams_core::attachments(record)
+        .iter()
+        .flat_map(|attachment| {
+            teams_core::files_from_attachments(std::slice::from_ref(attachment))
+                .into_iter()
+                .map(|file| {
+                    let file_id = attachment
+                        .id
+                        .clone()
+                        .filter(|_| file.kind != FileKind::Loop);
+                    (file_id, file)
+                })
+        })
+        .collect()
 }
 
 fn file_type(kind: teams_core::FileKind) -> &'static str {
@@ -174,6 +194,7 @@ mod tests {
         );
         assert_eq!(extras.files.len(), 1);
         assert_eq!(extras.files[0].name, "Plan.docx");
+        assert_eq!(extras.files[0].file_id.as_deref(), Some("F1"));
         assert_eq!(extras.files[0].file_type.as_deref(), Some("word"));
         assert_eq!(
             extras.quote,
@@ -190,6 +211,33 @@ mod tests {
                 url: "https://news.example.com/story".to_owned(),
                 title: Some("A story".to_owned())
             }]
+        );
+    }
+
+    #[test]
+    fn a_loop_component_is_listed_without_a_file_id() {
+        let message = MessageRecord {
+            attachments_json: r#"[
+                {"content_type":"application/vnd.microsoft.card.fluidEmbedCard","name":null,"url":null,"text":null,"id":"L1","content":"{\"componentUrl\":\"https://example.sharepoint.com/loop\"}"},
+                {"content_type":"reference","name":"a.pdf","url":"https://example.sharepoint.com/a.pdf","text":null,"id":"F1"},
+                {"content_type":"reference","name":"b.pdf","url":"https://example.sharepoint.com/b.pdf","text":null,"id":"F2"}
+            ]"#
+            .to_owned(),
+            ..record()
+        };
+        let files: Vec<_> = message_extras(&message, None)
+            .files
+            .into_iter()
+            .map(|file| (file.file_id, file.link))
+            .collect();
+        let link = |name: &str| format!("https://example.sharepoint.com/{name}");
+        assert_eq!(
+            files,
+            [
+                (None, link("loop")),
+                (Some("F1".to_owned()), link("a.pdf")),
+                (Some("F2".to_owned()), link("b.pdf")),
+            ]
         );
     }
 

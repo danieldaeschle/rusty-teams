@@ -60,6 +60,7 @@ search_page:
   more_channels: "More channels"
   more_files: "More files"
   more_group_chats: "More group chats"
+  more_meetings: "More meetings"
   more_messages: "More messages"
   more_people: "More people"
   no_results: "We couldn't find any results for '%{term}'"
@@ -764,6 +765,16 @@ calls:
     call_back: "Call back"
     open_chat: "Open chat"
     remove_speed_dial: "Remove from speed dial"
+  share:
+    entire_screen: "Entire screen"
+    windows: "Windows"
+    screen_n: "Screen %{n}"
+    preview: "Preview"
+    options: "Sharing options"
+    grid_view: "Grid view"
+    list_view: "List view"
+    minimize_preview: "Minimize preview"
+    expand_preview: "Expand preview"
   chrome:
     video_call: Video call
     audio_call: Audio call
@@ -777,9 +788,7 @@ calls:
     open_chat: Open the chat
     close_chat: Close the chat
     share_entire_screen: Share entire screen
-    share_screen_n: "Share screen %{n}"
     share_window: Share a window
-    share_window_ellipsis: Share a window...
     computer_sound_on: Computer sound on
     computer_sound_off: Computer sound off
     sharing_label: "You are sharing: %{label}"
@@ -794,7 +803,7 @@ calls:
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
-    optimize_motion: Optimize for motion
+    optimize_motion: "Optimize for playing video"
     show_me_over_content: Show me over my content
     camera_on_first: Turn your camera on first
     noise_suppression: Noise suppression
@@ -873,6 +882,7 @@ calls:
     rooms_none: "No rooms found. You can still type a location."
     room_available: "Available"
     room_unavailable: "Unavailable"
+    you_unavailable: "You are unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
     optional_people: "Optional attendees"
@@ -920,6 +930,7 @@ calls:
     repeat_no_end: "No end date"
     err_repeat_until: "The series cannot end before its first meeting."
     scheduler: "Scheduler"
+    time_zone: "Time zone"
     back_to_form: "Back"
     required_people: "Required attendees"
     availability: "Availability"
@@ -2827,6 +2838,7 @@ switcher:
   group_chat_with_member: "Group chat with %{name}, %{count} participants"
   group_files: "Files"
   group_group_chats: "Group chats"
+  group_meetings: "Meetings"
   group_people: "People"
   group_recent_messages: "Recent messages"
   group_suggestions: "Suggestions"

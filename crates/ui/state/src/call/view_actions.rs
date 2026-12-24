@@ -41,6 +41,14 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_call_share_as_list(&mut self, as_list: bool, cx: &mut Context<Self>) {
+        self.change_call_view(|view| view.share_as_list = as_list, cx);
+    }
+
+    pub fn set_call_share_preview_small(&mut self, small: bool, cx: &mut Context<Self>) {
+        self.change_call_view(|view| view.share_preview_small = small, cx);
+    }
+
     pub fn set_call_layout(&mut self, layout: CallLayout, cx: &mut Context<Self>) {
         self.change_call_view(|view| view.choose(layout), cx);
     }

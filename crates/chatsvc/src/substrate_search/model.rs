@@ -49,6 +49,7 @@ pub struct QueryResults {
     pub chats: ResultPage<SearchChat>,
     pub channels: ResultPage<SearchChannel>,
     pub files: ResultPage<SearchFile>,
+    pub events: ResultPage<SearchEvent>,
     pub search_terms: Vec<String>,
 }
 
@@ -333,6 +334,9 @@ pub fn parse_query_results(body: &Value) -> QueryResults {
                 "File" => fill(&mut results.files, &result_set, |result| {
                     file(&result.source)
                 }),
+                "Event" => fill(&mut results.events, &result_set, |result| {
+                    event(&result.source)
+                }),
                 _ => {}
             }
         }
@@ -560,13 +564,29 @@ fn file(value: &Value) -> Option<SearchFile> {
     })
 }
 
+/// Exchange also writes a time as an object, and without an offset, which is then UTC.
+fn event_time(value: &Value, key: &str) -> Option<DateTime<Utc>> {
+    time(value, key).or_else(|| {
+        let written = value.get(key)?;
+        let text = written
+            .get("DateTime")
+            .and_then(Value::as_str)
+            .or(written.as_str())?;
+        let naive = text.parse::<chrono::NaiveDateTime>().ok()?;
+        Some(naive.and_utc())
+    })
+}
+
 fn event(value: &Value) -> Option<SearchEvent> {
     Some(SearchEvent {
         reference_id: string(value, "ReferenceId"),
         subject: string(value, "Subject")?,
-        organizer_name: string(value, "OrganizerName"),
-        start: time(value, "Start"),
-        end: time(value, "End"),
+        organizer_name: string(value, "OrganizerName").or_else(|| {
+            let organizer = value.get("Organizer")?;
+            string(organizer.get("EmailAddress").unwrap_or(organizer), "Name")
+        }),
+        start: event_time(value, "Start"),
+        end: event_time(value, "End"),
         location: string(value, "Location"),
         teams_meeting_url: string(value, "SkypeTeamsMeetingUrl"),
         web_link: string(value, "WebLink"),
