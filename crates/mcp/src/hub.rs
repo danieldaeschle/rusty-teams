@@ -1840,41 +1840,91 @@ impl AgentHub {
             return None;
         }
         let writers = &writers_now(&state, writers);
-        let now = Instant::now();
-        let mut woke: Vec<String> = state
-            .revisions
-            .values()
-            .filter(|revision| {
-                revision
-                    .writer
-                    .as_ref()
-                    .is_some_and(|writer| writers.contains(writer))
-                    && !state
-                        .outcomes
-                        .listening(revision.writer.as_deref().unwrap_or_default(), now)
-            })
-            .map(|revision| revision.conversation_id.clone())
-            .collect();
-        state.outcomes.touch(writers, now);
+        let mut woke = note_listening(&mut state, writers);
+        let taken = self.take_outcomes_of(&mut state, writers, |_| true, readable, &mut woke);
+        drop(state);
+        self.tell_listening(woke);
+        Some(taken)
+    }
+
+    /// Notes that these writers called in, as [`AgentHub::take_readable_outcomes_if_live`] does,
+    /// but leaves what waits for them: only its proposals are returned.
+    pub fn waiting_outcomes_if_live(
+        &self,
+        credential: Option<&str>,
+        writers: &[String],
+        readable: impl Fn(&AgentPolicy, &str) -> bool,
+    ) -> Option<Vec<String>> {
+        let mut state = self.lock();
+        if !self.live(&state, credential) {
+            return None;
+        }
+        let writers = &writers_now(&state, writers);
+        let woke = note_listening(&mut state, writers);
         let policy = effective_policy(&state);
+        let waiting = state
+            .outcomes
+            .unseen()
+            .iter()
+            .filter(|outcome| {
+                outcome.belongs_to(writers)
+                    && may_have(outcome, &state.in_prompts, &policy, &readable)
+            })
+            .map(|outcome| outcome.proposal_id.clone())
+            .collect();
+        drop(state);
+        self.tell_listening(woke);
+        Some(waiting)
+    }
+
+    /// Takes the outcomes of `waiting` ([`AgentHub::waiting_outcomes_if_live`]) for an answer
+    /// whose events resolve the proposals `resolved`: those count as seen and are not taken too.
+    /// One step, so that a call whose `credential` was taken back leaves all of it (`None`).
+    pub fn take_waiting_outcomes_if_live(
+        &self,
+        credential: Option<&str>,
+        waiting: &[String],
+        resolved: &[&str],
+        writers: &[String],
+        readable: impl Fn(&AgentPolicy, &str) -> bool,
+    ) -> Option<Vec<UnseenOutcome>> {
+        let mut state = self.lock();
+        if !self.live(&state, credential) {
+            return None;
+        }
+        let writers = &writers_now(&state, writers);
+        let mut woke = self.forget_outcomes_of(&mut state, resolved, writers);
+        let wanted = |outcome: &UnseenOutcome| waiting.contains(&outcome.proposal_id);
+        let taken = self.take_outcomes_of(&mut state, writers, wanted, readable, &mut woke);
+        drop(state);
+        self.tell_listening(woke);
+        Some(taken)
+    }
+
+    /// Takes what `wanted` picks of the outcomes these writers may have, and counts the changes
+    /// asked for among them as delivered. Adds the conversations of those to `woke`.
+    fn take_outcomes_of(
+        &self,
+        state: &mut HubState,
+        writers: &[String],
+        wanted: impl Fn(&UnseenOutcome) -> bool,
+        readable: impl Fn(&AgentPolicy, &str) -> bool,
+        woke: &mut Vec<String>,
+    ) -> Vec<UnseenOutcome> {
+        let policy = effective_policy(state);
         let HubState {
             outcomes,
             in_prompts,
             ..
         } = &mut *state;
-        let visible = outcomes.take(writers, |outcome| {
-            let withheld = outcome.outcome == Outcome::RevisionRequested.state()
-                && in_prompt(in_prompts, &outcome.proposal_id);
-            !withheld
-                && policy.enabled
-                && policy.can_read_any_kind(&outcome.conversation_id)
-                && readable(&policy, &outcome.conversation_id)
+        let taken = outcomes.take(writers, |outcome| {
+            wanted(outcome) && may_have(outcome, in_prompts, &policy, &readable)
         });
-        if !visible.is_empty() {
-            self.save_outcomes(&state);
+        if !taken.is_empty() {
+            self.save_outcomes(state);
         }
         let mut delivered = false;
-        for outcome in &visible {
+        for outcome in &taken {
             if let Some(revision) =
                 state
                     .revisions
@@ -1889,13 +1939,15 @@ impl AgentHub {
             }
         }
         if delivered {
-            self.save_revisions(&state);
+            self.save_revisions(state);
         }
-        drop(state);
-        for conversation_id in woke {
+        taken
+    }
+
+    fn tell_listening(&self, conversation_ids: Vec<String>) {
+        for conversation_id in conversation_ids {
             let _ = self.ui.send(UiEvent::AgentListening { conversation_id });
         }
-        Some(visible)
     }
 
     /// Drops unseen outcomes without marking a waiting revision delivered. Used when a
@@ -1922,8 +1974,22 @@ impl AgentHub {
             return false;
         }
         let writers = &writers_now(&state, writers);
+        let woke = self.forget_outcomes_of(&mut state, proposal_ids, writers);
+        drop(state);
+        self.tell_listening(woke);
+        true
+    }
+
+    /// The outcomes of these proposals reached their writers another way: none is left, and the
+    /// changes asked for count as delivered. Returns the conversations of those.
+    fn forget_outcomes_of(
+        &self,
+        state: &mut HubState,
+        proposal_ids: &[&str],
+        writers: &[String],
+    ) -> Vec<String> {
         if state.outcomes.forget_seen(proposal_ids, writers) {
-            self.save_outcomes(&state);
+            self.save_outcomes(state);
         }
         let mut delivered = Vec::new();
         for revision in state.revisions.values_mut() {
@@ -1939,13 +2005,9 @@ impl AgentHub {
             }
         }
         if !delivered.is_empty() {
-            self.save_revisions(&state);
+            self.save_revisions(state);
         }
-        drop(state);
-        for conversation_id in delivered {
-            let _ = self.ui.send(UiEvent::AgentListening { conversation_id });
-        }
-        true
+        delivered
     }
 
     /// The prompt of the app's run `run` carries the requested changes to the drafts `carried`:
@@ -2642,6 +2704,40 @@ fn in_prompt(in_prompts: &HashMap<u64, Vec<String>>, proposal_id: &str) -> bool 
         .values()
         .flatten()
         .any(|carried| carried == proposal_id)
+}
+
+/// Notes that `writers` called in. Returns the conversations with changes asked of one that was
+/// not listening before.
+fn note_listening(state: &mut HubState, writers: &[String]) -> Vec<String> {
+    let now = Instant::now();
+    let woke = state
+        .revisions
+        .values()
+        .filter(|revision| {
+            revision.writer.as_ref().is_some_and(|writer| {
+                writers.contains(writer) && !state.outcomes.listening(writer, now)
+            })
+        })
+        .map(|revision| revision.conversation_id.clone())
+        .collect();
+    state.outcomes.touch(writers, now);
+    woke
+}
+
+/// The writer of `outcome` may have it now: its conversation is still allowed, and no prompt
+/// brings it already.
+fn may_have(
+    outcome: &UnseenOutcome,
+    in_prompts: &HashMap<u64, Vec<String>>,
+    policy: &AgentPolicy,
+    readable: impl Fn(&AgentPolicy, &str) -> bool,
+) -> bool {
+    let withheld = outcome.outcome == Outcome::RevisionRequested.state()
+        && in_prompt(in_prompts, &outcome.proposal_id);
+    !withheld
+        && policy.enabled
+        && policy.can_read_any_kind(&outcome.conversation_id)
+        && readable(policy, &outcome.conversation_id)
 }
 
 /// A draft from before writers were stored still belongs to its session when rusty-teams registered it.
@@ -4483,6 +4579,46 @@ mod tests {
         // The global token is never taken back.
         assert!(hub.call_live(None));
         assert!(hub.forget_outcomes_if_live(None, &[], &mine));
+    }
+
+    #[test]
+    fn what_a_wait_saw_waiting_stays_when_its_token_is_taken_back_before_the_answer() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let mine = vec!["session:s1".to_owned()];
+        let all = |_: &AgentPolicy, _: &str| true;
+        let ended = hub.session_token("s1");
+        let [first, second] = ["c1", "c2"].map(|chat| write_as(&hub, chat, "session:s1"));
+        for proposal in [&first, &second] {
+            hub.request_revision(&proposal.id, "shorter").unwrap();
+        }
+        let waiting = hub
+            .waiting_outcomes_if_live(Some(&ended), &mine, all)
+            .unwrap();
+        assert_eq!(waiting, [first.id.clone(), second.id.clone()]);
+
+        // An event of the answer resolves the first one.
+        let resolved = [first.id.as_str()];
+        let take = |token: &str| {
+            hub.take_waiting_outcomes_if_live(Some(token), &waiting, &resolved, &mine, all)
+        };
+        hub.take_back(std::slice::from_ref(&ended));
+        assert!(take(&ended).is_none());
+        assert!(
+            hub.waiting_outcomes_if_live(Some(&ended), &mine, all)
+                .is_none()
+        );
+        for chat in ["c1", "c2"] {
+            assert!(!hub.revision(chat).unwrap().delivered);
+        }
+
+        // The next run gets both: one as the event, the other as an outcome.
+        let taken = take(&hub.session_token("s1")).unwrap();
+        let taken: Vec<&str> = taken.iter().map(|one| one.proposal_id.as_str()).collect();
+        assert_eq!(taken, [second.id.as_str()]);
+        for chat in ["c1", "c2"] {
+            assert!(hub.revision(chat).unwrap().delivered);
+        }
+        assert!(hub.take_outcomes(&mine).is_empty());
     }
 
     #[tokio::test]

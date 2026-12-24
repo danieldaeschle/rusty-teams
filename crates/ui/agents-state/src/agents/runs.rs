@@ -1164,6 +1164,25 @@ impl AgentRuns {
             .unwrap_or(run)
     }
 
+    /// The runs a continuation of `session_id` goes by: the latest, which it repeats, the last one
+    /// that was launched (`validate_continuation`), and the last one that says how the agent was
+    /// started and what it calls the session (`started_run_of`, `native_session_of`).
+    fn continued_from(&self, session_id: &str) -> impl Iterator<Item = u64> {
+        let last = |matches: fn(&AgentRun) -> bool| {
+            let mut runs = self.runs.iter().rev();
+            runs.find(|run| run.session_id == session_id && matches(run))
+                .map(|run| run.id)
+        };
+        [
+            last(|_| true),
+            last(|run| run.launched),
+            last(|run| run.launched_as.is_some()),
+            last(|run| run.launched_as.is_some() && run.native_session_id.is_some()),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     /// True when "Open session" can do something for this run.
     ///
     /// The terminal starts the agent as its settings are now, so the run must have been started
@@ -5269,6 +5288,53 @@ pub(super) mod tests {
             let runs = runs.read(cx);
             assert!(runs.get(limit + 3).is_none());
             assert_eq!(runs.wakeup_of(&session_id), Some(&wakeup));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn what_a_wakeup_continues_stays_in_the_history(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        let limit = run_store::RUNS_HISTORY_LIMIT as u64;
+        cx.update(|cx| {
+            runs.update(cx, |runs, _| {
+                // In each session one started, and later ones failed before that.
+                let api = finished_run(1);
+                let acp = acp_run(2, true, Some("native-1"));
+                let unnamed = |id, origin: &AgentRun| AgentRun {
+                    id,
+                    native_session_id: None,
+                    ..origin.clone()
+                };
+                let failed = |id, origin: &AgentRun| AgentRun {
+                    launched: false,
+                    launched_as: None,
+                    ..unnamed(id, origin)
+                };
+                let sessions = [api.session_id.clone(), acp.session_id.clone()];
+                runs.runs = vec![
+                    api.clone(),
+                    acp.clone(),
+                    unnamed(3, &acp),
+                    failed(4, &api),
+                    failed(5, &acp),
+                    failed(6, &api),
+                    failed(7, &acp),
+                ];
+                runs.runs.extend((8..=limit + 8).map(finished_run));
+                runs.wakeups = sessions.iter().map(|session| wakeup_of(session)).collect();
+                runs.prune_finished();
+                let kept: Vec<u64> = runs.runs.iter().map(|run| run.id).take(6).collect();
+                assert_eq!(kept, [1, 2, 3, 6, 7, 9]);
+                assert_eq!(
+                    runs.native_session_of(&sessions[1]).as_deref(),
+                    Some("native-1")
+                );
+                // Nothing continues the sessions any more.
+                runs.wakeups.clear();
+                runs.prune_finished();
+                assert_eq!(runs.runs.len() as u64, limit);
+                assert!(runs.get(7).is_none());
+            })
         });
     }
 

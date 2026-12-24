@@ -151,7 +151,7 @@ impl Outcomes {
 }
 
 impl UnseenOutcome {
-    fn belongs_to(&self, writers: &[String]) -> bool {
+    pub(crate) fn belongs_to(&self, writers: &[String]) -> bool {
         self.writer
             .as_ref()
             .is_some_and(|writer| writers.contains(writer))

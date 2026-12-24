@@ -1209,10 +1209,11 @@ impl TeamsTools {
         let credential = caller.credential();
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let Some(unseen) = self.take_readable_outcomes(credential, &writers) else {
+            // Only looked at here: they are taken with the answer (`merge_outcomes`).
+            let Some(waiting) = self.waiting_outcomes(credential, &writers) else {
                 return Err(TAKEN_BACK.to_owned());
             };
-            let interval = match unseen.is_empty() {
+            let interval = match waiting.is_empty() {
                 true => remaining.min(PROGRESS_INTERVAL),
                 false => Duration::ZERO,
             };
@@ -1221,16 +1222,13 @@ impl TeamsTools {
                 .wait_events_for(credential, cursor, interval, &writers)
                 .await;
             if !events.is_empty()
-                || !unseen.is_empty()
+                || !waiting.is_empty()
                 || remaining <= PROGRESS_INTERVAL
                 || !self.hub.call_live(credential)
             {
-                let events = match self.merge_outcomes(credential, events, &unseen, &writers) {
-                    Some(events) => events,
-                    None if unseen.is_empty() => return Err(TAKEN_BACK.to_owned()),
-                    // Taken back after it took these: they come, but no event counts as seen.
-                    None => unseen.iter().map(crate::UnseenOutcome::to_event).collect(),
-                };
+                let events = self
+                    .merge_outcomes(credential, events, &waiting, &writers)
+                    .ok_or(TAKEN_BACK)?;
                 return Ok(render(json!({ "events": events, "next": next })));
             }
             cursor = Some(next);
@@ -1474,6 +1472,14 @@ impl TeamsTools {
             Some(recording) => self.source.recording_transcript(chat_id, recording).await,
             None => self.source.transcript(chat_id).await,
         };
+        // The permission may have been revoked while the provider read was running.
+        let current = self.hub.policy();
+        if !current.enabled || !current.transcripts {
+            return Err(TRANSCRIPTS_DISABLED.to_owned());
+        }
+        if !meeting_chat_readable(&store, &current, chat_id)? {
+            return Err(NOT_ALLOWED.to_owned());
+        }
         match fetched {
             Ok(transcript) => {
                 // Without recording_id, the stored event of the recording the source read.
@@ -1703,29 +1709,31 @@ impl TeamsTools {
         writers
     }
 
-    /// Unseen outcomes first, without the ones the events already carry; resolved events count as seen.
-    /// `None` once `credential` was taken back: then none does.
+    /// Takes the outcomes `waiting` and puts them first, without the ones the events already
+    /// carry; resolved events count as seen. `None` once `credential` was taken back: then nothing
+    /// is taken and none does.
     fn merge_outcomes(
         &self,
         credential: Option<&str>,
         events: Vec<crate::hub::Event>,
-        unseen: &[crate::UnseenOutcome],
+        waiting: &[String],
         writers: &[String],
     ) -> Option<Vec<serde_json::Value>> {
         let resolved: Vec<&str> = events
             .iter()
             .filter_map(|event| event.kind.proposal_id())
             .collect();
-        if !self
-            .hub
-            .forget_outcomes_if_live(credential, &resolved, writers)
-        {
-            return None;
-        }
+        let store = self.store().ok();
+        let unseen = self.hub.take_waiting_outcomes_if_live(
+            credential,
+            waiting,
+            &resolved,
+            writers,
+            |policy, conversation_id| readable_now(store.as_deref(), policy, conversation_id),
+        )?;
         Some(
             unseen
                 .iter()
-                .filter(|outcome| !resolved.contains(&outcome.proposal_id.as_str()))
                 .map(crate::UnseenOutcome::to_event)
                 .chain(
                     events
@@ -1817,15 +1825,23 @@ impl TeamsTools {
         credential: Option<&str>,
         writers: &[String],
     ) -> Option<Vec<crate::UnseenOutcome>> {
-        let Ok(store) = self.store() else {
-            return self.hub.call_live(credential).then(Vec::new);
-        };
+        let store = self.store().ok();
         self.hub
             .take_readable_outcomes_if_live(credential, writers, |policy, conversation_id| {
-                conversation_kind(&store, conversation_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|kind| policy.can_read(kind, conversation_id))
+                readable_now(store.as_deref(), policy, conversation_id)
+            })
+    }
+
+    /// The proposals of the outcomes [`Self::take_readable_outcomes`] would take.
+    fn waiting_outcomes(
+        &self,
+        credential: Option<&str>,
+        writers: &[String],
+    ) -> Option<Vec<String>> {
+        let store = self.store().ok();
+        self.hub
+            .waiting_outcomes_if_live(credential, writers, |policy, conversation_id| {
+                readable_now(store.as_deref(), policy, conversation_id)
             })
     }
 
@@ -1841,6 +1857,13 @@ impl TeamsTools {
             _ => Err(NOT_ALLOWED.to_owned()),
         }
     }
+}
+
+/// Whether the user allows the conversation by its actual kind. Not without the store, which says
+/// what kind it is.
+fn readable_now(store: Option<&Store>, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    let kind = store.and_then(|store| conversation_kind(store, conversation_id).ok().flatten());
+    kind.is_some_and(|kind| policy.can_read(kind, conversation_id))
 }
 
 /// Whether the agent may read the meeting chat, also before it is cached: a meeting chat the

@@ -316,6 +316,7 @@ impl TeamsSource for FakeSource {
 
     fn transcript<'a>(&'a self, meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
         Box::pin(async move {
+            self.hold(true);
             if meeting_chat_id != MEETING_CHAT {
                 return Err(SourceError::Failed(
                     "no finished recording in this meeting chat".to_owned(),
@@ -2651,6 +2652,44 @@ async fn list_meetings_shows_details_only_with_the_calendar_details_permission()
     assert_eq!(meeting["attendees"][0]["address"], "ada@example.com");
     assert_eq!(meeting["attendees"][0]["response"], "accepted");
     assert_eq!(meeting["attendees"][0]["required"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_transcript_returns_nothing_once_its_permission_is_gone() {
+    let long = std::time::Duration::from_secs(10);
+    let changes: [(fn(&mut AgentPolicy), &str); 2] = [
+        (|policy| policy.transcripts = false, "ranscript"),
+        (
+            |policy| policy.chats = Access::Selected(BTreeSet::new()),
+            "not found or not allowed",
+        ),
+    ];
+    for (change, expected) in changes {
+        let (entered, mut reading) = tokio::sync::mpsc::unbounded_channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let held = HeldCall {
+            reads: true,
+            entered,
+            release: Mutex::new(released),
+        };
+        let harness = Harness::start_holding(true, false, true, Some(held)).await;
+        let client = harness.client().await;
+        let read = tokio::spawn(async move {
+            let chat = json!({"meeting_chat_id": MEETING_CHAT});
+            call(&client, "get_transcript", chat).await
+        });
+        tokio::time::timeout(long, reading.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut policy = harness.hub.policy();
+        change(&mut policy);
+        harness.hub.set_policy(policy);
+        drop(release);
+        let (is_error, text) = tokio::time::timeout(long, read).await.unwrap().unwrap();
+        assert!(is_error && text.contains(expected), "{text}");
+        assert!(!text.contains("Welcome everyone"), "{text}");
+    }
 }
 
 #[tokio::test]
