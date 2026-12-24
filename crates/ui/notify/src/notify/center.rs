@@ -1046,6 +1046,7 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         if !decision.toast {
+            self.stack.note_newer_post(&incoming.conversation_id);
             return;
         }
         let now = Instant::now();
@@ -2867,13 +2868,16 @@ impl NotificationCenter {
             ReplyState::Failed
         };
         let conversation_id = toast.conversation_id.clone();
+        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         cx.notify();
         if sent {
             let source = self.toast_state(id);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SENT_DURATION).await;
                 this.update(cx, |center, cx| {
-                    if !center.newer_posts_came(id) {
+                    // Without its card nothing tells whether newer posts came to the channel.
+                    let newer_posts = center.newer_posts_came(id).unwrap_or(is_channel);
+                    if !newer_posts {
                         center.mark_conversation_read(&conversation_id, &source, cx);
                     }
                     center.drop_toast(id, cx);
@@ -2884,12 +2888,10 @@ impl NotificationCenter {
         }
     }
 
-    /// Newer posts than the answered one came on their own card: the channel stays unread.
-    fn newer_posts_came(&self, id: u64) -> bool {
-        self.stack
-            .get(id)
-            .and_then(|toast| toast.answering.as_ref())
-            .is_some_and(|answering| answering.newer_posts)
+    /// Newer posts than the answered one came: the channel stays unread. `None` when the card is gone.
+    fn newer_posts_came(&self, id: u64) -> Option<bool> {
+        let answering = self.stack.get(id)?.answering.as_ref();
+        Some(answering.is_some_and(|answering| answering.newer_posts))
     }
 
     /// The loaded org whose chat list holds `conversation_id`, else the shown org.
@@ -3512,9 +3514,9 @@ mod tests {
     };
 
     use super::{
-        ActivityCenter, AppEvent, AppState, ChatKind, Incoming, Instant, NotificationCenter,
-        ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options, preview_lines,
-        unread_conversation_ids,
+        ActivityCenter, AppEvent, AppState, ChatKind, Decision, Incoming, Instant,
+        NotificationCenter, ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options,
+        preview_lines, unread_conversation_ids,
     };
     use crate::app_state::{Mode, Selection};
     use store::{Sidebar, Store};
@@ -3889,22 +3891,44 @@ mod tests {
         cx.update(gpui_kit::init);
         let window = cx.add_empty_window();
         let (app, center) = window.update(read_only_center);
-        for newer_post in [false, true] {
+        for (newer_post, stays_unread) in [
+            ("none", false),
+            ("with a card", true),
+            ("without a card", true),
+            ("cards hidden", true),
+        ] {
             center.update(window, |center, cx| {
                 app.update(cx, |state, _| state.sidebar = sidebar());
                 center.unread_mentions.insert("ch".into());
                 let id = push_post(center, "first");
                 center.open_reply(id, cx);
-                if newer_post {
-                    let newer = push_post(center, "second");
-                    center.dismiss(newer, cx);
+                match newer_post {
+                    "without a card" => {
+                        let mut post = demo_incoming().remove(0);
+                        post.conversation_id = "ch".into();
+                        let silent = Decision {
+                            toast: false,
+                            sound: false,
+                            urgent_sound: false,
+                        };
+                        center.present(&app, &post, silent, cx);
+                    }
+                    "none" => {}
+                    _ => {
+                        let newer = push_post(center, "second");
+                        center.dismiss(newer, cx);
+                    }
                 }
                 center.finish_reply(id, true, cx);
+                if newer_post == "cards hidden" {
+                    center.drop_toast(id, cx);
+                }
             });
             window.executor().advance_clock(super::SENT_DURATION);
             window.run_until_parked();
             center.read_with(window, |center, _| {
-                assert_eq!(center.unread_mentions.contains("ch"), newer_post);
+                let unread = center.unread_mentions.contains("ch");
+                assert_eq!(unread, stays_unread, "{newer_post}");
             });
         }
     }

@@ -179,7 +179,7 @@ impl AgentToast {
 /// A reply to a channel post goes to the thread of that post, so its card must keep showing it.
 #[derive(Debug, Clone, Default)]
 pub struct Answering {
-    /// Newer posts came meanwhile, on a card of their own.
+    /// Newer posts came meanwhile, on a card of their own or without one.
     pub newer_posts: bool,
 }
 
@@ -296,7 +296,7 @@ impl ToastStack {
         }
     }
 
-    fn note_newer_post(&mut self, conversation_id: &str) {
+    pub fn note_newer_post(&mut self, conversation_id: &str) {
         self.toasts
             .iter_mut()
             .filter(|toast| toast.conversation_id == conversation_id)
