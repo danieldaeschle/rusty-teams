@@ -1849,6 +1849,7 @@ impl ConversationView {
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
         MessageMenu {
+            app: self.app.clone(),
             key: key.to_owned(),
             react,
             reply: Some(action(|this, key, window, cx| {
