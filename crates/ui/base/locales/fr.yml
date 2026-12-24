@@ -920,6 +920,7 @@ calls:
     repeat_no_end: "Sans date de fin"
     err_repeat_until: "La série ne peut pas se terminer avant la première réunion."
     scheduler: "Planificateur"
+    time_zone: "Fuseau horaire"
     back_to_form: "Retour"
     required_people: "Participants obligatoires"
     availability: "Disponibilité"

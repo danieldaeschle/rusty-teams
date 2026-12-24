@@ -1,3 +1,4 @@
+use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
@@ -46,6 +47,7 @@ const DEFAULT_REMINDER: EventReminder = EventReminder::MinutesBefore(15);
 const REMINDER_MINUTES: [u32; 9] = [0, 5, 15, 30, HOUR, 2 * HOUR, 12 * HOUR, DAY, 7 * DAY];
 pub const ALL_DAY_TAG: &str = "new-meeting/all-day";
 pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
+pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
 pub const REPEAT_UNTIL_TAG: &str = "new-meeting/repeat-until";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
@@ -61,6 +63,8 @@ struct MeetingForm {
     end: Entity<TimeFieldState>,
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
+    /// The zone the times are in, `None` for the one of the computer.
+    zone: Option<TimeZoneChoice>,
     repeat: Repeat,
     /// Empty for a series without an end.
     until: Entity<DatePickerState>,
@@ -162,6 +166,7 @@ impl MeetingForm {
             end,
             room,
             details,
+            zone: None,
             repeat: Repeat::Never,
             until,
             show_as: None,
@@ -188,7 +193,17 @@ impl MeetingForm {
             return all_day_window(date, mailbox_zone, &Local);
         }
         let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
-        form_window(date, start, end, &Local)
+        match self.zone {
+            Some(picked) => form_window(date, start, end, &picked.zone),
+            None => form_window(date, start, end, &Local),
+        }
+    }
+
+    /// The typed times stay and mean another moment, as in Teams.
+    fn set_zone(&mut self, zone: Option<TimeZoneChoice>, cx: &mut Context<Self>) {
+        self.zone = zone;
+        self.check_rooms(cx);
+        cx.notify();
     }
 
     /// Tells the room field the time and the number of people the form has now.
@@ -234,7 +249,8 @@ impl MeetingForm {
         let owners = self.lane_owners(cx);
         let (state, date) = (self.state.clone(), self.date.clone());
         let (start, end) = (self.start.clone(), self.end.clone());
-        let scheduler = cx.new(|cx| Scheduler::new(state, date, start, end, owners, cx));
+        let zone = self.zone;
+        let scheduler = cx.new(|cx| Scheduler::new(state, date, start, end, owners, zone, cx));
         self._subscriptions
             .push(cx.subscribe(&scheduler, |form, _, _: &TimeChanged, cx| {
                 form.check_rooms(cx)
@@ -336,13 +352,18 @@ impl MeetingForm {
                 repeat_until: (self.repeat != Repeat::Never)
                     .then(|| self.until.read(cx).date().start())
                     .flatten(),
+                picked_zone: self.zone.map(|picked| picked.zone.name().to_owned()),
                 ..self.options.clone()
             },
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
         let draft = match &self.edit {
             Some(edit) => edit.draft_from_form(values, &Local, time_zone_name),
-            None => draft_from_form(values, &Local, time_zone_name),
+            // A day has no zone.
+            None => match self.zone.filter(|_| !self.options.all_day) {
+                Some(picked) => draft_from_form(values, &picked.zone, Some(picked.name.to_owned())),
+                None => draft_from_form(values, &Local, time_zone_name),
+            },
         };
         let draft = match draft {
             Ok(draft) => draft,
@@ -560,6 +581,48 @@ impl Render for MeetingForm {
                 })
                 .listbox()
         });
+        let picked_zone = self.zone;
+        let computer_label = computer_zone_label();
+        let zone_form = form.clone();
+        let zone_button = Button::new("meeting-time-zone")
+            .debug_selector(|| TIME_ZONE_TAG.into())
+            .ghost()
+            .small()
+            .icon(IconName::Globe)
+            .label(
+                picked_zone
+                    .map(|picked| picked.label())
+                    .or_else(|| computer_label.clone())
+                    .unwrap_or_else(|| tr("calls.meeting.time_zone")),
+            )
+            .tooltip(tr("calls.meeting.time_zone"))
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu.max_h(px(CATEGORY_MENU_HEIGHT)).scrollable(true);
+                let choices = time_zone_choices();
+                let listed = |label: &String| choices.iter().any(|choice| choice.label() == *label);
+                let own = computer_label.clone().filter(|label| !listed(label));
+                let menu = own.into_iter().fold(menu, |menu, label| {
+                    let form = zone_form.clone();
+                    let item = PopupMenuItem::new(label).checked(picked_zone.is_none());
+                    menu.item(item.on_click(move |_, _, cx| {
+                        form.update(cx, |form, cx| form.set_zone(None, cx))
+                    }))
+                });
+                choices.into_iter().fold(menu, |menu, choice| {
+                    let form = zone_form.clone();
+                    let label = choice.label();
+                    let is_computer = computer_label.as_ref() == Some(&label);
+                    let shown = picked_zone.map_or(is_computer, |picked| picked == choice);
+                    menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(shown)
+                            .on_click(move |_, _, cx| {
+                                let zone = (!is_computer).then_some(choice);
+                                form.update(cx, |form, cx| form.set_zone(zone, cx))
+                            }),
+                    )
+                })
+            });
         let editing = self.edit.is_some();
         let all_day = self.options.all_day;
         let all_day_form = form.clone();
@@ -662,15 +725,19 @@ impl Render for MeetingForm {
             )
             .when(!all_day, |form| {
                 form.child(
-                    h_flex().child(
-                        Button::new("meeting-scheduler")
-                            .debug_selector(|| SCHEDULER_TAG.into())
-                            .ghost()
-                            .small()
-                            .icon(IconName::CalendarClock)
-                            .label(tr("calls.meeting.scheduler"))
-                            .on_click(cx.listener(|form, _, _, cx| form.open_scheduler(cx))),
-                    ),
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("meeting-scheduler")
+                                .debug_selector(|| SCHEDULER_TAG.into())
+                                .ghost()
+                                .small()
+                                .icon(IconName::CalendarClock)
+                                .label(tr("calls.meeting.scheduler"))
+                                .on_click(cx.listener(|form, _, _, cx| form.open_scheduler(cx))),
+                        )
+                        // An edit keeps the zone of the meeting.
+                        .when(!editing, |row| row.child(zone_button)),
                 )
             })
             .child(labeled(
@@ -1092,6 +1159,20 @@ mod tests {
         assert_eq!(picks[0].mail.as_deref(), Some("mara@example.invalid"));
         assert_eq!(picks[0].user_id, "email:mara@example.invalid");
         assert_eq!(picks[1].user_id, "email:jonas@example.invalid");
+    }
+
+    #[gpui_kit::test]
+    fn the_typed_time_counts_in_the_picked_zone(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        assert!(visual.debug_bounds(super::TIME_ZONE_TAG).is_some());
+        let tokyo = super::time_zone_choices()
+            .into_iter()
+            .find(|choice| choice.name == "Tokyo Standard Time");
+        form.update(&mut visual, |form, cx| form.set_zone(tokyo, cx));
+        let start = form.read_with(&visual, |form, cx| form.room_window(cx).unwrap().0);
+        assert_eq!(start.format("%H:%M").to_string(), "03:00");
+        click(&mut visual, ALL_DAY_TAG);
+        assert!(visual.debug_bounds(super::TIME_ZONE_TAG).is_none());
     }
 
     #[gpui_kit::test]

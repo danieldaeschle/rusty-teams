@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Không có ngày kết thúc"
     err_repeat_until: "Chuỗi không thể kết thúc trước cuộc họp đầu tiên."
     scheduler: "Bộ lập lịch"
+    time_zone: "Múi giờ"
     back_to_form: "Quay lại"
     required_people: "Người tham dự bắt buộc"
     availability: "Tình trạng rảnh"

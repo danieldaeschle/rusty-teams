@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "بلا نهاية"
     err_repeat_until: "يجب ألا ينتهي التكرار قبل الاجتماع الأول."
     scheduler: "المجدول"
+    time_zone: "المنطقة الزمنية"
     back_to_form: "رجوع"
     required_people: "الحضور المطلوبون"
     availability: "التوفر"

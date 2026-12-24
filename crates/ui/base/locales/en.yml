@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "No end date"
     err_repeat_until: "The series cannot end before its first meeting."
     scheduler: "Scheduler"
+    time_zone: "Time zone"
     back_to_form: "Back"
     required_people: "Required attendees"
     availability: "Availability"

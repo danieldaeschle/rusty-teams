@@ -9,5 +9,5 @@ mod write;
 pub use expand::{ExpansionBudget, expand_events};
 pub use join::teams_join_url;
 pub use parse::{OccurrenceSlot, ParsedEvent, parse_calendar};
-pub use timezone::resolve_tzid;
+pub use timezone::{TimeZoneChoice, computer_zone_label, resolve_tzid, time_zone_choices};
 pub use write::{CalDavEventDraft, build_vevent, exclude_occurrence_from_ics};

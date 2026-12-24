@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "无结束日期"
     err_repeat_until: "系列不能在第一次会议之前结束。"
     scheduler: "日程安排"
+    time_zone: "时区"
     back_to_form: "返回"
     required_people: "必需与会者"
     availability: "可用性"

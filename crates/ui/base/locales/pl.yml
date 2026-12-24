@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Bez daty końcowej"
     err_repeat_until: "Seria nie może się skończyć przed pierwszym spotkaniem."
     scheduler: "Planowanie"
+    time_zone: "Strefa czasowa"
     back_to_form: "Wstecz"
     required_people: "Wymagani uczestnicy"
     availability: "Dostępność"

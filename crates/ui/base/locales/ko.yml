@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "종료일 없음"
     err_repeat_until: "되풀이는 첫 모임 전에 끝날 수 없습니다."
     scheduler: "일정 관리"
+    time_zone: "표준 시간대"
     back_to_form: "뒤로"
     required_people: "필수 참석자"
     availability: "가능 여부"

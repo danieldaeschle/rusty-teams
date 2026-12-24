@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use chatsvc::BusyTime;
+use chatsvc::ical::TimeZoneChoice;
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Timelike as _, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -113,6 +114,8 @@ pub struct Scheduler {
     start: Entity<TimeFieldState>,
     end: Entity<TimeFieldState>,
     owners: Vec<LaneOwner>,
+    /// The zone the times of the form are in, `None` for the one of the computer.
+    zone: Option<TimeZoneChoice>,
     lanes: Vec<Lane>,
     loaded_for: Option<(NaiveDate, Vec<LaneOwner>)>,
     drag: Option<Drag>,
@@ -130,6 +133,7 @@ impl Scheduler {
         start: Entity<TimeFieldState>,
         end: Entity<TimeFieldState>,
         owners: Vec<LaneOwner>,
+        zone: Option<TimeZoneChoice>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
@@ -148,6 +152,7 @@ impl Scheduler {
             start,
             end,
             owners,
+            zone,
             lanes: Vec::new(),
             loaded_for: None,
             drag: None,
@@ -169,7 +174,11 @@ impl Scheduler {
 
     fn day(&self, cx: &App) -> Option<(NaiveDate, DateTime<Utc>)> {
         let date = self.date.read(cx).date().start()?;
-        Some((date, utc_of(&Local, date, NaiveTime::MIN)?))
+        let midnight = match self.zone {
+            Some(picked) => utc_of(&picked.zone, date, NaiveTime::MIN),
+            None => utc_of(&Local, date, NaiveTime::MIN),
+        };
+        Some((date, midnight?))
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {

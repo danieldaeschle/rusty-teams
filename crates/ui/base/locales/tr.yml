@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Bitiş tarihi yok"
     err_repeat_until: "Seri, ilk toplantıdan önce bitemez."
     scheduler: "Zamanlayıcı"
+    time_zone: "Saat dilimi"
     back_to_form: "Geri"
     required_people: "Gerekli katılımcılar"
     availability: "Uygunluk"

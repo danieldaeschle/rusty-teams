@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Bez dátumu ukončenia"
     err_repeat_until: "Séria sa nemôže skončiť pred prvou schôdzou."
     scheduler: "Plánovač"
+    time_zone: "Časové pásmo"
     back_to_form: "Späť"
     required_people: "Povinní účastníci"
     availability: "Dostupnosť"

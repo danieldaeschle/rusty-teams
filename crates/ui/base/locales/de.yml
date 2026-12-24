@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Kein Enddatum"
     err_repeat_until: "Die Serie darf nicht vor der ersten Besprechung enden."
     scheduler: "Terminplaner"
+    time_zone: "Zeitzone"
     back_to_form: "Zurück"
     required_people: "Erforderliche Teilnehmer"
     availability: "Verfügbarkeit"

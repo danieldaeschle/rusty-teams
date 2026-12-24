@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Nessuna data di fine"
     err_repeat_until: "La serie non può terminare prima della prima riunione."
     scheduler: "Pianificazione"
+    time_zone: "Fuso orario"
     back_to_form: "Indietro"
     required_people: "Partecipanti obbligatori"
     availability: "Disponibilità"

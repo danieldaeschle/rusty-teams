@@ -928,6 +928,7 @@ calls:
     repeat_no_end: "Без дати завершення"
     err_repeat_until: "Серія не може завершитися до першої наради."
     scheduler: "Планувальник"
+    time_zone: "Часовий пояс"
     back_to_form: "Назад"
     required_people: "Обов'язкові учасники"
     availability: "Доступність"

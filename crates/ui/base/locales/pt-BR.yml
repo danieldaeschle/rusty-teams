@@ -927,6 +927,7 @@ calls:
     repeat_no_end: "Sem data de término"
     err_repeat_until: "A série não pode terminar antes da primeira reunião."
     scheduler: "Agendador"
+    time_zone: "Fuso horário"
     back_to_form: "Voltar"
     required_people: "Participantes obrigatórios"
     availability: "Disponibilidade"
