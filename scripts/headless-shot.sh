@@ -41,33 +41,25 @@ cleanup() {
 trap cleanup EXIT
 work_dir=$(mktemp -d)
 xvfb_errors=$work_dir/xvfb-errors
-display_file=$work_dir/display
 
-# Let Xvfb pick a free display itself and write it to the fd. A random number can
-# collide with a running server or a stale lock; Xvfb then exits at once and the old
-# script started the app on that dead display anyway, failing confusingly later or
-# attaching the app to the other process's server. Keep the server's errors (they
-# are noisy xkbcomp warnings on success) instead of discarding them.
-Xvfb -displayfd 3 -screen 0 "${size}x24" -nolisten tcp 3>"$display_file" 2>>"$xvfb_errors" &
-xvfb_pid=$!
+# Xvfb exits at once when its display number is taken by a running server or a stale
+# lock: take another number then, so the app never starts on a dead or foreign display.
+# Not `-displayfd`: it gives up where /tmp/.X11-unix is read-only, as on WSL.
 display_number=
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if [[ -s $display_file ]]; then
-    IFS= read -r display_number <"$display_file" || display_number=
-    [[ $display_number =~ ^[0-9]+$ ]] && break
-    display_number=
+for _ in 1 2 3 4 5; do
+  candidate=$((100 + RANDOM % 800))
+  Xvfb ":$candidate" -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>"$xvfb_errors" &
+  xvfb_pid=$!
+  sleep 1
+  if kill -0 "$xvfb_pid" 2>/dev/null; then
+    display_number=$candidate
+    break
   fi
-  kill -0 "$xvfb_pid" 2>/dev/null || break
-  sleep 0.5
+  xvfb_pid=
 done
-if [[ ! $display_number =~ ^[0-9]+$ ]]; then
+if [[ -z $display_number ]]; then
   cat "$xvfb_errors" >&2
   echo "headless-shot.sh: Xvfb did not start" >&2
-  exit 1
-fi
-if ! kill -0 "$xvfb_pid" 2>/dev/null || [[ ! -S /tmp/.X11-unix/X$display_number ]]; then
-  cat "$xvfb_errors" >&2
-  echo "headless-shot.sh: no X server on display $display_number" >&2
   exit 1
 fi
 
