@@ -1038,16 +1038,25 @@ mod tests {
     use crate::app_state::{AppState, Mode};
 
     fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<MeetingForm>) {
+        open_at((12, 0), (12, 30), cx)
+    }
+
+    fn open_at(
+        start: (u32, u32),
+        end: (u32, u32),
+        cx: &mut TestAppContext,
+    ) -> (VisualTestContext, Entity<MeetingForm>) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mode = Mode {
             demo: true,
             ..Default::default()
         };
-        let noon = chrono::NaiveDate::from_ymd_opt(2026, 12, 23)
-            .and_then(|date| date.and_hms_opt(12, 0, 0))
-            .unwrap();
-        let when = (noon, noon + chrono::Duration::minutes(30));
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let when = (
+            date.and_hms_opt(start.0, start.1, 0).unwrap(),
+            date.and_hms_opt(end.0, end.1, 0).unwrap(),
+        );
         let (handle, form) = cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store, mode));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1136,6 +1145,25 @@ mod tests {
         assert!(visual.debug_bounds(DAY_VIEW_TAG).is_some());
         click(&mut visual, ALL_DAY_TAG);
         assert!(visual.debug_bounds(DAY_VIEW_TAG).is_none(), "all day");
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_a_block_to_midnight_keeps_its_times(cx: &mut TestAppContext) {
+        use crate::views::scheduler::DAY_BLOCK_TAG;
+        use gpui_kit::{point, px, size};
+        for minute in [30, 45, 50] {
+            let (mut visual, form) = open_at((23, minute), (23, 59), cx);
+            visual.simulate_resize(size(px(1200.), px(900.)));
+            let block = visual.debug_bounds(DAY_BLOCK_TAG).expect("block");
+            let bottom = point(block.center().x, block.bottom() - px(1.));
+            for place in [bottom, block.center()] {
+                visual.simulate_click(place, Modifiers::default());
+                let times = form.read_with(&visual, |form, cx| {
+                    [&form.start, &form.end].map(|field| field.read(cx).time().to_string())
+                });
+                assert_eq!(times, [format!("23:{minute}:00"), "23:59:00".to_owned()]);
+            }
+        }
     }
 
     #[gpui_kit::test]

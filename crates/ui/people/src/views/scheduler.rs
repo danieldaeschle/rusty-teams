@@ -31,8 +31,6 @@ const ENTRY_INSET: f32 = 4.;
 const GRID_MAX_HEIGHT: f32 = 400.;
 const HANDLE: f32 = 6.;
 const DAY_MINUTES: i64 = 24 * 60;
-/// The form's times are on one day, and a day has no 24:00.
-const LAST_MINUTE: i64 = DAY_MINUTES - SNAP_MINUTES;
 const SNAP_MINUTES: i64 = 15;
 /// Suggested times are within these hours.
 const WORK_HOURS: (u32, u32) = (8, 18);
@@ -69,6 +67,11 @@ fn snapped(minute: i64) -> i64 {
 }
 
 impl Block {
+    /// Its length anywhere else: one that midnight cuts short has the shortest length again.
+    fn length(self) -> i64 {
+        (self.end - self.start).max(SNAP_MINUTES)
+    }
+
     /// What a mouse at `minute` grabs. Beside the block, the block comes to the mouse.
     fn grabbed(self, minute: i64) -> Drag {
         let edge = (HANDLE / HOUR_WIDTH * 60.).ceil() as i64;
@@ -86,8 +89,8 @@ impl Block {
     fn dragged(self, drag: Drag, minute: i64) -> Block {
         match drag {
             Drag::Move(grab) => {
-                let length = self.end - self.start;
-                let start = snapped(minute - grab).clamp(0, (LAST_MINUTE - length).max(0));
+                let length = self.length();
+                let start = snapped(minute - grab).clamp(0, DAY_MINUTES - length);
                 Block {
                     start,
                     end: start + length,
@@ -98,7 +101,8 @@ impl Block {
                 ..self
             },
             Drag::End => Block {
-                end: snapped(minute).clamp(self.start + SNAP_MINUTES, LAST_MINUTE),
+                end: snapped(minute)
+                    .clamp((self.start + SNAP_MINUTES).min(DAY_MINUTES), DAY_MINUTES),
                 ..self
             },
         }
@@ -109,8 +113,10 @@ fn minute_of(time: NaiveTime) -> i64 {
     i64::from(time.num_seconds_from_midnight() / 60)
 }
 
+/// The form's times are on one day, and a day has no 24:00: that is 23:59 (ADR 0023).
 fn time_at(minute: i64) -> NaiveTime {
-    NaiveTime::from_num_seconds_from_midnight_opt(minute.max(0) as u32 * 60, 0).unwrap_or_default()
+    let minute = minute.clamp(0, DAY_MINUTES - 1);
+    NaiveTime::from_num_seconds_from_midnight_opt(minute as u32 * 60, 0).unwrap_or_default()
 }
 
 fn x_of(minute: i64) -> f32 {
@@ -265,9 +271,14 @@ impl Scheduler {
 
     fn block(&self, cx: &App) -> Block {
         let start = minute_of(self.start.read(cx).time());
+        let mut end = minute_of(self.end.read(cx).time());
+        // 23:59 in the form stands for 24:00, see `time_at`.
+        if end == DAY_MINUTES - 1 {
+            end = DAY_MINUTES;
+        }
         Block {
             start,
-            end: minute_of(self.end.read(cx).time()).max(start + SNAP_MINUTES),
+            end: end.max((start + SNAP_MINUTES).min(DAY_MINUTES)),
         }
     }
 
@@ -302,7 +313,7 @@ impl Scheduler {
             &self.lanes,
             at(WORK_HOURS.0),
             at(WORK_HOURS.1),
-            Duration::minutes(block.end - block.start),
+            Duration::minutes(block.length()),
         )
         .into_iter()
         .filter(|start| *start > Utc::now())
@@ -311,8 +322,7 @@ impl Scheduler {
     }
 
     fn take_suggestion(&mut self, start: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let block = self.block(cx);
-        let length = block.end - block.start;
+        let length = self.block(cx).length();
         self.set_block(
             Block {
                 start,
@@ -832,7 +842,7 @@ impl Render for Scheduler {
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, Drag, LAST_MINUTE};
+    use super::{Block, DAY_MINUTES, Drag};
 
     const NOON: Block = Block {
         start: 720,
@@ -854,9 +864,15 @@ mod tests {
     #[test]
     fn the_block_stays_on_its_day_and_keeps_a_length() {
         let late = NOON.dragged(Drag::Move(0), 5000);
-        assert_eq!((late.start, late.end), (LAST_MINUTE - 30, LAST_MINUTE));
+        assert_eq!((late.start, late.end), (DAY_MINUTES - 30, DAY_MINUTES));
         let early = NOON.dragged(Drag::Move(0), -90);
         assert_eq!((early.start, early.end), (0, 30));
+        let cut_short = Block {
+            start: DAY_MINUTES - 10,
+            end: DAY_MINUTES,
+        };
+        let moved = cut_short.dragged(Drag::Move(0), 540);
+        assert_eq!((moved.start, moved.end), (540, 555));
         assert_eq!(NOON.dragged(Drag::Start, 900).start, 735);
         assert_eq!(NOON.dragged(Drag::End, 100).end, 735);
     }
