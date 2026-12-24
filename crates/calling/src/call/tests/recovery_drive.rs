@@ -2696,6 +2696,7 @@ async fn hold_while_teams_moves_the_call(offered_before_the_click: bool) {
             }
             40 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
                 assert_eq!(s.layout, Layout::Conference);
+                assert!(s.local_video.share_live() && s.local_video.has_share_line());
                 assert!(!sends_the_screen(s));
                 return true;
             }
@@ -2749,7 +2750,12 @@ async fn sound_that_starts_with_a_new_peer_is_off_while_a_hold_waits() {
                 commands.send(CallCommand::Hold(true)).unwrap();
                 phase = 4;
             }
-            4 if s.hold_requested == Some(true) => {
+            // Sound starts with a new peer only when its remote sound is there.
+            4 if s.hold_requested == Some(true)
+                && s.next
+                    .as_ref()
+                    .is_some_and(|next| next.remote_audio.is_some()) =>
+            {
                 assert!(s.software_audio.is_none());
                 new_peer_takes_over(s);
                 phase = 5;
