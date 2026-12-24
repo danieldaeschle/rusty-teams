@@ -324,6 +324,7 @@ pub struct MediaDescription {
     pub mid: String,
     pub direction: &'static str,
     pub label: Option<&'static str>,
+    pub replacement_scope: Option<&'static str>,
 }
 
 impl MediaDescription {
@@ -336,25 +337,37 @@ impl MediaDescription {
     }
 
     pub fn camera_line(mid: impl Into<String>, sending: bool) -> Self {
-        Self::line(mid.into(), sending, CAMERA_LINE_LABEL)
+        Self::line(mid.into(), sending, "sendrecv", CAMERA_LINE_LABEL)
     }
 
+    /// Teams single-stream screen sharing sends `sendonly` (matching TsCalling's
+    /// `calculateSharingDirection`); `sendrecv` is reserved for multi-VBSS clients.
     pub fn share_line(mid: impl Into<String>, sending: bool) -> Self {
-        Self::line(mid.into(), sending, SHARE_LINE_LABEL)
+        Self::line(mid.into(), sending, "sendonly", SHARE_LINE_LABEL)
     }
 
-    fn line(mid: String, sending: bool, label: &'static str) -> Self {
+    /// Tells the mixer to replace any active presentation when starting a share.
+    pub fn with_replacement(mut self) -> Self {
+        if self.direction != "recvonly" {
+            self.replacement_scope = Some("all");
+        }
+        self
+    }
+
+    fn line(mid: String, sending: bool, send_direction: &'static str, label: &'static str) -> Self {
         if sending {
             MediaDescription {
                 mid,
-                direction: "sendrecv",
+                direction: send_direction,
                 label: Some(label),
+                replacement_scope: None,
             }
         } else {
             MediaDescription {
                 mid,
                 direction: "recvonly",
                 label: None,
+                replacement_scope: None,
             }
         }
     }
@@ -363,6 +376,9 @@ impl MediaDescription {
         let mut description = json!({"mid": self.mid, "direction": self.direction});
         if let Some(label) = self.label {
             description["label"] = json!(label);
+        }
+        if let Some(scope) = self.replacement_scope {
+            description["replacementContext"] = json!({"scope": scope});
         }
         description
     }
@@ -1109,7 +1125,20 @@ mod tests {
         );
         assert_eq!(
             MediaDescription::share(true).wire(),
-            json!({"mid": "11", "direction": "sendrecv", "label": "applicationsharing-video"})
+            json!({"mid": "11", "direction": "sendonly", "label": "applicationsharing-video"})
+        );
+        assert_eq!(
+            MediaDescription::share(true).with_replacement().wire(),
+            json!({
+                "mid": "11",
+                "direction": "sendonly",
+                "label": "applicationsharing-video",
+                "replacementContext": {"scope": "all"}
+            })
+        );
+        assert_eq!(
+            MediaDescription::share(false).with_replacement().wire(),
+            json!({"mid": "11", "direction": "recvonly"})
         );
         assert_eq!(
             MediaDescription::camera_line("7", true).wire(),

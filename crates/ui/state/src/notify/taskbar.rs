@@ -63,6 +63,7 @@ mod tests {
                 channels: vec![channel("channel-a"), channel("channel-b")],
                 hidden: false,
                 hidden_channel_ids: vec!["channel-b".into()],
+                threaded_channel_ids: Vec::new(),
                 notifications: Default::default(),
                 mentions: Default::default(),
             }],

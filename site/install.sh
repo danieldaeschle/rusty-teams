@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Rusty Teams from its GitHub releases on Linux (x86_64) and macOS (Apple silicon).
+# Installs Rusty Teams from its GitHub releases on Linux (x86_64 and ARM64) and macOS (Apple silicon).
 #
 #   curl -fsSL https://rusty-teams.app/install.sh | sh
 #   curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
@@ -195,6 +195,8 @@ exec_quoted() {
 }
 
 # Same entry the app writes for itself, so the menu shows it before the first start.
+# StartupNotify=false mirrors crates/ui/base/src/linux_desktop.rs: the app never
+# completes a startup-notification sequence, and GNOME would show a busy cursor.
 write_desktop_entry() {
   binary="$1"
   mkdir -p "$(applications_dir)"
@@ -208,6 +210,7 @@ Exec=$(exec_quoted "$binary")
 TryExec=$(printf '%s' "$binary" | desktop_string)
 Icon=rusty-teams
 StartupWMClass=rusty-teams
+StartupNotify=false
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=Teams;Chat;Microsoft;
@@ -219,34 +222,49 @@ install_linux_binary() {
   tarball="$1"
   folder="${prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/rusty-teams}"
   mkdir -p "$folder"
-  tar --no-same-owner -xzf "$tarball" -C "$work" teams
+  tar --no-same-owner -xzf "$tarball" -C "$work"
   mv -f "$work/teams" "$folder/teams"
   chmod 755 "$folder/teams"
+  # Named after the app, because --prefix can be a shared folder. Releases up to 0.11.0 have none.
+  for notice in LICENSE THIRD_PARTY_LICENSES; do
+    [ ! -f "$work/$notice" ] || mv -f "$work/$notice" "$folder/teams-$notice"
+  done
   write_desktop_entry "$folder/teams"
   say "Installed to $folder/teams. Start Rusty Teams from your app menu or run that file."
 }
 
+# Sets $machine and $arch, the two names of the processor in the file names.
+detect_linux_processor() {
+  case "$(uname -m)" in
+  x86_64) machine="x86_64" arch="amd64" ;;
+  aarch64 | arm64) machine="aarch64" arch="arm64" ;;
+  *) fail "Rusty Teams has Linux builds for x86_64 and ARM64 only, not $(uname -m)" ;;
+  esac
+  # A 32-bit system can run on a 64-bit kernel, e.g. on a Raspberry Pi.
+  [ "$(getconf LONG_BIT 2>/dev/null)" != "32" ] || fail "Rusty Teams needs a 64-bit system"
+}
+
+# The download of package kind $1 (deb, rpm or arch), if the release has it.
+linux_package_url() {
+  case "$1" in
+  arch) pick_asset "-linux-$machine.pkg.tar.zst" "$urls" ;;
+  *) pick_asset "-linux-$machine.$1" "$urls" ;;
+  esac
+}
+
 install_linux() {
-  [ "$(uname -m)" = "x86_64" ] || fail "Rusty Teams has Linux builds for x86_64 only, not $(uname -m)"
+  detect_linux_processor
   kind=""
   [ -n "$prefix" ] || kind="$(linux_package_kind)"
-  if [ -n "$kind" ] && ! can_install_packages "$kind"; then
-    say "No administrator rights, so installing the plain binary instead."
-    kind=""
-  fi
-  case "$kind" in
-  deb) suffix="-linux-x86_64.deb" ;;
-  rpm) suffix="-linux-x86_64.rpm" ;;
-  arch) suffix="-linux-x86_64.pkg.tar.zst" ;;
-  *) suffix="-linux-amd64.tar.gz" ;;
-  esac
-  url="$(pick_asset "$suffix" "$urls")" || fail "found no $suffix download with a SHA256SUMS; releases before 0.11.0 have none, so use --nightly until then"
-  download_verified "$url"
-  if [ -n "$kind" ]; then
+  if [ -n "$kind" ] && url="$(linux_package_url "$kind")" && can_install_packages "$kind"; then
+    download_verified "$url"
     install_linux_package "$kind" "$work/${url##*/}"
-  else
-    install_linux_binary "$work/${url##*/}"
+    return
   fi
+  url="$(pick_asset "-linux-$arch.tar.gz" "$urls")" || fail "found no Linux download for $machine with a SHA256SUMS; older releases have none"
+  [ -z "$kind" ] || say "No $kind package in the release or no administrator rights, so installing the plain binary instead."
+  download_verified "$url"
+  install_linux_binary "$work/${url##*/}"
 }
 
 # Also true in a terminal running under Rosetta, where uname says x86_64.

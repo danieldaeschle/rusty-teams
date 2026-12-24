@@ -19,7 +19,9 @@ pub use blocks::{
 };
 pub use elements::{
     CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, CODE_ROW_HEIGHT,
-    TABLE_SCROLL_TAG, TABLE_TAG, highlight_styles, render_blocks, render_blocks_with_images,
-    render_code_row, render_table, table_preferred_width,
+    TABLE_BEFORE_TAG, TABLE_MORE_TAG, TABLE_SCROLL_TAG, TABLE_TAG, highlight_styles, render_blocks,
+    render_blocks_in_full, render_blocks_with_images, render_code_row, render_table,
+    table_preferred_width,
 };
+pub(crate) use selectable::paint_inline_frames;
 pub use selectable::paint_inline_image;

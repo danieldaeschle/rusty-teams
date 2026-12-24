@@ -76,6 +76,7 @@ fn kind_name(kind: EventKind) -> &'static str {
         EventKind::Typing => "typing",
         EventKind::ReadReceipt => "read_receipt",
         EventKind::PinsChanged => "pins_changed",
+        EventKind::DraftsChanged => "drafts_changed",
         EventKind::ThreadActivity => "thread_activity",
         EventKind::Control => "control",
         EventKind::Other => "other",

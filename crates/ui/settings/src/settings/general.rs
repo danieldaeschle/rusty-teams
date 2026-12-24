@@ -1,4 +1,6 @@
-use app_base::ui_locale::tr_with;
+use std::time::Duration;
+
+use app_base::user_activity;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,
@@ -12,11 +14,12 @@ use teams_core::{ChatSettingChange, TranslationBehavior};
 
 use super::account::{UP_ARROW, account_select};
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
 use crate::theme;
-use crate::views::settings_rows::{Choice, caption, control_row, select, toggle_row};
+use crate::views::app_hooks::UserInputHandle;
+use crate::views::settings_rows::{Choice, caption, control_row, select, text_button, toggle_row};
 use crate::views::widgets::icon;
 
 const CHIP_HEIGHT: f32 = 24.;
@@ -57,7 +60,12 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
     ]
 }
 
-pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &App) -> Div {
+pub fn render(
+    center: &Entity<NotificationCenter>,
+    app: &Entity<AppState>,
+    sign_in_browser: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     let settings = center.read(cx).settings();
     v_flex()
         .w_full()
@@ -88,7 +96,10 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         })
         .child(confirm_quit_row(app, cx))
         .child(ask_where_row(app, cx))
-        .children(external_browser_rows(app, cx))
+        .when(app.read(cx).mode.capabilities().work_presence, |rows| {
+            rows.child(away_after_row(app, cx))
+        })
+        .children(external_browser_rows(app, sign_in_browser, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
         .child(caption(tr("settings.caption.compose_box")))
@@ -107,6 +118,24 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .children(spellcheck_rows(app, cx))
         .child(caption(tr("settings.caption.translation")))
         .children(translation_rows(app, cx))
+        .when(app.read(cx).mode.capabilities().work_presence, |rows| {
+            let out_of_office_app = app.clone();
+            let detail = crate::out_of_office::summary_label(app.read(cx).out_of_office.as_ref());
+            rows.child(caption(tr("settings.caption.out_of_office")))
+                .child(control_row(
+                    tr("settings.general.out_of_office"),
+                    detail,
+                    text_button("settings-out-of-office", tr("settings.general.schedule"))
+                        .debug_selector(|| "settings-out-of-office".into())
+                        .on_click(move |_, window, cx| {
+                            crate::views::out_of_office_dialog::open_out_of_office_dialog(
+                                out_of_office_app.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                ))
+        })
 }
 
 fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
@@ -160,7 +189,7 @@ fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> D
         .items_center()
         .rounded(px(6.))
         .bg(theme::surface_raised())
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_strong())
         .child(label)
         .children(remove.map(|(code, app)| {
@@ -299,6 +328,54 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     })
 }
 
+/// Local database, one value per account for every org (ADR 0066). Teams has no such setting;
+/// it always uses five minutes, the default here (#774). Applied at the next sample.
+fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
+    let store = app.read(cx).store.clone();
+    let current = user_activity::load_away_after(&store);
+    let choice = |away_after: Option<Duration>| {
+        let store = store.clone();
+        Choice::new(
+            away_after_label(away_after),
+            away_after == current,
+            move |cx| {
+                user_activity::save_away_after(&store, away_after);
+                if let Some(input) = cx.try_global::<UserInputHandle>() {
+                    input.0.set_away_after(away_after);
+                }
+                cx.refresh_windows();
+            },
+        )
+    };
+    let choices = user_activity::AWAY_AFTER_MINUTES
+        .iter()
+        .map(|minutes| choice(Some(Duration::from_secs(minutes * 60))))
+        .chain([choice(None)])
+        .collect();
+    control_row(
+        tr("settings.general.away_after"),
+        tr("settings.general.away_after_detail"),
+        select(
+            "settings-away-after",
+            away_after_label(current),
+            false,
+            choices,
+        ),
+    )
+}
+
+fn away_after_label(away_after: Option<Duration>) -> String {
+    match away_after.map(|after| after.as_secs() / 60) {
+        Some(60) => tr("status.duration_1_hour"),
+        Some(120) => tr("status.duration_2_hours"),
+        Some(minutes) => tr_with(
+            "settings.calendar.minutes",
+            &[("count", &minutes.to_string())],
+        ),
+        None => tr("settings.general.away_after_never"),
+    }
+}
+
 /// Linux only: the application menu install and the install question. A packaged app only gets
 /// the Remove of a copy installed before.
 fn install_rows(cx: &App) -> Vec<AnyElement> {
@@ -389,6 +466,12 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
         "install.updates_detail_dev"
     };
     let automatic = crate::linux_update::enabled(cx);
+    let nightly = crate::linux_update::nightly(cx);
+    let nightly_detail = if !nightly && crate::linux_update::running_prerelease() {
+        tr("install.nightly_updates_stay_detail")
+    } else {
+        tr("install.nightly_updates_detail")
+    };
     vec![
         toggle_row(
             "settings-auto-updates",
@@ -398,6 +481,15 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
             automatic,
         )
         .on_click(move |_, _, cx| crate::linux_update::set_enabled(!automatic, cx))
+        .into_any_element(),
+        toggle_row(
+            "settings-nightly-updates",
+            tr("install.nightly_updates"),
+            nightly_detail,
+            theme::text_muted(),
+            nightly,
+        )
+        .on_click(move |_, _, cx| crate::linux_update::set_nightly(!nightly, cx))
         .into_any_element(),
         control_row(
             tr("install.updates_title"),
@@ -409,10 +501,14 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
     ]
 }
 
-fn external_browser_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+fn external_browser_rows(
+    app: &Entity<AppState>,
+    sign_in_browser: Option<AnyElement>,
+    cx: &App,
+) -> Vec<AnyElement> {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (app, cx);
+        let _ = (app, sign_in_browser, cx);
         return Vec::new();
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -454,109 +550,20 @@ fn external_browser_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
                 })
             })
             .collect();
-        vec![
-            caption(tr("settings.caption.browser")).into_any_element(),
-            sign_in_browser_row(),
+        let mut rows: Vec<AnyElement> =
+            vec![caption(tr("settings.caption.browser")).into_any_element()];
+        if let Some(form) = sign_in_browser {
+            rows.push(form);
+        }
+        rows.push(
             control_row(
                 tr("settings.general.external_browser"),
                 tr("settings.general.external_browser_detail"),
                 select("settings-external-browser", current_label, false, choices),
             )
             .into_any_element(),
-        ]
-    }
-}
-
-/// The browser the Teams session runs in. Changing it restarts the app, which stops the old
-/// browser on the way out and starts the new one.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn sign_in_browser_row() -> AnyElement {
-    use std::sync::LazyLock;
-
-    use browser::{InstalledBrowser, SignInBrowser};
-
-    static INSTALLED: LazyLock<Vec<InstalledBrowser>> = LazyLock::new(browser::installed_browsers);
-    static AUTOMATIC: LazyLock<Option<String>> = LazyLock::new(|| {
-        browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone())
-    });
-    // Read once: choosing another browser restarts the app.
-    static LISTENS_ON_PORT: LazyLock<bool> =
-        LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
-
-    let saved = SignInBrowser::load();
-    let automatic_label = match AUTOMATIC.as_deref() {
-        Some(name) => format!(
-            "{} ({name})",
-            tr("settings.general.sign_in_browser_automatic")
-        ),
-        None => tr("settings.general.sign_in_browser_automatic"),
-    };
-    let options = std::iter::once((SignInBrowser::Automatic, automatic_label)).chain(
-        INSTALLED.iter().map(|browser| {
-            (
-                SignInBrowser::Program(browser.path.clone()),
-                browser.name.clone(),
-            )
-        }),
-    );
-    let mut current_label = None;
-    let choices: Vec<Choice> = options
-        .map(|(option, label)| {
-            let is_selected = option == saved;
-            if is_selected {
-                current_label = Some(label.clone());
-            }
-            Choice::new(label, is_selected, move |cx| {
-                if is_selected {
-                    return;
-                }
-                match option.save() {
-                    Ok(()) => restart_app(cx),
-                    Err(error) => {
-                        app_base::diagnostics::record(format!("sign-in browser not saved: {error}"))
-                    }
-                }
-            })
-        })
-        .collect();
-    let current_label =
-        current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
-    let mut detail = tr("settings.general.sign_in_browser_detail");
-    if *LISTENS_ON_PORT {
-        detail = format!(
-            "{detail} {}",
-            tr("settings.general.sign_in_browser_port_note")
         );
-    }
-    control_row(
-        tr("settings.general.sign_in_browser"),
-        detail,
-        select("settings-sign-in-browser", current_label, false, choices),
-    )
-    .into_any_element()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn restart_app(cx: &mut App) {
-    let open_link = cx
-        .try_global::<crate::app_state::AppHandle>()
-        .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
-    let spawned = std::env::current_exe().and_then(|exe| {
-        std::process::Command::new(exe)
-            .args(app_base::start_flags::restart_arguments_with_link(
-                open_link.as_deref(),
-            ))
-            .env(
-                app_base::updater::RELAUNCH_ENV,
-                std::process::id().to_string(),
-            )
-            .spawn()
-    });
-    match spawned {
-        Ok(_) => cx.quit(),
-        Err(error) => app_base::diagnostics::record(format!(
-            "restart for the sign-in browser failed: {error}"
-        )),
+        rows
     }
 }
 
@@ -660,7 +667,7 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
             .items_center()
             .rounded(px(6.))
             .bg(theme::surface_raised())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_strong())
             .child(translation.language_name(code))
             .child(
@@ -706,7 +713,7 @@ fn add_language_button(id: &'static str, choices: Vec<Choice>) -> impl IntoEleme
         .h(px(CHIP_HEIGHT))
         .px(px(8.))
         .rounded(px(6.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::accent_text())
         .label(format!("+ {}", tr("common.add")))
         .dropdown_menu(move |menu, _, _| {

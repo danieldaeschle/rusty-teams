@@ -4,45 +4,28 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     switch::Switch,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::call_toolbar::{tool_face, tool_trigger};
 use super::call_view::DISABLED_OPACITY;
 use super::camera_menu::MENU_WIDTH;
 use super::shortcuts::{keys_for_label, label_text};
+use super::widgets::menu_hint_row;
 use crate::app_state::AppState;
 use crate::call::{CallLayout, CallModel};
 use crate::i18n::tr;
-use crate::theme;
 
 pub const FULL_SCREEN_LABEL: &str = "Full screen";
-
-fn hint_row(label: String, hint: String, dimmed: bool) -> Div {
-    h_flex()
-        .w_full()
-        .gap(px(16.))
-        .items_center()
-        .justify_between()
-        .when(dimmed, |row| row.opacity(DISABLED_OPACITY))
-        .child(label)
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme::text_muted())
-                .child(hint),
-        )
-}
 
 fn layout_item(app: &Entity<AppState>, model: &CallModel, layout: CallLayout) -> PopupMenuItem {
     let unavailable = layout == CallLayout::Content && !model.has_content();
     let item = if unavailable {
         PopupMenuItem::element(move |_, _| {
-            hint_row(
+            menu_hint_row(
                 layout.label().to_owned(),
                 tr("calls.view.only_while_sharing"),
-                true,
             )
+            .opacity(DISABLED_OPACITY)
         })
     } else {
         PopupMenuItem::new(layout.label())
@@ -157,10 +140,9 @@ pub(super) fn view_items(
         .separator()
         .item(
             PopupMenuItem::element(move |_, _| {
-                hint_row(
+                menu_hint_row(
                     label_text(FULL_SCREEN_LABEL),
                     keys_for_label(FULL_SCREEN_LABEL).unwrap_or_default(),
-                    false,
                 )
             })
             .checked(fullscreen)

@@ -8,7 +8,7 @@ use gpui_kit::*;
 use teams_core::is_notes_chat;
 
 use super::ConversationView;
-use crate::app_state::Selection;
+use crate::app_state::{AppState, Selection};
 use crate::data::Directory;
 use crate::find_in_chat::find_in_chat;
 use crate::i18n::tr;
@@ -27,6 +27,8 @@ pub const CHANNEL_HEADER_MORE_TAG: &str = "channel-header-more";
 const SCHEDULE_MEETING_LABEL: &str = "conversation.header.schedule_meeting";
 const BUTTON_SIZE: f32 = 32.;
 const HEADER_COMPACT_WIDTH: f32 = 480.;
+/// "Back to meeting" is up to about 90 px longer than "Join" (German).
+const CALL_LABELS_MIN_WIDTH: f32 = 560.;
 const COUNT_GLYPH: f32 = 16.;
 
 impl ConversationView {
@@ -94,6 +96,34 @@ impl ConversationView {
             .filter(|_| !self.popped_out && !self.pinned)
     }
 
+    /// Join and "Back to meeting" take different room, so the header is measured with each.
+    pub(super) fn header_layout_id(&self, chat_id: &str) -> String {
+        let meeting = if self.header_in_meeting.get() {
+            "back"
+        } else {
+            "join"
+        };
+        format!("{meeting}/{chat_id}")
+    }
+
+    pub(super) fn is_in_meeting(&self, state: &AppState) -> bool {
+        let current = self.current.as_ref();
+        current.is_some_and(|current| state.is_in_meeting_of(current.selection.conversation_id()))
+    }
+
+    pub(super) fn refresh_join_button(&self, cx: &mut Context<Self>) {
+        if self.is_in_meeting(self.app.read(cx)) != self.header_in_meeting.get() {
+            cx.notify();
+        }
+    }
+
+    /// A channel or popped-out chat can't fold its buttons into a More menu, so they lose their
+    /// labels.
+    pub(super) fn call_labels_overflow(&self) -> bool {
+        let width = self.header_width.get();
+        self.foldable_chat_id().is_none() && width > 0. && width < CALL_LABELS_MIN_WIDTH
+    }
+
     pub(super) fn header_overflows(&self) -> bool {
         let width = self.header_width.get();
         let Some(chat_id) = self.foldable_chat_id() else {
@@ -107,7 +137,7 @@ impl ConversationView {
             && (width < HEADER_COMPACT_WIDTH
                 || self
                     .header_fit
-                    .needed_width(chat_id, title)
+                    .needed_width(&self.header_layout_id(chat_id), title)
                     .is_some_and(|needed| width < needed))
     }
 
@@ -215,7 +245,7 @@ pub fn member_count(count: usize) -> Div {
     h_flex()
         .gap(px(4.))
         .items_center()
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .text_color(theme::text_soft())
         .child(icon(IconName::Users, COUNT_GLYPH, theme::text_soft()))
         .child(count.to_string())
@@ -229,7 +259,7 @@ pub fn external_badge() -> Div {
         .px(px(6.))
         .rounded(px(4.))
         .bg(theme::row_hover())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .line_height(px(18.))
         .text_color(theme::text_soft())
         .child(tr("conversation.header.external"))

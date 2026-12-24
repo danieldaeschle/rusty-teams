@@ -10,6 +10,7 @@ use crate::outbox::{
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
 use crate::runtime;
+use crate::sidebar_model::ChannelKind;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
 
@@ -442,7 +443,8 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.notice = Some(message.to_owned());
-        if let (Some(root_id), true) = (reply_root, self.in_feed()) {
+        let inline = self.in_feed() && self.channel_kind(cx) == ChannelKind::Posts;
+        if let (Some(root_id), true) = (reply_root, inline) {
             self.open_reply_editor(root_id.to_owned(), outgoing.reply.clone(), window, cx);
             if let Some(composer) = self.reply_composer.clone() {
                 composer.update(cx, |composer, cx| composer.restore(outgoing, window, cx));
@@ -740,6 +742,19 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.composer.read(cx).is_editing_message(message_id) {
+            self.show_main_composer(cx);
+            let post = self
+                .own_record(message_id, cx)
+                .filter(|record| self.in_feed() && record.reply_to_id.is_none());
+            self.composer.update(cx, |composer, cx| {
+                if let Some(post) = post {
+                    composer.edit_as_post(post.subject.as_deref(), window, cx);
+                }
+                composer.focus(window, cx)
+            });
+            return;
+        }
         let Some(record) = self.own_record(message_id, cx) else {
             return;
         };

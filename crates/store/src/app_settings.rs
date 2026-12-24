@@ -12,7 +12,9 @@ const KEYS: &[&str] = &[
     "app_icon",
     "appearance.settings",
     "ask_where_to_save_files",
+    "away_after_minutes",
     "chat.message_actions_on_right_click",
+    "chat.message_status_icons",
     "color_scheme",
     "compose.markdown_mode",
     "confirm_quit_in_call",
@@ -34,6 +36,7 @@ const KEYS: &[&str] = &[
     "ui.locale",
     "ui.reopen_last_view",
     "updates.enabled",
+    "updates.nightly",
 ];
 const PREFIX: &str = "call_";
 /// People of the org's own directory.

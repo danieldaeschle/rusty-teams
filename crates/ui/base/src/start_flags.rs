@@ -34,6 +34,16 @@ const ONE_SHOT: [&str; 5] = [
 /// stays a value instead of being mistaken for a flag.
 const RETAINED_WITH_VALUE: [&str; 2] = [store::account::ACCOUNT_FLAG, "--demo-sync"];
 
+/// A meeting link another app started this one with. A restart passes on a link that is still
+/// waiting with [`OPEN_LINK_FLAG`].
+fn is_opened_link(argument: &OsString) -> bool {
+    argument.to_str().is_some_and(|argument| {
+        ["msteams:", "web+msteams:", "https://teams."]
+            .iter()
+            .any(|start| argument.starts_with(start))
+    })
+}
+
 /// `current` without its one-shot flags.
 pub fn restart_arguments(current: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut arguments = Vec::new();
@@ -43,7 +53,7 @@ pub fn restart_arguments(current: impl IntoIterator<Item = OsString>) -> Vec<OsS
             current.next();
             continue;
         }
-        if ONE_SHOT.iter().any(|flag| argument == *flag) {
+        if ONE_SHOT.iter().any(|flag| argument == *flag) || is_opened_link(&argument) {
             continue;
         }
         arguments.push(argument);
@@ -76,7 +86,7 @@ pub fn context_switch_arguments(
             current.next();
             continue;
         }
-        if ONE_SHOT.iter().any(|flag| argument == *flag) {
+        if ONE_SHOT.iter().any(|flag| argument == *flag) || is_opened_link(&argument) {
             continue;
         }
         if argument == "--personal" {
@@ -160,6 +170,22 @@ mod tests {
         assert_eq!(
             restart_arguments(current),
             arguments(&["--demo", "--database", "cache.sqlite3", "--autostart"])
+        );
+    }
+
+    #[test]
+    fn a_restart_does_not_open_the_link_of_the_start_again() {
+        let started = [
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "msteams:/meet/123?p=abc",
+            "--read-only",
+        ];
+        let kept = arguments(&["--endpoint", "http://127.0.0.1:9222", "--read-only"]);
+        assert_eq!(restart_arguments(arguments(&started)), kept);
+        assert_eq!(
+            context_switch_arguments(arguments(&started), true, false),
+            kept
         );
     }
 

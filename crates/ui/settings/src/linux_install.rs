@@ -150,14 +150,17 @@ pub fn install_folder() -> String {
         .unwrap_or_default()
 }
 
-/// Puts back a missing menu entry or icon, e.g. after the install script or a manual delete.
+/// Puts back a missing menu entry or icon, e.g. after the install script or a manual delete,
+/// and adds the keys a previous template gained to an entry still byte-identical to it.
 fn restore_menu_entry(layout: &Layout, executable: &Path) {
     let entry_written = !layout.desktop_file().is_file()
         && linux_desktop::write_desktop_entry(layout, executable).is_ok();
+    let entry_migrated =
+        layout.desktop_file().is_file() && linux_desktop::migrate_desktop_entry(layout, executable);
     let default_icon = app_ui_kit::appearance::AppIcon::RustyTeams.png();
     let icon_written = !layout.largest_icon().is_file()
         && linux_desktop::install_icon(layout, default_icon).is_ok();
-    if entry_written || icon_written {
+    if entry_written || entry_migrated || icon_written {
         linux_desktop::refresh_desktop_caches(layout);
     }
 }

@@ -19,7 +19,7 @@ use crate::data::is_one_on_one;
 use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
-use crate::views::settings_rows::{ROW_INSET, caption, control_row, toggle_row};
+use crate::views::settings_rows::{ROW_INSET, caption, control_row, locked_toggle_row, toggle_row};
 use crate::views::switcher::{Candidate, candidate_avatar, candidates_from};
 use crate::views::widgets::icon;
 
@@ -33,6 +33,7 @@ const PICKER_MAX_ROWS: usize = 6;
 const PICKER_RESULTS: usize = 40;
 const TOKEN_TAIL: usize = 4;
 const CHIP_MAX_WIDTH: f32 = 180.;
+const DISABLED_OPACITY: f32 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -147,7 +148,7 @@ fn locations_label(locations: &[Location]) -> String {
 fn install_detail(target: Target, state: Option<&InstallState>) -> AnyElement {
     let muted = |text: SharedString| {
         div()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(text)
             .into_any_element()
@@ -157,7 +158,7 @@ fn install_detail(target: Target, state: Option<&InstallState>) -> AnyElement {
     };
     if state.stale {
         return div()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::amber())
             .child(tr("settings.mcp.out_of_date"))
             .into_any_element();
@@ -166,7 +167,7 @@ fn install_detail(target: Target, state: Option<&InstallState>) -> AnyElement {
         return h_flex()
             .gap(px(6.))
             .items_center()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::green())
             .child(div().size(px(6.)).rounded_full().bg(theme::green()))
             .child(locations_label(&state.installed_at))
@@ -402,7 +403,7 @@ fn inert_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
         .items_center()
         .rounded(px(7.))
         .bg(theme::surface_raised())
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_faint())
         .child(label.into())
@@ -418,7 +419,7 @@ fn note_box(content: impl IntoElement, margin_top: f32) -> Div {
         .gap(px(8.))
         .rounded(px(8.))
         .bg(theme::surface_raised())
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(content)
 }
@@ -475,7 +476,7 @@ impl McpView {
                 div()
                     .w(px(FIELD_LABEL_WIDTH))
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_faint())
                     .child(label),
             )
@@ -490,7 +491,7 @@ impl McpView {
                     .rounded(px(7.))
                     .bg(theme::surface_raised())
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_soft())
                     .child(div().truncate().child(value)),
             )
@@ -593,7 +594,7 @@ impl McpView {
                     div()
                         .px(px(ROW_INSET))
                         .pb(px(4.))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::red_soft())
                         .child(tr("settings.mcp.port_invalid")),
                 )
@@ -653,7 +654,7 @@ impl McpView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if active {
                         theme::text()
@@ -719,7 +720,7 @@ impl McpView {
                 .items_center()
                 .rounded(px(6.))
                 .bg(theme::surface_raised())
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_strong())
                 .child(div().max_w(px(CHIP_MAX_WIDTH)).truncate().child(title))
                 .child(
@@ -752,7 +753,7 @@ impl McpView {
             .border_1()
             .border_color(theme::border_strong())
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::accent_text())
             .child(scope.add_label())
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(scope, window, cx)));
@@ -820,14 +821,14 @@ impl McpView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(candidate.title.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(if added {
                                 theme::accent_text()
                             } else {
@@ -896,7 +897,7 @@ impl McpView {
             Hsla,
             bool,
             fn(&mut AgentPolicy),
-        ); 5] = [
+        ); 6] = [
             (
                 "mcp-write",
                 tr("settings.mcp.write"),
@@ -927,7 +928,20 @@ impl McpView {
                 tr("settings.mcp.calendar_detail"),
                 theme::text_muted(),
                 policy.calendar,
-                |policy| policy.calendar = !policy.calendar,
+                |policy| {
+                    policy.calendar = !policy.calendar;
+                    if !policy.calendar {
+                        policy.calendar_details = false;
+                    }
+                },
+            ),
+            (
+                "mcp-calendar-details",
+                tr("settings.mcp.calendar_details"),
+                tr("settings.mcp.calendar_details_detail"),
+                theme::amber(),
+                policy.calendar_details,
+                |policy| policy.calendar_details = !policy.calendar_details,
             ),
             (
                 "mcp-meetings",
@@ -959,8 +973,20 @@ impl McpView {
             .child(self.scope_block(Scope::Chats, &policy, &titles, cx))
             .child(self.scope_block(Scope::Channels, &policy, &titles, cx))
             .children(toggles.map(|(id, title, detail, color, on, flip)| {
+                if id == "mcp-calendar-details" && !policy.calendar {
+                    return locked_toggle_row(
+                        id,
+                        title,
+                        tr("settings.mcp.calendar_details_needs_calendar"),
+                        color,
+                        false,
+                    )
+                    .opacity(DISABLED_OPACITY)
+                    .into_any_element();
+                }
                 toggle_row(id, title, detail, color, on)
                     .on_click(cx.listener(move |_, _, _, cx| agent_api::update_policy(cx, flip)))
+                    .into_any_element()
             }))
             .child(note_box(
                 if policy.review {
@@ -1008,7 +1034,7 @@ impl McpView {
                             .justify_center()
                             .rounded(px(7.))
                             .bg(theme::surface_raised())
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text_soft())
                             .child(target_logo(target)),
@@ -1018,7 +1044,7 @@ impl McpView {
                             .flex_1()
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(target.label()),
@@ -1032,7 +1058,7 @@ impl McpView {
                     .px(px(ROW_INSET))
                     .pb(px(4.))
                     .pl(px(60.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::red_soft())
                     .child(message.clone())
             }))

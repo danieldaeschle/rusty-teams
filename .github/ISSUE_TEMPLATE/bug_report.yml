@@ -42,6 +42,14 @@ body:
         - Windows
     validations:
       required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      description: On Linux the distribution and its version, the desktop and the session (Wayland or X11). "Linux" alone is not enough.
+      placeholder: "Fedora 43, GNOME, Wayland / Windows 11 / macOS 26"
+    validations:
+      required: true
   - type: textarea
     id: client
     attributes:

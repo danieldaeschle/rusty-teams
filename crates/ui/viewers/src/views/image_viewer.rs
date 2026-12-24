@@ -18,7 +18,7 @@ use teams_core::ImageRef;
 mod picture_file;
 
 use self::picture_file::OpenFile;
-pub use self::picture_file::{PICTURE_FOLDER, remove_opened_pictures};
+pub use self::picture_file::{PERSONAL_PICTURE_FOLDER, PICTURE_FOLDER, remove_opened_pictures};
 use super::avatar::person_avatar;
 use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
@@ -268,7 +268,7 @@ pub(super) fn sender_heading(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(white())
                         .child(author),
@@ -276,7 +276,7 @@ pub(super) fn sender_heading(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(white().opacity(0.6))
                         .child(subtitle),
                 ),
@@ -916,7 +916,7 @@ impl ImageViewer {
                             .w(px(ZOOM_LABEL_WIDTH))
                             .flex_none()
                             .text_center()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(white().opacity(0.8))
                             .child(zoom_label),
                     )
@@ -1270,7 +1270,7 @@ impl ImageViewer {
                     .flex_none()
                     .truncate()
                     .text_center()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(white().opacity(0.9))
                     .child(caption),
             )
@@ -1278,7 +1278,7 @@ impl ImageViewer {
                 div()
                     .h(px(STATUS_HEIGHT))
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(white().opacity(0.6))
                     .child(status),
             )
@@ -1303,7 +1303,7 @@ fn status_placeholder(text: String) -> Div {
         .child(symbol("image", 28., white().opacity(0.5)))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(white().opacity(0.6))
                 .child(text),
         )

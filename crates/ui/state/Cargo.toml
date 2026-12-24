@@ -13,6 +13,7 @@ name = "state"
 doctest = false
 
 [dev-dependencies]
+calling = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

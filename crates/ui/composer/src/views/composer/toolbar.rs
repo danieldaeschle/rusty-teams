@@ -24,6 +24,12 @@ use teams_core::{Draft, FormatState, LineKind, MarkKind, SizeStep, TypingStyle, 
 
 impl Composer {
     pub(super) fn toggle_mark(&mut self, kind: MarkKind, window: &Window, cx: &mut Context<Self>) {
+        if matches!(kind, MarkKind::Code) {
+            // Emoji lose their picture in code and get it back outside.
+            cx.defer_in(window, |this, window, cx| {
+                this.sync_emoji_pictures(window, cx)
+            });
+        }
         let (typing_kind, cell_kind) = (kind.clone(), kind.clone());
         if self.format_cell(
             |pending, active| pending.toggle(typing_kind, active),
