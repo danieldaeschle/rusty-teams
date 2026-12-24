@@ -18,8 +18,8 @@ use gpui_kit::*;
 use super::new_meeting_dialog::{DATE_FIELD_WIDTH, TIME_FIELD_WIDTH, labeled};
 use crate::app_state::AppState;
 use crate::call::scheduler::{Lane, LaneKind, LaneOwner, everybody, suggestions};
-use crate::call::utc_of;
 use crate::call::week_grid::{wall_span, week_range};
+use crate::call::{form_window, utc_of};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -252,14 +252,14 @@ impl Scheduler {
         .filter(|(start, end)| start < end)
     }
 
-    /// When the meeting starts and ends.
+    /// When the meeting starts and ends, as the form saves it: the block can be drawn longer.
     fn meeting(&self, cx: &App) -> Option<Moments> {
         let date = self.date.read(cx).date().start()?;
-        let block = self.block(cx);
-        Some((
-            self.moment(date, block.start)?,
-            self.moment(date, block.end)?,
-        ))
+        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+        match self.zone {
+            Some(picked) => form_window(date, start, end, &picked.zone),
+            None => form_window(date, start, end, &Local),
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -1018,5 +1018,25 @@ mod tests {
             scheduler.set_zone(Some(zone("Africa/Lagos")), cx);
             assert_eq!(hours(scheduler), 24);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_short_meeting_is_checked_for_its_own_times(cx: &mut TestAppContext) {
+        // The block is drawn 15 minutes long, to 02:05, which the clock skips on this date.
+        let date = NaiveDate::from_ymd_opt(2037, 3, 29).unwrap();
+        let berlin = zone("Europe/Berlin");
+        let (mut visual, scheduler) = open(berlin, date, cx);
+        let times = [50, 55].map(|minute| NaiveTime::from_hms_opt(1, minute, 0).unwrap());
+        visual.update(|window, cx| {
+            let (start, end) = {
+                let scheduler = scheduler.read(cx);
+                (scheduler.start.clone(), scheduler.end.clone())
+            };
+            start.update(cx, |field, cx| field.set_time(times[0], window, cx));
+            end.update(cx, |field, cx| field.set_time(times[1], window, cx));
+        });
+        let saved = times.map(|time| utc_of(&berlin.zone, date, time).unwrap());
+        let meeting = scheduler.read_with(&visual, |scheduler, cx| scheduler.meeting(cx));
+        assert_eq!(meeting, Some((saved[0], saved[1])));
     }
 }
