@@ -12,7 +12,7 @@ use super::POPUP_ROW_HEIGHT;
 use super::POPUP_WIDTH;
 use super::slash::{HEADER_HEIGHT, label};
 
-use super::super::add_people_dialog::open_add_people;
+use super::super::add_people_dialog::{open_add_people, open_add_person};
 use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
 use super::super::widgets::symbol;
 use crate::card_state::BotIdentity;
@@ -61,12 +61,24 @@ pub fn active_mention(
 
 fn candidate_subtitle(candidate: &MentionCandidate) -> String {
     match candidate {
-        MentionCandidate::Person(person) => person
-            .job_title
-            .clone()
-            .filter(|title| !title.trim().is_empty())
-            .or_else(|| person.mail.clone())
-            .unwrap_or_default(),
+        MentionCandidate::Person(person) => {
+            // Teams shows the address; it tells people with the same name apart.
+            let detail = [&person.mail, &person.job_title]
+                .into_iter()
+                .flatten()
+                .find(|text| !text.trim().is_empty())
+                .cloned()
+                .unwrap_or_default();
+            if !candidate.is_not_in_chat() {
+                return detail;
+            }
+            let mark = tr("composer.mention.not_in_chat");
+            if detail.is_empty() {
+                mark
+            } else {
+                format!("{mark} · {detail}")
+            }
+        }
         MentionCandidate::Channel { .. } => tr("composer.mention.channel"),
         MentionCandidate::Team { .. } => tr("composer.mention.team"),
         MentionCandidate::Tag { .. } => tr("composer.mention.tag"),
@@ -116,16 +128,53 @@ fn symbol_avatar(symbol_name: &str, size: f32, radius: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// A background refresh of the same query keeps the row the user highlighted.
-fn kept_highlight(previous: Option<&MentionCandidate>, candidates: &[MentionCandidate]) -> usize {
-    previous
-        .and_then(|previous| {
-            candidates.iter().position(|candidate| {
-                std::mem::discriminant(candidate) == std::mem::discriminant(previous)
-                    && candidate_key(candidate) == candidate_key(previous)
-            })
-        })
-        .unwrap_or(0)
+fn is_everyone(candidate: &MentionCandidate) -> bool {
+    matches!(candidate, MentionCandidate::Everyone { .. })
+}
+
+fn is_bare_at(query: &str) -> bool {
+    query.trim().trim_start_matches('@').trim().is_empty()
+}
+
+/// An edit offers no Everyone. Nor does a query with a space that found nobody: that is a
+/// sentence. The picker then closes, except in a group with its "Add someone" row.
+fn drop_unwanted_everyone(candidates: &mut Vec<MentionCandidate>, query: &str, editing: bool) {
+    let sentence = query.contains(char::is_whitespace) && candidates.iter().all(is_everyone);
+    if editing || sentence {
+        candidates.retain(|candidate| !is_everyone(candidate));
+    }
+}
+
+fn name_starts_with(candidate: &MentionCandidate, query: &str) -> bool {
+    let name = candidate.display_name().to_lowercase();
+    !is_bare_at(query) && name.starts_with(&query.to_lowercase())
+}
+
+/// The row Enter picks. Everyone is the last row, so it comes first only when nobody else is
+/// listed, and then its name must be the one being typed. `None` lets Enter send the text.
+fn preselected_row(candidates: &[MentionCandidate], query: &str) -> Option<usize> {
+    let first = candidates.first()?;
+    (!is_everyone(first) || name_starts_with(first, query)).then_some(0)
+}
+
+/// A background refresh of the same query keeps the row the user highlighted, but not Everyone
+/// once somebody new is listed: the user could not see them when picking it.
+fn kept_highlight(
+    highlighted: Option<usize>,
+    before: &[MentionCandidate],
+    after: &[MentionCandidate],
+    query: &str,
+) -> Option<usize> {
+    let Some(previous) = highlighted.and_then(|row| before.get(row)) else {
+        return preselected_row(after, query);
+    };
+    if is_everyone(previous) && after.iter().any(|row| !before.contains(row)) {
+        return None;
+    }
+    after.iter().position(|candidate| {
+        std::mem::discriminant(candidate) == std::mem::discriminant(previous)
+            && candidate_key(candidate) == candidate_key(previous)
+    })
 }
 
 fn candidate_key(candidate: &MentionCandidate) -> &str {
@@ -140,6 +189,27 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
 }
 
 impl Composer {
+    pub(super) fn prefetch_mentions(&mut self, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        // The channel feed takes focus while reading. Only warm the roster
+        // when the post or reply editor gains focus, never for a chat.
+        if let Some(crate::app_state::Selection::Channel(channel)) = &state.selection
+            && self.conversation_id.as_ref() == Some(channel)
+        {
+            #[cfg(test)]
+            {
+                self.prefetched_channel = Some(channel.clone());
+            }
+            let Some(engine) = state.engine.clone() else {
+                return;
+            };
+            let channel = channel.clone();
+            drop(runtime::spawn(async move {
+                engine.prefetch_channel_mentions(&channel).await;
+            }));
+        }
+    }
+
     pub(super) fn person_mention_ranges<'a>(
         &'a self,
         cx: &'a App,
@@ -324,18 +394,31 @@ impl Composer {
             .take()
             .map(|popup| (popup.candidates, popup.add_someone))
             .unwrap_or_default();
-        // Enter before the lookup answers must not pick someone the new text rules out.
-        candidates.retain(|candidate| candidate.matches(&query));
+        // Enter before the lookup answers must not pick someone the new text rules out,
+        // nor keep channel, team, or tag rows once the query is back to bare `@`.
+        let bare_at = is_bare_at(&query);
+        candidates.retain(|candidate| {
+            is_everyone(candidate)
+                || candidate.matches(&query)
+                    && !(bare_at
+                        && matches!(
+                            candidate,
+                            MentionCandidate::Channel { .. }
+                                | MentionCandidate::Team { .. }
+                                | MentionCandidate::Tag { .. }
+                        ))
+        });
+        drop_unwanted_everyone(&mut candidates, &query, self.editing.is_some());
         self.popup = Some(MentionPopup {
             range,
             query: query.clone(),
-            // Nor everyone, when the text only happens to fit that word.
-            highlighted: candidates
-                .first()
-                .is_some_and(|candidate| !matches!(candidate, MentionCandidate::Everyone { .. }))
-                .then_some(0),
+            // Nor Everyone: the lookup may still find the person meant.
+            highlighted: preselected_row(&candidates, &query)
+                .filter(|row| !is_everyone(&candidates[*row])),
             candidates,
             add_someone,
+            moved: false,
+            displaced: false,
             scroll: ScrollHandle::new(),
         });
         self.request_candidates(query, false, cx);
@@ -358,7 +441,10 @@ impl Composer {
             (state.mode.demo, state.engine.clone())
         };
         if demo {
-            let candidates = crate::demo::mention_candidates(&conversation_id, &query);
+            let chat = self.app.read(cx).store.chat(&conversation_id);
+            let chat = chat.ok().flatten();
+            let members = chat.as_ref().map(|chat| chat.members.as_slice());
+            let candidates = crate::demo::mention_candidates(&conversation_id, &query, members);
             self.apply_candidates(&query, candidates, keep_selection, cx);
             return;
         }
@@ -392,11 +478,25 @@ impl Composer {
         self.lookup = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENTION_DEBOUNCE).await;
             let task_query = query.clone();
+            let (sender, preview) = tokio::sync::oneshot::channel();
             let receiver = runtime::spawn(async move {
                 engine
-                    .mention_candidates(&conversation_id, &task_query, MENTION_LIMIT)
+                    .mention_candidates_with_preview(
+                        &conversation_id,
+                        &task_query,
+                        MENTION_LIMIT,
+                        Some(sender),
+                    )
                     .await
             });
+            let mut keep_selection = keep_selection;
+            if let Ok(rows) = preview.await {
+                this.update(cx, |this, cx| {
+                    this.apply_candidates(&query, rows, keep_selection, cx)
+                })
+                .ok();
+                keep_selection = true;
+            }
             if let Ok(Ok(candidates)) = receiver.await {
                 this.update(cx, |this, cx| {
                     this.apply_candidates(&query, candidates, keep_selection, cx)
@@ -408,10 +508,11 @@ impl Composer {
     pub(super) fn apply_candidates(
         &mut self,
         query: &str,
-        candidates: Vec<MentionCandidate>,
+        mut candidates: Vec<MentionCandidate>,
         keep_selection: bool,
         cx: &mut Context<Self>,
     ) {
+        drop_unwanted_everyone(&mut candidates, query, self.editing.is_some());
         let add_someone = self.can_add_someone(cx);
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.query == query) else {
             return;
@@ -429,16 +530,19 @@ impl Composer {
             .collect();
         // A late answer must not move the highlight off the row the user picked by key.
         let on_add_row = popup.highlighted == Some(popup.candidates.len());
+        let keep_selection = keep_selection || popup.moved;
+        let had_selection = popup.highlighted.is_some() || popup.displaced;
         popup.highlighted = if on_add_row && add_someone {
             Some(candidates.len())
-        } else if candidates.is_empty() {
+        } else if keep_selection && popup.displaced {
             None
         } else if keep_selection {
-            let previous = popup.highlighted.and_then(|row| popup.candidates.get(row));
-            Some(kept_highlight(previous, &candidates))
+            kept_highlight(popup.highlighted, &popup.candidates, &candidates, query)
         } else {
-            Some(0)
+            preselected_row(&candidates, query)
         };
+        // A late result must not turn Enter into a different mention or a send.
+        popup.displaced = keep_selection && had_selection && popup.highlighted.is_none();
         popup.candidates = candidates;
         popup.add_someone = add_someone;
         popup.scroll_to_highlighted();
@@ -483,6 +587,28 @@ impl Composer {
             cx.notify();
             return;
         };
+        if let MentionCandidate::Person(person) = candidate
+            && candidate.is_not_in_chat()
+        {
+            // As in Teams, a group offers to add them; the typed text stays.
+            if popup.add_someone
+                && let Some(chat_id) = self.conversation_id.clone()
+            {
+                self.input
+                    .update(cx, |state, cx| state.unmark_text(window, cx));
+                open_add_person(&self.app, &chat_id, person.clone(), window, cx);
+            } else {
+                let name = format!("{} ", person.display_name);
+                self.input.update(cx, |state, cx| {
+                    state.unmark_text(window, cx);
+                    state.set_selected_range(popup.range, cx);
+                    state.replace(name, window, cx);
+                });
+                self.close_popup();
+            }
+            cx.notify();
+            return;
+        }
         self.mention_counter += 1;
         let token_id = format!(
             "mention-{}-{}",
@@ -576,7 +702,7 @@ impl Composer {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(13.5))
+                                    .text_size(theme::text_label())
                                     .text_color(theme::text())
                                     .child(name),
                             )
@@ -584,7 +710,7 @@ impl Composer {
                                 column.child(
                                     div()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(subtitle),
                                 )
@@ -669,7 +795,8 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::{MentionCandidate, kept_highlight};
+    use super::{MentionCandidate, drop_unwanted_everyone, kept_highlight, preselected_row};
+    use teams_core::{PersonCandidate, PersonSource};
 
     fn bot(id: &str) -> MentionCandidate {
         MentionCandidate::Bot {
@@ -689,16 +816,97 @@ mod tests {
 
     #[test]
     fn a_refreshed_list_keeps_the_highlighted_row_where_it_moved() {
-        let before = [bot("wiki"), everyone()];
-        let after = [bot("helper"), bot("wiki"), everyone()];
-        assert_eq!(kept_highlight(before.get(1), &after), 2);
+        let before = [bot("notes"), bot("wiki"), everyone()];
+        let after = [bot("helper"), bot("notes"), bot("wiki"), everyone()];
+        assert_eq!(kept_highlight(Some(1), &before, &after, ""), Some(2));
     }
 
     #[test]
-    fn a_highlighted_row_gone_from_the_list_falls_back_to_the_first() {
+    fn a_highlighted_everyone_stays_only_while_nobody_new_is_listed() {
+        let ryan = || person("Ryan", PersonSource::NotInChat);
+        let ada = || person("Ada", PersonSource::Member);
+        for (before, after, kept) in [
+            (vec![everyone()], vec![everyone()], Some(0)),
+            (vec![everyone()], vec![ryan(), everyone()], None),
+            (vec![ada(), everyone()], vec![everyone()], Some(0)),
+            (vec![ada(), everyone()], vec![ada(), everyone()], Some(1)),
+            (
+                vec![ada(), everyone()],
+                vec![ada(), ryan(), everyone()],
+                None,
+            ),
+            (vec![ada(), everyone()], vec![ryan(), everyone()], None),
+        ] {
+            let row = Some(before.len() - 1);
+            assert_eq!(
+                kept_highlight(row, &before, &after, "ry"),
+                kept,
+                "{after:?}"
+            );
+        }
+    }
+
+    fn person(name: &str, source: PersonSource) -> MentionCandidate {
+        MentionCandidate::Person(PersonCandidate {
+            user_id: name.into(),
+            display_name: name.into(),
+            mail: None,
+            job_title: None,
+            source,
+        })
+    }
+
+    #[test]
+    fn enter_picks_everyone_only_when_its_name_is_typed_and_nobody_else_is_listed() {
+        let member = || person("Eva", PersonSource::Member);
+        let outsider = || person("Evan", PersonSource::NotInChat);
+        for (rows, query, picked) in [
+            (vec![], "ev", None),
+            (vec![everyone()], "", None),
+            (vec![everyone()], "nobody", None),
+            (vec![everyone()], "ev", Some(0)),
+            (vec![everyone()], "EVERYONE", Some(0)),
+            (vec![everyone()], "ry", None),
+            (vec![everyone()], "one", None),
+            (
+                vec![person("Ryan", PersonSource::NotInChat), everyone()],
+                "ry",
+                Some(0),
+            ),
+            (vec![member(), everyone()], "", Some(0)),
+            (vec![member(), everyone()], "ev", Some(0)),
+            (vec![bot("evolve"), everyone()], "ev", Some(0)),
+            (vec![outsider(), everyone()], "evan", Some(0)),
+            (vec![outsider(), everyone()], "ev", Some(0)),
+            (vec![member(), outsider(), everyone()], "ev", Some(0)),
+        ] {
+            assert_eq!(preselected_row(&rows, query), picked, "{query:?} {rows:?}");
+        }
+    }
+
+    #[test]
+    fn everyone_leaves_an_edit_and_a_sentence_that_finds_nobody() {
+        let eva = || person("Eva Example", PersonSource::Member);
+        for (rows, query, editing, left) in [
+            (vec![everyone()], "", false, 1),
+            (vec![everyone()], "nobody", false, 1),
+            (vec![everyone()], "5 pm", false, 0),
+            (vec![eva(), everyone()], "eva ex", false, 2),
+            (vec![eva(), everyone()], "eva ex", true, 1),
+            (vec![everyone()], "ev", true, 0),
+        ] {
+            let mut rows = rows;
+            drop_unwanted_everyone(&mut rows, query, editing);
+            assert_eq!(rows.len(), left, "{query:?} editing: {editing}");
+        }
+    }
+
+    #[test]
+    fn a_displaced_mention_does_not_select_a_different_recipient() {
         let before = [bot("wiki"), bot("helper")];
         let after = [bot("wiki")];
-        assert_eq!(kept_highlight(before.get(1), &after), 0);
-        assert_eq!(kept_highlight(None, &after), 0);
+        assert_eq!(kept_highlight(Some(1), &before, &after, ""), None);
+        assert_eq!(kept_highlight(None, &before, &after, ""), Some(0));
+        assert_eq!(kept_highlight(None, &before, &[everyone()], "nobody"), None);
     }
 }

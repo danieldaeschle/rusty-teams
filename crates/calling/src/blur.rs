@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,8 @@ use crate::error::Result;
 use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
-use crate::motion::{LumaGrid, estimate, warp};
-use crate::segmentation::LadderSegmenter;
+use crate::motion::{LumaGrid, estimate, propagate, warp};
+use crate::segmentation::{LadderSegmenter, PreferredSegmenter};
 use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
@@ -28,6 +29,11 @@ const ESTABLISHED: f32 = 0.4;
 const PERSON: f32 = 0.5;
 const STILL_LUMA: f32 = 3.;
 const FLIP: f32 = 0.25;
+const MODEL_CROSSFADE: Duration = Duration::from_millis(300);
+/// A frame waits for its own mask while the model and the rest of the effect fit into this,
+/// a little less than one frame at 30 fps.
+const FRAME_BUDGET: Duration = Duration::from_millis(28);
+const MASK_WAIT: Duration = Duration::from_millis(30);
 const SLOW_INFERENCE: Duration = Duration::from_millis(22);
 const VERY_SLOW_INFERENCE: Duration = Duration::from_millis(45);
 
@@ -88,12 +94,15 @@ struct Background {
 }
 
 impl Background {
-    fn set_enabled(&mut self, enabled: bool) {
+    /// Returns `true` when background transitions from non-`Enabled` to `Enabled`.
+    fn set_enabled(&mut self, enabled: bool) -> bool {
+        let was_enabled = self.mode == BackgroundMode::Enabled;
         self.mode = if enabled {
             BackgroundMode::Enabled
         } else {
             BackgroundMode::Off
         };
+        enabled && !was_enabled
     }
 
     fn wait(&mut self) {
@@ -119,6 +128,9 @@ impl PictureLoad {
         if background.mode == BackgroundMode::Pending && background.request == self.request {
             background.picture = Some(Arc::new(picture?));
             background.mode = BackgroundMode::Enabled;
+            settings
+                .background_activation
+                .fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -128,34 +140,56 @@ impl PictureLoad {
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct EffectSteps {
     pub frames: u32,
+    pub gpu_frames: u32,
     /// Taking the newest mask and moving it to the current frame.
     pub mask: Duration,
-    /// Snapping the mask to the edges of the picture.
+    /// Snapping the mask to the edges of the picture (CPU path).
     pub matte: Duration,
-    /// Blurring or replacing the background.
+    /// Blurring or replacing the background (CPU path).
     pub background: Duration,
+    /// Combined matte and background compose time on the GPU.
+    pub gpu_compose: Duration,
 }
 
 impl EffectSteps {
-    fn summary(&self, inference: Duration) -> Option<String> {
+    fn summary(&self, inference: Duration, composed_on_gpu: bool) -> Option<String> {
         if self.frames == 0 {
             return None;
         }
-        let each = |total: Duration| total.as_secs_f64() * 1000. / f64::from(self.frames);
-        Some(format!(
-            " effects mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
-            each(self.mask),
-            each(self.matte),
-            each(self.background),
-            inference.as_secs_f64() * 1000.
-        ))
+        let each = |total: Duration, count: u32| {
+            if count == 0 {
+                0.0
+            } else {
+                total.as_secs_f64() * 1000. / f64::from(count)
+            }
+        };
+        if composed_on_gpu {
+            Some(format!(
+                " effects compose=gpu mask={:.1}ms gpu={:.1}ms inference={:.1}ms",
+                each(self.mask, self.frames),
+                each(self.gpu_compose, self.gpu_frames),
+                inference.as_secs_f64() * 1000.
+            ))
+        } else {
+            let cpu_frames = self.frames.saturating_sub(self.gpu_frames);
+            Some(format!(
+                " effects compose=cpu mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
+                each(self.mask, self.frames),
+                each(self.matte, cpu_frames),
+                each(self.background, cpu_frames),
+                inference.as_secs_f64() * 1000.
+            ))
+        }
     }
 }
+
+const MAX_COMPOSITOR_EVENTS: usize = 64;
 
 /// Shared between the UI command and the camera thread.
 #[derive(Default)]
 pub struct BlurSettings {
     background: Mutex<Background>,
+    background_activation: AtomicU64,
     standout: AtomicBool,
     average_micros: AtomicU32,
     steps: Mutex<EffectSteps>,
@@ -165,6 +199,7 @@ pub struct BlurSettings {
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
     composed_on_gpu: AtomicBool,
+    compositor_events: Mutex<VecDeque<String>>,
     send_max_fs: AtomicU32,
 }
 
@@ -178,16 +213,23 @@ impl BlurSettings {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.background
-            .lock()
-            .expect("background lock")
-            .set_enabled(enabled);
+        let mut background = self.background.lock().expect("background lock");
+        if background.set_enabled(enabled) {
+            self.background_activation.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
         let mut background = self.background.lock().expect("background lock");
         background.picture = picture;
-        background.set_enabled(enabled);
+        if background.set_enabled(enabled) {
+            self.background_activation.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Monotonic counter incremented each time background transitions into `Enabled`.
+    pub(crate) fn background_activation(&self) -> u64 {
+        self.background_activation.load(Ordering::Relaxed)
     }
 
     pub fn wait_for_background(&self) {
@@ -216,6 +258,11 @@ impl BlurSettings {
         if !standout {
             self.set_cutout(None);
         }
+    }
+
+    /// Whether anything needs to know where the person is.
+    pub fn wants_mask(&self) -> bool {
+        self.standout() || self.background() != BackgroundMode::Off || self.effects().needs_mask()
     }
 
     pub fn standout(&self) -> bool {
@@ -283,6 +330,33 @@ impl BlurSettings {
         steps.background += background;
     }
 
+    pub(crate) fn note_gpu_steps(&self, mask: Duration, gpu_compose: Duration) {
+        let mut steps = self.steps.lock().expect("steps lock");
+        steps.frames += 1;
+        steps.gpu_frames += 1;
+        steps.mask += mask;
+        steps.gpu_compose += gpu_compose;
+    }
+
+    pub fn push_compositor_event(&self, event: impl Into<String>) {
+        let mut events = self
+            .compositor_events
+            .lock()
+            .expect("compositor events lock");
+        if events.len() >= MAX_COMPOSITOR_EVENTS {
+            events.pop_front();
+        }
+        events.push_back(event.into());
+    }
+
+    pub fn drain_compositor_events(&self) -> Vec<String> {
+        self.compositor_events
+            .lock()
+            .expect("compositor events lock")
+            .drain(..)
+            .collect()
+    }
+
     pub(crate) fn set_inference(&self, inference: Duration) {
         self.inference_micros
             .store(inference.as_micros() as u64, Ordering::Relaxed);
@@ -292,7 +366,7 @@ impl BlurSettings {
     pub(crate) fn take_steps_summary(&self) -> Option<String> {
         let steps = std::mem::take(&mut *self.steps.lock().expect("steps lock"));
         let inference = Duration::from_micros(self.inference_micros.load(Ordering::Relaxed));
-        steps.summary(inference)
+        steps.summary(inference, self.composed_on_gpu())
     }
 
     pub fn set_average_ms(&self, average_ms: f64) {
@@ -391,6 +465,7 @@ type Frame = I420Buffer;
 #[derive(Default)]
 struct Outbox {
     mask: Mask,
+    crossfade_from: Option<(Mask, f32)>,
     reference: LumaGrid,
     source_frame: u64,
     version: u64,
@@ -399,6 +474,7 @@ struct Outbox {
 struct WorkerShared {
     inbox: Latest<(u64, u64, Duration, Frame)>,
     outbox: Mutex<Outbox>,
+    published: Condvar,
     stride: AtomicU64,
     inference_micros: AtomicU64,
     model: Mutex<&'static str>,
@@ -459,8 +535,8 @@ fn follow_fraction(elapsed: Duration, time_constant: Duration) -> f32 {
     1. - (-elapsed_seconds / time_constant.as_secs_f32()).exp()
 }
 
-/// What the filter remembers per mask cell. A lost cell fades slowly only where the
-/// person has been for a while, so background the model hits now and then drops at once.
+/// What the filter remembers per mask cell. A lost cell fades slowly only where the picture
+/// is still and the person has been for a while, so background the model hits now and then drops at once.
 #[derive(Default)]
 struct CellHistory {
     established: Mask,
@@ -501,7 +577,7 @@ fn smooth_into(
         .zip(&mut history.established.values)
         .zip(&mut history.lost_for);
     for (index, (((value, &new), established), lost_for)) in cells.enumerate() {
-        let holds = *established > ESTABLISHED && *lost_for <= LOSS_HOLD_CAP;
+        let holds = *established > ESTABLISHED && *lost_for <= LOSS_HOLD_CAP && still[index];
         *lost_for = if new >= PERSON {
             Duration::ZERO
         } else {
@@ -525,12 +601,91 @@ fn smooth_into(
     }
 }
 
+struct ModelCrossfade {
+    outgoing: Mask,
+    started_at: Duration,
+    same_mode: bool,
+}
+
+enum CrossfadeOutput {
+    Blended(Mask),
+    Separate(Mask, f32),
+}
+
+impl ModelCrossfade {
+    fn start(previous: &Mask, target: &Mask, started_at: Duration) -> Option<Self> {
+        if previous.is_empty() {
+            return None;
+        }
+        let same_mode = (previous.matte, previous.tight) == (target.matte, target.tight);
+        let outgoing = if same_mode {
+            let values = if (previous.width, previous.height) == (target.width, target.height) {
+                previous.values.clone()
+            } else {
+                previous.resampled(target.width, target.height)
+            };
+            Mask {
+                width: target.width,
+                height: target.height,
+                values,
+                matte: target.matte,
+                tight: target.tight,
+            }
+        } else {
+            // Keep the outgoing mask's own size and `matte` semantics so the
+            // compositor refines each path separately before blending alpha.
+            previous.clone()
+        };
+        Some(ModelCrossfade {
+            outgoing,
+            started_at,
+            same_mode,
+        })
+    }
+
+    fn step(
+        &mut self,
+        incoming: &Mask,
+        reference_before: &LumaGrid,
+        reference_now: &LumaGrid,
+        timestamp: Duration,
+    ) -> (CrossfadeOutput, bool) {
+        self.outgoing = propagate(&self.outgoing, reference_before, reference_now);
+        let elapsed = timestamp.saturating_sub(self.started_at);
+        let weight = (elapsed.as_secs_f32() / MODEL_CROSSFADE.as_secs_f32()).clamp(0., 1.);
+        let finished = elapsed >= MODEL_CROSSFADE;
+        if self.same_mode {
+            let values = self
+                .outgoing
+                .values
+                .iter()
+                .zip(&incoming.values)
+                .map(|(&old, &new)| old * (1. - weight) + new * weight)
+                .collect();
+            let blended = Mask {
+                width: incoming.width,
+                height: incoming.height,
+                values,
+                matte: incoming.matte,
+                tight: incoming.tight,
+            };
+            (CrossfadeOutput::Blended(blended), finished)
+        } else {
+            (
+                CrossfadeOutput::Separate(self.outgoing.clone(), weight),
+                finished,
+            )
+        }
+    }
+}
+
 fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
     let mut smoothed = Mask::default();
     let mut smoothed_reference = LumaGrid::default();
     let mut previous_fresh = Mask::default();
     let mut history = CellHistory::default();
     let mut last_timestamp: Option<Duration> = None;
+    let mut crossfade: Option<ModelCrossfade> = None;
     let mut history_start = 0;
     while let Some((source_frame, resume_at, timestamp, frame)) = shared.inbox.take() {
         let reference = LumaGrid::of(&frame);
@@ -543,6 +698,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             previous_fresh = Mask::default();
             history = CellHistory::default();
             last_timestamp = None;
+            crossfade = None;
         }
         let Ok(mut fresh) = result else {
             // Publish the loss of the mask just like a new result. Keep trying,
@@ -553,6 +709,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
                 version: outbox.version + 1,
                 ..Outbox::default()
             };
+            shared.published.notify_all();
             continue;
         };
         let inferred = started.elapsed();
@@ -570,6 +727,14 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             timestamp.saturating_sub(previous)
         });
         fresh.clean_shape();
+        let model_switched = !smoothed.is_empty()
+            && (smoothed.width, smoothed.height, smoothed.matte)
+                != (fresh.width, fresh.height, fresh.matte);
+        if model_switched {
+            // Start the fade clock at this first incoming mask's timestamp so
+            // time spent loading the fallback runner never cuts into the fade.
+            crossfade = ModelCrossfade::start(&smoothed, &fresh, timestamp);
+        }
         if let Some(flow) = estimate(&smoothed_reference, &reference, &smoothed) {
             smoothed = warp(&smoothed, &flow);
             history.established = warp(&history.established, &flow);
@@ -584,13 +749,30 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             &mut history,
         );
         last_timestamp = Some(timestamp);
+        let (published_mask, crossfade_from) = if let Some(active_crossfade) = crossfade.as_mut() {
+            let (output, finished) =
+                active_crossfade.step(&smoothed, &smoothed_reference, &reference, timestamp);
+            if finished {
+                crossfade = None;
+            }
+            match output {
+                CrossfadeOutput::Blended(blended) => (blended, None),
+                CrossfadeOutput::Separate(outgoing, weight) => {
+                    (smoothed.clone(), Some((outgoing, weight)))
+                }
+            }
+        } else {
+            (smoothed.clone(), None)
+        };
         previous_fresh = fresh;
         smoothed_reference.clone_from(&reference);
         let mut outbox = shared.outbox.lock().expect("outbox lock");
-        outbox.mask.clone_from(&smoothed);
+        outbox.mask = published_mask;
+        outbox.crossfade_from = crossfade_from;
         outbox.reference = reference;
         outbox.source_frame = source_frame;
         outbox.version += 1;
+        shared.published.notify_all();
     }
 }
 
@@ -599,30 +781,37 @@ pub struct MaskSource {
     shared: Arc<WorkerShared>,
     worker: Option<JoinHandle<()>>,
     mask: Mask,
+    crossfade_from: Option<(Mask, f32)>,
     reference: LumaGrid,
     source_frame: u64,
     seen_version: u64,
     frames: u64,
     resume_at: u64,
     started: Instant,
+    rest: Duration,
 }
 
 impl MaskSource {
     /// The models load on the worker; the mask stays empty until the first result.
     pub fn new() -> Result<Self> {
-        Ok(Self::spawn(|| LadderSegmenter::new().ok()))
+        Ok(Self::spawn(|shared| {
+            let mut ladder = LadderSegmenter::new().ok()?;
+            ladder.await_choice(|| shared.inbox.is_closed());
+            Some(PreferredSegmenter::new(ladder))
+        }))
     }
 
     pub fn with_inference(inference: impl MaskInference) -> Self {
-        Self::spawn(move || Some(inference))
+        Self::spawn(move |_| Some(inference))
     }
 
     fn spawn<Inference: MaskInference>(
-        create: impl FnOnce() -> Option<Inference> + Send + 'static,
+        create: impl FnOnce(&WorkerShared) -> Option<Inference> + Send + 'static,
     ) -> Self {
         let shared = Arc::new(WorkerShared {
             inbox: Latest::default(),
             outbox: Mutex::default(),
+            published: Condvar::new(),
             stride: AtomicU64::new(1),
             inference_micros: AtomicU64::new(0),
             model: Mutex::new(""),
@@ -631,7 +820,7 @@ impl MaskSource {
         let worker_shared = shared.clone();
         let worker = std::thread::Builder::new()
             .name("segmentation".to_owned())
-            .spawn(move || match create() {
+            .spawn(move || match create(&worker_shared) {
                 Some(mut inference) => run_worker(&worker_shared, &mut inference),
                 None => worker_shared.failed.store(true, Ordering::Relaxed),
             })
@@ -640,13 +829,20 @@ impl MaskSource {
             shared,
             worker: Some(worker),
             mask: Mask::default(),
+            crossfade_from: None,
             reference: LumaGrid::default(),
             source_frame: 0,
             seen_version: 0,
             frames: 0,
             resume_at: 0,
             started: Instant::now(),
+            rest: Duration::ZERO,
         }
+    }
+
+    /// How long the caller works on a frame once it has the mask.
+    pub fn note_rest(&mut self, rest: Duration) {
+        self.rest = rest;
     }
 
     pub fn due(&self) -> bool {
@@ -657,6 +853,22 @@ impl MaskSource {
 
     pub fn mask(&self) -> &Mask {
         &self.mask
+    }
+
+    /// Outgoing mask and blend weight (`0..=1`) during a cross-mode model switch.
+    pub fn outgoing(&self) -> Option<(&Mask, f32)> {
+        self.crossfade_from
+            .as_ref()
+            .map(|(mask, weight)| (mask, *weight))
+    }
+
+    fn keeps_up(&self) -> bool {
+        self.seen_version > 0 && self.inference() + self.rest <= FRAME_BUDGET
+    }
+
+    /// Whether the mask was made from the frame of the last `refresh`.
+    pub fn is_current(&self) -> bool {
+        !self.mask.is_empty() && self.age() == 0
     }
 
     pub fn failed(&self) -> bool {
@@ -688,24 +900,37 @@ impl MaskSource {
     pub(crate) fn pause(&mut self) {
         self.resume_at = self.frames;
         self.mask = Mask::default();
+        self.crossfade_from = None;
         self.reference = LumaGrid::default();
     }
 
     /// Call once per frame with a monotonic frame `timestamp`; `frame` is only
     /// read when `due`. A newer result can also be an empty mask if inference failed.
     pub fn refresh_at(&mut self, timestamp: Duration, frame: impl FnOnce() -> Frame) -> bool {
-        if self.due() {
+        let frame_index = self.frames;
+        let due = self.due();
+        if due {
             self.shared
                 .inbox
-                .put((self.frames, self.resume_at, timestamp, frame()));
+                .put((frame_index, self.resume_at, timestamp, frame()));
         }
         self.frames += 1;
-        let outbox = self.shared.outbox.lock().expect("outbox lock");
+        let mut outbox = self.shared.outbox.lock().expect("outbox lock");
+        if due && self.keeps_up() {
+            (outbox, _) = self
+                .shared
+                .published
+                .wait_timeout_while(outbox, MASK_WAIT, |outbox| {
+                    outbox.version == self.seen_version || outbox.source_frame < frame_index
+                })
+                .expect("outbox lock");
+        }
         if outbox.version == self.seen_version || outbox.source_frame < self.resume_at {
             return false;
         }
         self.seen_version = outbox.version;
         self.mask.clone_from(&outbox.mask);
+        self.crossfade_from.clone_from(&outbox.crossfade_from);
         self.reference.clone_from(&outbox.reference);
         self.source_frame = outbox.source_frame;
         true
@@ -962,18 +1187,54 @@ mod tests {
     }
 
     #[test]
-    fn a_body_part_lost_for_a_few_frames_stays_covered() {
-        for still in [false, true] {
-            let shown = smoothed_over(1., still, 60, FRAME, |frame| {
-                f32::from(!(30..34).contains(&frame))
-            });
-            assert!(shown.iter().all(|&alpha| alpha > 0.5), "{shown:?}");
+    fn a_body_part_lost_for_a_few_frames_stays_covered_on_a_still_picture() {
+        let shown = smoothed_over(1., true, 60, FRAME, |frame| {
+            f32::from(!(30..34).contains(&frame))
+        });
+        assert!(shown.iter().all(|&alpha| alpha > 0.5), "{shown:?}");
+    }
+
+    #[test]
+    fn a_frame_does_not_wait_when_the_rest_of_the_effect_needs_the_time() {
+        let mut source = MaskSource::with_inference(SlowSegmenter {
+            delay: Duration::from_millis(5),
+            seen: Arc::default(),
+        });
+        source.seen_version = 1;
+        source
+            .shared
+            .inference_micros
+            .store(15_000, Ordering::Relaxed);
+        assert!(source.keeps_up());
+        source.note_rest(Duration::from_millis(20));
+        assert!(!source.keeps_up());
+    }
+
+    #[test]
+    fn a_moving_picture_follows_the_model_at_once() {
+        let shown = smoothed_over(1., false, 3, FRAME, |_| 0.);
+        assert!(shown[1] < 0.05, "{shown:?}");
+    }
+
+    #[test]
+    fn a_fast_model_puts_the_mask_on_the_frame_it_was_made_from() {
+        let mut source = MaskSource::with_inference(SlowSegmenter {
+            delay: Duration::from_millis(5),
+            seen: Arc::default(),
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !source.refresh(|| marked_frame(1)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
         }
+        assert!((0..50).any(|_| {
+            source.refresh(|| marked_frame(1));
+            source.is_current()
+        }));
     }
 
     #[test]
     fn one_bad_mask_on_a_slow_computer_does_not_cut_the_person_away() {
-        let shown = smoothed_over(1., false, 10, Duration::from_millis(200), |frame| {
+        let shown = smoothed_over(1., true, 10, Duration::from_millis(200), |frame| {
             f32::from(frame != 5)
         });
         assert!(shown.iter().all(|&alpha| alpha > 0.4), "{shown:?}");
@@ -1264,7 +1525,12 @@ mod tests {
             WIDTH as u32,
             HEIGHT as u32
         )));
-        assert_eq!(source.mask().values.len(), MASK_WIDTH * MASK_HEIGHT);
+        assert!(!source.mask().is_empty());
+        assert_eq!(
+            source.mask().values.len(),
+            source.mask().width * source.mask().height
+        );
+        assert!(!source.model().is_empty());
         source.shared.stride.store(3, Ordering::Relaxed);
         source.frames = 1;
         assert!(!source.due());
@@ -1354,6 +1620,167 @@ mod tests {
         assert!(
             !processed.contains(&20) || !processed.contains(&30),
             "stale frames pile up: {processed:?}"
+        );
+    }
+
+    struct FlickeringSegmenter {
+        frames: u32,
+    }
+
+    impl MaskInference for FlickeringSegmenter {
+        fn infer(&mut self, _frame: I420Buffer) -> Result<Mask> {
+            self.frames += 1;
+            if self.frames <= 2 {
+                Ok(Mask::filled(MASK_WIDTH, MASK_HEIGHT, 1.))
+            } else {
+                Err(crate::error::Error::Webrtc("no mask".into()))
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_segmenter_publishes_an_empty_mask_instead_of_the_person_from_before() {
+        let mut source = MaskSource::with_inference(FlickeringSegmenter { frames: 0 });
+        let frame = || i420_from_rgba(&vec![128u8; 16 * 16 * 4], 16, 16);
+        assert!(wait_for_mask(&mut source, &frame));
+        assert!(!source.mask().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !source.mask().is_empty() && Instant::now() < deadline {
+            source.refresh(&frame);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            source.mask().is_empty(),
+            "the person from before the error must not stay"
+        );
+    }
+
+    #[test]
+    fn model_crossfade_blends_smoothly_over_300ms_instead_of_jumping() {
+        let outgoing = Mask::filled(320, 192, 1.).into_matte();
+        let incoming = Mask::filled(256, 144, 0.);
+        let reference = grid(120.);
+        let started_at = Duration::from_millis(500);
+        let mut crossfade = ModelCrossfade::start(&outgoing, &incoming, started_at)
+            .expect("non-empty mask starts crossfade");
+        let (first, finished_first) = crossfade.step(&incoming, &reference, &reference, started_at);
+        assert!(!finished_first);
+        match first {
+            CrossfadeOutput::Separate(mask, weight) => {
+                assert!(mask.matte);
+                assert_eq!((mask.width, mask.height), (320, 192));
+                assert_eq!(weight, 0.);
+            }
+            CrossfadeOutput::Blended(_) => panic!("expected separate path when matte differs"),
+        }
+
+        let (mid, finished_mid) = crossfade.step(
+            &incoming,
+            &reference,
+            &reference,
+            started_at + Duration::from_millis(150),
+        );
+        assert!(!finished_mid);
+        match mid {
+            CrossfadeOutput::Separate(mask, weight) => {
+                assert!(mask.matte);
+                assert!((weight - 0.5).abs() < 1e-4);
+            }
+            CrossfadeOutput::Blended(_) => panic!("expected separate path when matte differs"),
+        }
+
+        let (end, finished_end) = crossfade.step(
+            &incoming,
+            &reference,
+            &reference,
+            started_at + Duration::from_millis(300),
+        );
+        assert!(finished_end);
+        match end {
+            CrossfadeOutput::Separate(_, weight) => assert_eq!(weight, 1.),
+            CrossfadeOutput::Blended(_) => panic!("expected separate path when matte differs"),
+        }
+
+        // Same-mode switches blend directly in mask space.
+        let outgoing_same = Mask::filled(320, 192, 1.);
+        let mut same = ModelCrossfade::start(&outgoing_same, &incoming, started_at)
+            .expect("non-empty mask starts crossfade");
+        let (same_mid, same_finished) = same.step(
+            &incoming,
+            &reference,
+            &reference,
+            started_at + Duration::from_millis(150),
+        );
+        assert!(!same_finished);
+        match same_mid {
+            CrossfadeOutput::Blended(mask) => {
+                assert_eq!((mask.width, mask.height, mask.matte), (256, 144, false));
+                assert!((mask.values[0] - 0.5).abs() < 1e-4);
+            }
+            CrossfadeOutput::Separate(_, _) => panic!("expected blended path for same matte mode"),
+        }
+    }
+
+    #[test]
+    fn compositor_event_queue_is_bounded_and_drains_in_order() {
+        let settings = BlurSettings::default();
+        for index in 0..70 {
+            settings.push_compositor_event(format!("event-{index}"));
+        }
+        let drained = settings.drain_compositor_events();
+        assert_eq!(drained.len(), 64);
+        assert_eq!(drained.first().map(String::as_str), Some("event-6"));
+        assert_eq!(drained.last().map(String::as_str), Some("event-69"));
+        assert!(settings.drain_compositor_events().is_empty());
+    }
+
+    #[test]
+    fn steps_summary_emits_compose_gpu_with_timing_and_compose_cpu() {
+        let settings = BlurSettings::default();
+        settings.set_inference(Duration::from_millis(4));
+
+        settings.set_composed_on_gpu(true);
+        settings.note_gpu_steps(Duration::from_millis(1), Duration::from_millis(3));
+        let gpu_summary = settings
+            .take_steps_summary()
+            .expect("gpu steps produce summary");
+        assert!(
+            gpu_summary.contains("compose=gpu"),
+            "missing compose=gpu: {gpu_summary}"
+        );
+        assert!(
+            gpu_summary.contains("gpu=3.0ms"),
+            "missing gpu timing: {gpu_summary}"
+        );
+        assert!(
+            gpu_summary.contains("mask=1.0ms"),
+            "missing mask timing: {gpu_summary}"
+        );
+        assert!(
+            gpu_summary.contains("inference=4.0ms"),
+            "missing inference timing: {gpu_summary}"
+        );
+
+        settings.set_composed_on_gpu(false);
+        settings.note_steps(
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            Duration::from_millis(5),
+        );
+        let cpu_summary = settings
+            .take_steps_summary()
+            .expect("cpu steps produce summary");
+        assert!(
+            cpu_summary.contains("compose=cpu"),
+            "missing compose=cpu: {cpu_summary}"
+        );
+        assert!(
+            cpu_summary.contains("matte=2.0ms"),
+            "missing matte timing: {cpu_summary}"
+        );
+        assert!(
+            cpu_summary.contains("background=5.0ms"),
+            "missing background timing: {cpu_summary}"
         );
     }
 }

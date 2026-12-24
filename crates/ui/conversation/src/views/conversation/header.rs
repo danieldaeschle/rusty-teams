@@ -114,6 +114,7 @@ impl ConversationView {
         let me = directory.me.as_ref();
         let mut lead: Option<AnyElement> = None;
         let mut subline = String::new();
+        let mut subline_device_icon: Option<&'static str> = None;
         let mut stack: Option<AnyElement> = None;
         let mut rename: Option<AnyElement> = None;
         let mut names_title: Option<Div> = None;
@@ -173,6 +174,12 @@ impl ConversationView {
                         );
                         subline = match (user_id, presence) {
                             (Some(id), Some(presence)) => {
+                                subline_device_icon = match directory.device_type(id) {
+                                    Some("Web") => Some("icons/app-window.svg"),
+                                    Some("Desktop") => Some("icons/monitor.svg"),
+                                    Some("Mobile") => Some("icons/smartphone.svg"),
+                                    _ => None,
+                                };
                                 directory.status_label(id, presence).to_owned()
                             }
                             _ => String::new(),
@@ -286,7 +293,7 @@ impl ConversationView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::row_hover()))
@@ -302,24 +309,30 @@ impl ConversationView {
         };
         if let Some(note) = channel_note {
             subline = note;
+            subline_device_icon = None;
         }
+        self.header_in_meeting.set(self.is_in_meeting(app));
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
         } else {
-            header_call_controls(&self.app, app, &current.selection, self.header_overflows())
+            let compact = self.header_overflows() || self.call_labels_overflow();
+            header_call_controls(&self.app, app, &current.selection, compact)
         };
         let sync = &current.sync;
         let loading_window = current.window_request.is_some();
         if sync.failed {
             subline = tr("conversation.header.not_up_to_date");
+            subline_device_icon = None;
         } else if loading_window {
             subline = tr("conversation.header.loading_message");
+            subline_device_icon = None;
         } else if sync.shown_at.is_some() {
             subline = if sync.slow {
                 tr("conversation.header.taking_longer")
             } else {
                 tr("conversation.header.loading_messages")
             };
+            subline_device_icon = None;
         }
         let draggable = self.popped_out && cfg!(target_os = "linux");
         let overflow = self.header_overflows();
@@ -328,7 +341,7 @@ impl ConversationView {
             .foldable_chat_id()
             .filter(|_| !overflow)
             .map(|chat_id| {
-                if self.header_fit.measure(chat_id) {
+                if self.header_fit.measure(&self.header_layout_id(chat_id)) {
                     window.request_animation_frame();
                 }
                 &self.header_fit
@@ -411,9 +424,20 @@ impl ConversationView {
                     )
                     .when(!subline.is_empty(), |column| {
                         column.child(
-                            div()
-                                .text_size(px(12.))
+                            h_flex()
+                                .gap(px(4.))
+                                .items_center()
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
+                                .when_some(subline_device_icon, |row, icon| {
+                                    row.child(
+                                        gpui::svg()
+                                            .path(icon)
+                                            .size(px(12.))
+                                            .flex_none()
+                                            .text_color(theme::text_muted()),
+                                    )
+                                })
                                 .child(subline),
                         )
                     }),
@@ -437,13 +461,11 @@ impl ConversationView {
             .children(fit.map(HeaderFit::content_end_marker))
     }
     pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
-        let Selection::Chat(chat_id) = &current.selection else {
-            return None;
-        };
         if !self.popped_out {
             return None;
         }
-        let (app, chat_id) = (self.app.clone(), chat_id.clone());
+        let app = self.app.clone();
+        let (selection, thread_root) = (current.selection.clone(), self.pinned_thread.clone());
         Some(
             Button::new("chat-pop-in")
                 .icon(IconName::SquareArrowDownLeft)
@@ -452,7 +474,8 @@ impl ConversationView {
                 .rounded(px(8.))
                 .tooltip(chat_pop_out::pop_in_tooltip())
                 .on_click(move |_, window, cx| {
-                    chat_pop_out::return_to_main_window(&app, &chat_id, window, cx)
+                    let (selection, thread_root) = (selection.clone(), thread_root.clone());
+                    chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx)
                 })
                 .into_any_element(),
         )

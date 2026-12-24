@@ -97,13 +97,21 @@ pub fn verify_file(file: &Path) -> Result<(), String> {
     }
 }
 
+/// Ring needs a contiguous message. Map the file rather than allocating a second copy.
+pub(crate) fn map_binary(file: &std::fs::File) -> Result<memmap2::Mmap, String> {
+    // SAFETY: the updater finishes writing before verification and replaces staged
+    // binaries by rename, never by modifying a mapped binary in place.
+    unsafe { memmap2::Mmap::map(file) }.map_err(|error| error.to_string())
+}
+
 pub(crate) fn verify_file_with_keys(
     file: &Path,
     keys: &[[u8; PUBLIC_KEY_BYTES]],
 ) -> Result<(), String> {
     let signature = std::fs::read_to_string(signature_path(file))
         .map_err(|_| "staged update has no signature".to_owned())?;
-    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+    let file = std::fs::File::open(file).map_err(|error| error.to_string())?;
+    let bytes = map_binary(&file)?;
     verify_with_any(keys, &bytes, &signature)
 }
 

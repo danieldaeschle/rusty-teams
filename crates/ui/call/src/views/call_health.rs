@@ -63,7 +63,7 @@ fn signal_bars(level: NetworkLevel) -> Div {
 
 fn section_title(title: String) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(title)
@@ -73,7 +73,7 @@ fn row(label: impl Into<SharedString>, value: String) -> Div {
     h_flex()
         .w_full()
         .justify_between()
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .child(div().text_color(theme::text_muted()).child(label.into()))
         .child(value)
 }
@@ -106,6 +106,24 @@ fn health_popover(model: &CallModel) -> Div {
         .into_iter()
         .flatten()
     });
+    let video = health.as_ref().and_then(|health| {
+        let rows = app_call_model::health::video_rows(&health.sample);
+        if rows.is_empty() {
+            return None;
+        }
+        let heading = if model.local_share_source.is_some() {
+            tr("calls.health.screen_sharing")
+        } else {
+            tr("calls.health.video")
+        };
+        Some(
+            v_flex().gap(px(6.)).child(section_title(heading)).child(
+                v_flex()
+                    .gap(px(4.))
+                    .children(rows.into_iter().map(|(label, value)| row(label, value))),
+            ),
+        )
+    });
     v_flex()
         .debug_selector(|| "shell/islands/main/call-health-popover".into())
         .w(px(MENU_WIDTH))
@@ -123,19 +141,20 @@ fn health_popover(model: &CallModel) -> Div {
                 .child(section_title(tr("calls.health.network")))
                 .child(network),
         )
+        .children(video)
         .child(
             v_flex()
                 .gap(px(6.))
                 .child(section_title(tr("calls.health.encryption")))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr("calls.health.secured")),
                 )
                 .children(transport.map(|line| {
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(line)
                 })),

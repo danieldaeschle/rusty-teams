@@ -1,9 +1,19 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use session::App;
 
 pub(crate) const SLEEP_AFTER: Duration = Duration::from_secs(180);
+/// The answer to a token lookup. A page that has no token, or whose script threw, answers too, and
+/// a request through the page usually follows.
+pub(crate) fn found_token(answer: &Value) -> bool {
+    answer.get("exceptionDetails").is_none()
+        && answer
+            .pointer("/result/value")
+            .is_some_and(|value| value.is_object() && value["noToken"] != true)
+}
+
 pub(crate) const BACKGROUND_SLEEP_AFTER: Duration = Duration::from_secs(15);
 
 /// What keeps the web views running; any of these blocks closing them.
@@ -224,6 +234,14 @@ impl<C> Sleep<C> {
         self.background_grace_until = None;
     }
 
+    /// How long `generation` still has to wait. `None` when it is over or no longer counts.
+    pub(crate) fn background_sleep_wait(&self, generation: u64, now: Instant) -> Option<Duration> {
+        let (armed, deadline) = self.background_grace_until?;
+        (armed == generation)
+            .then(|| deadline.saturating_duration_since(now))
+            .filter(|wait| !wait.is_zero())
+    }
+
     /// Answers whether the short background-wake grace period for `generation` has elapsed
     /// with no pending loads, queued commands, or in-flight background lookups.
     pub(crate) fn background_sleep_ready(&self, generation: u64, now: Instant) -> bool {
@@ -266,6 +284,8 @@ impl<C> Sleep<C> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn idle() -> Activity {
@@ -408,6 +428,39 @@ mod tests {
         );
         assert!(sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER));
         assert!(blocker(idle()).is_none());
+    }
+
+    #[test]
+    fn a_timer_that_comes_too_early_waits_for_the_rest() {
+        let mut sleep: Sleep<u32> = Sleep::default();
+        sleep.fall_asleep();
+        let now = sleep.last_use;
+        assert!(sleep.wake_for_background_token(&App::ALL));
+        assert_eq!(sleep.loaded(App::Teams), Vec::<u32>::new());
+        sleep.note_background_call_started();
+        let armed = sleep.note_background_call_finished(true, now).unwrap();
+        let early = now + Duration::from_secs(5);
+        assert_eq!(
+            sleep.background_sleep_wait(armed, early),
+            Some(BACKGROUND_SLEEP_AFTER - Duration::from_secs(5))
+        );
+        assert_eq!(
+            sleep.background_sleep_wait(armed, now + BACKGROUND_SLEEP_AFTER),
+            None
+        );
+        assert_eq!(sleep.background_sleep_wait(armed + 1, early), None);
+    }
+
+    #[test]
+    fn only_an_answer_with_a_token_counts() {
+        let answer = |value: Value| json!({"result": {"value": value}});
+        assert!(found_token(&answer(json!({"token": "t"}))));
+        assert!(!found_token(&answer(json!({"noToken": true}))));
+        assert!(!found_token(&answer(Value::Null)));
+        assert!(!found_token(
+            &json!({"result": {"value": {}}, "exceptionDetails": {}})
+        ));
+        assert!(!found_token(&Value::Null));
     }
 
     #[test]

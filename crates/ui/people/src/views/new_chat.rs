@@ -2,16 +2,18 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
+use gpui_kit::component::ElementExt as _;
 use gpui_kit::component::{
     h_flex,
-    input::{Backspace, Enter, Input, InputEvent, InputState, MoveDown, MoveUp},
+    input::{Backspace, Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::ChatRecord;
-use teams_core::MentionCandidate;
 use teams_core::substrate_search::{SearchPerson, SearchSession};
+use teams_core::{MentionCandidate, PersonCandidate};
 
 use super::avatar::person_avatar;
 use super::switcher::clamp_highlight;
@@ -27,6 +29,9 @@ const SUGGESTED_LIMIT: usize = 6;
 const RESULT_LIMIT: usize = 8;
 const POPUP_WIDTH: f32 = 300.;
 const POPUP_ROW_HEIGHT: f32 = 44.;
+const FLOATING_LIST_MAX_HEIGHT: f32 = 264.;
+pub const PEOPLE_FIELD_TAG: &str = "people-field";
+pub const PEOPLE_POPUP_TAG: &str = "people-field/results";
 const CHIP_NAME_MAX_WIDTH: f32 = 180.;
 /// Side of the button that removes a picked person.
 pub const CHIP_REMOVE_SIZE: f32 = 18.;
@@ -56,6 +61,23 @@ pub fn chip_selector(index: usize) -> String {
 /// Debug selector of the button that removes a picked person.
 pub fn chip_remove_selector(index: usize) -> String {
     format!("{}/remove", chip_selector(index))
+}
+
+/// A suggestion list under `field`, as wide as it, on top of the dialog. It moves above the
+/// field or up along it where the window has no room below.
+pub(super) fn floating_list(
+    field: Bounds<Pixels>,
+    list: impl IntoElement + Styled + 'static,
+) -> impl IntoElement {
+    deferred(
+        Positioner::side(field)
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .offset(px(4.))
+            .margin(px(8.))
+            .child(list.mt_0().w(field.size.width)),
+    )
+    .with_priority(POPUP_PRIORITY)
 }
 
 /// How a people field lays out in a window narrower than `below_window_width`, where
@@ -358,7 +380,7 @@ fn chip_already_chosen(
 
 fn demo_pick_for_address(address: &str) -> Option<Pick> {
     let user_id = crate::demo::user_id_for_address(address)?;
-    crate::demo::mention_candidates("", "")
+    crate::demo::mention_candidates("", "", None)
         .into_iter()
         .find_map(|candidate| {
             let pick = pick_from_candidate(candidate)?;
@@ -390,7 +412,12 @@ pub fn email_invite_pick(
     {
         return None;
     }
-    Some(Pick {
+    email_pick(email)
+}
+
+/// Somebody to invite by address alone, `None` when it is not one.
+pub fn email_pick(email: &str) -> Option<Pick> {
+    is_invite_address(email).then(|| Pick {
         user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
         name: email.to_owned(),
         mail: Some(email.to_owned()),
@@ -506,14 +533,18 @@ pub fn merge_remote(suggestions: Vec<Pick>, directory: Vec<Pick>) -> Vec<Pick> {
 
 fn pick_from_candidate(candidate: MentionCandidate) -> Option<Pick> {
     match candidate {
-        MentionCandidate::Person(person) => Some(Pick {
-            user_id: person.user_id,
-            name: person.display_name,
-            mail: person.mail,
-            aliases: Vec::new(),
-            organization: None,
-        }),
+        MentionCandidate::Person(person) => Some(pick_from_person(person)),
         _ => None,
+    }
+}
+
+pub(super) fn pick_from_person(person: PersonCandidate) -> Pick {
+    Pick {
+        user_id: person.user_id,
+        name: person.display_name,
+        mail: person.mail,
+        aliases: Vec::new(),
+        organization: None,
     }
 }
 
@@ -524,6 +555,12 @@ pub struct NewChatDraft {
     chips: Vec<Pick>,
     excluded: Vec<String>,
     form_field: bool,
+    floating: bool,
+    /// Its people are being saved: nobody can be added or removed.
+    locked: bool,
+    results_scroll: ScrollHandle,
+    /// Where the field was drawn, for the floating list.
+    bounds: Bounds<Pixels>,
     allow_email_invite: bool,
     narrow: Option<NarrowField>,
     remote: Vec<Pick>,
@@ -561,6 +598,10 @@ impl NewChatDraft {
             chips: Vec::new(),
             excluded: Vec::new(),
             form_field: false,
+            floating: false,
+            locked: false,
+            results_scroll: ScrollHandle::new(),
+            bounds: Bounds::default(),
             allow_email_invite: false,
             narrow: None,
             remote: Vec::new(),
@@ -583,6 +624,13 @@ impl NewChatDraft {
         self
     }
 
+    /// The list lies over the form instead of pushing it down, and closes on a click outside
+    /// and after each pick.
+    pub fn floating(mut self) -> Self {
+        self.floating = true;
+        self
+    }
+
     /// Meeting fields accept a full email that is not in the directory, as Teams does.
     pub fn invite_by_email(mut self) -> Self {
         self.allow_email_invite = true;
@@ -598,6 +646,11 @@ impl NewChatDraft {
     pub fn excluding(mut self, user_ids: Vec<String>) -> Self {
         self.excluded = user_ids;
         self
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        cx.notify();
     }
 
     pub fn chips(&self) -> &[Pick] {
@@ -769,6 +822,7 @@ impl NewChatDraft {
     fn on_query_changed(&mut self, cx: &mut Context<Self>) {
         self.popup_open = true;
         self.highlighted = 0;
+        self.results_scroll.scroll_to_item(0);
         self.generation += 1;
         self.search = None;
         self.searching = false;
@@ -783,7 +837,7 @@ impl NewChatDraft {
         if !query.is_empty() {
             if demo {
                 self.directory_ok = true;
-                self.remote = crate::demo::mention_candidates("", &query)
+                self.remote = crate::demo::mention_candidates("", &query, None)
                     .into_iter()
                     .filter_map(pick_from_candidate)
                     .collect();
@@ -953,6 +1007,9 @@ impl NewChatDraft {
     }
 
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
         fill_pick_from_lookup(&mut pick, &self.remote, demo);
@@ -971,11 +1028,14 @@ impl NewChatDraft {
         self.query
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.on_query_changed(cx);
+        if self.floating {
+            self.popup_open = false;
+        }
         cx.emit(NewChatEvent::Changed);
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.chips.len() {
+        if index < self.chips.len() && !self.locked {
             self.chips.remove(index);
             self.highlighted = 0;
             cx.emit(NewChatEvent::Changed);
@@ -986,6 +1046,7 @@ impl NewChatDraft {
     fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         let length = self.results(cx).len();
         self.highlighted = clamp_highlight(self.highlighted, delta, length);
+        self.results_scroll.scroll_to_item(self.highlighted);
         cx.notify();
     }
 
@@ -1048,7 +1109,7 @@ impl NewChatDraft {
                 div()
                     .max_w(px(CHIP_NAME_MAX_WIDTH))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(chip.name.clone()),
             )
@@ -1090,6 +1151,7 @@ impl NewChatDraft {
             let chosen = pick.clone();
             h_flex()
                 .id(ElementId::Name(format!("new-chat-result-{index}").into()))
+                .debug_selector(move || format!("{PEOPLE_POPUP_TAG}/{index}"))
                 .px(px(6.))
                 .h(px(POPUP_ROW_HEIGHT))
                 .flex_none()
@@ -1114,7 +1176,7 @@ impl NewChatDraft {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(theme::text_label())
                                 .text_color(theme::text())
                                 .child(title),
                         )
@@ -1122,7 +1184,7 @@ impl NewChatDraft {
                             column.child(
                                 div()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(theme::text_caption())
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             )
@@ -1136,13 +1198,14 @@ impl NewChatDraft {
             div()
                 .px(px(6.))
                 .py(px(8.))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(color)
                 .child(text)
         };
         let results_empty = self.results(cx).is_empty();
         let panel = v_flex()
             .id("new-chat-popup")
+            .debug_selector(|| PEOPLE_POPUP_TAG.into())
             .mt(px(4.))
             .p(px(6.))
             .rounded(px(10.))
@@ -1153,13 +1216,22 @@ impl NewChatDraft {
                     div()
                         .px(px(6.))
                         .pb(px(4.))
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_muted())
                         .child(label),
                 )
             })
-            .children(rows)
+            .child(
+                v_flex()
+                    .id("new-chat-results")
+                    .when(self.floating, |list| {
+                        list.max_h(px(FLOATING_LIST_MAX_HEIGHT))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.results_scroll)
+                    })
+                    .children(rows),
+            )
             .when(self.search_failed, |popup| {
                 popup.child(note(tr("new_chat.search_failed"), theme::red_soft()))
             })
@@ -1175,6 +1247,15 @@ impl NewChatDraft {
                     ))
                 },
             );
+        if self.floating {
+            let panel = panel
+                // Empty parts of the dialog take no focus, so the input does not blur there.
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.popup_open = false;
+                    cx.notify();
+                }));
+            return Some(floating_list(self.bounds, panel).into_any_element());
+        }
         if self.form_field {
             return Some(panel.w_full().into_any_element());
         }
@@ -1209,7 +1290,7 @@ impl NewChatDraft {
             None => INPUT_MIN_WIDTH,
         };
         let label = div()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(theme::text_muted())
             .child(tr("new_chat.to_label"));
         let lead = if narrow.is_some() {
@@ -1245,6 +1326,14 @@ impl NewChatDraft {
                 div()
                     .flex_1()
                     .min_w(px(input_min_width))
+                    .when(self.floating, |input| {
+                        // The input may still have the focus from before the list closed.
+                        // Runs after the list's own outside click, which comes first.
+                        input.on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                            this.popup_open = true;
+                            cx.notify();
+                        }))
+                    })
                     .child(Input::new(&self.query).appearance(false).bordered(false)),
             )
             .children(if self.form_field {
@@ -1269,7 +1358,7 @@ impl NewChatDraft {
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .text_color(theme::text_muted())
                         .child(tr("new_chat.name")),
                 )
@@ -1325,7 +1414,7 @@ impl NewChatDraft {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("new_chat.starting_hint")),
                 )
@@ -1339,14 +1428,14 @@ impl NewChatDraft {
                 ))
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(theme::text_heading())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(chip.name.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("new_chat.no_messages")),
                 )
@@ -1357,7 +1446,7 @@ impl NewChatDraft {
                     .when(!title.is_empty(), |column| {
                         column.child(
                             div()
-                                .text_size(px(16.))
+                                .text_size(theme::text_heading())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(title.to_owned()),
@@ -1365,7 +1454,7 @@ impl NewChatDraft {
                     })
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_muted())
                             .child(tr_with(
                                 "new_chat.new_group",
@@ -1392,6 +1481,20 @@ impl Render for NewChatDraft {
             app.update(cx, |state, cx| state.request_avatars(faces, cx));
         });
         v_flex()
+            .relative()
+            .debug_selector(|| PEOPLE_FIELD_TAG.into())
+            .on_prepaint({
+                let field = cx.entity();
+                move |bounds, _, cx| field.update(cx, |field, _| field.bounds = bounds)
+            })
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                // Otherwise Escape closes the whole dialog and loses the form.
+                if this.floating && this.popup_visible(cx) {
+                    this.popup_open = false;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .w_full()
             .flex_none()
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
@@ -1725,10 +1828,13 @@ mod tests {
         use std::sync::Arc;
 
         use gpui_kit::test::TestWindowExt as _;
-        use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowOptions};
+        use gpui_kit::{
+            AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions,
+            point, px,
+        };
         use store::Store;
 
-        use super::super::NewChatDraft;
+        use super::super::{NewChatDraft, PEOPLE_FIELD_TAG};
         use crate::app_state::{AppState, Mode};
 
         fn open(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<NewChatDraft>) {
@@ -1766,6 +1872,33 @@ mod tests {
                 })
                 .unwrap()
             })
+        }
+
+        #[gpui_kit::test]
+        fn a_floating_list_closes_outside_and_after_a_pick(cx: &mut TestAppContext) {
+            let (handle, draft) = open(cx);
+            draft.update(cx, |draft, cx| {
+                draft.form_field = true;
+                draft.floating = true;
+                draft.popup_open = false;
+                cx.notify();
+            });
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            let mut click = |tag: &'static str, below: f32| {
+                let bounds = visual.debug_bounds(tag).expect(tag);
+                let target = point(bounds.center().x, bounds.center().y + px(below));
+                visual.simulate_click(target, Modifiers::default());
+                visual.run_until_parked();
+                draft.read_with(&visual, |draft, _| (draft.popup_open, draft.chips.len()))
+            };
+            assert_eq!(click(PEOPLE_FIELD_TAG, 0.), (true, 0));
+            // Below the list, where nothing takes the focus.
+            assert_eq!(click(PEOPLE_FIELD_TAG, 450.), (false, 0));
+            assert_eq!(click(PEOPLE_FIELD_TAG, 0.), (true, 0));
+            assert_eq!(click("people-field/results/0", 0.), (false, 1));
+            assert_eq!(click(PEOPLE_FIELD_TAG, 0.), (true, 1));
+            visual.simulate_keystrokes("escape");
+            draft.read_with(cx, |draft, _| assert!(!draft.popup_open));
         }
 
         #[gpui_kit::test]

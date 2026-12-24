@@ -383,6 +383,27 @@ pub fn date_style(locale: &str) -> DateStyle {
     }
 }
 
+/// "18/12/2026 14:19" / "12/18/2026 2:19 PM": date and clock of the regional format, for quoted-message headers.
+pub fn quote_time_label(time: DateTime<Utc>) -> String {
+    quote_time_label_in(current_date_style(), time, Zone::Local)
+}
+
+pub fn quote_time_label_in(
+    style: Option<DateStyle>,
+    time: DateTime<Utc>,
+    offset: impl Into<Zone>,
+) -> String {
+    let local = offset.into().at(time);
+    let Some(style) = style else {
+        return local.format("%d/%m/%Y %H:%M").to_string();
+    };
+    format!(
+        "{} {}",
+        local.format(style.day_month_year),
+        clock_label_in(Some(style), &local)
+    )
+}
+
 /// "16.11." / "11/16": numeric day and month of the regional format.
 pub fn day_month_label(date: NaiveDate) -> String {
     date.format(current_date_style().map_or("%b %-d", |style| style.day_month))
@@ -752,6 +773,28 @@ mod tests {
         assert_eq!(team_initials("e_NLP / AI"), "eA");
         assert_eq!(team_initials("Platform"), "P");
         assert_eq!(team_initials(""), "?");
+    }
+
+    #[test]
+    fn quote_times_use_the_regional_date_and_clock() {
+        let time = Utc.with_ymd_and_hms(2026, 12, 18, 14, 19, 0).unwrap();
+        set_date_locale(Some("en-US"));
+        assert_eq!(
+            quote_time_label_in(current_date_style(), time, zero()),
+            "12/18/2026 2:19 PM"
+        );
+        set_date_locale(Some("de-DE"));
+        assert_eq!(
+            quote_time_label_in(current_date_style(), time, zero()),
+            "18.12.2026 14:19"
+        );
+        set_date_locale(Some("ko-KR"));
+        assert_eq!(
+            quote_time_label_in(current_date_style(), time, zero()),
+            "2026. 12. 18. 오후 2:19"
+        );
+        set_date_locale(None);
+        assert_eq!(quote_time_label_in(None, time, zero()), "18/12/2026 14:19");
     }
 
     #[test]

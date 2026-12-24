@@ -216,10 +216,11 @@ impl VisibleRotation {
 
     fn pull_in_priority(&mut self, priority: &[String], capacity: usize) {
         for mri in priority {
+            // Behind nobody but other priority people, there is no better place.
+            let front = self.front_slot(priority);
             if let Some(index) = self.order.iter().position(|other| other == mri)
-                && index >= capacity
+                && index >= capacity.max(front)
             {
-                let front = self.front_slot(priority);
                 let pinned = self.order.remove(index);
                 self.order.insert(front, pinned);
                 self.drop_least_recent(front, priority, capacity);
@@ -666,6 +667,29 @@ mod tests {
             4,
         );
         assert!(visible(&rotation, 4).contains(&"p5".to_owned()));
+    }
+
+    #[test]
+    fn more_raised_hands_than_places_keep_the_hands_ahead_of_the_others() {
+        let now = Instant::now();
+        let members = names(6);
+        for hands in 0..=6 {
+            for capacity in 0..=6 {
+                let mut rotation = VisibleRotation::default();
+                rotation.update(now, &members, &[], &[], capacity);
+                // The hands go up from the back, where the people outside the grid are.
+                let raised: Vec<String> = members.iter().rev().take(hands).cloned().collect();
+                rotation.update(now, &members, &raised, &[], capacity);
+                rotation.update(now, &members, &raised, &[], capacity);
+                let shown = visible(&rotation, capacity);
+                let shown_hands = shown.iter().filter(|mri| raised.contains(mri)).count();
+                assert_eq!(shown_hands, hands.min(capacity), "{hands} in {capacity}");
+                if (1..=hands).contains(&capacity) {
+                    let first = &rotation.order()[..hands];
+                    assert!(first.iter().all(|mri| raised.contains(mri)), "{first:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -319,6 +319,37 @@ impl X11ClientStatePtr {
     }
 }
 
+/// Tells the input method where the text cursor is, for its candidate window.
+fn send_ime_area(
+    ximc: &mut X11rbClient<Rc<XCBConnection>>,
+    xim_handler: &XimHandler,
+    window: &X11WindowStatePtr,
+) {
+    let Some(scaled_area) = window.get_ime_area() else {
+        return;
+    };
+    let ic_attributes = ximc
+        .build_ic_attributes()
+        .push(
+            xim::AttributeName::InputStyle,
+            xim::InputStyle::PREEDIT_CALLBACKS,
+        )
+        .push(xim::AttributeName::ClientWindow, xim_handler.window)
+        .push(xim::AttributeName::FocusWindow, xim_handler.window)
+        .nested_list(xim::AttributeName::PreeditAttributes, |b| {
+            b.push(
+                xim::AttributeName::SpotLocation,
+                xim::Point {
+                    x: u32::from(scaled_area.origin.x + scaled_area.size.width) as i16,
+                    y: u32::from(scaled_area.origin.y + scaled_area.size.height) as i16,
+                },
+            );
+        })
+        .build();
+    ximc.set_ic_values(xim_handler.im_id, xim_handler.ic_id, ic_attributes)
+        .ok();
+}
+
 /// A connection to an X server.
 ///
 /// Not `Clone`: dropping it removes the connection's event-loop sources and forgets its windows.
@@ -1533,6 +1564,13 @@ impl X11Client {
                 let (mut ximc, mut xim_handler) = state.take_xim()?;
                 drop(state);
                 xim_handler.window = event.event;
+                // An input method that opens its candidate window for this key needs the cursor now:
+                // a text field focused since the window got focus has not been announced yet.
+                if event.response_type & 0x7f == xproto::KEY_PRESS_EVENT
+                    && let Some(window) = self.get_window(event.event)
+                {
+                    send_ime_area(&mut ximc, &xim_handler, &window);
+                }
                 ximc.forward_event(
                     xim_handler.im_id,
                     xim_handler.ic_id,
@@ -1576,28 +1614,7 @@ impl X11Client {
         drop(state);
         window.handle_ime_preedit(text);
 
-        if let Some(scaled_area) = window.get_ime_area() {
-            let ic_attributes = ximc
-                .build_ic_attributes()
-                .push(
-                    xim::AttributeName::InputStyle,
-                    xim::InputStyle::PREEDIT_CALLBACKS,
-                )
-                .push(xim::AttributeName::ClientWindow, xim_handler.window)
-                .push(xim::AttributeName::FocusWindow, xim_handler.window)
-                .nested_list(xim::AttributeName::PreeditAttributes, |b| {
-                    b.push(
-                        xim::AttributeName::SpotLocation,
-                        xim::Point {
-                            x: u32::from(scaled_area.origin.x + scaled_area.size.width) as i16,
-                            y: u32::from(scaled_area.origin.y + scaled_area.size.height) as i16,
-                        },
-                    );
-                })
-                .build();
-            ximc.set_ic_values(xim_handler.im_id, xim_handler.ic_id, ic_attributes)
-                .ok();
-        }
+        send_ime_area(&mut ximc, &xim_handler, &window);
         let mut state = self.0.borrow_mut();
         state.restore_xim(ximc, xim_handler);
         drop(state);

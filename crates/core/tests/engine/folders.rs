@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use store::{ChannelLayoutRecord, ChannelRecord, ChannelTabRecord, TeamLayoutRecord, TeamRecord};
 use teams_core::{
     BoxFuture, ChannelPrivacy, ChatFolder, ChatSection, ChatSectionSettings, CoreEvent, Error,
-    FolderChange, FolderKind, FolderSource, Result, SyncConfig, SyncEngine,
+    FolderChange, FolderKind, FolderSort, FolderSource, Result, SyncConfig, SyncEngine,
 };
 
 use super::common::*;
@@ -17,6 +17,7 @@ pub(crate) struct FakeFolders {
     pub(crate) settings: ChatSectionSettings,
     pub(crate) folders_fail: bool,
     pub(crate) layout_fail: bool,
+    pub(crate) change_fail_after_apply: std::sync::atomic::AtomicBool,
     pub(crate) team_order: Mutex<Option<Vec<(String, i64)>>>,
     pub(crate) calls: Mutex<Vec<String>>,
     /// Held by a folder read from its snapshot until the test releases it, so the answer is
@@ -42,7 +43,10 @@ impl FakeFolders {
             name: id.to_owned(),
             kind,
             expanded: true,
+            sort_type: None,
+            unread_only: false,
             conversation_ids: ids(items),
+            emoji: None,
         };
         Arc::new(FakeFolders {
             state: Mutex::new(vec![
@@ -55,6 +59,7 @@ impl FakeFolders {
             settings: ChatSectionSettings::default(),
             folders_fail: false,
             layout_fail: false,
+            change_fail_after_apply: std::sync::atomic::AtomicBool::new(false),
             team_order: Mutex::new(Some(Vec::new())),
             calls: Mutex::new(Vec::new()),
             slow_read: Mutex::new(None),
@@ -229,19 +234,31 @@ impl FolderSource for FakeFolders {
             self.calls.lock().unwrap().push(format!("{change:?}"));
             let mut state = self.state.lock().unwrap();
             match change {
-                FolderChange::Create { name } => state.push(ChatFolder {
+                FolderChange::Create { name, emoji } => state.push(ChatFolder {
                     id: name.clone(),
                     name,
                     kind: FolderKind::UserCreated,
                     expanded: true,
+                    sort_type: None,
+                    unread_only: false,
                     conversation_ids: Vec::new(),
+                    emoji,
                 }),
-                FolderChange::Rename { folder_id, name } => {
-                    state
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    let folder = state
                         .iter_mut()
                         .find(|folder| folder.id == folder_id)
-                        .unwrap()
-                        .name = name;
+                        .unwrap();
+                    if let Some(name) = name {
+                        folder.name = name;
+                    }
+                    if let Some(emoji) = emoji {
+                        folder.emoji = emoji;
+                    }
                 }
                 FolderChange::Delete { folder_id } => state.retain(|folder| folder.id != folder_id),
                 FolderChange::Move {
@@ -258,6 +275,29 @@ impl FolderSource for FakeFolders {
                         .unwrap();
                     state.swap(source, target);
                 }
+                FolderChange::Sort { folder_id, sort } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .sort_type = Some(sort.server_value().to_owned());
+                }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .unread_only = unread_only;
+                }
+            }
+            if self
+                .change_fail_after_apply
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(Error::Folders("write failed after apply".to_owned()));
             }
             Ok(state.clone())
         })
@@ -446,19 +486,29 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     engine
         .change_folders(FolderChange::Create {
             name: "todo".into(),
+            emoji: Some("launch".into()),
         })
         .await
         .unwrap();
     assert_eq!(names(&engine), ["fav", "work", "todo"]);
+    assert_eq!(
+        engine.chat_folders().unwrap()[2].emoji.as_deref(),
+        Some("launch")
+    );
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
 
     engine
         .change_folders(FolderChange::Rename {
             folder_id: "todo".into(),
-            name: "later".into(),
+            name: Some("later".into()),
+            emoji: Some(Some("star".into())),
         })
         .await
         .unwrap();
+    assert_eq!(
+        engine.chat_folders().unwrap()[2].emoji.as_deref(),
+        Some("star")
+    );
     engine
         .change_folders(FolderChange::Move {
             folder_id: "todo".into(),
@@ -477,6 +527,51 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     assert_eq!(names(&engine), ["fav", "later"]);
     assert_eq!(source.calls.lock().unwrap().len(), 4);
 }
+#[tokio::test]
+async fn folder_sort_is_cached_and_announced() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let mut events = engine.subscribe();
+
+    engine
+        .change_folders(FolderChange::Sort {
+            folder_id: "work".into(),
+            sort: FolderSort::MostRecent,
+        })
+        .await
+        .unwrap();
+
+    let folders = engine.chat_folders().unwrap();
+    assert_eq!(folders[1].sort_type.as_deref(), Some("MostRecent"));
+    assert_eq!(
+        FolderSort::of(folders[1].sort_type.as_deref()),
+        FolderSort::MostRecent
+    );
+    assert_eq!(
+        FolderSort::of(folders[0].sort_type.as_deref()),
+        FolderSort::Custom
+    );
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+}
+
+#[test]
+fn folder_sort_reads_teams_values_and_remaps_unread_first() {
+    assert_eq!(FolderSort::of(None), FolderSort::Custom);
+    assert_eq!(
+        FolderSort::of(Some("UserDefinedCustomOrder")),
+        FolderSort::Custom
+    );
+    assert_eq!(FolderSort::of(Some("MostRecent")), FolderSort::MostRecent);
+    assert_eq!(
+        FolderSort::of(Some("UnreadThenMostRecent")),
+        FolderSort::MostRecent
+    );
+    assert_eq!(FolderSort::of(Some("NameAlphabetical")), FolderSort::Custom);
+    assert_eq!(FolderSort::of(Some("UnreadOnly")), FolderSort::Custom);
+}
+
 #[tokio::test]
 async fn a_section_created_during_a_slow_folder_read_survives_it() {
     let fake = Arc::new(Fake::default());
@@ -499,6 +594,7 @@ async fn a_section_created_during_a_slow_folder_read_survives_it() {
         engine
             .change_folders(FolderChange::Create {
                 name: "todo".into(),
+                emoji: None,
             })
             .await
             .unwrap();
@@ -516,6 +612,7 @@ const SECRET: &str = "19:secret@thread.tacv2";
 fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
     let channel = |channel_id: &str, general: bool, hidden: bool| ChannelLayoutRecord {
         substrate_group_id: None,
+        threaded: false,
         channel_id: channel_id.into(),
         general,
         hidden,
@@ -599,6 +696,7 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: true,
@@ -670,6 +768,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -722,6 +821,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -879,6 +979,44 @@ async fn a_section_collapsed_during_a_slow_folder_read_stays_collapsed() {
     assert!(!work.expanded);
 }
 #[tokio::test]
+async fn a_partial_write_recovery_is_not_overwritten_by_an_older_refresh() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let names = |engine: &SyncEngine<_>| -> Vec<String> {
+        engine
+            .chat_folders()
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect()
+    };
+
+    source
+        .change_fail_after_apply
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (release, held) = tokio::sync::oneshot::channel();
+    *source.slow_read.lock().unwrap() = Some(held);
+    let stale_refresh = engine.refresh_folders();
+    let change = async {
+        let error = engine
+            .change_folders(FolderChange::Rename {
+                folder_id: "work".into(),
+                name: Some("Renamed".into()),
+                emoji: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Folders(_)), "{error}");
+        release.send(()).unwrap();
+    };
+    let (refreshed, ()) = tokio::join!(stale_refresh, change);
+    refreshed.unwrap();
+    assert_eq!(names(&engine), ["fav", "Renamed"]);
+}
+
+#[tokio::test]
 async fn folders_refresh_move_and_remove_go_through_the_source_and_cache() {
     let fake = Arc::new(Fake::default());
     let source = FakeFolders::new();
@@ -974,6 +1112,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
+            threaded: false,
             channel_id: "alpha-general".into(),
             general: true,
             hidden: false,
@@ -1002,6 +1141,18 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
             .unwrap()
             .is_some()
     );
+}
+#[tokio::test]
+async fn the_folder_list_answers_before_the_layout_is_read() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().layout_fail = true;
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+
+    let list = engine.refresh_folder_list().await;
+    assert!(list.is_ok(), "a failing layout says nothing about the list");
+    let error = engine.finish_folder_refresh(list).await.unwrap_err();
+    assert!(error.to_string().contains("layout down"));
 }
 #[tokio::test]
 async fn both_refresh_errors_are_reported_together() {

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use gpui_kit::*;
-use teams_core::FolderChange;
+use teams_core::{FolderChange, FolderSort};
 
 use crate::app_state::{AppEvent, AppState};
 use crate::data::{Directory, PENDING_FOLDER_PREFIX};
@@ -56,17 +56,25 @@ impl SectionChanges {
 }
 
 impl AppState {
-    pub fn create_section(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub fn create_section(&mut self, name: &str, emoji: Option<&str>, cx: &mut Context<Self>) {
         let change = FolderChange::Create {
             name: name.to_owned(),
+            emoji: emoji.filter(|id| !id.is_empty()).map(str::to_owned),
         };
         self.change_sections(change, "sidebar.new_section", cx);
     }
 
-    pub fn rename_section(&mut self, folder_id: &str, name: &str, cx: &mut Context<Self>) {
+    pub fn rename_section(
+        &mut self,
+        folder_id: &str,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
+        cx: &mut Context<Self>,
+    ) {
         let change = FolderChange::Rename {
             folder_id: folder_id.to_owned(),
-            name: name.to_owned(),
+            name: name.map(str::to_owned),
+            emoji: emoji.map(|emoji| emoji.filter(|id| !id.is_empty()).map(str::to_owned)),
         };
         self.change_sections(change, "sidebar.rename_section", cx);
     }
@@ -89,6 +97,44 @@ impl AppState {
             target_folder_id: target_folder_id.to_owned(),
         };
         self.change_sections(change, "state.label.move_section", cx);
+    }
+
+    pub fn sort_section(&mut self, folder_id: &str, sort: FolderSort, cx: &mut Context<Self>) {
+        let unchanged = self
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == folder_id && folder.sort == sort);
+        if unchanged {
+            return;
+        }
+        let change = FolderChange::Sort {
+            folder_id: folder_id.to_owned(),
+            sort,
+        };
+        self.change_sections(change, "sidebar.sort", cx);
+    }
+
+    pub fn show_section_unread_only(
+        &mut self,
+        folder_id: &str,
+        unread_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.expanded_lists.remove(folder_id);
+        let unchanged = self
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == folder_id && folder.unread_only == unread_only);
+        if unchanged {
+            return;
+        }
+        let change = FolderChange::View {
+            folder_id: folder_id.to_owned(),
+            unread_only,
+        };
+        self.change_sections(change, "sidebar.view", cx);
     }
 
     fn change_sections(
@@ -159,9 +205,13 @@ impl AppState {
 mod tests {
     use super::{Directory, FolderChange, SectionChanges};
     use crate::data::{FolderInfo, FolderKind};
+    use teams_core::FolderSort;
 
     fn create(name: &str) -> FolderChange {
-        FolderChange::Create { name: name.into() }
+        FolderChange::Create {
+            name: name.into(),
+            emoji: None,
+        }
     }
 
     #[test]
@@ -197,7 +247,10 @@ mod tests {
                 name: String::new(),
                 kind: FolderKind::Recent,
                 expanded: None,
+                sort: FolderSort::MostRecent,
+                unread_only: false,
                 conversation_ids: Vec::new(),
+                emoji: None,
             }],
             ..Default::default()
         };

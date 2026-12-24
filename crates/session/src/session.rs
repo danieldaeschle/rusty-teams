@@ -146,6 +146,10 @@ impl Session {
         Self::with_transport(Arc::new(CdpTransport::new(endpoint)), config).await
     }
 
+    pub fn transport(&self) -> Arc<dyn Transport> {
+        self.transport.clone()
+    }
+
     pub async fn with_transport(
         transport: Arc<dyn Transport>,
         config: SessionConfig,

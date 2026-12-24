@@ -1,6 +1,7 @@
 #[cfg(test)]
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use rusqlite::params;
 
@@ -25,6 +26,7 @@ struct ChannelRow {
     channel: ChannelRecord,
     general: bool,
     hidden: bool,
+    threaded: bool,
     notifications: ChannelNotifications,
 }
 
@@ -71,7 +73,8 @@ impl Store {
                 "SELECT id, team_id, name, membership_type, last_message_at, unread,
                         COALESCE(channel_layout.general, name = ?1), COALESCE(channel_layout.hidden, 0),
                         COALESCE(channel_layout.notification_level, 'feed'),
-                        COALESCE(channel_layout.include_replies, 0)
+                        COALESCE(channel_layout.include_replies, 0),
+                        COALESCE(channel_layout.threaded, 0)
                  FROM channels LEFT JOIN channel_layout ON channel_layout.channel_id = channels.id",
             )?
             .query_map(params![GENERAL_FALLBACK_NAME], |row| {
@@ -83,6 +86,7 @@ impl Store {
                         level: ChannelNotificationLevel::from_key(&row.get::<_, String>(8)?),
                         include_replies: row.get(9)?,
                     },
+                    threaded: row.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -114,6 +118,7 @@ impl Store {
                 hidden: row.hidden,
                 rights: row.rights,
                 hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
                 notifications: HashMap::new(),
                 mentions: HashMap::new(),
             })
@@ -128,6 +133,9 @@ impl Store {
                 let team = &mut teams[index];
                 if row.hidden {
                     team.hidden_channel_ids.push(row.channel.id.clone());
+                }
+                if row.threaded {
+                    team.threaded_channel_ids.push(row.channel.id.clone());
                 }
                 if row.notifications != ChannelNotifications::default() {
                     team.notifications
@@ -165,8 +173,8 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             let mut tab_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
@@ -193,7 +201,8 @@ impl Store {
                         channel.hidden,
                         channel.notifications.level.key(),
                         channel.notifications.include_replies,
-                        channel.substrate_group_id
+                        channel.substrate_group_id,
+                        channel.threaded
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![
@@ -378,33 +387,65 @@ pub struct NameSortKey(Vec<(u8, u32)>, String, String);
 const PUNCTUATION_ORDER: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
 
 const LETTER_FOLDS: &[(&str, &str)] = &[
-    ("àáâãäåāăą", "a"),
+    ("àáâãäåāăąạảấầẩẫậắằẳẵặ", "a"),
     ("æ", "ae"),
     ("çćĉċč", "c"),
     ("ďđ", "d"),
-    ("èéêëēĕėęě", "e"),
+    ("èéêëēĕėęěẹẻẽếềểễệ", "e"),
     ("ĝğġģ", "g"),
     ("ĥħ", "h"),
-    ("ìíîïĩīĭįıǐ", "i"),
+    ("ìíîïĩīĭįıǐỉị", "i"),
     ("ĵ", "j"),
     ("ķ", "k"),
     ("ĺļľŀł", "l"),
     ("ñńņňŉ", "n"),
-    ("òóôõöøōŏőǒ", "o"),
+    ("òóôõöøōŏőǒơọỏốồổỗộớờởỡợ", "o"),
     ("œ", "oe"),
     ("ŕŗř", "r"),
     ("śŝşšș", "s"),
     ("ß", "ss"),
     ("ţťŧț", "t"),
-    ("ùúûüũūŭůűųǔ", "u"),
+    ("ùúûüũūŭůűųǔưụủứừửữự", "u"),
     ("ŵ", "w"),
-    ("ýÿŷ", "y"),
+    ("ýÿŷỳỵỷỹ", "y"),
     ("źżž", "z"),
     // Cyrillic letters that sort with a base letter in Ukrainian and Russian order.
     ("ґ", "г"),
     ("єё", "е"),
     ("ії", "и"),
 ];
+
+static BASE_LETTERS: LazyLock<HashMap<char, &'static str>> = LazyLock::new(|| {
+    LETTER_FOLDS
+        .iter()
+        .flat_map(|(variants, base)| variants.chars().map(|variant| (variant, *base)))
+        .collect()
+});
+
+fn base_letters(lowercase: char) -> Option<&'static str> {
+    if lowercase.is_ascii() {
+        return None;
+    }
+    BASE_LETTERS.get(&lowercase).copied()
+}
+
+/// An accent stored as its own character after the letter, as in "e\u{301}".
+fn is_combining_accent(character: char) -> bool {
+    matches!(character, '\u{300}'..='\u{36f}')
+}
+
+/// Lower case without accents, so a search for "elodie" finds "Élodie".
+pub fn folded_name(name: &str) -> String {
+    let mut folded = String::with_capacity(name.len());
+    for character in name.chars().flat_map(char::to_lowercase) {
+        match base_letters(character) {
+            Some(base) => folded.push_str(base),
+            None if is_combining_accent(character) => {}
+            None => folded.push(character),
+        }
+    }
+    folded
+}
 
 fn push_primary_weights(character: char, out: &mut Vec<(u8, u32)>) {
     if character.is_whitespace() {
@@ -417,11 +458,7 @@ fn push_primary_weights(character: char, out: &mut Vec<(u8, u32)>) {
     }
     if character.is_ascii_digit() || character.is_alphabetic() {
         let class = if character.is_numeric() { 2 } else { 3 };
-        if !character.is_ascii()
-            && let Some((_, base)) = LETTER_FOLDS
-                .iter()
-                .find(|(variants, _)| variants.contains(character))
-        {
+        if let Some(base) = base_letters(character) {
             for letter in base.chars() {
                 out.push((class, letter as u32));
             }
@@ -452,7 +489,7 @@ fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{compare_names, name_sort_key};
+    use super::{compare_names, folded_name, name_sort_key};
     use std::cmp::Ordering;
 
     #[test]
@@ -474,6 +511,15 @@ mod tests {
         let mut names = ["Zoé", "anna", "Élodie", "Anna", "Österreich"];
         names.sort_by_cached_key(|name| name_sort_key(name));
         assert_eq!(names, ["Anna", "anna", "Élodie", "Österreich", "Zoé"]);
+    }
+
+    #[test]
+    fn folded_names_have_no_case_and_no_accents() {
+        assert_eq!(folded_name("Élodie Weiß"), "elodie weiss");
+        assert_eq!(folded_name("Łukasz ØRSTED"), "lukasz orsted");
+        assert_eq!(folded_name("İbrahim Nguyễn"), "ibrahim nguyen");
+        assert_eq!(folded_name("Zoe\u{308}"), "zoe");
+        assert_eq!(folded_name("Release 42 / 日本"), "release 42 / 日本");
     }
 
     #[test]

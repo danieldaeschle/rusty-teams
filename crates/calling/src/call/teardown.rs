@@ -29,7 +29,7 @@ pub(super) async fn stop_local_publish(
     local_video: &mut LocalVideo,
     remote: &RemoteCall,
     media_links: &BTreeMap<String, String>,
-    request_id: &mut u32,
+    requests: &mut DescriptionRequests,
     control: &CallControl,
     timeline: &Timeline,
 ) {
@@ -65,16 +65,20 @@ pub(super) async fn stop_local_publish(
     if descriptions.is_empty() {
         return;
     }
-    *request_id += 1;
-    let id = *request_id;
+    requests.reset_leg();
+    let id = requests.next_id();
     match remote
         .signaling
         .update_media_descriptions(&url, &descriptions, id)
         .await
     {
-        Ok(()) => timeline.record(
+        Ok(DescriptionsAnswer::Accepted) => timeline.record(
             "updateMediaDescriptions",
             format!("publish off before leave, request {id}"),
+        ),
+        Ok(DescriptionsAnswer::EscalationInProgress) => timeline.record(
+            "updateMediaDescriptions failed",
+            format!("publish off before leave, request {id}: 491 escalation in progress"),
         ),
         Err(error) => timeline.record(
             "updateMediaDescriptions failed",

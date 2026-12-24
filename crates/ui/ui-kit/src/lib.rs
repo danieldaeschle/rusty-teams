@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod assets;
 pub mod card_chart;
 pub mod channel_tabs;
+pub mod date_filter;
 pub mod draft_style;
 pub mod emoji;
 pub mod emoticons;
@@ -9,10 +10,12 @@ pub mod file_badge;
 pub mod image_memory;
 pub mod layout;
 pub mod long_press;
+pub mod mini_month;
 pub mod pulsing;
 pub mod reaction_proposal_pill;
 pub mod render;
 pub mod scroll_edge;
+pub mod search_filters;
 pub mod settings_controls;
 pub mod settings_rows;
 pub mod spinner;
@@ -27,3 +30,5 @@ pub mod zoom;
 mod scrollable_layout;
 #[cfg(test)]
 mod touch_scroll;
+#[cfg(test)]
+mod wheel_glide;

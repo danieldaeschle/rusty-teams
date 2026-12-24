@@ -227,6 +227,26 @@ impl TabControl {
 
     /// Runs `source` in every future document of the tab and once in the current one.
     pub async fn inject_script(&self, source: &str) -> Result<String> {
+        struct InjectedScriptGuard {
+            control: TabControl,
+            identifier: Option<String>,
+        }
+        impl Drop for InjectedScriptGuard {
+            fn drop(&mut self) {
+                let Some(identifier) = self.identifier.take() else {
+                    return;
+                };
+                if identifier.is_empty() {
+                    return;
+                }
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let control = self.control.clone();
+                    handle.spawn(async move {
+                        let _ = control.remove_injected_script(&identifier).await;
+                    });
+                }
+            }
+        }
         let added = self
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
@@ -238,7 +258,12 @@ impl TabControl {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let mut guard = InjectedScriptGuard {
+            control: self.clone(),
+            identifier: Some(identifier.clone()),
+        };
         self.evaluate(source).await?;
+        guard.identifier = None;
         Ok(identifier)
     }
 

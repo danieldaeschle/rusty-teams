@@ -7,8 +7,8 @@ use crate::keyboard_layout::{self, LayoutBinding};
 
 use super::actions::{
     COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink, InsertTableLine, NewChat,
-    OpenSwitcher, PastePlainText, RemoveTableLine, ReplyToHovered, ScheduleSend, SetHeading1,
-    SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleCallMute, ToggleCode,
+    OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine, ReplyToHovered, ScheduleSend,
+    SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleCallMute, ToggleCode,
     ToggleCodeBlock, ToggleFormatBar, ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript,
     ToggleSuperscript, ToggleUnderline,
 };
@@ -17,6 +17,9 @@ const TEXT_FIELD_CONTEXT: &str = "Input";
 const COMPOSER_TEXT_FIELD_CONTEXT: &str = "Composer > Input";
 const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
+/// Keys a text field keeps for itself on macOS: Alt+Left and Alt+Right move by word,
+/// Cmd+[ and Cmd+] outdent and indent.
+pub const MAC_TEXT_FIELD_KEYS: &[&str] = &["alt-left", "alt-right", "cmd-[", "cmd-]"];
 const ALTERNATE_KEYS: &[(&str, &str)] = &[
     ("Previous chat or channel", "ctrl-shift-tab"),
     ("Next chat or channel", "ctrl-tab"),
@@ -54,8 +57,12 @@ actions!(
         FilterMeetingChats,
         FilterMutedChats,
         ClearChatFilters,
+        MarkAllRead,
+        CollapseAllSections,
         PreviousConversation,
         NextConversation,
+        GoBack,
+        GoForward,
         JumpToLastReadOrNewest,
         ScrollMessagesPageUp,
         ScrollMessagesPageDown,
@@ -132,6 +139,8 @@ pub enum Scope {
     OutsideComposer,
     GlobalOverTextFields,
     OutsideTextFields,
+    /// On a Mac, Option with a letter types a character, so text fields keep it there.
+    OutsideMacTextFields,
     Composer,
 }
 
@@ -160,6 +169,7 @@ macro_rules! shortcut {
 #[rustfmt::skip]
 pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(General, OutsideComposer, "Search and switch chats", "ctrl-k", Some("cmd-k"), OpenSwitcher),
+    shortcut!(General, GlobalOverTextFields, "Go to search", "ctrl-e", Some("cmd-e"), OpenSearch),
     shortcut!(General, Global, "New chat", "ctrl-n", Some("cmd-n"), NewChat),
     shortcut!(General, OutsideTextFields, "Pop out selected chat", "ctrl-enter", Some("cmd-enter"), PopOutSelectedChat),
     shortcut!(General, GlobalOverTextFields, "Keyboard shortcuts", "ctrl-.", Some("cmd-."), ShowShortcuts),
@@ -179,6 +189,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-shift-4", Some("cmd-shift-4"), OpenCalendar),
     shortcut!(Navigation, GlobalOverTextFields, "Show Calls", "ctrl-5", Some("cmd-5"), OpenCallsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Open Agents", "ctrl-6", Some("cmd-6"), OpenAgents),
+    shortcut!(Navigation, GlobalOverTextFields, "Go back", "alt-left", Some("cmd-["), GoBack),
+    shortcut!(Navigation, GlobalOverTextFields, "Go forward", "alt-right", Some("cmd-]"), GoForward),
     shortcut!(Navigation, GlobalOverTextFields, "Previous chat or channel", "alt-up", None, PreviousConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Next chat or channel", "alt-down", None, NextConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to previous unread conversation", "ctrl-alt-up", None, PreviousUnreadConversation),
@@ -195,6 +207,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by meeting chats only", "ctrl-alt-b", None, FilterMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by muted chats only", "ctrl-alt-q", None, FilterMutedChats),
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
+    shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
+    shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
     shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", None, ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
@@ -269,6 +283,10 @@ impl Shortcut {
             Scope::OutsideComposer => &[Some(OUTSIDE_COMPOSER_CONTEXT)],
             Scope::GlobalOverTextFields => &[None, Some(TEXT_FIELD_CONTEXT)],
             Scope::OutsideTextFields => &[Some(OUTSIDE_TEXT_FIELD_CONTEXT)],
+            Scope::OutsideMacTextFields if cfg!(target_os = "macos") => {
+                &[Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+            }
+            Scope::OutsideMacTextFields => &[None],
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
         };
         let mut keys = vec![self.keys];
@@ -285,13 +303,25 @@ impl Shortcut {
         keys.extend(self.mac_keys.filter(|_| cfg!(target_os = "macos")));
         keys.iter()
             .flat_map(|keys| {
-                contexts.iter().map(|context| LayoutBinding {
-                    keys,
-                    context: *context,
-                    action: self.action,
-                })
+                contexts_for(keys, contexts, cfg!(target_os = "macos"))
+                    .into_iter()
+                    .map(move |context| LayoutBinding {
+                        keys,
+                        context,
+                        action: self.action,
+                    })
             })
             .collect()
+    }
+}
+
+/// On macOS a text field keeps `MAC_TEXT_FIELD_KEYS`: those bind only outside text fields. An
+/// unscoped copy would win over the field's own binding, as the later registration at equal depth.
+fn contexts_for<'a>(keys: &str, contexts: &[Option<&'a str>], mac: bool) -> Vec<Option<&'a str>> {
+    if mac && MAC_TEXT_FIELD_KEYS.contains(&keys) && contexts.contains(&None) {
+        vec![Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+    } else {
+        contexts.to_vec()
     }
 }
 
@@ -306,6 +336,8 @@ pub fn label_text(label: &str) -> String {
     tr(&format!("shortcuts.label.{slug}"))
 }
 
+pub const MARK_ALL_READ_LABEL: &str = "Mark all as read";
+pub const COLLAPSE_ALL_LABEL: &str = "Collapse all sections";
 pub const PUSH_TO_TALK_LABEL: &str = "Hold to talk while muted";
 
 pub fn keys_for_label(label: &str) -> Option<String> {
@@ -389,4 +421,24 @@ pub fn shortcuts_in(group: Group) -> impl Iterator<Item = &'static Shortcut> {
     SHORTCUTS
         .iter()
         .filter(move |shortcut| shortcut.group == group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OUTSIDE_TEXT_FIELD_CONTEXT, TEXT_FIELD_CONTEXT, contexts_for};
+
+    #[test]
+    fn mac_text_field_keys_bind_only_outside_text_fields_on_macos() {
+        let global = [None, Some(TEXT_FIELD_CONTEXT)];
+        assert_eq!(
+            contexts_for("alt-left", &global, true),
+            [Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+        );
+        assert_eq!(
+            contexts_for("cmd-[", &global, true),
+            [Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+        );
+        assert_eq!(contexts_for("alt-left", &global, false), global);
+        assert_eq!(contexts_for("cmd-1", &global, true), global);
+    }
 }

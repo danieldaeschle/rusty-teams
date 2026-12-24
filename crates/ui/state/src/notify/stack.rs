@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::time::{Duration, Instant};
 
 use app_desktop::notify::wake::Waker;
@@ -180,6 +181,8 @@ pub struct ToastModel {
     pub id: u64,
     pub conversation_id: String,
     pub message_id: String,
+    /// When the message shown was sent. `None` for a toast that shows no message.
+    pub message_at: Option<DateTime<Utc>>,
     pub kind: ChatKind,
     pub chat_title: String,
     pub sender_id: Option<String>,
@@ -275,11 +278,18 @@ impl ToastStack {
             let became_mention = incoming.mentions_me && !existing.mentions_me;
             existing.count += 1;
             existing.mentions_me |= incoming.mentions_me;
-            existing.message_id = incoming.message_id.clone();
-            existing.sender_id = incoming.sender_id.clone();
-            existing.sender_name = incoming.sender_name.clone();
-            existing.preview = incoming.preview.clone();
-            existing.urgent = incoming.is_urgent();
+            // A tag mention is shown late: it counts, but does not replace a newer message.
+            if existing
+                .message_at
+                .is_none_or(|shown| shown <= incoming.created_at)
+            {
+                existing.message_id = incoming.message_id.clone();
+                existing.message_at = Some(incoming.created_at);
+                existing.sender_id = incoming.sender_id.clone();
+                existing.sender_name = incoming.sender_name.clone();
+                existing.preview = incoming.preview.clone();
+                existing.urgent = incoming.is_urgent();
+            }
             let mention = existing.mentions_me;
             existing.timer.restart(now, mention);
             return PushOutcome {
@@ -294,6 +304,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: incoming.conversation_id.clone(),
             message_id: incoming.message_id.clone(),
+            message_at: Some(incoming.created_at),
             kind: incoming.kind.clone(),
             chat_title: incoming.chat_title.clone(),
             sender_id: incoming.sender_id.clone(),
@@ -335,6 +346,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: conversation_id.to_owned(),
             message_id: message_id.to_owned(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: String::new(),
             sender_id: None,
@@ -373,6 +385,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: conversation_id.to_owned(),
             message_id: String::new(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: name.to_owned(),
             sender_id: Some(user_id.to_owned()),
@@ -409,6 +422,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: message.conversation_id.clone(),
             message_id: message.message_id.clone(),
+            message_at: None,
             kind: if message.direct {
                 ChatKind::Direct
             } else {
@@ -568,12 +582,29 @@ mod tests {
             sender_name: "Mara".into(),
             preview: Preview::Text("Hello".into()),
             mentions_me: mention,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: Default::default(),
             chat: Default::default(),
             created_at: chrono::Utc::now(),
             importance: Default::default(),
         }
+    }
+
+    #[test]
+    fn an_older_message_that_comes_late_counts_but_keeps_the_newer_one_shown() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let mut newer = incoming("channel", true);
+        newer.message_id = "newer".into();
+        let mut older = incoming("channel", false);
+        older.message_id = "older".into();
+        older.created_at = newer.created_at - chrono::TimeDelta::seconds(2);
+        let id = stack.push(&newer, now).id;
+        assert!(stack.push(&older, now).bundled);
+        let toast = stack.get_mut(id).unwrap();
+        assert_eq!((toast.message_id.as_str(), toast.count), ("newer", 2));
     }
 
     #[test]

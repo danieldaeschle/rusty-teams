@@ -1,15 +1,15 @@
 //! The mailbox's other calendars (holidays, shared, secondary) and the Microsoft 365 group
 //! calendars, read through Graph. The Teams middle tier only serves the default calendar.
 
-use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use serde_json::Value;
 use session::{GRAPH, Request, Scope};
 
 use super::schedule::CALENDARS_SCOPE;
 use super::{
-    Calendar, CalendarEvent, CalendarSource, attendees_from_entry, body_html_text,
-    body_preview_text, location_text, response_counts_from_attendees, series_flag,
-    series_master_id, text,
+    Calendar, CalendarEvent, CalendarSource, all_day_date, attendees_from_entry, body_html_text,
+    body_preview_text, event_type, is_series_master, last_modified, location_text,
+    response_counts_from_attendees, sensitivity, series_flag, series_master_id, text, time_zone,
 };
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
@@ -125,11 +125,11 @@ pub fn parse_group_calendars(body: &Value) -> Vec<OtherCalendar> {
         .collect()
 }
 
-/// Events of a Graph `calendarView` page, asked for in UTC. `local` is the user's UTC offset,
-/// which places all-day events on their day.
-pub fn parse_graph_events(body: &Value, local: FixedOffset) -> Vec<CalendarEvent> {
+/// Events of a Graph `calendarView` page, asked for in UTC. `computer_zone` places the all-day
+/// events that do not name their own zone.
+pub fn parse_graph_events(body: &Value, computer_zone: &impl TimeZone) -> Vec<CalendarEvent> {
     entries(body)
-        .filter_map(|entry| parse_graph_event(entry, local))
+        .filter_map(|entry| parse_graph_event(entry, computer_zone))
         .collect()
 }
 
@@ -148,14 +148,20 @@ fn graph_time(value: &Value) -> Option<DateTime<Utc>> {
 }
 
 /// Graph moves an all-day event into the asked time zone, so an Italian holiday starts at 23:00
-/// UTC the day before. Read in the user's zone, where the mailbox's own all-day events start at
-/// midnight, the nearest midnight is the day it belongs to. It is kept as midnight UTC of that
-/// day, as Google all-day events are.
-fn day_start(time: DateTime<Utc>, local: FixedOffset) -> DateTime<Utc> {
-    (time.with_timezone(&local) + Duration::hours(12))
-        .date_naive()
-        .and_time(NaiveTime::MIN)
-        .and_utc()
+/// UTC the day before. It is kept as midnight UTC of its own days, as Google all-day events are.
+fn on_its_own_days(event: CalendarEvent, computer_zone: &impl TimeZone) -> CalendarEvent {
+    let day_start = |midnight| {
+        all_day_date(&event, midnight, computer_zone)
+            .and_time(NaiveTime::MIN)
+            .and_utc()
+    };
+    let start = day_start(event.start);
+    let end = day_start(event.end).max(start + Duration::days(1));
+    CalendarEvent {
+        start,
+        end,
+        ..event
+    }
 }
 
 fn graph_response(entry: &Value) -> super::ResponseType {
@@ -183,27 +189,21 @@ fn graph_show_as(entry: &Value) -> super::ShowAs {
     }
 }
 
-fn parse_graph_event(entry: &Value, local: FixedOffset) -> Option<CalendarEvent> {
+fn parse_graph_event(entry: &Value, computer_zone: &impl TimeZone) -> Option<CalendarEvent> {
     let all_day = entry
         .get("isAllDay")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let mut start = graph_time(entry.get("start")?)?;
-    let mut end = graph_time(entry.get("end")?)?;
-    if all_day {
-        start = day_start(start, local);
-        end = day_start(end, local).max(start + Duration::days(1));
-    }
     let join_url = entry
         .pointer("/onlineMeeting/joinUrl")
         .and_then(Value::as_str)
         .filter(|url| !url.is_empty())
         .map(str::to_owned);
-    Some(CalendarEvent {
+    let event = CalendarEvent {
         object_id: text(entry, "id")?,
         subject: text(entry, "subject").unwrap_or_default(),
-        start,
-        end,
+        start: graph_time(entry.get("start")?)?,
+        end: graph_time(entry.get("end")?)?,
         all_day,
         cancelled: entry
             .get("isCancelled")
@@ -226,6 +226,11 @@ fn parse_graph_event(entry: &Value, local: FixedOffset) -> Option<CalendarEvent>
             .filter(|address| !address.is_empty())
             .map(str::to_owned),
         ical_uid: text(entry, "iCalUId"),
+        event_type: event_type(entry),
+        is_series_master: is_series_master(entry),
+        last_modified: last_modified(entry),
+        time_zone: time_zone(entry),
+        sensitivity: sensitivity(entry),
         response: graph_response(entry),
         show_as: graph_show_as(entry),
         source: CalendarSource::OutlookOther,
@@ -239,6 +244,11 @@ fn parse_graph_event(entry: &Value, local: FixedOffset) -> Option<CalendarEvent>
         attendees: attendees_from_entry(entry),
         web_link: text(entry, "webLink"),
         ..CalendarEvent::default()
+    };
+    Some(if all_day {
+        on_its_own_days(event, computer_zone)
+    } else {
+        event
     })
 }
 
@@ -302,10 +312,9 @@ impl<T: CardTransport> Calendar<T> {
         } else {
             SHARED_SCOPE
         };
-        let local = *Local::now().offset();
         let mut events = Vec::new();
         self.graph_pages(calendar_view_url(calendar, start, end), scope, |body| {
-            events.extend(parse_graph_events(body, local))
+            events.extend(parse_graph_events(body, &Local))
         })
         .await?;
         for event in &mut events {
@@ -371,7 +380,8 @@ impl<T: CardTransport> Calendar<T> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use chrono::FixedOffset;
+    use chrono_tz::Tz;
     use serde_json::json;
 
     use super::*;
@@ -429,7 +439,7 @@ mod tests {
                 "start": {"dateTime": start.format(GRAPH_READ_FORMAT).to_string()},
                 "end": {"dateTime": (start + Duration::days(1)).format(GRAPH_READ_FORMAT).to_string()},
             }]});
-            let events = parse_graph_events(&body, offset(hours));
+            let events = parse_graph_events(&body, &offset(hours));
             assert_eq!(events[0].start, christmas, "UTC{hours:+}");
             assert_eq!(events[0].end, christmas + Duration::days(1), "UTC{hours:+}");
         }
@@ -445,7 +455,7 @@ mod tests {
             "start": {"dateTime": "2026-12-24T23:00:00.0000000", "timeZone": "UTC"},
             "end": {"dateTime": "2026-12-25T23:00:00.0000000", "timeZone": "UTC"},
         }]});
-        let events = parse_graph_events(&body, offset(1));
+        let events = parse_graph_events(&body, &offset(1));
         assert_eq!(events.len(), 1);
         let holiday = &events[0];
         assert!(holiday.all_day);
@@ -462,6 +472,61 @@ mod tests {
     }
 
     #[test]
+    fn an_all_day_event_written_far_away_keeps_the_day_of_its_own_zone() {
+        let day = |date| Utc.with_ymd_and_hms(2026, 12, date, 0, 0, 0).unwrap();
+        for (zone, start, end) in [
+            (
+                "Pacific Standard Time",
+                "2026-12-16T08:00:00",
+                "2026-12-17T08:00:00",
+            ),
+            (
+                "New Zealand Standard Time",
+                "2026-12-15T11:00:00",
+                "2026-12-16T11:00:00",
+            ),
+            ("UTC", "2026-12-16T00:00:00", "2026-12-17T00:00:00"),
+        ] {
+            let body = json!({"value": [{
+                "id": "h1",
+                "isAllDay": true,
+                "originalStartTimeZone": zone,
+                "start": {"dateTime": start, "timeZone": "UTC"},
+                "end": {"dateTime": end, "timeZone": "UTC"},
+            }]});
+            for computer in [
+                Tz::Asia__Kolkata,
+                Tz::Europe__Berlin,
+                Tz::America__Los_Angeles,
+                Tz::Pacific__Auckland,
+            ] {
+                let event = &parse_graph_events(&body, &computer)[0];
+                let shown = (event.start, event.end);
+                assert_eq!(shown, (day(16), day(17)), "{zone} seen in {computer}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_all_day_event_of_the_other_half_of_the_year_keeps_its_day() {
+        // Midnight in Auckland is 11:00 UTC in January and 12:00 UTC in July.
+        for (start, end, month) in [
+            ("2026-01-14T11:00:00", "2026-01-15T11:00:00", 1),
+            ("2026-07-14T12:00:00", "2026-07-15T12:00:00", 7),
+        ] {
+            let body = json!({"value": [{
+                "id": "h1",
+                "isAllDay": true,
+                "start": {"dateTime": start, "timeZone": "UTC"},
+                "end": {"dateTime": end, "timeZone": "UTC"},
+            }]});
+            let event = &parse_graph_events(&body, &Tz::Pacific__Auckland)[0];
+            let day = Utc.with_ymd_and_hms(2026, month, 15, 0, 0, 0).unwrap();
+            assert_eq!((event.start, event.end), (day, day + Duration::days(1)));
+        }
+    }
+
+    #[test]
     fn a_timed_group_event_reads_its_organizer_and_join_link() {
         let body = json!({"value": [{
             "id": "e1",
@@ -473,7 +538,7 @@ mod tests {
             "responseStatus": {"response": "accepted"},
             "iCalUId": "uid-1",
         }]});
-        let event = &parse_graph_events(&body, offset(1))[0];
+        let event = &parse_graph_events(&body, &offset(1))[0];
         assert!(!event.all_day);
         assert_eq!(
             event.start,
