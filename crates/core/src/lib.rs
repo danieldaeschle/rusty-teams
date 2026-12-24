@@ -195,7 +195,7 @@ pub use graph::{
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
     MentionTarget, MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
-pub use images::{StoredImage, data_url_image, is_account_image_url};
+pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use links::{

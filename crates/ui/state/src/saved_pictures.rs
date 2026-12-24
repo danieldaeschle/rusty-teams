@@ -1,5 +1,6 @@
 //! The pictures an earlier run downloaded, read from the account's picture folder before anyone can
-//! download: offline, or while sign-in runs. The engine opens the same folder for itself once it is up.
+//! download: offline, or while sign-in runs. Once the engine is up it keeps the same index, see
+//! [`ImageFileCache::shared`], so what it downloads is found here too.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -25,7 +26,7 @@ pub struct SavedPictures {
 
 struct Folder {
     path: PathBuf,
-    index: OnceLock<Option<ImageFileCache>>,
+    index: OnceLock<Option<Arc<ImageFileCache>>>,
 }
 
 impl SavedPictures {
@@ -36,7 +37,8 @@ impl SavedPictures {
             .unwrap_or_default()
     }
 
-    pub fn in_folder(path: PathBuf) -> Self {
+    /// The pictures saved in `path`; the app names it through [`Self::of`].
+    pub(crate) fn in_folder(path: PathBuf) -> Self {
         Self {
             folder: Some(Arc::new(Folder {
                 path,
@@ -52,7 +54,8 @@ impl SavedPictures {
     }
 
     /// The read of the folder, started by the first caller: every caller waits for the same one. `None`
-    /// once [`Self::path`] can answer: the folder was read, also when it could not be, or nothing is saved.
+    /// once [`Self::path`] can answer, also when the folder could not be read, and when there is no
+    /// folder (demo mode and tests).
     pub fn reading(&self, cx: &App) -> Option<Shared<Task<()>>> {
         let folder = self.folder.clone()?;
         if folder.index.get().is_some() {
@@ -62,14 +65,24 @@ impl SavedPictures {
         let read = reading.get_or_insert_with(|| {
             cx.background_executor()
                 .spawn(async move {
-                    let index =
-                        ImageFileCache::open(&folder.path, crate::backend::IMAGE_CACHE_MAX_BYTES)
-                            .ok();
-                    let _ = folder.index.set(index);
+                    let _ = folder.index.set(folder.read());
                 })
                 .shared()
         });
         Some(read.clone())
+    }
+
+    /// The folder's index for a download that cannot wait for [`Self::reading`]: reads the folder now
+    /// if nobody has yet. `None` without a folder, or when it cannot be read.
+    pub(crate) fn index(&self) -> Option<Arc<ImageFileCache>> {
+        let folder = self.folder.as_ref()?;
+        folder.index.get_or_init(|| folder.read()).clone()
+    }
+}
+
+impl Folder {
+    fn read(&self) -> Option<Arc<ImageFileCache>> {
+        ImageFileCache::shared(&self.path, teams_core::IMAGE_CACHE_MAX_BYTES).ok()
     }
 }
 
@@ -166,6 +179,38 @@ mod tests {
             other_org.path(URL).is_some(),
             "the clone reads the same index"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_the_engine_saves_later_is_found_too(cx: &mut TestAppContext) {
+        let folder = folder_with_a_picture();
+        let saved = SavedPictures::in_folder(folder.path().to_owned());
+        assert!(cx.update(|cx| saved.reading(cx)).is_some());
+        cx.run_until_parked();
+        let later = "https://example.test/emoji/later.png";
+        // The engine of the same account, which keeps the folder's one index.
+        let engine = ImageFileCache::shared(folder.path(), u64::MAX).unwrap();
+        let path = engine.put(later, b"png", "png").unwrap();
+        assert_eq!(saved.path(later), Some(path));
+    }
+
+    #[gpui_kit::test]
+    fn the_index_can_be_had_at_once_and_is_then_read(cx: &mut TestAppContext) {
+        let folder = folder_with_a_picture();
+        let saved = SavedPictures::in_folder(folder.path().to_owned());
+        let index = saved.index().expect("the folder's index");
+        assert!(index.path(URL).is_some());
+        assert!(
+            cx.update(|cx| saved.reading(cx)).is_none(),
+            "no second read"
+        );
+        assert!(saved.path(URL).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn by_default_there_is_no_index(cx: &mut TestAppContext) {
+        let _ = cx;
+        assert!(SavedPictures::default().index().is_none());
     }
 
     #[gpui_kit::test]

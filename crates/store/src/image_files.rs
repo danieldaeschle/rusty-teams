@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 use crate::error::{Error, Result};
@@ -71,6 +71,26 @@ impl ImageFileCache {
             max_total_bytes,
             entries: Mutex::new(entries),
         })
+    }
+
+    /// The one index of `directory` in this process: the first call reads the folder, later ones share
+    /// it. Every engine and lookup of one account then keeps one size budget, and no later read deletes a
+    /// download another is writing. The first caller's `max_total_bytes` holds for all of them; the app
+    /// always passes `teams_core::IMAGE_CACHE_MAX_BYTES`.
+    pub fn shared(directory: &Path, max_total_bytes: u64) -> Result<Arc<Self>> {
+        static SHARED: OnceLock<Mutex<HashMap<PathBuf, Arc<ImageFileCache>>>> = OnceLock::new();
+        // Held while the first caller reads the folder: a second one waits for that index, not its own.
+        // A read that panicked inserted nothing, so the map is still sound for the next caller.
+        let mut shared = SHARED
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = shared.get(directory) {
+            return Ok(index.clone());
+        }
+        let index = Arc::new(Self::open(directory, max_total_bytes)?);
+        shared.insert(directory.to_owned(), index.clone());
+        Ok(index)
     }
 
     /// Marks the file as used. A file saved compressed cannot be drawn: it is removed, so it is
@@ -284,6 +304,27 @@ mod tests {
         let published = directory.path().join("x.jpg");
         fs::rename(&partial, &published).unwrap();
         assert_eq!(fs::read(&published).unwrap(), b"zz");
+    }
+
+    #[test]
+    fn one_folder_has_one_shared_index() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = ImageFileCache::shared(directory.path(), 100).unwrap();
+        let lookup = ImageFileCache::shared(directory.path(), 100).unwrap();
+        assert!(Arc::ptr_eq(&engine, &lookup));
+        let path = engine.put("k", b"abc", "png").unwrap();
+        assert_eq!(lookup.path("k"), Some(path), "a download is seen at once");
+    }
+
+    #[test]
+    fn sharing_an_index_does_not_read_the_folder_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let _first = ImageFileCache::shared(directory.path(), 100).unwrap();
+        // A download on its way, as the engine writes it.
+        let writing = directory.path().join("k.part");
+        fs::write(&writing, b"zz").unwrap();
+        let _second = ImageFileCache::shared(directory.path(), 100).unwrap();
+        assert!(writing.exists(), "the download is left alone");
     }
 
     #[test]

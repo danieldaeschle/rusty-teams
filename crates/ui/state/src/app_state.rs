@@ -263,8 +263,6 @@ pub struct AppState {
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
-    /// File cache for inline images downloaded on the personal path (no Graph SyncEngine).
-    personal_image_cache: Option<Arc<store::ImageFileCache>>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
@@ -803,7 +801,6 @@ impl AppState {
             custom_emoji_deferred: false,
             presence_refresh_task: None,
             personal_session: None,
-            personal_image_cache: None,
             personal_realtime_started: false,
             personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
@@ -1823,15 +1820,7 @@ impl AppState {
         images: Vec<ImageRef>,
         cx: &mut Context<Self>,
     ) {
-        if self.personal_image_cache.is_none() {
-            self.personal_image_cache =
-                crate::backend::image_directory(&self.account).and_then(|directory| {
-                    store::ImageFileCache::open(&directory, crate::backend::IMAGE_CACHE_MAX_BYTES)
-                        .ok()
-                        .map(Arc::new)
-                });
-        }
-        let Some(cache) = self.personal_image_cache.clone() else {
+        let Some(cache) = self.saved_pictures.index() else {
             let failed: Vec<String> = images.iter().map(|image| image.url.clone()).collect();
             for url in &failed {
                 self.directory.mark_image_failed(url);

@@ -166,7 +166,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Apart from the chats: their listing is another request and may lag behind chatsvc.
     pub(crate) confirmed_channel_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
-    pub(crate) image_files: Option<ImageFileCache>,
+    pub(crate) image_files: Option<Arc<ImageFileCache>>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
     pub(crate) mention_cache: MentionCache,
     preview_changed: AtomicBool,
