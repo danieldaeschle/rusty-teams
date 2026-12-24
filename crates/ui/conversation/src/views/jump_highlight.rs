@@ -18,30 +18,34 @@ const TINT: f32 = 0.3;
 pub struct JumpHighlight {
     pub message_key: String,
     started: Instant,
+    /// The tint it starts with, from 0 to 1.
+    from: f32,
 }
 
 impl JumpHighlight {
     /// A second jump to the same message keeps the tint it has and holds it longer.
     pub fn new(message_key: String, previous: Option<&Self>, now: Instant) -> Self {
-        let level = previous
+        let from = previous
             .filter(|previous| previous.message_key == message_key)
-            .map_or(0., |previous| level(now - previous.started));
+            .map_or(0., |previous| previous.level(now));
         Self {
             message_key,
-            started: now - FADE_IN.mul_f32(level),
+            started: now,
+            from,
         }
     }
 
     fn opacity(&self, now: Instant) -> f32 {
-        ease_in_out(level(now - self.started))
+        ease_in_out(self.level(now))
     }
-}
 
-fn level(elapsed: Duration) -> f32 {
-    let left = JUMP_HIGHLIGHT_PERIOD.saturating_sub(elapsed);
-    let fade_in = elapsed.as_secs_f32() / FADE_IN.as_secs_f32();
-    let fade_out = left.as_secs_f32() / FADE_OUT.as_secs_f32();
-    fade_in.min(fade_out).min(1.)
+    fn level(&self, now: Instant) -> f32 {
+        let elapsed = now - self.started;
+        let left = JUMP_HIGHLIGHT_PERIOD.saturating_sub(elapsed);
+        let fade_in = self.from + elapsed.as_secs_f32() / FADE_IN.as_secs_f32();
+        let fade_out = left.as_secs_f32() / FADE_OUT.as_secs_f32();
+        fade_in.min(fade_out).min(1.)
+    }
 }
 
 /// `shape` is the empty box to tint. With reduced motion the tint is just there.
@@ -87,7 +91,9 @@ mod tests {
             let again = JumpHighlight::new("a".into(), Some(&first), now);
             let (before, after) = (first.opacity(now), again.opacity(now));
             assert!((before - after).abs() < 0.01, "{millis}: {before} {after}");
-            assert_eq!(again.opacity(now + Duration::from_millis(1200)), 1.);
+            assert_eq!(again.opacity(now + Duration::from_millis(1440)), 1.);
+            assert!(again.opacity(now + Duration::from_millis(2300)) > 0.);
+            assert_eq!(again.opacity(now + JUMP_HIGHLIGHT_PERIOD), 0.);
             let other = JumpHighlight::new("b".into(), Some(&first), now);
             assert_eq!(other.opacity(now), 0., "{millis}");
         }
