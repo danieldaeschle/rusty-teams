@@ -110,7 +110,8 @@ pub(super) struct DriveState {
     /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
     /// negotiation can run at a time. A meeting has `meeting_hold`.
     pub(super) hold_requested: Option<bool>,
-    /// A Hold stopped the camera and the other side has not accepted an offer without it yet.
+    /// A Hold stopped the camera and the other side may not know. Cleared once a hold is accepted
+    /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
     pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,

@@ -234,8 +234,11 @@ pub(super) async fn sync_direct_hold(
         return offer_hold(s, hold, live, control, timeline, state).await;
     }
     // Resume took the hold back or the hold failed, but the camera stays off. A preview means that
-    // the user has turned it on again and it waits for a new peer.
+    // the user has turned it on again and it waits for a new peer. Clicks on Hold or on the camera
+    // that already wait go first.
     if !s.local_hold
+        && !control.hold_waits()
+        && !control.camera_start_waits()
         && std::mem::take(&mut s.camera_stop_untold)
         && !s.local_video.camera_on()
         && !s.local_video.camera_previewing()

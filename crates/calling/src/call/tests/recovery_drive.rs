@@ -2953,6 +2953,53 @@ async fn camera_stopped_by_a_hold(end: HoldEnd) {
     .await;
 }
 
+/// The hold request fails while the next click already waits: that click counts, not the camera
+/// stop that the failed hold still owes.
+async fn click_during_a_failing_hold(click: CallCommand) {
+    let tab = MeetingTab {
+        first_offer_fails: true,
+        ..Default::default()
+    };
+    let mut click = Some(click);
+    let mut started = false;
+    run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, updates, _| {
+        if !started {
+            commands.send(CallCommand::SetCamera(true)).unwrap();
+            started = true;
+        } else if s.local_video.camera_on()
+            && let Some(click) = click.take()
+        {
+            make_direct(s);
+            updates.clear();
+            commands.send(CallCommand::Hold(true)).unwrap();
+            commands.send(click).unwrap();
+        } else if let Some(change) = change_in_flight(s) {
+            assert!(updates.contains(&CallUpdate::Notice(HOLD_FAILED_NOTICE.into())));
+            for refused in [ON_HOLD_NOTICE, CHANGE_RUNNING_NOTICE] {
+                assert!(!updates.contains(&CallUpdate::Notice(refused.into())));
+            }
+            match change {
+                Change::Camera(true) => assert!(s.local_video.camera_on()),
+                Change::Hold { .. } => assert!(s.camera_stop_untold, "still owed"),
+                other => panic!("{other:?} went out first"),
+            }
+            return true;
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_camera_start_during_a_failing_hold_is_not_refused() {
+    click_during_a_failing_hold(CallCommand::SetCamera(true)).await;
+}
+
+#[tokio::test]
+async fn a_second_hold_during_a_failing_hold_still_owes_the_camera_stop() {
+    click_during_a_failing_hold(CallCommand::Hold(true)).await;
+}
+
 #[tokio::test]
 async fn a_failed_hold_request_still_tells_that_the_camera_is_off() {
     camera_stopped_by_a_hold(HoldEnd::RequestFails).await;
