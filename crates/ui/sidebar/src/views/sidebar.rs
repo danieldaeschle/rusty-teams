@@ -2902,6 +2902,7 @@ mod tests {
                 expanded: None,
                 sort: FolderSort::Custom,
                 conversation_ids: Vec::new(),
+                unread_only: false,
                 emoji: Some(emoji.into()),
             }];
             directory
