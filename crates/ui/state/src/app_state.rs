@@ -107,6 +107,14 @@ pub enum CalendarRequest {
     DropPeekTarget,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewChatStart {
+    pub people: Vec<store::MemberRecord>,
+    pub group_name: Option<String>,
+    /// For the compose box. Nothing is sent.
+    pub text: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
@@ -252,7 +260,8 @@ pub struct AppState {
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
-    pub new_chat_people: Vec<store::MemberRecord>,
+    /// What the New chat page starts with, taken by the view that shows it.
+    pub new_chat_start: NewChatStart,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
     /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
@@ -633,7 +642,7 @@ impl AppState {
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
             new_chat: false,
-            new_chat_people: Vec::new(),
+            new_chat_start: NewChatStart::default(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
             outbox_compose: Arc::new(Mutex::new(HashSet::new())),
@@ -1351,6 +1360,12 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Whether [`Self::request_images`] has anyone to download with now: the engine, a personal
+    /// session or the demo. Before sign-in finishes it drops what it is asked for.
+    pub fn can_request_images(&self) -> bool {
+        self.engine.is_some() || self.mode.demo || self.personal_session.is_some()
     }
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
@@ -5042,6 +5057,40 @@ const ADDRESS_LOOKUP_GROUP: usize = 8;
 
 /// The user id of whoever has each address in the directory; `None` when nobody has it or the
 /// lookup failed. Only a person whose mail or sign-in name is the address counts.
+/// The people of `addresses` in the same order, `None` as soon as one is not in the directory.
+pub(crate) async fn people_of_addresses(
+    engine: Arc<Engine>,
+    addresses: Vec<String>,
+) -> Option<Vec<store::MemberRecord>> {
+    let mut people = Vec::new();
+    for group in addresses.chunks(ADDRESS_LOOKUP_GROUP) {
+        let lookups = group.iter().map(|address| {
+            let engine = engine.clone();
+            async move { user_of_address(&engine, address).await }
+        });
+        for user in futures_util::future::join_all(lookups).await {
+            let user = user?;
+            people.push(store::MemberRecord {
+                display_name: user.display_name.or(user.mail).unwrap_or_default(),
+                user_id: Some(user.id),
+            });
+        }
+    }
+    Some(people)
+}
+
+async fn user_of_address(engine: &Engine, address: &str) -> Option<graph::User> {
+    let users = engine.search_people(address).await.unwrap_or_default();
+    users.into_iter().find(|user| {
+        !user.id.is_empty()
+            && teams_core::native::user_has_address(
+                user.mail.as_deref(),
+                user.user_principal_name.as_deref(),
+                address,
+            )
+    })
+}
+
 async fn lookup_addresses(
     engine: Arc<Engine>,
     addresses: Vec<String>,
@@ -5050,19 +5099,8 @@ async fn lookup_addresses(
     for address in addresses.clone() {
         let engine = engine.clone();
         lookups.spawn(async move {
-            let users = engine.search_people(&address).await.unwrap_or_default();
-            let user_id = users
-                .into_iter()
-                .find(|user| {
-                    !user.id.is_empty()
-                        && teams_core::native::user_has_address(
-                            user.mail.as_deref(),
-                            user.user_principal_name.as_deref(),
-                            &address,
-                        )
-                })
-                .map(|user| user.id);
-            (address, user_id)
+            let user = user_of_address(&engine, &address).await;
+            (address, user.map(|user| user.id))
         });
     }
     let mut found = Vec::new();

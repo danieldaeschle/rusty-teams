@@ -1,7 +1,7 @@
 use super::*;
 
 use super::super::channel_tabs::ChannelPane;
-use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
+use super::super::jump_highlight::{JUMP_HIGHLIGHT_PERIOD, JumpHighlight};
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
@@ -11,7 +11,7 @@ use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, place_local_rows,
+    diff_keys, forward_sender_ids, latest_day, open_day, place_local_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -237,11 +237,15 @@ impl ConversationView {
             self.on_draft_changed(window, cx);
             self.rebuild(true, cx);
         }
-        let people = self
+        let start = self
             .app
-            .update(cx, |state, _| std::mem::take(&mut state.new_chat_people));
-        if !people.is_empty() {
-            let chips = people
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
+        if !start.people.is_empty() || start.text.is_some() {
+            self.drop_link_text(window, cx);
+        }
+        if !start.people.is_empty() {
+            let chips = start
+                .people
                 .into_iter()
                 .filter_map(|person| {
                     Some(Pick {
@@ -253,12 +257,38 @@ impl ConversationView {
                     })
                 })
                 .collect();
-            self.draft
-                .update(cx, |draft, cx| draft.set_chips(chips, cx));
+            self.draft.update(cx, |draft, cx| {
+                draft.set_group_name(start.group_name.as_deref().unwrap_or_default(), window, cx);
+                draft.set_chips(chips, cx);
+            });
+        }
+        if let Some(text) = start.text {
+            // Opens the chat with that person first: it has a compose text of its own.
+            self.on_draft_changed(window, cx);
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_empty(cx) {
+                    composer.set_text(&text, window, cx);
+                    self.link_text = composer.unsent(cx).map(|unsent| unsent.text().to_owned());
+                }
+                composer.focus(window, cx);
+            });
+            cx.notify();
+            return;
         }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
+    }
+    fn drop_link_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.link_text.take() else {
+            return;
+        };
+        self.composer.update(cx, |composer, cx| {
+            let unsent = composer.unsent(cx);
+            if unsent.is_some_and(|unsent| unsent.text() == text) {
+                composer.set_text("", window, cx);
+            }
+        });
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_active = false;
@@ -689,16 +719,26 @@ impl ConversationView {
         }
     }
     pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
-        self.highlighted_message = Some(key);
+        self.highlight = Some(JumpHighlight::new(
+            key,
+            self.highlight.as_ref(),
+            Instant::now(),
+        ));
         cx.notify();
+        // A new jump drops the timer of the one before.
         self.highlight_end = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(JUMP_HIGHLIGHT_PERIOD).await;
             this.update(cx, |this, cx| {
-                this.highlighted_message = None;
+                this.highlight = None;
                 cx.notify();
             })
             .ok();
         }));
+    }
+    #[cfg(test)]
+    pub(super) fn highlighted_key(&self) -> Option<&str> {
+        let highlight = self.highlight.as_ref()?;
+        Some(highlight.message_key.as_str())
     }
     /// What [`Self::open`] could not read without a session. Runs before anything marks the
     /// conversation read, so the unread line still finds its place.
@@ -1047,7 +1087,15 @@ impl ConversationView {
         if in_feed {
             place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
-            rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
+            // Without the history nobody knows yet whether today already has its line.
+            let opens_days = !built.placeholders && !local.is_empty();
+            let mut last_day = opens_days.then(|| latest_day(&rows, &context)).flatten();
+            for mut row in local {
+                if opens_days && !matches!(row.delivery, Delivery::Scheduled(_)) {
+                    open_day(&mut last_day, &mut row, &context);
+                }
+                rows.push(Row::Message(Box::new(row)));
+            }
         }
         let (mut receipts, receipt_labels) = self.receipts(&records, cx);
         if self.track_receipt_fades(&mut receipts) {

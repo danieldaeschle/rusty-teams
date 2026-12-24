@@ -47,8 +47,11 @@ impl From<&NewEvent> for GoogleEventDraft {
             subject: event.subject.clone(),
             start: event.start,
             end: event.end,
-            local: iana_time_zone::get_timezone()
-                .ok()
+            local: event
+                .options
+                .picked_zone
+                .clone()
+                .or_else(|| iana_time_zone::get_timezone().ok())
                 .filter(|_| !event.options.all_day)
                 .and_then(|iana_zone| local_times(event, iana_zone)),
             all_day: event.options.all_day,
@@ -72,7 +75,7 @@ impl From<&NewEvent> for GoogleEventDraft {
     }
 }
 
-/// Times in the OS zone whose name Google gets (`chrono::Local` follows `TZ`); UTC if unknown.
+/// Times in the picked or the OS zone whose name Google gets (`chrono::Local` follows `TZ`); UTC if unknown.
 fn local_times(event: &NewEvent, iana_zone: String) -> Option<LocalTimes> {
     // `/etc/localtime` can point into `zoneinfo/posix/` or `zoneinfo/right/`.
     let iana_zone = ["posix/", "right/"]
@@ -491,6 +494,16 @@ mod tests {
             location: None,
             options: Default::default(),
         };
+        let tokyo = NewEvent {
+            options: crate::EventOptions {
+                picked_zone: Some("Asia/Tokyo".into()),
+                ..Default::default()
+            },
+            ..event.clone()
+        };
+        let picked = GoogleEventDraft::from(&tokyo).local.unwrap();
+        assert_eq!(picked.iana_zone, "Asia/Tokyo");
+        assert_eq!(picked.start.to_string(), "2026-10-15 03:00:00");
         let local = local_times(&event, "America/Los_Angeles".into()).unwrap();
         assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");
         assert_eq!(local.end.to_string(), "2026-10-14 11:30:00");

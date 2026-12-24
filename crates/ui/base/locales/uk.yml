@@ -60,6 +60,7 @@ search_page:
   more_channels: "Інші канали"
   more_files: "Інші файли"
   more_group_chats: "Інші групові чати"
+  more_meetings: "Більше нарад"
   more_messages: "Інші повідомлення"
   more_people: "Більше користувачів"
   no_results: "Не вдалося знайти результати за запитом «%{term}»"
@@ -512,10 +513,8 @@ settings:
 rail:
   activity: Дії
   chat: Чат
-  chat_short: "Чат"
   teams: Команди
   calendar: Календар
-  calendar_short: "Календар"
   calls: Виклики
   agents: Агенти
   shortcut_activity: Відкрити «Дії»
@@ -764,6 +763,16 @@ calls:
     call_back: "Передзвонити"
     open_chat: "Відкрити чат"
     remove_speed_dial: "Видалити зі швидкого набору"
+  share:
+    entire_screen: "Увесь екран"
+    windows: "Вікна"
+    screen_n: "Екран %{n}"
+    preview: "Попередній перегляд"
+    options: "Параметри демонстрації"
+    grid_view: "Подання сіткою"
+    list_view: "Подання списком"
+    minimize_preview: "Зменшити попередній перегляд"
+    expand_preview: "Розгорнути попередній перегляд"
   chrome:
     video_call: Відеовиклик
     audio_call: Аудіовиклик
@@ -777,9 +786,7 @@ calls:
     open_chat: Відкрити чат
     close_chat: Закрити чат
     share_entire_screen: Демонструвати весь екран
-    share_screen_n: "Демонструвати екран %{n}"
     share_window: Демонструвати вікно
-    share_window_ellipsis: Демонструвати вікно...
     computer_sound_on: Звук комп’ютера ввімкнено
     computer_sound_off: Звук комп’ютера вимкнено
     sharing_label: "Ви демонструєте: %{label}"
@@ -794,7 +801,7 @@ calls:
     no_windows: Вікон не знайдено
     lobby_waiting: Ви у фойє...
     include_computer_sound: Передавати звук комп’ютера
-    optimize_motion: Оптимізувати для руху
+    optimize_motion: "Оптимізувати для відтворення відео"
     show_me_over_content: Показувати мене поверх вмісту
     camera_on_first: Спершу ввімкніть камеру
     noise_suppression: Придушення шуму
@@ -873,6 +880,7 @@ calls:
     rooms_none: "Кімнат не знайдено. Розташування можна ввести вручну."
     room_available: "Доступна"
     room_unavailable: "Недоступна"
+    you_unavailable: "Ви недоступні"
     rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
     rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
     optional_people: "Необов'язкові учасники"
@@ -920,6 +928,7 @@ calls:
     repeat_no_end: "Без дати завершення"
     err_repeat_until: "Серія не може завершитися до першої наради."
     scheduler: "Планувальник"
+    time_zone: "Часовий пояс"
     back_to_form: "Назад"
     required_people: "Обов'язкові учасники"
     availability: "Доступність"
@@ -1311,6 +1320,7 @@ calendar:
   dialog:
     request_cancelled: "Запит скасовано."
   actions:
+    save_file: "Зберегти як .ics"
     reminder: "Нагадування"
     reminder_off: "Не нагадувати"
     propose_time: "Запропонувати новий час"
@@ -1867,6 +1877,7 @@ conversation:
     load_post_failed: "Не вдалося завантажити допис: %{error}"
     load_replies_failed: "Не вдалося завантажити всі відповіді: %{error}"
     message_not_found: "Не вдалося знайти повідомлення"
+    chat_or_channel_not_found: "Не вдалося знайти чат або канал"
     link_unreadable: "Це посилання не відкриває повідомлення Teams"
     link_other_org: "Це повідомлення в %{name}. Перейдіть до %{name} і відкрийте посилання знову"
     no_access: "Немає доступу до цього чату"
@@ -2826,6 +2837,7 @@ switcher:
   group_chat_with_member: "Груповий чат, у якому є %{name}, учасників: %{count}"
   group_files: "Файли"
   group_group_chats: "Групові чати"
+  group_meetings: "Наради"
   group_people: "Люди"
   group_recent_messages: "Нещодавні повідомлення"
   group_suggestions: "Пропозиції"

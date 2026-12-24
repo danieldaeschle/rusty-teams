@@ -47,6 +47,7 @@ pub enum QueryScope {
     Chats,
     Channels,
     Files,
+    Meetings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +100,7 @@ impl QueryRequest {
             QueryScope::Chats => "Chats",
             QueryScope::Channels => "Channels",
             QueryScope::Files => "Files",
+            QueryScope::Meetings => "Meetings",
         }
     }
 }
@@ -181,6 +183,7 @@ pub(super) fn query_body(
             request.size,
         )],
         QueryScope::Files => vec![file_entity(&plain_query, request.from, request.size)],
+        QueryScope::Meetings => vec![event_entity(&plain_query, request.from, request.size)],
     };
     json!({
         "EntityRequests": entity_requests,
@@ -240,6 +243,20 @@ fn file_entity(query: &Value, from: usize, size: usize) -> Value {
     json!({
         "entityType": "File",
         "contentSources": ["OneDriveBusiness", "Exchange"],
+        "query": query,
+        "from": from,
+        "size": size,
+    })
+}
+
+/// `MEETING_SEARCH` of the Teams web client.
+fn event_entity(query: &Value, from: usize, size: usize) -> Value {
+    json!({
+        "entityType": "Event",
+        "contentSources": ["Exchange"],
+        "supportedResultSourceFormats": ["EntityData"],
+        "preferredResultSourceFormat": "EntityData",
+        "fields": [],
         "query": query,
         "from": from,
         "size": size,
@@ -376,6 +393,21 @@ mod tests {
         );
         assert_eq!(second["EntityRequests"][0]["from"], 25);
         assert!(second["EntityRequests"][0].get("topResultsCount").is_none());
+    }
+
+    #[test]
+    fn meetings_are_asked_for_as_the_web_client_does() {
+        let request = QueryRequest::new("sync", QueryScope::Meetings).page(25);
+        let body = query_body(&request, "user", "session", "request");
+        let entity = &body["EntityRequests"][0];
+        assert_eq!(entity["entityType"], "Event");
+        assert_eq!(entity["contentSources"], json!(["Exchange"]));
+        assert_eq!(entity["preferredResultSourceFormat"], "EntityData");
+        assert_eq!((&entity["from"], &entity["size"]), (&json!(25), &json!(25)));
+        assert_eq!(
+            body["scenario"]["Dimensions"][0]["DimensionValue"],
+            "Meetings"
+        );
     }
 
     #[test]

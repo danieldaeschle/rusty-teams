@@ -13,6 +13,7 @@ use super::attachments::{
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
+use super::jump_highlight::{JumpHighlight, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{Appear, appear};
@@ -103,10 +104,6 @@ pub(super) const BUBBLE_PADDING_X: f32 = 12.;
 const TIME_ROOM_WIDTH: f32 = 3.3;
 const PULSE_PERIOD: Duration = Duration::from_millis(1600);
 const RECEIPT_FADE_PERIOD: Duration = Duration::from_millis(600);
-pub const JUMP_HIGHLIGHT_PERIOD: Duration = Duration::from_millis(2400);
-const HIGHLIGHT_FADE_IN: f32 = 0.1;
-const HIGHLIGHT_FADE_OUT: f32 = 0.4;
-const HIGHLIGHT_TINT: f32 = 0.3;
 const SKELETON_LINE_HEIGHT: f32 = 20.;
 pub const SELECT_BOX_SIZE: f32 = 16.;
 pub const SELECT_GAP: f32 = 12.;
@@ -146,7 +143,7 @@ pub struct RowActions {
     pub add_reaction: Option<ReactionAdder>,
     pub files: Option<FileActions>,
     pub open_image: Option<ImageActions>,
-    pub highlighted: bool,
+    pub highlight: Option<JumpHighlight>,
     pub saved: bool,
     pub pinned: bool,
     pub translation: Option<TranslationActions>,
@@ -421,11 +418,7 @@ fn bubble(
             element.debug_selector(|| tag.into())
         })
         .when(jumbo.is_none(), |element| {
-            element
-                .rounded_tl(px(corners.top_left))
-                .rounded_tr(px(corners.top_right))
-                .rounded_br(px(corners.bottom_right))
-                .rounded_bl(px(corners.bottom_left))
+            rounded(element, corners)
                 .px(px(BUBBLE_PADDING_X))
                 .py(px(bubble_padding_y(extras.compact)))
         })
@@ -463,8 +456,8 @@ fn bubble(
                 },
             )
         });
-    element = element.when(extras.highlighted, |bubble| {
-        bubble.child(jump_highlight(&row.key, corners))
+    element = element.when_some(extras.highlight, |bubble, highlight| {
+        bubble.child(jump_tint(rounded(div(), corners), highlight, cx))
     });
     let has_reactions = !row.reactions.is_empty();
     let saved = extras.saved;
@@ -625,7 +618,7 @@ struct BubbleExtras {
     reaction_proposal: Option<ReactionPill>,
     undo_delete: SharedRowAction,
     compact: bool,
-    highlighted: bool,
+    highlight: Option<JumpHighlight>,
     status_icons: StatusIcons,
 }
 
@@ -769,28 +762,12 @@ fn pulse<E: IntoElement + Styled + 'static>(id: &'static str, element: E) -> Ani
     )
 }
 
-/// Keyed by the message: its row number changes when older messages load above it, and the fade
-/// would start again.
-pub(super) fn jump_highlight(key: &str, corners: Corners) -> AnimationElement<Div> {
-    div()
-        .absolute()
-        .inset_0()
+fn rounded<E: Styled>(element: E, corners: Corners) -> E {
+    element
         .rounded_tl(px(corners.top_left))
         .rounded_tr(px(corners.top_right))
         .rounded_br(px(corners.bottom_right))
         .rounded_bl(px(corners.bottom_left))
-        .bg(theme::accent().opacity(HIGHLIGHT_TINT))
-        .with_animation(
-            SharedString::from(format!("jump-highlight/{key}")),
-            Animation::new(JUMP_HIGHLIGHT_PERIOD),
-            |highlight, delta| highlight.opacity(highlight_opacity(delta)),
-        )
-}
-
-fn highlight_opacity(delta: f32) -> f32 {
-    let fade_in = (delta / HIGHLIGHT_FADE_IN).min(1.);
-    let fade_out = ((1. - delta) / HIGHLIGHT_FADE_OUT).min(1.);
-    ease_in_out(fade_in.min(fade_out))
 }
 
 fn receipt_symbol(receipt: Receipt, status_icons: StatusIcons) -> Option<&'static str> {
@@ -1112,7 +1089,7 @@ pub fn render_message_row(
         add_reaction: _,
         files,
         open_image,
-        highlighted,
+        highlight,
         saved,
         translation,
         timeline,
@@ -1125,6 +1102,7 @@ pub fn render_message_row(
         status_icons,
         appear: entering,
     } = actions;
+    let highlighted = highlight.is_some();
     let extras = BubbleExtras {
         hover: hovered,
         menu,
@@ -1140,7 +1118,7 @@ pub fn render_message_row(
         reaction_proposal,
         undo_delete,
         compact,
-        highlighted,
+        highlight,
         status_icons,
     };
     let right_aligned = is_right_aligned(row.own, compact);
@@ -1226,19 +1204,6 @@ pub fn select_box(checked: bool, blocked: bool, index: usize) -> Div {
             }
         })
         .when(blocked, |element| element.opacity(SELECT_BLOCKED_OPACITY))
-}
-
-#[cfg(test)]
-mod highlight_tests {
-    use super::highlight_opacity;
-
-    #[test]
-    fn jump_highlight_fades_in_holds_and_fades_out() {
-        assert_eq!(highlight_opacity(0.), 0.);
-        assert_eq!(highlight_opacity(0.5), 1.);
-        assert!(highlight_opacity(0.8) < 1.);
-        assert!(highlight_opacity(0.99) < 0.05);
-    }
 }
 
 #[cfg(test)]

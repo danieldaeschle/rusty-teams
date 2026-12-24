@@ -8,13 +8,13 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::time_field::{HourCycle, TimeField, TimeFieldEvent, TimeFieldState};
+use gpui_kit::component::time_field::{TimeField, TimeFieldEvent, TimeFieldState};
 use gpui_kit::component::{WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use graph::{ExternalAudience, MailboxDateTime};
 
-use super::widgets::icon;
+use super::widgets::{date_field, icon, time_field};
 
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -28,7 +28,6 @@ const DIALOG_WIDTH: f32 = 520.;
 const SECTION_GAP: f32 = 12.;
 const FIELD_MIN_ROWS: usize = 3;
 const FIELD_MAX_ROWS: usize = 5;
-const DATE_FORMAT: &str = "%a, %b %-d, %Y";
 const DATE_FIELD_WIDTH: f32 = 176.;
 const TIME_FIELD_WIDTH: f32 = 96.;
 const LABEL_SIZE: f32 = 12.;
@@ -105,35 +104,10 @@ impl OutOfOfficeForm {
         });
         let start_local = initial.start.with_timezone(&Local);
         let end_local = initial.end.with_timezone(&Local);
-        let start_date = cx.new(|cx| {
-            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
-            picker.set_date(start_local.date_naive(), window, cx);
-            picker
-        });
-        let hour_cycle = if app_base::format::clock_format().contains("%p")
-            || app_base::format::clock_format().contains("%P")
-        {
-            HourCycle::H12
-        } else {
-            HourCycle::H23
-        };
-        let start_time = cx.new(|cx| {
-            let mut field = TimeFieldState::new(window, cx);
-            field.set_hour_cycle(hour_cycle, window, cx);
-            field.set_time(start_local.time(), window, cx);
-            field
-        });
-        let end_date = cx.new(|cx| {
-            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
-            picker.set_date(end_local.date_naive(), window, cx);
-            picker
-        });
-        let end_time = cx.new(|cx| {
-            let mut field = TimeFieldState::new(window, cx);
-            field.set_hour_cycle(hour_cycle, window, cx);
-            field.set_time(end_local.time(), window, cx);
-            field
-        });
+        let start_date = date_field(Some(start_local.date_naive()), window, cx);
+        let start_time = time_field(start_local.time(), window, cx);
+        let end_date = date_field(Some(end_local.date_naive()), window, cx);
+        let end_time = time_field(end_local.time(), window, cx);
         let subscriptions = vec![
             cx.subscribe_in(
                 &internal_input,

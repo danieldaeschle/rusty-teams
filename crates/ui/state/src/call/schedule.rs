@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -46,6 +47,8 @@ pub struct MeetingDraft {
     pub options: EventOptions,
 }
 
+/// The next half hour, for the default length. The form has one date, so a window that runs to
+/// midnight ends at 23:59, as a block picked on the grid does (ADR 0023).
 pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTime, NaiveDateTime) {
     let local = now.with_timezone(zone).naive_local();
     let past_half_hour = i64::from(local.minute()) % HALF_HOUR_MINUTES;
@@ -55,7 +58,10 @@ pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTim
         .unwrap_or(local)
         - Duration::minutes(past_half_hour)
         + Duration::minutes(HALF_HOUR_MINUTES);
-    (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
+    let end = start + Duration::minutes(DEFAULT_LENGTH_MINUTES);
+    let last_minute = start.date().and_time(NaiveTime::MIN)
+        + Duration::minutes(super::week_grid::MINUTES_PER_DAY - 1);
+    (start, end.min(last_minute))
 }
 
 pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
@@ -129,8 +135,9 @@ fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, D
     ))
 }
 
+/// The people of an existing meeting come with an address and an empty user id.
 fn same_person(one: &Invitee, other: &Invitee) -> bool {
-    one.user_id == other.user_id
+    (!one.user_id.is_empty() && one.user_id == other.user_id)
         || one
             .mail
             .as_ref()
@@ -272,15 +279,13 @@ pub fn attendee_for(invitee: &Invitee, looked_up: Option<String>) -> Result<Atte
     })
 }
 
-/// The optional people who are not required too. Only the looked-up addresses tell that a
-/// person picked by name and one typed as an address are the same.
-pub fn without_required(mut optional: Vec<Attendee>, required: &[Attendee]) -> Vec<Attendee> {
-    optional.retain(|person| {
-        !required
-            .iter()
-            .any(|other| other.address.eq_ignore_ascii_case(&person.address))
-    });
-    optional
+/// Keeps every address once, and nobody as optional who is required too. Only the looked-up
+/// addresses tell that a person picked by name and one typed as an address are the same.
+pub fn invite_once(required: &mut Vec<Attendee>, optional: &mut Vec<Attendee>) {
+    let mut seen = HashSet::new();
+    for people in [required, optional] {
+        people.retain(|person| seen.insert(person.address.to_ascii_lowercase()));
+    }
 }
 
 pub fn response_for(reply: Reply) -> ResponseType {
@@ -519,6 +524,16 @@ mod tests {
         let (start, end) = default_window(utc(21, 45, 0), &plus_two());
         assert_eq!(start.to_string(), "2026-10-14 00:00:00");
         assert_eq!(end.to_string(), "2026-10-14 00:30:00");
+    }
+
+    #[test]
+    fn a_default_window_to_midnight_can_be_sent() {
+        for minute in [0, 10, 29] {
+            let (start, end) = default_window(utc(21, minute, 0), &plus_two());
+            assert_eq!(start.to_string(), "2026-10-13 23:30:00");
+            assert_eq!(end.to_string(), "2026-10-13 23:59:00");
+            assert!(form_window(start.date(), start.time(), end.time(), &plus_two()).is_some());
+        }
     }
 
     #[test]
@@ -902,17 +917,23 @@ mod tests {
     }
 
     #[test]
-    fn an_optional_person_with_a_required_address_is_dropped() {
-        let person = |address: &str| Attendee {
-            name: address.into(),
-            address: address.into(),
+    fn everybody_is_invited_once_and_required_wins() {
+        let people = |addresses: &[&str]| -> Vec<Attendee> {
+            let person = |address: &&str| Attendee {
+                name: address.to_string(),
+                address: address.to_string(),
+            };
+            addresses.iter().map(person).collect()
         };
-        let optional = vec![
-            person("Mara@example.invalid"),
-            person("jonas@example.invalid"),
-        ];
-        let left = without_required(optional, &[person("mara@example.invalid")]);
-        assert_eq!(left, [person("jonas@example.invalid")]);
+        let mut required = people(&["mara@example.invalid", "MARA@example.invalid"]);
+        let mut optional = people(&[
+            "Mara@example.invalid",
+            "jonas@example.invalid",
+            "Jonas@example.invalid",
+        ]);
+        invite_once(&mut required, &mut optional);
+        assert_eq!(required, people(&["mara@example.invalid"]));
+        assert_eq!(optional, people(&["jonas@example.invalid"]));
     }
 
     #[test]

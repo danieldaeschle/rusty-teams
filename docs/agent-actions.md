@@ -58,7 +58,7 @@ the `Authorization: Bearer <token>` header in the DeepSeek Harness profile the c
 
 ## Message permissions
 
-In **Settings > MCP**, choose which chats and channels agents can read. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
+In **Settings > MCP**, choose which chats and channels agents can read. This includes attached files: `get_file` saves one in the app's data folder (`agent-files`) and removes it after a week. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
 
 **Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access.
 

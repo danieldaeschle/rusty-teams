@@ -686,7 +686,7 @@ mod tests {
         app.update(cx, |state, cx| state.jump_to(jump("cached"), cx));
         view.update(cx, |view, cx| {
             assert_eq!(view.open_thread_root().as_deref(), Some("root"));
-            assert_eq!(view.highlighted_message.as_deref(), Some("cached"));
+            assert_eq!(view.highlighted_key(), Some("cached"));
             view.back_to_threads(cx);
         });
 
@@ -702,7 +702,7 @@ mod tests {
                 replies_loaded: true,
             };
             view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            assert_eq!(view.highlighted_key(), Some("first"));
             view.back_to_threads(cx);
         });
 
@@ -719,7 +719,7 @@ mod tests {
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
             store.upsert_messages(&[reply("second")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("second"));
+            assert_eq!(view.highlighted_key(), Some("second"));
         });
 
         // A newer pick supersedes the missing reply even in the same thread.
@@ -728,7 +728,7 @@ mod tests {
         view.update(cx, |view, cx| {
             store.upsert_messages(&[reply("late")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
-            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            assert_eq!(view.highlighted_key(), Some("first"));
         });
     }
 

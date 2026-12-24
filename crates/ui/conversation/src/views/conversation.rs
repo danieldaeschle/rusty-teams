@@ -74,6 +74,7 @@ use super::channel_tabs::ChannelPane;
 use super::composer::{Composer, ComposerEvent, Outgoing};
 use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
 use super::group_name::GroupNameSlot;
+use super::jump_highlight::JumpHighlight;
 use super::message_actions::{Action, DelegateEntry, MessageMenu};
 use super::message_context_menu::OpenContextMenu;
 use super::message_row::{
@@ -350,6 +351,8 @@ pub struct ConversationView {
     last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
+    /// The text a link put into the compose box. Unchanged, the next link may replace it.
+    link_text: Option<String>,
     draft_active: bool,
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
@@ -385,7 +388,7 @@ pub struct ConversationView {
     recent: Entity<emoji::Recent>,
     picker: Entity<ReactionPicker>,
     reaction_details: Option<ReactionDetails>,
-    highlighted_message: Option<String>,
+    highlight: Option<JumpHighlight>,
     highlight_end: Option<Task<()>>,
     fetched_jump: Option<String>,
     loading_post: Option<String>,
@@ -1074,6 +1077,7 @@ impl ConversationView {
             last_message_density,
             older_anchor: None,
             draft,
+            link_text: None,
             draft_active: false,
             feedback: None,
             draft_created: None,
@@ -1108,7 +1112,7 @@ impl ConversationView {
             recent,
             picker,
             reaction_details: None,
-            highlighted_message: None,
+            highlight: None,
             highlight_end: None,
             fetched_jump: None,
             loading_post: None,
@@ -2127,7 +2131,7 @@ impl Render for ConversationView {
         let env = RenderEnv {
             view: cx.weak_entity(),
             app: self.app.clone(),
-            highlighted: self.highlighted_message.clone(),
+            highlight: self.highlight.clone(),
             drafting,
             reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
             timeline: self.timeline_bounds.clone(),
@@ -2825,7 +2829,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        DropTarget, HOVER_LEAVE_GRACE, HoverSlot, drop_overlay_text, typing_bottom_offset,
+        DropTarget, HOVER_LEAVE_GRACE, HoverSlot, ViewMode, drop_overlay_text, typing_bottom_offset,
     };
 
     use gpui_kit::test::TestWindowExt as _;
@@ -2968,7 +2972,7 @@ mod tests {
         cx.update(|cx| {
             let this = view.read(cx);
             assert!(app.read(cx).pending_jump.is_none());
-            assert_eq!(this.highlighted_message.as_deref(), Some("older-100"));
+            assert_eq!(this.highlighted_key(), Some("older-100"));
             assert!(
                 this.rows
                     .borrow()
@@ -2976,6 +2980,47 @@ mod tests {
                     .any(|row| row.key() == "older-100")
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_second_jump_to_a_message_is_not_ended_by_the_first(cx: &mut TestAppContext) {
+        let (view, ..) = long_cached_chat(cx);
+        let jump = |cx: &mut TestAppContext| {
+            view.update(cx, |view, cx| view.highlight("older-100".into(), cx));
+        };
+        let wait = |cx: &mut TestAppContext, millis: u64| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(millis));
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| view.highlighted_key().is_some())
+        };
+        jump(cx);
+        assert!(wait(cx, 1500));
+        jump(cx);
+        assert!(wait(cx, 1500), "the end of the first jump");
+        assert!(!wait(cx, 1000));
+    }
+
+    #[gpui_kit::test]
+    fn older_messages_above_a_tinted_one_do_not_start_its_tint_again(cx: &mut TestAppContext) {
+        let (view, _, total) = long_cached_chat(cx);
+        let jumped_to = |view: &ConversationView| {
+            let rows = view.rows.borrow();
+            let index = rows.iter().position(|row| row.key() == "older-010");
+            (index.unwrap(), view.highlight.clone().unwrap())
+        };
+        let before = view.update(cx, |view, cx| {
+            view.highlight("older-010".into(), cx);
+            jumped_to(view)
+        });
+        view.update(cx, |view, cx| {
+            view.current.as_mut().unwrap().loaded_limit = total;
+            view.rebuild(false, cx);
+        });
+        cx.run_until_parked();
+        let after = view.read_with(cx, |view, _| jumped_to(view));
+        assert!(after.0 > before.0, "older messages came in above");
+        assert_eq!(after.1, before.1);
     }
 
     #[gpui_kit::test]
@@ -2995,7 +3040,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(app.read(cx).pending_jump.is_none());
-            assert!(view.read(cx).highlighted_message.is_none());
+            assert!(view.read(cx).highlight.is_none());
         });
         assert_eq!(loaded_and_loader(&view, cx), (super::CHAT_OPEN_LIMIT, true));
     }
@@ -3031,6 +3076,61 @@ mod tests {
             assert!(!this.is_opening());
             assert!(this.rows.borrow().iter().any(|row| row.key() == "arrived"));
         });
+    }
+
+    /// The line used to come with the copy from the server and pushed the chat up a second time.
+    #[gpui_kit::test]
+    fn the_first_message_of_a_day_has_its_line_while_it_is_sent(cx: &mut TestAppContext) {
+        opens_its_day_while_it_is_sent(false, cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_first_reply_of_a_day_in_a_thread_has_its_line_while_it_is_sent(cx: &mut TestAppContext) {
+        opens_its_day_while_it_is_sent(true, cx);
+    }
+
+    fn opens_its_day_while_it_is_sent(in_thread: bool, cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let store = cx.update(|cx| view.read(cx).app.read(cx).store.clone());
+        let mut sent = store.messages(&chat_id, None, 1).unwrap().remove(0);
+        if in_thread {
+            let root = std::mem::take(&mut sent.message_id);
+            sent.reply_to_id = Some(root.clone());
+            view.update(cx, |view, cx| {
+                view.current.as_mut().unwrap().mode = ViewMode::Thread(root);
+                view.rebuild(false, cx);
+            });
+        }
+        sent.message_id = "sent".into();
+        sent.created_at += chrono::Duration::days(1);
+        let last_line = |cx: &mut TestAppContext| {
+            cx.update(|cx| match view.read(cx).rows.borrow().last() {
+                Some(Row::Message(row)) => (row.key.clone(), row.day_header.clone()),
+                other => panic!("{other:?}"),
+            })
+        };
+        view.update(cx, |view, cx| {
+            let last = view.rows.borrow().last().cloned();
+            let Some(Row::Message(mut sending)) = last else {
+                panic!("{last:?}");
+            };
+            sending.key = "pending-1".into();
+            sending.created_at = sent.created_at;
+            sending.day_header = None;
+            sending.delivery = crate::rows::Delivery::Sending;
+            view.pending.push(*sending);
+            view.rebuild(false, cx);
+        });
+        let (key, line) = last_line(cx);
+        assert_eq!(key, "pending-1");
+        assert!(line.is_some());
+
+        store.upsert_messages(&[sent]).unwrap();
+        view.update(cx, |view, cx| {
+            view.pending.clear();
+            view.rebuild(false, cx);
+        });
+        assert_eq!(last_line(cx), ("sent".into(), line));
     }
 
     #[gpui_kit::test]
@@ -3486,6 +3586,65 @@ mod tests {
                 .expect("new chat in the sidebar");
             assert_eq!(chat.last_message_preview.as_deref(), Some("Hello Lea"));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_with_people_a_name_and_a_text_prepares_a_new_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                crate::demo::seed_directory(&mut state);
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        let open = |cx: &mut TestAppContext, query: &str| {
+            let link = format!("https://teams.microsoft.com/l/chat/0/0?users={query}");
+            cx.update(|cx| {
+                assert!(app.update(cx, |state, cx| state.open_clicked_link(&link, cx)));
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                let draft = view.draft.read(cx);
+                let names: Vec<_> = draft.chips().iter().map(|pick| pick.name.clone()).collect();
+                let unsent = view.composer.read(cx).unsent(cx);
+                let text = unsent.map(|unsent| unsent.text().to_owned());
+                (names, draft.group_name(cx), text, view.conversation_id())
+            })
+        };
+        let pair = "mara.lindqvist@example.com,jonas.ortega@example.com";
+        let (names, name, text, chat) = open(cx, &format!("{pair}&topicName=Plan&message=Hi"));
+        assert_eq!(names, ["Mara Lindqvist", "Jonas Ortega"]);
+        assert_eq!((name.as_str(), text.as_deref()), ("Plan", Some("Hi")));
+        assert_eq!(chat, None);
+
+        let (names, _, text, chat) = open(cx, "mara.lindqvist@example.com&message=Lunch");
+        assert_eq!(names, ["Mara Lindqvist"]);
+        assert_eq!(text.as_deref(), Some("Lunch"));
+        assert!(chat.is_some(), "the chat with that person");
+
+        let (.., text, _) = open(cx, &format!("{pair}&message=Hello"));
+        assert_eq!(text.as_deref(), Some("Hello"));
+        view.update(cx, |view, _| view.link_text = None);
+        let (.., text, _) = open(cx, &format!("{pair}&message=Bye"));
+        assert_eq!(text.as_deref(), Some("Hello"), "a text of the user stays");
+
+        let (names, ..) = open(cx, "mara.lindqvist@example.com");
+        assert!(names.is_empty());
+        assert!(app.read_with(cx, |state, _| !state.new_chat && state.selection.is_some()));
     }
 
     #[gpui_kit::test]

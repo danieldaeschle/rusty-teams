@@ -1367,12 +1367,32 @@ impl ProgressReport {
 
     fn read_one(&mut self) {
         self.progress.done += 1;
-        if self.progress.total > 1 && self.started.elapsed() >= PROGRESS_AFTER {
+        if self.started.elapsed() >= PROGRESS_AFTER {
+            self.show();
+        }
+    }
+
+    fn show(&mut self) {
+        if self.progress.total > 1 {
             self.shown = true;
             let _ = self
                 .events
                 .send(BackendEvent::SyncProgress(Some(self.progress)));
         }
+    }
+
+    /// Waits for the next chat. A slow one must not keep the progress away.
+    async fn during<T>(&mut self, next: impl Future<Output = T>) -> T {
+        let mut next = std::pin::pin!(next);
+        if !self.shown {
+            let left = PROGRESS_AFTER.saturating_sub(self.started.elapsed());
+            tokio::select! {
+                biased;
+                answer = &mut next => return answer,
+                () = tokio::time::sleep(left) => self.show(),
+            }
+        }
+        next.await
     }
 }
 
@@ -1406,7 +1426,7 @@ async fn fetch_changed_messages(
         let page = fetch_messages_page(lane, &chat_id, None).await;
         (chat_id, page)
     }));
-    while let Some((chat_id, answer)) = answers.next().await {
+    while let Some((chat_id, answer)) = progress.during(answers.next()).await {
         progress.read_one();
         let page = match answer {
             Ok(page) => page,
@@ -2557,6 +2577,25 @@ mod tests {
         assert_eq!(shown(Duration::ZERO, 8), []);
         assert_eq!(shown(PROGRESS_AFTER, 1), []);
         assert_eq!(shown(PROGRESS_AFTER, 8), [Some((1, 8)), None]);
+    }
+
+    #[tokio::test]
+    async fn a_slow_chat_does_not_keep_the_progress_away() {
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut report = ProgressReport::new(events, 8);
+        report.started = Instant::now() - PROGRESS_AFTER;
+        report
+            .during(tokio::time::sleep(Duration::from_millis(5)))
+            .await;
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(BackendEvent::SyncProgress(Some(SyncProgress {
+                done: 0,
+                total: 8
+            })))
+        ));
+        report.during(std::future::ready(())).await;
+        assert!(receiver.try_recv().is_err());
     }
 
     #[tokio::test]
