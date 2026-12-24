@@ -2687,6 +2687,8 @@ impl AppState {
         let again = !self.new_chat && self.selection.as_ref() == Some(&selection);
         self.select(selection, cx);
         if again {
+            // A post still opening from Activity or search must not open after this click.
+            self.pending_jump = None;
             cx.emit(AppEvent::ChannelPicked(channel_id.to_owned()));
         }
     }
