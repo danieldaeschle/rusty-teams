@@ -61,6 +61,8 @@ search_page:
   more_files: "Diğer dosyalar"
   more_group_chats: "Diğer grup sohbetleri"
   more_meetings: "Daha fazla toplantı"
+  images: "Görseller"
+  go_to_message: "İletiye git"
   more_messages: "Diğer iletiler"
   more_people: "Diğer kişiler"
   no_results: "'%{term}' için hiçbir sonuç bulunamadı"

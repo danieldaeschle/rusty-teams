@@ -61,6 +61,8 @@ search_page:
   more_files: "Ďalšie súbory"
   more_group_chats: "Ďalšie skupinové konverzácie"
   more_meetings: "Ďalšie schôdze"
+  images: "Obrázky"
+  go_to_message: "Prejsť na správu"
   more_messages: "Ďalšie správy"
   more_people: "Ďalší ľudia"
   no_results: "Nenašli sme žiadne výsledky pre výraz %{term}"

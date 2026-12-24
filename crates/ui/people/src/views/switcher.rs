@@ -67,12 +67,13 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 580.;
 const CARD_TOP: f32 = 6.;
-const CHIPS: [SearchTab; 5] = [
+const CHIPS: [SearchTab; 6] = [
     SearchTab::Messages,
     SearchTab::Files,
     SearchTab::Channels,
     SearchTab::GroupChats,
     SearchTab::Meetings,
+    SearchTab::Images,
 ];
 const ROWS_EDGES: EdgeTags = EdgeTags {
     start: "shell/switcher/divider-scroll",

@@ -8,6 +8,8 @@ const TIME_ZONE: &str = "Europe/Berlin";
 const FORM_FACTOR: &str = "general.web.reactSearch";
 const TAB_PAGE_SIZE: usize = 25;
 const TAB_TOP_RESULTS: usize = 5;
+const IMAGE_PAGE_SIZE: usize = 12;
+const IMAGE_FILES: &str = "filetype:png OR filetype:jpg OR filetype:jpeg OR filetype:gif OR fileExtension:png OR fileExtension:jpg OR fileExtension:jpeg OR fileExtension:gif";
 const MESSAGE_FIELDS: [&str; 8] = [
     "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String",
     "Extension_SkypeSpaces_ConversationPost_Extension_FileData_String",
@@ -48,6 +50,8 @@ pub enum QueryScope {
     Channels,
     Files,
     Meetings,
+    /// Messages with a picture and picture files, 12 of each without further pages, as in Teams.
+    Images,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +105,7 @@ impl QueryRequest {
             QueryScope::Channels => "Channels",
             QueryScope::Files => "Files",
             QueryScope::Meetings => "Meetings",
+            QueryScope::Images => "Images",
         }
     }
 }
@@ -184,6 +189,19 @@ pub(super) fn query_body(
         )],
         QueryScope::Files => vec![file_entity(&plain_query, request.from, request.size)],
         QueryScope::Meetings => vec![event_entity(&plain_query, request.from, request.size)],
+        QueryScope::Images => {
+            let mut filters = request.filters.clone();
+            filters.push(MessageFilter::HasImage);
+            let messages = request.clone().with_filters(filters);
+            let files = json!({
+                "queryString": format!("{} AND ({IMAGE_FILES})", request.text),
+                "displayQueryString": request.text,
+            });
+            vec![
+                message_entity(&messages, user_id, IMAGE_PAGE_SIZE, 0),
+                file_entity(&files, 0, IMAGE_PAGE_SIZE),
+            ]
+        }
     };
     json!({
         "EntityRequests": entity_requests,
@@ -303,6 +321,34 @@ fn people_filter() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_come_from_messages_and_from_files() {
+        let request = QueryRequest::new("logo", QueryScope::Images);
+        let body = query_body(&request, "user", "session", "request");
+        let query = |index: usize| {
+            let entity = &body["EntityRequests"][index];
+            (
+                entity["entityType"].as_str().unwrap().to_owned(),
+                entity["query"]["queryString"].as_str().unwrap().to_owned(),
+            )
+        };
+        let (kind, messages) = query(0);
+        assert_eq!(kind, "Message");
+        assert!(messages.starts_with("NOT (isClientSoftDeleted:TRUE) AND (Extension_"));
+        assert!(messages.contains("FileData_String:png OR "));
+        assert!(
+            messages.ends_with("ImageSrc_String:https*im*) AND logo"),
+            "{messages}"
+        );
+        let (kind, files) = query(1);
+        assert_eq!(kind, "File");
+        assert!(files.starts_with("logo AND (filetype:png OR "));
+        assert_eq!(
+            body["scenario"]["Dimensions"][0]["DimensionValue"],
+            "Images"
+        );
+    }
 
     #[test]
     fn suggestions_ask_for_every_domain_in_teams_order() {

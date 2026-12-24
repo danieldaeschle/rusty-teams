@@ -5,6 +5,9 @@ const SENDER_MRI_FIELD: &str =
     "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String";
 const THREAD_TYPE_FIELD: &str =
     "Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String";
+const FILE_DATA_FIELD: &str = "Extension_SkypeSpaces_ConversationPost_Extension_FileData_String";
+const IMAGE_SOURCE_FIELD: &str = "Extension_SkypeSpaces_ConversationPost_Extension_ImageSrc_String";
+const IMAGE_TYPES: [&str; 7] = ["tiff", "jpg", "gif", "tif", "jpeg", "png", "tga"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageFilter {
@@ -16,6 +19,8 @@ pub enum MessageFilter {
     },
     MentionsMe,
     HasAttachment,
+    /// Pasted into the message or attached.
+    HasImage,
     FromSender {
         mri: String,
     },
@@ -39,6 +44,13 @@ impl MessageFilter {
             MessageFilter::InChannel { thread_id } => format!("clientthreadid:{thread_id}"),
             MessageFilter::MentionsMe => format!("mentions:{}", user_id.replace('-', "")),
             MessageFilter::HasAttachment => "hasattachment:yes".to_owned(),
+            MessageFilter::HasImage => {
+                let attached = IMAGE_TYPES.map(|kind| format!("{FILE_DATA_FIELD}:{kind}"));
+                format!(
+                    "({} OR {IMAGE_SOURCE_FIELD}:https*im*)",
+                    attached.join(" OR ")
+                )
+            }
             MessageFilter::FromSender { mri } => format!("({SENDER_MRI_FIELD}:{mri})"),
             MessageFilter::ChatsOnly => format!("NOT ({THREAD_TYPE_FIELD}:(topic OR space))"),
             MessageFilter::ChannelsOnly => format!("({THREAD_TYPE_FIELD}:(topic OR space))"),

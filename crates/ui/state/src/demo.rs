@@ -10,7 +10,9 @@ use store::{
     ChannelRecord, ChannelTabRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord,
     Store, TeamLayoutRecord, TeamRecord,
 };
-use teams_core::substrate_search::{SearchFile, SearchText, Suggestions};
+use teams_core::substrate_search::{
+    SearchFile, SearchMessage, SearchPicture, SearchText, Suggestions,
+};
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
@@ -725,6 +727,53 @@ pub fn found_files(query: &str) -> Vec<SearchFile> {
     .into_iter()
     .filter(|(name, _)| !query.is_empty() && name.to_lowercase().contains(&query))
     .map(|(name, author)| searchable_file(name, author))
+    .collect()
+}
+
+/// Messages with a picture, for the Images tab of the search.
+pub fn found_picture_messages(query: &str) -> Vec<SearchMessage> {
+    let query = query.to_lowercase();
+    [
+        (
+            STAGING_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Release on staging",
+        ),
+        (
+            CARD_PAGE_URL,
+            "Jonas Ortega",
+            JONAS_ID,
+            "The release page, final version",
+        ),
+        (
+            LINK_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Preview of the release notes",
+        ),
+        (
+            DEMO_CLIP_THUMBNAIL_KEY,
+            "Jonas Ortega",
+            JONAS_ID,
+            "Release demo",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .filter(|(_, (_, _, _, text))| !query.is_empty() && text.to_lowercase().contains(&query))
+    .map(|(index, (url, author, author_id, text))| SearchMessage {
+        conversation_id: RELEASE_CHAT.to_owned(),
+        message_id: PINNED_MESSAGE.to_owned(),
+        sent_at: Some(at(index as i64, 10, 30)),
+        sender_name: Some(author.to_owned()),
+        sender_mri: Some(format!("8:orgid:{author_id}")),
+        preview: text.to_owned(),
+        pictures: vec![SearchPicture::Inline {
+            url: url.to_owned(),
+        }],
+        ..SearchMessage::default()
+    })
     .collect()
 }
 

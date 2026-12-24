@@ -61,6 +61,8 @@ search_page:
   more_files: "파일 더 보기"
   more_group_chats: "더 많은 그룹 채팅"
   more_meetings: "모임 더 보기"
+  images: "이미지"
+  go_to_message: "메시지로 이동"
   more_messages: "추가 메시지"
   more_people: "사용자 더 보기"
   no_results: "'%{term}'에 대한 결과를 찾을 수 없습니다."

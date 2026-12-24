@@ -61,6 +61,8 @@ search_page:
   more_files: "更多檔案"
   more_group_chats: "更多群組聊天"
   more_meetings: "更多會議"
+  images: "圖片"
+  go_to_message: "前往訊息"
   more_messages: "更多訊息"
   more_people: "更多人員"
   no_results: "找不到搜尋「%{term}」的任何結果"

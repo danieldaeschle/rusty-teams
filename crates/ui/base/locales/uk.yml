@@ -61,6 +61,8 @@ search_page:
   more_files: "Інші файли"
   more_group_chats: "Інші групові чати"
   more_meetings: "Більше нарад"
+  images: "Зображення"
+  go_to_message: "Перейти до повідомлення"
   more_messages: "Інші повідомлення"
   more_people: "Більше користувачів"
   no_results: "Не вдалося знайти результати за запитом «%{term}»"

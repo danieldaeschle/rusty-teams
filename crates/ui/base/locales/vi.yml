@@ -61,6 +61,8 @@ search_page:
   more_files: "Xem thêm tệp"
   more_group_chats: "Xem thêm cuộc trò chuyện nhóm"
   more_meetings: "Thêm cuộc họp"
+  images: "Hình ảnh"
+  go_to_message: "Đi tới tin nhắn"
   more_messages: "Xem thêm tin nhắn"
   more_people: "Xem thêm người"
   no_results: "Chúng tôi không tìm thấy kết quả nào cho '%{term}'"

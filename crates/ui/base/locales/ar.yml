@@ -61,6 +61,8 @@ search_page:
   more_files: "الملفات الإضافية"
   more_group_chats: "المزيد من الدردشات الجماعية"
   more_meetings: "المزيد من الاجتماعات"
+  images: "الصور"
+  go_to_message: "الانتقال إلى الرسالة"
   more_messages: "الرسائل الإضافية"
   more_people: "مزيد من الأشخاص"
   no_results: "تعذر العثور على أي نتائج لـ '%{term}'"

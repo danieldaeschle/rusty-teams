@@ -61,6 +61,8 @@ search_page:
   more_files: "More files"
   more_group_chats: "More group chats"
   more_meetings: "More meetings"
+  images: "Images"
+  go_to_message: "Go to message"
   more_messages: "More messages"
   more_people: "More people"
   no_results: "We couldn't find any results for '%{term}'"

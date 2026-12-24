@@ -61,6 +61,8 @@ search_page:
   more_files: "更多文件"
   more_group_chats: "更多群组聊天"
   more_meetings: "更多会议"
+  images: "图片"
+  go_to_message: "转到消息"
   more_messages: "更多消息"
   more_people: "更多人员"
   no_results: "找不到 '%{term}' 的任何结果"
