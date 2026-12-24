@@ -33,7 +33,7 @@ const MARKER_FILE: &str = "sign-out-pending";
 const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 11] = [
+const ACCOUNT_ENTRIES: [&str; 12] = [
     app_base::orgs::ORGS_FILE,
     state::account_context::CONTEXT_FILE,
     "account-context.json.tmp",
@@ -44,16 +44,18 @@ const ACCOUNT_ENTRIES: [&str; 11] = [
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
     crate::views::image_viewer::PERSONAL_PICTURE_FOLDER,
+    crate::agent_api::files::AGENT_FILES_FOLDER,
     // An email typed before must not sign in after both contexts are gone.
     WORK_SIGN_OUT_FILE,
 ];
 /// The entries of [`ACCOUNT_ENTRIES`] that go with the work account alone. `images` is the
 /// picture cache of both contexts: what the personal one had in it loads again.
-const WORK_ENTRIES: [&str; 4] = [
+const WORK_ENTRIES: [&str; 5] = [
     app_base::orgs::ORGS_FILE,
     "images",
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
+    crate::agent_api::files::AGENT_FILES_FOLDER,
 ];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const BOTH_CONTEXTS: &[TeamsContext] = &[TeamsContext::Work, TeamsContext::Personal];
@@ -1213,6 +1215,7 @@ mod tests {
             "banners",
             "opened-pictures",
             "opened-pictures-personal",
+            "agent-files",
             "sign-out-pending-work",
         ] {
             assert!(is_account_entry(name), "{name}");
@@ -1352,6 +1355,7 @@ mod tests {
     #[test]
     fn another_work_email_takes_the_files_of_the_work_account_alone() {
         let work = [
+            "agent-files",
             "banners",
             "cache-aaaa-01.sqlite3",
             "cache.sqlite3",
