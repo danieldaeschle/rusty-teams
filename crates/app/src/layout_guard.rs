@@ -7190,7 +7190,9 @@ pub(crate) mod frames {
     /// The chat beside a call is the narrowest place for the card of a finished meeting.
     #[gpui_kit::test]
     fn view_recap_stays_inside_its_card_in_every_language(cx: &mut TestAppContext) {
-        use crate::views::call_notice::{RECAP_CARD_TAG, RECAP_VIEW_TAG};
+        use crate::views::call_notice::{
+            RECAP_CARD_TAG, RECAP_SHARE_TAG, RECAP_VIEW_LABEL_TAG, RECAP_VIEW_TAG,
+        };
         let _lock = crate::i18n::locale_test_lock();
         let _reset = LocaleReset;
         let (handle, app) = mount(cx);
@@ -7206,6 +7208,13 @@ pub(crate) mod frames {
                 button.left() > card.left() && button.right() < card.right(),
                 "{locale}: {button:?} in {card:?}"
             );
+            let label = row(&mut call_window, RECAP_VIEW_LABEL_TAG);
+            assert!(
+                label.left() >= button.left() && label.right() <= button.right(),
+                "{locale}: {label:?} in {button:?}"
+            );
+            let share = row(&mut call_window, RECAP_SHARE_TAG);
+            assert!(!share.intersects(&button), "{locale}");
             end_guard_call(&mut visual, &app);
         }
     }

@@ -25,6 +25,8 @@ const BUTTON_HEIGHT: f32 = 32.;
 const BUTTON_RADIUS: f32 = 4.;
 pub const RECAP_CARD_TAG: &str = "recap-card";
 pub const RECAP_VIEW_TAG: &str = "recap-card/view";
+pub const RECAP_VIEW_LABEL_TAG: &str = "recap-card/view/label";
+pub const RECAP_SHARE_TAG: &str = "recap-card/share";
 /// A narrower title moves the buttons to the next line.
 const RECAP_TITLE_MIN_WIDTH: f32 = 120.;
 const VIEW_RECAP_MIN_WIDTH: f32 = 108.;
@@ -124,6 +126,7 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
         )
         .child(
             plain_button(format!("recap-share-{index}"), share)
+                .debug_selector(|| RECAP_SHARE_TAG.into())
                 .mt(px(2.))
                 .w(px(BUTTON_HEIGHT))
                 .hover(|button| button.bg(theme::popup_hover()))
@@ -141,7 +144,13 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                 .text_size(px(VIEW_RECAP_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::white())
-                .child(div().min_w_0().truncate().child(tr("calls.recap.view"))),
+                .child(
+                    div()
+                        .debug_selector(|| RECAP_VIEW_LABEL_TAG.into())
+                        .min_w_0()
+                        .truncate()
+                        .child(tr("calls.recap.view")),
+                ),
         )
 }
 
