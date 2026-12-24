@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui_kit::{AppContext as _, Context};
+use serde_json::json;
 use store::{DraftRecord, DraftSync, Store};
 use teams_core::{
     ComposeContent, ComposeDraft, DraftList, ScheduledDraft, compose_content, compose_draft_record,
@@ -30,17 +31,21 @@ struct Local {
 
 impl Local {
     fn content(&self) -> Option<ComposeContent> {
-        let outgoing = self.outgoing.as_ref()?;
-        if !outgoing.images.is_empty()
-            || !outgoing.files.is_empty()
-            || outgoing.reply.is_some()
-            || outgoing.subject.is_some()
-            || outgoing.banner.is_some()
-        {
-            return None;
-        }
-        compose_content(&outgoing.html(), &outgoing.mentions, outgoing.importance)
+        content_of(self.outgoing.as_ref()?)
     }
+}
+
+/// `None` when the draft holds more than Teams can take.
+fn content_of(outgoing: &Outgoing) -> Option<ComposeContent> {
+    if !outgoing.images.is_empty()
+        || !outgoing.files.is_empty()
+        || outgoing.reply.is_some()
+        || outgoing.subject.is_some()
+        || outgoing.banner.is_some()
+    {
+        return None;
+    }
+    compose_content(&outgoing.html(), &outgoing.mentions, outgoing.importance)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,18 +128,43 @@ fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
     })
 }
 
+/// The draft as Teams gives it back: its HTML keeps no double spaces or spaces at a line's end.
+fn read_back(outgoing: &Outgoing) -> Option<Outgoing> {
+    let content = content_of(outgoing)?;
+    let arrived = Utc::now().to_rfc3339();
+    outgoing_of(&ComposeDraft {
+        id: String::new(),
+        client_message_id: String::new(),
+        inner_thread_id: SYNCED_PREFIX.to_owned(),
+        version: 0,
+        message: Some(json!({
+            "id": "0",
+            "messagetype": "RichText/Html",
+            "content": content.html,
+            "originalarrivaltime": arrived,
+            "properties": content.properties,
+        })),
+    })
+}
+
 /// Two people can have the same name.
 fn mentioned(outgoing: &Outgoing) -> impl Iterator<Item = &teams_core::MentionTarget> {
     outgoing.mentions.iter().map(|mention| &mention.target)
 }
 
-fn same_text(left: &Outgoing, right: &Outgoing) -> bool {
+/// Whether Teams holds the text of the local draft.
+fn same_text(local: &Outgoing, taken: &Outgoing) -> bool {
+    equal(local, taken) || read_back(local).is_some_and(|local| equal(&local, taken))
+}
+
+fn equal(left: &Outgoing, right: &Outgoing) -> bool {
     left.draft.clone().trimmed().to_html() == right.draft.clone().trimmed().to_html()
         && mentioned(left).eq(mentioned(right))
         && left.importance == right.importance
         && right.images.is_empty() == left.images.is_empty()
         && right.reply.is_some() == left.reply.is_some()
         && right.subject == left.subject
+        && right.banner == left.banner
 }
 
 fn is_draft_of(sync: &DraftSync, draft: &ComposeDraft) -> bool {
@@ -244,6 +274,9 @@ async fn sync_one(
     });
     let found = remote_draft(conversation_id, sync.as_ref(), drafts);
     let taken = found.and_then(outgoing_of);
+    let payload = local.as_ref().map(|local| local.payload.clone());
+    let synced_payload = sync.as_ref().and_then(|sync| sync.payload.clone());
+    let local_changed = payload != synced_payload;
     let remote = match found {
         None => Remote::Unknown,
         Some(draft) if draft.message.is_none() => Remote::Gone,
@@ -257,24 +290,26 @@ async fn sync_one(
             let synced = known
                 .and_then(|sync| sync.payload.as_deref())
                 .and_then(|payload| decode(payload, &[]));
+            let changed = known.is_none_or(|sync| match sync.version {
+                Some(version) => version < draft.version,
+                None => sync.payload.is_some(),
+            }) && !same(synced.as_ref());
+            // An edit made only here always goes to Teams, also one of blank lines only.
+            let only_here = local_changed && !changed;
+            let outgoing = local.as_ref().and_then(|local| local.outgoing.as_ref());
             Remote::Live {
-                changed: known.is_none_or(|sync| match sync.version {
-                    Some(version) => version < draft.version,
-                    None => sync.payload.is_some(),
-                }) && !same(synced.as_ref()),
-                same_as_local: same(local.as_ref().and_then(|local| local.outgoing.as_ref())),
+                changed,
+                same_as_local: !only_here && same(outgoing),
                 readable: taken.is_some(),
             }
         }
     };
-    let payload = local.as_ref().map(|local| local.payload.clone());
-    let synced_payload = sync.as_ref().and_then(|sync| sync.payload.clone());
     let content = local.as_ref().and_then(Local::content);
     let next = step(
         &Sides {
             has_local: local.is_some(),
             sendable: content.is_some(),
-            local_changed: payload != synced_payload,
+            local_changed,
             synced: sync.is_some(),
             pending: sync.as_ref().is_some_and(|sync| sync.draft_id.is_empty()),
         },
@@ -511,7 +546,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use teams_core::{Draft, MentionInput};
 
     use super::*;
 
@@ -699,10 +734,16 @@ mod tests {
             drafts.push(draft);
         }
 
-        fn texts(&self) -> Vec<String> {
+        fn live(&self) -> Vec<ComposeDraft> {
             let drafts = self.drafts.lock().unwrap();
             let live = drafts.iter().filter(|draft| draft.message.is_some());
-            live.map(|draft| outgoing_of(draft).unwrap().text().trim().to_owned())
+            live.cloned().collect()
+        }
+
+        fn texts(&self) -> Vec<String> {
+            self.live()
+                .iter()
+                .map(|draft| outgoing_of(draft).unwrap().text().trim().to_owned())
                 .collect()
         }
 
@@ -728,11 +769,11 @@ mod tests {
         ) -> teams_core::Result<()> {
             *self.writes.lock().unwrap() += 1;
             let new_id = format!("new-{}", self.writes());
-            self.put(
-                draft_id.unwrap_or(&new_id),
-                client_message_id,
-                Some(&content.html),
-            );
+            let id = draft_id.unwrap_or(&new_id);
+            self.put(id, client_message_id, Some(&content.html));
+            let mut drafts = self.drafts.lock().unwrap();
+            let saved = drafts.iter_mut().find(|draft| draft.id == id).unwrap();
+            saved.message.as_mut().unwrap()["properties"] = content.properties.clone();
             Ok(())
         }
 
@@ -880,5 +921,186 @@ mod tests {
         type_here(&store, "typed here");
         sync_drafts(&teams, &store, false).await.unwrap();
         assert_eq!(teams.writes(), 0);
+    }
+
+    fn plain(text: &str) -> Draft {
+        let mut draft = Draft::default();
+        draft.replace(0..0, text);
+        draft
+    }
+
+    fn with_emoji() -> Draft {
+        let mut draft = plain("well done !");
+        draft.replace_with_custom_emoji(10..11, "team-party;0-demo-abc");
+        draft
+    }
+
+    fn mentioning(mention: MentionInput) -> Outgoing {
+        let mut outgoing = typed(plain("@Ops please look"));
+        outgoing.mentions = vec![mention];
+        outgoing
+    }
+
+    fn typed(draft: Draft) -> Outgoing {
+        let mut outgoing = outgoing_of(&compose("x", 1, Some("<p>x</p>"))).unwrap();
+        outgoing.draft = draft;
+        outgoing
+    }
+
+    /// What the HTML of Teams gives back in another way than it was typed, and plain cases.
+    fn typed_drafts() -> Vec<Outgoing> {
+        let mut drafts: Vec<Outgoing> = [
+            "one",
+            "one  two",
+            "  one",
+            "one\ttwo",
+            "one \ntwo",
+            "one\n  two",
+            "one\n\n\n\n\ntwo",
+            "a < b && see https://example.com/a?b=c&d=e",
+            "hi \u{1f600} there",
+        ]
+        .into_iter()
+        .map(|text| typed(plain(text)))
+        .collect();
+        for text in [
+            "intro \n- a\n- b\n  - c\n\nend",
+            "x\n```rust\nfn a() {\n    b();\n}\n```\ny",
+            "run `cargo  test` **now**  please",
+            "> quoted  text\n\nanswer",
+            "| a | b |\n|---|---|\n| 1 | 2 |",
+            "see  [docs](https://example.com/a?b=c&d=e)",
+        ] {
+            drafts.push(typed(Draft::from_markdown(text)));
+        }
+        drafts.push(typed(with_emoji()));
+        drafts.push(mentioning(MentionInput::bot("ops", Some("app-1"), "Ops")));
+        drafts.push(mentioning(MentionInput::user("bob", "Ops")));
+        drafts
+    }
+
+    fn save_here(store: &Store, outgoing: &Outgoing) -> String {
+        let payload = encode(outgoing).unwrap().payload;
+        store
+            .save_draft(&DraftRecord {
+                conversation_id: CHAT.to_owned(),
+                payload: payload.clone(),
+                preview: outgoing.text(),
+                images: Vec::new(),
+                updated_at: Utc::now(),
+            })
+            .unwrap();
+        payload
+    }
+
+    #[tokio::test]
+    async fn no_typed_draft_is_rewritten_or_comes_back_after_sending() {
+        for outgoing in typed_drafts() {
+            for syncs in 0..4 {
+                let text = outgoing.text();
+                let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+                for part in [typed(plain("first")), outgoing.clone()] {
+                    let payload = save_here(&store, &part);
+                    for _ in 0..syncs {
+                        let synced = sync_drafts(&teams, &store, true).await.unwrap();
+                        assert!(!synced.replaced, "{text:?} rewritten");
+                    }
+                    let kept = store.draft(CHAT).unwrap().unwrap().payload;
+                    assert_eq!(kept, payload, "{text:?} rewritten");
+                    if syncs > 0 {
+                        let taken = outgoing_of(&teams.live()[0]).unwrap();
+                        let expected = read_back(&part).unwrap();
+                        assert!(equal(&expected, &taken), "{text:?} not in Teams");
+                    }
+                }
+                store.delete_draft(CHAT).unwrap();
+                for _ in 0..2 {
+                    sync_drafts(&teams, &store, true).await.unwrap();
+                }
+                assert!(store.draft(CHAT).unwrap().is_none(), "{text:?} came back");
+                assert!(teams.live().is_empty(), "{text:?} stayed in Teams");
+                assert!(teams.writes() <= 3, "{text:?} written again");
+            }
+        }
+    }
+
+    #[test]
+    fn the_typed_drafts_hold_mentions_and_a_link() {
+        let html: Vec<String> = typed_drafts()
+            .iter()
+            .map(|outgoing| content_of(outgoing).unwrap().html)
+            .collect();
+        let holding = |part: &str| html.iter().filter(|html| html.contains(part)).count();
+        assert_eq!(holding("schema.skype.com/Mention"), 2);
+        assert_eq!(holding(">docs</a>"), 1);
+    }
+
+    #[tokio::test]
+    async fn an_edit_of_blank_lines_reaches_teams_once() {
+        let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+        for (text, writes) in [("a\n\nb", 1), ("a\n\n\n\nb", 2), ("a\n\nb", 3)] {
+            let payload = save_here(&store, &typed(plain(text)));
+            for _ in 0..3 {
+                sync_drafts(&teams, &store, true).await.unwrap();
+                assert_eq!(teams.writes(), writes, "{text:?}");
+            }
+            assert_eq!(store.draft(CHAT).unwrap().unwrap().payload, payload);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_subject_or_banner_added_after_a_sync_is_not_lost() {
+        let mut reply = typed(plain("one  two"));
+        reply.reply = Some(crate::outgoing::ReplyPreview {
+            message_id: "1".into(),
+            author: "Bo Sample".into(),
+            excerpt: "hello".into(),
+        });
+        let mut post = typed(plain("one  two"));
+        post.subject = Some("News".into());
+        let mut announcement = typed(plain("one  two"));
+        announcement.banner = Some(teams_core::AnnouncementBanner {
+            title: "Ship it".into(),
+            background: teams_core::BannerBackground::Color("rose".into()),
+        });
+        for more in [reply, post, announcement] {
+            for in_teams in [None, Some("<p>changed</p>")] {
+                let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+                save_here(&store, &typed(plain("one  two")));
+                sync_drafts(&teams, &store, true).await.unwrap();
+                let payload = save_here(&store, &more);
+                sync_drafts(&teams, &store, true).await.unwrap();
+                let id = teams.live()[0].id.clone();
+                teams.put(&id, "c1", in_teams);
+                sync_drafts(&teams, &store, true).await.unwrap();
+                assert_eq!(store.draft(CHAT).unwrap().unwrap().payload, payload);
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_emoji_that_can_be_sent_again_is_read() {
+        let emoji = |id: &str| {
+            let html = format!(
+                "<p>hi <img alt=\"x\" itemid=\"{id}\" itemtype=\"http://schema.skype.com/CustomEmoji\" src=\"https://example.com/x\"></p>"
+            );
+            outgoing_of(&compose("1", 5, Some(&html)))
+        };
+        let sent = emoji("team-party;0-demo-abc").unwrap();
+        assert_eq!(sent.draft.custom_emojis().count(), 1);
+        for id in ["oreo", "yes-tone2", ""] {
+            assert!(emoji(id).is_none(), "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_in_teams_still_replaces_a_draft_with_double_spaces() {
+        let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+        save_here(&store, &typed(plain("one  two")));
+        sync_drafts(&teams, &store, true).await.unwrap();
+        let id = teams.live()[0].id.clone();
+        teams.put(&id, "c1", Some("<p>one two three</p>"));
+        assert!(sync_drafts(&teams, &store, true).await.unwrap().replaced);
+        assert_eq!(here(&store).as_deref(), Some("one two three"));
     }
 }
