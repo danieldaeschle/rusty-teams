@@ -44,6 +44,17 @@ pub struct SearchPage {
     pub from: Option<(String, String)>,
 }
 
+impl SearchPage {
+    /// What the search field shows while the page is open.
+    pub fn label(&self) -> Option<String> {
+        match &self.from {
+            _ if !self.query.is_empty() => Some(self.query.clone()),
+            Some((_, name)) => Some(format!("from:{name}")),
+            None => None,
+        }
+    }
+}
+
 impl AppState {
     pub fn open_search_page(&mut self, query: &str, tab: SearchTab, cx: &mut Context<Self>) {
         let query = query.trim().to_owned();
