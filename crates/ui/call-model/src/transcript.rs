@@ -138,21 +138,22 @@ impl TranscriptEntry {
         {
             return true;
         }
+        // The final may complete a lone fragment without an intervening
+        // partial. In that case require a single word plus punctuation.
+        if results
+            && self.text.chars().nth(3).is_some()
+            && let Some(tail) = word_tail(&self.text, &next.text)
+            && completes_word(&self.text, tail)
+            && (next.is_final == Some(false)
+                || (next.is_final == Some(true)
+                    && tail
+                        .trim_end_matches(['.', '?', '!', '…'])
+                        .chars()
+                        .all(char::is_alphabetic)))
+        {
+            return true;
+        }
         next.text.strip_prefix(&self.text).is_some_and(|tail| {
-            // The final may complete a lone fragment without an intervening
-            // partial. In that case require a single word plus punctuation.
-            if results
-                && self.text.chars().nth(3).is_some()
-                && completes_word(&self.text, tail)
-                && (next.is_final == Some(false)
-                    || (next.is_final == Some(true)
-                        && tail
-                            .trim_end_matches(['.', '?', '!', '…'])
-                            .chars()
-                            .all(char::is_alphabetic)))
-            {
-                return true;
-            }
             tail.is_empty()
                 || tail.starts_with(char::is_whitespace)
                 || tail.starts_with(|c: char| c.is_ascii_punctuation())
@@ -197,14 +198,26 @@ impl Transcript {
         // That identifies a speaker, not every sentence they will say.
         let known = prior
             .or_else(|| {
-                recent.iter().rposition(|old| {
-                    entry.id_source != CaptionIdSource::Speaker
-                        && old.id_source == entry.id_source
-                        && old.id == entry.id
-                        && (old.same_speaker(&entry)
-                            || (entry.id_source == CaptionIdSource::Utterance
-                                && (entry.user_id.is_empty() || old.user_id.is_empty())))
-                })
+                if entry.id_source == CaptionIdSource::Speaker {
+                    return None;
+                }
+                let matches = recent
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, old)| old.id_source == entry.id_source && old.id == entry.id);
+                let mut unique = None;
+                let mut count = 0;
+                for (index, old) in matches {
+                    if !entry.user_id.is_empty() && old.same_speaker(&entry) {
+                        return Some(index);
+                    }
+                    count += 1;
+                    if entry.user_id.is_empty() || old.user_id.is_empty() {
+                        unique = Some(index);
+                    }
+                }
+                unique.filter(|_| count == 1)
             })
             .or_else(|| {
                 recent
@@ -231,6 +244,7 @@ impl Transcript {
                 entry.user_id.clone_from(&existing.user_id);
                 entry.speaker.clone_from(&existing.speaker);
             }
+            entry.is_final = entry.is_final.or(existing.is_final);
             entry.offset = existing.offset;
             *existing = entry;
             Some((row, existing))
@@ -333,6 +347,40 @@ mod tests {
         assert!(!first.extends_partial(&later));
         assert!(!entry("a", "Ana", "no", 1).extends_partial(&entry("b", "Ana", "no", 2)));
         assert!(!entry("a", "Ana", "no", 1).extends_partial(&entry("b", "Ana", "nothing", 2)));
+    }
+
+    #[test]
+    fn caption_result_needs_a_unique_match_without_speaker() {
+        let mut t = Transcript::default();
+        t.note(entry("a", "Ana", "Hi", 1));
+        let mut done = entry("a", "", "Hi.", 2);
+        done.is_final = Some(true);
+        assert_eq!(t.note(done.clone()).unwrap().0, 0);
+        assert_eq!(t.entries[0].speaker, "Ana");
+        t.note(entry("a", "Bo", "Yes", 3));
+        assert_eq!(t.note(done).unwrap().0, 2);
+    }
+
+    #[test]
+    fn caption_result_remembers_explicit_partial() {
+        let mut t = Transcript::default();
+        t.note(entry("a", "Ana", "Here", 1));
+        let mut update = entry("a", "Ana", "Here we", 2);
+        update.is_final = None;
+        t.note(update);
+        let mut done = entry("b", "Ana", "Here we go.", 3);
+        done.is_final = Some(true);
+        assert_eq!(t.note(done).unwrap().0, 0);
+    }
+
+    #[test]
+    fn caption_lone_fragment_can_change_case() {
+        let first = entry("a", "Ana", "flor", 1);
+        let mut next = entry("b", "Ana", "Florence", 2);
+        assert!(first.extends_partial(&next));
+        next.is_final = Some(true);
+        next.text.push('.');
+        assert!(first.extends_partial(&next));
     }
 
     #[test]
