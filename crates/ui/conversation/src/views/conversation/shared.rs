@@ -152,11 +152,13 @@ impl ConversationView {
     }
 
     pub(super) fn reload_channel_tabs(&mut self, cx: &mut Context<Self>) {
-        let store = self.app.read(cx).store.clone();
-        let tabs = self
-            .channel_id()
-            .and_then(|channel_id| store.channel_tabs(&channel_id).ok())
-            .unwrap_or_default();
+        let state = self.app.read(cx);
+        let tabs = match self.current.as_ref().map(|current| &current.selection) {
+            Some(Selection::Channel(channel_id)) => state.store.channel_tabs(channel_id).ok(),
+            Some(Selection::Chat(chat_id)) => state.chat_tabs.get(chat_id).cloned(),
+            None => None,
+        }
+        .unwrap_or_default();
         if tabs != self.channel_tabs {
             self.channel_tabs = tabs;
             cx.notify();
@@ -174,6 +176,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.channel_id().filter(|_| self.in_feed())?;
+        self.header_fit.folded_tabs(0.);
         let title = self
             .current
             .as_ref()
@@ -184,36 +187,41 @@ impl ConversationView {
         } else {
             row - super::HEADER_LEAD_SIZE - 2. * super::HEADER_GAP - header_title_width(title)
         };
-        let view = cx.weak_entity();
-        let select = Rc::new(move |pane, cx: &mut App| {
-            view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
-        });
-        let open = {
-            let view = cx.weak_entity();
-            Rc::new(move |index: usize, _: &mut Window, cx: &mut App| {
-                view.update(cx, |this, cx| this.open_channel_tab(index, cx))
-                    .ok();
-            })
-        };
         Some(render_tab_bar(
             &self.channel_tabs,
             self.pane,
             &self.posts_label(cx),
             available,
-            &TabBarActions { select, open },
+            &self.tab_bar_actions(cx),
         ))
     }
 
+    pub(super) fn tab_bar_actions(&self, cx: &mut Context<Self>) -> TabBarActions {
+        let (view, tab_view) = (cx.weak_entity(), cx.weak_entity());
+        TabBarActions {
+            select: Rc::new(move |pane, cx| {
+                view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
+            }),
+            open: Rc::new(move |index, _, cx| {
+                tab_view
+                    .update(cx, |this, cx| this.open_channel_tab(index, cx))
+                    .ok();
+            }),
+        }
+    }
+
     fn open_channel_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        let (Some(tab), Some(channel_id)) =
-            (self.channel_tabs.get(index).cloned(), self.channel_id())
-        else {
+        let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;
         };
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);
         match tab_action(&tab, resolved) {
             TabAction::Browser(url) => app_base::open_link::open_url(cx, &url),
-            TabAction::ResolveLink => self.resolve_tab_link(tab, channel_id, cx),
+            TabAction::ResolveLink => {
+                if let Some(channel_id) = self.channel_id() {
+                    self.resolve_tab_link(tab, channel_id, cx);
+                }
+            }
         }
     }
 

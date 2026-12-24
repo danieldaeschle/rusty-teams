@@ -621,18 +621,18 @@ fn layout_record(
                 hidden: channel.hidden,
                 substrate_group_id: channel.substrate_group_id,
                 threaded: channel.threaded,
-                tabs: channel
-                    .tabs
-                    .into_iter()
-                    .map(|tab| ChannelTabRecord {
-                        tab_id: tab.id,
-                        name: tab.name,
-                        definition_id: tab.definition_id,
-                        open_url: tab.open_url,
-                    })
-                    .collect(),
+                tabs: channel.tabs.into_iter().map(tab_record).collect(),
             })
             .collect(),
+    }
+}
+
+pub(crate) fn tab_record(tab: chatsvc::ChannelTab) -> ChannelTabRecord {
+    ChannelTabRecord {
+        tab_id: tab.id,
+        name: tab.name,
+        definition_id: tab.definition_id,
+        open_url: tab.open_url,
     }
 }
 

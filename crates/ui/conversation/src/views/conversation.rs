@@ -2320,7 +2320,7 @@ impl Render for ConversationView {
             Some(current) => {
                 let tab_bar = self
                     .render_tab_bar(window, cx)
-                    .or_else(|| self.render_chat_tab_bar(cx));
+                    .or_else(|| self.render_chat_tab_bar(window, cx));
                 let (inline_tabs, tabs_row) = match tab_bar {
                     Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),

@@ -127,7 +127,7 @@ pub use members::{
 };
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
-    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
+    ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
     PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};

@@ -1560,6 +1560,12 @@ fn seed_message_actions(state: &mut AppState) {
             parent_id: None,
         }],
     );
+    let tabs = ["Release checklist", "Retro board", "Lunch poll"];
+    state.chat_tabs.insert(
+        RELEASE_CHAT.to_owned(),
+        tabs.map(|name| demo_tab(RELEASE_CHAT, name, "app", Some("https://apps.example.com/")))
+            .into(),
+    );
     let ids: Vec<String> = SAVED_MESSAGES.iter().map(|id| (*id).to_owned()).collect();
     let records = state
         .store
