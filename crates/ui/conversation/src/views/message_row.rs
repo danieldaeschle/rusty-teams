@@ -75,7 +75,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
 pub const SUBJECT_TAG: &str = "message-subject";
 /// Teams draws the title of a post in a bubble larger than its text.
-const SUBJECT_SIZE: f32 = 18.;
+const BUBBLE_SUBJECT_SIZE: f32 = 18.;
 pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
@@ -477,7 +477,7 @@ fn bubble(
         row.subject
             .clone()
             .filter(|_| !row.deleted)
-            .map(|subject| subject_heading(subject, SUBJECT_SIZE)),
+            .map(|subject| subject_heading(subject, BUBBLE_SUBJECT_SIZE)),
     );
     if row.forwarded {
         content = content.child(forwarded_header());

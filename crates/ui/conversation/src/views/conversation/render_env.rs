@@ -654,6 +654,8 @@ impl RenderEnv {
                     this.open_thread(root_key, window, cx)
                 });
             menu.open_thread = Some(Rc::from(open));
+            // Teams has only Reply in thread on a post of a Threads channel.
+            menu.reply = None;
         }
         PostActions {
             root,

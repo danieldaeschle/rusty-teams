@@ -27,6 +27,7 @@ use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
+pub const TOOLBAR_REPLY_TAG: &str = "message-toolbar-reply";
 pub const TOOLBAR_THREAD_TAG: &str = "message-toolbar-reply-in-thread";
 const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
@@ -588,6 +589,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
     } else if let Some(reply) = menu.reply.clone() {
         children.push(
             bar_button(element_id("toolbar-reply", &menu.key))
+                .debug_selector(|| TOOLBAR_REPLY_TAG.into())
                 .child(icon(IconName::Reply, 16., theme::text_soft()))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();

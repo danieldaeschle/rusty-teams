@@ -223,7 +223,7 @@ pub(crate) mod frames {
         GROUP_PICTURE_UPLOAD,
     };
     use crate::views::message_actions::{
-        MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG, TOOLBAR_THREAD_TAG,
+        MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG, TOOLBAR_REPLY_TAG, TOOLBAR_THREAD_TAG,
     };
     use crate::views::message_row::{
         BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, MENTION_MARK_TAG, SUBJECT_TAG,
@@ -6181,12 +6181,44 @@ pub(crate) mod frames {
             .debug_bounds(TOOLBAR_THREAD_TAG)
             .expect("Reply in thread button");
         assert!(
+            visual.debug_bounds(TOOLBAR_REPLY_TAG).is_none(),
+            "Teams has no second reply button on a post of a Threads channel"
+        );
+        assert!(
             button.left() >= toolbar.left()
                 && button.right() <= toolbar.right()
                 && toolbar.left() >= timeline.left() - px(TOLERANCE)
                 && toolbar.right() <= timeline.right() + px(TOLERANCE),
             "the button and the toolbar stay inside: button {button:?} toolbar {toolbar:?} timeline {timeline:?}"
         );
+        // A narrow window and compact density leave the longer bar inside the timeline too.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.save_chat_setting(
+                    teams_core::ChatSettingChange::MessageDensity(
+                        teams_core::MessageDensity::Compact,
+                    ),
+                    cx,
+                );
+            });
+        });
+        visual.simulate_resize(size(px(760.), px(800.)));
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let bubble = BUBBLE_TAGS
+            .iter()
+            .find_map(|tag| visual.debug_bounds(tag))
+            .expect("a compact post bubble");
+        visual.simulate_mouse_move(bubble.center(), None, Default::default());
+        collect(&mut visual, Some(TOOLBAR_THREAD_TAG));
+        let toolbar = visual.debug_bounds(MESSAGE_TOOLBAR_TAG).expect("toolbar");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            visual.debug_bounds(TOOLBAR_THREAD_TAG).is_some()
+                && toolbar.left() >= timeline.left() - px(TOLERANCE)
+                && toolbar.right() <= timeline.right() + px(TOLERANCE),
+            "compact narrow toolbar stays inside: toolbar {toolbar:?} timeline {timeline:?}"
+        );
+        let button = visual.debug_bounds(TOOLBAR_THREAD_TAG).expect("button");
         visual.simulate_click(button.center(), Default::default());
         collect(&mut visual, None);
         assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
