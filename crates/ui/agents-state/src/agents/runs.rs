@@ -781,7 +781,11 @@ impl AgentRuns {
             resuming_revisions,
             woke_for,
         };
-        if changed {
+        if carriers_unknown {
+            // With the runs: from then on, what they bring can be read again.
+            agent_runs.hold_due_wakeups();
+            agent_runs.held_outdated |= !agent_runs.save_wakeups_with_runs(cx);
+        } else if changed {
             agent_runs.save_runs(cx);
         }
         agent_runs.end_waiting_runs(cx);
@@ -791,7 +795,7 @@ impl AgentRuns {
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
         agent_runs.start_resumes(cx);
-        agent_runs.arm_wakeups(carriers_unknown, cx);
+        agent_runs.arm_wakeups(cx);
         agent_runs
     }
 
@@ -3971,6 +3975,7 @@ pub(super) mod tests {
             due_at: Utc::now() + chrono::Duration::hours(1),
             prompt: "check".to_owned(),
             reason: "PR".to_owned(),
+            waits_for_session: false,
         };
         super::wakeups::save(&store, &[wakeup], |_| false).unwrap();
         let runs = cx.update(|cx| {
@@ -4538,6 +4543,7 @@ pub(super) mod tests {
             due_at: Utc::now() - chrono::Duration::seconds(60),
             prompt: "check CI".to_owned(),
             reason: "PR 31".to_owned(),
+            waits_for_session: false,
         }
     }
 
@@ -5067,15 +5073,30 @@ pub(super) mod tests {
             })
         });
         store.set_meta("agents.woke_for", "not readable").unwrap();
+        // Also at the start after that one, which can read what the first one saved.
+        for _ in 0..2 {
+            let restarted = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let runs = restarted.read(cx);
+                assert!(runs.get(3).is_none(), "nothing starts by itself");
+                // One for Retry, and one for the next run of its session.
+                assert_eq!(runs.woke_for, [(1, wakeups[0].clone())].into());
+                assert!(runs.wakeup_of("session-2").is_some());
+                assert!(runs.held_wakeups.contains("session-2"));
+                // Nor does an earlier version start one.
+                let ahead = store.meta("agents.wakeups").unwrap();
+                assert_eq!(ahead.as_deref(), Some("[]"));
+            });
+        }
         let restarted = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+        cx.update(|cx| {
+            restarted.update(cx, |runs, cx| runs.release_held_wakeup("session-2", cx));
+        });
         cx.run_until_parked();
         cx.update(|cx| {
-            let runs = restarted.read(cx);
-            assert!(runs.get(3).is_none(), "nothing starts by itself");
-            // One for Retry, and one for the next run of its session.
-            assert_eq!(runs.woke_for, [(1, wakeups[0].clone())].into());
-            assert!(runs.wakeup_of("session-2").is_some());
-            assert!(runs.held_wakeups.contains("session-2"));
+            let woken = restarted.read(cx).get(3).unwrap();
+            assert_eq!(woken.steps[0].1, "Woke up - PR 31");
         });
     }
 

@@ -1768,6 +1768,7 @@ impl TeamsTools {
             }
             _ => None,
         };
+        let reads = !self.may_write(&tool);
         let counted = CountedWrite { guard: write };
         context.extensions.insert(counted.clone());
         let request = with_proven_session(request, caller);
@@ -1781,10 +1782,13 @@ impl TeamsTools {
         let CallToolResponse::Complete(result) = &mut response else {
             return Ok(response);
         };
-        // Nothing is taken when the token was taken back while the tool ran.
-        let unseen = self
-            .take_readable_outcomes(token.as_deref(), &self.writers())
-            .unwrap_or_default();
+        // The token can have been taken back while the tool ran. Nothing is taken then, and what the
+        // tool read stays here. A write was made, and its caller may still hear so.
+        let unseen = match self.take_readable_outcomes(token.as_deref(), &self.writers()) {
+            Some(unseen) => unseen,
+            None if reads => return Err(ErrorData::invalid_request(TAKEN_BACK, None)),
+            None => Vec::new(),
+        };
         if !unseen.is_empty() {
             let outcomes: Vec<_> = unseen.iter().map(crate::UnseenOutcome::to_event).collect();
             result.content.push(ContentBlock::text(render(
@@ -1814,7 +1818,7 @@ impl TeamsTools {
         writers: &[String],
     ) -> Option<Vec<crate::UnseenOutcome>> {
         let Ok(store) = self.store() else {
-            return Some(Vec::new());
+            return self.hub.call_live(credential).then(Vec::new);
         };
         self.hub
             .take_readable_outcomes_if_live(credential, writers, |policy, conversation_id| {

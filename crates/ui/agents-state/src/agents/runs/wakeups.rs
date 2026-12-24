@@ -23,6 +23,10 @@ pub struct PendingWakeup {
     pub due_at: DateTime<Utc>,
     pub prompt: String,
     pub reason: String,
+    /// It came due, and a run may have brought it that cannot be told (`load_carried`): it starts
+    /// no run by itself, and runs once a run the app starts has its session (`held_wakeups`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_for_session: bool,
 }
 
 /// The wakeup of a run, once it must not be sent by itself any more. `due_at` tells which one it
@@ -131,7 +135,7 @@ pub(super) fn load(
 ///
 /// When that cannot be read, a run in progress still tells by its prompt which of the `wakeups` it
 /// was to bring. The second value is true then: one that is due may have been brought by a run
-/// that failed since, so none starts by itself.
+/// that failed since, so none starts by itself (`PendingWakeup::waits_for_session`).
 pub(super) fn load_carried(
     store: &store::Store,
     runs: &[AgentRun],
@@ -469,6 +473,7 @@ impl AgentRuns {
             due_at: wakeup.due_at,
             prompt: wakeup.prompt,
             reason: wakeup.reason,
+            waits_for_session: false,
         };
         let mut wakeups = self.wakeups.clone();
         wakeups.retain(|existing| existing.session_id != session_id);
@@ -548,16 +553,23 @@ impl AgentRuns {
             .collect()
     }
 
-    /// When it is not known which runs bring one (`load_carried`), one that is due waits for the
-    /// next run of its session, as it does for a session in a terminal.
-    pub(super) fn arm_wakeups(&mut self, carriers_unknown: bool, cx: &mut Context<Self>) {
+    /// It is not known which runs bring one (`load_carried`): each that is due and that no run is
+    /// known to bring waits for the next run of its session. To be saved.
+    pub(super) fn hold_due_wakeups(&mut self) {
+        for wakeup in &mut self.wakeups {
+            let carried = self.woke_for.values().any(|carried| carried == wakeup);
+            wakeup.waits_for_session |= !carried && wakeup.due_at <= Utc::now();
+        }
+    }
+
+    pub(super) fn arm_wakeups(&mut self, cx: &mut Context<Self>) {
         for wakeup in self.wakeups.clone() {
             // A run that waited with it when the app ended still brings it to the agent, and one
             // that failed, or whose agent may have had it, does once the user retries it.
             if self.woke_for.values().any(|carried| *carried == wakeup) {
                 continue;
             }
-            if carriers_unknown && wakeup.due_at <= Utc::now() {
+            if wakeup.waits_for_session {
                 self.held_wakeups.insert(wakeup.session_id);
                 continue;
             }
@@ -664,9 +676,17 @@ impl AgentRuns {
         if self.is_in_terminal(session_id) || !self.held_wakeups.remove(session_id) {
             return;
         }
-        if let Some(wakeup) = self.wakeup_of(session_id).cloned() {
-            self.arm(wakeup, cx);
+        let mut waiting = self.wakeups.iter_mut();
+        let Some(wakeup) = waiting.find(|wakeup| wakeup.session_id == session_id) else {
+            return;
+        };
+        let was_waiting = std::mem::take(&mut wakeup.waits_for_session);
+        let wakeup = wakeup.clone();
+        if was_waiting && !self.save_wakeups(cx) {
+            self.held_outdated = true;
+            self.ensure_ticking(cx);
         }
+        self.arm(wakeup, cx);
     }
 
     /// The session went to a terminal, and no run the app started in it since has loaded it. A
@@ -1271,7 +1291,8 @@ impl AgentRuns {
 
     /// Under `HELD_WAKEUPS_KEY`.
     fn is_saved_apart(&self, wakeup: &PendingWakeup) -> bool {
-        self.stays_in_terminal(&wakeup.session_id)
+        wakeup.waits_for_session
+            || self.stays_in_terminal(&wakeup.session_id)
             || self.woke_for.values().any(|carried| carried == wakeup)
     }
 

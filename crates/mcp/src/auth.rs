@@ -21,21 +21,26 @@ pub(crate) enum Caller {
         id: String,
         credential: String,
     },
+    /// An agent of the panel with its own token for `/mcp-readonly`. It proves no session, and is
+    /// checked again like a session's: it is taken back when the agent is deleted.
+    Panel {
+        credential: String,
+    },
 }
 
 impl Caller {
     pub(crate) fn session_id(&self) -> Option<&str> {
         match self {
-            Self::Global => None,
+            Self::Global | Self::Panel { .. } => None,
             Self::Session { id, .. } => Some(id),
         }
     }
 
-    /// The token that proves the session; `None` for the global token.
+    /// The token the app can take back; `None` for the global token.
     pub(crate) fn credential(&self) -> Option<&str> {
         match self {
             Self::Global => None,
-            Self::Session { credential, .. } => Some(credential),
+            Self::Session { credential, .. } | Self::Panel { credential } => Some(credential),
         }
     }
 }
@@ -139,7 +144,9 @@ pub async fn require_auth(
         Some(Access::Session(id, credential)) => Caller::Session { id, credential },
         Some(Access::Agent(issued)) => {
             let caller = match &issued.grant {
-                Grant::ReadOnly => Caller::Global,
+                Grant::ReadOnly => Caller::Panel {
+                    credential: issued.token.clone(),
+                },
                 Grant::Session(session) => Caller::Session {
                     id: session.clone(),
                     credential: issued.token.clone(),

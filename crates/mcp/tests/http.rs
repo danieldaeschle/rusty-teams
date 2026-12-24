@@ -47,15 +47,26 @@ const PIXEL_PNG: [u8; 67] = [
 
 struct FakeSource {
     store: Arc<Store>,
-    held: Option<HeldWrite>,
+    held: Option<HeldCall>,
     /// The longest calendar interval the fake serves; longer reads fail.
     calendar_limit: Option<chrono::Duration>,
 }
 
-/// Stops write_message at its first image until the test lets it go, as a slow write would be.
-struct HeldWrite {
+/// Stops write_message at its first image, or a tool that `reads` at its first message, until the
+/// test lets it go, as a slow one would be.
+struct HeldCall {
+    reads: bool,
     entered: tokio::sync::mpsc::UnboundedSender<()>,
     release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl FakeSource {
+    fn hold(&self, reads: bool) {
+        if let Some(held) = self.held.as_ref().filter(|held| held.reads == reads) {
+            let _ = held.entered.send(());
+            let _ = held.release.lock().unwrap().recv();
+        }
+    }
 }
 
 impl TeamsSource for FakeSource {
@@ -68,6 +79,7 @@ impl TeamsSource for FakeSource {
     }
 
     fn message_extras(&self, message: &MessageRecord, _my_user_id: Option<&str>) -> MessageExtras {
+        self.hold(true);
         let text = store::plain_text(&message.body_html);
         if message.message_id != RICH_MESSAGE {
             return MessageExtras {
@@ -174,10 +186,7 @@ impl TeamsSource for FakeSource {
 
     fn image_dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
         // Called from the blocking task that makes the draft.
-        if let Some(held) = &self.held {
-            let _ = held.entered.send(());
-            let _ = held.release.lock().unwrap().recv();
-        }
+        self.hold(false);
         let word = |start: usize| {
             Some(u32::from_be_bytes(
                 bytes.get(start..start + 4)?.try_into().ok()?,
@@ -399,7 +408,7 @@ impl Harness {
         write: bool,
         calendar: bool,
         transcripts: bool,
-        held: Option<HeldWrite>,
+        held: Option<HeldCall>,
     ) -> Harness {
         Harness::start_source(write, calendar, false, transcripts, None, held).await
     }
@@ -430,7 +439,7 @@ impl Harness {
         calendar_details: bool,
         transcripts: bool,
         calendar_limit: Option<chrono::Duration>,
-        held: Option<HeldWrite>,
+        held: Option<HeldCall>,
     ) -> Harness {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
@@ -1910,11 +1919,77 @@ async fn a_wait_of_a_run_that_has_ended_leaves_the_requested_change_to_the_next_
     assert!(harness.hub.revision(ALLOWED_CHAT).unwrap().delivered);
 }
 
+/// On other threads than the test's: the tool reads on the server's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_tool_read_is_not_sent_once_the_token_of_its_call_is_taken_back() {
+    let long = std::time::Duration::from_secs(10);
+    // The token of a command's session, of an ACP run, and of an agent of the panel.
+    for path in ["/mcp", mcp::RUN_PATH, mcp::READ_ONLY_PATH] {
+        for taken_back in [false, true] {
+            let (entered, mut reading) = tokio::sync::mpsc::unbounded_channel();
+            let (release, released) = std::sync::mpsc::channel();
+            let held = HeldCall {
+                reads: true,
+                entered,
+                release: Mutex::new(released),
+            };
+            let harness = Harness::start_holding(true, false, false, Some(held)).await;
+            harness
+                .hub
+                .set_app_sessions(std::collections::HashMap::from([("mine".to_owned(), None)]));
+            let token = match path {
+                mcp::RUN_PATH => harness.hub.tokens().for_run("acp", "mine"),
+                mcp::READ_ONLY_PATH => harness.hub.tokens().read_only("acp"),
+                _ => harness.hub.session_token("mine"),
+            };
+            let url = format!("http://{}{path}", harness.server.addr);
+            let client = harness.client_at(url, &token).await;
+            let read = CallToolRequestParams::new("read_messages").with_arguments(
+                json!({"conversation_id": ALLOWED_CHAT})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+            );
+            let call = tokio::spawn(async move { client.call_tool(read).await });
+            tokio::time::timeout(long, reading.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if taken_back {
+                harness.hub.take_back(std::slice::from_ref(&token));
+            }
+            // The other messages it reads are not held.
+            drop(release);
+            if !taken_back {
+                let answer = tokio::time::timeout(long, call).await.unwrap().unwrap();
+                assert_ne!(answer.unwrap().is_error, Some(true), "{path}");
+                continue;
+            }
+            // The connection of an agent's own token can end before the answer.
+            let wait = match path {
+                "/mcp" => long,
+                _ => std::time::Duration::from_millis(500),
+            };
+            match tokio::time::timeout(wait, call).await {
+                Ok(answer) => {
+                    let error = answer.unwrap().unwrap_err().to_string();
+                    assert!(
+                        path != "/mcp" || error.contains("no longer valid"),
+                        "{error}"
+                    );
+                }
+                Err(_) => assert_ne!(path, "/mcp"),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its_caller() {
     let (entered, mut writing) = tokio::sync::mpsc::unbounded_channel();
     let (release, released) = std::sync::mpsc::channel();
-    let held = HeldWrite {
+    let held = HeldCall {
+        reads: false,
         entered,
         release: Mutex::new(released),
     };
@@ -1977,7 +2052,8 @@ fn a_write_holds_its_session_until_it_is_made_also_when_its_handler_is_dropped()
     let long = std::time::Duration::from_secs(10);
     let (entered, mut writing) = tokio::sync::mpsc::unbounded_channel();
     let (release, released) = std::sync::mpsc::channel();
-    let held = HeldWrite {
+    let held = HeldCall {
+        reads: false,
         entered,
         release: Mutex::new(released),
     };

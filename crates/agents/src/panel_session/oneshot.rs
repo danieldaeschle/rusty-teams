@@ -227,6 +227,12 @@ async fn execute_turn(
                 );
             }
             RunStatus::Stopped => {
+                // It had got to work, so the CLI has the session: the next question goes on with it.
+                // Should it not, that one is asked again in a fresh session.
+                if resumable && had_output && !stop_unconfirmed {
+                    *active_session_id = Some(observed_session_id);
+                    *session_established = true;
+                }
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
                 return (
                     PanelTurnOutcome::Interrupted {
