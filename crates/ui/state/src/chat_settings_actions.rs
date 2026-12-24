@@ -207,10 +207,27 @@ impl AppState {
         cx.notify();
     }
 
-    pub(crate) fn reload_status_icons(&mut self, cx: &mut Context<Self>) {
-        let icons = stored_status_icons(&self.store);
-        if self.status_icons != icons {
-            self.status_icons = icons;
+    /// Only what is kept in this app, see [`Store::take_app_settings_from`].
+    pub(crate) fn reload_chat_settings(&mut self, cx: &mut Context<Self>) {
+        let current = (
+            self.markdown_mode,
+            self.actions_on_right_click,
+            self.channel_post_order,
+            self.status_icons,
+        );
+        let stored = (
+            stored_markdown_mode(&self.store),
+            stored_actions_on_right_click(&self.store),
+            stored_channel_post_order(&self.store),
+            stored_status_icons(&self.store),
+        );
+        if current != stored {
+            (
+                self.markdown_mode,
+                self.actions_on_right_click,
+                self.channel_post_order,
+                self.status_icons,
+            ) = stored;
             // An open chat has to work out its receipts again.
             cx.emit(AppEvent::ChatSettings);
         }
@@ -343,7 +360,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn another_org_picks_up_the_status_icons_when_it_shows(cx: &mut gpui_kit::TestAppContext) {
+    fn another_org_picks_up_the_chat_settings_when_it_shows(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
         use std::sync::Arc;
 
@@ -374,6 +391,17 @@ mod tests {
         ));
         home.update(cx, |state, cx| state.set_shown(true, cx));
         assert!(home_changes.try_recv().is_err());
+
+        guest.update(cx, |state, cx| {
+            state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            state.set_markdown_mode(true, cx);
+            state.set_actions_on_right_click(true, cx);
+        });
+        home.update(cx, |state, cx| {
+            state.set_shown(true, cx);
+            assert_eq!(state.channel_post_order, ChannelPostOrder::OldestFirst);
+            assert!(state.markdown_mode && state.actions_on_right_click);
+        });
     }
 
     #[test]
