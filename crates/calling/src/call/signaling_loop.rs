@@ -476,7 +476,7 @@ pub(super) async fn promote_escalation(
             remember_call_leg(live, Some(&url));
         }
         if let Some(track) = pending.remote_audio {
-            track.set_enabled(s.playout_enabled());
+            track.set_enabled(s.hears_others(control));
             s.remote_audio = Some(track.clone());
             if options.record_remote {
                 live.record_tasks.push(tokio::spawn(record_track(
@@ -1014,10 +1014,8 @@ pub(super) async fn on_callback(
                                 s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.
                                 mic_start::silence_sent_audio(s, live, control);
-                                control.send(CallUpdate::Hold(HoldState::from_flags(
-                                    s.local_hold,
-                                    s.remote_hold,
-                                )));
+                                // Before the requests below, which can take a while.
+                                commands::settle_direct_hold(s, control);
                             }
                             // A hold may have stopped the camera since the offer.
                             Change::Camera(on) => {
@@ -1568,12 +1566,8 @@ pub(super) async fn on_callback(
                                     control.send(CallUpdate::VideoStopped(key));
                                 }
                             }
-                            if !s.is_meeting && held != s.remote_hold {
+                            if !s.is_meeting {
                                 s.remote_hold = held;
-                                control.send(CallUpdate::Hold(HoldState::from_flags(
-                                    s.local_hold,
-                                    s.remote_hold,
-                                )));
                             }
                             sent.map(|_| ())
                         }
@@ -2248,7 +2242,7 @@ pub(super) async fn on_peer_event(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving");
-            remote_track.set_enabled(s.playout_enabled());
+            remote_track.set_enabled(s.hears_others(control));
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
             if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
                 let on_hold = s.direct_hold(control);
@@ -2500,7 +2494,7 @@ pub(super) async fn on_next_peer(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving (new peer)");
-            remote_track.set_enabled(s.playout_enabled());
+            remote_track.set_enabled(s.hears_others(control));
             if let Some(pending) = s.next.as_mut() {
                 pending.remote_audio = Some(remote_track);
             }

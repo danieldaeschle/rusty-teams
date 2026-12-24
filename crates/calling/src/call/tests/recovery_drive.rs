@@ -2645,6 +2645,93 @@ async fn a_cancelled_hold_keeps_a_camera_that_was_turned_on_again() {
     .await;
 }
 
+/// Sound of the other person, which this harness does not receive.
+fn hear_the_other_side(s: &mut setup::DriveState) {
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    s.remote_audio = Some(s.factory.create_audio_track("other-side", source));
+}
+
+fn hears_the_other_side(s: &setup::DriveState) -> bool {
+    s.remote_audio.as_ref().expect("their sound").enabled()
+}
+
+fn shown_holds(updates: &[CallUpdate]) -> Vec<HoldState> {
+    let hold = |update: &CallUpdate| match update {
+        CallUpdate::Hold(hold) => Some(*hold),
+        _ => None,
+    };
+    updates.iter().filter_map(hold).collect()
+}
+
+/// Hold while our camera start is not answered: the window shows it at once, so the next click is
+/// a Resume, and that one takes the hold back.
+#[tokio::test]
+async fn a_waiting_hold_shows_at_once_and_can_be_taken_back() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                hear_the_other_side(s);
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if change_in_flight(s) == Some(&Change::Camera(true)) => {
+                assert!(hears_the_other_side(s) && shown_holds(updates).is_empty());
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if shown_holds(updates) == [HoldState::Local] => {
+                assert_eq!(change_in_flight(s), Some(&Change::Camera(true)));
+                assert!(!hears_the_other_side(s));
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 3;
+            }
+            3 if shown_holds(updates) == [HoldState::Local, HoldState::Active] => {
+                assert_eq!(change_in_flight(s), Some(&Change::Camera(true)));
+                assert!(hears_the_other_side(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Nobody answers the hold: it shows from the click until it fails.
+#[tokio::test]
+async fn a_hold_that_fails_shows_until_then() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                hear_the_other_side(s);
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 1;
+            }
+            1 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => phase = 2,
+            2 if shown_holds(updates) == [HoldState::Local] => {
+                assert!(!s.local_hold && !hears_the_other_side(s));
+                let_the_offer_expire(s);
+                phase = 3;
+            }
+            3 if shown_holds(updates) == [HoldState::Local, HoldState::Active] => {
+                assert!(updates.contains(&CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())));
+                assert!(hears_the_other_side(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// An offer of Teams for a new peer (`escalation`), or a later one for the same new peer.
 fn offer_of_teams(
     s: &setup::DriveState,
@@ -2808,6 +2895,7 @@ async fn sound_that_starts_with_a_new_peer_is_off_while_a_hold_waits() {
                 assert!(matches!(change_in_flight(s), Some(Change::Hold { .. })));
                 let audio = s.software_audio.as_ref().expect("started");
                 assert!(!audio.track.enabled());
+                assert!(!hears_the_other_side(s), "on hold");
                 return true;
             }
             _ => {}
