@@ -1607,14 +1607,16 @@ mod tests {
             let kept = store.meta(ACP_AGENTS_KEY).unwrap();
             assert_eq!(kept.as_deref(), Some("{not json"));
         }
-        // The user picks ACP for one of them meanwhile: that is known now.
+        // The user picks ACP for one of them meanwhile, then plain text: that is known now.
         let mut loaded = load_settings(&store);
-        loaded.agents[1].output = agents::OutputFormat::Acp;
-        save_settings(&store, &loaded);
-        assert_eq!(
-            load_settings(&store).agents[1].output,
-            agents::OutputFormat::Acp
-        );
+        for output in [agents::OutputFormat::Acp, agents::OutputFormat::Text] {
+            let before = loaded.agents.clone();
+            loaded.agents[1].output = output;
+            loaded.outputs_picked(&before);
+            save_settings(&store, &loaded);
+            assert_eq!(load_settings(&store).agents[1].output, output);
+        }
+        settings.agents[1].output = agents::OutputFormat::Text;
 
         store.set_meta(ACP_AGENTS_KEY, &acp).unwrap();
         settings.agents[0].name = "Second".to_owned();

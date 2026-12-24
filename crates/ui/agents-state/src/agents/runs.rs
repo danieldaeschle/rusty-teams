@@ -1138,7 +1138,9 @@ impl AgentRuns {
         cx: &mut Context<Self>,
     ) {
         let retired = self.settings.retired_agent_ids.clone();
+        let agents = self.settings.agents.clone();
         change(&mut self.settings);
+        self.settings.outputs_picked(&agents);
         let store = self.app.read(cx).store.clone();
         run_store::save_settings(&store, &self.settings);
         self.take_back_tokens_of_deleted_agents(cx);

@@ -346,13 +346,15 @@ impl PanelSessionRegistry {
         self.forget_home(actor);
     }
 
-    fn is_recovering(&self, agent_id: &str, session_id: &str) -> bool {
+    /// A session of the org that keeps `store` waits for what an earlier start of the app left.
+    fn is_recovering(&self, store: &Arc<store::Store>, agent_id: &str, session_id: &str) -> bool {
         let names = |known: &PanelProcesses| {
             known.agent_id == agent_id && known.session_ids.iter().any(|known| known == session_id)
         };
         self.recovering.values().any(names)
-            // One of this run is not what a store cannot tell of.
-            || !self.unread_stores.is_empty() && !self.actors.values().any(names)
+            // One of this run is not what the store cannot tell of.
+            || self.unread_stores.iter().any(|unread| Arc::ptr_eq(unread, store))
+                && !self.actors.values().any(names)
     }
 
     /// Changes what is known of a live actor, and saves it when that matters after a crash: while a
@@ -1653,9 +1655,10 @@ impl ConversationView {
             return;
         }
         self.harvest_closed_sessions(cx);
+        let store = self.app.read(cx).store.clone();
         if cx
             .default_global::<PanelSessionRegistry>()
-            .is_recovering(&agent_id, &session_id)
+            .is_recovering(&store, &agent_id, &session_id)
         {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(tr(RECOVERING_KEY), None, cx)
@@ -3607,7 +3610,7 @@ impl ConversationView {
             // question waits instead of starting a fresh session the failed launch would orphan.
             let registry = cx.default_global::<PanelSessionRegistry>();
             if let Some(stored_sid) = &saved.session_id
-                && registry.is_recovering(agent_id, stored_sid)
+                && registry.is_recovering(&store, agent_id, stored_sid)
             {
                 return Some(RECOVERING_KEY);
             }
@@ -3653,7 +3656,7 @@ impl ConversationView {
             return Some(HANDOFF_IN_PROGRESS_KEY);
         }
         if let Some(session_id) = &self.agents_chat.session_id
-            && registry.is_recovering(agent_id, session_id)
+            && registry.is_recovering(&store, agent_id, session_id)
         {
             return Some(RECOVERING_KEY);
         }
@@ -6273,7 +6276,7 @@ mod tests {
         assert!(load_panel_processes(&guest).is_empty());
         // The home pane again: its own record is not taken for one an earlier start left.
         assert!(registry.follow_store(&home).is_empty());
-        assert!(!registry.is_recovering("mine", "sid"));
+        assert!(!registry.is_recovering(&home, "mine", "sid"));
     }
 
     #[test]
@@ -6298,18 +6301,22 @@ mod tests {
         rename("meta", "unreadable");
         let mut registry = PanelSessionRegistry::default();
         assert!(registry.follow_store(&store).is_empty());
-        assert!(registry.is_recovering("mine", "sid-earlier"));
+        assert!(registry.is_recovering(&store, "mine", "sid-earlier"));
+        // The chats of another org do not wait for it.
+        let other = Arc::new(Store::open_in_memory().unwrap());
+        registry.follow_store(&other);
+        assert!(!registry.is_recovering(&other, "mine", "sid-earlier"));
         // A session this run starts meanwhile goes on.
         registry.set_home("actor", &store);
         registry.note_actor("actor", |known| *known = of("sid-new"));
-        assert!(!registry.is_recovering("mine", "sid-new"));
+        assert!(!registry.is_recovering(&store, "mine", "sid-new"));
         rename("unreadable", "meta");
         // Nothing was saved over what the store could not tell.
         registry.save_processes();
         let left = registry.follow_store(&store);
         assert_eq!(left.keys().collect::<Vec<_>>(), ["earlier"]);
-        assert!(registry.is_recovering("mine", "sid-earlier"));
-        assert!(!registry.is_recovering("mine", "sid-other"));
+        assert!(registry.is_recovering(&store, "mine", "sid-earlier"));
+        assert!(!registry.is_recovering(&store, "mine", "sid-other"));
         registry.recovered("earlier", true);
         let saved = crate::agents::store::load_panel_processes(&store);
         assert_eq!(saved.keys().collect::<Vec<_>>(), ["actor"]);
@@ -6911,7 +6918,7 @@ mod tests {
                 // No transcript names this one, so nothing would reopen it.
                 assert!(!registry.is_retired("mine", "sid-forgotten"));
                 // The process the app left behind is stopped first. The session is not lost.
-                assert!(registry.is_recovering("mine", "sid-running"));
+                assert!(registry.is_recovering(&store, "mine", "sid-running"));
                 assert!(registry.recovering.contains_key("first turn"));
                 assert!(!registry.is_retired("mine", "sid-running"));
             })
