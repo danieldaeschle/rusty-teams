@@ -566,7 +566,12 @@ fn a_windows_stop_that_could_not_tell_the_process_holds_the_next_one_once_it_is_
         fake.runs.clear();
         assert!(!stop(&mark, 0, &mut fake), "{mark:?}");
         fake.started = 6_000;
+        // Another process that cannot be told has the id by then.
+        fake.runs = [(4, 0, 6_000), (100, 4, 6_010), (200, 100, 6_020)]
+            .map(seen)
+            .to_vec();
         assert!(stop(&mark, 0, &mut fake), "{mark:?}");
+        assert!(fake.ended.is_empty());
     }
     // Recognized later, all of the tree is ended.
     let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 200, 300)]);

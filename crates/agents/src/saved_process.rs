@@ -221,24 +221,34 @@ impl SavedProcess {
             }
             return Err(left);
         };
+        // The saved process started before any earlier stop of it. When Windows has started again
+        // since that stop, nothing of it runs, whatever has its id now.
+        let of_earlier_stop = left.seen.iter().map(|known| known.start);
+        let earlier: Vec<u64> = of_earlier_stop
+            .chain(left.unseen_since)
+            .chain(left.not_looked_since)
+            .filter(|at| *at > 0)
+            .collect();
+        if earlier
+            .iter()
+            .any(|at| before_last_start(*at, &all, system))
+        {
+            return Ok(());
+        }
         let app = system.app_id();
-        // Nothing from before Windows last started runs, and its id says nothing now.
         let known: Vec<Seen> = left
             .seen
             .iter()
             .copied()
-            .filter(|known| !before_last_start(known.start, &all, system))
+            .filter(|known| known.start > 0)
             // A list of what a job held may name this app.
             .filter(|known| !(is_this_app(known, app) && all.contains(known)))
             .collect();
-        let unseen_since = left
-            .unseen_since
-            .filter(|at| !before_last_start(*at, &all, system));
+        let unseen_since = left.unseen_since;
         let is_saved = self.is_saved(&all, system);
         let not_looked_since = left
             .not_looked_since
             .filter(|_| is_saved != Some(true))
-            .filter(|at| !before_last_start(*at, &all, system))
             // It may run, and nothing is known of what it started.
             .or_else(|| (is_saved.is_none() && known.is_empty()).then(|| system.now()));
         let ended = self.end_seen(is_saved, &known, &all, system);
