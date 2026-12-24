@@ -541,10 +541,17 @@ impl TeamsTools {
                     && is_one_on_one_chat_id(&params.conversation_id)
                     && policy.can_read(ConversationKind::Chat, &params.conversation_id)
                 {
-                    let _ = self
-                        .source
+                    self.source
                         .refresh_recent(vec![params.conversation_id.clone()])
-                        .await;
+                        .await
+                        .map_err(failure)?;
+                    if !self
+                        .hub
+                        .policy()
+                        .can_read(ConversationKind::Chat, &params.conversation_id)
+                    {
+                        return Err(NOT_ALLOWED.to_owned());
+                    }
                     ConversationKind::Chat
                 } else {
                     return Err(err);
