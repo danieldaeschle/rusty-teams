@@ -314,6 +314,9 @@ fn main() {
     }
     if !arguments.demo {
         views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
+        if let Some(folder) = agent_api::files::folder(&account, arguments.database.as_deref()) {
+            agent_api::files::keep_clean(folder);
+        }
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
