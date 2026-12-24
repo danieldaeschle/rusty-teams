@@ -1371,7 +1371,7 @@ impl AgentHub {
         let direct = new.direct
             && new.files.iter().all(|file| file.path.is_none())
             && !self.needs_review(&new.conversation_id, new.writer.as_deref());
-        let proposal = Proposal {
+        let mut proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             reply_to_message_id: new.reply_to_message_id,
@@ -1390,6 +1390,8 @@ impl AgentHub {
         // A run the app started replaces only its own session's draft and requested changes.
         {
             let state = self.lock();
+            // The session may have got another id since the lock above.
+            follow_rename(&state, &mut proposal.writer, &mut proposal.session_id);
             if is_uploading(&state, &proposal.conversation_id) {
                 return Err(UPLOAD_RUNNING.to_owned());
             }

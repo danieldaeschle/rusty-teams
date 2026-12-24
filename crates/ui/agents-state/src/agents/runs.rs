@@ -1114,6 +1114,7 @@ impl AgentRuns {
         if confirmed != run.unconfirmed_stop && (confirmed || run.state != RunState::Stopped) {
             if left_changed {
                 self.persist(cx);
+                self.ensure_ticking(cx);
             }
             return;
         }
@@ -1136,6 +1137,8 @@ impl AgentRuns {
             failed_now = true;
         }
         self.persist(cx);
+        // What the store refused is tried again, also when nothing runs any more.
+        self.ensure_ticking(cx);
         if failed_now {
             // A stopped run was not announced when it ended. Its failure is, like any other.
             cx.emit(AgentRunsEvent::Finished(run_id));
@@ -4435,6 +4438,43 @@ pub(super) mod tests {
     fn names_its_session(runs: &mut AgentRuns, run_id: u64, id: &str, cx: &mut Context<AgentRuns>) {
         let named = agents::RunEvent::SessionId(id.to_owned());
         runs.apply_update(run_id, agents::RunUpdate::Event(named), cx);
+    }
+
+    #[gpui_kit::test]
+    fn what_a_stop_told_is_saved_once_the_store_takes_it_again(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        run_store::save_settings(&store, &fake_settings("true"));
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let runs = cx.update(|cx| cx.new(|cx| AgentRuns::new(app, cx)));
+        let sql = |sql: &str| {
+            let direct = rusqlite::Connection::open(&path).unwrap();
+            direct.execute_batch(sql).unwrap();
+        };
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(AgentRun {
+                    state: RunState::Stopped,
+                    ..finished_run(1)
+                });
+                runs.persist(cx);
+                assert!(!runs.ticking);
+            })
+        });
+        sql(
+            "CREATE TRIGGER refuse_runs BEFORE INSERT ON meta WHEN NEW.key = 'agents.runs'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        );
+        let left = agents::LeftRunning::unseen(std::time::SystemTime::now());
+        cx.update(|cx| runs.update(cx, |runs, cx| runs.note_stop(1, Err(left.clone()), cx)));
+        assert!(run_store::load_runs(&store)[0].stop_left.is_none());
+        sql("DROP TRIGGER refuse_runs;");
+        cx.update(|cx| runs.update(cx, |runs, _| runs.progress_saved_at = None));
+        cx.executor().advance_clock(super::TICK);
+        cx.run_until_parked();
+        assert_eq!(run_store::load_runs(&store)[0].stop_left, Some(left));
+        cx.update(|cx| assert!(!runs.read(cx).ticking));
     }
 
     #[gpui_kit::test]

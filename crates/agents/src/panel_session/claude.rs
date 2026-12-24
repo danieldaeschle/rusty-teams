@@ -606,6 +606,10 @@ async fn execute_turn(
                 keep_process,
                 resumed_before_init,
             } => {
+                // A first question that failed leaves a session too, once Claude Code named it.
+                if let Some(proc) = process.as_ref().filter(|proc| proc.has_initialized) {
+                    *active_session_id = Some(proc.session_id.clone());
+                }
                 let mut stopped = false;
                 if !keep_process && let Some(dead) = process.take() {
                     stopped = dead.shutdown().await;

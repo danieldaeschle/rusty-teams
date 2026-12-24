@@ -2745,6 +2745,7 @@ async fn shown_text_of_failed_turn(
         matches!(outcome, PanelTurnOutcome::Failed { .. }),
         "{prompt}: {outcome:?}"
     );
+    assert!(outcome.session_id().is_some(), "{name} {prompt}");
     session.shutdown();
     std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|event| match event {
