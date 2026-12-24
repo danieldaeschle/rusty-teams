@@ -51,6 +51,7 @@ use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
 use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_or_store};
+use crate::call::remote_command::LINK_WAIT;
 use crate::call::{CallMedia, CallWindows};
 use crate::chat_filter::ChatFilterPill;
 use crate::nav_history::{Direction, NavHistory};
@@ -93,13 +94,7 @@ pub fn bind_keys(cx: &mut App) {
     );
 }
 
-#[derive(Debug, Clone)]
-pub enum OpenTarget {
-    Chat(usize),
-    Channel(usize),
-    /// A chat or channel by id; waits until a sync has brought it into the sidebar.
-    Conversation(String),
-}
+pub use crate::org_actions::OpenTarget;
 
 #[derive(Default)]
 pub struct Startup {
@@ -295,6 +290,20 @@ const SAVE_VIEW_DELAY: std::time::Duration = std::time::Duration::from_millis(50
 
 impl Global for LastViewWaits {}
 
+/// What the main window shows next to the list.
+#[derive(PartialEq, Eq)]
+struct ShownView {
+    selection: Option<Selection>,
+    covered: bool,
+}
+
+/// A wait for a chat that is not synced yet. It must not pull the user away from what they
+/// opened since.
+struct OpenRequest {
+    asked_from: ShownView,
+    _limit: Task<()>,
+}
+
 pub struct AppShell {
     state: Entity<AppState>,
     meeting_banner: Entity<meeting_banner::MeetingBanner>,
@@ -328,6 +337,8 @@ pub struct AppShell {
     profile_card: Option<Entity<ProfileCard>>,
     focus_handle: FocusHandle,
     open_target: Option<OpenTarget>,
+    /// Set while `open_target` is one a second process asked for.
+    open_request: Option<OpenRequest>,
     /// The view of the last run this window opened with.
     restored_view: Option<LastView>,
     /// The list width while the user drags its edge: written to the app state on release, so
@@ -397,6 +408,11 @@ impl AppShell {
     #[cfg(test)]
     pub(crate) fn switcher_open(&self) -> bool {
         self.switcher.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sidebar(&self) -> &Entity<SidebarView> {
+        &self.sidebar
     }
 
     #[cfg(test)]
@@ -614,6 +630,7 @@ impl AppShell {
                     this.focus_opened_quick_view(window, cx);
                 }
                 if matches!(event, AppEvent::Selection) {
+                    this.drop_outdated_open_request(cx);
                     this.save_view_soon(cx);
                     this.leave_calendar_on_selection(cx);
                     this.reopen_restored_thread(window, cx);
@@ -746,6 +763,7 @@ impl AppShell {
             profile_card: None,
             focus_handle,
             open_target,
+            open_request: None,
             restored_view: None,
             list_drag: None,
             noted_view: None,
@@ -793,6 +811,7 @@ impl AppShell {
         })
         .detach();
         cx.observe(&sidebar, |this, _, cx| {
+            this.drop_outdated_open_request(cx);
             this.save_view_soon(cx);
             this.note_place_soon(cx);
         })
@@ -1089,6 +1108,10 @@ impl AppShell {
         // A notification may have opened a conversation meanwhile.
         if self.state.read(cx).selection.is_none() {
             self.restore_last_view(window, cx);
+            let restored = self.shown_view(cx);
+            if let Some(request) = &mut self.open_request {
+                request.asked_from = restored;
+            }
         }
     }
 
@@ -1170,8 +1193,84 @@ impl AppShell {
 
     /// Opens `target` once this org's chat list knows it.
     pub(crate) fn open_later(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
+        self.open_request = None;
         self.open_target = Some(target);
         self.apply_open_target(cx);
+    }
+
+    /// Opens what a second process asked for, also a cached chat missing from the list. One that is not synced yet gets
+    /// `LINK_WAIT`.
+    pub(crate) fn open_requested(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
+        if let OpenTarget::Conversation(id) = &target {
+            let state = self.state.read(cx);
+            if let Some(selection) = selection_for_or_store(&state.sidebar, &state.store, id) {
+                self.show_open_target(selection, cx);
+                return;
+            }
+        }
+        self.open_later(target, cx);
+        if self.open_target.is_some() {
+            self.open_request = Some(OpenRequest {
+                asked_from: self.shown_view(cx),
+                _limit: cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(LINK_WAIT).await;
+                    this.update(cx, |this, cx| this.give_up_open_request(cx))
+                        .ok();
+                }),
+            });
+        }
+    }
+
+    fn give_up_open_request(&mut self, cx: &mut Context<Self>) {
+        if self.drop_open_request() {
+            self.state.update(cx, |state, cx| {
+                state.raise_notice(
+                    tr("conversation.notice.chat_or_channel_not_found"),
+                    None,
+                    cx,
+                )
+            });
+        }
+    }
+
+    /// Stops waiting for what a second process asked for. The target of the start keeps waiting.
+    pub(crate) fn drop_open_request(&mut self) -> bool {
+        let waited = self.open_request.take().is_some();
+        if waited {
+            self.open_target = None;
+        }
+        waited
+    }
+
+    fn shown_view(&self, cx: &App) -> ShownView {
+        ShownView {
+            selection: self.state.read(cx).selection.clone(),
+            covered: self.conversation_covered(cx),
+        }
+    }
+
+    /// The user opened something else since the second process asked, or is about to join a meeting.
+    fn open_request_is_outdated(&self, cx: &App) -> bool {
+        self.open_request.as_ref().is_some_and(|request| {
+            self.state.read(cx).prejoin.is_some() || self.shown_view(cx) != request.asked_from
+        })
+    }
+
+    /// At once, so the way back to the first view does not make the request count again.
+    fn drop_outdated_open_request(&mut self, cx: &App) {
+        if self.open_request_is_outdated(cx) {
+            self.drop_open_request();
+        }
+    }
+
+    fn show_open_target(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.open_target = None;
+        self.open_request = None;
+        self.state
+            .update(cx, |state, cx| state.select(selection, cx));
+        if covers_conversation(self.sidebar.read(cx).tab()) {
+            self.show_selected_conversation(cx);
+        }
     }
 
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1198,22 +1297,25 @@ impl AppShell {
                 .map(|channel| Selection::Channel(channel.id.clone())),
             OpenTarget::Conversation(id) => crate::app_state::selection_for(sidebar, id),
         };
-        if let Some(selection) = selection {
-            self.open_target = None;
-            self.state
-                .update(cx, |state, cx| state.select(selection, cx));
+        let Some(selection) = selection else {
+            return;
+        };
+        if self.open_request_is_outdated(cx) {
+            self.drop_open_request();
+        } else {
+            self.show_open_target(selection, cx);
         }
+    }
+
+    /// A page or a new chat is open in place of the selected conversation.
+    fn conversation_covered(&self, cx: &App) -> bool {
+        covers_conversation(self.sidebar.read(cx).tab()) || self.transient_open(cx)
     }
 
     /// The conversation on screen that "Find in this chat" can search.
     fn searchable_conversation(&self, cx: &App) -> Option<Selection> {
-        let state = self.state.read(cx);
-        let covered = covers_conversation(self.sidebar.read(cx).tab())
-            || state.quick_view.is_some()
-            || state.manage_team.is_some()
-            || state.search_page.is_some()
-            || state.new_chat;
-        state.selection.clone().filter(|_| !covered)
+        let selection = self.state.read(cx).selection.clone();
+        selection.filter(|_| !self.conversation_covered(cx))
     }
 
     /// The search field of the title bar, with the text of the results on screen.

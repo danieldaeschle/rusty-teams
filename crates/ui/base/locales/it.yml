@@ -1878,6 +1878,7 @@ conversation:
     load_post_failed: "Impossibile caricare il post: %{error}"
     load_replies_failed: "Impossibile caricare tutte le risposte: %{error}"
     message_not_found: Impossibile trovare il messaggio
+    chat_or_channel_not_found: "Impossibile trovare la chat o il canale"
     link_unreadable: Questo link non apre un messaggio di Teams
     link_other_org: "Il messaggio è in %{name}. Passa a %{name} e apri di nuovo il link"
     no_access: Nessun accesso a questa chat

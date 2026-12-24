@@ -1878,6 +1878,7 @@ conversation:
     load_post_failed: "Nie udało się wczytać wpisu: %{error}"
     load_replies_failed: "Nie udało się wczytać wszystkich odpowiedzi: %{error}"
     message_not_found: "Nie znaleziono wiadomości"
+    chat_or_channel_not_found: "Nie znaleziono czatu ani kanału"
     link_unreadable: "Ten link nie otwiera wiadomości Teams"
     link_other_org: "Ta wiadomość jest w %{name}. Przełącz na %{name} i otwórz link ponownie"
     no_access: "Brak dostępu do tego czatu"

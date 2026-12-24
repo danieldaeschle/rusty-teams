@@ -1878,6 +1878,7 @@ conversation:
     load_post_failed: "تعذّر تحميل المنشور: %{error}"
     load_replies_failed: "تعذّر تحميل جميع الردود: %{error}"
     message_not_found: "تعذّر العثور على الرسالة"
+    chat_or_channel_not_found: "تعذّر العثور على هذه الدردشة أو القناة"
     link_unreadable: "هذا الرابط لا يفتح رسالة Teams"
     link_other_org: "تلك الرسالة موجودة في %{name}. انتقل إلى %{name} وافتح الرابط مرة أخرى"
     no_access: "لا يوجد وصول إلى هذه المحادثة"

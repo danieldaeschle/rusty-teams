@@ -1878,6 +1878,7 @@ conversation:
     load_post_failed: "Impossible de charger la publication : %{error}"
     load_replies_failed: "Impossible de charger toutes les réponses : %{error}"
     message_not_found: "Message introuvable"
+    chat_or_channel_not_found: "Conversation ou canal introuvable"
     link_unreadable: "Ce lien n'ouvre pas un message Teams"
     link_other_org: "Ce message est dans %{name}. Passez à %{name} et ouvrez à nouveau le lien"
     no_access: "Aucun accès à cette conversation"
