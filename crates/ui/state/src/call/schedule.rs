@@ -105,7 +105,7 @@ pub fn all_day_window(
     mailbox_zone: Option<&str>,
     computer_zone: &impl TimeZone,
 ) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-    let Some(name) = chatsvc::all_day_zone(mailbox_zone) else {
+    let Some(name) = chatsvc::graph_zone(mailbox_zone) else {
         return day_window(date, computer_zone);
     };
     if let Some(zone) = chatsvc::ical::resolve_tzid(name) {
@@ -473,7 +473,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use chrono::FixedOffset;
+    use chrono::{FixedOffset, Weekday};
 
     use super::*;
 
@@ -544,7 +544,7 @@ mod tests {
                 date: day(),
                 start: time(11, 0),
                 end: time(11, 30),
-                repeat: Repeat::Weekly,
+                repeat: Repeat::weekly_on([Weekday::Wed]),
                 details: "  Agenda  ".into(),
                 show_as: ShowAs::OutOfOffice,
                 people: Vec::new(),
@@ -567,7 +567,7 @@ mod tests {
             draft.end,
             Utc.with_ymd_and_hms(2026, 10, 14, 9, 30, 0).unwrap()
         );
-        assert_eq!(draft.repeat, Repeat::Weekly);
+        assert_eq!(draft.repeat, Repeat::weekly_on([Weekday::Wed]));
         assert_eq!(draft.show_as, ShowAs::OutOfOffice);
         assert_eq!(demo_event(&draft, 1).show_as, ShowAs::OutOfOffice);
         assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
@@ -620,7 +620,13 @@ mod tests {
                 date: day(),
                 start: time(11, 0),
                 end: time(9, 0),
-                repeat: Repeat::Weekdays,
+                repeat: Repeat::weekly_on([
+                    Weekday::Mon,
+                    Weekday::Tue,
+                    Weekday::Wed,
+                    Weekday::Thu,
+                    Weekday::Fri,
+                ]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: vec![person("mara")],
@@ -732,7 +738,7 @@ mod tests {
                 date: day(),
                 start: time(20, 0),
                 end: time(20, 30),
-                repeat: Repeat::Weekly,
+                repeat: Repeat::weekly_on([Weekday::Wed]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
@@ -781,7 +787,13 @@ mod tests {
                 date: NaiveDate::from_ymd_opt(2026, 10, 16),
                 start: time(20, 0),
                 end: time(20, 15),
-                repeat: Repeat::Weekdays,
+                repeat: Repeat::weekly_on([
+                    Weekday::Mon,
+                    Weekday::Tue,
+                    Weekday::Wed,
+                    Weekday::Thu,
+                    Weekday::Fri,
+                ]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
@@ -830,7 +842,7 @@ mod tests {
                 date: day(),
                 start: time(11, 0),
                 end: time(11, 30),
-                repeat: Repeat::Weekly,
+                repeat: Repeat::weekly_on([Weekday::Wed]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),

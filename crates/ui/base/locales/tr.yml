@@ -867,7 +867,6 @@ calls:
     date: Tarih
     start: Başlangıç
     end: Bitiş
-    repeat: "Yinelenme"
     details: Ayrıntılar
     details_placeholder: Ayrıntı ekleyin
     location: "Konum"
@@ -918,14 +917,6 @@ calls:
     partial_create: "Toplantı bağlantısı hazır, ancak %{calendars} takvimine yazılamadı: %{url}"
     caldav_save_only: "Toplantı kaydedildi, ancak bu CalDAV takvimi davet gönderemiyor: %{url}"
     invites_unsent: "Toplantı kaydedildi, ancak davetler gönderilmedi: %{url}"
-    repeat_never: Yinelenmez
-    repeat_daily: Her gün
-    repeat_weekdays: Hafta içi her gün
-    repeat_weekly: Her hafta
-    repeat_monthly: "Her ay"
-    repeat_yearly: "Her yıl"
-    repeat_until: "Bitiş tarihi"
-    repeat_no_end: "Bitiş tarihi yok"
     err_repeat_until: "Seri, ilk toplantıdan önce bitemez."
     scheduler: "Zamanlayıcı"
     time_zone: "Saat dilimi"
@@ -937,6 +928,40 @@ calls:
     suggestion_previous: "Önceki öneri"
     suggestion_next: "Sonraki öneri"
     show_as_unknown: "Bilinmiyor"
+    recurring: "Yinelenen"
+    repeat_every: "Yineleme aralığı"
+    unit_day: "gün"
+    unit_week: "hafta"
+    unit_month: "ay"
+    unit_year: "yıl"
+    repeat_until: "Bitiş"
+    repeat_no_end: "Bitiş tarihi seçin"
+    week_first: "birinci"
+    week_second: "ikinci"
+    week_third: "üçüncü"
+    week_fourth: "dördüncü"
+    week_last: "son"
+    two_days: "%{first} ve %{last}"
+    many_days: "%{days} ve %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "her gün"
+    every_days: "%{count} günde bir"
+    every_week: "her hafta %{days}"
+    every_weeks: "%{count} haftada bir %{days}"
+    every_month_date: "her ayın %{day}. günü"
+    every_months_date: "%{count} ayda bir, ayın %{day}. günü"
+    every_month_weekday: "her ayın %{week} %{weekday} günü"
+    every_months_weekday: "%{count} ayda bir, ayın %{week} %{weekday} günü"
+    every_year_date: "her yıl %{date}"
+    every_year_weekday: "her yıl %{month} ayının %{week} %{weekday} günü"
+    on_day: "Ayın %{day}. günü"
+    on_weekday: "Ayın %{week} %{weekday} günü"
+    on_date: "%{date} tarihinde"
+    on_weekday_of: "%{month} ayının %{week} %{weekday} günü"
+    series_until: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}, bitiş %{until}"
+    series_no_end: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}"
+    series_all_day_until: "Yineleme: %{pattern}, başlangıç %{date}, bitiş %{until}"
+    series_all_day_no_end: "Yineleme: %{pattern}, başlangıç %{date}"
   model:
     respond: Yanıtla
     size_small: Küçük

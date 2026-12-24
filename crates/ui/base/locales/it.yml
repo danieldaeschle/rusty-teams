@@ -867,7 +867,6 @@ calls:
     date: Data
     start: Inizio
     end: Fine
-    repeat: Ripeti
     details: Dettagli
     details_placeholder: Aggiungi dettagli
     location: "Luogo"
@@ -918,14 +917,6 @@ calls:
     partial_create: "Link della riunione pronto, ma scrittura nel calendario non riuscita per %{calendars}: %{url}"
     caldav_save_only: "Riunione salvata, ma questo calendario CalDAV non può inviare inviti: %{url}"
     invites_unsent: "Riunione salvata, ma gli inviti non sono stati inviati: %{url}"
-    repeat_never: Non si ripete
-    repeat_daily: Ogni giorno
-    repeat_weekdays: Giorni lavorativi
-    repeat_weekly: Ogni settimana
-    repeat_monthly: "Ogni mese"
-    repeat_yearly: "Ogni anno"
-    repeat_until: "Termina il"
-    repeat_no_end: "Nessuna data di fine"
     err_repeat_until: "La serie non può terminare prima della prima riunione."
     scheduler: "Pianificazione"
     time_zone: "Fuso orario"
@@ -937,6 +928,40 @@ calls:
     suggestion_previous: "Suggerimento precedente"
     suggestion_next: "Suggerimento successivo"
     show_as_unknown: "Sconosciuto"
+    recurring: "Ricorrente"
+    repeat_every: "Ripeti ogni"
+    unit_day: "giorno/i"
+    unit_week: "settimana/e"
+    unit_month: "mese/i"
+    unit_year: "anno"
+    repeat_until: "Fino al"
+    repeat_no_end: "Scegli una data di fine"
+    week_first: "1º/1ª"
+    week_second: "2º/2ª"
+    week_third: "3º/3ª"
+    week_fourth: "4º/4ª"
+    week_last: "ultimo/a"
+    two_days: "%{first} e %{last}"
+    many_days: "%{days} e %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "ogni giorno"
+    every_days: "ogni %{count} giorni"
+    every_week: "ogni %{days}"
+    every_weeks: "ogni %{count} settimane: %{days}"
+    every_month_date: "il giorno %{day} di ogni mese"
+    every_months_date: "il giorno %{day} ogni %{count} mesi"
+    every_month_weekday: "ogni mese: %{weekday}, %{week} del mese"
+    every_months_weekday: "ogni %{count} mesi: %{weekday}, %{week} del mese"
+    every_year_date: "ogni anno il %{date}"
+    every_year_weekday: "ogni anno: %{weekday}, %{week} di %{month}"
+    on_day: "Il giorno %{day}"
+    on_weekday: "%{weekday}, %{week} del mese"
+    on_date: "Il %{date}"
+    on_weekday_of: "%{weekday}, %{week} di %{month}"
+    series_until: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date} al %{until}"
+    series_no_end: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date}"
+    series_all_day_until: "Si ripete %{pattern}, dal %{date} al %{until}"
+    series_all_day_no_end: "Si ripete %{pattern}, dal %{date}"
   model:
     respond: Rispondi
     size_small: Piccola

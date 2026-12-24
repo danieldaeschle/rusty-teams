@@ -1,7 +1,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::calendar::{CalendarEvent, EventReminder, Repeat, ShowAs, all_day_date};
-use crate::google_calendar::{rrule_for_repeat, rrule_until};
+use crate::google_calendar::rrule_until;
 
 #[derive(Debug, Clone, Default)]
 pub struct CalDavEventDraft {
@@ -124,8 +124,7 @@ pub fn build_vevent(draft: &CalDavEventDraft, stamp: DateTime<Utc>) -> String {
     if draft.private {
         lines.push("CLASS:PRIVATE".to_owned());
     }
-    if let Some(rrule) = rrule_for_repeat(draft.repeat, draft.start.naive_utc()) {
-        let rule = rrule.trim_start_matches("RRULE:");
+    if let Some(rule) = draft.repeat.rrule(draft.start.date_naive()) {
         let until = rrule_until(draft.start, draft.all_day, draft.repeat_until);
         lines.push(format!("RRULE:{rule}{until}"));
     }

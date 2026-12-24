@@ -582,7 +582,6 @@ calls:
     date: Datum
     start: Begin
     end: Einde
-    repeat: Herhalen
     details: Details
     details_placeholder: Details toevoegen
     location: "Locatie"
@@ -597,6 +596,41 @@ calls:
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
     rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
+    err_repeat_until: "De reeks kan niet eindigen voor de eerste vergadering."
+    recurring: "Terugkerend"
+    repeat_every: "Interval"
+    unit_day: "dag(en)"
+    unit_week: "week/weken"
+    unit_month: "maand(en)"
+    unit_year: "jaar"
+    repeat_until: "Tot"
+    repeat_no_end: "Een einddatum kiezen"
+    week_first: "eerste"
+    week_second: "tweede"
+    week_third: "derde"
+    week_fourth: "vierde"
+    week_last: "laatste"
+    two_days: "%{first} en %{last}"
+    many_days: "%{days} en %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "elke dag"
+    every_days: "elke %{count} dagen"
+    every_week: "elke %{days}"
+    every_weeks: "elke %{count} weken op %{days}"
+    every_month_date: "op dag %{day} van elke maand"
+    every_months_date: "op dag %{day} van elke %{count} maanden"
+    every_month_weekday: "elke %{week} %{weekday} van de maand"
+    every_months_weekday: "op de %{week} %{weekday} van elke %{count} maanden"
+    every_year_date: "elk jaar op %{date}"
+    every_year_weekday: "elk jaar op de %{week} %{weekday} van %{month}"
+    on_day: "Op dag %{day}"
+    on_weekday: "Op de %{week} %{weekday}"
+    on_date: "Op %{date}"
+    on_weekday_of: "Op de %{week} %{weekday} van %{month}"
+    series_until: "Vindt %{pattern} plaats van %{start} tot %{end}, vanaf %{date} tot %{until}"
+    series_no_end: "Vindt %{pattern} plaats van %{start} tot %{end}, vanaf %{date}"
+    series_all_day_until: "Vindt %{pattern} plaats, vanaf %{date} tot %{until}"
+    series_all_day_no_end: "Vindt %{pattern} plaats, vanaf %{date}"
 calendar:
   peek:
     all_day: Hele dag
