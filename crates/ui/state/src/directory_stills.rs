@@ -1,5 +1,5 @@
-//! The pickers' Teams stills, taken from [`Directory`](crate::data::Directory): one disk copy for every
-//! view that shows an emoji, and the engine, personal or demo path that downloads it.
+//! The pickers' Teams stills, taken from [`Directory`](crate::data::Directory): the same disk copy as the
+//! emoji in messages, downloaded once by the engine, personal or demo path.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,21 +13,39 @@ use crate::app_state::{AppEvent, AppState};
 
 /// Makes the emoji pictures of the pickers, reactions and quick bar come from `app`'s picture cache.
 pub fn install_still_source(app: &Entity<AppState>, cx: &mut App) {
-    let stills = DirectoryStills::new(app, cx);
+    let account = app.read(cx).account.clone();
+    // Opened on first use: reading the folder's index costs a directory listing.
+    let folder = std::cell::OnceCell::new();
+    let on_disk: OnDisk = Box::new(move |url| {
+        folder
+            .get_or_init(|| {
+                crate::backend::image_directory(&account).and_then(|directory| {
+                    store::ImageFileCache::open(&directory, crate::backend::IMAGE_CACHE_MAX_BYTES)
+                        .ok()
+                })
+            })
+            .as_ref()?
+            .path(url)
+    });
+    let stills = DirectoryStills::new(app, on_disk, cx);
     set_still_source(stills, cx);
 }
 
-/// The views waiting for each still, by URL. A URL in it has been asked for.
+/// Where the account keeps a downloaded picture on disk, by URL.
+type OnDisk = Box<dyn Fn(&str) -> Option<std::path::PathBuf>>;
+
+/// The views waiting for each still, by URL. A URL in it has been asked for, or was drawn before sign-in.
 type Waiting = Rc<RefCell<HashMap<String, Vec<EntityId>>>>;
 
 struct DirectoryStills {
     app: WeakEntity<AppState>,
     waiting: Waiting,
+    on_disk: OnDisk,
     _images: Subscription,
 }
 
 impl DirectoryStills {
-    fn new(app: &Entity<AppState>, cx: &mut App) -> Self {
+    fn new(app: &Entity<AppState>, on_disk: OnDisk, cx: &mut App) -> Self {
         let waiting = Waiting::default();
         let woken = waiting.clone();
         let images = cx.subscribe(app, move |app, event: &AppEvent, cx| match event {
@@ -36,14 +54,38 @@ impl DirectoryStills {
                     wake(&woken, key, cx);
                 }
             }
-            AppEvent::EngineReady | AppEvent::Refresh => settle(&app, &woken, cx),
+            AppEvent::EngineReady => settle(&app, &woken, true, cx),
+            AppEvent::Refresh => settle(&app, &woken, false, cx),
             _ => {}
         });
         Self {
             app: app.downgrade(),
             waiting,
+            on_disk,
             _images: images,
         }
+    }
+}
+
+impl DirectoryStills {
+    /// Nobody can download yet (offline, or sign-in still running): a picture saved by an earlier run is
+    /// drawn from disk, any other falls back. Its view is drawn again once the engine is up, to ask for it.
+    fn before_sign_in(&mut self, url: &str, view: EntityId, cx: &mut App) -> Still {
+        if let Some(path) = (self.on_disk)(url) {
+            let (app, url, found) = (self.app.clone(), url.to_owned(), path.clone());
+            cx.defer(move |cx| {
+                if let Some(app) = app.upgrade() {
+                    app.update(cx, |state, _| state.directory.set_image(&url, &found));
+                }
+            });
+            return Still::Ready(path);
+        }
+        let mut waiting = self.waiting.borrow_mut();
+        let views = waiting.entry(url.to_owned()).or_default();
+        if !views.contains(&view) {
+            views.push(view);
+        }
+        Still::Unavailable
     }
 }
 
@@ -52,12 +94,16 @@ impl StillSource for DirectoryStills {
         let Some(app) = self.app.upgrade() else {
             return Still::Unavailable;
         };
-        let directory = &app.read(cx).directory;
+        let state = app.read(cx);
+        let directory = &state.directory;
         if let Some(entry) = directory.image(url) {
             return Still::Ready(entry.path.clone());
         }
         if directory.image_in_cooldown(url) {
             return Still::Unavailable;
+        }
+        if !state.can_request_images() {
+            return self.before_sign_in(url, view, cx);
         }
         let mut waiting = self.waiting.borrow_mut();
         let first = !waiting.contains_key(url);
@@ -95,18 +141,20 @@ fn ask(app: &WeakEntity<AppState>, url: &str, waiting: &Waiting, cx: &mut App) {
     }
 }
 
-/// Some answers come without the picture's key: a prefetch that failed only refreshes, and a request made
-/// before the engine was up was dropped. Redraws the views of every still settled since, or never taken,
-/// so they draw it, fall back, or ask again.
-fn settle(app: &Entity<AppState>, waiting: &Waiting, cx: &mut App) {
-    let directory = &app.read(cx).directory;
+/// Some answers come without the picture's key: a prefetch that failed only refreshes, and a still drawn
+/// before sign-in was never asked for. Redraws the views of every still settled since, or not asked for
+/// while someone can now take the request, so they draw it, fall back, or ask.
+fn settle(app: &Entity<AppState>, waiting: &Waiting, engine_ready: bool, cx: &mut App) {
+    let state = app.read(cx);
+    let directory = &state.directory;
+    let can_ask = engine_ready || state.can_request_images();
     let settled: Vec<String> = waiting
         .borrow()
         .keys()
         .filter(|url| {
             directory.image(url).is_some()
                 || directory.image_in_cooldown(url)
-                || !directory.images_requested.contains(*url)
+                || (can_ask && !directory.images_requested.contains(*url))
         })
         .cloned()
         .collect();
@@ -134,19 +182,42 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::Store;
 
-    use super::DirectoryStills;
+    use super::{DirectoryStills, OnDisk};
     use crate::app_state::{AppEvent, AppState, Mode};
 
-    /// The demo leaves `demo_downloads` off: it never touches the network, and a Teams still it is
-    /// asked for fails at once.
-    fn demo(cx: &mut TestAppContext) -> Entity<AppState> {
+    fn state(mode: Mode, cx: &mut TestAppContext) -> Entity<AppState> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
+        cx.new(|_| AppState::new(store, mode))
+    }
+
+    /// The demo downloads with nobody signed in. Tests leave `demo_downloads` off, so it never touches the
+    /// network and refuses every Teams still at once.
+    fn demo(cx: &mut TestAppContext) -> Entity<AppState> {
         let mode = Mode {
             demo: true,
             ..Default::default()
         };
-        cx.new(|_| AppState::new(store, mode))
+        state(mode, cx)
+    }
+
+    /// A signed-in account before its engine is up: nobody can download yet.
+    fn before_the_engine(cx: &mut TestAppContext) -> Entity<AppState> {
+        state(Mode::default(), cx)
+    }
+
+    /// The account's picture folder, holding `saved` (URL and file).
+    fn folder(saved: Option<(String, PathBuf)>) -> OnDisk {
+        Box::new(move |url| {
+            saved
+                .as_ref()
+                .filter(|(key, _)| key == url)
+                .map(|(_, path)| path.clone())
+        })
+    }
+
+    fn stills(app: &Entity<AppState>, cx: &mut TestAppContext) -> DirectoryStills {
+        cx.update(|cx| DirectoryStills::new(app, folder(None), cx))
     }
 
     fn teams_still(name: &str) -> String {
@@ -175,8 +246,8 @@ mod tests {
         let path = PathBuf::from("/cache/images/smile.png");
         app.update(cx, |state, _| state.directory.set_image(&url, &path));
         let (view, _) = probe(cx);
+        let mut stills = stills(&app, cx);
         cx.update(|cx| {
-            let mut stills = DirectoryStills::new(&app, cx);
             assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Ready(path));
         });
     }
@@ -187,11 +258,16 @@ mod tests {
         let url = teams_still("heart");
         let (first, first_redraws) = probe(cx);
         let (second, second_redraws) = probe(cx);
-        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        let mut stills = stills(&app, cx);
         cx.update(|cx| {
             assert_eq!(stills.still(&url, first.entity_id(), cx), Still::Pending);
             assert_eq!(stills.still(&url, second.entity_id(), cx), Still::Pending);
             assert_eq!(stills.still(&url, first.entity_id(), cx), Still::Pending);
+            // Before the deferred request runs: one entry, so asked for once, each view listed once.
+            assert_eq!(
+                stills.waiting.borrow().get(&url),
+                Some(&vec![first.entity_id(), second.entity_id()])
+            );
         });
         cx.run_until_parked();
         assert_eq!((first_redraws.get(), second_redraws.get()), (1, 1));
@@ -202,7 +278,7 @@ mod tests {
         let app = demo(cx);
         let url = teams_still("laugh");
         let (view, redraws) = probe(cx);
-        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        let mut stills = stills(&app, cx);
         cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Pending));
         cx.run_until_parked();
         assert_eq!(redraws.get(), 1);
@@ -216,7 +292,7 @@ mod tests {
         let (arriving, other) = ("https://example.test/a.png", "https://example.test/b.png");
         let (view, redraws) = probe(cx);
         let (other_view, other_redraws) = probe(cx);
-        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        let mut stills = stills(&app, cx);
         cx.update(|cx| {
             assert_eq!(stills.still(arriving, view.entity_id(), cx), Still::Pending);
             assert_eq!(
@@ -237,7 +313,7 @@ mod tests {
     fn a_dropped_app_gives_no_still(cx: &mut TestAppContext) {
         let app = demo(cx);
         let (view, _) = probe(cx);
-        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        let mut stills = stills(&app, cx);
         drop(app);
         cx.run_until_parked();
         cx.update(|cx| {
@@ -248,38 +324,67 @@ mod tests {
         });
     }
 
-    /// A signed-in account before its engine is up: nothing downloads yet.
-    fn before_the_engine(cx: &mut TestAppContext) -> Entity<AppState> {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        cx.new(|_| AppState::new(store, Mode::default()))
+    #[gpui_kit::test]
+    fn before_the_engine_a_saved_still_is_drawn_from_disk(cx: &mut TestAppContext) {
+        let app = before_the_engine(cx);
+        let url = teams_still("like");
+        let path = PathBuf::from("/data/images/like.png");
+        let (view, _) = probe(cx);
+        let mut stills = cx
+            .update(|cx| DirectoryStills::new(&app, folder(Some((url.clone(), path.clone()))), cx));
+        cx.update(|cx| {
+            assert_eq!(
+                stills.still(&url, view.entity_id(), cx),
+                Still::Ready(path.clone())
+            )
+        });
+        cx.run_until_parked();
+        let learned = app.read_with(cx, |state, _| {
+            state.directory.image(&url).map(|entry| entry.path.clone())
+        });
+        assert_eq!(
+            learned,
+            Some(path),
+            "the cache learns it, so it is not looked up again"
+        );
     }
 
     #[gpui_kit::test]
-    fn a_still_asked_for_before_the_engine_is_asked_for_again_when_it_is_ready(
+    fn before_the_engine_a_missing_still_falls_back_until_the_engine_is_ready(
         cx: &mut TestAppContext,
     ) {
         let app = before_the_engine(cx);
         let url = teams_still("like");
         let (view, redraws) = probe(cx);
-        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
-        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Pending));
+        let mut stills = stills(&app, cx);
+        cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Unavailable));
         cx.run_until_parked();
-        assert_eq!(redraws.get(), 0, "nobody took the request yet");
+        app.update(cx, |state, cx| state.changed(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            redraws.get(),
+            0,
+            "a refresh before the engine changes nothing for it"
+        );
         app.update(cx, |_, cx| cx.emit(AppEvent::EngineReady));
         cx.run_until_parked();
-        assert_eq!(redraws.get(), 1);
+        assert_eq!(redraws.get(), 1, "drawn again, to ask the engine");
     }
 
     #[gpui_kit::test]
     fn a_still_that_failed_elsewhere_lets_the_waiting_view_fall_back(cx: &mut TestAppContext) {
-        let app = before_the_engine(cx);
+        let app = demo(cx);
         let url = teams_still("clap");
+        // A prefetch of the same picture is on its way, so this request joins it.
+        app.update(cx, |state, _| {
+            state.directory.images_requested.insert(url.clone());
+        });
         let (view, redraws) = probe(cx);
-        let mut stills = cx.update(|cx| DirectoryStills::new(&app, cx));
+        let mut stills = stills(&app, cx);
         cx.update(|cx| assert_eq!(stills.still(&url, view.entity_id(), cx), Still::Pending));
         cx.run_until_parked();
-        // A prefetch of the same picture failed: it says so with a refresh, not with the picture's key.
+        assert_eq!(redraws.get(), 0);
+        // The prefetch failed: it says so with a refresh, not with the picture's key.
         app.update(cx, |state, cx| {
             state.directory.mark_image_failed(&url);
             state.changed(cx);

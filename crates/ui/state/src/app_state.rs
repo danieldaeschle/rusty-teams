@@ -1353,6 +1353,12 @@ impl AppState {
         .detach();
     }
 
+    /// Whether [`Self::request_images`] has anyone to download with now: the engine, a personal
+    /// session or the demo. Before sign-in finishes it drops what it is asked for.
+    pub fn can_request_images(&self) -> bool {
+        self.engine.is_some() || self.mode.demo || self.personal_session.is_some()
+    }
+
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         self.request_images_by(images, data::fetch_image, cx);
     }

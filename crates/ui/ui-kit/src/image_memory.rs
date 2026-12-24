@@ -27,7 +27,9 @@ pub fn bounded(source: impl Into<ImageSource>) -> ImageSource {
     }
 }
 
-/// The [`bounded`] image of a file, for code that paints by hand: the same cache entry as `img(bounded(path))`.
+/// The [`bounded`] image of a file, for code that paints by hand: the same cache entry as `img(bounded(path))`,
+/// so a picture drawn both ways is decoded once. Inline images in message text ([`paint_inline_image`](crate::render::paint_inline_image))
+/// still decode through GPUI's own asset cache.
 pub fn bounded_path(
     path: &Path,
     window: &mut Window,
