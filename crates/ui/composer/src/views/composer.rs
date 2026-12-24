@@ -517,7 +517,7 @@ impl Composer {
         }
     }
 
-    fn close_popup(&mut self) {
+    pub fn close_popup(&mut self) {
         self.close_mention_popup();
         self.emoji_popup = None;
         self.slash_popup = None;

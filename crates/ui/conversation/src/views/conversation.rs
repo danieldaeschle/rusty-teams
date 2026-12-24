@@ -340,9 +340,10 @@ pub struct ConversationView {
     composer: Entity<Composer>,
     subject: Entity<InputState>,
     new_post_open: bool,
-    reply_composer: Option<Entity<Composer>>,
-    reply_root: Option<String>,
-    reply_drafts: HashMap<String, Outgoing>,
+    reply_editor: Option<(feed::PostKey, feed::ReplyEditor)>,
+    kept_replies: HashMap<feed::PostKey, feed::ReplyEditor>,
+    /// The post whose reply was open when the user left, for each conversation.
+    left_replies: HashMap<String, String>,
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
@@ -1067,9 +1068,9 @@ impl ConversationView {
             composer,
             subject,
             new_post_open: false,
-            reply_composer: None,
-            reply_root: None,
-            reply_drafts: HashMap::new(),
+            reply_editor: None,
+            kept_replies: HashMap::new(),
+            left_replies: HashMap::new(),
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
@@ -2133,7 +2134,10 @@ impl Render for ConversationView {
             app: self.app.clone(),
             highlight: self.highlight.clone(),
             drafting,
-            reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
+            reply_editor: self
+                .reply_root()
+                .cloned()
+                .zip(self.reply_composer().cloned()),
             timeline: self.timeline_bounds.clone(),
             post_message_bounds: self.post_message_bounds.clone(),
             agent_runs: self.agent_runs.clone(),

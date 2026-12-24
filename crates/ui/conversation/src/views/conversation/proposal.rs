@@ -388,10 +388,11 @@ impl ConversationView {
         let composer = if self.in_feed()
             && let Some(root) = &root
         {
-            if self.reply_root.as_ref() != Some(root) && self.reply_drafts.contains_key(root) {
+            if self.has_kept_reply(root) {
                 return Err(tr("proposal.composer_busy"));
             }
-            self.reply_composer.as_ref()
+            self.reply_composer()
+                .filter(|_| self.reply_root() == Some(root))
         } else {
             Some(&self.composer)
         };
@@ -475,7 +476,7 @@ impl ConversationView {
             self.open_new_post(window, cx);
             self.restore_subject(subject, window, cx);
         }
-        let composer = match self.reply_composer.clone() {
+        let composer = match self.reply_composer().cloned() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
