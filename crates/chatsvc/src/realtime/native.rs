@@ -210,6 +210,7 @@ fn classify(resource_type: &str, message_type: &str) -> &'static str {
         }
         "MessageUpdate" => "message_update",
         "ThreadUpdate" => "thread_update",
+        "NewDraft" | "UpdateDraft" | "DeleteDraft" => "drafts_changed",
         _ => "other",
     }
 }

@@ -630,6 +630,7 @@ impl SidebarView {
                     | AppEvent::Directory
                     | AppEvent::Typing
                     | AppEvent::LocalPreviews
+                    | AppEvent::StoredDrafts
                     | AppEvent::Saved
                     | AppEvent::Pins(_)
                     | AppEvent::Refresh

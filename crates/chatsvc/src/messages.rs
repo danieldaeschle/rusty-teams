@@ -379,7 +379,7 @@ fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;
 
 /// Teams web: two random `uint32` as decimal strings, joined and cut to 19 characters.
-pub(crate) fn new_client_message_id() -> String {
+pub fn new_client_message_id() -> String {
     let random = uuid::Uuid::new_v4().as_u128();
     let first = (random >> 96) as u32;
     let second = (random >> 64) as u32;
