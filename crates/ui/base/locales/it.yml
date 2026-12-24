@@ -60,6 +60,7 @@ search_page:
   more_channels: "Altri canali"
   more_files: "Altri file"
   more_group_chats: "Altre chat di gruppo"
+  more_meetings: "Altre riunioni"
   more_messages: "Altri messaggi"
   more_people: "Altre persone"
   no_results: "Impossibile trovare risultati per '%{term}'"
@@ -1877,6 +1878,7 @@ conversation:
     load_post_failed: "Impossibile caricare il post: %{error}"
     load_replies_failed: "Impossibile caricare tutte le risposte: %{error}"
     message_not_found: Impossibile trovare il messaggio
+    chat_or_channel_not_found: "Impossibile trovare la chat o il canale"
     link_unreadable: Questo link non apre un messaggio di Teams
     link_other_org: "Il messaggio è in %{name}. Passa a %{name} e apri di nuovo il link"
     no_access: Nessun accesso a questa chat
@@ -2836,6 +2838,7 @@ switcher:
   group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
   group_files: "File"
   group_group_chats: "Chat di gruppo"
+  group_meetings: "Riunioni"
   group_people: Persone
   group_recent_messages: "Messaggi recenti"
   group_suggestions: "Suggerimenti"

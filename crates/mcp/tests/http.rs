@@ -6,10 +6,10 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
     Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
-    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft,
-    MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability,
-    QuoteInfo, ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn,
+    FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee,
+    MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome,
+    PersonAvailability, QuoteInfo, ReactionInfo, SavedFile, ServerHandle, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -38,6 +38,10 @@ const HIDDEN_MEETING_CHAT: &str = "19:meeting_hidden@thread.v2";
 const NEW_MEETING_CHAT: &str = "19:meeting_new@thread.v2";
 const RICH_MESSAGE: &str = "m5";
 const RICH_IMAGE: &str = "0-1a2b3c4d";
+const RICH_FILE: &str = "F1";
+/// The text of the rich message once its sender took everything out of it.
+const WITHDRAWN: &str = "withdrawn";
+const RICH_PICTURE_FILE: &str = "F2";
 const PIXEL_PNG: [u8; 67] = [
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
@@ -57,7 +61,12 @@ struct FakeSource {
     older_pages: OlderPages,
     /// The longest calendar interval the fake serves; longer reads fail.
     calendar_limit: Option<chrono::Duration>,
+    files: tempfile::TempDir,
+    /// Runs while a file downloads, once.
+    during_download: DuringDownload,
 }
+
+type DuringDownload = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl TeamsSource for FakeSource {
     fn store(&self) -> Result<Arc<Store>, SourceError> {
@@ -70,7 +79,7 @@ impl TeamsSource for FakeSource {
 
     fn message_extras(&self, message: &MessageRecord, _my_user_id: Option<&str>) -> MessageExtras {
         let text = store::plain_text(&message.body_html);
-        if message.message_id != RICH_MESSAGE {
+        if message.message_id != RICH_MESSAGE || text == WITHDRAWN {
             return MessageExtras {
                 text,
                 ..MessageExtras::default()
@@ -92,12 +101,22 @@ impl TeamsSource for FakeSource {
                 name: "Bob Sample".to_owned(),
                 user_id: Some("user-bob".to_owned()),
             }],
-            files: vec![FileInfo {
-                name: "Plan.docx".to_owned(),
-                size: None,
-                file_type: Some("word".to_owned()),
-                link: "https://example.sharepoint.com/Plan.docx".to_owned(),
-            }],
+            files: vec![
+                FileInfo {
+                    file_id: Some(RICH_FILE.to_owned()),
+                    name: "Plan.docx".to_owned(),
+                    size: None,
+                    file_type: Some("word".to_owned()),
+                    link: "https://example.sharepoint.com/Plan.docx".to_owned(),
+                },
+                FileInfo {
+                    file_id: Some(RICH_PICTURE_FILE.to_owned()),
+                    name: "cat.png".to_owned(),
+                    size: None,
+                    file_type: Some("image".to_owned()),
+                    link: "https://example.sharepoint.com/cat.png".to_owned(),
+                },
+            ],
             quote: Some(QuoteInfo {
                 message_id: "m1".to_owned(),
                 sender: Some("Ada Example".to_owned()),
@@ -133,6 +152,36 @@ impl TeamsSource for FakeSource {
                 alt: Some("dancing cat".to_owned()),
                 width: 1,
                 height: 1,
+            })
+        })
+    }
+
+    fn file<'a>(
+        &'a self,
+        _message: &'a MessageRecord,
+        file_id: &'a str,
+        _max_edge: u32,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async move {
+            if let Some(change) = self.during_download.lock().unwrap().take() {
+                change();
+            }
+            let picture = file_id == RICH_PICTURE_FILE;
+            let path = self
+                .files
+                .path()
+                .join(if picture { "cat.png" } else { "Plan.docx" });
+            std::fs::write(&path, b"budget").unwrap();
+            Ok(SavedFile {
+                path,
+                size: 6,
+                text: (!picture).then(|| "budget".to_owned()),
+                picture: picture.then(|| FilePicture {
+                    bytes: PIXEL_PNG.to_vec(),
+                    mime_type: "image/png".to_owned(),
+                    width: 1,
+                    height: 1,
+                }),
             })
         })
     }
@@ -426,6 +475,7 @@ struct Harness {
     older_pages: OlderPages,
     hub: Arc<AgentHub>,
     server: ServerHandle,
+    during_download: DuringDownload,
 }
 
 impl Harness {
@@ -473,12 +523,15 @@ impl Harness {
         let (ui, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), policy, ui);
         let older_pages = OlderPages::default();
+        let during_download = DuringDownload::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
                 store: store.clone(),
                 older_pages: older_pages.clone(),
                 calendar_limit,
+                files: tempfile::tempdir().unwrap(),
+                during_download: during_download.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -490,6 +543,7 @@ impl Harness {
             older_pages,
             hub,
             server,
+            during_download,
         }
     }
 
@@ -778,7 +832,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
+async fn lists_all_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -819,6 +873,7 @@ async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
             "delete_message",
             "edit_message",
             "find_availability",
+            "get_file",
             "get_image",
             "get_transcript",
             "list_channels",
@@ -1855,6 +1910,8 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             store,
             older_pages: OlderPages::default(),
             calendar_limit: None,
+            files: tempfile::tempdir().unwrap(),
+            during_download: DuringDownload::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2380,6 +2437,7 @@ async fn read_messages_adds_rich_fields_only_where_present() {
     );
     assert_eq!(rich["files"][0]["name"], "Plan.docx");
     assert_eq!(rich["files"][0]["type"], "word");
+    assert_eq!(rich["files"][0]["file_id"], RICH_FILE);
     assert_eq!(rich["quote"]["message_id"], "m1");
     assert_eq!(rich["forwarded"][0]["sender"], "Cleo Example");
     assert_eq!(rich["forwarded"][0]["text"], "original words");
@@ -2493,6 +2551,120 @@ async fn get_image_refuses_foreign_hidden_and_unknown_targets() {
     .await;
     assert!(is_error);
     assert!(text.contains("unknown image_id"), "{text}");
+}
+
+#[tokio::test]
+async fn get_file_returns_the_path_and_the_content_that_fits() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let file = |file_id: &str| json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": file_id});
+    let result = call_raw(&client, "get_file", file(RICH_FILE)).await;
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(result.content.len(), 1);
+    let saved = json_of(&result.content[0].as_text().unwrap().text);
+    let path = std::path::Path::new(saved["path"].as_str().unwrap());
+    assert!(path.is_absolute());
+    assert_eq!(std::fs::read(path).unwrap(), b"budget");
+    assert_eq!(saved["name"], "Plan.docx");
+    assert_eq!(saved["size"], 6);
+    assert_eq!(saved["type"], "word");
+    assert_eq!(saved["text"], "budget");
+
+    let result = call_raw(&client, "get_file", file(RICH_PICTURE_FILE)).await;
+    let image = result.content[0].as_image().unwrap();
+    assert_eq!(image.mime_type, "image/png");
+    assert_eq!(STANDARD.decode(&image.data).unwrap(), PIXEL_PNG);
+    let saved = json_of(&result.content[1].as_text().unwrap().text);
+    assert_eq!(saved["name"], "cat.png");
+    assert_eq!(saved["width"], 1);
+    assert!(saved.get("text").is_none());
+}
+
+#[tokio::test]
+async fn get_file_refuses_foreign_hidden_deleted_and_unknown_targets() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let link = "https://example.sharepoint.com/Plan.docx";
+    for (conversation_id, message_id, file_id, expected) in [
+        (HIDDEN_CHAT, "m3", RICH_FILE, "not allowed"),
+        (HIDDEN_CHAT, RICH_MESSAGE, RICH_FILE, "not allowed"),
+        (ALLOWED_CHAT, "m3", RICH_FILE, "unknown message_id"),
+        (ALLOWED_CHAT, "m1", RICH_FILE, "unknown file_id"),
+        (ALLOWED_CHAT, RICH_MESSAGE, "F9", "unknown file_id"),
+        (ALLOWED_CHAT, RICH_MESSAGE, link, "unknown file_id"),
+    ] {
+        let (is_error, text) = call(
+            &client,
+            "get_file",
+            json!({"conversation_id": conversation_id, "message_id": message_id, "file_id": file_id}),
+        )
+        .await;
+        assert!(is_error);
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+
+    change_message(&harness.store, RICH_MESSAGE, |message| {
+        message.deleted = true;
+    });
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("unknown message_id"), "{text}");
+}
+
+fn change_message(store: &Store, message_id: &str, change: impl FnOnce(&mut MessageRecord)) {
+    let mut message = store
+        .messages_by_id(ALLOWED_CHAT, &[message_id.to_owned()])
+        .unwrap()
+        .remove(message_id)
+        .unwrap();
+    change(&mut message);
+    store.upsert_messages(&[message]).unwrap();
+}
+
+#[tokio::test]
+async fn get_file_gives_nothing_when_access_ends_during_the_download() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let hub = harness.hub.clone();
+    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(BTreeSet::new()),
+            ..hub.saved_policy()
+        });
+    }));
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("not allowed"), "{text}");
+}
+
+#[tokio::test]
+async fn get_file_gives_nothing_when_the_file_is_removed_during_the_download() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let store = harness.store.clone();
+    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+        change_message(&store, RICH_MESSAGE, |message| {
+            message.body_html = WITHDRAWN.to_owned();
+        });
+    }));
+    let (is_error, text) = call(
+        &client,
+        "get_file",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "file_id": RICH_FILE}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("unknown file_id"), "{text}");
 }
 
 fn since_start_of_seed() -> Value {

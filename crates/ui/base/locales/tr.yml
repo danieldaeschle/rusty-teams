@@ -60,6 +60,7 @@ search_page:
   more_channels: "Diğer kanallar"
   more_files: "Diğer dosyalar"
   more_group_chats: "Diğer grup sohbetleri"
+  more_meetings: "Daha fazla toplantı"
   more_messages: "Diğer iletiler"
   more_people: "Diğer kişiler"
   no_results: "'%{term}' için hiçbir sonuç bulunamadı"
@@ -1877,6 +1878,7 @@ conversation:
     load_post_failed: "Gönderi yüklenemedi: %{error}"
     load_replies_failed: "Tüm yanıtlar yüklenemedi: %{error}"
     message_not_found: İleti bulunamadı
+    chat_or_channel_not_found: "Sohbet veya kanal bulunamadı"
     link_unreadable: Bu bağlantı bir Teams iletisi açmaz
     link_other_org: "Bu ileti %{name} içinde. %{name} kuruluşuna geçin ve bağlantıyı yeniden açın"
     no_access: Bu sohbete erişim yok
@@ -2836,6 +2838,7 @@ switcher:
   group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_files: "Dosyalar"
   group_group_chats: "Grup sohbetleri"
+  group_meetings: "Toplantılar"
   group_people: Kişiler
   group_recent_messages: "Son mesajlar"
   group_suggestions: "Öneriler"

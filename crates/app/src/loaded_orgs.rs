@@ -12,7 +12,7 @@ use store::Store;
 use store::account::Account;
 
 use crate::account_session::{self, SessionEvents};
-use crate::app_state::{AppEvent, AppHandle, AppState, Mode};
+use crate::app_state::{AppEvent, AppHandle, AppState, Mode, selection_for_or_store};
 use crate::backend::OpenOrg;
 use crate::org_actions::OrgRequest;
 use crate::views::shell::{AppShell, OpenTarget, Startup};
@@ -103,6 +103,8 @@ pub struct LoadedOrgs {
 pub enum LoadedOrgsEvent {
     /// The window shows another org, or should open `open` in the one it shows.
     Shown { open: Option<OpenTarget> },
+    /// A second process asked for this chat or channel; the window shows its org already.
+    Open(OpenTarget),
     /// A guest org was stopped; its views go.
     Closed(Entity<AppState>),
 }
@@ -186,6 +188,7 @@ impl LoadedOrgs {
                 org,
                 open_conversation,
             }) => self.show(org, open_conversation.clone(), cx),
+            AppEvent::Org(OrgRequest::Open(target)) => self.open(target, cx),
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
             AppEvent::Org(OrgRequest::Gone(tenant_id)) => self.leave_gone(tenant_id, cx),
             AppEvent::Org(OrgRequest::HangUpElsewhere) => {
@@ -222,6 +225,28 @@ impl LoadedOrgs {
         // looked up in the home org.
         let open_conversation = open_conversation.filter(|_| !org.guest || target != self.home);
         self.show_state(target, open_conversation.map(OpenTarget::Conversation), cx);
+    }
+
+    /// A target no loaded org knows waits in the shown one.
+    fn open(&mut self, target: &OpenTarget, cx: &mut Context<Self>) {
+        if let Some(org) = self.org_with(target, cx).filter(|org| *org != self.shown) {
+            self.show_state(org, None, cx);
+        }
+        cx.emit(LoadedOrgsEvent::Open(target.clone()));
+    }
+
+    /// The org whose cache holds the conversation, the shown one first: every org has its own notes
+    /// chat under the same id.
+    fn org_with(&self, target: &OpenTarget, cx: &App) -> Option<Entity<AppState>> {
+        let OpenTarget::Conversation(id) = target else {
+            return None;
+        };
+        std::iter::once(self.shown.clone())
+            .chain(self.states())
+            .find(|org| {
+                let state = org.read(cx);
+                selection_for_or_store(&state.sidebar, &state.store, id).is_some()
+            })
     }
 
     fn show_state(
@@ -571,9 +596,20 @@ impl MainRoot {
                     }
                 };
                 self.shown = shell;
+                self.drop_open_requests_behind(cx);
                 cx.notify();
             }
+            LoadedOrgsEvent::Open(target) => self
+                .shown
+                .update(cx, |shell, cx| shell.open_requested(target.clone(), cx)),
             LoadedOrgsEvent::Closed(state) => self.shells.retain(|(known, _)| known != state),
+        }
+    }
+
+    /// A chat asked for in an org the user left must not open there unseen.
+    fn drop_open_requests_behind(&self, cx: &mut Context<Self>) {
+        for (_, shell) in self.shells.iter().filter(|(_, shell)| *shell != self.shown) {
+            shell.update(cx, |shell, _| shell.drop_open_request());
         }
     }
 
@@ -603,6 +639,9 @@ impl Render for MainRoot {
         div().size_full().child(self.shown.clone())
     }
 }
+
+#[cfg(test)]
+mod open_tests;
 
 #[cfg(test)]
 mod tests {
