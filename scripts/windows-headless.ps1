@@ -72,15 +72,22 @@ public static class Headless {
     }
 
     public static int Start(string program, string arguments) {
-        // Kept open: the desktop goes away with its last handle, and the new process takes one only once it starts.
+        // The desktop goes away with its last user, also while an app restarts itself. A second one
+        // waiting for the same signal ends at once.
+        string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        Launch(system + "\\waitfor.exe", "/t 14400 " + DesktopName, 0x08000000);
+        return Launch(program, arguments, 0);
+    }
+
+    static int Launch(string program, string arguments, uint flags) {
         Desktop();
         StartupInfo startup = new StartupInfo();
         startup.cb = Marshal.SizeOf(startup);
         startup.desktop = "WinSta0\\" + DesktopName;
         ProcessInfo process;
         StringBuilder line = new StringBuilder("\"" + program + "\" " + arguments);
-        if (!CreateProcessW(program, line, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref startup, out process)) throw new Win32Exception();
-        Thread.Sleep(3000);
+        if (!CreateProcessW(program, line, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, null, ref startup, out process)) throw new Win32Exception();
+        Thread.Sleep(1500);
         return process.processId;
     }
 
