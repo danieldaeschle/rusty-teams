@@ -326,40 +326,63 @@ const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
 /// temporary file renamed into place like `copy_file` does for the binary. A
 /// failed or interrupted write leaves the previous entry intact instead of a
 /// truncated one, and an edit another writer made before the re-check below is
-/// detected and left untouched; the window between the re-check and the rename
-/// itself is one syscall and is not closable without writers that cooperate.
-/// The temporary file is created with `create_new` under this process's id, so
-/// it never clobbers or follows a file another writer left behind, and only the
-/// files this call created are cleaned up; a leftover file colliding with this
-/// pid only skips this start's migration, which the next start retries.
-/// Returns true when it replaced the entry.
+/// detected and left untouched. Two residual windows are accepted and documented
+/// here: between the metadata/read pair of the re-check, and between the
+/// re-check and the rename (one syscall each); closing them needs writers that
+/// cooperate. The temporary file is created with `create_new` under a per-attempt
+/// name (pid + nonce), so it never clobbers or follows a file another writer left
+/// behind and a leftover file cannot block a later start; only the files this
+/// call created are cleaned up. The permission copy is required: if it fails the
+/// migration aborts and retries on the next start rather than installing default
+/// bits over a restrictive entry. Returns true when it replaced the entry.
 fn replace_entry_if_unchanged(path: &Path, expected: &str, fresh: &str) -> bool {
-    let partial = path.with_extension(format!("partial-{}", std::process::id()));
+    replace_entry_at(path, &partial_path(path), expected, fresh)
+}
+
+/// The temporary file for one attempt: same directory as the entry (the rename
+/// must stay on one file system), named with this process's id plus a nanosecond
+/// nonce so a leftover file from a killed attempt cannot collide with a later
+/// start that reuses the pid.
+fn partial_path(path: &Path) -> PathBuf {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    path.with_extension(format!("partial-{}-{nonce}", std::process::id()))
+}
+
+fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) -> bool {
     let Ok(mut file) = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&partial)
+        .open(partial)
     else {
         // Not created by this call: leave whatever is there alone.
         return false;
     };
     if file.write_all(fresh.as_bytes()).is_err() {
-        let _ = fs::remove_file(&partial);
+        let _ = fs::remove_file(partial);
         return false;
     }
-    // Best effort: keep the entry's permission bits across the rename.
-    if let Ok(metadata) = fs::metadata(path) {
-        let _ = fs::set_permissions(&partial, metadata.permissions());
+    // Keep the entry's permission bits across the rename; if the copy fails the
+    // migration aborts and retries on the next start rather than installing
+    // default bits over a restrictive entry.
+    let Ok(metadata) = fs::metadata(path) else {
+        let _ = fs::remove_file(partial);
+        return false;
+    };
+    if fs::set_permissions(partial, metadata.permissions()).is_err() {
+        let _ = fs::remove_file(partial);
+        return false;
     }
     let unchanged = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
         && fs::read_to_string(path).is_ok_and(|now| now == expected);
     if !unchanged {
-        let _ = fs::remove_file(&partial);
+        let _ = fs::remove_file(partial);
         return false;
     }
-    fs::rename(&partial, path)
+    fs::rename(partial, path)
         .inspect_err(|_| {
-            let _ = fs::remove_file(&partial);
+            let _ = fs::remove_file(partial);
         })
         .is_ok()
 }
@@ -806,37 +829,49 @@ mod tests {
         let previous = fresh.replacen("StartupNotify=false\n", "", 1);
         fs::create_dir_all(layout.applications_dir()).unwrap();
         fs::write(layout.desktop_file(), &previous).unwrap();
-        // A leftover temporary file colliding with this pid: create_new refuses
-        // to clobber it, so the migration skips this start and both files stay
-        // byte-identical.
-        let partial = layout
-            .desktop_file()
-            .with_extension(format!("partial-{}", std::process::id()));
+        // A leftover temporary file at the attempt's path: create_new refuses
+        // to clobber it, so the attempt aborts and both files stay byte-identical.
+        let partial = layout.desktop_file().with_extension("partial-test");
         fs::write(&partial, "someone else's file").unwrap();
 
-        assert!(!migrate_desktop_entry(&layout, &executable));
+        assert!(!replace_entry_at(
+            &layout.desktop_file(),
+            &partial,
+            &previous,
+            &fresh
+        ));
         assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), previous);
         assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
 
-        // A skipped attempt can be retried: with the way clear it migrates.
+        // A skipped attempt can be retried: the real migration runs end to end
+        // and leaves no temporary file behind (the per-attempt name is not
+        // predictable, so the directory is scanned for leftovers).
         fs::remove_file(&partial).unwrap();
         assert!(migrate_desktop_entry(&layout, &executable));
         assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
-        assert!(!partial.exists());
+        let leftovers: Vec<_> = fs::read_dir(layout.applications_dir())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".partial-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "leftover temporary files: {leftovers:?}"
+        );
     }
 
     #[test]
     fn an_edit_made_after_the_first_check_is_not_overwritten() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("rusty-teams.desktop");
-        let partial = path.with_extension(format!("partial-{}", std::process::id()));
+        let partial = home.path().join("rusty-teams.partial-test");
         let previous = "[Desktop Entry]\nExec=/old\n";
         let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
         // Another writer saved the entry after the first byte-match check.
         let edited = "[Desktop Entry]\nExec=/usr/bin/other\n";
         fs::write(&path, edited).unwrap();
 
-        assert!(!replace_entry_if_unchanged(&path, previous, fresh));
+        assert!(!replace_entry_at(&path, &partial, previous, fresh));
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         assert!(!partial.exists());
 
@@ -845,7 +880,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         fs::write(&path, previous).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(replace_entry_if_unchanged(&path, previous, fresh));
+        assert!(replace_entry_at(&path, &partial, previous, fresh));
         assert_eq!(fs::read_to_string(&path).unwrap(), fresh);
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -858,7 +893,7 @@ mod tests {
     fn a_symlink_appearing_before_the_rename_is_not_replaced() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("rusty-teams.desktop");
-        let partial = path.with_extension(format!("partial-{}", std::process::id()));
+        let partial = home.path().join("rusty-teams.partial-test");
         let previous = "[Desktop Entry]\nExec=/old\n";
         let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
         // The entry was swapped for a symlink whose referent holds the expected
@@ -867,7 +902,7 @@ mod tests {
         fs::write(&referent, previous).unwrap();
         std::os::unix::fs::symlink(&referent, &path).unwrap();
 
-        assert!(!replace_entry_if_unchanged(&path, previous, fresh));
+        assert!(!replace_entry_at(&path, &partial, previous, fresh));
         assert!(
             fs::symlink_metadata(&path)
                 .unwrap()
