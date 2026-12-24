@@ -12,6 +12,7 @@ use crate::data::Directory;
 use crate::emoji::Suggestion;
 use crate::emoticons;
 use crate::theme::{self, ElevatedSurface as _};
+use app_ui_kit::emoji::fluent;
 
 pub const LIMIT: usize = 40;
 const WIDTH: f32 = 300.;
@@ -127,6 +128,32 @@ pub fn custom_image(key: &str, directory: &Directory, size: f32) -> AnyElement {
     }
 }
 
+/// The emoji as the sent message shows it: the picture of Teams, else the one the app brings, else
+/// the glyph, also while the picture loads.
+pub fn glyph_image(glyph: &str, size: f32, directory: &Directory) -> AnyElement {
+    let of_teams = emoticons::still_image_url(glyph)
+        .and_then(|url| directory.image(&url))
+        .map(|image| bounded(image.path.clone()));
+    let bundled = || {
+        let path = fluent::picture_path(glyph)?;
+        Some(ImageSource::Resource(Resource::Embedded(path.into())))
+    };
+    match of_teams.or_else(bundled) {
+        Some(source) => img(source)
+            .size(px(size))
+            .flex_none()
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => div()
+            .flex_none()
+            .text_size(px(size * 0.8))
+            .line_height(px(size))
+            .font_family(theme::EMOJI_FONT_FAMILY)
+            .child(emoticons::emoji_presentation(glyph))
+            .into_any_element(),
+    }
+}
+
 fn row(
     index: usize,
     found: &Suggestion,
@@ -140,15 +167,11 @@ fn row(
             found.alias,
             &found.highlight,
             found.recent,
-            div()
-                .text_size(px(20.))
-                .line_height(px(ROW_HEIGHT))
-                .font_family(theme::EMOJI_FONT_FAMILY)
-                .child(emoticons::emoji_presentation(&emoticons::with_tone(
-                    found.glyph,
-                    skin_tone,
-                )))
-                .into_any_element(),
+            glyph_image(
+                &emoticons::with_tone(found.glyph, skin_tone),
+                20.,
+                directory,
+            ),
         ),
         Suggestion::Custom {
             key,
