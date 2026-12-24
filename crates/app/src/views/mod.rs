@@ -19,15 +19,17 @@ pub(crate) use app_calendar::views::calendar_picker;
 pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
 #[cfg(test)]
 pub(crate) use app_call::views::{
-    call_mic_meter, call_share_prompt, call_transcript, call_view, call_window, share_panel,
+    call_health, call_mic_meter, call_share_prompt, call_transcript, call_view, call_window,
+    share_panel,
 };
 pub(crate) use app_call::views::{call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
-    call_controls, find_panel, group_name, group_picture, message_actions, message_context_menu,
-    message_row, pin_banner, post_card, proposal_card, recap_tab, thread_post,
+    call_controls, call_notice, find_panel, group_name, group_picture, message_actions,
+    message_context_menu, message_row, pin_banner, post_card, proposal_card, recap_tab,
+    thread_post,
 };
 pub(crate) use app_conversation::views::{
     chat_pop_out, conversation, forward_dialog, quick_view_pane,
