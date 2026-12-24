@@ -1383,7 +1383,7 @@ pub fn seed_directory(state: &mut AppState) {
             // Sorted by recency; switching to Custom shows the saved order.
             sort: FolderSort::MostRecent,
             conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
-            emoji: Some("launch".to_owned()),
+            emoji: Some(CUSTOM_REACTIONS[1].to_owned()),
         },
         FolderInfo {
             id: TODO_FOLDER.to_owned(),
