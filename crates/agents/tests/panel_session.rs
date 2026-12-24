@@ -504,6 +504,10 @@ while True:
         emit({"jsonrpc": "2.0", "id": req_id, "result": result})
     elif method == "session/set_mode":
         mode_set = params.get("modeId")
+        if "--mode-reports-model" in sys.argv:
+            # The mode comes with a model of its own, which only an update before the answer names.
+            current_model = "claude-sonnet-4.6"
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "config_option_update", "configOptions": [model_option(current_model)]}}})
         emit({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/set_config_option":
         if params.get("configId") == "mode":
@@ -2816,8 +2820,10 @@ async fn acp_model_is_picked_against_what_the_mode_switch_left() {
     // A fresh session starts on gpt-5-mini, and the read-only mode moves it to another model.
     // The picked model is the one the session started on: it must be set again. So must the
     // default, which is what a fresh session starts on. The same when the session names its model
-    // only in the older `models` field and the mode switch answers with a model option.
+    // only in the older `models` field and the mode switch answers with a model option, and when
+    // it reports the options with an update instead.
     for flags in [
+        "--mode-reports-model",
         "--config-modes --mode-changes-model",
         "--config-modes --mode-changes-model --legacy-models",
     ] {

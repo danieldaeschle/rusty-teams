@@ -132,6 +132,9 @@ pub struct ToldMessages {
     pub recent: GivenMessages,
     /// What [`changed_messages`] says about those given before.
     pub changed: GivenMessages,
+    /// The prompt goes to a session that keeps what it was given: of `recent` it carries only the
+    /// messages that are new to it. One edited since then is in `changed`, or is told next time.
+    pub only_new: bool,
 }
 
 impl ToldMessages {
@@ -139,7 +142,11 @@ impl ToldMessages {
     /// nothing `given` yet and got no changes either, only the recent messages.
     pub fn add_to(mut self, given: &mut GivenMessages) {
         self.changed.retain(|id, _| given.contains_key(id));
-        given.extend(self.recent);
+        for (id, text) in self.recent {
+            if !(self.only_new && given.contains_key(&id)) {
+                given.insert(id, text);
+            }
+        }
         given.extend(self.changed);
     }
 }
@@ -513,9 +520,26 @@ mod tests {
         let told_now = ToldMessages {
             recent: GivenMessages::from([("m9".to_owned(), None)]),
             changed: told.clone(),
+            only_new: true,
         };
         told_now.add_to(&mut fresh);
         assert_eq!(fresh.into_keys().collect::<Vec<_>>(), ["m9"]);
+        // An edit that came between the two looks was not told to a session that has the message.
+        for (only_new, expected) in [(true, "A"), (false, "B")] {
+            let text = |text: &str| Some(text.to_owned());
+            let mut held = GivenMessages::from([("m1".to_owned(), text("A"))]);
+            ToldMessages {
+                recent: GivenMessages::from([
+                    ("m1".to_owned(), text("B")),
+                    ("m2".to_owned(), text("C")),
+                ]),
+                only_new,
+                ..Default::default()
+            }
+            .add_to(&mut held);
+            assert_eq!(held["m1"], text(expected));
+            assert_eq!(held["m2"], text("C"));
+        }
         ToldMessages {
             changed: told,
             ..Default::default()

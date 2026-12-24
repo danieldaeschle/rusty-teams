@@ -601,9 +601,11 @@ fn normalized_cli_package(token: &str) -> String {
             lower
         }
     } else {
-        lower
-            .split_once('@')
-            .map_or(lower.clone(), |(name, _)| name.to_owned())
+        // Only the last part of a path can have a version: a folder may be named with an `@`.
+        let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+        name.split_once('@')
+            .map_or(name, |(name, _)| name)
+            .to_owned()
     };
     let name = normalized_program(&without_version);
     // The package of an agent whose program has another name.
@@ -1841,6 +1843,11 @@ mod tests {
                 Some("local"),
             ),
             ("npx --cache /tmp/x @openai/codex exec {prompt}", None),
+            // A folder with an `@` in its name.
+            (
+                "env A=1 /opt/agents@work/codex exec -plocal {prompt}",
+                Some("local"),
+            ),
         ] {
             let profile = AgentProfile {
                 command: command.to_owned(),

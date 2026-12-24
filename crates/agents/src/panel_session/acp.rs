@@ -847,102 +847,80 @@ fn probe_summary(init_result: &Value) -> String {
     }
 }
 
+/// The models of the model option come first, as in [`current_session_model`]: choosing one sets
+/// that option. The older `models` field counts for an adapter without it.
 fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {
+    let from_option = models_of_option(session_result);
+    if !from_option.is_empty() {
+        return from_option;
+    }
     let current = session_result
         .pointer("/models/currentModelId")
         .and_then(Value::as_str);
-    let mut options = Vec::new();
-    if let Some(models) = session_result
+    let models = session_result
         .pointer("/models/availableModels")
-        .and_then(Value::as_array)
-    {
-        for entry in models {
-            let Some(id) = entry
-                .get("modelId")
-                .or_else(|| entry.get("id"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-            else {
-                continue;
-            };
-            let label = entry
-                .get("name")
-                .or_else(|| entry.get("title"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|label| !label.is_empty())
-                .unwrap_or(id)
-                .to_owned();
-            if !options
-                .iter()
-                .any(|existing: &PanelModelOption| existing.id == id)
-            {
-                options.push(PanelModelOption {
-                    id: id.to_owned(),
-                    label,
-                    is_default: current == Some(id),
-                });
-            }
-        }
+        .and_then(Value::as_array);
+    let mut options = Vec::new();
+    for entry in models.into_iter().flatten() {
+        let id = entry.get("modelId").or_else(|| entry.get("id"));
+        let label = entry.get("name").or_else(|| entry.get("title"));
+        add_model(&mut options, id, label, current);
     }
-    if !options.is_empty() {
-        return options;
-    }
-    // Fallback: newer ACP adapters advertise models via `configOptions` with `category: "model"`.
-    let Some(model_config) = session_result
+    options
+}
+
+fn models_of_option(session_result: &Value) -> Vec<PanelModelOption> {
+    let mut options = Vec::new();
+    let model_config = session_result
         .get("configOptions")
         .and_then(Value::as_array)
         .and_then(|items| {
             items
                 .iter()
                 .find(|entry| entry.get("category").and_then(Value::as_str) == Some("model"))
-        })
-    else {
+        });
+    let Some(model_config) = model_config else {
         return options;
     };
-    let current_value = model_config.get("currentValue").and_then(Value::as_str);
-    let Some(config_options) = model_config.get("options").and_then(Value::as_array) else {
-        return options;
-    };
+    let current = model_config.get("currentValue").and_then(Value::as_str);
+    let choices = model_config.get("options").and_then(Value::as_array);
     // Options may come flat or in groups (`{ group, name, options: [...] }`): take every option
     // in order either way.
-    let flattened = config_options.iter().flat_map(|entry| {
+    let flattened = choices.into_iter().flatten().flat_map(|entry| {
         match entry.get("options").and_then(Value::as_array) {
             Some(group) => group.iter().collect::<Vec<_>>(),
             None => vec![entry],
         }
     });
     for entry in flattened {
-        let Some(id) = entry
-            .get("value")
-            .or_else(|| entry.get("id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        else {
-            continue;
-        };
-        let label = entry
-            .get("name")
-            .or_else(|| entry.get("label"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .unwrap_or(id)
-            .to_owned();
-        if !options
-            .iter()
-            .any(|existing: &PanelModelOption| existing.id == id)
-        {
-            options.push(PanelModelOption {
-                id: id.to_owned(),
-                label,
-                is_default: current_value == Some(id),
-            });
-        }
+        let id = entry.get("value").or_else(|| entry.get("id"));
+        let label = entry.get("name").or_else(|| entry.get("label"));
+        add_model(&mut options, id, label, current);
     }
     options
+}
+
+fn add_model(
+    options: &mut Vec<PanelModelOption>,
+    id: Option<&Value>,
+    label: Option<&Value>,
+    current: Option<&str>,
+) {
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let Some(id) = text(id).filter(|id| !options.iter().any(|known| known.id == *id)) else {
+        return;
+    };
+    options.push(PanelModelOption {
+        label: text(label).unwrap_or_else(|| id.clone()),
+        is_default: current == Some(id.as_str()),
+        id,
+    });
 }
 
 async fn spawn_and_initialize(
@@ -1139,6 +1117,8 @@ async fn spawn_and_initialize(
                 remember_default_model(&config.profile, &cwd, &session_result);
             }
 
+            // What was reported before the session's answer is in that answer.
+            history.config_options = None;
             let mode_answer = maybe_select_read_only_mode(
                 &mut writer,
                 &mut stdout_reader,
@@ -1151,10 +1131,16 @@ async fn spawn_and_initialize(
                 &mut history,
             )
             .await?;
-            // A mode can come with a model of its own: the options the switch answers with are
-            // what the session is on now, and what the model is picked against.
-            let options_after_mode =
-                mode_answer.and_then(|answer| answer.get("configOptions").cloned());
+            // A mode can come with a model of its own: the options the switch answers with, or
+            // reports before its answer, are what the session is on now, and what the model is
+            // picked against.
+            let reported = history.config_options.take();
+            let options_after_mode = mode_answer
+                .and_then(|answer| answer.get("configOptions").cloned())
+                .or_else(|| {
+                    reported
+                        .and_then(|(session, options)| (session == session_id).then_some(options))
+                });
             let mut after_mode = session_result.clone();
             let mut mode_changed_options = false;
             if let (Some(options), Some(result)) = (options_after_mode, after_mode.as_object_mut())
@@ -1383,6 +1369,7 @@ async fn wait_for_handshake_response_observing(
             Some(IncomingMessage::Notification { method, params })
                 if method == "session/update" =>
             {
+                history.note_config(&params);
                 history.observe(&params);
             }
             _ => {}
@@ -1648,6 +1635,9 @@ struct LoadedHistory {
     last_message_id: Option<String>,
     /// The tool calls in it: only history updates one of them.
     tool_calls: HashSet<String>,
+    /// The options a session reported last during the start, all of them as ACP asks for, with
+    /// the id of that session. Also for one that was not loaded.
+    config_options: Option<(String, Value)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1670,6 +1660,17 @@ impl LoadedHistory {
     fn load_answered(&mut self, session: &str) {
         self.session = Some(session.to_owned());
         self.load_answered = true;
+    }
+
+    fn note_config(&mut self, params: &Value) {
+        if update_kind(params) != Some("config_option_update") {
+            return;
+        }
+        let session = params.get("sessionId").and_then(Value::as_str);
+        let options = params.pointer("/update/configOptions");
+        if let (Some(session), Some(options)) = (session, options) {
+            self.config_options = Some((session.to_owned(), options.clone()));
+        }
     }
 
     /// Takes in `params`, a `session/update` that came before the first question. Returns whether
@@ -3289,6 +3290,33 @@ mod tests {
             None
         );
         assert_eq!(normalized_model_override(Some("opus")), Some("opus"));
+    }
+
+    #[test]
+    fn the_model_option_counts_before_the_older_models_field() {
+        let models = json!({
+            "currentModelId": "old",
+            "availableModels": [{ "modelId": "old", "name": "Old" }]
+        });
+        let option = json!([{
+            "id": "model",
+            "category": "model",
+            "currentValue": "new",
+            "options": [{ "value": "new", "name": "New" }]
+        }]);
+        for (answer, expected) in [
+            (json!({ "models": models, "configOptions": option }), "new"),
+            (json!({ "models": models, "configOptions": [] }), "old"),
+            (json!({ "models": models }), "old"),
+        ] {
+            let listed = parse_acp_models(&answer);
+            assert_eq!(listed.len(), 1, "{answer}");
+            assert_eq!(
+                (listed[0].id.as_str(), listed[0].is_default),
+                (expected, true)
+            );
+            assert_eq!(current_session_model(&answer), Some(expected));
+        }
     }
 
     #[test]

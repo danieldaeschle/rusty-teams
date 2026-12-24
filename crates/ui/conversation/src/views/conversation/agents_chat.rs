@@ -4007,6 +4007,7 @@ impl ConversationView {
                     &self.agents_chat.given_messages,
                 );
                 told.changed = changes_told;
+                told.only_new = true;
                 changed
             } else {
                 agents::ChangedMessages::default()
