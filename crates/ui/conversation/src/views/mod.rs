@@ -24,6 +24,7 @@ pub mod reaction_pills;
 pub mod recap_tab;
 pub mod scheduled_toolbar;
 pub mod shared_tab;
+pub mod thread_post;
 pub mod toolbar_placement;
 pub mod translation_line;
 

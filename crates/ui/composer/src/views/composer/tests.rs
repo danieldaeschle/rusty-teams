@@ -1042,7 +1042,7 @@ mod keys {
 
         typist.press("secondary-a");
         let composer = typist.composer.clone();
-        let mut toggle_code = |typist: &mut Typist<'_>| {
+        let toggle_code = |typist: &mut Typist<'_>| {
             let composer = composer.clone();
             typist.act(move |window, cx| {
                 composer.update(cx, |composer, cx| {

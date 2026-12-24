@@ -2260,6 +2260,7 @@ state:
   replies:
     count_one: "회신 %{count}건"
     count_other: "회신 %{count}개"
+    last_reply: "마지막 회신 %{time}"
     from_one: "%{people}의 회신 %{count}건"
     from_other: "%{people}의 회신 %{count}개"
     two: "%{first} 및 %{second}"

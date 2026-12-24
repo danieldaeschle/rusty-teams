@@ -2260,6 +2260,7 @@ state:
   replies:
     count_one: "%{count} risposta"
     count_other: "%{count} risposte"
+    last_reply: "Ultima risposta %{time}"
     from_one: "%{count} risposta da %{people}"
     from_other: "%{count} risposte da %{people}"
     two: "%{first} e %{second}"
