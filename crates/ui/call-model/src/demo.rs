@@ -966,10 +966,11 @@ fn demo_caption(people: &[Person], tick: usize) -> Option<CaptionEntry> {
     let (mri, name) = people.get(speaker % people.len().max(1))?;
     Some(CaptionEntry {
         id: format!("demo-caption-{}", tick / (CAPTION_HOLD_TICKS * 2)),
+        id_source: calling::captions::CaptionIdSource::Utterance,
         user_id: mri.clone(),
         display_name: name.clone(),
         text: words[..shown].join(" "),
-        is_final: shown == words.len(),
+        is_final: Some(shown == words.len()),
     })
 }
 

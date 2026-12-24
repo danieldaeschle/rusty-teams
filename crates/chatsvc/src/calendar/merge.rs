@@ -1,4 +1,6 @@
-use crate::calendar::{CalendarEvent, CalendarSource};
+use chrono::{Local, TimeZone};
+
+use crate::calendar::{CalendarEvent, CalendarSource, all_day_date};
 
 /// Identity of the home calendar used when Outlook is not among merge contributors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,13 +18,26 @@ pub fn merge_calendar_events(
     events: Vec<CalendarEvent>,
     home: Option<HomeCalendar<'_>>,
 ) -> Vec<CalendarEvent> {
+    merge_events_in_zone(events, home, &Local)
+}
+
+fn merge_events_in_zone(
+    events: Vec<CalendarEvent>,
+    home: Option<HomeCalendar<'_>>,
+    computer_zone: &impl TimeZone,
+) -> Vec<CalendarEvent> {
     let mut merged: Vec<CalendarEvent> = Vec::new();
     // The iCal UIDs of every copy each meeting merged: the kept copy carries its own as its
     // identity, and a later copy may still match by another's.
     let mut uids: Vec<Vec<String>> = Vec::new();
     for event in events {
         let found = merged.iter().zip(&uids).position(|(candidate, seen)| {
-            same_meeting_by(candidate, seen.iter().map(String::as_str), &event)
+            same_meeting_by(
+                candidate,
+                seen.iter().map(String::as_str),
+                &event,
+                computer_zone,
+            )
         });
         if let Some(index) = found {
             if let Some(uid) = own_uid(&event).filter(|uid| !uids[index].contains(uid)) {
@@ -158,7 +173,7 @@ fn take_identity(existing: &mut CalendarEvent, incoming: &CalendarEvent) {
 }
 
 pub fn same_meeting(left: &CalendarEvent, right: &CalendarEvent) -> bool {
-    same_meeting_by(left, left.ical_uid.as_deref().into_iter(), right)
+    same_meeting_by(left, left.ical_uid.as_deref().into_iter(), right, &Local)
 }
 
 fn own_uid(event: &CalendarEvent) -> Option<String> {
@@ -170,11 +185,9 @@ fn same_meeting_by<'a>(
     left: &CalendarEvent,
     mut uids: impl Iterator<Item = &'a str>,
     right: &CalendarEvent,
+    computer_zone: &impl TimeZone,
 ) -> bool {
-    let same_all_day = left.all_day
-        && right.all_day
-        && (left.start - right.start).abs() < chrono::Duration::days(1);
-    if left.start != right.start && !same_all_day {
+    if left.start != right.start && !same_all_day_date(left, right, computer_zone) {
         return false;
     }
     let other_source = left.source != right.source;
@@ -190,6 +203,15 @@ fn same_meeting_by<'a>(
         (Some(a), Some(b)) if !a.is_empty() && a == b => true,
         _ => false,
     }
+}
+
+fn same_all_day_date(
+    left: &CalendarEvent,
+    right: &CalendarEvent,
+    computer_zone: &impl TimeZone,
+) -> bool {
+    let first_day = |event: &CalendarEvent| all_day_date(event, event.start, computer_zone);
+    left.all_day && right.all_day && first_day(left) == first_day(right)
 }
 
 /// Exchange writes the date of an occurrence into its UID, other calendars give every occurrence
@@ -216,7 +238,8 @@ pub fn normalize_join_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use chrono::{Duration, NaiveDate, NaiveTime};
+    use chrono_tz::Tz;
 
     use super::*;
 
@@ -409,5 +432,254 @@ mod tests {
         let mut b = event("b", CalendarSource::Google, Some("b"), None);
         b.subject = a.subject.clone();
         assert_eq!(merge_calendar_events(vec![a, b], None).len(), 2);
+    }
+
+    fn march(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 3, day).unwrap()
+    }
+
+    /// As the Teams calendar sends it: from midnight to midnight of the zone it was written in.
+    fn outlook_all_day(first: NaiveDate, days: i64, zone: Tz) -> CalendarEvent {
+        let midnight = |date: NaiveDate| {
+            zone.from_local_datetime(&date.and_time(NaiveTime::MIN))
+                .unwrap()
+                .to_utc()
+                .to_rfc3339()
+        };
+        let body = serde_json::json!({"value": [{
+            "objectId": format!("outlook-{first}"),
+            "startTime": midnight(first),
+            "endTime": midnight(first + Duration::days(days)),
+            "isAllDayEvent": true,
+            "iCalUid": "series",
+        }]});
+        crate::parse_calendar_events(&body).remove(0)
+    }
+
+    fn google_all_day(first: NaiveDate, days: i64) -> CalendarEvent {
+        let body = serde_json::json!({"items": [{
+            "id": format!("google-{first}"),
+            "iCalUID": "series",
+            "start": {"date": first.to_string()},
+            "end": {"date": (first + Duration::days(days)).to_string()},
+            "location": format!("Room {first}"),
+        }]});
+        crate::google_calendar::parse_google_events(&body, None, None).remove(0)
+    }
+
+    fn ics_all_day(first: NaiveDate, days: i64) -> CalendarEvent {
+        let date = |date: NaiveDate| date.format("%Y%m%d");
+        let file = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nDTSTART;VALUE=DATE:{}\r\n\
+             DTEND;VALUE=DATE:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            date(first),
+            date(first + Duration::days(days)),
+        );
+        let parsed = crate::ical::parse_calendar(&file).remove(0);
+        CalendarEvent {
+            object_id: format!("ics-{first}"),
+            start: parsed.start,
+            end: parsed.end,
+            all_day: parsed.all_day,
+            ical_uid: Some(parsed.uid),
+            source: CalendarSource::Ics,
+            sources: vec![CalendarSource::Ics],
+            ..Default::default()
+        }
+    }
+
+    /// Each merged event as its id, the date in its location and the number of its calendars.
+    fn summary(merged: &[CalendarEvent]) -> Vec<(String, String, usize)> {
+        merged
+            .iter()
+            .map(|event| {
+                let location = event.location.clone().unwrap_or_default();
+                (event.object_id.clone(), location, event.sources.len())
+            })
+            .collect()
+    }
+
+    fn outlook_with_details_of_its_day(
+        days: &[u32],
+        calendars: usize,
+    ) -> Vec<(String, String, usize)> {
+        days.iter()
+            .map(|&day| {
+                let date = march(day);
+                (format!("outlook-{date}"), format!("Room {date}"), calendars)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_day_only_google_has_stays_beside_a_california_outlook_series() {
+        let zone = Tz::America__Los_Angeles;
+        let events = vec![
+            outlook_all_day(march(16), 1, zone),
+            outlook_all_day(march(17), 1, zone),
+            google_all_day(march(16), 1),
+            google_all_day(march(17), 1),
+            google_all_day(march(18), 1),
+        ];
+        let merged = merge_events_in_zone(events, None, &zone);
+        let mut expected = outlook_with_details_of_its_day(&[16, 17], 2);
+        expected.push(("google-2026-03-18".into(), "Room 2026-03-18".into(), 1));
+        let mut found = summary(&merged);
+        found.sort_by_key(|(_, location, _)| location.clone());
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_daily_all_day_series_merges_day_by_day_in_every_zone() {
+        // The clocks change on March 8 in America and on March 29 in Europe.
+        let days = [7, 8, 9, 10, 28, 29, 30, 31];
+        for zone in [
+            Tz::Pacific__Pago_Pago,
+            Tz::Pacific__Honolulu,
+            Tz::America__Los_Angeles,
+            Tz::America__St_Johns,
+            Tz::UTC,
+            Tz::Europe__Berlin,
+            Tz::Asia__Kolkata,
+            Tz::Asia__Tokyo,
+            Tz::Pacific__Auckland,
+            Tz::Pacific__Chatham,
+            Tz::Pacific__Kiritimati,
+        ] {
+            // Either the event names its zone or the computer is in it.
+            for (named, computer) in [(true, Tz::Europe__Berlin), (false, zone)] {
+                let outlook = days.map(|day| {
+                    let mut event = outlook_all_day(march(day), 1, zone);
+                    event.time_zone = named.then(|| zone.name().to_owned());
+                    event
+                });
+                let google = days.map(|day| google_all_day(march(day), 1));
+                let ics = days.map(|day| ics_all_day(march(day), 1));
+                let expected = outlook_with_details_of_its_day(&days, 3);
+                for order in [
+                    [&outlook, &google, &ics],
+                    [&google, &ics, &outlook],
+                    [&ics, &outlook, &google],
+                ] {
+                    for backwards in [false, true] {
+                        let mut events: Vec<_> = order.into_iter().flatten().cloned().collect();
+                        if backwards {
+                            events.reverse();
+                        }
+                        let merged = merge_events_in_zone(events, None, &computer);
+                        assert_eq!(summary(&merged), expected, "{zone}, named: {named}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same event as Graph sends it for another Outlook calendar.
+    fn other_outlook_all_day(first: NaiveDate, zone: Tz, computer: Tz) -> CalendarEvent {
+        let own = outlook_all_day(first, 1, zone);
+        let utc = |time: chrono::DateTime<chrono::Utc>| {
+            serde_json::json!({
+                "dateTime": time.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                "timeZone": "UTC",
+            })
+        };
+        let body = serde_json::json!({"value": [{
+            "id": format!("other-{first}"),
+            "iCalUId": "series",
+            "isAllDay": true,
+            "originalStartTimeZone": zone.name(),
+            "start": utc(own.start),
+            "end": utc(own.end),
+            "location": {"displayName": format!("Room {first}")},
+        }]});
+        crate::parse_graph_events(&body, &computer).remove(0)
+    }
+
+    #[test]
+    fn a_far_away_all_day_series_in_two_outlook_calendars_is_one_bar_a_day() {
+        let days = [16, 17];
+        for zone in [
+            Tz::America__Los_Angeles,
+            Tz::Asia__Tokyo,
+            Tz::Pacific__Auckland,
+        ] {
+            for computer in [
+                Tz::Asia__Kolkata,
+                Tz::America__Los_Angeles,
+                Tz::Pacific__Auckland,
+            ] {
+                let own = days.map(|day| CalendarEvent {
+                    time_zone: Some(zone.name().to_owned()),
+                    ..outlook_all_day(march(day), 1, zone)
+                });
+                let other = days.map(|day| other_outlook_all_day(march(day), zone, computer));
+                for order in [[&own, &other], [&other, &own]] {
+                    let events = order.into_iter().flatten().cloned().collect();
+                    let merged = merge_events_in_zone(events, None, &computer);
+                    let bars: Vec<_> = merged
+                        .iter()
+                        .map(|event| {
+                            let date = all_day_date(event, event.start, &computer);
+                            (date, event.location.clone(), event.sources.len())
+                        })
+                        .collect();
+                    let expected =
+                        days.map(|day| (march(day), Some(format!("Room {}", march(day))), 2));
+                    assert_eq!(bars, expected, "{zone} seen in {computer}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_daily_all_day_meeting_keeps_the_short_day_of_the_clock_change() {
+        let zone = Tz::Europe__Berlin;
+        let events: Vec<_> = [28, 29, 30, 31]
+            .map(|day| {
+                let mut event = outlook_all_day(march(day), 1, zone);
+                event.ical_uid = Some(format!("uid-{day}"));
+                event.join_url = Some("https://teams.microsoft.com/l/meetup-join/x".into());
+                event
+            })
+            .into();
+        assert_eq!(merge_events_in_zone(events, None, &zone).len(), 4);
+    }
+
+    #[test]
+    fn all_day_events_over_several_days_merge_by_their_first_day() {
+        let zone = Tz::America__Los_Angeles;
+        let events = vec![
+            outlook_all_day(march(7), 3, zone),
+            outlook_all_day(march(10), 3, zone),
+            google_all_day(march(7), 3),
+            google_all_day(march(10), 3),
+            ics_all_day(march(7), 3),
+            ics_all_day(march(10), 3),
+        ];
+        let merged = merge_events_in_zone(events, None, &zone);
+        assert_eq!(
+            summary(&merged),
+            outlook_with_details_of_its_day(&[7, 10], 3)
+        );
+    }
+
+    #[test]
+    fn exchange_all_day_occurrences_merge_with_their_own_day_of_the_series() {
+        let zone = Tz::America__Los_Angeles;
+        let uid = |date: &str| format!("040000008200E00074C5B7101A82E008{date}A1B2C3");
+        let days = [16, 17, 18];
+        let outlook = days.map(|day| {
+            let mut event = outlook_all_day(march(day), 1, zone);
+            event.ical_uid = Some(uid(&format!("07EA03{day:02X}")));
+            event
+        });
+        let google = days.map(|day| {
+            let mut event = google_all_day(march(day), 1);
+            event.ical_uid = Some(uid("00000000"));
+            event
+        });
+        let events = outlook.into_iter().chain(google).collect();
+        let merged = merge_events_in_zone(events, None, &zone);
+        assert_eq!(summary(&merged), outlook_with_details_of_its_day(&days, 2));
     }
 }

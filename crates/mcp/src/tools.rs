@@ -46,7 +46,8 @@ const SCHEDULE_WAKEUP: &str = "schedule_wakeup";
 const SESSION_ID: &str = "session_id";
 const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP)";
-const NOT_LOADED: &str = "this chat could not be loaded: check conversation_id, or try again later";
+const NOT_LOADED: &str =
+    "this conversation could not be loaded: check conversation_id, or try again later";
 const WRITE_DISABLED: &str = "writing is turned off (enable it in rusty-teams Settings > MCP)";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
@@ -534,17 +535,12 @@ impl TeamsTools {
             ),
         ])?;
         let store = self.store()?;
-        if conversation_kind(&store, &params.conversation_id)?.is_none()
-            && is_one_on_one_chat_id(&params.conversation_id)
-            && self
-                .hub
-                .policy()
-                .can_read(ConversationKind::Chat, &params.conversation_id)
-        {
-            self.source
-                .refresh_recent(vec![params.conversation_id.clone()])
-                .await
-                .map_err(failure)?;
+        if self.must_load_messages(&store, &params.conversation_id)? {
+            let loaded = self.load_newest_messages(&params.conversation_id).await;
+            // A download that is still busy may have stored the messages already.
+            if self.must_load_messages(&store, &params.conversation_id)? {
+                loaded?;
+            }
             if conversation_kind(&store, &params.conversation_id)?.is_none() {
                 return Err(NOT_LOADED.to_owned());
             }
@@ -1189,7 +1185,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Resume this session later instead of waiting: rusty-teams resumes it after delay_seconds (60 to 86400) with prompt, also after a restart. Use it to watch something slow, like CI or a pull request: schedule, then end your turn. Schedule again on each wake-up to keep watching. Only for sessions rusty-teams started; a new call replaces the pending wake-up of the session."
+        description = "Resume this session later instead of waiting: rusty-teams resumes it after delay_seconds (60 to 86400) with prompt, also after a restart. Use it to watch something slow, like CI or a pull request: schedule, then end your turn. Schedule again on each wake-up to keep watching. Only for sessions rusty-teams started, and refused when the agent can't be resumed; a new call replaces the pending wake-up of the session."
     )]
     async fn schedule_wakeup(
         &self,
@@ -1709,6 +1705,31 @@ impl TeamsTools {
             })
     }
 
+    /// Whether the agent may read this conversation and the app has no messages of it.
+    fn must_load_messages(&self, store: &Store, conversation_id: &str) -> Result<bool, String> {
+        let kind = match conversation_kind(store, conversation_id)? {
+            Some(kind) => kind,
+            None if is_one_on_one_chat_id(conversation_id) => ConversationKind::Chat,
+            None => return Ok(false),
+        };
+        if !self.hub.policy().can_read(kind, conversation_id) {
+            return Ok(false);
+        }
+        let newest = store.messages(conversation_id, None, 1).map_err(failure)?;
+        Ok(newest.is_empty())
+    }
+
+    /// A slow download goes on after the time limit, so a later call finds its messages.
+    async fn load_newest_messages(&self, conversation_id: &str) -> Result<(), String> {
+        let source = self.source.clone();
+        let conversation_ids = vec![conversation_id.to_owned()];
+        let download = tokio::spawn(async move { source.refresh_recent(conversation_ids).await });
+        match tokio::time::timeout(REFRESH_TIMEOUT, download).await {
+            Ok(Ok(loaded)) => loaded.map_err(|error| format!("{NOT_LOADED} ({error})")),
+            _ => Err(NOT_LOADED.to_owned()),
+        }
+    }
+
     fn readable_kind(
         &self,
         store: &Store,
@@ -1845,7 +1866,7 @@ list_meetings and get_transcript only work when the user turned on calendar or t
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
 After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting, if the agent can be resumed. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TeamsTools {

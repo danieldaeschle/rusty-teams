@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Tutti"
   channel: "Canale"
+  clear: "Cancella"
   clear_all: "Cancella tutto"
+  from_day: "Dal"
   hide_apps: "Nascondi app e bot"
   in: "In"
   messages: "Messaggi"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Altre persone"
   no_results: "Impossibile trovare risultati per '%{term}'"
   person: "Persona"
+  select_date: "Seleziona una data"
+  to_day: "Al"
   type: "Tipo"
 settings:
   search:
@@ -332,6 +336,9 @@ settings:
     position_detail: Angolo dello schermo principale
     test: Notifica di prova
     test_detail: Mostra un avviso con le impostazioni qui sopra
+    system_notifications: Usa le notifiche di sistema per i messaggi
+    system_notifications_detail: Consenti le notifiche nelle impostazioni di sistema e invia una prova qui sotto.
+    unread_badge: Mostra il numero di messaggi non letti sull’icona
     send_test: Invia notifica di prova
     notification_sound: Suono di notifica
     urgent_sound: Suono urgente
@@ -565,6 +572,17 @@ tray:
   notifications: Notifiche
   mute_sound: Disattiva audio
 notify:
+  delivery_app: "Banner nell’app."
+  delivery_system: "Notifiche di sistema selezionate. Invia una prova."
+  delivery_off: "Notifiche disattivate. Il test ignora le regole dei messaggi."
+  delivery_bundle: "Apri Rusty Teams.app installata per le notifiche di sistema."
+  delivery_denied: "Notifiche bloccate. Consenti Rusty Teams in Impostazioni di Sistema → Notifiche."
+  delivery_accepted: "macOS ha accettato la notifica. Full immersion può nascondere i banner."
+  delivery_error: "Notifica rifiutata da macOS. Controlla Impostazioni di Sistema → Notifiche."
+  badge_test: "Badge sull’icona"
+  badge_button: "Prova badge"
+  badge_running: "Test di quattro secondi…"
+  badge_detail: "Mostra 1 per quattro secondi sui sistemi compatibili senza modificare i messaggi non letti."
   mark_read: Segna come letto
   reply: Rispondi
   decline: Rifiuta
@@ -1562,6 +1580,7 @@ sidebar:
     recording_ready: La registrazione è pronta
     transcript: La trascrizione è disponibile
     user_added: Utente aggiunto
+    bot_added: "Bot aggiunto"
     user_joined: Un utente si è unito
 shortcuts:
   search: Cerca per azione o tasti
@@ -2742,6 +2761,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: Nome della sezione
   rename: Rinomina
+  icon_add_tooltip: "Aggiungi icona della sezione"
+  icon_menu_header: "Icona della sezione"
+  icon_change: "Cambia icona"
+  icon_remove: "Rimuovi icona"
 share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra

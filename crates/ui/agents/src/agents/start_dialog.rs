@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use agents::{AgentAction, Environment};
+use agents::{AgentAction, AgentProfile, Environment};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -47,6 +47,7 @@ pub struct StartDialog {
     app: Entity<AppState>,
     request: StartRequest,
     action: AgentAction,
+    profile: Option<AgentProfile>,
     subtitle: String,
     sender: String,
     quote: String,
@@ -135,12 +136,14 @@ impl StartDialog {
             offers_sessions,
             asks_for_directory,
             scans_external: profile
+                .as_ref()
                 .is_some_and(|profile| profile.output == agents::OutputFormat::ClaudeStreamJson)
                 && offers_sessions,
             run_sessions,
             external_sessions: Vec::new(),
             selected_session: None,
             action,
+            profile,
         };
         dialog.load_external(cx);
         dialog
@@ -567,17 +570,17 @@ impl StartDialog {
 
     fn prompt_box(&self, cx: &mut Context<Self>) -> Div {
         let extra = self.input.read(cx).value().trim().to_owned();
-        let prompt = if self.selected_session.is_some() {
-            extra
-        } else {
-            message_context::preview_prompt(
+        let prompt = match &self.profile {
+            Some(profile) if self.selected_session.is_none() => message_context::preview_prompt(
                 self.app.read(cx),
                 &self.action,
+                profile,
                 &self.request.conversation_id,
                 &self.request.message_id,
                 &extra,
             )
-            .unwrap_or_default()
+            .unwrap_or_default(),
+            _ => extra,
         };
         div()
             .w_full()

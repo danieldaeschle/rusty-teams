@@ -49,6 +49,7 @@ pub struct FolderInfo {
     /// Section menu > Sort. Only Favorites and custom sections offer it.
     pub sort: FolderSort,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +164,10 @@ pub struct Directory {
     pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
+    /// Avatars that need a backend fetch once the engine or personal session connects.
+    pub avatars_waiting_refresh: HashSet<String>,
+    pub(crate) avatar_generation: u64,
+    pub(crate) avatar_applied_generation: HashMap<String, u64>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
     /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
@@ -359,12 +364,44 @@ impl Directory {
         self.avatars.insert(user_id.to_owned(), state);
     }
 
+    pub fn next_avatar_generation(&mut self) -> u64 {
+        self.avatar_generation = self.avatar_generation.wrapping_add(1);
+        self.avatar_generation
+    }
+
+    pub fn set_avatar_if_newer(
+        &mut self,
+        user_id: &str,
+        state: AvatarState,
+        generation: u64,
+    ) -> bool {
+        if self
+            .avatar_applied_generation
+            .get(user_id)
+            .is_some_and(|applied| *applied >= generation)
+        {
+            return false;
+        }
+        self.avatar_applied_generation
+            .insert(user_id.to_owned(), generation);
+        self.set_avatar(user_id, state);
+        true
+    }
+
     pub fn pending_avatars(&self) -> Vec<String> {
         self.avatars
             .iter()
             .filter(|(_, state)| matches!(state, AvatarState::Pending))
             .map(|(user_id, _)| user_id.clone())
             .collect()
+    }
+
+    pub fn queue_avatars_for_refresh(&mut self, user_ids: impl IntoIterator<Item = String>) {
+        self.avatars_waiting_refresh.extend(user_ids);
+    }
+
+    pub fn take_avatars_waiting_refresh(&mut self) -> Vec<String> {
+        self.avatars_waiting_refresh.drain().collect()
     }
 
     pub fn presence_of(&self, user_id: &str) -> Presence {
@@ -703,7 +740,7 @@ impl Directory {
         let position =
             |folders: &[FolderInfo], id: &str| folders.iter().position(|folder| folder.id == id);
         match change {
-            FolderChange::Create { name } => {
+            FolderChange::Create { name, emoji } => {
                 let index = position(&self.folders, created_id).unwrap_or_else(|| {
                     self.folders
                         .iter()
@@ -720,12 +757,28 @@ impl Directory {
                         expanded: None,
                         sort: FolderSort::Custom,
                         conversation_ids: Vec::new(),
+                        emoji: emoji
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned),
                     },
                 );
             }
-            FolderChange::Rename { folder_id, name } => {
+            FolderChange::Rename {
+                folder_id,
+                name,
+                emoji,
+            } => {
                 if let Some(index) = position(&self.folders, folder_id) {
-                    self.folders[index].name = name.clone();
+                    if let Some(name) = name {
+                        self.folders[index].name = name.clone();
+                    }
+                    if let Some(emoji) = emoji {
+                        self.folders[index].emoji = emoji
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned);
+                    }
                 }
             }
             FolderChange::Delete { folder_id } => {
@@ -876,6 +929,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
+            emoji: record.emoji,
         })
         .collect();
     if !stored.is_empty() {
@@ -888,19 +942,27 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         expanded: None,
         sort: FolderSort::Custom,
         conversation_ids: Vec::new(),
+        emoji: None,
     }]
+}
+
+/// The glyph to show for a section's Teams emoji metadata id, when one resolves.
+pub fn section_icon(emoji: Option<&str>) -> Option<&'static str> {
+    let resolved = app_ui_kit::emoticons::resolve(Some(emoji?), "")?;
+    Some(resolved.emoticon.unicode)
 }
 
 pub fn pinned_channels(store: &Store) -> Vec<String> {
     store.pinned_channel_ids().unwrap_or_default()
 }
 
-pub fn cached_avatar(store: &Store, user_id: &str) -> Option<AvatarState> {
-    let record = store.avatar(user_id).ok().flatten()?;
-    Some(match record.bytes {
-        Some(bytes) => avatar_state_from(&record.content_type, bytes, is_bot_id(user_id)),
-        None => AvatarState::Missing,
-    })
+pub fn avatar_state_from_record(record: store::AvatarRecord, user_id: &str) -> AvatarState {
+    match record.bytes {
+        Some(bytes) if !bytes.is_empty() => {
+            avatar_state_from(&record.content_type, bytes, is_bot_id(user_id))
+        }
+        _ => AvatarState::Missing,
+    }
 }
 
 pub fn avatar_state_from(content_type: &str, bytes: Vec<u8>, is_bot: bool) -> AvatarState {
@@ -1314,7 +1376,49 @@ mod tests {
             expanded: None,
             sort: FolderSort::Custom,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            emoji: None,
         }
+    }
+
+    #[test]
+    fn apply_folder_change_keeps_and_clears_section_icons() {
+        let mut directory = Directory::default();
+        let create = FolderChange::Create {
+            name: "Work".into(),
+            emoji: Some("launch".into()),
+        };
+        directory.apply_folder_change(&create, "work");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
+        let rename = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: Some("Later".into()),
+            emoji: Some(Some("star".into())),
+        };
+        directory.apply_folder_change(&rename, "");
+        assert_eq!(directory.folders[0].name, "Later");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("star"));
+        let icon_only = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: None,
+            emoji: Some(Some("launch".into())),
+        };
+        directory.apply_folder_change(&icon_only, "");
+        assert_eq!(directory.folders[0].name, "Later");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
+        let clear = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: None,
+            emoji: Some(None),
+        };
+        directory.apply_folder_change(&clear, "");
+        assert_eq!(directory.folders[0].emoji, None);
+    }
+
+    #[test]
+    fn section_icons_resolve_teams_emoji_metadata_ids() {
+        assert_eq!(super::section_icon(Some("launch")), Some("\u{1f680}"));
+        assert_eq!(super::section_icon(Some("unknown-icon")), None);
+        assert_eq!(super::section_icon(None), None);
     }
 
     #[test]
@@ -1410,7 +1514,8 @@ mod tests {
         assert_eq!(order(&directory), ["todo", "fav", "work", "recent"]);
         let rename = FolderChange::Rename {
             folder_id: "work".into(),
-            name: "Job".into(),
+            name: Some("Job".into()),
+            emoji: None,
         };
         directory.apply_folder_change(&rename, "");
         assert_eq!(directory.folders[2].name, "Job");
@@ -1437,7 +1542,10 @@ mod tests {
             ],
             ..Default::default()
         };
-        let create = FolderChange::Create { name: "New".into() };
+        let create = FolderChange::Create {
+            name: "New".into(),
+            emoji: None,
+        };
         let pending_id = format!("{PENDING_FOLDER_PREFIX}1");
         directory.apply_folder_change(&create, &pending_id);
         directory.apply_folder_change(&create, &pending_id);

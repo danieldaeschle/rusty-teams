@@ -2779,6 +2779,7 @@ mod tests {
             participant_ids: participants.iter().map(|id| (*id).to_owned()).collect(),
             participant_names: Vec::new(),
             recording: None,
+            huddle: false,
         }
     }
 

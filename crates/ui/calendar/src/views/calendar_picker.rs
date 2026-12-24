@@ -17,7 +17,6 @@ use gpui_kit::*;
 use store::{CalDavAccount, CalendarAccounts, GoogleAccount, IcsSubscription, OutlookCalendarInfo};
 
 use super::add_person_calendar::open_add_from_directory;
-use super::calendar_mini_month::mini_month_grid;
 use super::people_group_dialogs::{confirm_delete_group, open_group_name};
 use super::person_color_dialog::open_custom_color;
 use crate::CalendarState;
@@ -30,6 +29,7 @@ use crate::people_calendars::{PERSON_COLORS, PeopleCalendars};
 use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
+use app_ui_kit::mini_month::mini_month_grid;
 
 pub const PICKER_WIDTH: f32 = 236.;
 pub const CALENDAR_PANE_TAG: &str = "shell/islands/calendar/picker";
@@ -184,6 +184,7 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
             state.calendar_layout().first_day,
             Local::now().date_naive(),
             MINI_CELL,
+            ..,
             Rc::new(move |date, _, cx| {
                 pick.update(cx, |state, cx| state.show_calendar_date(date, cx))
             }),

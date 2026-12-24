@@ -28,7 +28,16 @@ pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
 const REVISIONS_KEY: &str = "mcp.revisions";
 const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
-const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
+const NOT_AN_APP_SESSION: &str = "no wake-up was scheduled: this call doesn't come from a session rusty-teams can wake. If your client has its own scheduling, use that; otherwise finish now, or tell the user what to check later";
+const CANNOT_BE_WOKEN: &str = "no wake-up was scheduled: this session can't be woken, because the agent's command in rusty-teams has no \"--session-id {session_id}\" to resume with. Don't wait for one: finish now, or tell the user what to check later";
+
+/// A session rusty-teams started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppSession {
+    /// The agent launched in it (claude, codex, copilot), if known.
+    pub agent: Option<String>,
+    pub can_be_woken: bool,
+}
 
 /// A run started by rusty-teams that asks to be resumed later with `prompt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,7 +558,7 @@ struct HubState {
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
-    app_sessions: HashMap<String, Option<String>>,
+    app_sessions: HashMap<String, AppSession>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
@@ -637,8 +646,8 @@ impl AgentHub {
         }
     }
 
-    /// Session id to the agent rusty-teams launched in it (claude, codex, copilot), if known.
-    pub fn set_app_sessions(&self, sessions: HashMap<String, Option<String>>) {
+    /// The sessions rusty-teams started, by session id.
+    pub fn set_app_sessions(&self, sessions: HashMap<String, AppSession>) {
         self.lock().app_sessions = sessions;
     }
 
@@ -654,7 +663,7 @@ impl AgentHub {
     }
 
     pub fn app_session_agent(&self, session_id: &str) -> Option<String> {
-        self.lock().app_sessions.get(session_id).cloned().flatten()
+        self.lock().app_sessions.get(session_id)?.agent.clone()
     }
 
     pub fn schedule_wakeup(
@@ -664,9 +673,7 @@ impl AgentHub {
         prompt: &str,
         reason: &str,
     ) -> Result<Wakeup, String> {
-        if !self.lock().app_sessions.contains_key(session_id) {
-            return Err(NOT_AN_APP_SESSION.to_owned());
-        }
+        self.ensure_can_be_woken(session_id)?;
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
         let wakeup = Wakeup {
             session_id: session_id.to_owned(),
@@ -676,6 +683,14 @@ impl AgentHub {
         };
         let _ = self.ui.send(UiEvent::WakeupScheduled(wakeup.clone()));
         Ok(wakeup)
+    }
+
+    fn ensure_can_be_woken(&self, session_id: &str) -> Result<(), String> {
+        match self.lock().app_sessions.get(session_id) {
+            None => Err(NOT_AN_APP_SESSION.to_owned()),
+            Some(session) if !session.can_be_woken => Err(CANNOT_BE_WOKEN.to_owned()),
+            Some(_) => Ok(()),
+        }
     }
 
     pub fn set_policy(&self, mut policy: AgentPolicy) {
@@ -2444,7 +2459,7 @@ mod tests {
         let (hub, _receiver, _store) = hub_with(open_policy());
         hub.set_app_sessions(HashMap::from([(
             "app-run".to_owned(),
-            Some("claude".to_owned()),
+            wakeable_session("claude"),
         )]));
         assert_eq!(
             hub.writer_identity(Some("app-run"), "c-1"),
@@ -2728,7 +2743,7 @@ mod tests {
         let (hub, _ui, _store) = hub_with(open_policy());
         hub.set_app_sessions(HashMap::from([(
             "s1".to_owned(),
-            Some("claude".to_owned()),
+            wakeable_session("claude"),
         )]));
         let proposal = hub
             .add_proposal(NewProposal {
@@ -3547,6 +3562,44 @@ mod tests {
         assert_eq!(hub.authenticate_session(&joined), None);
     }
 
+    fn wakeable_session(agent: &str) -> AppSession {
+        AppSession {
+            agent: Some(agent.to_owned()),
+            can_be_woken: true,
+        }
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_resumed_is_refused_a_wakeup_on_every_call() {
+        let (hub, mut events, _store) = hub_with(open_policy());
+        let schedule =
+            |session: &str| hub.schedule_wakeup(session, Duration::from_secs(600), "check", "PR");
+        let sessions = |codex_can_be_woken: bool| {
+            HashMap::from([
+                (
+                    "codex-run".to_owned(),
+                    AppSession {
+                        agent: Some("codex".to_owned()),
+                        can_be_woken: codex_can_be_woken,
+                    },
+                ),
+                ("claude-run".to_owned(), wakeable_session("claude")),
+            ])
+        };
+        assert_eq!(schedule("codex-run").unwrap_err(), NOT_AN_APP_SESSION);
+        hub.set_app_sessions(sessions(false));
+        for _ in 0..2 {
+            assert_eq!(schedule("codex-run").unwrap_err(), CANNOT_BE_WOKEN);
+        }
+        assert!(events.try_recv().is_err());
+        for _ in 0..2 {
+            let wakeup = schedule("claude-run").unwrap();
+            assert_eq!(events.try_recv().unwrap(), UiEvent::WakeupScheduled(wakeup));
+        }
+        hub.set_app_sessions(sessions(true));
+        assert!(schedule("codex-run").is_ok());
+    }
+
     #[test]
     fn only_sessions_the_app_started_can_schedule_a_wakeup() {
         let (hub, mut events, _store) = hub_with(open_policy());
@@ -3556,7 +3609,7 @@ mod tests {
         );
         hub.set_app_sessions(HashMap::from([(
             "app-run".to_owned(),
-            Some("claude".to_owned()),
+            wakeable_session("claude"),
         )]));
         let before = Utc::now();
         let wakeup = hub

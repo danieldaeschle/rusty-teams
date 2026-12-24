@@ -250,6 +250,25 @@ impl<T: MessageTransport> Messages<T> {
             .await
     }
 
+    /// Tries `keys` in turn until Teams takes one; only a refused key (400) leads to the next.
+    pub async fn set_first_accepted_emotion(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        let mut refused = Error::UnexpectedAnswer("no reaction key".into());
+        for key in keys {
+            match self.set_emotion(conversation, message_id, key).await {
+                Err(error @ Error::Session(session::Error::Api { status: 400, .. })) => {
+                    refused = error;
+                }
+                outcome => return outcome,
+            }
+        }
+        Err(refused)
+    }
+
     pub async fn unset_emotion(
         &self,
         conversation: &ConversationRef,

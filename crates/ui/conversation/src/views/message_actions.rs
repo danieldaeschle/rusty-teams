@@ -13,9 +13,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
+use super::reaction_pills::quick_reaction;
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
-use crate::emoticons::emoji_presentation;
+use crate::app_state::AppState;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
 use crate::i18n::tr;
 use crate::post_follow::follow_label;
@@ -28,6 +29,7 @@ pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
 const BAR_BUTTON: f32 = 30.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
+const QUICK_REACTION_SIZE: f32 = 18.;
 const DELEGATE_ITEM_WIDTH: f32 = 188.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
 const ADD_REACTION_ICON: f32 = 15.;
@@ -44,6 +46,7 @@ pub struct DelegateEntry {
 }
 
 pub struct MessageMenu {
+    pub app: Entity<AppState>,
     pub key: String,
     pub react: PickHandler,
     pub reply: Option<Action>,
@@ -98,14 +101,23 @@ pub(super) fn bar_button(id: ElementId) -> Stateful<Div> {
         .hover(|button| button.bg(theme::popup_hover()))
 }
 
-pub(super) fn reaction_button(menu: &MessageMenu, glyph: &str, index: usize) -> AnyElement {
+pub(super) fn reaction_button(
+    menu: &MessageMenu,
+    glyph: &str,
+    index: usize,
+    cx: &App,
+) -> AnyElement {
     let (react, done, picked) = (menu.react.clone(), menu.done.clone(), glyph.to_owned());
     let selected = menu.mine.contains(&reaction_glyph(glyph));
     bar_button(element_id(&format!("quick-reaction-{index}"), &menu.key))
         .text_size(px(17.))
         .font_family(theme::EMOJI_FONT_FAMILY)
         .when(selected, |button| button.bg(theme::reaction_on_own()))
-        .child(emoji_presentation(glyph))
+        .child(quick_reaction(
+            glyph,
+            QUICK_REACTION_SIZE,
+            &menu.app.read(cx).directory,
+        ))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             react(&picked, window, cx);
@@ -509,7 +521,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
         .quick
         .iter()
         .enumerate()
-        .map(|(index, glyph)| reaction_button(&menu, glyph, index))
+        .map(|(index, glyph)| reaction_button(&menu, glyph, index, cx))
         .collect();
     children.push(picker_button(&menu, cx));
     children.push(

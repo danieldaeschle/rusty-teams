@@ -60,6 +60,7 @@ fn windows_to_iana(name: &str) -> Option<&'static str> {
         "Bougainville Standard Time" => "Pacific/Bougainville",
         "Norfolk Standard Time" => "Pacific/Norfolk",
         "West Pacific Standard Time" => "Pacific/Port_Moresby",
+        "New Zealand Standard Time" => "Pacific/Auckland",
         "Fiji Standard Time" => "Pacific/Fiji",
         "Chatham Islands Standard Time" => "Pacific/Chatham",
         "Tonga Standard Time" => "Pacific/Tongatapu",

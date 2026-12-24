@@ -5,10 +5,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome,
-    MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo,
-    ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
+    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft,
+    MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability,
+    QuoteInfo, ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -44,6 +45,9 @@ const PIXEL_PNG: [u8; 67] = [
     0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
     0x42, 0x60, 0x82,
 ];
+
+/// A chat whose messages can't be fetched.
+const UNREACHABLE_CHAT: &str = "19:user_offline@unq.gbl.spaces";
 
 struct FakeSource {
     store: Arc<Store>,
@@ -182,6 +186,9 @@ impl TeamsSource for FakeSource {
         let store = self.store.clone();
         Box::pin(async move {
             for id in conversation_ids {
+                if id == UNREACHABLE_CHAT {
+                    return Err(SourceError::Failed("no network".to_owned()));
+                }
                 if id == "19:user_other@unq.gbl.spaces"
                     || id == "19:selected_uncached@unq.gbl.spaces"
                 {
@@ -1164,6 +1171,39 @@ async fn lists_only_allowed_conversations() {
 }
 
 #[tokio::test]
+async fn read_messages_loads_a_known_chat_without_messages() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let chat = |id: &str| ChatRecord {
+        id: id.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        ..ChatRecord::default()
+    };
+    let loaded = "19:user_other@unq.gbl.spaces";
+    let chats = [chat(loaded), chat(UNREACHABLE_CHAT)];
+    harness.store.upsert_chats(&chats).unwrap();
+    let read =
+        async |id: &str| call(&client, "read_messages", json!({"conversation_id": id})).await;
+
+    let (is_error, text) = read(loaded).await;
+    assert!(is_error && text.contains("not allowed"), "{text}");
+    assert!(harness.store.messages(loaded, None, 1).unwrap().is_empty());
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    });
+    let (is_error, text) = read(loaded).await;
+    assert!(!is_error && text.contains("older dm message"), "{text}");
+
+    // Also the second time, an empty list would look like a chat without messages.
+    for _ in 0..2 {
+        let (is_error, text) = read(UNREACHABLE_CHAT).await;
+        assert!(is_error && text.contains("no network"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn read_messages_respects_scope_and_paging() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
@@ -1441,7 +1481,7 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "app-run".to_owned(),
-            None,
+            AppSession::default(),
         )]));
     harness.hub.grant_free_writing(
         ALLOWED_CHAT,
@@ -1472,11 +1512,16 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
 #[tokio::test]
 async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     let harness = Harness::start(true).await;
+    let wakeable = AppSession {
+        can_be_woken: true,
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), None),
-            ("second".to_owned(), None),
+            ("first".to_owned(), wakeable.clone()),
+            ("second".to_owned(), wakeable),
+            ("no-resume".to_owned(), AppSession::default()),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))
@@ -1493,6 +1538,14 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
         let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
         assert!(error, "{body}");
     }
+    let no_resume = harness
+        .client_with_token(&harness.hub.session_token("no-resume"))
+        .await;
+    for session in ["no-resume", "first"] {
+        let (error, body) = call(&no_resume, "schedule_wakeup", args(session, "check")).await;
+        assert!(error, "{body}");
+        assert!(body.contains("can't be woken"), "{body}");
+    }
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");
     assert!(body.contains("prompt"), "{body}");
@@ -1501,11 +1554,15 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
 #[tokio::test]
 async fn a_claimed_session_id_never_borrows_another_runs_window() {
     let harness = Harness::start(true).await;
+    let claude = AppSession {
+        agent: Some("claude".to_owned()),
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), Some("claude".to_owned())),
-            ("second".to_owned(), Some("claude".to_owned())),
+            ("first".to_owned(), claude.clone()),
+            ("second".to_owned(), claude),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))

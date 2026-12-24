@@ -29,6 +29,16 @@ common:
   settings: Configuración
   open: Abrir
   quit: Salir
+  upload: Cargar
+  copy: Copiar
+  open_link: Abrir enlace
+  copy_link: Copiar enlace
+  open_in: Abrir en
+  open_in_app: Abrir en la aplicación de escritorio
+  open_in_browser: Abrir en el navegador
+  preview: Vista previa
+  search: Buscar
+  unknown: Desconocido
 notice:
   generic_detail: "Algo ha ido mal: %{detail}"
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
@@ -232,6 +242,9 @@ settings:
     position_detail: Esquina de la pantalla principal
     test: Notificación de prueba
     test_detail: Muestra un aviso con los ajustes de arriba
+    system_notifications: Usar notificaciones del sistema para los mensajes
+    system_notifications_detail: Permite las notificaciones en los ajustes del sistema y envía una prueba abajo.
+    unread_badge: Mostrar el número de mensajes sin leer en el icono
     send_test: Enviar notificación de prueba
     notification_sound: Sonido de notificación
     urgent_sound: Sonido urgente
@@ -351,6 +364,17 @@ tray:
   notifications: Notificaciones
   mute_sound: Silenciar el sonido
 notify:
+  delivery_app: "Banners en la aplicación."
+  delivery_system: "Notificaciones del sistema seleccionadas. Envía una prueba."
+  delivery_off: "Notificaciones desactivadas. La prueba omite las reglas de mensajes."
+  delivery_bundle: "Abre Rusty Teams.app instalada para usar las notificaciones del sistema."
+  delivery_denied: "Notificaciones bloqueadas. Permite Rusty Teams en Ajustes del Sistema → Notificaciones."
+  delivery_accepted: "macOS aceptó la notificación. Concentración puede ocultar los banners."
+  delivery_error: "macOS no aceptó la notificación. Revisa Ajustes del Sistema → Notificaciones."
+  badge_test: "Insignia del icono"
+  badge_button: "Probar insignia"
+  badge_running: "Prueba de cuatro segundos…"
+  badge_detail: "Muestra 1 durante cuatro segundos en sistemas compatibles sin modificar los mensajes no leídos."
   mark_read: Marcar como leído
   reply: Responder
   decline: Rechazar

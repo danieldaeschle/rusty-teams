@@ -148,13 +148,14 @@ fn discover_browsers() -> Vec<(String, String)> {
     #[cfg(target_os = "macos")]
     {
         let mut found = Vec::new();
-        const APPS: [(&str, &str); 9] = [
+        const APPS: [(&str, &str); 10] = [
             ("Google Chrome", "Google Chrome"),
             ("Chromium", "Chromium"),
             ("Firefox", "Firefox"),
             ("Safari", "Safari"),
             ("Arc", "Arc"),
             ("Brave Browser", "Brave"),
+            ("Brave Origin", "Brave Origin"),
             ("Microsoft Edge", "Microsoft Edge"),
             ("Orion", "Orion"),
             ("Vivaldi", "Vivaldi"),

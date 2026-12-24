@@ -1010,6 +1010,10 @@ pub(super) async fn on_callback(
                             }
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                if !s.local_hold {
+                                    // An inactive offer during our hold may only have mirrored it.
+                                    s.remote_hold = is_hold(&answer.sdp).unwrap_or(false);
+                                }
                                 // The accepted offer had the camera off.
                                 s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.

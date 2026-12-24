@@ -1020,9 +1020,10 @@ impl Remote for Graph {
     }
 
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()> {
-        if let Some(key) = chatsvc::reaction_key(reaction_type) {
+        let keys = chatsvc::reaction_keys_to_send(reaction_type);
+        if !keys.is_empty() {
             return Ok(Messages::new(self.session())
-                .set_emotion(&conversation_ref(target), target.message_id(), &key)
+                .set_first_accepted_emotion(&conversation_ref(target), target.message_id(), &keys)
                 .await?);
         }
         if matches!(target, MessageTarget::Chat { .. }) {

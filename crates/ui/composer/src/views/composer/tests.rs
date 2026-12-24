@@ -2994,7 +2994,7 @@ two https://c.d"
         assert!(everybody.len() > 1);
         mark(&mut typist, "m");
         mark(&mut typist, "ma");
-        assert_eq!(names(&mut typist), ["Mara Lindqvist"]);
+        assert_eq!(names(&mut typist), ["Mara Lindqvist", "Everyone"]);
         mark(&mut typist, "");
         assert_eq!(names(&mut typist), everybody);
 
@@ -3118,8 +3118,10 @@ two https://c.d"
         });
 
         open_in(&mut typist, "demo-chat-release", "@zzz");
-        assert_eq!(popup(&mut typist), (0, true, None));
-        let takes_enter = typist.cx.update(|cx| composer.read(cx).popup_takes_enter());
+        assert_eq!(popup(&mut typist), (1, true, None), "Everyone only");
+        let takes_enter = typist
+            .cx
+            .update(|cx| composer.read(cx).popup_row_is_highlighted());
         assert!(!takes_enter, "Enter sends while nobody matches");
 
         typist.act(|window, cx| {
@@ -3128,7 +3130,7 @@ two https://c.d"
         assert!(!dialog_open(&mut typist));
 
         open_in(&mut typist, "demo-chat-release", "z");
-        typist.press("down");
+        typist.press("down down");
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
                 composer.apply_candidates("zzzz", Vec::new(), false, cx)
@@ -3142,6 +3144,187 @@ two https://c.d"
         typist.press("enter");
         assert!(dialog_open(&mut typist));
         assert_eq!(typist.value(), "@zzzz", "the typed text stays");
+    }
+
+    /// The names in the picker after typing `text`, and the one Enter would pick.
+    fn picker_after(
+        typist: &mut Typist<'_>,
+        conversation: &str,
+        text: &str,
+    ) -> (Vec<String>, Option<String>) {
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer
+                    .input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                composer.close_popup();
+                composer.conversation_id = Some(conversation.to_owned());
+            })
+        });
+        typist.type_text(text);
+        typist.cx.update(|cx| {
+            let Some(popup) = composer.read(cx).popup.as_ref() else {
+                return Default::default();
+            };
+            let names: Vec<String> = popup
+                .candidates
+                .iter()
+                .map(|candidate| candidate.display_name().to_owned())
+                .collect();
+            let picked = popup.highlighted.and_then(|row| names.get(row).cloned());
+            (names, picked)
+        })
+    }
+
+    const GROUP: &str = "demo-chat-release";
+    const MEETING: &str = "demo-chat-meeting-standup";
+
+    #[gpui_kit::test]
+    fn everyone_ends_the_picker_of_group_and_meeting_chats_only(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        for chat in [GROUP, MEETING] {
+            for (text, picked) in [
+                ("@", Some("Mara Lindqvist")),
+                ("@mara", Some("Mara Lindqvist")),
+                ("@mara li", Some("Mara Lindqvist")),
+                ("@ev", Some("Everyone")),
+                ("@one", None),
+                ("@nobody", None),
+            ] {
+                let (names, row) = picker_after(&mut typist, chat, text);
+                assert_eq!(
+                    names.last().map(String::as_str),
+                    Some("Everyone"),
+                    "{chat} {text}"
+                );
+                assert_eq!(row.as_deref(), picked, "{chat} {text}");
+            }
+            for text in ["@5 pm let's", "@nobody x", "@ x", "a@ev"] {
+                let (names, _) = picker_after(&mut typist, chat, text);
+                assert!(names.is_empty(), "{chat} {text}: {names:?}");
+            }
+        }
+        for conversation in ["demo-chat-mara", "demo-channel-1-1"] {
+            for text in ["@", "@mara", "@ev", "@nobody"] {
+                let (names, _) = picker_after(&mut typist, conversation, text);
+                assert!(
+                    !names.contains(&"Everyone".to_owned()),
+                    "{conversation} {text}"
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_offers_people_but_not_everyone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.editing = Some(super::super::EditPreview {
+                    message_id: "own-message".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                })
+            })
+        });
+        for chat in [GROUP, MEETING] {
+            let (names, _) = picker_after(&mut typist, chat, "@mara");
+            assert_eq!(names, ["Mara Lindqvist"], "{chat}");
+            for text in ["@ev", "@nobody"] {
+                assert!(picker_after(&mut typist, chat, text).0.is_empty(), "{text}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn enter_beside_an_unpicked_everyone_sends_and_an_arrow_key_reaches_it(
+        cx: &mut TestAppContext,
+    ) {
+        for chat in [GROUP, MEETING] {
+            let mut typist = typist(cx);
+            let composer = typist.composer.clone();
+            picker_after(&mut typist, chat, "@nobody");
+            assert!(
+                !typist
+                    .cx
+                    .update(|cx| composer.read(cx).popup_row_is_highlighted())
+            );
+            typist.press("enter");
+            assert_eq!(typist.value(), "", "the text was sent as typed");
+
+            picker_after(&mut typist, chat, "@nobody");
+            typist.press("down enter");
+            let mentions = typist.outgoing().mentions;
+            assert!(matches!(
+                &mentions[..],
+                [teams_core::MentionInput { target: teams_core::MentionTarget::Everyone { chat_id }, .. }]
+                    if chat_id == chat
+            ));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn up_moves_the_caret_unless_a_row_is_highlighted(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        for (word, moves_caret) in [("@oncall", true), ("@ev", false), ("@mara", false)] {
+            picker_after(&mut typist, GROUP, "");
+            typist.type_text("first line");
+            typist.press("shift-enter");
+            typist.type_text(word);
+            typist.press("up");
+            assert_eq!(
+                cursor(&mut typist) <= "first line".len(),
+                moves_caret,
+                "{word}"
+            );
+        }
+
+        for word in ["@oncall", "@nobody"] {
+            picker_after(&mut typist, GROUP, "");
+            typist.type_text("first line");
+            typist.press("shift-enter");
+            typist.type_text(word);
+            typist.press("up down");
+            assert!(cursor(&mut typist) > "first line".len(), "{word}");
+        }
+        picker_after(&mut typist, GROUP, "@oncall");
+        typist.press("down up enter");
+        assert_eq!(typist.outgoing().mentions.len(), 1, "Up stays in the list");
+    }
+
+    #[gpui_kit::test]
+    fn enter_after_down_picks_everyone_only_if_the_answer_adds_nobody(cx: &mut TestAppContext) {
+        let everyone = || teams_core::MentionCandidate::Everyone {
+            chat_id: GROUP.into(),
+        };
+        let ryan = || {
+            teams_core::MentionCandidate::Person(teams_core::PersonCandidate {
+                user_id: "ryan".into(),
+                display_name: "Ryan Example".into(),
+                mail: None,
+                job_title: None,
+                source: teams_core::PersonSource::NotInChat,
+            })
+        };
+        for (answer, mentions) in [(vec![everyone()], 1), (vec![ryan(), everyone()], 0)] {
+            let mut typist = typist(cx);
+            let composer = typist.composer.clone();
+            picker_after(&mut typist, GROUP, "@ry");
+            typist.press("down");
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.apply_candidates("ry", answer, false, cx)
+                })
+            });
+            typist.press("enter");
+            assert_eq!(typist.outgoing().mentions.len(), mentions);
+            if mentions == 0 {
+                assert_eq!(typist.value(), "@ry", "neither picked nor sent");
+            }
+        }
     }
 
     #[gpui_kit::test]

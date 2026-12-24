@@ -38,11 +38,12 @@ pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
 const MACOS_CHROME_NAMES: [&str; 3] = ["google-chrome", "chromium", "chrome"];
 /// Chromium-based browsers in order of preference; each one gets its own profile, so the user's
 /// everyday browser stays untouched.
-pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 6] = [
+pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 7] = [
     "Google Chrome.app/Contents/MacOS/Google Chrome",
     "Chromium.app/Contents/MacOS/Chromium",
     "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     "Brave Browser.app/Contents/MacOS/Brave Browser",
+    "Brave Origin.app/Contents/MacOS/Brave Origin",
     "Helium.app/Contents/MacOS/Helium",
     "Vivaldi.app/Contents/MacOS/Vivaldi",
 ];
@@ -343,7 +344,12 @@ impl Engine {
             if LINUX_CHROME_NAMES.contains(&base)
                 || matches!(
                     base,
-                    "google chrome" | "brave browser" | "microsoft edge" | "msedge" | "vivaldi"
+                    "google chrome"
+                        | "brave browser"
+                        | "brave origin"
+                        | "microsoft edge"
+                        | "msedge"
+                        | "vivaldi"
                 )
             {
                 return Some(Engine::Chromium);
@@ -996,6 +1002,9 @@ mod tests {
         );
         assert!(files.contains(&PathBuf::from(
             "/Applications/Helium.app/Contents/MacOS/Helium"
+        )));
+        assert!(files.contains(&PathBuf::from(
+            "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin"
         )));
         assert!(names.iter().any(|name| name == "google-chrome"));
         assert_eq!(

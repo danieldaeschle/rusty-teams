@@ -56,17 +56,25 @@ impl SectionChanges {
 }
 
 impl AppState {
-    pub fn create_section(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub fn create_section(&mut self, name: &str, emoji: Option<&str>, cx: &mut Context<Self>) {
         let change = FolderChange::Create {
             name: name.to_owned(),
+            emoji: emoji.filter(|id| !id.is_empty()).map(str::to_owned),
         };
         self.change_sections(change, "sidebar.new_section", cx);
     }
 
-    pub fn rename_section(&mut self, folder_id: &str, name: &str, cx: &mut Context<Self>) {
+    pub fn rename_section(
+        &mut self,
+        folder_id: &str,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
+        cx: &mut Context<Self>,
+    ) {
         let change = FolderChange::Rename {
             folder_id: folder_id.to_owned(),
-            name: name.to_owned(),
+            name: name.map(str::to_owned),
+            emoji: emoji.map(|emoji| emoji.filter(|id| !id.is_empty()).map(str::to_owned)),
         };
         self.change_sections(change, "sidebar.rename_section", cx);
     }
@@ -178,7 +186,10 @@ mod tests {
     use teams_core::FolderSort;
 
     fn create(name: &str) -> FolderChange {
-        FolderChange::Create { name: name.into() }
+        FolderChange::Create {
+            name: name.into(),
+            emoji: None,
+        }
     }
 
     #[test]
@@ -216,6 +227,7 @@ mod tests {
                 expanded: None,
                 sort: FolderSort::MostRecent,
                 conversation_ids: Vec::new(),
+                emoji: None,
             }],
             ..Default::default()
         };
