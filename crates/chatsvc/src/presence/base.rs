@@ -40,6 +40,32 @@ pub async fn resolve(session: &Session) -> PresenceEndpoint {
     crate::endpoints::resolve(session).await.presence
 }
 
+/// The ups proxy can answer 401 (40102) on reads where the presence host itself takes the
+/// same token, seen on ups/emea even with teams own token. The host to try then, `None` when it
+/// already went direct.
+pub fn direct_after_refusal(refused: &PresenceEndpoint) -> Option<PresenceEndpoint> {
+    direct(refused)
+}
+
+/// The host answered where the proxy refused: this tenant goes straight to the host, as before
+/// the proxy, until the app restarts. Only after a answer, a dead login must not move the route
+pub async fn keep_direct(session: &Session, refused: &PresenceEndpoint, direct: PresenceEndpoint) {
+    log::warn!(
+        "presence: proxy {} answers 401, going to {} directly",
+        refused.base,
+        direct.base
+    );
+    crate::endpoints::pin_presence(session, direct).await;
+}
+
+fn direct(endpoint: &PresenceEndpoint) -> Option<PresenceEndpoint> {
+    let base = format!("{}/v1", endpoint.resource);
+    (endpoint.base != base).then(|| PresenceEndpoint {
+        base,
+        resource: endpoint.resource.clone(),
+    })
+}
+
 pub fn endpoint_from_answer(answer: &Value) -> Option<PresenceEndpoint> {
     let gtm = |key: &str| answer.get(key).and_then(Value::as_str).and_then(parse);
     let resource = match gtm("direct")? {
@@ -130,6 +156,34 @@ mod tests {
                 "https://noam.presence.teams.microsoft.com"
             )
         );
+    }
+
+    #[test]
+    fn a_refused_proxy_falls_back_to_the_token_host() {
+        let proxy = endpoint(
+            "https://teams.cloud.microsoft/ups/emea/v1",
+            "https://presence.teams.microsoft.com",
+        )
+        .unwrap();
+        assert_eq!(
+            direct(&proxy),
+            endpoint(
+                "https://presence.teams.microsoft.com/v1",
+                "https://presence.teams.microsoft.com"
+            )
+        );
+        let regional = endpoint(
+            "https://teams.cloud.microsoft/ups/noam/v1",
+            "https://noam.presence.teams.microsoft.com",
+        )
+        .unwrap();
+        assert_eq!(
+            direct(&regional).unwrap().base,
+            "https://noam.presence.teams.microsoft.com/v1"
+        );
+        // already direct: nothing to fall back to, so no loop
+        assert_eq!(direct(&direct(&proxy).unwrap()), None);
+        assert_eq!(direct(&PresenceEndpoint::default()), None);
     }
 
     #[test]

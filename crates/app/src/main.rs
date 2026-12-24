@@ -26,18 +26,34 @@ mod views;
 mod window_placement;
 
 pub use app_agents::agents;
+use app_agents_state::{activity_center, agent_api};
+use app_base::{autostart, crash_log, diagnostics, frame_log, updater, user_activity};
+#[cfg(test)]
+use app_base::{downloads, format};
 pub use app_call::call;
 use app_conversation::{agent_direct, inline_video};
+use app_desktop::single_instance;
 pub use app_notify::notify;
 #[cfg(target_os = "linux")]
 use app_settings::linux_install;
 use app_settings::{linux_update, quit_confirm, reopen_view, settings};
 use app_sidebar::chat_filter;
+#[cfg(test)]
+use app_ui_kit::render;
+use app_ui_kit::{appearance, theme, window_corners, zoom};
 use app_viewers::{mermaid, video_player};
 use app_widgets::{
-    active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
+    active_appearance, active_locale, i18n, keyboard_layout, main_window, nav_history,
 };
-pub use state::*;
+#[cfg(windows)]
+use state::webview_sign_in;
+use state::{
+    app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
+    connection_banner, data, demo, external_browser, manage_team, notice, org_actions,
+    settings_section, sidebar_model,
+};
+#[cfg(test)]
+use state::{channel_files, chat_settings_actions, demo_profiles};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +67,6 @@ use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
 use account_session::AccountSession;
-pub use app_base::updater;
 use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
@@ -151,6 +166,11 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                     .next()
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
+            }
+            // A meeting link as the argument opens like one macOS hands over: a handler on other
+            // systems, or the app relaunching itself with a link that waits for calls.
+            link if teams_core::opened_meeting_link(link).is_some() => {
+                arguments.open_link = Some(link.to_owned())
             }
             _ => return Err(format!("unknown argument {flag:?}")),
         }
@@ -284,6 +304,10 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+        // A browser of its own cannot sign in with the email the change is for.
+        if sign_out_notice.is_none() && arguments.endpoint.is_none() {
+            sign_out_notice = sign_out::finish_account_change(&account);
+        }
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
@@ -350,13 +374,24 @@ fn main() {
         cx.spawn(async |cx| cx.update(main_window::show)).detach();
     });
 
+    // A Teams link opened from another app (an `msteams:` link from Outlook or the Teams web
+    // launcher) reaches the running app here, also on the launch it caused. It runs like a
+    // forwarded command once the app is ready for it.
+    application.on_open_urls(|urls| {
+        for url in urls {
+            single_instance::deliver(&RemoteCommand::OpenLink(url).encode());
+        }
+    });
+
     // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
     #[cfg(target_os = "macos")]
     mac_terminate::install();
 
     application
-        .with_assets(app_base::assets::AppAssets)
+        .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
+            #[cfg(windows)]
+            cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
@@ -542,6 +577,12 @@ mod tests {
                 "{input:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_meeting_link_as_the_argument_opens_it() {
+        let link = "msteams:/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        assert_eq!(parse(&[link]).unwrap().open_link.as_deref(), Some(link));
     }
 
     #[test]

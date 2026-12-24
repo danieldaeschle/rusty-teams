@@ -4,11 +4,11 @@
 //!   effect_frames <out_dir> [--seconds 5] [--picture <png or jpg>] [--every 3] [--raw <dir>]
 //!
 //! Record mode (writes `raw_0000.png`.. and `clip.json` with real timestamps):
-//!   effect_frames --record <clip_dir> [--seconds 10] [--every 1]
+//!   effect_frames --record <clip_dir> [--seconds 10] [--every 1] [--camera <part of its name>]
 //!
 //! Replay mode (measures `#1334` Step 1 metrics through `MaskSource` + propagate + refine + CPU/GPU composite):
 //!   effect_frames --replay <clip_or_dir> [<out_dir>]
-//!     [--model mediapipe|modnet-small|modnet-large|all]
+//!     [--model mediapipe|pp-humanseg|all]
 //!     [--device auto|cpu|gpu]
 //!     [--picture <png or jpg>]
 //!     [--latency-ms <ms>]
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use calling::background::BackgroundPicture;
 use calling::blur::{BlurSettings, MaskInference, MaskSource};
-use calling::camera::{CameraCaptureStats, start_camera};
+use calling::camera::{CameraCaptureStats, list_cameras, start_camera};
 use calling::composite::{Backdrop, PicturePlanes, composite};
 use calling::devices::DeviceChoice;
 use calling::effect_metrics::{
@@ -38,7 +38,7 @@ use calling::mask::Mask;
 use calling::matte::{Planes, refine, tighten_edges};
 use calling::motion::{LumaGrid, propagate};
 use calling::segmentation::FixedSegmenter;
-use calling::segmentation::model::{MEDIAPIPE, MODNET_LARGE, MODNET_SMALL, ModelSpec};
+use calling::segmentation::model::{MEDIAPIPE, ModelSpec, PP_HUMANSEG};
 use calling::segmentation::runtime::{Device, gpu_available};
 use calling::video_quality::VideoQuality;
 use libwebrtc::native::yuv_helper::i420_to_abgr;
@@ -58,6 +58,7 @@ enum Mode {
         clip_dir: PathBuf,
         seconds: u64,
         every: usize,
+        camera: Option<String>,
     },
     Replay {
         target: PathBuf,
@@ -84,11 +85,13 @@ fn parse_args() -> Mode {
             let clip_dir = PathBuf::from(args.next().expect("--record requires <clip_dir>"));
             let mut seconds = 10u64;
             let mut every = 1usize;
+            let mut camera = None;
             while let Some(flag) = args.next() {
                 let value = args.next().expect("flag value");
                 match flag.as_str() {
                     "--seconds" => seconds = value.parse().expect("seconds"),
                     "--every" => every = value.parse().expect("every"),
+                    "--camera" => camera = Some(value),
                     other => panic!("unknown flag {other}"),
                 }
             }
@@ -96,6 +99,7 @@ fn parse_args() -> Mode {
                 clip_dir,
                 seconds,
                 every,
+                camera,
             }
         }
         "--replay" => {
@@ -257,14 +261,33 @@ fn save(path: &Path, buffer: &I420Buffer) {
         .expect("png written");
 }
 
-fn record_with_timestamps(seconds: u64, every: usize) -> Vec<(u64, I420Buffer)> {
+fn camera_named(part: &str) -> DeviceChoice {
+    let cameras = list_cameras();
+    let wanted = part.to_lowercase();
+    match cameras
+        .iter()
+        .find(|camera| camera.name.to_lowercase().contains(&wanted))
+    {
+        Some(camera) => DeviceChoice::Device(camera.key.clone()),
+        None => {
+            let names: Vec<_> = cameras.iter().map(|camera| &camera.name).collect();
+            panic!("no camera named {part:?}, found {names:?}")
+        }
+    }
+}
+
+fn record_with_timestamps(
+    camera: &DeviceChoice,
+    seconds: u64,
+    every: usize,
+) -> Vec<(u64, I420Buffer)> {
     let frames = Arc::new(Mutex::new(Vec::new()));
     let delivered = frames.clone();
     let started: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let start_ref = started.clone();
     let mut seen = 0usize;
     let capture = start_camera(
-        &DeviceChoice::SystemDefault,
+        camera,
         VideoQuality::Auto,
         Arc::new(BlurSettings::default()),
         CameraCaptureStats::new(),
@@ -383,11 +406,9 @@ fn picture(path: Option<&Path>) -> Arc<BackgroundPicture> {
 
 fn selected_models(flag: &str) -> Vec<ModelSpec> {
     match flag {
-        "baseline" => vec![MEDIAPIPE, MODNET_SMALL],
+        "baseline" | "all" => vec![MEDIAPIPE, PP_HUMANSEG],
+        "pp-humanseg" => vec![PP_HUMANSEG],
         "mediapipe" | "mediapipe-256x144" => vec![MEDIAPIPE],
-        "modnet-small" | "modnet-320x192" => vec![MODNET_SMALL],
-        "modnet-large" | "modnet-512x288" => vec![MODNET_LARGE],
-        "all" => vec![MEDIAPIPE, MODNET_SMALL, MODNET_LARGE],
         other => panic!("unknown --model {other}"),
     }
 }
@@ -532,13 +553,13 @@ fn replay_clip(
                 std::thread::sleep(wait);
             }
         }
-        let fresh = masks.refresh(|| copy_of(frame));
+        let fresh = masks.refresh_at(Duration::from_millis(ts), || copy_of(frame));
         // Wait briefly for the very first mask so offline replay measures steady-state frames.
         if !saw_valid_mask && masks.mask().is_empty() {
             let deadline = Instant::now() + Duration::from_secs(5);
             while masks.mask().is_empty() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
-                let _ = masks.refresh(|| copy_of(frame));
+                let _ = masks.refresh_at(Duration::from_millis(ts), || copy_of(frame));
             }
         }
         if masks.mask().is_empty() {
@@ -550,7 +571,11 @@ fn replay_clip(
         saw_valid_mask = true;
 
         let prop_t0 = Instant::now();
-        let mut shown = propagate(masks.mask(), masks.reference(), &LumaGrid::of(frame));
+        let mut shown = if masks.is_current() {
+            masks.mask().clone()
+        } else {
+            propagate(masks.mask(), masks.reference(), &LumaGrid::of(frame))
+        };
         tighten_edges(&mut shown);
         let propagate_ms = prop_t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -660,9 +685,10 @@ fn print_reports(reports: &[ClipReport]) {
     }
 }
 
-fn run_record(clip_dir: &Path, seconds: u64, every: usize) {
+fn run_record(clip_dir: &Path, seconds: u64, every: usize, camera: Option<&str>) {
+    let camera = camera.map_or(DeviceChoice::SystemDefault, camera_named);
     std::fs::create_dir_all(clip_dir).expect("clip dir");
-    let frames = record_with_timestamps(seconds, every);
+    let frames = record_with_timestamps(&camera, seconds, every);
     let mut timestamps_ms = Vec::with_capacity(frames.len());
     for (index, (ts_ms, frame)) in frames.iter().enumerate() {
         save(&clip_dir.join(format!("raw_{index:04}.png")), frame);
@@ -756,7 +782,7 @@ fn run_legacy(
     std::fs::create_dir_all(out_dir).expect("out dir");
     let frames: Vec<I420Buffer> = match raw_dir {
         Some(directory) => load_raw(directory),
-        None => record_with_timestamps(seconds, every)
+        None => record_with_timestamps(&DeviceChoice::SystemDefault, seconds, every)
             .into_iter()
             .map(|(_, frame)| frame)
             .collect(),
@@ -768,7 +794,7 @@ fn run_legacy(
     } else {
         Device::Cpu { threads: 4 }
     };
-    let mut model = FixedSegmenter::new(MODNET_LARGE, device)
+    let mut model = FixedSegmenter::new(PP_HUMANSEG, device)
         .or_else(|_| FixedSegmenter::new(MEDIAPIPE, Device::Cpu { threads: 4 }))
         .expect("model");
     let settings = Arc::new(BlurSettings::default());
@@ -816,7 +842,8 @@ fn main() {
             clip_dir,
             seconds,
             every,
-        } => run_record(&clip_dir, seconds, every),
+            camera,
+        } => run_record(&clip_dir, seconds, every, camera.as_deref()),
         Mode::Replay {
             target,
             out_dir,

@@ -38,17 +38,20 @@ pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
 const MACOS_CHROME_NAMES: [&str; 3] = ["google-chrome", "chromium", "chrome"];
 /// Chromium-based browsers in order of preference; each one gets its own profile, so the user's
 /// everyday browser stays untouched.
-pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 6] = [
+pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 7] = [
     "Google Chrome.app/Contents/MacOS/Google Chrome",
     "Chromium.app/Contents/MacOS/Chromium",
     "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     "Brave Browser.app/Contents/MacOS/Brave Browser",
+    "Brave Origin.app/Contents/MacOS/Brave Origin",
     "Helium.app/Contents/MacOS/Helium",
     "Vivaldi.app/Contents/MacOS/Vivaldi",
 ];
 /// Firefox-based browsers, tried only when no Chromium browser is installed.
-pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 4] = [
+pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 5] = [
     "Firefox.app/Contents/MacOS/firefox",
+    // Zen ships as "Zen Browser.app" on macOS; older builds used "Zen.app".
+    "Zen Browser.app/Contents/MacOS/zen",
     "Zen.app/Contents/MacOS/zen",
     "LibreWolf.app/Contents/MacOS/librewolf",
     "Floorp.app/Contents/MacOS/floorp",
@@ -82,10 +85,16 @@ pub(crate) fn flatpak_export_dirs(data_dir: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `path` sits in a directory shaped like a Flatpak export folder.
+pub(crate) fn looks_like_flatpak_export(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.ends_with(FLATPAK_EXPORTS))
+}
+
 /// The app ID and engine of a Flatpak browser export such as
 /// `/var/lib/flatpak/exports/bin/org.mozilla.firefox`.
 pub(crate) fn flatpak_browser(path: &Path) -> Option<(&'static str, Engine)> {
-    if !path.parent()?.ends_with(FLATPAK_EXPORTS) {
+    if !looks_like_flatpak_export(path) {
         return None;
     }
     let name = path.file_name()?.to_str()?;
@@ -303,14 +312,54 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub fn of_executable(path: &Path) -> Engine {
-        if let Some((_, engine)) = flatpak_browser(path) {
-            engine
-        } else if crate::process::is_firefox_image(&path.to_string_lossy()) {
-            Engine::Firefox
-        } else {
-            Engine::Chromium
+    /// The engine of `path` when it is one of the supported browsers, else `None`.
+    pub fn classify(path: &Path) -> Option<Engine> {
+        if let Some(engine) = Self::classify_executable(path) {
+            return Some(engine);
         }
+        let image = path.to_string_lossy();
+        if crate::process::is_firefox_image(&image) {
+            return Some(Engine::Firefox);
+        }
+        if crate::process::is_chrome_image(&image) {
+            return Some(Engine::Chromium);
+        }
+        None
+    }
+
+    /// The engine of an executable the user picked by path. Exact executable names only:
+    /// process-image prefixes such as `zen` or `chrome` also match `zenity` and `chromedriver`.
+    pub fn classify_executable(path: &Path) -> Option<Engine> {
+        if let Some((_, engine)) = flatpak_browser(path) {
+            return Some(engine);
+        }
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+            if LINUX_FIREFOX_NAMES.contains(&base)
+                || matches!(base, "firefox-esr" | "firefox-bin" | "waterfox")
+            {
+                return Some(Engine::Firefox);
+            }
+            if LINUX_CHROME_NAMES.contains(&base)
+                || matches!(
+                    base,
+                    "google chrome"
+                        | "brave browser"
+                        | "brave origin"
+                        | "microsoft edge"
+                        | "msedge"
+                        | "vivaldi"
+                )
+            {
+                return Some(Engine::Chromium);
+            }
+        }
+        crate::sign_in_choice::bundle_engine(path)
+    }
+
+    pub fn of_executable(path: &Path) -> Engine {
+        Engine::classify(path).unwrap_or(Engine::Chromium)
     }
 }
 
@@ -954,6 +1003,9 @@ mod tests {
         assert!(files.contains(&PathBuf::from(
             "/Applications/Helium.app/Contents/MacOS/Helium"
         )));
+        assert!(files.contains(&PathBuf::from(
+            "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin"
+        )));
         assert!(names.iter().any(|name| name == "google-chrome"));
         assert_eq!(
             config.with_profile_name("x").profile,
@@ -1088,6 +1140,17 @@ mod tests {
             config.profile,
             "/Users/joe/Library/Application Support/rusty-teams-firefox"
         );
+        let found = find_browser(&config.search, &OsString::new(), &|path| {
+            path == Path::new(zen)
+        });
+        assert_eq!(found.unwrap(), PathBuf::from(zen));
+    }
+
+    #[test]
+    fn zen_browser_app_is_found_as_the_firefox_fallback() {
+        let zen = "/Applications/Zen Browser.app/Contents/MacOS/zen";
+        let config = select(&[zen], None);
+        assert_eq!(config.engine, Engine::Firefox);
         let found = find_browser(&config.search, &OsString::new(), &|path| {
             path == Path::new(zen)
         });
@@ -1257,6 +1320,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn automatic_snap_firefox_uses_the_snap_common_folder() {
         let to_local = |path: &str| path.to_owned();
         let inputs = ConfigInputs {

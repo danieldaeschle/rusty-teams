@@ -325,6 +325,17 @@ pub fn missing_input_reported(
     choice != previous && present_or_default(devices, choice) != *choice
 }
 
+/// The app's own device for computer sound, which is no microphone to pick.
+fn is_sound_tap(name: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return name.contains(crate::loopback_macos::DEVICE_NAME);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 fn enumerate(factory: &PeerConnectionFactory) -> DeviceLists {
     let inputs = (0..factory.recording_devices().max(0) as u16)
         .map(|index| AudioDevice {
@@ -332,6 +343,7 @@ fn enumerate(factory: &PeerConnectionFactory) -> DeviceLists {
             guid: factory.recording_device_guid(index),
             name: factory.recording_device_name(index),
         })
+        .filter(|device| !is_sound_tap(&device.name))
         .collect();
     let outputs = (0..factory.playout_devices().max(0) as u16)
         .map(|index| AudioDevice {
@@ -476,7 +488,6 @@ pub fn select_output_index(factory: &PeerConnectionFactory, index: u16) -> bool 
         if factory.playout_is_initialized() {
             factory.stop_playout();
         }
-        factory.stop_playout();
         let selected = factory.set_playout_device(index);
         let started = factory.init_playout() && factory.start_playout();
         (selected, started)

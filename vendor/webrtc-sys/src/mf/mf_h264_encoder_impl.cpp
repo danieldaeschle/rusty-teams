@@ -55,6 +55,34 @@ NalTypes ScanNalTypes(const uint8_t* data, size_t size, bool with_list) {
   return types;
 }
 
+// Size of the access unit delimiter AMD's encoder puts in front of every frame.
+// Teams desktop plays about half a second after a key frame with it and then
+// holds the picture until the next one. Browsers do not mind it.
+size_t LeadingDelimiterSize(const uint8_t* data, size_t size) {
+  constexpr uint8_t kAccessUnitDelimiter = 9;
+  const auto start_code_at = [&](size_t i) -> size_t {
+    if (i + 3 < size && data[i] == 0 && data[i + 1] == 0) {
+      if (data[i + 2] == 1) {
+        return 3;
+      }
+      if (i + 4 < size && data[i + 2] == 0 && data[i + 3] == 1) {
+        return 4;
+      }
+    }
+    return 0;
+  };
+  const size_t start_code = start_code_at(0);
+  if (start_code == 0 || (data[start_code] & 0x1F) != kAccessUnitDelimiter) {
+    return 0;
+  }
+  for (size_t i = start_code + 1; i < size; ++i) {
+    if (start_code_at(i) > 0) {
+      return i;
+    }
+  }
+  return 0;
+}
+
 // Hardware encoders (AMD's amdh264enc64) copy the NV12 input in 16-row and
 // 16-column blocks and read past a buffer sized to the exact frame.
 constexpr uint32_t kEncoderBlock = 16;
@@ -408,7 +436,9 @@ void MFH264EncoderImpl::EmitEncodedBuffer(const uint8_t* data,
     }
   }
 
-  encoded_image_.SetEncodedData(EncodedImageBuffer::Create(data, size));
+  const size_t delimiter = LeadingDelimiterSize(data, size);
+  encoded_image_.SetEncodedData(
+      EncodedImageBuffer::Create(data + delimiter, size - delimiter));
   h264_bitstream_parser_.ParseBitstream(encoded_image_);
   encoded_image_.qp_ = h264_bitstream_parser_.GetLastSliceQp().value_or(-1);
   encoded_image_._encodedWidth = width_;

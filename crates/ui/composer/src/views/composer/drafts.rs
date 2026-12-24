@@ -1,0 +1,389 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui_kit::component::input::InputContent;
+use gpui_kit::*;
+use store::{AttachmentImage, DraftRecord, Store};
+use teams_core::Draft;
+
+use super::{Composer, Outgoing};
+use crate::local_previews::{draft_preview, load_local_previews};
+use crate::stored_outgoing::{decode, encode, encode_payload, inline_images};
+
+const DRAFT_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+pub(super) type ImageFingerprint = (String, Vec<(String, usize, Option<u32>, Option<u32>)>);
+
+fn fingerprint(conversation_id: &str, images: &[AttachmentImage]) -> ImageFingerprint {
+    let images = images
+        .iter()
+        .map(|image| {
+            (
+                image.name.clone(),
+                image.bytes.len(),
+                image.width,
+                image.height,
+            )
+        })
+        .collect();
+    (conversation_id.to_owned(), images)
+}
+
+/// The payload and the ids of the pictures, or `None` for an empty composer.
+pub(super) type DraftContent = Option<(String, Vec<u64>)>;
+
+/// A link card arrives or is closed without a save, so it says nothing about a newer draft.
+fn content_without_card(draft: Option<Outgoing>) -> DraftContent {
+    let draft = Outgoing {
+        link_preview: None,
+        ..draft?
+    };
+    let pictures = inline_images(&draft).map(|inline| inline.image.id());
+    Some((encode_payload(&draft)?, pictures.collect()))
+}
+
+enum DraftWrite {
+    Text(DraftRecord),
+    Full(DraftRecord),
+    Delete(String),
+}
+
+impl DraftWrite {
+    fn apply(&self, store: &Store) -> bool {
+        match self {
+            Self::Text(record) => store.save_draft_text(record).is_ok(),
+            Self::Full(record) => store.save_draft(record).is_ok(),
+            Self::Delete(conversation_id) => store.delete_draft(conversation_id).is_ok(),
+        }
+    }
+}
+
+/// A write is skipped once a newer one has landed, so a late background save never
+/// revives a sent draft or overwrites a newer one.
+#[derive(Default)]
+pub(super) struct DraftWrites {
+    issued: u64,
+    landed: Arc<Mutex<u64>>,
+}
+
+impl DraftWrites {
+    fn next(&mut self) -> u64 {
+        self.issued += 1;
+        self.issued
+    }
+
+    fn apply(
+        landed: &Mutex<u64>,
+        sequence: u64,
+        write: &DraftWrite,
+        store: &Store,
+    ) -> Option<bool> {
+        let mut landed = landed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *landed >= sequence {
+            return None;
+        }
+        *landed = sequence;
+        Some(write.apply(store))
+    }
+
+    fn latest(landed: &Mutex<u64>, sequence: u64) -> bool {
+        *landed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            == sequence
+    }
+}
+
+impl Composer {
+    pub fn schedule_draft_save(&mut self, cx: &mut Context<Self>) {
+        self.draft_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAFT_SAVE_DELAY).await;
+            let Ok(Some((write, fingerprint, content, store, landed, sequence))) =
+                this.update(cx, |composer, cx| {
+                    let (write, fingerprint) = composer.pending_draft_write(cx)?;
+                    composer.synced_draft = None;
+                    Some((
+                        write,
+                        fingerprint,
+                        content_without_card(composer.storable_draft(cx)),
+                        composer.app.read(cx).store.clone(),
+                        composer.draft_writes.landed.clone(),
+                        composer.draft_writes.next(),
+                    ))
+                })
+            else {
+                return;
+            };
+            let check = landed.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let saved = DraftWrites::apply(&landed, sequence, &write, &store)?;
+                    Some((saved, load_local_previews(&store)))
+                })
+                .await;
+            let Some((saved, previews)) = result else {
+                return;
+            };
+            this.update(cx, |composer, cx| {
+                if composer.draft_writes.issued == sequence {
+                    composer.saved_images = fingerprint.filter(|_| saved);
+                }
+                if saved && composer.draft_writes.issued == sequence {
+                    composer.draft_save = None;
+                    composer.synced_draft = Some(content);
+                }
+                if DraftWrites::latest(&check, sequence) {
+                    composer
+                        .app
+                        .update(cx, |state, cx| state.set_local_previews(previews, cx));
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn draft_key(&self) -> Option<String> {
+        let id = self
+            .conversation_id
+            .as_deref()
+            .filter(|conversation_id| !conversation_id.is_empty())
+            .filter(|_| self.editing.is_none() && !self.inline)
+            .filter(|id| self.preserve_stored_draft.as_deref() != Some(*id))?;
+        Some(match &self.draft_thread {
+            Some(root) => format!("{id};messageid={root}"),
+            None => id.to_owned(),
+        })
+    }
+
+    fn storable_draft(&self, cx: &App) -> Option<Outgoing> {
+        let mut outgoing = self.compose(cx);
+        outgoing.files.clear();
+        (!outgoing.draft.is_blank()
+            || !outgoing.images.is_empty()
+            || outgoing.subject.is_some()
+            || outgoing.banner.is_some())
+        .then_some(outgoing)
+    }
+
+    pub fn has_live_content(&self, cx: &App) -> bool {
+        self.storable_draft(cx).is_some() || self.has_attachments(cx)
+    }
+
+    fn stored_draft(&self, cx: &App) -> Option<Outgoing> {
+        let record = self.app.read(cx).store.draft(&self.draft_key()?).ok()??;
+        decode(&record.payload, &record.images)
+    }
+
+    /// Another view of the chat stored a newer draft, and nothing was changed here since.
+    fn holds_older_draft(&self, cx: &App) -> bool {
+        let own = content_without_card(self.storable_draft(cx));
+        self.synced_draft.as_ref() == Some(&own)
+            && own != content_without_card(self.stored_draft(cx))
+    }
+
+    fn pending_draft_write(&mut self, cx: &App) -> Option<(DraftWrite, Option<ImageFingerprint>)> {
+        let conversation_id = self.draft_key()?;
+        if self.holds_older_draft(cx) {
+            self.draft_save = None;
+            return None;
+        }
+        let stored = self
+            .storable_draft(cx)
+            .and_then(|outgoing| Some((draft_preview(&outgoing), encode(&outgoing)?)));
+        let Some((preview, stored)) = stored else {
+            return Some((DraftWrite::Delete(conversation_id), None));
+        };
+        let current = fingerprint(&conversation_id, &stored.images);
+        let unchanged = self.saved_images.as_ref() == Some(&current);
+        let record = DraftRecord {
+            conversation_id,
+            payload: stored.payload,
+            preview,
+            images: stored.images,
+            updated_at: chrono::Utc::now(),
+        };
+        let write = if unchanged {
+            DraftWrite::Text(record)
+        } else {
+            DraftWrite::Full(record)
+        };
+        Some((write, Some(current)))
+    }
+
+    fn write_draft_now(&mut self, write: DraftWrite, cx: &mut Context<Self>) -> bool {
+        let store = self.app.read(cx).store.clone();
+        let sequence = self.draft_writes.next();
+        let saved = DraftWrites::apply(&self.draft_writes.landed, sequence, &write, &store)
+            .unwrap_or(false);
+        self.app
+            .update(cx, |state, cx| state.refresh_local_previews(cx));
+        saved
+    }
+
+    pub fn save_draft_now(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((write, fingerprint)) = self.pending_draft_write(cx) else {
+            return true;
+        };
+        let saved = self.write_draft_now(write, cx);
+        self.saved_images = fingerprint.filter(|_| saved);
+        if saved {
+            self.draft_save = None;
+            self.synced_draft = Some(content_without_card(self.storable_draft(cx)));
+        }
+        saved
+    }
+
+    pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
+        self.draft_save = None;
+        self.saved_images = None;
+        self.synced_draft = None;
+        let Some(conversation_id) = self.draft_key() else {
+            return;
+        };
+        if self.write_draft_now(DraftWrite::Delete(conversation_id), cx) {
+            self.synced_draft = Some(None);
+        }
+    }
+
+    /// A new chat landed in one that has a saved draft: text typed since the send must not
+    /// replace that draft when the composer moves there.
+    pub fn keep_target_draft(&mut self, conversation_id: &str) {
+        self.kept_target_draft = Some(conversation_id.to_owned());
+    }
+
+    pub fn rekey_conversation(
+        &mut self,
+        old_id: &str,
+        new_id: &str,
+        kept_target_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scheduling_for.as_deref() == Some(old_id) {
+            self.scheduling_for = Some(new_id.to_owned());
+        }
+        if old_id == new_id || self.conversation_id.as_deref() != Some(old_id) {
+            return;
+        }
+        let had_pending_save = self.draft_save.take().is_some();
+        self.saved_images = None;
+        self.synced_draft = None;
+        let has_storable_draft = self.storable_draft(cx).is_some();
+        self.write_draft_now(DraftWrite::Delete(old_id.to_owned()), cx);
+        if kept_target_draft {
+            if has_storable_draft || self.has_attachments(cx) || self.editing.is_some() {
+                self.conversation_id = Some(new_id.to_owned());
+                self.preserve_stored_draft = Some(new_id.to_owned());
+            }
+            return;
+        }
+        self.preserve_stored_draft = None;
+        if has_storable_draft
+            || self.has_attachments(cx)
+            || self.editing.is_some()
+            || had_pending_save
+        {
+            self.conversation_id = Some(new_id.to_owned());
+            if has_storable_draft || had_pending_save {
+                self.save_draft_now(cx);
+            }
+        }
+    }
+
+    /// Returns whether a debounced draft save is still pending or failed to land.
+    pub fn has_unsaved_draft(&self) -> bool {
+        self.draft_save.is_some()
+    }
+
+    /// Whether there is something that the stored draft leaves out, such as a file or an edit.
+    pub fn has_unstored_content(&self, cx: &App) -> bool {
+        if self.draft_key().is_none() {
+            return !self.is_empty(cx);
+        }
+        self.has_unsaved_draft() || self.tray.has_chips()
+    }
+
+    /// Reloads the stored draft for the current conversation if an external writer changed it.
+    pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A stored draft has no files: loading it would take the attached ones away.
+        if self.draft_save.is_some() || self.composed_text.is_some() || self.tray.has_chips() {
+            return;
+        }
+        if self.draft_key().is_none() {
+            return;
+        }
+        let stored = content_without_card(self.stored_draft(cx));
+        if stored != content_without_card(self.storable_draft(cx)) {
+            self.load_stored_draft(window, cx);
+        }
+    }
+
+    pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preserve_stored_draft = None;
+        self.saved_images = None;
+        let store = &self.app.read(cx).store;
+        match self.stored_draft(cx) {
+            Some(mut outgoing) => {
+                if let (Some(channel), Some(root), Some(reply)) =
+                    (&self.conversation_id, &self.draft_thread, &outgoing.reply)
+                    && !store
+                        .message_in_thread(channel, root, &reply.message_id)
+                        .unwrap_or(false)
+                {
+                    outgoing.reply = None;
+                }
+                self.restore(&outgoing, window, cx);
+                self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
+                self.synced_draft = Some(content_without_card(Some(outgoing)));
+            }
+            None => {
+                self.mention_inputs.clear();
+                self.link.reset();
+                self.reply = None;
+                self.reset_importance();
+                self.set_post_subject("", window, cx);
+                self.close_announcement(window, cx);
+                self.load_draft(Draft::default(), InputContent::new(""), window, cx);
+                self.synced_draft = Some(None);
+            }
+        }
+        self.draft_save = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use store::{DraftRecord, Store};
+
+    use super::{DraftWrite, DraftWrites};
+
+    fn record(text: &str) -> DraftRecord {
+        DraftRecord {
+            conversation_id: "chat".to_owned(),
+            payload: "{}".to_owned(),
+            preview: text.to_owned(),
+            images: Vec::new(),
+            updated_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_late_background_save_does_not_revive_a_deleted_draft() {
+        let store = Store::open_in_memory().unwrap();
+        let mut writes = DraftWrites::default();
+        let background = writes.next();
+        let delete = writes.next();
+        let deleted = DraftWrite::Delete("chat".to_owned());
+        assert_eq!(
+            DraftWrites::apply(&writes.landed, delete, &deleted, &store),
+            Some(true)
+        );
+        let late = DraftWrite::Full(record("typing"));
+        assert_eq!(
+            DraftWrites::apply(&writes.landed, background, &late, &store),
+            None
+        );
+        assert!(store.draft("chat").unwrap().is_none());
+    }
+}

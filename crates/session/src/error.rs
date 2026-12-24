@@ -39,6 +39,11 @@ impl Error {
         }
     }
 
+    /// The browser waits on the Microsoft sign-in page for the user.
+    pub fn sign_in_pending(&self) -> bool {
+        matches!(self, Error::LoginRequired(detail) if detail == SIGN_IN_PENDING)
+    }
+
     /// Microsoft refused the refresh token, e.g. a tenant that wants MFA: only a sign-in page can help.
     pub fn refresh_refused(&self) -> bool {
         matches!(self, Error::NoFreshToken { detail, .. } if is_refusal(detail))
@@ -59,18 +64,62 @@ impl Error {
             Error::NoFreshToken { detail, .. }
                 if detail.contains(TEAMS_ASKS_TO_SIGN_IN)
                     || detail.contains(ALL_REFRESH_TOKENS_EXPIRED)
+                    || detail.contains(TEAMS_RENEWS_ITSELF)
         )
+    }
+
+    /// The proxy in front of Teams web turns away every token request of the page (`fetch.js`).
+    /// Teams web gets its own org's tokens in other ways, so this hits a guest org, and retrying
+    /// soon does not help: no network change makes the proxy let it through.
+    pub fn proxy_blocks_tokens(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if detail.contains(PROXY_BLOCKS_TOKENS))
     }
 
     /// Teams web itself flags that it needs a sign-in.
     pub fn teams_asks_for_sign_in(&self) -> bool {
         matches!(self, Error::NoFreshToken { detail, .. } if detail.contains(TEAMS_ASKS_TO_SIGN_IN))
     }
+
+    /// Cold tab after launch: the document cannot run page script yet, so a write body did not start.
+    pub fn is_loading_document_denial(&self) -> bool {
+        match self {
+            Error::Cdp(text) | Error::WriteInterrupted(text) => {
+                text.contains(LOADING_DOCUMENT_DENIAL)
+            }
+            _ => false,
+        }
+    }
 }
+
+/// The reason `fetch.js` gives when the proxy turned the token request away.
+const PROXY_BLOCKS_TOKENS: &str = "proxy_blocked: the proxy turns away token requests of the page";
+
+/// Chromium denies script access while the app tab still holds a loading document.
+pub(crate) const LOADING_DOCUMENT_DENIAL: &str = "Access is denied for this document";
 
 /// The reasons `fetch.js` gives when every refresh token in Teams web has expired.
 const TEAMS_ASKS_TO_SIGN_IN: &str = "Teams web asks to sign in again";
 const ALL_REFRESH_TOKENS_EXPIRED: &str = "all refresh tokens expired";
+/// Teams web has no refresh token at all, it renews its access tokens itself after they ran out.
+const TEAMS_RENEWS_ITSELF: &str = "Teams web renews its tokens itself";
+
+/// Detail of `LoginRequired` while a tab shows the sign-in page.
+pub(crate) const SIGN_IN_PENDING: &str = "sign in in the browser window";
+
+/// [`Error::teams_asks_for_sign_in`] for an error that only kept its text.
+pub fn text_asks_for_sign_in(text: &str) -> bool {
+    text.contains("no fresh token for ") && text.contains(TEAMS_ASKS_TO_SIGN_IN)
+}
+
+/// [`Error::sign_in_pending`] for an error that only kept its text.
+pub fn text_sign_in_pending(text: &str) -> bool {
+    text.contains(&Error::LoginRequired(SIGN_IN_PENDING.into()).to_string())
+}
+
+/// Whether the text of an error says that the request never got through the network.
+pub fn text_network_failed(text: &str) -> bool {
+    text.contains("HTTP 0:") || text.contains("Failed to fetch")
+}
 
 pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")
@@ -81,6 +130,44 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn only_the_proxy_reason_means_the_proxy_blocks_tokens() {
+        let blocked = Error::NoFreshToken {
+            scope: "https://ic3.teams.office.com/Teams.AccessAsUser.All".into(),
+            detail: format!(" (token refresh failed in teams: {PROXY_BLOCKS_TOKENS})"),
+        };
+        assert!(blocked.proxy_blocks_tokens());
+        assert!(!blocked.refresh_refused());
+        let offline = Error::NoFreshToken {
+            scope: "x".into(),
+            detail: " (token refresh failed in teams: TypeError: Failed to fetch)".into(),
+        };
+        assert!(!offline.proxy_blocks_tokens());
+        assert!(!Error::NoAppTab.proxy_blocks_tokens());
+    }
+
+    #[test]
+    fn teams_renewing_its_own_tokens_waits_like_an_expired_session() {
+        let renewing = Error::NoFreshToken {
+            scope: "https://ic3.teams.office.com/Teams.AccessAsUser.All".into(),
+            detail: format!(" (token refresh failed in teams: {TEAMS_RENEWS_ITSELF})"),
+        };
+        assert!(renewing.teams_session_expired());
+        assert!(!renewing.refresh_refused());
+        assert!(crate::session::FETCH_SCRIPT.contains(TEAMS_RENEWS_ITSELF));
+        // without any reason it still is a sign-in, the page has nothing of the account
+        let empty = Error::NoFreshToken {
+            scope: "x".into(),
+            detail: String::new(),
+        };
+        assert!(!empty.teams_session_expired());
+    }
+
+    #[test]
+    fn the_proxy_reason_is_the_one_fetch_js_gives() {
+        assert!(crate::session::FETCH_SCRIPT.contains(PROXY_BLOCKS_TOKENS));
+    }
 
     #[test]
     fn api_error_uses_graph_message() {
@@ -127,6 +214,20 @@ mod tests {
             .account_removed()
         );
         assert!(!Error::LoginRequired("x".into()).refresh_refused());
+        assert!(!Error::LoginRequired("x".into()).sign_in_pending());
+        assert!(Error::LoginRequired(SIGN_IN_PENDING.into()).sign_in_pending());
+        assert!(text_sign_in_pending(
+            &Error::LoginRequired(SIGN_IN_PENDING.into()).to_string()
+        ));
+        assert!(!text_sign_in_pending(
+            &Error::LoginRequired("other".into()).to_string()
+        ));
+        assert!(text_network_failed(
+            &Error::api(0, "csa", json!("error sending request")).to_string()
+        ));
+        assert!(!text_network_failed(
+            &Error::api(503, "csa", json!("busy")).to_string()
+        ));
     }
 
     #[test]
@@ -160,5 +261,15 @@ mod tests {
             unreachable!()
         };
         assert_eq!(message.chars().count(), 300);
+    }
+
+    #[test]
+    fn a_loading_document_denial_is_recognized_on_cdp_and_interrupted_writes() {
+        let denial = Error::Cdp(format!("page script failed: {LOADING_DOCUMENT_DENIAL}"));
+        assert!(denial.is_loading_document_denial());
+        let interrupted = Error::WriteInterrupted(denial.to_string());
+        assert!(interrupted.is_loading_document_denial());
+        assert!(!Error::Cdp("Runtime.evaluate timed out".into()).is_loading_document_denial());
+        assert!(!Error::WriteInterrupted("websocket closed".into()).is_loading_document_denial());
     }
 }

@@ -174,6 +174,7 @@ impl CsaTransport for SkypeTokenTransport {
                 SKYPE_FETCH_BODY,
                 &skype_fetch_args(&request),
                 false,
+                request.method != session::Method::Get,
             )
             .await?;
         Ok(skype_fetch_answer(answer))

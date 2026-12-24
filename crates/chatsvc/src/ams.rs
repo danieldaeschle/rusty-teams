@@ -152,6 +152,7 @@ impl Ams {
                 &arguments,
                 false,
                 upload_allowance(bytes),
+                true,
             )
         };
         let mut answer = skype_fetch_answer(upload().await?);
@@ -200,6 +201,7 @@ impl Ams {
                 GROUP_PICTURE_BODY,
                 &arguments,
                 false,
+                true,
             )
             .await?;
         let answer = skype_fetch_answer(answer);
@@ -228,7 +230,7 @@ impl Ams {
         fetch_image_view(url.as_str(), || async {
             let result = self
                 .session
-                .run_with_token(App::Teams, &scope, DOWNLOAD_BODY, &args, false)
+                .run_with_token(App::Teams, &scope, DOWNLOAD_BODY, &args, false, false)
                 .await?;
             Ok(skype_fetch_answer(result))
         })

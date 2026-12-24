@@ -1,9 +1,9 @@
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use futures_util::StreamExt;
-use libwebrtc::video_frame::BoxVideoFrame;
 use libwebrtc::video_stream::native::NativeVideoStream;
 use libwebrtc::video_track::RtcVideoTrack;
 use tokio::sync::mpsc;
@@ -12,15 +12,12 @@ use tokio::task::JoinHandle;
 use crate::roster::Roster;
 use crate::signaling::Signaling;
 use crate::timeline::Timeline;
-use crate::video_frame::{VideoHub, VideoKey, picture_from_frame};
+use crate::video_frame::{FrameGate, VideoHub, VideoKey, picture_from_frame};
 use crate::video_layout::{
     Assignment, SlotTable, SourceRequest, TileDetail, VideoRouter, VideoWant, plan_receive,
     prioritize, requests_for,
 };
 use crate::video_quality::VideoQuality;
-
-mod receive_gate;
-pub use receive_gate::ReceiveGate;
 
 const HISTORY_LIMIT: usize = 16;
 const REQUEST_LABEL: &str = "POST applyChannelParameters";
@@ -29,67 +26,6 @@ const REQUEST_LABEL: &str = "POST applyChannelParameters";
 pub struct VideoCounters {
     pub received: AtomicU64,
     pub published: AtomicU64,
-}
-
-struct SlotState {
-    pending: Option<(BoxVideoFrame, VideoKey, u64)>,
-    closed: bool,
-}
-
-struct LatestVideoFrame {
-    state: Mutex<SlotState>,
-    wake: Condvar,
-}
-
-struct CloseOnDrop(Arc<LatestVideoFrame>);
-
-impl Drop for CloseOnDrop {
-    fn drop(&mut self) {
-        let mut state = self.0.state.lock().expect("video slot lock");
-        state.closed = true;
-        drop(state);
-        self.0.wake.notify_one();
-    }
-}
-
-fn spawn_convert_worker(
-    mid: String,
-    router: VideoRouter,
-    hub: Arc<VideoHub>,
-    counters: Arc<VideoCounters>,
-    slot: Arc<LatestVideoFrame>,
-) -> bool {
-    let name = format!("video-rx-{mid}");
-    let spawned = std::thread::Builder::new().name(name).spawn(move || {
-        loop {
-            let next = {
-                let mut state = slot.state.lock().expect("video slot lock");
-                while state.pending.is_none() && !state.closed {
-                    state = slot.wake.wait(state).expect("video slot condvar");
-                }
-                if state.closed {
-                    state.pending = None;
-                    None
-                } else {
-                    state.pending.take()
-                }
-            };
-            let Some((frame, key, generation)) = next else {
-                break;
-            };
-            if !router.is_current(&mid, generation) {
-                continue;
-            }
-            let Some(picture) = picture_from_frame(frame, key.max_width()) else {
-                continue;
-            };
-            // A frame fetched before the route changed must not land after the switch.
-            if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
-                counters.published.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    });
-    spawned.is_ok()
 }
 
 pub fn spawn_video_pump(
@@ -101,57 +37,25 @@ pub fn spawn_video_pump(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut stream = NativeVideoStream::new(track);
-        let mut last_gate: Option<(VideoKey, ReceiveGate)> = None;
-        let mut worker: Option<CloseOnDrop> = None;
+        let mut gates: HashMap<VideoKey, FrameGate> = HashMap::new();
         while let Some(frame) = stream.next().await {
             counters.received.fetch_add(1, Ordering::Relaxed);
             let Some((key, generation)) = router.route_for(&mid) else {
                 continue;
             };
-            if last_gate
-                .as_ref()
-                .is_none_or(|(cached_key, _)| *cached_key != key)
-            {
-                let fps = key.max_fps();
-                last_gate = Some((key.clone(), ReceiveGate::new(fps)));
-            }
-            let gate = &mut last_gate.as_mut().expect("video gate initialized").1;
+            let gate = gates
+                .entry(key.clone())
+                .or_insert_with(|| FrameGate::new(key.max_fps()));
             if !gate.admit(Instant::now()) {
                 continue;
             }
-            // Offload scaling and YUV->BGRA conversion off Tokio workers, keeping only the newest frame.
-            // If the worker thread cannot start, convert this frame here and try again next time.
-            if worker.is_none() {
-                let slot = Arc::new(LatestVideoFrame {
-                    state: Mutex::new(SlotState {
-                        pending: None,
-                        closed: false,
-                    }),
-                    wake: Condvar::new(),
-                });
-                if spawn_convert_worker(
-                    mid.clone(),
-                    router.clone(),
-                    hub.clone(),
-                    counters.clone(),
-                    slot.clone(),
-                ) {
-                    worker = Some(CloseOnDrop(slot));
-                } else {
-                    if let Some(picture) = picture_from_frame(frame, key.max_width())
-                        && hub.publish_if(key, picture, || router.is_current(&mid, generation))
-                    {
-                        counters.published.fetch_add(1, Ordering::Relaxed);
-                    }
-                    continue;
-                }
+            let Some(picture) = picture_from_frame(frame, router.width_for(&key)) else {
+                continue;
+            };
+            // A frame fetched before the route changed must not land after the switch.
+            if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
+                counters.published.fetch_add(1, Ordering::Relaxed);
             }
-            let slot = &worker.as_ref().expect("video worker").0;
-            {
-                let mut state = slot.state.lock().expect("video slot lock");
-                state.pending = Some((frame, key, generation));
-            }
-            slot.wake.notify_one();
         }
     })
 }
@@ -159,6 +63,29 @@ pub fn spawn_video_pump(
 struct QueuedRequest {
     request: SourceRequest,
     route_after: Option<VideoKey>,
+}
+
+/// Drops requests that only differ in size from a newer one for the same source on the same slot.
+/// Every change of source is sent, in order: a slot gives up a source before another takes it,
+/// and a stopped share unroutes its line before the next one starts.
+fn merge_resizes(batch: Vec<QueuedRequest>) -> Vec<QueuedRequest> {
+    let mut merged: Vec<QueuedRequest> = Vec::with_capacity(batch.len());
+    for queued in batch {
+        let last_of_slot = merged
+            .iter_mut()
+            .rev()
+            .find(|held| held.request.mid == queued.request.mid);
+        match last_of_slot {
+            Some(held)
+                if held.request.source == queued.request.source
+                    && held.route_after == queued.route_after =>
+            {
+                *held = queued;
+            }
+            _ => merged.push(queued),
+        }
+    }
+    merged
 }
 
 /// Sends source requests one at a time so their sequence numbers stay in order.
@@ -178,27 +105,33 @@ impl SourceRequester {
         let (queue, mut requests) = mpsc::unbounded_channel::<QueuedRequest>();
         let task = tokio::spawn(async move {
             let mut sequence_number = 0u64;
-            while let Some(queued) = requests.recv().await {
-                sequence_number += 1;
-                let body = queued.request.body(sequence_number);
-                match signaling.post_json(REQUEST_LABEL, &url, body).await {
-                    Ok(()) => timeline.record(
-                        "video source",
-                        format!(
-                            "mid {} source {:?} accepted",
-                            queued.request.mid, queued.request.source
+            while let Some(first) = requests.recv().await {
+                let mut batch = vec![first];
+                while let Ok(more) = requests.try_recv() {
+                    batch.push(more);
+                }
+                for queued in merge_resizes(batch) {
+                    sequence_number += 1;
+                    let body = queued.request.body(sequence_number);
+                    match signaling.post_json(REQUEST_LABEL, &url, body).await {
+                        Ok(()) => timeline.record(
+                            "video source",
+                            format!(
+                                "mid {} source {:?} accepted",
+                                queued.request.mid, queued.request.source
+                            ),
                         ),
-                    ),
-                    Err(error) => timeline.record("video source failed", error.to_string()),
+                        Err(error) => timeline.record("video source failed", error.to_string()),
+                    }
+                    if let Some(key) = queued
+                        .route_after
+                        .as_ref()
+                        .filter(|key| router.key_for(&queued.request.mid).as_ref() != Some(key))
+                    {
+                        hub.forget(key);
+                    }
+                    router.set(&queued.request.mid, queued.route_after);
                 }
-                if let Some(key) = queued
-                    .route_after
-                    .as_ref()
-                    .filter(|key| router.key_for(&queued.request.mid).as_ref() != Some(key))
-                {
-                    hub.forget(key);
-                }
-                router.set(&queued.request.mid, queued.route_after);
             }
         });
         SourceRequester { queue, task }
@@ -225,6 +158,7 @@ pub struct ReceiveChange {
 
 pub struct VideoReceive {
     own_mri: String,
+    own_endpoint: Option<(String, String)>,
     router: VideoRouter,
     table: SlotTable,
     held: Vec<Option<Assignment>>,
@@ -242,6 +176,7 @@ impl VideoReceive {
     pub fn new(own_mri: String, router: VideoRouter) -> Self {
         VideoReceive {
             own_mri,
+            own_endpoint: None,
             router,
             table: SlotTable::default(),
             held: Vec::new(),
@@ -254,6 +189,14 @@ impl VideoReceive {
             quality: VideoQuality::default(),
             refresh_limits: false,
         }
+    }
+
+    /// Identifies our own local endpoint so screen-share receive selection
+    /// excludes only this endpoint and can still display a companion device
+    /// signed in under `own_mri`.
+    pub fn with_own_endpoint(mut self, endpoint_id: String, participant_id: String) -> Self {
+        self.own_endpoint = Some((endpoint_id, participant_id));
+        self
     }
 
     pub fn set_incoming_enabled(&mut self, enabled: bool) {
@@ -270,13 +213,31 @@ impl VideoReceive {
         }
         self.quality = quality;
         self.refresh_limits = true;
+        self.publish_widths();
         true
     }
 
     pub fn set_wants(&mut self, wants: Vec<VideoWant>) -> bool {
         let changed = self.wants.as_ref() != Some(&wants);
         self.wants = Some(wants);
+        self.publish_widths();
         changed
+    }
+
+    /// Each person's picture is scaled to the drawn tile before it reaches the UI.
+    fn publish_widths(&self) {
+        let widths = self
+            .wants
+            .iter()
+            .flatten()
+            .map(|want| {
+                (
+                    VideoKey::Person(want.mri.clone()),
+                    want.ui_width(self.quality),
+                )
+            })
+            .collect();
+        self.router.set_widths(widths);
     }
 
     pub fn router(&self) -> &VideoRouter {
@@ -320,8 +281,13 @@ impl VideoReceive {
         // The roster knows who shares even when the mixer did not give us a subscription link.
         // Keep the stage indicator and route in sync regardless of that link.
         if let Some(slot) = self.table.screen.clone() {
-            let wanted = roster
-                .screen_share(&self.own_mri)
+            let screen = match &self.own_endpoint {
+                Some((endpoint_id, participant_id)) => {
+                    roster.screen_share_for(&self.own_mri, endpoint_id, participant_id)
+                }
+                None => roster.screen_share(&self.own_mri),
+            };
+            let wanted = screen
                 .filter(|_| !self.meeting_held)
                 .map(|(mri, source)| Assignment {
                     mri,
@@ -363,7 +329,7 @@ impl VideoReceive {
         let Some(requester) = requester else {
             return change;
         };
-        let candidates = if self.incoming_enabled && !self.meeting_held {
+        let mut candidates = if self.incoming_enabled && !self.meeting_held {
             prioritize(
                 roster.video_candidates(&self.own_mri),
                 &self.history,
@@ -372,6 +338,9 @@ impl VideoReceive {
         } else {
             Vec::new()
         };
+        for candidate in &mut candidates {
+            candidate.detail = candidate.detail.capped(self.quality);
+        }
         let next = plan_receive(&self.held, &candidates);
         let current = if self.refresh_limits {
             vec![None; self.held.len()]
@@ -411,6 +380,99 @@ mod tests {
     use super::*;
     use crate::roster::Roster;
     use crate::video_layout::ReceiveSlot;
+
+    fn queued(mid: &str, source: Option<u32>, detail: TileDetail) -> QueuedRequest {
+        QueuedRequest {
+            request: SourceRequest {
+                mid: mid.into(),
+                stream_id: 200,
+                source,
+                screen: false,
+                detail,
+                quality: VideoQuality::Auto,
+            },
+            route_after: source.map(|source| VideoKey::Person(format!("8:orgid:p{source}"))),
+        }
+    }
+
+    fn sent(batch: Vec<QueuedRequest>) -> Vec<(String, Option<u32>, TileDetail)> {
+        merge_resizes(batch)
+            .into_iter()
+            .map(|queued| {
+                (
+                    queued.request.mid,
+                    queued.request.source,
+                    queued.request.detail,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_burst_of_resizes_sends_only_the_newest_size_per_slot() {
+        use TileDetail::{Medium, Small, Stage};
+        assert_eq!(
+            sent(vec![
+                queued("2", Some(1), Small),
+                queued("3", Some(2), Small),
+                queued("2", Some(1), Medium),
+                queued("3", Some(2), Medium),
+                queued("2", Some(1), Stage),
+            ]),
+            vec![("2".into(), Some(1), Stage), ("3".into(), Some(2), Medium)]
+        );
+    }
+
+    #[test]
+    fn every_change_of_source_is_sent_in_order() {
+        use TileDetail::Small;
+        // Slot 2 holds 7 and gives it up for 8 before slot 3 takes it.
+        assert_eq!(
+            sent(vec![
+                queued("3", Some(5), Small),
+                queued("2", Some(8), Small),
+                queued("3", None, Small),
+                queued("3", Some(7), Small),
+            ]),
+            vec![
+                ("3".into(), Some(5), Small),
+                ("2".into(), Some(8), Small),
+                ("3".into(), None, Small),
+                ("3".into(), Some(7), Small),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stopped_share_is_sent_before_the_next_one() {
+        let share = |source: Option<u32>| {
+            let mut share = queued("11", source, TileDetail::Stage);
+            share.request.screen = true;
+            share.route_after = source.map(|_| VideoKey::Screen);
+            share
+        };
+        let sources: Vec<Option<u32>> = merge_resizes(vec![share(None), share(Some(22))])
+            .into_iter()
+            .map(|queued| queued.request.source)
+            .collect();
+        assert_eq!(sources, vec![None, Some(22)]);
+    }
+
+    #[test]
+    fn wanted_tiles_set_the_width_of_their_pictures() {
+        let mut receive = VideoReceive::new("8:orgid:me".into(), VideoRouter::default());
+        let person = VideoKey::Person("8:orgid:a".into());
+        receive.set_wants(vec![VideoWant {
+            mri: "8:orgid:a".into(),
+            detail: TileDetail::Stage,
+            width: 1600,
+        }]);
+        assert_eq!(receive.router().width_for(&person), 1280);
+        receive.set_video_quality(VideoQuality::P1080);
+        assert_eq!(receive.router().width_for(&person), 1600);
+        receive.set_wants(Vec::new());
+        assert_eq!(receive.router().width_for(&person), 640);
+    }
 
     #[test]
     fn a_remote_share_is_visible_without_a_subscription_link() {
@@ -622,5 +684,87 @@ mod tests {
 
         assert!(!hub.publish_if(key, picture, || router.is_current("11", generation)));
         assert!(hub.drain().is_empty());
+    }
+
+    #[tokio::test]
+    async fn companion_device_screen_share_is_routed_when_own_endpoint_is_known() {
+        let router = VideoRouter::default();
+        let mut video = VideoReceive::new("8:orgid:me".into(), router.clone())
+            .with_own_endpoint("ep-pc".into(), "leg-pc".into());
+        let (queue, mut requests) = mpsc::unbounded_channel();
+        video.negotiated(
+            SlotTable {
+                people: vec![],
+                screen: Some(ReceiveSlot {
+                    mid: "11".into(),
+                    stream_id: 7,
+                }),
+            },
+            Some(SourceRequester {
+                queue,
+                task: tokio::spawn(async {}),
+            }),
+        );
+
+        let mut roster = Roster::for_self("8:orgid:me");
+        // Only our own local endpoint sharing must not route to the receive stage.
+        roster.apply(&json!({
+            "type": "Delta",
+            "sequenceNumber": 1,
+            "participants": {
+                "8:orgid:me": {
+                    "version": 1,
+                    "state": "active",
+                    "endpoints": {
+                        "ep-pc": {
+                            "participantId": "leg-pc",
+                            "call": {"mediaStreams": [{
+                                "type": "applicationsharing-video",
+                                "direction": "sendonly",
+                                "sourceId": 101
+                            }]}
+                        }
+                    }
+                }
+            }
+        }));
+        assert_eq!(video.reselect(&roster), ReceiveChange::default());
+        assert_eq!(router.key_for("11"), None);
+
+        // Companion device under the same account takes over: must subscribe and route.
+        roster.apply(&json!({
+            "type": "Delta",
+            "sequenceNumber": 2,
+            "participants": {
+                "8:orgid:me": {
+                    "version": 2,
+                    "state": "active",
+                    "endpoints": {
+                        "ep-pc": {
+                            "participantId": "leg-pc",
+                            "call": {"mediaStreams": [{
+                                "type": "applicationsharing-video",
+                                "direction": "recvonly",
+                                "sourceId": 101
+                            }]}
+                        },
+                        "ep-phone": {
+                            "participantId": "leg-phone",
+                            "call": {"mediaStreams": [{
+                                "type": "applicationsharing-video",
+                                "direction": "sendonly",
+                                "sourceId": 109
+                            }]}
+                        }
+                    }
+                }
+            }
+        }));
+        let change = video.reselect(&roster);
+        assert_eq!(change.screen_sharer, Some(Some("8:orgid:me".into())));
+        assert_eq!(router.key_for("11"), Some(VideoKey::Screen));
+        let queued = requests.try_recv().unwrap();
+        assert!(queued.request.screen);
+        assert_eq!(queued.request.source, Some(109));
     }
 }

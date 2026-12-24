@@ -384,6 +384,50 @@ fn sections(version: i64, custom: &[(&str, &[&str])], pinned: &[&str]) -> Value 
 }
 
 #[tokio::test]
+async fn a_412_body_missing_a_folder_falls_back_to_a_fresh_read() {
+    // Seen on write answers: a state left with only the target section, without the partial flag.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(15, &[("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    let retry = requests[3].2.as_ref().unwrap();
+    assert_eq!(retry["folderHierarchyVersion"], 20);
+    let actions: Vec<&str> = retry["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| action["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["AddItem", "RemoveItem"]);
+
+    // A conflict answer no newer than the state the write used cannot settle it either.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    assert_eq!(
+        requests[3].2.as_ref().unwrap()["folderHierarchyVersion"],
+        20
+    );
+}
+
+#[tokio::test]
 async fn move_to_folder_adds_then_removes_from_the_current_folder_in_one_request() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
@@ -550,7 +594,7 @@ async fn create_folder_posts_add_folder_with_the_name() {
         (200, sections(11, &[("new", &[])], &[])),
         (200, sections(11, &[("new", &[])], &[])),
     ]);
-    let state = pins(&mock).create_folder("zz").await.unwrap();
+    let state = pins(&mock).create_folder("zz", None).await.unwrap();
     assert_eq!(state.folders.len(), 2);
     assert_eq!(sent(&mock)[2].0, "GET");
     let requests = sent(&mock);
@@ -563,9 +607,182 @@ async fn create_folder_posts_add_folder_with_the_name() {
             "supportsAdditionalSystemGeneratedFolders": true,
             "supportsSliceItems": true,
             "folderName": "zz",
+            "emojiMetadataId": "",
             "actions": [{"action": "AddFolder"}],
         }))
     );
+}
+
+#[tokio::test]
+async fn create_folder_confirms_the_selected_icon() {
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, sections(11, &[], &[])),
+    ]);
+    let error = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
+
+    let mut created = sections(11, &[], &[]);
+    created["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "zz-id",
+            "name": "zz",
+            "folderType": "UserCreated",
+            "emojiMetadataId": "rocket",
+            "conversationFolderItems": [],
+        }));
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, created),
+    ]);
+    let folders = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap();
+    assert_eq!(folders.folders[1].emoji.as_deref(), Some("rocket"));
+}
+
+#[tokio::test]
+async fn create_folder_ignores_an_unrelated_section_from_the_planning_snapshot() {
+    let with_other = |version, zz: bool| {
+        let mut body = sections(version, &[], &[]);
+        body["conversationFolders"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "other-id",
+                "name": "Other",
+                "folderType": "UserCreated",
+                "emojiMetadataId": "rocket",
+                "conversationFolderItems": [],
+            }));
+        if zz {
+            body["conversationFolders"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": "zz-id",
+                    "name": "zz",
+                    "folderType": "UserCreated",
+                    "emojiMetadataId": "rocket",
+                    "conversationFolderItems": [],
+                }));
+        }
+        body
+    };
+    let mock = Mock::new(vec![
+        (200, with_other(10, false)),
+        (200, with_other(11, true)),
+        (200, with_other(11, true)),
+    ]);
+    let folders = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap();
+    assert_eq!(folders.folders.len(), 3);
+    assert!(folders.folders.iter().any(|folder| folder.id == "zz-id"));
+}
+
+#[tokio::test]
+async fn create_folder_fallback_confirmation_requires_the_requested_name() {
+    let mut other = sections(11, &[], &[]);
+    other["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "other-id",
+            "name": "Other",
+            "folderType": "UserCreated",
+            "emojiMetadataId": "rocket",
+            "conversationFolderItems": [],
+        }));
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, other),
+    ]);
+    let error = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
+}
+
+#[tokio::test]
+async fn create_folder_rejects_an_ambiguous_new_folder_reread() {
+    let mut final_state = sections(11, &[], &[]);
+    final_state["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({
+                "id": "renamed-original",
+                "name": "not-zz",
+                "folderType": "UserCreated",
+                "emojiMetadataId": "rocket",
+                "conversationFolderItems": [],
+            }),
+            json!({
+                "id": "replacement",
+                "name": "zz",
+                "folderType": "UserCreated",
+                "emojiMetadataId": "rocket",
+                "conversationFolderItems": [],
+            }),
+        ]);
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, final_state),
+    ]);
+    let error = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
+}
+
+#[tokio::test]
+async fn create_folder_confirmation_uses_the_post_answer_folder_identity() {
+    let mut answer = sections(11, &[], &[]);
+    answer["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "created-id",
+            "name": "zz",
+            "folderType": "UserCreated",
+            "emojiMetadataId": "rocket",
+            "conversationFolderItems": [],
+        }));
+    let mut replacement = sections(12, &[], &[]);
+    replacement["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "replacement-id",
+            "name": "zz",
+            "folderType": "UserCreated",
+            "emojiMetadataId": "rocket",
+            "conversationFolderItems": [],
+        }));
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, answer),
+        (200, replacement),
+    ]);
+    let error = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
 }
 
 #[tokio::test]
@@ -573,15 +790,22 @@ async fn folder_create_rename_delete_ignore_a_trimmed_answer_and_reread() {
     let full = || sections(11, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
     let trimmed = json!({"folderHierarchyVersion": 11, "conversationFolders": []});
     for operation in ["create", "rename", "delete"] {
+        let mut renamed = sections(11, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
+        renamed["conversationFolders"][1]["name"] = json!("x");
+        let after = if operation == "rename" {
+            renamed
+        } else {
+            full()
+        };
         let mock = Mock::new(vec![
             (200, sections(10, &[("t~u~A", &[]), ("t~u~B", &[])], &[])),
             (200, trimmed.clone()),
-            (200, full()),
+            (200, after),
         ]);
         let pins = pins(&mock);
         let state = match operation {
-            "create" => pins.create_folder("zz").await,
-            "rename" => pins.rename_folder("t~u~A", "x").await,
+            "create" => pins.create_folder("zz", None).await,
+            "rename" => pins.rename_folder("t~u~A", Some("x"), None).await,
             _ => pins.delete_folder("t~u~A").await,
         }
         .unwrap();
@@ -639,6 +863,22 @@ async fn folder_move_rereads_an_answer_that_lacks_other_folders() {
 }
 
 #[tokio::test]
+async fn folder_move_rereads_an_answer_that_drops_a_folder_sort() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][0]["sortType"] = json!("MostRecent");
+    let mut reread = sections(11, &[("t~u~A", &[])], &["c"]);
+    reread["conversationFolders"][0]["sortType"] = json!("MostRecent");
+    let mock = Mock::new(vec![
+        (200, before),
+        (200, sections(11, &[("t~u~A", &[])], &["c"])),
+        (200, reread),
+    ]);
+    let state = pins(&mock).move_to_folder("c", FOLDER, None).await.unwrap();
+    assert_eq!(sent(&mock).len(), 3);
+    assert_eq!(state.folders[0].sort_type.as_deref(), Some("MostRecent"));
+}
+
+#[tokio::test]
 async fn folder_move_rereads_a_partial_412_body_before_the_retry() {
     let full = |version| sections(version, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
     let mut partial = sections(11, &[("t~u~B", &[])], &[]);
@@ -659,13 +899,129 @@ async fn folder_move_rereads_a_partial_412_body_before_the_retry() {
 }
 
 #[tokio::test]
-async fn rename_folder_puts_the_name_on_the_folder_url() {
+async fn changing_only_the_folder_icon_puts_emoji_metadata_and_same_icon_is_a_no_op() {
+    let with_icon = |icon: Option<&str>| {
+        let mut body = sections(10, &[("t~u~A", &[])], &[]);
+        if let Some(icon) = icon {
+            body["conversationFolders"][1]["emojiMetadataId"] = json!(icon);
+        }
+        body
+    };
+    let mut requested = sections(11, &[("t~u~A", &[])], &[]);
+    requested["conversationFolders"][1]["emojiMetadataId"] = json!("rocket");
+    let mock = Mock::new(vec![
+        (200, with_icon(Some("launch"))),
+        (200, requested.clone()),
+        (200, requested),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", None, Some(Some("rocket")))
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(requests[1].2.as_ref().unwrap()["folderName"], "t~u~A");
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "rocket");
+
+    let mock = Mock::new(vec![
+        (200, with_icon(Some("launch"))),
+        (200, with_icon(Some("launch"))),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", None, Some(Some("launch")))
+        .await
+        .unwrap();
+    assert_eq!(sent(&mock).len(), 1);
+}
+
+#[tokio::test]
+async fn clearing_a_folder_icon_puts_an_empty_emoji_metadata_id() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][1]["emojiMetadataId"] = json!("launch");
+    let mock = Mock::new(vec![
+        (200, before),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", None, Some(None))
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "");
+}
+
+#[tokio::test]
+async fn name_only_rename_keeps_the_current_icon_from_the_fresh_read() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][1]["emojiMetadataId"] = json!("launch");
+    let mut renamed = before.clone();
+    renamed["folderHierarchyVersion"] = json!(11);
+    renamed["conversationFolders"][1]["name"] = json!("Todo");
+    let mock = Mock::new(vec![(200, before), (200, json!({})), (200, renamed)]);
+    pins(&mock)
+        .rename_folder("t~u~A", Some("Todo"), None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(requests[1].2.as_ref().unwrap()["folderName"], "Todo");
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "launch");
+}
+
+#[tokio::test]
+async fn icon_only_rename_keeps_the_current_name_from_the_fresh_read() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][1]["name"] = json!("Renamed elsewhere");
+    let mut after = before.clone();
+    after["folderHierarchyVersion"] = json!(11);
+    after["conversationFolders"][1]["emojiMetadataId"] = json!("rocket");
+    let mock = Mock::new(vec![(200, before), (200, json!({})), (200, after)]);
+    pins(&mock)
+        .rename_folder("t~u~A", None, Some(Some("rocket")))
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(
+        requests[1].2.as_ref().unwrap()["folderName"],
+        "Renamed elsewhere"
+    );
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "rocket");
+}
+
+#[tokio::test]
+async fn unconfirmed_folder_icon_change_is_an_error() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &[])], &[])),
         (200, sections(11, &[("t~u~A", &[])], &[])),
         (200, sections(11, &[("t~u~A", &[])], &[])),
     ]);
-    pins(&mock).rename_folder("t~u~A", "Todo").await.unwrap();
+    let error = pins(&mock)
+        .rename_folder("t~u~A", None, Some(Some("rocket")))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
+}
+
+#[tokio::test]
+async fn rename_folder_puts_the_name_on_the_folder_url() {
+    let mut renamed = sections(11, &[("t~u~A", &[])], &[]);
+    renamed["conversationFolders"][1]["name"] = json!("Todo");
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &[])], &[])),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+        (200, renamed),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", Some("Todo"), None)
+        .await
+        .unwrap();
     let requests = sent(&mock);
     assert_eq!(requests[1].0, "PUT");
     assert_eq!(requests[1].1, format!("{FOLDER_URL}/t~u~A{FOLDER_QUERY}"));
@@ -682,11 +1038,69 @@ async fn rename_or_delete_of_a_system_folder_sends_nothing() {
         (200, sections(10, &[], &[])),
         (200, sections(10, &[], &[])),
     ]);
-    let rename = pins(&mock).rename_folder(FOLDER, "x").await.unwrap_err();
+    let rename = pins(&mock)
+        .rename_folder(FOLDER, Some("x"), None)
+        .await
+        .unwrap_err();
     let delete = pins(&mock).delete_folder(FOLDER).await.unwrap_err();
     assert!(matches!(rename, Error::SystemFolder(_)));
     assert!(matches!(delete, Error::SystemFolder(_)));
     assert_eq!(sent(&mock).len(), 2);
+}
+
+#[tokio::test]
+async fn folder_sort_puts_only_the_sort_type_and_the_lock_on_the_folder_url() {
+    let mut sorted = sections(11, &[], &[]);
+    sorted["conversationFolders"][0]["sortType"] = json!("MostRecent");
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, json!({})),
+        (200, sorted),
+    ]);
+    let state = pins(&mock)
+        .set_folder_sort(FOLDER, "MostRecent")
+        .await
+        .unwrap();
+    assert_eq!(state.folders[0].sort_type.as_deref(), Some("MostRecent"));
+    let requests = sent(&mock);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(
+        requests[1].1,
+        format!("{FOLDER_URL}/{FOLDER}{FOLDER_QUERY}")
+    );
+    assert_eq!(
+        requests[1].2,
+        Some(json!({
+            "folderHierarchyVersion": 10,
+            "supportsAdditionalSystemGeneratedFolders": true,
+            "supportsSliceItems": true,
+            "sortType": "MostRecent",
+        }))
+    );
+    assert_eq!(requests[2].0, "GET");
+}
+
+#[tokio::test]
+async fn folder_sort_of_the_chats_section_sends_nothing() {
+    let mock = Mock::new(vec![(200, folders(10, &[]))]);
+    let error = pins(&mock)
+        .set_folder_sort("t~u~Recent", "MostRecent")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::SystemFolder(_)));
+    assert_eq!(sent(&mock).len(), 1);
+}
+
+#[tokio::test]
+async fn folder_sort_already_set_sends_nothing() {
+    let mut sorted = sections(10, &[("t~u~A", &[])], &[]);
+    sorted["conversationFolders"][1]["sortType"] = json!("UserDefinedCustomOrder");
+    let mock = Mock::new(vec![(200, sorted)]);
+    pins(&mock)
+        .set_folder_sort("t~u~A", "UserDefinedCustomOrder")
+        .await
+        .unwrap();
+    assert_eq!(sent(&mock).len(), 1);
 }
 
 #[tokio::test]

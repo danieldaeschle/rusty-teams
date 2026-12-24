@@ -47,6 +47,8 @@ struct Arguments {
     background: bool,
     stop_media_after: Option<Duration>,
     hold: Duration,
+    /// Prepares the join and clicks after this long, as the join preview does.
+    prepare: Option<Duration>,
     thread_out: Option<PathBuf>,
     wait_file: Option<PathBuf>,
 }
@@ -69,6 +71,7 @@ fn arguments() -> Arguments {
         background: false,
         stop_media_after: None,
         hold: Duration::from_secs(10),
+        prepare: None,
         thread_out: None,
         wait_file: None,
     };
@@ -113,6 +116,12 @@ fn arguments() -> Arguments {
                         .and_then(|value| value.parse().ok())
                         .unwrap_or(10),
                 )
+            }
+            "--prepare" => {
+                parsed.prepare = input
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .map(Duration::from_secs)
             }
             "--thread-out" => parsed.thread_out = input.next().map(PathBuf::from),
             "--wait-file" => parsed.wait_file = input.next().map(PathBuf::from),
@@ -309,8 +318,34 @@ async fn run() {
     {
         check_resolve_by_id(&engine, created, &thread_id).await;
     }
-    let join_started = Instant::now();
-    let mut handle = engine.start_call(CallSpec::Meeting(target));
+    let mut join_started = Instant::now();
+    let mut handle = match arguments.prepare {
+        None => engine.start_call(CallSpec::Meeting(target)),
+        Some(wait) => {
+            let prepared = engine.prepare_meeting(target.clone());
+            tokio::time::sleep(wait).await;
+            let live = fetch_live_meeting(&session, &thread_id).await;
+            println!(
+                "# prepared for {wait:?}, others see a running meeting: {}",
+                matches!(live, Ok(Some(_)))
+            );
+            join_started = Instant::now();
+            let joined = prepared.join(
+                calling::camera::CameraStart::Off,
+                calling::DeviceChoice::SystemDefault,
+            );
+            match joined {
+                Ok((handle, click)) => {
+                    click.send();
+                    handle
+                }
+                Err(_) => {
+                    println!("# the prepared join was gone, joining the normal way");
+                    engine.start_call(CallSpec::Meeting(target))
+                }
+            }
+        }
+    };
 
     let mut connected_after = None;
     let mut roster_count = None;

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Cross-build a GPUI crate to a Windows .exe from WSL/Linux. No admin, no Visual Studio.
-# Usage: scripts/build-windows.sh [crate-dir, default spikes/gpui-list] [binary-or-example-name, default: the crate's only binary]
+# Usage: scripts/build-windows.sh [crate-dir, default crates/app] [binary-or-example-name, default: the crate's only binary]
 set -euo pipefail
 repoRoot="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-crateDir="$(realpath "${1:-$repoRoot/spikes/gpui-list}")"
+crateDir="$(realpath "${1:-$repoRoot/crates/app}")"
 binaryName="${2:-}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$crateDir/target}"
 export PATH="$HOME/.cargo/bin:$PATH"

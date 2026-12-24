@@ -85,6 +85,43 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    /// Retire the provisional chat and move its pending work together. Returns whether
+    /// the canonical chat already had a draft that the composer must not overwrite.
+    pub fn rekey_chat(&self, old_id: &str, new_id: &str) -> Result<bool> {
+        if old_id == new_id {
+            return Ok(false);
+        }
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE outbox SET conversation_id = ?2 WHERE conversation_id = ?1",
+            [old_id, new_id],
+        )?;
+        let target_exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE conversation_id = ?1)",
+            [new_id],
+            |row| row.get(0),
+        )?;
+        if target_exists {
+            transaction.execute("DELETE FROM drafts WHERE conversation_id = ?1", [old_id])?;
+            delete_images(&transaction, DRAFT_OWNER, old_id)?;
+        } else {
+            transaction.execute(
+                "UPDATE drafts SET conversation_id = ?2 WHERE conversation_id = ?1",
+                [old_id, new_id],
+            )?;
+            delete_images(&transaction, DRAFT_OWNER, new_id)?;
+            transaction.execute(
+                "UPDATE attachment_images SET owner_id = ?3
+                 WHERE owner_kind = ?1 AND owner_id = ?2",
+                params![DRAFT_OWNER, old_id, new_id],
+            )?;
+        }
+        transaction.execute("DELETE FROM chats WHERE id = ?1", [old_id])?;
+        transaction.commit()?;
+        Ok(target_exists)
+    }
+
     pub fn draft_previews(&self) -> Result<HashMap<String, String>> {
         let connection = self.read()?;
         let mut statement =

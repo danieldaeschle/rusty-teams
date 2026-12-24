@@ -39,17 +39,24 @@ struct Section {
     kind: String,
     mid: String,
     direction_line: Option<usize>,
+    start: usize,
+    end: usize,
 }
 
 fn sections(lines: &[String]) -> Vec<Section> {
     let mut found: Vec<Section> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if let Some(rest) = line.strip_prefix("m=") {
+            if let Some(previous) = found.last_mut() {
+                previous.end = index;
+            }
             let kind = rest.split(' ').next().unwrap_or_default().to_owned();
             found.push(Section {
                 kind,
                 mid: String::new(),
                 direction_line: None,
+                start: index,
+                end: lines.len(),
             });
         } else if let Some(section) = found.last_mut() {
             if let Some(mid) = line.strip_prefix("a=mid:") {
@@ -123,6 +130,53 @@ pub fn stop_sending_on(sdp: &str, mid: &str) -> String {
     lines.join(newline)
 }
 
+/// Rejects `mid` in a browser SDP answer (`m=<kind> 0`, `a=inactive`, dropped from `BUNDLE`)
+/// so libwebrtc stops the transceiver immediately instead of leaving it open as `inactive`.
+pub fn reject_line(sdp: &str, mid: &str) -> String {
+    let newline = if sdp.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = sdp
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    let mut rejected = false;
+    let mut drop_indices = Vec::new();
+    for section in sections(&lines) {
+        if section.mid != mid {
+            continue;
+        }
+        rejected = true;
+        let parts: Vec<&str> = lines[section.start].splitn(4, ' ').collect();
+        if parts.len() == 4 {
+            lines[section.start] = format!("{} 0 {} {}", parts[0], parts[2], parts[3]);
+        }
+        if let Some(direction_line) = section.direction_line {
+            lines[direction_line] = format!("a={INACTIVE}");
+        }
+        for index in (section.start + 1)..section.end {
+            let line = &lines[index];
+            if line.starts_with("a=ssrc:")
+                || line.starts_with("a=ssrc-group:")
+                || line.starts_with("a=msid:")
+            {
+                drop_indices.push(index);
+            }
+        }
+    }
+    if !rejected {
+        return sdp.to_owned();
+    }
+    for index in drop_indices.into_iter().rev() {
+        lines.remove(index);
+    }
+    for line in &mut lines {
+        if let Some(mids) = line.strip_prefix("a=group:BUNDLE ") {
+            let kept: Vec<&str> = mids.split_whitespace().filter(|m| *m != mid).collect();
+            *line = format!("a=group:BUNDLE {}", kept.join(" "));
+        }
+    }
+    lines.join(newline)
+}
+
 fn mirrored(direction: &str) -> &'static str {
     match direction {
         "sendonly" => "recvonly",
@@ -177,18 +231,24 @@ pub fn offer_sends_video(teams_sdp: &str) -> bool {
     })
 }
 
-pub fn offer_modalities(video: bool, sharing: bool) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareModality {
+    None,
+    Viewer,
+    Sharer,
+}
+
+pub fn offer_modalities(video: bool, sharing: ShareModality) -> Vec<String> {
     let mut modalities = accepted_modalities(video);
-    // Like the Teams web client: without a share of our own we view others'.
-    // Without `ScreenViewer` the mixer forwards no remote screen video.
-    modalities.push(
-        if sharing {
-            SCREEN_SHARER
-        } else {
-            SCREEN_VIEWER
-        }
-        .to_owned(),
-    );
+    // Matches Teams `getSignalingMediaTypes`: `ScreenSharer` when sending a
+    // share (`sendonly`), `ScreenViewer` when receiving a share or on a
+    // conference/mixer leg (without `ScreenViewer` the mixer forwards no
+    // remote screen video), and neither on a direct 1:1 leg when nobody shares.
+    match sharing {
+        ShareModality::Sharer => modalities.push(SCREEN_SHARER.to_owned()),
+        ShareModality::Viewer => modalities.push(SCREEN_VIEWER.to_owned()),
+        ShareModality::None => {}
+    }
     modalities
 }
 
@@ -210,6 +270,25 @@ mod tests {
         let sdp = "v=0\r\nm=audio 9 RTP 0\r\na=mid:0\r\na=sendrecv\r\nm=video 9 RTP 96\r\na=mid:2\r\na=recvonly\r\n";
         assert_eq!(super::direction_of(sdp, "2").as_deref(), Some("recvonly"));
         assert_eq!(super::direction_of(sdp, "7"), None);
+    }
+
+    #[test]
+    fn reject_line_zeros_port_drops_ssrcs_and_removes_mid_from_bundle() {
+        let sdp = "v=0\r\na=group:BUNDLE 0 1 3\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=sendrecv\r\nm=video 9 UDP/TLS/RTP/SAVPF 107\r\na=mid:1\r\na=sendrecv\r\nm=video 9 UDP/TLS/RTP/SAVPF 107 99\r\na=mid:3\r\na=sendonly\r\na=msid:screen t\r\na=ssrc-group:FID 1 2\r\na=ssrc:1 cname:x\r\n";
+        let rejected = super::reject_line(sdp, "3");
+        assert!(rejected.contains("a=group:BUNDLE 0 1\r\n"));
+        assert!(rejected.contains("m=video 0 UDP/TLS/RTP/SAVPF 107 99\r\n"));
+        assert_eq!(
+            super::direction_of(&rejected, "3").as_deref(),
+            Some("inactive")
+        );
+        assert!(!rejected.contains("a=ssrc:"));
+        assert!(!rejected.contains("a=ssrc-group:"));
+        assert!(!rejected.contains("a=msid:screen"));
+        assert_eq!(
+            super::direction_of(&rejected, "1").as_deref(),
+            Some("sendrecv")
+        );
     }
 
     #[test]
@@ -326,8 +405,12 @@ mod tests {
     #[test]
     fn an_offer_without_a_share_of_our_own_views_screen_shares() {
         assert_eq!(
-            super::offer_modalities(false, false),
+            super::offer_modalities(false, ShareModality::Viewer),
             vec!["Audio", "ScreenViewer"]
+        );
+        assert_eq!(
+            super::offer_modalities(true, ShareModality::Viewer),
+            vec!["Audio", "Video", "ScreenViewer"]
         );
     }
 
@@ -336,11 +419,19 @@ mod tests {
         assert_eq!(accepted_modalities(false), vec!["Audio"]);
         assert_eq!(accepted_modalities(true), vec!["Audio", "Video"]);
         assert_eq!(
-            super::offer_modalities(false, true),
+            super::offer_modalities(false, ShareModality::None),
+            vec!["Audio"]
+        );
+        assert_eq!(
+            super::offer_modalities(true, ShareModality::None),
+            vec!["Audio", "Video"]
+        );
+        assert_eq!(
+            super::offer_modalities(false, ShareModality::Sharer),
             vec!["Audio", "ScreenSharer"]
         );
         assert_eq!(
-            super::offer_modalities(true, true),
+            super::offer_modalities(true, ShareModality::Sharer),
             vec!["Audio", "Video", "ScreenSharer"]
         );
     }

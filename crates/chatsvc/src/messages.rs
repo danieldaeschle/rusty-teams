@@ -250,6 +250,25 @@ impl<T: MessageTransport> Messages<T> {
             .await
     }
 
+    /// Tries `keys` in turn until Teams takes one; only a refused key (400) leads to the next.
+    pub async fn set_first_accepted_emotion(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        let mut refused = Error::UnexpectedAnswer("no reaction key".into());
+        for key in keys {
+            match self.set_emotion(conversation, message_id, key).await {
+                Err(error @ Error::Session(session::Error::Api { status: 400, .. })) => {
+                    refused = error;
+                }
+                outcome => return outcome,
+            }
+        }
+        Err(refused)
+    }
+
     pub async fn unset_emotion(
         &self,
         conversation: &ConversationRef,
@@ -379,7 +398,7 @@ fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;
 
 /// Teams web: two random `uint32` as decimal strings, joined and cut to 19 characters.
-pub(crate) fn new_client_message_id() -> String {
+pub fn new_client_message_id() -> String {
     let random = uuid::Uuid::new_v4().as_u128();
     let first = (random >> 96) as u32;
     let second = (random >> 64) as u32;
@@ -465,17 +484,25 @@ fn response_shape(body: &Value) -> String {
     }
 }
 
+const MISSING_THREAD_SUB_CODE: &str = "LocationLookupFailed";
+const NO_CONVERSATION: &str = "Conversation was not found";
+
 /// A failed message post is reported by status and response shape only; the body can hold
-/// private error text and is never copied into the notice.
+/// private error text. Of it only the sub code that asks for a new 1:1 thread is kept.
 fn post_failure(answer: &ApiResponse) -> Error {
     if answer.status == 403 && acl_check_failed(&answer.body) {
         return Error::AccessDenied;
     }
+    let body = if missing_thread(answer.status, &answer.body) {
+        json!({"message": json!({"subCode": MISSING_THREAD_SUB_CODE}).to_string()})
+    } else {
+        Value::Null
+    };
     Error::Session(session::Error::Api {
         status: answer.status,
         url: "chatsvc".to_owned(),
         message: format!("HTTP {} ({})", answer.status, response_shape(&answer.body)),
-        body: Box::new(Value::Null),
+        body: Box::new(body),
     })
 }
 
@@ -501,23 +528,32 @@ pub(crate) fn ensure_success(answer: &ApiResponse) -> Result<()> {
     }
 }
 
-/// `errorCode` 209 whose `message` is a JSON string with `subCode` `AclCheckFailed`.
-pub(crate) fn acl_check_failed(body: &Value) -> bool {
-    if body.get("errorCode").and_then(Value::as_i64) != Some(209) {
-        return false;
-    }
+fn has_sub_code(body: &Value, expected: &str) -> bool {
     let Some(message) = body.get("message").and_then(Value::as_str) else {
         return false;
     };
     serde_json::from_str::<Value>(message)
         .ok()
-        .and_then(|inner| {
-            inner
-                .get("subCode")
-                .and_then(Value::as_str)
-                .map(|code| code == "AclCheckFailed")
-        })
-        .unwrap_or(false)
+        .is_some_and(|inner| inner["subCode"] == expected)
+}
+
+/// `errorCode` 209 whose `message` is a JSON string with `subCode` `AclCheckFailed`.
+pub(crate) fn acl_check_failed(body: &Value) -> bool {
+    body.get("errorCode").and_then(Value::as_i64) == Some(209)
+        && has_sub_code(body, "AclCheckFailed")
+}
+
+/// The answer names the thread when it reads or writes messages, and only says that there is no
+/// such conversation when it writes a property, such as hide.
+pub fn missing_thread(status: u16, body: &Value) -> bool {
+    status == 404 && (has_sub_code(body, MISSING_THREAD_SUB_CODE) || says_not_found(body))
+}
+
+fn says_not_found(body: &Value) -> bool {
+    body["message"]
+        .as_str()
+        .and_then(|message| serde_json::from_str::<Value>(message).ok())
+        .is_some_and(|inner| inner["message"] == NO_CONVERSATION)
 }
 
 #[cfg(test)]
@@ -541,6 +577,33 @@ mod acl_check_tests {
             &json!({"errorCode": 209, "message": "{\"subCode\":\"Other\"}"})
         ));
         assert!(!acl_check_failed(&json!({"errorCode": 403})));
+    }
+
+    #[test]
+    fn missing_thread_does_not_include_roster_denials_or_unrelated_errors() {
+        let missing = json!({"message":r#"{"subCode":"LocationLookupFailed"}"#});
+        assert!(super::missing_thread(404, &missing));
+        assert!(!super::missing_thread(403, &missing));
+        assert!(!super::missing_thread(403, &denied()));
+        assert!(!super::missing_thread(404, &denied()));
+    }
+
+    #[test]
+    fn a_property_of_an_unknown_conversation_counts_as_a_missing_thread() {
+        let answer = |message: &str| json!({"errorCode": 404, "message": message});
+        let unknown = answer(
+            r#"{"errorCode":404,"message":"Conversation was not found","subErrorCode":"x"}"#,
+        );
+        assert!(super::missing_thread(404, &unknown));
+        assert!(!super::missing_thread(500, &unknown));
+        assert!(!super::missing_thread(
+            404,
+            &answer("Conversation was not found")
+        ));
+        assert!(!super::missing_thread(
+            404,
+            &answer(r#"{"message":"Message was not found"}"#)
+        ));
     }
 
     #[test]
@@ -583,6 +646,35 @@ mod acl_check_tests {
             retry_after: None,
         };
         assert!(matches!(post_failure(&denied), Error::AccessDenied));
+    }
+
+    #[test]
+    fn a_failed_post_keeps_only_the_missing_thread_signal() {
+        let failure = |status, body| {
+            post_failure(&ApiResponse {
+                status,
+                body,
+                retry_after: None,
+            })
+        };
+        let missing = json!({
+            "errorCode": 404,
+            "message": r#"{"subCode":"LocationLookupFailed","details":"private text"}"#
+        });
+        let Error::Session(session::Error::Api { status, body, .. }) =
+            failure(404, missing.clone())
+        else {
+            panic!("a missing thread is an API error");
+        };
+        assert!(super::missing_thread(status, &body));
+        assert!(!body.to_string().contains("private text"));
+
+        for (status, body) in [(403, missing), (404, json!({"message": "private text"}))] {
+            let Error::Session(session::Error::Api { body, .. }) = failure(status, body) else {
+                panic!("an unrelated failure is an API error");
+            };
+            assert!(body.is_null());
+        }
     }
 
     #[test]

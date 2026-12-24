@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::sdp::{LineRole, OfferPlan, StreamLine};
 use crate::send_control::capture_macroblocks;
-use crate::video_frame::VideoKey;
+use crate::video_frame::{PERSON_MAX_WIDTH, VideoKey};
 use crate::video_quality::VideoQuality;
 
 pub const RECEIVE_SLOTS: usize = 9;
@@ -54,21 +54,93 @@ const SIMULCAST_SCALABILITY: &str = "L1T1";
 const THREE_LAYER_MIN_FS: u32 = 2040;
 const SEND_CAPABILITY_FPS: u32 = 30;
 
+/// How much picture a tile asks the mixer for: about 360p, 720p, or 1080p (1080p only with the
+/// 1080p quality setting, see [`TileDetail::capped`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TileDetail {
     #[default]
     Stage,
+    Medium,
     Small,
 }
 
+/// A tile may show a picture up to this much smaller than itself before it asks for the next size.
+const UPSCALE_ALLOWED: f32 = 4. / 3.;
+/// A tile keeps its size until it shrinks this far below the step it went up at, so resizing
+/// the window around a step does not re-send the request each time.
+const STEP_DOWN_BELOW: f32 = 0.85;
+const SMALL_WIDTH: u32 = 640;
+const MEDIUM_WIDTH: u32 = 1280;
+const STAGE_1080_WIDTH: u32 = 1920;
+
 impl TileDetail {
-    fn limits(self, quality: VideoQuality) -> ReceiveLimits {
+    fn rank(self) -> u8 {
         match self {
-            TileDetail::Stage => match quality {
-                VideoQuality::P720 => STAGE_720_REQUEST,
-                VideoQuality::Auto | VideoQuality::P1080 => STAGE_1080_REQUEST,
-            },
+            TileDetail::Small => 0,
+            TileDetail::Medium => 1,
+            TileDetail::Stage => 2,
+        }
+    }
+
+    fn one_down(self) -> Self {
+        match self {
+            TileDetail::Stage => TileDetail::Medium,
+            TileDetail::Medium | TileDetail::Small => TileDetail::Small,
+        }
+    }
+
+    /// Width the picture must have before this size is asked for.
+    fn step_up_at(self) -> f32 {
+        match self {
+            TileDetail::Small => 0.,
+            TileDetail::Medium => SMALL_WIDTH as f32,
+            TileDetail::Stage => MEDIUM_WIDTH as f32,
+        }
+    }
+
+    /// The smallest request that fills a 16:9 tile `physical_width` device pixels wide. A tile that
+    /// had a larger request (`previous`) keeps it until it is clearly smaller.
+    pub fn for_width(physical_width: f32, previous: Option<TileDetail>) -> Self {
+        let needed = physical_width / UPSCALE_ALLOWED;
+        let fresh = if needed <= SMALL_WIDTH as f32 {
+            TileDetail::Small
+        } else if needed <= MEDIUM_WIDTH as f32 {
+            TileDetail::Medium
+        } else {
+            TileDetail::Stage
+        };
+        let Some(mut held) = previous.filter(|held| held.rank() > fresh.rank()) else {
+            return fresh;
+        };
+        while held.rank() > fresh.rank() && needed <= held.step_up_at() * STEP_DOWN_BELOW {
+            held = held.one_down();
+        }
+        held
+    }
+
+    /// 1080p only when the user chose it; otherwise a large tile gets 720p. With the 1080p
+    /// picture the UI would convert more pixels than before for the same decode.
+    pub fn capped(self, quality: VideoQuality) -> Self {
+        match (self, quality) {
+            (TileDetail::Stage, VideoQuality::Auto | VideoQuality::P720) => TileDetail::Medium,
+            (detail, _) => detail,
+        }
+    }
+
+    fn limits(self) -> ReceiveLimits {
+        match self {
+            TileDetail::Stage => STAGE_1080_REQUEST,
+            TileDetail::Medium => STAGE_720_REQUEST,
             TileDetail::Small => SMALL_REQUEST,
+        }
+    }
+
+    /// Widest picture this request can carry.
+    fn picture_width(self) -> u32 {
+        match self {
+            TileDetail::Stage => STAGE_1080_WIDTH,
+            TileDetail::Medium => MEDIUM_WIDTH,
+            TileDetail::Small => SMALL_WIDTH,
         }
     }
 }
@@ -77,6 +149,20 @@ impl TileDetail {
 pub struct VideoWant {
     pub mri: String,
     pub detail: TileDetail,
+    /// Drawn width of the tile in device pixels; 0 when unknown.
+    pub width: u32,
+}
+
+impl VideoWant {
+    /// Widest picture the UI gets for this tile: never wider than drawn nor than the request.
+    /// Unknown tiles keep the old 640 px.
+    pub fn ui_width(&self, quality: VideoQuality) -> u32 {
+        if self.width == 0 {
+            return PERSON_MAX_WIDTH;
+        }
+        let request = self.detail.capped(quality).picture_width();
+        self.width.min(request).max(2)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +324,7 @@ pub struct MediaDescription {
     pub mid: String,
     pub direction: &'static str,
     pub label: Option<&'static str>,
+    pub replacement_scope: Option<&'static str>,
 }
 
 impl MediaDescription {
@@ -250,25 +337,37 @@ impl MediaDescription {
     }
 
     pub fn camera_line(mid: impl Into<String>, sending: bool) -> Self {
-        Self::line(mid.into(), sending, CAMERA_LINE_LABEL)
+        Self::line(mid.into(), sending, "sendrecv", CAMERA_LINE_LABEL)
     }
 
+    /// Teams single-stream screen sharing sends `sendonly` (matching TsCalling's
+    /// `calculateSharingDirection`); `sendrecv` is reserved for multi-VBSS clients.
     pub fn share_line(mid: impl Into<String>, sending: bool) -> Self {
-        Self::line(mid.into(), sending, SHARE_LINE_LABEL)
+        Self::line(mid.into(), sending, "sendonly", SHARE_LINE_LABEL)
     }
 
-    fn line(mid: String, sending: bool, label: &'static str) -> Self {
+    /// Tells the mixer to replace any active presentation when starting a share.
+    pub fn with_replacement(mut self) -> Self {
+        if self.direction != "recvonly" {
+            self.replacement_scope = Some("all");
+        }
+        self
+    }
+
+    fn line(mid: String, sending: bool, send_direction: &'static str, label: &'static str) -> Self {
         if sending {
             MediaDescription {
                 mid,
-                direction: "sendrecv",
+                direction: send_direction,
                 label: Some(label),
+                replacement_scope: None,
             }
         } else {
             MediaDescription {
                 mid,
                 direction: "recvonly",
                 label: None,
+                replacement_scope: None,
             }
         }
     }
@@ -277,6 +376,9 @@ impl MediaDescription {
         let mut description = json!({"mid": self.mid, "direction": self.direction});
         if let Some(label) = self.label {
             description["label"] = json!(label);
+        }
+        if let Some(scope) = self.replacement_scope {
+            description["replacementContext"] = json!({"scope": scope});
         }
         description
     }
@@ -443,7 +545,7 @@ impl SourceRequest {
         let limits = if self.screen {
             SCREEN_REQUEST
         } else {
-            self.detail.limits(self.quality)
+            self.detail.capped(self.quality).limits()
         };
         let control = json!({
             "controlVideoStreaming": {
@@ -557,9 +659,11 @@ struct Routes {
     generations: HashMap<String, u64>,
 }
 
+/// Which picture a receive line feeds, and how wide the UI gets each person's picture.
 #[derive(Clone, Default)]
 pub struct VideoRouter {
     routes: Arc<Mutex<Routes>>,
+    widths: Arc<Mutex<HashMap<VideoKey, u32>>>,
 }
 
 impl VideoRouter {
@@ -570,14 +674,6 @@ impl VideoRouter {
             None => routes.keys.remove(mid),
         };
         if previous.as_ref() != routes.keys.get(mid) {
-            *routes.generations.entry(mid.to_owned()).or_default() += 1;
-        }
-    }
-
-    /// Drops frames already taken for this line without removing its route.
-    pub fn invalidate(&self, mid: &str) {
-        let mut routes = self.routes.lock().expect("router lock");
-        if routes.keys.contains_key(mid) {
             *routes.generations.entry(mid.to_owned()).or_default() += 1;
         }
     }
@@ -600,6 +696,20 @@ impl VideoRouter {
         let routes = self.routes.lock().expect("router lock");
         routes.keys.contains_key(mid)
             && routes.generations.get(mid).copied().unwrap_or_default() == generation
+    }
+
+    /// Replaces the picture widths; a key without one keeps [`VideoKey::max_width`].
+    pub fn set_widths(&self, widths: HashMap<VideoKey, u32>) {
+        *self.widths.lock().expect("router lock") = widths;
+    }
+
+    pub fn width_for(&self, key: &VideoKey) -> u32 {
+        self.widths
+            .lock()
+            .expect("router lock")
+            .get(key)
+            .copied()
+            .unwrap_or_else(|| key.max_width())
     }
 }
 
@@ -743,7 +853,7 @@ mod tests {
             source: Some(302),
             screen: false,
             detail: TileDetail::Stage,
-            quality: VideoQuality::Auto,
+            quality: VideoQuality::P1080,
         };
         let body = request.body(7);
         let channel = &body["applyChannelParameters"]["multiChannelParameter"];
@@ -792,6 +902,7 @@ mod tests {
 
     fn want(name: &str, detail: TileDetail) -> VideoWant {
         VideoWant {
+            width: 0,
             mri: format!("8:orgid:{name}"),
             detail,
         }
@@ -866,14 +977,14 @@ mod tests {
 
     #[test]
     fn stage_and_small_tiles_ask_for_different_resolutions() {
-        let fmt_for = |detail| {
+        let fmt_for = |detail, quality| {
             let request = SourceRequest {
                 mid: "2".into(),
                 stream_id: 203,
                 source: Some(1),
                 screen: false,
                 detail,
-                quality: VideoQuality::Auto,
+                quality,
             };
             let body = request.body(1);
             let parameter: Value = serde_json::from_str(
@@ -882,31 +993,124 @@ mod tests {
                     .unwrap(),
             )
             .unwrap();
-            parameter["controlVideoStreaming"]["controlInfo"]["fmtParams"][0].clone()
+            let fmt = &parameter["controlVideoStreaming"]["controlInfo"]["fmtParams"][0];
+            (fmt["max-fs"].clone(), fmt["max-mbps"].clone())
         };
-        assert_eq!(fmt_for(TileDetail::Stage)["max-fs"], 8160);
-        assert_eq!(fmt_for(TileDetail::Stage)["max-mbps"], 244_800);
-        assert_eq!(fmt_for(TileDetail::Small)["max-fs"], 920);
-        assert_eq!(fmt_for(TileDetail::Small)["max-mbps"], 27_600);
-        let locked = SourceRequest {
-            mid: "2".into(),
-            stream_id: 203,
-            source: Some(1),
-            screen: false,
-            detail: TileDetail::Stage,
-            quality: VideoQuality::P720,
-        }
-        .body(1);
-        let parameter: Value = serde_json::from_str(
-            locked["applyChannelParameters"]["multiChannelParameter"]["mediaParameter"]
-                .as_str()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            parameter["controlVideoStreaming"]["controlInfo"]["fmtParams"][0]["max-fs"],
-            3600
+        let (p360, p720, p1080) = (
+            (json!(920), json!(27_600)),
+            (json!(3600), json!(108_000)),
+            (json!(8160), json!(244_800)),
         );
+        for (quality, stage) in [
+            (VideoQuality::Auto, &p720),
+            (VideoQuality::P720, &p720),
+            (VideoQuality::P1080, &p1080),
+        ] {
+            assert_eq!(&fmt_for(TileDetail::Stage, quality), stage, "{quality:?}");
+            assert_eq!(fmt_for(TileDetail::Medium, quality), p720, "{quality:?}");
+            assert_eq!(fmt_for(TileDetail::Small, quality), p360, "{quality:?}");
+        }
+    }
+
+    #[test]
+    fn a_tile_asks_for_the_smallest_picture_that_fills_it() {
+        assert_eq!(TileDetail::for_width(320., None), TileDetail::Small);
+        assert_eq!(TileDetail::for_width(853., None), TileDetail::Small);
+        assert_eq!(TileDetail::for_width(900., None), TileDetail::Medium);
+        assert_eq!(TileDetail::for_width(1706., None), TileDetail::Medium);
+        assert_eq!(TileDetail::for_width(1800., None), TileDetail::Stage);
+    }
+
+    #[test]
+    fn a_tile_steps_up_at_once_and_down_only_when_clearly_smaller() {
+        let medium = Some(TileDetail::Medium);
+        assert_eq!(
+            TileDetail::for_width(900., Some(TileDetail::Small)),
+            TileDetail::Medium
+        );
+        // Medium went up at 853 px; it stays down to 0.85 of that.
+        assert_eq!(TileDetail::for_width(840., medium), TileDetail::Medium);
+        assert_eq!(TileDetail::for_width(726., medium), TileDetail::Medium);
+        assert_eq!(TileDetail::for_width(720., medium), TileDetail::Small);
+        let stage = Some(TileDetail::Stage);
+        assert_eq!(TileDetail::for_width(1500., stage), TileDetail::Stage);
+        assert_eq!(TileDetail::for_width(1400., stage), TileDetail::Medium);
+        assert_eq!(TileDetail::for_width(400., stage), TileDetail::Small);
+    }
+
+    #[test]
+    fn resizing_back_and_forth_over_a_step_changes_the_request_once() {
+        let mut held = None;
+        let mut changes = 0;
+        for width in [800., 860., 840., 870., 830., 860., 845.] {
+            let next = TileDetail::for_width(width, held);
+            if held.is_some() && Some(next) != held {
+                changes += 1;
+            }
+            held = Some(next);
+        }
+        assert_eq!(changes, 1);
+    }
+
+    #[test]
+    fn only_the_1080p_setting_asks_for_1080p() {
+        assert_eq!(
+            TileDetail::Stage.capped(VideoQuality::Auto),
+            TileDetail::Medium
+        );
+        assert_eq!(
+            TileDetail::Stage.capped(VideoQuality::P720),
+            TileDetail::Medium
+        );
+        assert_eq!(
+            TileDetail::Stage.capped(VideoQuality::P1080),
+            TileDetail::Stage
+        );
+        assert_eq!(
+            TileDetail::Small.capped(VideoQuality::P1080),
+            TileDetail::Small
+        );
+    }
+
+    #[test]
+    fn the_ui_picture_is_no_wider_than_the_tile_or_the_request() {
+        let want = |detail, width| VideoWant {
+            mri: "8:orgid:a".into(),
+            detail,
+            width,
+        };
+        let auto = VideoQuality::Auto;
+        assert_eq!(want(TileDetail::Small, 400).ui_width(auto), 400);
+        assert_eq!(want(TileDetail::Small, 840).ui_width(auto), 640);
+        assert_eq!(want(TileDetail::Medium, 1000).ui_width(auto), 1000);
+        assert_eq!(want(TileDetail::Stage, 1900).ui_width(auto), 1280);
+        assert_eq!(
+            want(TileDetail::Stage, 1900).ui_width(VideoQuality::P1080),
+            1900
+        );
+        assert_eq!(
+            want(TileDetail::Stage, 2400).ui_width(VideoQuality::P1080),
+            1920
+        );
+        assert_eq!(want(TileDetail::Medium, 0).ui_width(auto), PERSON_MAX_WIDTH);
+    }
+
+    #[test]
+    fn the_router_keeps_a_width_per_person_and_the_screen_its_own() {
+        let router = VideoRouter::default();
+        let person = VideoKey::Person("8:orgid:a".into());
+        router.set("2", Some(person.clone()));
+        router.set("11", Some(VideoKey::Screen));
+        let width_of = |mid: &str| router.key_for(mid).map(|key| router.width_for(&key));
+        assert_eq!(width_of("2"), Some(PERSON_MAX_WIDTH));
+        let route = router.route_for("2");
+        router.set_widths(HashMap::from([(person, 1000)]));
+        assert_eq!(width_of("2"), Some(1000));
+        // A new width is not a new route: frames on their way stay valid.
+        assert_eq!(router.route_for("2"), route);
+        assert_eq!(width_of("11"), Some(crate::video_frame::SCREEN_MAX_WIDTH));
+        router.set("2", None);
+        assert_eq!(width_of("2"), None);
     }
 
     #[test]
@@ -921,7 +1125,20 @@ mod tests {
         );
         assert_eq!(
             MediaDescription::share(true).wire(),
-            json!({"mid": "11", "direction": "sendrecv", "label": "applicationsharing-video"})
+            json!({"mid": "11", "direction": "sendonly", "label": "applicationsharing-video"})
+        );
+        assert_eq!(
+            MediaDescription::share(true).with_replacement().wire(),
+            json!({
+                "mid": "11",
+                "direction": "sendonly",
+                "label": "applicationsharing-video",
+                "replacementContext": {"scope": "all"}
+            })
+        );
+        assert_eq!(
+            MediaDescription::share(false).with_replacement().wire(),
+            json!({"mid": "11", "direction": "recvonly"})
         );
         assert_eq!(
             MediaDescription::camera_line("7", true).wire(),
@@ -940,19 +1157,6 @@ mod tests {
         );
         router.set("2", None);
         assert_eq!(router.key_for("2"), None);
-    }
-
-    #[test]
-    fn invalidating_a_route_drops_the_old_generation_and_keeps_the_key() {
-        let router = VideoRouter::default();
-        router.set("11", Some(VideoKey::Person("8:orgid:a".into())));
-        let (_, generation) = router.route_for("11").unwrap();
-        router.invalidate("11");
-        let (key, next) = router.route_for("11").unwrap();
-        assert_eq!(key, VideoKey::Person("8:orgid:a".into()));
-        assert_ne!(next, generation);
-        assert!(!router.is_current("11", generation));
-        assert!(router.is_current("11", next));
     }
 
     #[test]

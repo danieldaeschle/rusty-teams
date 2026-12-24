@@ -165,6 +165,11 @@ impl TabControl {
         Self::evaluation_result(answer, timeout)
             .await
             .map_err(|error| {
+                // A loading document can refuse storage before the script body runs. That is
+                // not an ambiguous write: the wrappers retry this denial once.
+                if error.is_loading_document_denial() {
+                    return error;
+                }
                 if started.is_some_and(|mut started| {
                     // Close before checking so a queued write cannot start after a timeout.
                     started.close();
@@ -200,6 +205,26 @@ impl TabControl {
 
     /// Runs `source` in every future document of the tab and once in the current one.
     pub async fn inject_script(&self, source: &str) -> Result<String> {
+        struct InjectedScriptGuard {
+            control: TabControl,
+            identifier: Option<String>,
+        }
+        impl Drop for InjectedScriptGuard {
+            fn drop(&mut self) {
+                let Some(identifier) = self.identifier.take() else {
+                    return;
+                };
+                if identifier.is_empty() {
+                    return;
+                }
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let control = self.control.clone();
+                    handle.spawn(async move {
+                        let _ = control.remove_injected_script(&identifier).await;
+                    });
+                }
+            }
+        }
         let added = self
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
@@ -211,7 +236,12 @@ impl TabControl {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let mut guard = InjectedScriptGuard {
+            control: self.clone(),
+            identifier: Some(identifier.clone()),
+        };
         self.evaluate(source).await?;
+        guard.identifier = None;
         Ok(identifier)
     }
 
@@ -365,6 +395,69 @@ mod tests {
             .await;
         assert!(matches!(outcome, Err(Error::Cdp(_))));
         assert!(!tab.commands.recv().await.unwrap().begin_dispatch());
+    }
+
+    #[tokio::test]
+    async fn a_write_keeps_the_loading_document_denial() {
+        let mut tab = TabChannel::new(false);
+        let eval = tab
+            .control
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+        let answer = async {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            command.respond(Err(Error::Cdp(
+                crate::error::LOADING_DOCUMENT_DENIAL.to_owned(),
+            )));
+        };
+        let (outcome, ()) = tokio::join!(eval, answer);
+        let error = outcome.expect_err("cold document refuses the write");
+        assert!(error.is_loading_document_denial(), "{error:?}");
+        assert!(matches!(error, Error::Cdp(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_write_keeps_the_page_exception_for_a_loading_document() {
+        let mut tab = TabChannel::new(false);
+        let eval = tab
+            .control
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+        let answer = async {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            command.respond(Ok(json!({
+                "exceptionDetails": {
+                    "exception": {
+                        "description": format!(
+                            "SecurityError: {}",
+                            crate::error::LOADING_DOCUMENT_DENIAL
+                        )
+                    }
+                }
+            })));
+        };
+        let (outcome, ()) = tokio::join!(eval, answer);
+        let error = outcome.expect_err("cold document throws before the write body");
+        assert!(error.is_loading_document_denial(), "{error:?}");
+        assert!(matches!(error, Error::Cdp(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_dispatched_write_still_marks_other_protocol_errors_interrupted() {
+        let mut tab = TabChannel::new(false);
+        let eval = tab
+            .control
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+        let answer = async {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            command.respond(Err(Error::Cdp("websocket closed".into())));
+        };
+        let (outcome, ()) = tokio::join!(eval, answer);
+        assert!(
+            matches!(outcome, Err(Error::WriteInterrupted(_))),
+            "{outcome:?}"
+        );
     }
 
     #[tokio::test]

@@ -4,11 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_base::account_context::{AccountContext, TeamsContext};
 use app_base::orgs::Orgs;
-use app_base::presence_link;
 use app_base::user_activity;
 use gpui_kit::*;
+use state::presence_link;
+use state::{account_context::AccountContext, account_context::TeamsContext};
 use store::Store;
 use store::account::Account;
 use tokio::sync::mpsc;
@@ -39,6 +39,8 @@ pub struct AccountSession {
     database: Option<PathBuf>,
     #[cfg(windows)]
     os_sso: bool,
+    #[cfg(windows)]
+    account_context: AccountContext,
     presence: presence_link::Unregister,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     browser: Option<crate::linux_browser::BrowserHost>,
@@ -78,14 +80,14 @@ impl AccountSession {
                 personal_account: None,
             }
         } else if arguments.personal {
-            app_base::account_context::adopt_personal(&account, "")
+            state::account_context::adopt_personal(&account, "")
         } else if arguments.endpoint.is_some() {
             // `--endpoint` drives a browser the app does not manage, so there is no profile of
             // ours to migrate from: assume work rather than ask for an email an upgrade cannot
             // answer (ADR 0031).
-            app_base::account_context::load_or_assume_work_for_external_endpoint(&account)
+            state::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
-            match app_base::account_context::load_or_detect_existing(&account) {
+            match state::account_context::load_or_detect_existing(&account) {
                 Some(account_context) => account_context,
                 None => {
                     needs_email_prompt = true;
@@ -100,18 +102,21 @@ impl AccountSession {
         // A refused consumer token on the work path left the Windows account signed in the work
         // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
         // account picker shows instead of the same silent sign-in (issue #350). The personal path
-        // keeps both: there the personal account is the point.
+        // keeps both: there the personal account is the point, unless the email of one was typed,
+        // which can be another than the Windows account.
         #[cfg(windows)]
         let os_sso = arguments.demo
-            || context == TeamsContext::Personal
-            || !app_base::account_context::os_sso_refused(&account);
+            || match context {
+                TeamsContext::Personal => account_context.typed_email().is_none(),
+                TeamsContext::Work => !state::account_context::os_sso_refused(&account),
+            };
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
             && arguments.endpoint.is_none()
             && !os_sso
             && context == TeamsContext::Work
-            && !app_base::account_context::os_sso_profile_dropped(&account)
+            && !state::account_context::os_sso_profile_dropped(&account)
         {
             drop_work_profile(&account);
         }
@@ -137,7 +142,8 @@ impl AccountSession {
                 .map(|path| Orgs::load(&path))
                 .unwrap_or_default()
         };
-        let start_org = orgs.active_guest().cloned();
+        // The email prompt compares the typed email with the account of the home org's cache.
+        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
         orgs.active = None;
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
@@ -168,6 +174,8 @@ impl AccountSession {
             database: arguments.database.clone(),
             #[cfg(windows)]
             os_sso,
+            #[cfg(windows)]
+            account_context,
             presence: presence_link::Unregister::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
@@ -186,6 +194,7 @@ impl AccountSession {
         user_input: &Arc<user_activity::UserInput>,
         #[cfg(windows)] sign_in_title: String,
     ) {
+        user_input.set_away_after(user_activity::load_away_after(&self.store));
         if self.mode.demo || self.mode.needs_email_prompt {
             return;
         }
@@ -219,7 +228,7 @@ impl AccountSession {
             self.store.clone(),
             transport,
             !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track(user_input.clone()),
+            user_activity::track_presence(user_input.clone()),
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
@@ -232,6 +241,13 @@ impl AccountSession {
             }
         });
         self.events = Some(receiver);
+    }
+
+    /// Names the account to the first page of a personal start (ADR 0031).
+    #[cfg(windows)]
+    fn login_hint(&self) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+        let (store, context) = (self.store.clone(), self.account_context.clone());
+        Arc::new(move || state::personal_sync::login_hint(&store, &context))
     }
 
     #[cfg(windows)]
@@ -253,6 +269,7 @@ impl AccountSession {
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
+                login_hint: self.login_hint(),
                 window_title: sign_in_title,
                 log: |line| app_base::diagnostics::record(line),
                 apps: match self.context {
@@ -368,15 +385,24 @@ impl SessionEvents {
             while let Some(event) = receiver.recv().await {
                 let kind = event.kind();
                 let started = std::time::Instant::now();
+                // The sign-in window can restart the browser. The state comes again until the
+                // sign-in, so the window opens after the call; the banner shows meanwhile.
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                let waits_for_call = matches!(
+                    event,
+                    BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired)
+                ) && cx.update(|cx| crate::loaded_orgs::any_in_call(cx));
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let Some(browser) = &browser
                     && !guest
+                    && !waits_for_call
                 {
                     browser.note_backend_event(&event);
                 }
                 #[cfg(windows)]
                 if let Some(browser) = &browser
                     && !guest
+                    && !waits_for_call
                 {
                     match &event {
                         BackendEvent::Connection(
@@ -402,9 +428,13 @@ impl SessionEvents {
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
                     && !state.read_with(cx, |state, _| state.in_call())
-                    && browser.request_guest_sign_in(tenant_id)
                 {
-                    continue;
+                    // Another org's call needs the browser. The refusal comes again after it.
+                    if cx.update(|cx| crate::loaded_orgs::any_in_call(cx))
+                        || browser.request_guest_sign_in(tenant_id)
+                    {
+                        continue;
+                    }
                 }
                 state.update(cx, |state, cx| state.apply(event, cx));
                 app_base::diagnostics::record_if_slow(&kind, started.elapsed());
@@ -447,7 +477,7 @@ fn drop_work_profile(account: &Account) {
         app_base::diagnostics::record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
-        app_base::account_context::mark_os_sso_profile_dropped(account);
+        state::account_context::mark_os_sso_profile_dropped(account);
     }
 }
 

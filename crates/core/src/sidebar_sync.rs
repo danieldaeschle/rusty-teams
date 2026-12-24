@@ -9,6 +9,7 @@ use tokio::sync::broadcast;
 use crate::bot_partners::BotPartners;
 use crate::channel_mentions::channel_mentions;
 use crate::chat_paging::ChatPaging;
+use crate::confirmed_reads::ConfirmedReads;
 use crate::engine::{SidebarSummary, SyncEngine};
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
@@ -38,23 +39,42 @@ pub(crate) struct TeamsRefresh {
     failed: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateScope {
+    All,
+    Recent,
+}
+
 impl<R: Remote> SyncEngine<R> {
     pub async fn refresh_sidebar(&self) -> Result<SidebarSummary> {
-        self.refresh_sidebar_with(false).await
+        self.refresh_sidebar_with(false, StateScope::All).await
+    }
+
+    /// For the reads between two full ones: read marks and mute of the conversations with the
+    /// latest activity only. An account with thousands of conversations has many pages of them.
+    pub async fn refresh_recent_sidebar(&self) -> Result<SidebarSummary> {
+        self.refresh_sidebar_with(false, StateScope::Recent).await
     }
 
     pub async fn refresh_sidebar_full(&self) -> Result<SidebarSummary> {
-        self.refresh_sidebar_with(true).await
+        self.refresh_sidebar_with(true, StateScope::All).await
     }
 
-    async fn refresh_sidebar_with(&self, force: bool) -> Result<SidebarSummary> {
+    async fn refresh_sidebar_with(&self, force: bool, scope: StateScope) -> Result<SidebarSummary> {
         // Before anything can fail: the save below must never write a cache that was not loaded.
         crate::native::load_caches(&self.store);
-        let (chats, teams) = tokio::join!(self.refresh_chats(force), self.refresh_teams(force));
+        let (chats, teams) =
+            tokio::join!(self.refresh_chats(force, scope), self.refresh_teams(force));
         // Also on error: a sync that fails halfway keeps the members and profiles it learned.
         crate::native::save_caches(&self.store);
+        if chats.is_ok() {
+            if scope == StateScope::All && teams.refreshed {
+                self.mark_new_channels().await;
+            }
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        self.refresh_receipts_of_changed_chats().await;
         let chats = chats?;
-        let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(SidebarSummary {
             chats: chats.fetched,
             chat_pages: chats.pages,
@@ -66,7 +86,18 @@ impl<R: Remote> SyncEngine<R> {
         })
     }
 
-    async fn refresh_chats(&self, force: bool) -> Result<ChatRefresh> {
+    /// The channel list arrives alongside the read marks: a channel stored after them has none yet.
+    async fn mark_new_channels(&self) {
+        let Ok(my_user_id) = self.my_user_id().await else {
+            return;
+        };
+        let horizon = *self.app_channel_horizon_ms.lock().unwrap();
+        let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+        let known = self.confirmed_chat_states(&mut confirmed, std::time::Instant::now());
+        self.apply_channel_read_states(Some(&known), &my_user_id, horizon);
+    }
+
+    async fn refresh_chats(&self, force: bool, scope: StateScope) -> Result<ChatRefresh> {
         let my_user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;
         let full = force || self.chat_refresh_is_full()?;
@@ -78,20 +109,22 @@ impl<R: Remote> SyncEngine<R> {
         let mut hidden_ids = Vec::new();
         let mut complete = false;
         let mut continuation = None;
+        let asked = self.receipts.member_changes.ask();
         // The first page does not depend on the other three, so fetch it alongside them.
-        let (states, app_horizon_ms, mentions, first_page) = tokio::join!(
-            self.refresh_chat_states(),
+        let (mut states, app_horizon_ms, mentions, first_page) = tokio::join!(
+            self.refresh_chat_states(scope),
             self.refresh_app_channel_horizon(),
             self.refresh_activity_feed(),
             self.remote.chats_page(self.config.chat_page_size)
         );
-        self.drop_chats_hidden_by_chatsvc(states.as_deref())?;
+        let first_listed = first_page.as_ref().map_or(&[][..], |page| &page.items[..]);
+        self.drop_chats_hidden_by_chatsvc(states.as_deref(), first_listed)?;
         let mut page = first_page?;
         loop {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
             refresh.pages += 1;
             refresh.fetched += page.items.len();
-            let (mut records, hidden) = self.split_page(&page, &my_user_id)?;
+            let (mut records, hidden) = self.split_page(&page, &my_user_id, asked)?;
             self.keep_set_pictures(&mut records);
             let any_changed = self.any_chat_changed(&records)?;
             self.store.upsert_chats(&records)?;
@@ -114,15 +147,26 @@ impl<R: Remote> SyncEngine<R> {
         crate::native::refresh_saved_profiles(self.remote.guest_tenant());
         self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
-            self.refresh_notes_chat(states.as_deref(), &my_user_id)
-                .await,
+            self.refresh_notes_chat(
+                states.as_ref().map(|_| self.known_chat_states()).as_deref(),
+                &my_user_id,
+            )
+            .await,
         );
         {
             // A mark-all response can arrive while the sidebar's requests are in flight.
             let known = self.app_channel_horizon_ms.lock().unwrap();
             let horizon = app_horizon_ms.max(*known);
+            // So can the answer to a channel's own read mark. Held until the states are stored.
+            let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+            let now = std::time::Instant::now();
+            confirmed.apply_to_states(states.as_deref_mut().unwrap_or_default(), now);
             self.apply_channel_read_states(states.as_deref(), &my_user_id, horizon);
-            self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, horizon);
+            // The counts replace all stored ones, so they need every channel.
+            let known = states
+                .as_ref()
+                .map(|_| self.confirmed_chat_states(&mut confirmed, now));
+            self.apply_channel_mentions(known.as_deref(), mentions, &my_user_id, horizon);
         }
         self.apply_muted_chats(states);
         if full {
@@ -136,13 +180,43 @@ impl<R: Remote> SyncEngine<R> {
         Ok(refresh)
     }
 
-    async fn refresh_chat_states(&self) -> Option<Vec<ConversationState>> {
-        match self.remote.chat_states().await {
+    fn known_chat_states(&self) -> Vec<ConversationState> {
+        self.chat_states.lock().unwrap().values().cloned().collect()
+    }
+
+    /// Keeps the read marks sent from here in the known states: a read of the recent ones does
+    /// not list an older channel again.
+    fn confirmed_chat_states(
+        &self,
+        confirmed: &mut ConfirmedReads,
+        now: std::time::Instant,
+    ) -> Vec<ConversationState> {
+        let mut states = self.known_chat_states();
+        confirmed.apply_to_states(&mut states, now);
+        let mut known = self.chat_states.lock().unwrap();
+        for state in &states {
+            if let Some(known) = known.get_mut(&state.id) {
+                known.read.consumed_until_ms = state.read.consumed_until_ms;
+            }
+        }
+        states
+    }
+
+    /// The states the server listed now; the known ones keep the rest.
+    async fn refresh_chat_states(&self, scope: StateScope) -> Option<Vec<ConversationState>> {
+        let recent = scope == StateScope::Recent && !self.chat_states.lock().unwrap().is_empty();
+        let listed = if recent {
+            self.remote.recent_chat_states().await
+        } else {
+            self.remote.chat_states().await
+        };
+        match listed {
             Ok(states) => {
-                *self.chat_states.lock().unwrap() = states
-                    .iter()
-                    .map(|state| (state.id.clone(), state.clone()))
-                    .collect();
+                let mut known = self.chat_states.lock().unwrap();
+                if !recent {
+                    known.clear();
+                }
+                known.extend(states.iter().map(|state| (state.id.clone(), state.clone())));
                 Some(states)
             }
             Err(error) => {
@@ -152,7 +226,12 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    fn drop_chats_hidden_by_chatsvc(&self, states: Option<&[ConversationState]>) -> Result<()> {
+    /// `listed`: the chats of the listing's first page, fetched alongside `states`.
+    fn drop_chats_hidden_by_chatsvc(
+        &self,
+        states: Option<&[ConversationState]>,
+        listed: &[graph::Chat],
+    ) -> Result<()> {
         let states = states.unwrap_or_default();
         let reported: Vec<&str> = states
             .iter()
@@ -176,6 +255,17 @@ impl<R: Remote> SyncEngine<R> {
                     .map(|chat| (chat.id, chat.last_message_at))
                     .collect()
             });
+        // A listed departure or rename counts as the listing counts it (`history_cleared`): the
+        // chat keeps its older time, but was active at the departure. A chat the first page lists
+        // after its hide time is left to the listing, which keeps it and its stored row.
+        let departures = self
+            .store
+            .chat_listed_departures(&timed_ids)
+            .unwrap_or_default();
+        let listed_times: HashMap<&str, DateTime<Utc>> = listed
+            .iter()
+            .filter_map(|chat| Some((chat.id.as_str(), chat.last_message_time()?)))
+            .collect();
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
@@ -183,7 +273,12 @@ impl<R: Remote> SyncEngine<R> {
                     return false;
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
-                    last_message_at.is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                    let departure = departures.get(&state.id).copied().flatten();
+                    let listed = listed_times.get(state.id.as_str()).copied();
+                    (*last_message_at)
+                        .max(departure)
+                        .max(listed)
+                        .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
                 })
             })
             .map(|state| state.id.as_str())
@@ -225,9 +320,16 @@ impl<R: Remote> SyncEngine<R> {
         let Ok(my_user_id) = self.my_user_id().await else {
             return;
         };
-        let (states, mentions) =
-            tokio::join!(self.refresh_chat_states(), self.refresh_activity_feed());
+        let (mut states, mentions) = tokio::join!(
+            self.refresh_chat_states(StateScope::All),
+            self.refresh_activity_feed()
+        );
         let known = self.app_channel_horizon_ms.lock().unwrap();
+        let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+        confirmed.apply_to_states(
+            states.as_deref_mut().unwrap_or_default(),
+            std::time::Instant::now(),
+        );
         self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, *known);
         let _ = self.events.send(CoreEvent::SidebarChanged);
     }
@@ -344,6 +446,7 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(true);
         }
         let me = self.my_user_id().await?;
+        let asked = self.receipts.member_changes.ask();
         let mut requests = stream::iter(missing)
             .map(|id: String| async move {
                 let result = self.remote.chat(&id).await;
@@ -393,7 +496,7 @@ impl<R: Remote> SyncEngine<R> {
             if !page.items.is_empty() {
                 self.resolve_bot_partners(&page.items, &me).await;
                 self.store_external_people().await?;
-                self.store_older_page(&me, &page)?;
+                self.store_older_page(&me, &page, asked)?;
                 let _ = self.events.send(CoreEvent::SidebarChanged);
             }
             // A chat hidden in Teams is dropped on store; asking again gives the same answer.
@@ -475,8 +578,8 @@ impl<R: Remote> SyncEngine<R> {
             paging.finish(epoch, None);
             return Ok(());
         }
-        let result = fetched.and_then(|(user_id, page)| {
-            self.store_older_page(&user_id, &page)?;
+        let result = fetched.and_then(|(user_id, page, asked)| {
+            self.store_older_page(&user_id, &page, asked)?;
             paging.finish(epoch, page.next_link);
             let _ = self.events.send(CoreEvent::SidebarChanged);
             Ok(())
@@ -507,20 +610,25 @@ impl<R: Remote> SyncEngine<R> {
         loaded
     }
 
-    async fn fetch_older_chats(&self, link: &str) -> Result<(String, ChatsPage)> {
+    async fn fetch_older_chats(&self, link: &str) -> Result<(String, ChatsPage, u64)> {
         let my_user_id = self.my_user_id().await?;
         if self.chat_states.lock().unwrap().is_empty() {
-            self.refresh_chat_states().await;
+            self.refresh_chat_states(StateScope::All).await;
         }
+        let asked = self.receipts.member_changes.ask();
         let page = self.remote.chats_at(link).await?;
         self.resolve_bot_partners(&page.items, &my_user_id).await;
         self.store_external_people().await?;
-        Ok((my_user_id, page))
+        Ok((my_user_id, page, asked))
     }
 
-    fn apply_older_chats(&self, fetched: Result<(String, ChatsPage)>, epoch: u64) -> Result<usize> {
+    fn apply_older_chats(
+        &self,
+        fetched: Result<(String, ChatsPage, u64)>,
+        epoch: u64,
+    ) -> Result<usize> {
         let mut paging = self.chat_paging.lock().unwrap();
-        let (my_user_id, page) = match fetched {
+        let (my_user_id, page, asked) = match fetched {
             Ok(fetched) => fetched,
             Err(error) => {
                 paging.fail(epoch);
@@ -532,7 +640,7 @@ impl<R: Remote> SyncEngine<R> {
             paging.finish(epoch, None);
             return Ok(0);
         }
-        match self.store_older_page(&my_user_id, &page) {
+        match self.store_older_page(&my_user_id, &page, asked) {
             Ok(()) => {
                 paging.finish(epoch, page.next_link.clone());
                 store_chat_paging(&self.store, &paging)?;
@@ -573,8 +681,8 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    fn store_older_page(&self, my_user_id: &str, page: &ChatsPage) -> Result<()> {
-        let (records, hidden) = self.split_page(page, my_user_id)?;
+    fn store_older_page(&self, my_user_id: &str, page: &ChatsPage, asked: u64) -> Result<()> {
+        let (records, hidden) = self.split_page(page, my_user_id, asked)?;
         self.store.upsert_chats(&records)?;
         self.fill_kept_previews(&records)?;
         self.store.remove_chats(&hidden)?;
@@ -594,6 +702,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         page: &ChatsPage,
         my_user_id: &str,
+        asked: u64,
     ) -> Result<(Vec<ChatRecord>, Vec<String>)> {
         let now = Utc::now();
         let (mut records, hidden) = self.with_locally_hidden(|locally| {
@@ -608,7 +717,23 @@ impl<R: Remote> SyncEngine<R> {
         })?;
         self.name_departed_partners(&page.items, &mut records, my_user_id);
         self.keep_confirmed_reads(&mut records);
+        self.keep_changed_members(&mut records, asked)?;
         Ok((records, hidden))
+    }
+
+    /// A listing asked for before someone was added or removed does not know that yet.
+    fn keep_changed_members(&self, records: &mut [ChatRecord], asked: u64) -> Result<()> {
+        for record in records {
+            if self
+                .receipts
+                .member_changes
+                .changed_since(&record.id, asked)
+                && let Some(stored) = self.store.chat(&record.id)?
+            {
+                record.members = stored.members;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
@@ -621,8 +746,19 @@ impl<R: Remote> SyncEngine<R> {
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
         let ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
         let cached = self.store.chat_last_message_times(&ids)?;
+        let departures = if records.iter().any(|record| record.keeps_stored_time) {
+            self.store.chat_listed_departures(&ids)?
+        } else {
+            HashMap::new()
+        };
         Ok(records.iter().any(|record| match cached.get(&record.id) {
             None => true,
+            // A departure or rename keeps the stored time, which is older than the listed one: it
+            // is new only when it is newer than the departure listed before.
+            Some(cached_time) if record.keeps_stored_time => {
+                let listed_before = departures.get(&record.id).copied().flatten();
+                record.last_message_at > listed_before.max(*cached_time)
+            }
             Some(cached_time) => record.last_message_at > *cached_time,
         }))
     }
