@@ -260,6 +260,12 @@ impl DriveState {
         self.remote_audio.iter().chain(replacement)
     }
 
+    /// Our own hold of a direct call, from the click on. Nothing of the user may leave.
+    /// A meeting has its own way, `set_meeting_media_hold`.
+    pub(super) fn direct_hold(&self, control: &mut CallControl) -> bool {
+        !self.is_meeting && (self.local_hold || self.hold_asked() || control.hold_waits())
+    }
+
     /// A hold is on its way to the other side.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });

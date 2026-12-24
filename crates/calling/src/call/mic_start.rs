@@ -450,6 +450,9 @@ pub(super) fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut Call
         live.audio.as_ref(),
         s.software_audio.as_ref(),
     );
+    if !s.is_meeting {
+        hold_computer_sound(s.direct_hold(control), s.software_audio.as_ref());
+    }
     silent
 }
 

@@ -121,6 +121,10 @@ pub(super) fn sync_share_software_audio(
         control,
         timeline,
     );
+    if s.direct_hold(control) {
+        // Switched on during the hold.
+        hold_computer_sound(true, s.software_audio.as_ref());
+    }
 }
 
 fn share_software_muted(

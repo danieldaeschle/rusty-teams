@@ -2366,6 +2366,86 @@ async fn our_hold_pauses_the_direct_share_until_it_fails() {
     .await;
 }
 
+/// The computer sound of the share follows the share: silent with the click on Hold, on again when
+/// nobody answers the hold. A mute alone leaves it on.
+#[tokio::test]
+async fn our_hold_silences_the_computer_sound_until_it_fails() {
+    let sound_on = |s: &setup::DriveState| {
+        let audio = s.software_audio.as_ref().expect("computer sound");
+        assert!(audio.plan.computer_sound);
+        audio.track.enabled()
+    };
+    let sound_starts = |updates: &[CallUpdate]| {
+        let started = |update: &&CallUpdate| **update == CallUpdate::ShareSound(true);
+        updates.iter().filter(started).count()
+    };
+    let mut starts = 0;
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() && s.software_audio.is_some() => {
+                s.muted = true;
+                phase = 2;
+            }
+            2 => {
+                assert!(sound_on(s), "a mute is only for the microphone");
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 3;
+            }
+            3 if s.same_peer.is_some() => {
+                assert!(!sound_on(s), "the hold is on its way");
+                // Switched off and on again: a new track in the same hold.
+                commands.send(CallCommand::SetShareSound(false)).unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                phase = 4;
+            }
+            4 if updates.contains(&CallUpdate::ShareSound(false)) && s.software_audio.is_some() => {
+                assert!(!sound_on(s), "a new track during the hold");
+                starts = sound_starts(updates);
+                commands
+                    .send(CallCommand::SelectInput(DeviceChoice::Device(
+                        "other".into(),
+                    )))
+                    .unwrap();
+                phase = 5;
+            }
+            5 if sound_starts(updates) > starts => {
+                assert!(!sound_on(s), "restarted for another microphone");
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = Some(Instant::now());
+                phase = 6;
+            }
+            6 if updates.contains(&CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())) => {
+                phase = 7;
+            }
+            7 => {
+                assert!(s.muted && sound_on(s));
+                s.local_hold = true;
+                phase = 8;
+            }
+            8 => {
+                assert!(!sound_on(s), "on hold");
+                s.local_hold = false;
+                phase = 9;
+            }
+            9 => {
+                assert!(sound_on(s), "resumed");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// Paused for the whole hold, and on again with the end of it.
 #[tokio::test]
 async fn the_direct_share_continues_when_our_hold_ends() {

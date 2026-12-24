@@ -149,8 +149,12 @@ pub(super) async fn sync_meeting_hold(
 
 /// Keeps the screen from leaving during our own hold of a direct call, also while the hold is only
 /// asked for. Every way out of the hold lets the share continue. A meeting ends the share instead.
-pub(super) fn settle_share_pause(s: &mut DriveState, timeline: &Timeline) {
-    let paused = !s.is_meeting && (s.local_hold || s.hold_asked());
+pub(super) fn settle_share_pause(
+    s: &mut DriveState,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    let paused = s.direct_hold(control);
     pause_share(s, paused, timeline);
 }
 
@@ -1465,6 +1469,7 @@ pub(super) async fn on_command(
                     live.audio.as_ref(),
                     s.software_audio.as_ref(),
                 );
+                hold_computer_sound(true, s.software_audio.as_ref());
                 // The call loop lets the share continue when the hold fails.
                 pause_share(s, true, timeline);
             }

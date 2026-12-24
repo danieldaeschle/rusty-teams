@@ -389,6 +389,109 @@ async fn an_answer_with_our_share_is_paused_during_our_hold() {
     }
 }
 
+/// What the peer hears of the computer sound: muting the microphone leaves it on, only the track
+/// itself silences it, and it comes back without a negotiation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real two-peer audio loopback; run with --ignored"]
+async fn computer_sound_reaches_the_peer_unless_its_track_is_off() {
+    use crate::audio::{SAMPLE_RATE, rms};
+    use crate::audio_io::AudioMode;
+    use crate::devices::DeviceChoice;
+    use crate::mic_processing::MicSettings;
+    use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
+    use futures_util::StreamExt;
+    use libwebrtc::audio_stream::native::NativeAudioStream;
+
+    /// Loudness of 1 s, after the 1 s in which earlier sound may still arrive.
+    async fn heard(stream: &mut NativeAudioStream) -> f32 {
+        let started = tokio::time::Instant::now();
+        let mut samples = Vec::new();
+        while started.elapsed() < Duration::from_secs(2) {
+            if let Ok(Some(frame)) = timeout(Duration::from_millis(100), stream.next()).await
+                && started.elapsed() > Duration::from_secs(1)
+            {
+                samples.extend_from_slice(&frame.data);
+            }
+        }
+        rms(&samples)
+    }
+
+    let factory = crate::devices::shared_factory();
+    let ours = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let theirs = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let (to_theirs, mut for_theirs) = mpsc::unbounded_channel();
+    let (to_ours, mut for_ours) = mpsc::unbounded_channel();
+    ours.on_ice_candidate(Some(Box::new(move |c| {
+        let _ = to_theirs.send(c);
+    })));
+    theirs.on_ice_candidate(Some(Box::new(move |c| {
+        let _ = to_ours.send(c);
+    })));
+    let (tracks, mut received) = mpsc::unbounded_channel();
+    theirs.on_track(Some(Box::new(move |event| {
+        if let MediaStreamTrack::Audio(track) = event.track {
+            let _ = tracks.send(track);
+        }
+    })));
+    let plan = SoftwareAudioPlan::wanted(MicSettings::default(), true, false).unwrap();
+    let sound = SoftwareAudio::start(
+        &factory,
+        AudioMode::Silence,
+        0.,
+        &DeviceChoice::SystemDefault,
+        plan,
+        false,
+        None,
+    )
+    .unwrap();
+    ours.add_track(MediaStreamTrack::Audio(sound.track.clone()), &["mic"])
+        .unwrap();
+    let offer = ours.create_offer(OfferOptions::default()).await.unwrap();
+    ours.set_local_description(offer.clone()).await.unwrap();
+    theirs.set_remote_description(offer).await.unwrap();
+    let answer = theirs
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    theirs.set_local_description(answer.clone()).await.unwrap();
+    ours.set_remote_description(answer).await.unwrap();
+    let (a, b) = (ours.clone(), theirs.clone());
+    let relay = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                Some(c) = for_theirs.recv() => { let _ = b.add_ice_candidate(c).await; }
+                Some(c) = for_ours.recv() => { let _ = a.add_ice_candidate(c).await; }
+                else => break,
+            }
+        }
+    });
+    let track = timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut stream = NativeAudioStream::new(track, SAMPLE_RATE as i32, 1);
+    let normal = heard(&mut stream).await;
+    super::audio_switch::silence_for_hold(true, false, None, Some(&sound));
+    let microphone_muted = heard(&mut stream).await;
+    sound.track.set_enabled(false);
+    let track_off = heard(&mut stream).await;
+    sound.track.set_enabled(true);
+    let back = heard(&mut stream).await;
+    println!(
+        "heard: normal {normal}, microphone muted {microphone_muted}, track off {track_off}, on again {back}"
+    );
+    relay.abort();
+    ours.close();
+    theirs.close();
+    assert!(normal > 0. && back > normal / 2.);
+    assert!(microphone_muted > normal / 2., "a mute keeps the sound");
+    assert!(track_off < normal / 100.);
+}
+
 /// Frames sent on the line `mid` so far, from the sender's own statistics.
 async fn share_frames_sent(peer: &PeerConnection, mid: &str) -> u32 {
     use libwebrtc::stats::RtcStats;
