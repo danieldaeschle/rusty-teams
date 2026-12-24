@@ -420,4 +420,59 @@ mod file_tests {
         assert!(file.contains("DTEND;VALUE=DATE:20261226\r\n"), "{file}");
         assert!(file.contains("UID:own\r\n"), "{file}");
     }
+
+    /// What a calendar makes of the written rule, not only its text.
+    #[test]
+    fn a_series_at_the_end_of_a_month_has_a_meeting_in_every_month() {
+        use crate::calendar::MonthDay;
+        use crate::ical::{ExpansionBudget, expand_events, parse_calendar};
+
+        let day = |year, month, day| Utc.with_ymd_and_hms(year, month, day, 9, 0, 0).unwrap();
+        let monthly = |on| Repeat::Monthly { every: 1, on };
+        let dates = |repeat, first: DateTime<Utc>, count| {
+            let draft = CalDavEventDraft {
+                uid: "u1".into(),
+                summary: "Report".into(),
+                start: first,
+                end: first + chrono::Duration::hours(1),
+                repeat,
+                ..Default::default()
+            };
+            let events = parse_calendar(&build_vevent(&draft, first));
+            let end = first + chrono::Duration::days(366 * 5);
+            let mut starts: Vec<String> =
+                expand_events(events, first, end, &mut ExpansionBudget::default())
+                    .iter()
+                    .map(|event| event.start.format("%Y-%m-%d").to_string())
+                    .collect();
+            starts.sort();
+            starts.truncate(count);
+            starts
+        };
+        assert_eq!(
+            dates(monthly(MonthDay::Date), day(2027, 1, 31), 5),
+            [
+                "2027-01-31",
+                "2027-02-28",
+                "2027-03-31",
+                "2027-04-30",
+                "2027-05-31"
+            ]
+        );
+        assert_eq!(
+            dates(Repeat::Yearly { on: MonthDay::Date }, day(2028, 2, 29), 5),
+            [
+                "2028-02-29",
+                "2029-02-28",
+                "2030-02-28",
+                "2031-02-28",
+                "2032-02-29"
+            ]
+        );
+        // The fifth Friday of January, so the last one of each month.
+        assert_eq!(
+            dates(monthly(MonthDay::Weekday), day(2027, 1, 29), 4),
+            ["2027-01-29", "2027-02-26", "2027-03-26", "2027-04-30"]
+        );
+    }
 }
