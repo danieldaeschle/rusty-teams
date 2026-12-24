@@ -423,7 +423,8 @@ impl AppState {
                 }
             }
         }
-        let again = if self.live == LiveState::Live {
+        // Lost pushes are reported once after a connect, and the connection stays up.
+        let again = if matches!(self.live, LiveState::Live | LiveState::MessageLoss) {
             REDISCOVER_WHILE_LIVE
         } else {
             REDISCOVER_AFTER

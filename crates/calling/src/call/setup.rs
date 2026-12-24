@@ -110,6 +110,8 @@ pub(super) struct DriveState {
     /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
     /// negotiation can run at a time. A meeting has `meeting_hold`.
     pub(super) hold_requested: Option<bool>,
+    /// What a direct call last told the user about holds, see `settle_direct_hold`.
+    pub(super) shown_hold: HoldState,
     /// A Hold stopped the camera and the other side may not know. Cleared once a hold is accepted
     /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
     pub(super) camera_stop_untold: bool,
@@ -254,6 +256,12 @@ impl DriveState {
 
     pub(super) fn playout_enabled(&self) -> bool {
         !self.audio_disabled && !(self.is_meeting && self.local_hold)
+    }
+
+    /// Whether the user hears the other side now. Our own hold of a direct call counts from the
+    /// click on; `playout_enabled` covers a meeting hold.
+    pub(super) fn hears_others(&self, control: &mut CallControl) -> bool {
+        self.playout_enabled() && !self.direct_hold(control)
     }
 
     pub(super) fn audio_receivers(&self) -> impl Iterator<Item = &RtcAudioTrack> {
@@ -1135,6 +1143,7 @@ pub(super) async fn prepare(
         local_hold,
         meeting_hold: MeetingHold::default(),
         hold_requested: None,
+        shown_hold: HoldState::from_flags(local_hold, remote_hold),
         camera_stop_untold: false,
         remote_hold,
         same_peer,
