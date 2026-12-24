@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::io::Read as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -97,6 +98,7 @@ pub(crate) struct NativeHttp {
 const DIRECT_DOWN_FOR: Duration = Duration::from_secs(180);
 /// A TLS handshake that stalls must not hold a request for the whole timeout.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const GZIP: &str = "gzip";
 const BAD_BASE64: &str = "request body is no valid base64";
 /// Start of the reason when there was no connection at all, so nothing was sent.
 const NOT_CONNECTED: &str = "not connected";
@@ -581,12 +583,38 @@ impl NativeHttp {
             .get("Location")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+        let gzip = is_gzip(&response);
+        let mut bytes = match read_bounded(&mut response, self.max_bytes).await? {
             Ok(bytes) => bytes,
             Err(size) => {
                 return Ok(too_large(size, self.max_bytes));
             }
         };
+        // An empty body carries no gzip header to read, whatever the answer says.
+        if gzip && !bytes.is_empty() {
+            bytes = match unpack(&bytes, self.max_bytes) {
+                Ok(unpacked) if unpacked.len() as u64 > self.max_bytes => {
+                    return Ok(too_large(unpacked.len() as u64, self.max_bytes));
+                }
+                Ok(unpacked) => unpacked,
+                Err(error) => {
+                    let host = host_of(&request.url);
+                    log::warn!("session: compressed answer of {host} cannot be read: {error}");
+                    // Only a read that worked may count as failed. A write arrived, sending it again
+                    // could post twice, and a refusal stays one for the token or the wait.
+                    if verb == Method::Get && (200..300).contains(&status) {
+                        return Ok(ApiResponse {
+                            status: 0,
+                            body: Value::String(format!(
+                                "compressed answer cannot be read: {error}"
+                            )),
+                            retry_after: None,
+                        });
+                    }
+                    Vec::new()
+                }
+            };
+        }
         let text = String::from_utf8(bytes)
             .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
         let mut body = if text.is_empty() {
@@ -620,6 +648,11 @@ impl NativeHttp {
             .request(reqwest_method(send.verb), send.url)
             .timeout(send.timeout);
         let mut has_content_type = false;
+        // A browser asks for it by itself. Files are mostly compressed already, and a part of one
+        // (`Range`) cannot be unpacked alone.
+        if !request.binary {
+            builder = builder.header(reqwest::header::ACCEPT_ENCODING, GZIP);
+        }
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
             if send.strip_credentials && is_credential_header(&lower) {
@@ -777,6 +810,23 @@ async fn read_bounded(
         bytes.extend_from_slice(&chunk);
     }
     Ok(Ok(bytes))
+}
+
+fn is_gzip(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(GZIP.as_bytes()))
+}
+
+/// Stops one byte after `max_bytes`: a small answer can unpack to any size. Ignores what follows the
+/// compressed data, as browsers do.
+fn unpack(bytes: &[u8], max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    let mut unpacked = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(max_bytes + 1)
+        .read_to_end(&mut unpacked)?;
+    Ok(unpacked)
 }
 
 fn too_large(size: u64, max_bytes: u64) -> ApiResponse {
@@ -1011,6 +1061,97 @@ mod tests {
         assert_eq!(names, expected);
         assert!(most.load(std::sync::atomic::Ordering::SeqCst) <= CONCURRENCY);
         assert!(took < SLOW * 2, "{took:?}");
+    }
+
+    fn gzip(body: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(body).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// Sends `request` (its path is `/`) to a server that answers with `status` and `body` as gzip.
+    /// Gives the answer and the head the server got.
+    async fn answered_with_gzip(
+        http: &NativeHttp,
+        request: impl FnOnce(String) -> Request,
+        status: &'static str,
+        body: Vec<u8>,
+    ) -> (ApiResponse, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = request(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Encoding: gzip\r\nRetry-After: 7\r\nLocation: /messages/5\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            String::from_utf8(head).unwrap().to_lowercase()
+        });
+        let answer = http.execute(&request, None).await;
+        (answer, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_asked_for_and_read_compressed() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let body = json!({"value": vec!["Grüezi"; 500]});
+        let packed = gzip(body.to_string().as_bytes());
+        let (answer, head) = answered_with_gzip(&http, Request::get, "200 OK", packed).await;
+        assert!(head.contains("accept-encoding: gzip\r\n"), "{head}");
+        assert_eq!(answer.status, 200);
+        assert!(answer.body["value"] == body["value"]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_answer_that_calls_itself_gzip_is_read() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let post = |url| Request {
+            method: Method::Post,
+            ..Request::get(url)
+        };
+        let (answer, _) = answered_with_gzip(&http, post, "201 Created", Vec::new()).await;
+        assert_eq!(answer.status, 201);
+        assert_eq!(answer.body, json!({"location": "/messages/5"}));
+    }
+
+    #[tokio::test]
+    async fn a_file_is_not_asked_for_compressed() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let (_, head) =
+            answered_with_gzip(&http, Request::binary_get, "200 OK", gzip(b"file")).await;
+        assert!(!head.contains("accept-encoding"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_compressed_answer_keeps_the_size_limit_and_a_broken_one_is_an_error() {
+        let http = NativeHttp::new(Duration::from_secs(5), 10_000).unwrap();
+        let packed = gzip(&vec![b'a'; 1_000_000]);
+        assert!(packed.len() < 10_000);
+        let (answer, _) = answered_with_gzip(&http, Request::get, "200 OK", packed).await;
+        assert_eq!(answer.status, 413);
+
+        let mut cut = gzip(&[b'a'; 5_000]);
+        cut.truncate(cut.len() / 2);
+        let (answer, _) = answered_with_gzip(&http, Request::get, "200 OK", cut.clone()).await;
+        assert_eq!(answer.status, 0);
+        let post = |url| Request {
+            method: Method::Post,
+            ..Request::get(url)
+        };
+        let (answer, _) = answered_with_gzip(&http, post, "201 Created", cut.clone()).await;
+        assert_eq!(answer.status, 201);
+        assert_eq!(answer.body, json!({"location": "/messages/5"}));
+        let (answer, _) = answered_with_gzip(&http, Request::get, "429 Slow Down", cut).await;
+        assert_eq!(answer.status, 429);
+        assert_eq!(answer.retry_after.as_deref(), Some("7"));
     }
 
     fn token_expiring_at(exp: u64) -> String {
