@@ -1155,7 +1155,7 @@ impl SidebarView {
                         .flex_none()
                         .text_size(px(14.))
                         .font_family(theme::EMOJI_FONT_FAMILY)
-                        .child(emoticons::emoji_presentation(glyph)),
+                        .child(emoticons::picture(glyph, 14.)),
                 )
             })
             .child(
