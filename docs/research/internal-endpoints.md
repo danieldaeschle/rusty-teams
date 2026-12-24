@@ -183,7 +183,8 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `{calling_conversationServiceUrl}` (fallback `api.flightproxy.teams.microsoft.com/api/v2/epconv`) | POST | `crates/calling/src/signaling.rs`, discovery in `crates/chatsvc/src/endpoints.rs` | create conversation, subscribe meeting, resolve meeting id | W | no - `/communications/calls` is app-only (bot registration), not a user client |
+| `{calling_conversationServiceUrl}` (fallback `api.flightproxy.teams.microsoft.com/api/v2/epconv`) | POST | `crates/calling/src/signaling.rs`, discovery in `crates/chatsvc/src/endpoints.rs` | create conversation, subscribe meeting (including the pre-join roster), resolve meeting id | W | no - `/communications/calls` is app-only (bot registration), not a user client |
+| Live chat or channel `conversationUrl` (server-provided) | POST | `crates/calling/src/signaling.rs` (`subscribe_meeting_at`) | subscribe to the running meeting's pre-join roster without a media invitation | W | no - Graph has no delegated live meeting roster |
 | `https://api.flightproxy.skype.com/api/v2/cpconv` | POST | `crates/calling/src/signaling.rs` (`PERSONAL_CPCONV_URL`) | create personal Teams Free (`teams.live.com`) 1:1 call conversation using `X-Skypetoken` | W | no - personal Teams Free has no Graph calling API |
 | `https://api.flightproxy.skype.com/api/v2/cp/{host}/{path}` | as link | `crates/calling/src/signaling.rs` (`FLIGHTPROXY_CP`, `routed_url_with_base`) | transport for personal `*.cc.skype.com` / `*.conv.skype.com` links via `X-Skypetoken` | R/W | no |
 | `https://edge.skype.com/trap/tokens` | GET | `crates/calling/src/relay.rs` (`fetch_personal_relay_grant`) | TURN/relay token grant for personal WebRTC media via `X-Skypetoken` | R | no |

@@ -836,6 +836,10 @@ calls:
     speaker: Głośnik
     join_now: Dołącz teraz
     choose_av: "Wybierz ustawienia wideo i audio, a potem dołącz"
+    joined_one: "Dołączyła 1 inna osoba"
+    joined_many: "Pozostałe osoby, które dołączyły: %{count}"
+    joined_over_99: "Dołączyło ponad 99 innych osób"
+    in_meeting: "Na tym spotkaniu"
   join_dialog:
     title: Dołącz przy użyciu identyfikatora spotkania
     meeting_id: Identyfikator spotkania

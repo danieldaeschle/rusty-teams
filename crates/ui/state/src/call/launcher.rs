@@ -464,6 +464,33 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub(super) async fn watch_prejoin(
+        &self,
+        target: MeetingTarget,
+        live_url: Option<String>,
+        updates: watch::Sender<Arc<calling::call::prejoin::Attendance>>,
+    ) {
+        let started = std::time::Instant::now();
+        let report = |status: &str| {
+            crate::diagnostics::record(format!(
+                "calls: prejoin roster live_url={} {status} after {} ms",
+                live_url.is_some(),
+                started.elapsed().as_millis()
+            ));
+        };
+        let engine = tokio::select! {
+            _ = updates.closed() => return,
+            engine = self.ready_engine() => engine,
+        };
+        if let Ok(engine) = engine {
+            engine
+                .watch_prejoin(&target, live_url.as_deref(), updates, report)
+                .await;
+        } else {
+            report("engine unavailable");
+        }
+    }
+
     pub async fn create_meet_now(&self, subject: &str) -> Result<String, String> {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)

@@ -836,6 +836,10 @@ calls:
     speaker: Haut-parleur
     join_now: Rejoindre maintenant
     choose_av: Choisissez vos paramètres vidéo et audio, puis rejoignez la réunion
+    joined_one: "1 autre personne a rejoint la réunion"
+    joined_many: "%{count} autres personnes ont rejoint la réunion"
+    joined_over_99: "Plus de 99 autres personnes ont rejoint la réunion"
+    in_meeting: "Dans cette réunion"
   join_dialog:
     title: Rejoindre avec un ID de réunion
     meeting_id: ID de réunion

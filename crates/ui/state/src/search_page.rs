@@ -81,7 +81,9 @@ impl AppState {
     }
 
     fn show_search_page(&mut self, page: SearchPage, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.new_chat = false;
         self.quick_view = None;
         self.manage_team = None;

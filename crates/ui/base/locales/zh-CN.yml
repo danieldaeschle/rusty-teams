@@ -836,6 +836,10 @@ calls:
     speaker: 扬声器
     join_now: 立即加入
     choose_av: "请选择视频和音频设置，然后加入会议"
+    joined_one: "另有 1 人已加入"
+    joined_many: "另有 %{count} 人已加入"
+    joined_over_99: "另有超过 99 人已加入"
+    in_meeting: "正在参加此会议"
   join_dialog:
     title: 使用会议 ID 加入
     meeting_id: 会议 ID

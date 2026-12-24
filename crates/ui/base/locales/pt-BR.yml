@@ -826,6 +826,10 @@ calls:
     open_chat_unread: "Abrir o chat (%{count})"
     view: "Exibir"
   prejoin:
+    joined_one: "1 outra pessoa entrou"
+    joined_many: "%{count} outras pessoas entraram"
+    joined_over_99: "Mais de 99 outras pessoas entraram"
+    in_meeting: "Nesta reunião"
     camera_off: Sua câmera está desligada
     default_device: Dispositivo padrão
     starting_camera: Iniciando câmera...

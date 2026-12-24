@@ -836,6 +836,10 @@ calls:
     speaker: Hoparlör
     join_now: Şimdi katıl
     choose_av: Görüntü ve ses ayarlarınızı seçin, ardından katılın
+    joined_one: "1 kişi daha katıldı"
+    joined_many: "%{count} kişi daha katıldı"
+    joined_over_99: "99’dan fazla kişi daha katıldı"
+    in_meeting: "Bu toplantıda"
   join_dialog:
     title: Toplantı kimliğiyle katıl
     meeting_id: Toplantı kimliği

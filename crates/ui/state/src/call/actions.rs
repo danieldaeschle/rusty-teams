@@ -4787,8 +4787,9 @@ mod tests {
                 let pending = state.prejoin.as_ref().unwrap();
                 assert_eq!(pending.join.target.message_id.as_deref(), Some("t3"));
                 assert_eq!(pending.join.target.thread_id, id);
+                let pending_id = pending.id;
                 assert!(state.meeting_banner().is_none());
-                state.cancel_prejoin(cx);
+                state.cancel_prejoin(pending_id, cx);
                 assert!(state.meeting_banner().is_some());
                 let now = chrono::Utc::now();
                 state.live_meetings.get_mut(&id).unwrap().expiration = Some(now.timestamp() + 3);

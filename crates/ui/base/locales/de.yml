@@ -836,6 +836,10 @@ calls:
     speaker: Lautsprecher
     join_now: Jetzt beitreten
     choose_av: "Video- und Audioeinstellungen wählen, dann beitreten"
+    joined_one: "1 weitere Person ist beigetreten"
+    joined_many: "%{count} weitere sind beigetreten"
+    joined_over_99: "Mehr als 99 weitere sind beigetreten"
+    in_meeting: "In dieser Besprechung"
   join_dialog:
     title: Mit Besprechungs-ID beitreten
     meeting_id: Besprechungs-ID

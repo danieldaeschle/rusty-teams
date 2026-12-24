@@ -836,6 +836,10 @@ calls:
     speaker: 喇叭
     join_now: 立即加入
     choose_av: "請選擇您的視訊和音訊設定，然後加入"
+    joined_one: "另有 1 人加入"
+    joined_many: "另有 %{count} 人加入"
+    joined_over_99: "另有超過 99 人加入"
+    in_meeting: "在此會議中"
   join_dialog:
     title: 使用會議識別碼加入
     meeting_id: 會議識別碼

@@ -836,6 +836,10 @@ calls:
     speaker: Altoparlante
     join_now: Partecipa ora
     choose_av: "Scegli le impostazioni audio e video, quindi partecipa"
+    joined_one: "Si è unita un’altra persona"
+    joined_many: "Si sono unite altre %{count} persone"
+    joined_over_99: "Si sono unite più di 99 altre persone"
+    in_meeting: "In questa riunione"
   join_dialog:
     title: Partecipa con un ID riunione
     meeting_id: ID riunione

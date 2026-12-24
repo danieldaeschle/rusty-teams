@@ -836,6 +836,10 @@ calls:
     speaker: Rečník
     join_now: Pripojiť sa teraz
     choose_av: "Vyberte nastavenia videa a zvuku a potom sa pripojte"
+    joined_one: "Pripojila sa 1 ďalšia osoba"
+    joined_many: "Počet ďalších pripojených osôb: %{count}"
+    joined_over_99: "Pripojilo sa viac ako 99 ďalších osôb"
+    in_meeting: "Na tejto schôdzi"
   join_dialog:
     title: Pripojiť sa pomocou ID schôdzky
     meeting_id: ID schôdzky

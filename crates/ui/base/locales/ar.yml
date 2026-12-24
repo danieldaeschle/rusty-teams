@@ -836,6 +836,10 @@ calls:
     speaker: مكبر صوت
     join_now: انضم الآن
     choose_av: "اختر إعدادات الفيديو والصوت، ثم انضم"
+    joined_one: "انضم شخص آخر"
+    joined_many: "عدد الآخرين الذين انضموا: %{count}"
+    joined_over_99: "انضم أكثر من 99 شخصًا آخر"
+    in_meeting: "في هذا الاجتماع"
   join_dialog:
     title: انضم بمعرّف اجتماع
     meeting_id: معرّف الاجتماع

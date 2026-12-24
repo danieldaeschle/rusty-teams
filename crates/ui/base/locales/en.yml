@@ -836,6 +836,10 @@ calls:
     speaker: Speaker
     join_now: Join now
     choose_av: "Choose your video and audio settings, then join"
+    joined_one: "1 other joined"
+    joined_many: "%{count} others joined"
+    joined_over_99: "Over 99 others joined"
+    in_meeting: "In this meeting"
   join_dialog:
     title: Join with a meeting ID
     meeting_id: Meeting ID

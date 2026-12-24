@@ -574,14 +574,20 @@ impl Signaling {
         callbacks: &CallbackLinks,
         meeting: &MeetingTarget,
     ) -> Result<Conversation> {
+        self.subscribe_meeting_at(&self.epconv_url, from, callbacks, meeting)
+            .await
+    }
+
+    pub(crate) async fn subscribe_meeting_at(
+        &self,
+        url: &str,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+        meeting: &MeetingTarget,
+    ) -> Result<Conversation> {
         let body = subscribe_body(from, callbacks, meeting);
         let response = self
-            .send_traced(
-                "POST epconv subscribe",
-                Method::Post,
-                &self.epconv_url,
-                body,
-            )
+            .send_traced("POST epconv subscribe", Method::Post, url, body)
             .await?;
         conversation_from(&response.body)
     }

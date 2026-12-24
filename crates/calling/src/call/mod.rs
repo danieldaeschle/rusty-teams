@@ -10,6 +10,7 @@ mod followed_streams_loopback;
 pub(crate) mod media_ticks;
 mod mic_start;
 mod peer_sdp;
+pub mod prejoin;
 mod prepared;
 mod recovery;
 #[cfg(test)]
