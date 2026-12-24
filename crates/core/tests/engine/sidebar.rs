@@ -91,6 +91,48 @@ async fn channel_unread_comes_from_the_read_horizon_and_opening_marks_it_read() 
     assert!(call.ends_with(";0"), "{call}");
 }
 #[tokio::test]
+async fn a_recent_refresh_keeps_what_only_the_full_one_lists() {
+    let fake = Arc::new(Fake::default());
+    fake.read_states.lock().unwrap().push((
+        CHANNEL.to_owned(),
+        chatsvc::ReadHorizon {
+            consumed_until_ms: 5,
+            last_message_ms: 9,
+            last_message_from: Some("8:orgid:user-ada".to_owned()),
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        message_id: "1".to_owned(),
+        activity_id: "1".to_owned(),
+        activity_type: "mention".to_owned(),
+        activity_subtype: "person".to_owned(),
+        source_thread_id: CHANNEL.to_owned(),
+        timestamp_ms: 8,
+        version_ms: 8,
+        ..chatsvc::ActivityItem::default()
+    }];
+    fake.old_states.lock().unwrap().push(CHANNEL.to_owned());
+    let engine = channel_engine(&fake).await;
+    let mentions = || {
+        engine.store().sidebar().unwrap().teams[0]
+            .channel_mentions(CHANNEL)
+            .personal
+    };
+    // Nothing is known yet, so the first one reads everything.
+    engine.refresh_recent_sidebar().await.unwrap();
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert_eq!(mentions(), 1);
+    engine.refresh_recent_sidebar().await.unwrap();
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert_eq!(mentions(), 1);
+
+    engine.mark_read(CHANNEL).await.unwrap();
+    engine.refresh_recent_sidebar().await.unwrap();
+    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert_eq!(mentions(), 0);
+}
+#[tokio::test]
 async fn refresh_sidebar_marks_muted_chats_and_keeps_flags_when_the_lookup_fails() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
