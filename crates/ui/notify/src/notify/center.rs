@@ -761,6 +761,10 @@ impl NotificationCenter {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
+            // Also from a chat window of another org, which the main window then shows.
+            AppEvent::ShowConversation if !self.main_window_active(cx) => {
+                self.raise_main_window(cx)
+            }
             _ if *source != self.app => {}
             AppEvent::Selection => self.on_selection(cx),
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
@@ -2979,15 +2983,7 @@ impl NotificationCenter {
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
-                if !message_id.is_empty() {
-                    state.jump_to_message(selection, message_id, cx);
-                } else if state.selection.as_ref() == Some(&selection) {
-                    // Conversation already open — still emit so the view scrolls/refreshes.
-                    cx.emit(crate::app_state::AppEvent::Selection);
-                    cx.notify();
-                } else {
-                    state.select(selection, cx);
-                }
+                state.open_message(selection, message_id, cx)
             });
         }
     }

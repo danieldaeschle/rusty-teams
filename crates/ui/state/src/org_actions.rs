@@ -191,6 +191,8 @@ impl AppState {
             self.reload_chat_settings(cx);
             self.reload_spellcheck_settings(cx);
             self.save_orgs(&self.orgs);
+        } else {
+            self.times_left += 1;
         }
     }
 

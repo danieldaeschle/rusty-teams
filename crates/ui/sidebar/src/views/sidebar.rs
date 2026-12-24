@@ -880,6 +880,9 @@ impl SidebarView {
         if tab == SidebarTab::Chats && state.combined_chat_view() && state.selection.is_some() {
             return;
         }
+        if tab == SidebarTab::Chats && state.new_chat && state.selection.is_none() {
+            return;
+        }
         let first_channel_id = self.first_channel_id(cx);
         if let Some(current) = &state.selection {
             self.last_views.remember(current);

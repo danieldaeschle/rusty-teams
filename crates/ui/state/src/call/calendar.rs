@@ -235,7 +235,7 @@ impl AppState {
             return;
         };
         match selection_for(&self.sidebar, thread_id) {
-            Some(selection @ Selection::Chat(_)) => self.select(selection, cx),
+            Some(selection @ Selection::Chat(_)) => self.show_conversation(selection, cx),
             _ => self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.no_meeting_chat"),
                 None,

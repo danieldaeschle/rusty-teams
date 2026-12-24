@@ -222,9 +222,19 @@ impl AppState {
     }
 
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        self.with_one_on_one(user_id, cx, |state, chat_id, cx| {
-            state.select(Selection::Chat(chat_id.to_owned()), cx)
+        let times_left = self.times_left;
+        self.with_one_on_one(user_id, cx, move |state, chat_id, cx| {
+            state.show_started_chat(Selection::Chat(chat_id.to_owned()), times_left, cx)
         });
+    }
+
+    /// A chat that is ready only after the user went to another org waits there for them.
+    fn show_started_chat(&mut self, chat: Selection, times_left: usize, cx: &mut Context<Self>) {
+        if self.times_left == times_left {
+            self.show_conversation(chat, cx);
+        } else {
+            self.select(chat, cx);
+        }
     }
 
     /// Teams starts a 1:1 call from the profile card; the 1:1 chat is the call thread.
@@ -295,5 +305,39 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use crate::app_state::{AppEvent, AppState, Mode, Selection};
+
+    #[gpui_kit::test]
+    fn a_chat_started_in_an_org_the_user_left_does_not_take_them_back(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let chat = |id: &str| Selection::Chat(id.to_owned());
+        let mut asks = cx.events::<AppEvent, _>(&app);
+        let mut asked_to_show = || {
+            std::iter::from_fn(|| asks.try_recv().ok())
+                .any(|event| matches!(event, AppEvent::ShowConversation))
+        };
+        app.update(cx, |state, cx| {
+            state.show_started_chat(chat("ada"), state.times_left, cx)
+        });
+        assert!(asked_to_show());
+
+        app.update(cx, |state, cx| {
+            let asked = state.times_left;
+            state.set_shown(false, cx);
+            state.show_started_chat(chat("ben"), asked, cx);
+            assert!(state.selection == Some(chat("ben")));
+        });
+        assert!(!asked_to_show());
     }
 }
