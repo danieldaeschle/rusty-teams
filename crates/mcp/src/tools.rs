@@ -112,6 +112,15 @@ pub const PANEL_READ_ONLY_TOOLS: [&str; 9] = [
     "get_transcript",
 ];
 
+/// What a run over ACP gets besides [`PANEL_READ_ONLY_TOOLS`]: what the app approves when the agent
+/// asks for it. An adapter can also call the server without asking.
+const RUN_WRITE_TOOLS: [&str; 4] = [
+    "write_message",
+    "add_reaction",
+    "wait_for_event",
+    "schedule_wakeup",
+];
+
 #[derive(Clone)]
 pub struct TeamsTools {
     hub: Arc<AgentHub>,
@@ -132,10 +141,13 @@ impl TeamsTools {
         source: Arc<dyn TeamsSource>,
         session_id: String,
     ) -> Self {
-        TeamsTools {
-            session: Some(session_id),
-            ..Self::new(hub, source)
-        }
+        let mut tools = Self::new(hub, source);
+        tools.session = Some(session_id);
+        tools.tool_router.map.retain(|name, _| {
+            let name = name.as_ref();
+            PANEL_READ_ONLY_TOOLS.contains(&name) || RUN_WRITE_TOOLS.contains(&name)
+        });
+        tools
     }
 
     fn session_id(&self, claimed: Option<String>) -> Option<String> {

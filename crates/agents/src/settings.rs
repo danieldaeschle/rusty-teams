@@ -229,19 +229,6 @@ impl AgentSettings {
             .collect()
     }
 
-    /// The user picked an output for each agent that has another one than `before` the change:
-    /// what an earlier version left open about it is answered.
-    pub fn outputs_picked(&mut self, before: &[AgentProfile]) {
-        let agents = &self.agents;
-        self.unknown_protocol.retain(|id| {
-            let output = |agents: &[AgentProfile]| {
-                let agent = agents.iter().find(|agent| agent.id == *id);
-                agent.map(|agent| agent.output)
-            };
-            output(before) == output(agents)
-        });
-    }
-
     /// An agent that got another command or another output in an earlier version is not the one
     /// that spoke ACP any more.
     pub fn restore_acp(&mut self, saved: &BTreeMap<String, AcpAgent>) {

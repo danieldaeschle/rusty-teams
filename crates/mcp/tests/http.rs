@@ -3400,6 +3400,24 @@ async fn the_draft_names_the_real_file_behind_a_path() {
 }
 
 #[tokio::test]
+async fn a_run_token_opens_only_the_tools_the_app_would_approve() {
+    let harness = Harness::start(true).await;
+    let token = harness.hub.tokens().for_run("acp", "acp-run");
+    let client = harness.run_client(&token).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let mut offered: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    let mut approved = mcp::PANEL_READ_ONLY_TOOLS.to_vec();
+    approved.extend(["write_message", "add_reaction"]);
+    approved.extend(["wait_for_event", "schedule_wakeup"]);
+    offered.sort();
+    approved.sort();
+    assert_eq!(offered, approved);
+    // Nor does one work that is called without being offered.
+    let meeting = CallToolRequestParams::new("create_meeting").with_arguments(Default::default());
+    assert!(client.call_tool(meeting).await.is_err());
+}
+
+#[tokio::test]
 async fn a_run_whose_agent_asks_for_files_attaches_none_by_its_path() {
     let harness = Harness::start(true).await;
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -4256,10 +4274,10 @@ async fn a_meeting_result_reaches_only_the_run_that_proposed_it() {
     policy.meetings = true;
     harness.hub.set_policy(policy);
     let mine = harness
-        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .client_with_token(&harness.hub.session_token("mine"))
         .await;
     let other = harness
-        .run_client(&harness.hub.tokens().for_run("acp", "other"))
+        .client_with_token(&harness.hub.session_token("other"))
         .await;
     let global = harness.client().await;
     let (is_error, body) = call(

@@ -1610,9 +1610,8 @@ mod tests {
         // The user picks ACP for one of them meanwhile, then plain text: that is known now.
         let mut loaded = load_settings(&store);
         for output in [agents::OutputFormat::Acp, agents::OutputFormat::Text] {
-            let before = loaded.agents.clone();
             loaded.agents[1].output = output;
-            loaded.outputs_picked(&before);
+            loaded.unknown_protocol.remove(&loaded.agents[1].id);
             save_settings(&store, &loaded);
             assert_eq!(load_settings(&store).agents[1].output, output);
         }

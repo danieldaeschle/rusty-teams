@@ -533,14 +533,7 @@ impl AgentsSettings {
             return;
         };
         self.runs.update(cx, |runs, cx| {
-            runs.update_settings(
-                |settings| {
-                    if let Some(agent) = settings.agents.iter_mut().find(|agent| agent.id == id) {
-                        set_agent_output(agent, output);
-                    }
-                },
-                cx,
-            )
+            runs.update_settings(|settings| pick_output(settings, &id, output), cx)
         });
         // An ACP agent is tested with a handshake, any other with `--version`.
         self.invalidate_probe(cx);
@@ -905,6 +898,15 @@ fn set_agent_output(agent: &mut AgentProfile, output: OutputFormat) {
     if agent.output != output {
         agent.output = output;
         agent.destination_revision = agent.destination_revision.saturating_add(1);
+    }
+}
+
+/// The user picked `output` for the agent, also when it had it: that is known now, whatever an
+/// earlier version left open.
+fn pick_output(settings: &mut agents::AgentSettings, id: &str, output: OutputFormat) {
+    settings.unknown_protocol.remove(id);
+    if let Some(agent) = settings.agents.iter_mut().find(|agent| agent.id == id) {
+        set_agent_output(agent, output);
     }
 }
 
@@ -1706,6 +1708,18 @@ mod tests {
         assert_eq!(agent.destination_revision, revision + 1);
         set_agent_output(&mut agent, OutputFormat::Acp);
         assert_eq!(agent.destination_revision, revision + 2);
+    }
+
+    #[test]
+    fn a_picked_output_answers_what_an_earlier_version_left_open() {
+        let mut settings = agents::AgentSettings::default();
+        let ids: Vec<_> = settings.agents.iter().map(|it| it.id.clone()).collect();
+        settings.agents[0].output = OutputFormat::Text;
+        settings.unknown_protocol = ids.iter().cloned().collect();
+        super::pick_output(&mut settings, &ids[0], OutputFormat::Text);
+        assert_eq!(settings.agents[0].output, OutputFormat::Text);
+        assert!(!settings.unknown_protocol.contains(&ids[0]));
+        assert!(settings.unknown_protocol.contains(&ids[1]));
     }
 
     #[test]

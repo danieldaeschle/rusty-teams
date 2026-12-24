@@ -402,6 +402,13 @@ fn plan_launch(
             token == "{session_id}" || names_prompt(token)
         });
         extend_without_protocol_values(&mut kept, extra_tokens, names_prompt);
+        // The app answers what an ACP agent asks to do. With an option that lets it act unasked,
+        // the limits of the action would not hold.
+        let (program_idx, program) = crate::panel_session::unwrap_launcher_command(&kept);
+        let own = kept.split_off(kept.len().min(program_idx + 1));
+        kept.extend(crate::panel_session::without_unattended_flags(
+            &program, own,
+        ));
         kept
     } else {
         command_tokens.into_iter().chain(extra_tokens).collect()
@@ -2628,6 +2635,30 @@ time.sleep(300)
             output: OutputFormat::Acp,
             mcp_config_flag: "--mcp-config".to_owned(),
             ..AgentProfile::default()
+        }
+    }
+
+    #[test]
+    fn an_acp_action_starts_without_options_that_let_it_act_unasked() {
+        let mut action = AgentAction::build_this("kiro");
+        action.extra_args = "--yolo --verbose".to_owned();
+        for (command, expected) in [
+            (
+                "kiro-cli --trust-all-tools acp -a --trust-tools=write",
+                "kiro-cli acp --verbose",
+            ),
+            (
+                "npx -y @google/gemini-cli --acp -y --approval-mode yolo",
+                "npx -y @google/gemini-cli --acp --verbose",
+            ),
+        ] {
+            let profile = AgentProfile {
+                command: command.to_owned(),
+                ..acp_profile(Environment::Host)
+            };
+            let plan = build_invocation(&profile, &action, "p", "sid", None, None).unwrap();
+            let started = [vec![plan.run.program], plan.run.args].concat().join(" ");
+            assert_eq!(started, expected);
         }
     }
 
