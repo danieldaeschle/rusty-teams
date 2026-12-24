@@ -1295,7 +1295,7 @@ pub struct PanelRecovery {
     pub processes: HashMap<String, PanelProcesses>,
 }
 
-/// An error when the store could not be asked: nothing may be saved over what it holds then, and
+/// An error when the store could not be asked for all of it: nothing may be saved over what it holds then, and
 /// none of its sessions resumed. Damaged records tell nobody any more which sessions still run:
 /// every saved one counts as unconfirmed then.
 pub fn load_panel_recovery(store: &Store) -> Result<PanelRecovery, String> {
@@ -1307,7 +1307,13 @@ pub fn load_panel_recovery(store: &Store) -> Result<PanelRecovery, String> {
         processes,
     };
     if damaged {
-        for record in panel_records(store).filter_map(Result::ok) {
+        // Those of a damaged list cannot be resumed either.
+        let sessions: Vec<SavedPanelSession> =
+            known_or_damaged(read_recovery(store, PANEL_SESSIONS_KEY), &mut damaged)?;
+        let fences: Vec<PanelGeneration> =
+            known_or_damaged(read_recovery(store, PANEL_GENERATIONS_KEY), &mut damaged)?;
+        let fences = fences.into_iter().map(PanelGeneration::record);
+        for record in sessions.into_iter().chain(fences) {
             let named = [record.session_id, record.handoff_session_id];
             let named = named.into_iter().flatten();
             let agent_id = &record.agent_id;
@@ -2941,8 +2947,10 @@ mod tests {
     #[test]
     fn damaged_recovery_records_leave_every_saved_session_unconfirmed() {
         let sessions = || HashSet::from([("claude".to_owned(), "sid-1".to_owned())]);
+        let directory = tempfile::tempdir().unwrap();
         for key in [PANEL_PROCESSES_KEY, UNCONFIRMED_PANEL_SESSIONS_KEY] {
-            let store = Store::open_in_memory().unwrap();
+            let path = directory.path().join(key);
+            let store = Store::open(&path).unwrap();
             let started = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
             upsert_panel_session(&store, started).unwrap();
             let recovery = load_panel_recovery(&store).unwrap();
@@ -2951,6 +2959,18 @@ mod tests {
             let recovery = load_panel_recovery(&store).unwrap();
             assert_eq!(recovery.unconfirmed, sessions());
             assert!(recovery.processes.is_empty());
+
+            // While the store cannot tell the sessions, it is not known which to leave alone.
+            let database = rusqlite::Connection::open(&path).unwrap();
+            for list in [PANEL_SESSIONS_KEY, PANEL_GENERATIONS_KEY] {
+                let kept = store.meta(list).unwrap().unwrap_or("[]".to_owned());
+                let unreadable = "REPLACE INTO meta (key, value) VALUES (?1, x'00')";
+                database.execute(unreadable, [list]).unwrap();
+                assert!(load_panel_recovery(&store).is_err());
+                store.set_meta(list, &kept).unwrap();
+            }
+            let recovery = load_panel_recovery(&store).unwrap();
+            assert_eq!(recovery.unconfirmed, sessions());
         }
     }
 
