@@ -314,6 +314,18 @@ impl Scheduler {
         }
     }
 
+    /// How long the meeting is in the form: the block of a shorter one is drawn longer.
+    fn length(&self, cx: &App) -> i64 {
+        let start = minute_of(self.start.read(cx).time());
+        let end = minute_of(self.end.read(cx).time());
+        let block = self.block(cx);
+        if start < end && block.end < DAY_MINUTES {
+            end - start
+        } else {
+            block.length()
+        }
+    }
+
     fn set_block(&mut self, block: Block, window: &mut Window, cx: &mut Context<Self>) {
         self.start.update(cx, |field, cx| {
             field.set_time(time_at(block.start), window, cx)
@@ -343,7 +355,7 @@ impl Scheduler {
         let Some((from, until)) = at(WORK_HOURS.0).zip(at(WORK_HOURS.1)) else {
             return Vec::new();
         };
-        let length = Duration::minutes(self.block(cx).length());
+        let length = Duration::minutes(self.length(cx));
         suggestions(&self.lanes, from, until, length)
             .into_iter()
             .filter(|start| *start > Utc::now())
@@ -353,7 +365,7 @@ impl Scheduler {
     }
 
     fn take_suggestion(&mut self, start: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let length = self.block(cx).length();
+        let length = self.length(cx);
         self.set_block(
             Block {
                 start,
@@ -1038,5 +1050,16 @@ mod tests {
         let saved = times.map(|time| utc_of(&berlin.zone, date, time).unwrap());
         let meeting = scheduler.read_with(&visual, |scheduler, cx| scheduler.meeting(cx));
         assert_eq!(meeting, Some((saved[0], saved[1])));
+
+        visual.update(|window, cx| {
+            scheduler.update(cx, |scheduler, cx| {
+                scheduler.take_suggestion(600, window, cx);
+                assert_eq!(scheduler.start.read(cx).time(), time(10));
+                assert_eq!(
+                    scheduler.end.read(cx).time(),
+                    NaiveTime::from_hms_opt(10, 5, 0).unwrap()
+                );
+            })
+        });
     }
 }
