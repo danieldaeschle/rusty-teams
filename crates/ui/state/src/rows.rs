@@ -427,11 +427,18 @@ pub struct ThreadSummary {
     pub count_label: String,
     /// "Last reply 12:12"; none while there is no reply.
     pub last_reply_label: Option<String>,
+    /// What I wrote in the stored replies. A reply still sending is the same one once its stored
+    /// copy has arrived, and then counts once.
+    own_replies: Vec<Vec<Block>>,
 }
 
 impl ThreadSummary {
-    /// A reply still on its way counts like a stored one, so the footer does not wait for it.
+    /// A reply still on its way counts like a stored one, so the footer does not wait for it. Not
+    /// when its stored copy is already in: the send ends a moment after the copy arrives.
     fn add_local_reply(&mut self, reply: &MessageRow) {
+        if self.own_replies.contains(&reply.blocks) {
+            return;
+        }
         self.reply_count += 1;
         self.count_label = replies_label(self.reply_count, &[]);
         let known = self
@@ -1312,8 +1319,16 @@ fn thread_summary_row(
     }
     let last_reply_at = replies.last().map(|reply| reply.created_at);
     let reply_count = replies.len();
+    let own_replies = replies
+        .iter()
+        .filter(|reply| {
+            reply.sender_id.is_some() && reply.sender_id.as_deref() == context.my_user_id.as_deref()
+        })
+        .map(|reply| message_row(reply, context).blocks)
+        .collect();
     PostRow {
         summary: Some(ThreadSummary {
+            own_replies,
             reply_count,
             repliers,
             last_reply_at,
@@ -2531,6 +2546,54 @@ mod tests {
             summary.last_reply_label.as_deref(),
             Some("Last reply 12:00")
         );
+    }
+
+    fn own_reply(id: &str, root: &str, hour: u32) -> MessageRecord {
+        let mut reply = reply_by(id, root, "Me", hour);
+        reply.sender_id = Some("id-me".into());
+        reply
+    }
+
+    fn sending_reply(root: &str, like: &MessageRecord) -> MessageRow {
+        let mut pending = message_row(like, &context());
+        pending.key = "pending-1".into();
+        pending.reply_root = Some(root.into());
+        pending.delivery = Delivery::Sending;
+        pending
+    }
+
+    #[test]
+    fn a_sending_reply_and_its_stored_copy_count_once() {
+        let mut me = context();
+        me.my_user_id = Some("id-me".into());
+        let stored = own_reply("x1", "r1", 12);
+        let records = vec![record("r1", None, 8, 6), stored.clone()];
+        let mut rows = thread_channel_rows(&records, &me, false);
+        place_local_rows(
+            &mut rows,
+            vec![sending_reply("r1", &stored)],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        assert_eq!(summary_of(&rows[0]).reply_count, 1);
+    }
+
+    #[test]
+    fn a_sending_reply_with_other_text_still_counts() {
+        let mut me = context();
+        me.my_user_id = Some("id-me".into());
+        let stored = own_reply("x1", "r1", 12);
+        let mut other = stored.clone();
+        other.body_html = "<p>another text</p>".into();
+        let records = vec![record("r1", None, 8, 6), stored];
+        let mut rows = thread_channel_rows(&records, &me, false);
+        place_local_rows(
+            &mut rows,
+            vec![sending_reply("r1", &other)],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        assert_eq!(summary_of(&rows[0]).reply_count, 2);
     }
 
     #[test]
