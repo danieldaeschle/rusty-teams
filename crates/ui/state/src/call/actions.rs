@@ -4662,6 +4662,7 @@ mod tests {
                     cx,
                 );
                 assert_eq!(state.live_channels().len(), 1, "after lost pushes");
+                assert!(state.live_channels_at(later(8)).is_empty(), "still live");
                 let thread = "demo-channel-1-1";
                 assert!(state.watches_live_meeting(thread));
                 state.live_refreshing.insert(thread.into(), false);
