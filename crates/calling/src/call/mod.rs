@@ -645,6 +645,7 @@ async fn drive(
         #[cfg(test)]
         before_tick(&mut session, state);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
+        commands::settle_share_pause(&mut session, timeline);
         match on_heap(|| {
             signaling_loop::promote_escalation(
                 &mut session,

@@ -329,11 +329,89 @@ async fn screen_loopback_survives_mixer_reoffer_hold_resume_and_new_presenter() 
     receiver.close();
 }
 
+/// A replacement peer that is answered during our hold must not start with the screen on.
+#[tokio::test]
+async fn an_answer_with_our_share_is_paused_during_our_hold() {
+    let factory = crate::devices::shared_factory();
+    for held in [true, false] {
+        let mixer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let ours = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let track = |label: &str| {
+            let (width, height) = (WIDTH, HEIGHT);
+            let source = NativeVideoSource::new(VideoResolution { width, height }, true);
+            factory.create_video_track(label, source)
+        };
+        mixer
+            .add_transceiver(
+                MediaStreamTrack::Video(track("theirs")),
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["theirs".into()],
+                    send_encodings: vec![],
+                },
+            )
+            .unwrap();
+        let offer = mixer.create_offer(OfferOptions::default()).await.unwrap();
+        let browser = offer.to_string();
+        mixer.set_local_description(offer).await.unwrap();
+        let mid = mixer.transceivers()[0].mid().unwrap();
+        let plan = OfferPlan {
+            screen_share_mids: vec![mid.clone()],
+            ..Default::default()
+        };
+        answer_offer_with(
+            &ours,
+            None,
+            &screen_offer(&browser, &plan, false),
+            None,
+            AnswerVideo::Receive,
+            Some(mid.clone()),
+            Some(&track("ours")),
+            false,
+            None,
+            true,
+            true,
+            held,
+        )
+        .await
+        .unwrap();
+        let share = super::peer_sdp::peer_transceiver(&ours, &mid).unwrap();
+        assert!(share.sender().track().is_some());
+        let encodings = share.sender().parameters().encodings;
+        assert!(!encodings.is_empty());
+        assert!(encodings.iter().all(|encoding| encoding.active != held));
+        mixer.close();
+        ours.close();
+    }
+}
+
+/// Frames sent on the line `mid` so far, from the sender's own statistics.
+async fn share_frames_sent(peer: &PeerConnection, mid: &str) -> u32 {
+    use libwebrtc::stats::RtcStats;
+    peer.get_stats()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            RtcStats::OutboundRtp(outbound) if outbound.outbound.mid == mid => {
+                Some(outbound.outbound.frames_sent)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "real two-peer media loopback; run with --ignored"]
 async fn one_to_one_share_takeover_back_delivers_real_frames() {
     use super::escalation::stop_direct_share_after_offer;
-    use super::peer_sdp::{apply_answer, build_same_peer_offer, remember_share_mid};
+    use super::peer_sdp::{
+        Change, apply_answer, apply_hold_answer, build_same_peer_offer, remember_share_mid,
+    };
     use super::share_end::ShareEnd;
     use super::share_takeover::ShareStolenReason;
     use crate::call::Layout;
@@ -667,8 +745,166 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .await
     .expect("Phase 1b: remote keeps decoding after follow-up recvonly re-offer");
 
+    // Phase 1b-hold: we hold, with the real hold offer and answer. The remote keeps its receiving
+    // line open, so every frame that still leaves us is counted.
+    local_video.set_share_paused(true).unwrap();
+    let (held_offer, held_signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        true,
+        false,
+        true,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sdp::parse(&held_signaled.sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|media| media.kind == "video" && media.port != "0")
+            .filter(|media| media.direction() != Some("inactive"))
+            .count(),
+        0,
+        "Teams is told that every video line is on hold"
+    );
+    let heard_offer = sdp::from_teams_offer(&held_signaled.sdp).unwrap();
+    let still_listening = crate::hold::rewrite_directions(&heard_offer.browser_sdp, |line| {
+        match direction_of(&held_offer, line.mid).as_deref() {
+            Some("sendrecv") => Some("sendrecv"),
+            Some("sendonly") => Some("sendonly"),
+            Some("recvonly") => Some("recvonly"),
+            _ => None,
+        }
+    });
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(
+                &prefer_constrained_baseline_h264(&still_listening),
+                SdpType::Offer,
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let held_answer = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let held_answer_sdp = held_answer.to_string();
+    assert_eq!(
+        direction_of(&held_answer_sdp, &share_mid).as_deref(),
+        Some("recvonly"),
+        "the peer still listens"
+    );
+    remote_pc.set_local_description(held_answer).await.unwrap();
+    let mut held_ssrc = 2600;
+    let held_answer = sdp::to_teams_answer(&held_answer_sdp, &heard_offer, &mut || {
+        held_ssrc += 1;
+        held_ssrc
+    })
+    .unwrap()
+    .sdp;
+    let mut held_camera_mid = None;
+    apply_hold_answer(
+        &local_pc,
+        &crate::hold::all_inactive(&held_answer),
+        &held_signaled,
+        &held_offer,
+        &Change::hold(),
+        Some(&camera_mid),
+        &mut held_camera_mid,
+    )
+    .await
+    .unwrap();
+    // Frames that were on their way when the hold began do not count.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (decoded, sent) = (
+        remote_counters.received.load(Ordering::Relaxed),
+        share_frames_sent(&local_pc, &share_mid).await,
+    );
+    assert!(sent > 0, "the statistics know the share line");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let held_decoded = remote_counters.received.load(Ordering::Relaxed) - decoded;
+    let held_sent = share_frames_sent(&local_pc, &share_mid).await - sent;
+    assert_eq!(
+        (held_decoded, held_sent),
+        (0, 0),
+        "screen frames (decoded by the peer, sent by us) in 2 s of our own hold"
+    );
+
+    // Resume without an offer from the remote in between: the same share goes on.
+    let (resumed_offer, resumed_signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        true,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    let heard_resume = sdp::from_teams_offer(&resumed_signaled.sdp).unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(
+                &prefer_constrained_baseline_h264(&heard_resume.browser_sdp),
+                SdpType::Offer,
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let resumed_answer = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let resumed_answer_sdp = resumed_answer.to_string();
+    remote_pc
+        .set_local_description(resumed_answer)
+        .await
+        .unwrap();
+    let resumed_answer = sdp::to_teams_answer(&resumed_answer_sdp, &heard_resume, &mut || {
+        held_ssrc += 1;
+        held_ssrc
+    })
+    .unwrap()
+    .sdp;
+    apply_hold_answer(
+        &local_pc,
+        &resumed_answer,
+        &resumed_signaled,
+        &resumed_offer,
+        &Change::Resume,
+        Some(&camera_mid),
+        &mut held_camera_mid,
+    )
+    .await
+    .unwrap();
+    let before_resume = remote_counters.received.load(Ordering::Relaxed);
+    assert_eq!(before_resume, decoded, "nothing before the hold has ended");
+    local_video.set_share_paused(false).unwrap();
+    timeout(Duration::from_secs(10), async {
+        let mut tick = interval(Duration::from_millis(50));
+        while remote_counters.received.load(Ordering::Relaxed) < before_resume + 3 {
+            tick.tick().await;
+        }
+    })
+    .await
+    .expect("the share continues after our hold");
+
     // Phase 1c: during our hold the remote mirrors it with `inactive`. Resume offers the share
     // again, and its frames must arrive again.
+    local_video.set_share_paused(true).unwrap();
     remote_share_transceiver
         .set_direction(RtpTransceiverDirection::Inactive)
         .unwrap();
@@ -752,6 +988,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
         .await
         .unwrap();
     assert!(local_video.share_sending());
+    local_video.set_share_paused(false).unwrap();
     let phase1c_before = remote_counters.received.load(Ordering::Relaxed);
     timeout(Duration::from_secs(10), async {
         let mut tick = interval(Duration::from_millis(50));

@@ -295,6 +295,8 @@ pub struct LocalVideo {
     /// libwebrtc refuses sender parameters on a line whose offer was rolled
     /// back until the next offer is set. They are applied after that answer.
     share_parameters_pending: bool,
+    /// Our own hold of a direct call: the share keeps its line and its capture but sends nothing.
+    share_paused: bool,
     camera_bitrate_cap: Option<u64>,
     /// The saved camera choice the call report already named as missing.
     missing_camera_reported: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
@@ -332,6 +334,7 @@ impl LocalVideo {
             portal_keep: false,
             portal_bound: false,
             share_parameters_pending: false,
+            share_paused: false,
             camera_bitrate_cap: None,
             missing_camera_reported: Arc::default(),
             camera_target: Arc::default(),
@@ -463,7 +466,8 @@ impl LocalVideo {
         }
         let sending = match source {
             SendSource::Camera => self.camera_on(),
-            SendSource::Screen => self.share_live(),
+            // A paused share takes its limits when it continues.
+            SendSource::Screen => self.share_live() && !self.share_paused,
         };
         let Some(sender) = self.sender_of(source).filter(|_| sending) else {
             // The controller often sends the limit before the source exists.
@@ -753,7 +757,12 @@ impl LocalVideo {
             .map_err(|error| Error::Webrtc(error.to_string()))?;
         self.add_share_line(line.clone(), None)?;
         self.share_parameters_pending = self.share_live()
-            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
+            && !Self::begin_share_on(
+                &line,
+                &self.screen.track,
+                self.effective_share_fps_limit(),
+                !self.share_paused,
+            )?;
         Ok(())
     }
 
@@ -910,8 +919,12 @@ impl LocalVideo {
         if self.share_live()
             && let Some(share) = &lines.share
         {
-            self.share_parameters_pending =
-                !Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit())?;
+            self.share_parameters_pending = !Self::begin_share_on(
+                share,
+                &self.screen.track,
+                self.effective_share_fps_limit(),
+                !self.share_paused,
+            )?;
         }
         self.lines = Some(lines);
         self.record_refreshed_send_limits();
@@ -950,12 +963,13 @@ impl LocalVideo {
         transceiver: &RtpTransceiver,
         track: &RtcVideoTrack,
         framerate_limit: f64,
+        active: bool,
     ) -> Result<bool> {
         let sender = transceiver.sender();
         prefer_share_encoder(&sender);
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
-        let configured = match Self::set_share_parameters(&sender, framerate_limit, Some(true)) {
+        let configured = match Self::set_share_parameters(&sender, framerate_limit, Some(active)) {
             Ok(()) => true,
             Err(error) if error.error_type == RtcErrorType::InvalidState => false,
             Err(error) => return Err(Error::Webrtc(error.to_string())),
@@ -968,6 +982,40 @@ impl LocalVideo {
             return Err(error);
         }
         Ok(configured)
+    }
+
+    /// Pauses or continues sending the screen. Line and capture stay, because libwebrtc does not
+    /// restart a send stream that a negotiation stopped and a new capture would need a new pick.
+    /// Returns whether a live share changed.
+    pub fn set_share_paused(&mut self, paused: bool) -> Result<bool> {
+        if self.share_paused == paused {
+            return Ok(false);
+        }
+        self.share_paused = paused;
+        let live = self.share_live();
+        // With the picker open for another source the old one is not live, but its track is still
+        // on the line and would send what the picker brings.
+        let Some(share) = self.share_line().filter(|_| live || paused) else {
+            return Ok(false);
+        };
+        let set = Self::apply_share_parameters(
+            &share.sender(),
+            self.effective_share_fps_limit(),
+            Some(!paused),
+        );
+        if let Err(error) = set {
+            // Applied after the next offer, like the other parameters of the share.
+            self.share_parameters_pending = true;
+            return Err(error);
+        }
+        if !paused {
+            // Every layer is on now, so the limits have to go on again.
+            if let Some(requested) = self.screen.requested.as_mut() {
+                requested.applied_for = None;
+            }
+            self.record_refreshed_send_limits();
+        }
+        Ok(live)
     }
 
     /// A rolled-back offer that goes out again (glare) must bring the share
@@ -990,7 +1038,7 @@ impl LocalVideo {
             Self::apply_share_parameters(
                 &share.sender(),
                 self.effective_share_fps_limit(),
-                Some(true),
+                Some(!self.share_paused),
             )?;
         } else {
             Self::set_active(&share.sender(), false)?;
@@ -1549,7 +1597,12 @@ impl LocalVideo {
             };
             self.screen.capture = Some(capture);
         }
-        match Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit()) {
+        match Self::begin_share_on(
+            share,
+            &self.screen.track,
+            self.effective_share_fps_limit(),
+            !self.share_paused,
+        ) {
             Ok(configured) => self.share_parameters_pending = !configured,
             Err(error) => {
                 // A capture started here has no Stop button yet. Stop it so a
@@ -2442,6 +2495,52 @@ mod tests {
         video.set_motion(true);
         assert_share_sender(&share_motion, &share_track_id, 10.0);
 
+        // Our hold: nothing that touches the sender meanwhile may switch it on again.
+        assert!(video.set_share_paused(true).expect("pause"));
+        assert!(!video.set_share_paused(true).expect("pause again"));
+        let paused = |share: &RtpTransceiver| !share.sender().parameters().encodings[0].active;
+        assert!(paused(&share_motion));
+        let (camera_held, share_held) = make_lines();
+        video
+            .set_lines(VideoLines {
+                camera: camera_held,
+                share: Some(share_held.clone()),
+            })
+            .expect("rebind lines during the hold");
+        assert!(paused(&share_held));
+        video.share_offer_rolled_back();
+        video
+            .apply_pending_share_parameters()
+            .expect("late parameters");
+        assert!(paused(&share_held));
+        video.set_motion(false);
+        assert_eq!(
+            video
+                .apply_send_limit(
+                    SendSource::Screen,
+                    &[SendLimit {
+                        max_fps: Some(5.0),
+                        ..SendLimit::default()
+                    }],
+                )
+                .expect("limit during the hold"),
+            None
+        );
+        assert!(paused(&share_held));
+        assert!(video.set_share_paused(false).expect("continue"));
+        assert_share_sender(&share_held, &share_track_id, 5.0);
+
+        // The user picks another source while the hold begins.
+        video.portal_armed = true;
+        assert!(!video.set_share_paused(true).expect("pause a re-pick"));
+        assert!(paused(&share_held));
+        assert!(video.accept_portal(video.portal_generation));
+        video.start_share(&source).expect("start during the hold");
+        assert!(paused(&share_held));
+        assert!(video.set_share_paused(false).expect("continue the re-pick"));
+        assert_share_sender(&share_held, &share_track_id, 5.0);
+        let share_motion = share_held;
+
         video.stop_share();
         assert!(!share_motion.sender().parameters().encodings[0].active);
 
@@ -2459,7 +2558,7 @@ mod tests {
         );
         assert!(video.accept_portal(video.portal_generation));
         video.start_share(&source).expect("start portal share");
-        assert_share_sender(&share_portal, &share_track_id, 10.0);
+        assert_share_sender(&share_portal, &share_track_id, 5.0);
 
         video.stop_share();
         peer.close();

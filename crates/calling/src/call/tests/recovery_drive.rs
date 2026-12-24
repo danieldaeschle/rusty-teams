@@ -2316,6 +2316,88 @@ fn shows_bo(updates: &[CallUpdate]) -> bool {
     updates.contains(&CallUpdate::ScreenShare(Some("8:orgid:bo".into())))
 }
 
+fn sends_the_screen(s: &setup::DriveState) -> bool {
+    s.local_video.share_line().is_some_and(|line| {
+        let encodings = line.sender().parameters().encodings;
+        encodings.iter().any(|encoding| encoding.active)
+    })
+}
+
+/// The screen stops with the click on Hold, before the other side answers. This hold is never
+/// answered, so the call goes on and the share with it.
+#[tokio::test]
+async fn our_hold_pauses_the_direct_share_until_it_fails() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                assert!(sends_the_screen(s));
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if s.same_peer.is_some() => {
+                assert!(!s.local_hold, "nobody answered yet");
+                assert!(s.local_video.share_live(), "the share is only paused");
+                assert!(!sends_the_screen(s));
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = Some(Instant::now());
+                phase = 3;
+            }
+            3 if updates.contains(&CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())) => {
+                // This pass undid the hold; the next one lets the share continue.
+                phase = 4;
+            }
+            4 => {
+                assert!(s.local_video.share_live());
+                assert!(sends_the_screen(s));
+                assert!(!updates.contains(&CallUpdate::LocalShare(None)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Paused for the whole hold, and on again with the end of it.
+#[tokio::test]
+async fn the_direct_share_continues_when_our_hold_ends() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, _, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_hold = true;
+                phase = 2;
+            }
+            2 => {
+                assert!(!sends_the_screen(s));
+                s.local_hold = false;
+                phase = 3;
+            }
+            3 => {
+                assert!(s.local_video.share_live() && sends_the_screen(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 async fn direct_takeover(own_hold: bool) {
     let mut phase = 0u8;
     run_direct_share_scenario(|s, offer, commands, updates, _| {
@@ -2335,6 +2417,10 @@ async fn direct_takeover(own_hold: bool) {
                 assert!(!s.local_video.share_live());
                 assert!(updates.contains(&CallUpdate::LocalShare(None)));
                 s.local_hold = false;
+                phase = 3;
+            }
+            3 => {
+                assert!(!s.local_video.share_live() && !sends_the_screen(s));
                 return true;
             }
             _ => {}

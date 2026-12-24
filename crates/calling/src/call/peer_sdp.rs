@@ -779,6 +779,14 @@ pub(super) async fn answer_offer_with(
     {
         let _ = LocalVideo::set_sender_active(&camera.sender(), false);
     }
+    if mixer
+        && hold
+        && let Some(mid) = sending_share_mid.as_deref()
+        && let Some(share) = peer_transceiver(peer, mid)
+    {
+        // A replacement peer may connect during our hold. `set_lines` decides once it takes over.
+        let _ = LocalVideo::set_sender_active(&share.sender(), false);
+    }
     let receiving_share_mid = share_carrier_mid(&remote)
         .into_iter()
         .chain(kept_share_mids)

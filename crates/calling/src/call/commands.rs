@@ -147,6 +147,28 @@ pub(super) async fn sync_meeting_hold(
     DriveStep::Stay
 }
 
+/// Keeps the screen from leaving during our own hold of a direct call, also while the hold is only
+/// asked for. Every way out of the hold lets the share continue. A meeting ends the share instead.
+pub(super) fn settle_share_pause(s: &mut DriveState, timeline: &Timeline) {
+    let paused = !s.is_meeting && (s.local_hold || s.hold_asked());
+    pause_share(s, paused, timeline);
+}
+
+fn pause_share(s: &mut DriveState, paused: bool, timeline: &Timeline) {
+    match s.local_video.set_share_paused(paused) {
+        Ok(true) => timeline.record(
+            "screen share",
+            if paused {
+                "paused for our hold"
+            } else {
+                "continues after our hold"
+            },
+        ),
+        Ok(false) => {}
+        Err(error) => timeline.record("share pause failed", error.to_string()),
+    }
+}
+
 async fn offer_hold(
     s: &mut DriveState,
     hold: bool,
@@ -1443,6 +1465,8 @@ pub(super) async fn on_command(
                     live.audio.as_ref(),
                     s.software_audio.as_ref(),
                 );
+                // The call loop lets the share continue when the hold fails.
+                pause_share(s, true, timeline);
             }
             if hold && s.local_video.camera_on() {
                 s.local_video.stop_camera();
