@@ -731,6 +731,7 @@ mod tests {
         let table = Block::Table {
             header: false,
             rows: vec![vec![TableCell {
+                place: Default::default(),
                 inline: Default::default(),
                 images: vec!["b".into()],
                 align: Default::default(),

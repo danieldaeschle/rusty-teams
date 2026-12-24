@@ -108,6 +108,8 @@ pub struct Section {
     pub id: String,
     pub name: String,
     pub kind: SectionKind,
+    /// Teams emoji metadata id set on a user-created section.
+    pub emoji: Option<String>,
     pub collapsed: bool,
     pub count: usize,
     pub unread_chats: u32,
@@ -147,6 +149,9 @@ fn localized_preview(text: &str) -> String {
         core::TRANSCRIPT_PREVIEW => "sidebar.preview.transcript",
         core::USER_ADDED_PREVIEW => "sidebar.preview.user_added",
         core::USER_JOINED_PREVIEW => "sidebar.preview.user_joined",
+        core::BOT_ADDED_PREVIEW => "sidebar.preview.bot_added",
+        core::MEETING_STARTED_PREVIEW => "state.call.title_meeting_started",
+        core::MEETING_ENDED_PREVIEW => "state.call.title_meeting_ended",
         _ => return text.to_owned(),
     };
     tr(key)
@@ -581,7 +586,16 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                     ..item
                 })
                 .collect();
-            Some(section(folder.id.clone(), name, kind, items, input))
+            Some(section(
+                folder.id.clone(),
+                name,
+                (folder.kind == FolderKind::UserCreated)
+                    .then(|| folder.emoji.clone())
+                    .flatten(),
+                kind,
+                items,
+                input,
+            ))
         })
         .collect();
     let settings = &input.directory.section_settings;
@@ -610,6 +624,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     let mut others = Some(section(
         folder_id(FolderKind::Recent, OTHERS_ID),
         tr("sidebar.other_chats"),
+        None,
         SectionKind::Others,
         rest,
         input,
@@ -618,6 +633,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         section(
             folder_id(FolderKind::Muted, MUTED_ID),
             tr("sidebar.pill.muted"),
+            None,
             SectionKind::Muted,
             muted,
             input,
@@ -850,6 +866,7 @@ pub fn team_channel_rows<'a>(
 fn section(
     id: String,
     name: String,
+    emoji: Option<String>,
     kind: SectionKind,
     mut items: Vec<ChatItem>,
     input: &SectionInput<'_>,
@@ -884,6 +901,7 @@ fn section(
             && matches!(kind, SectionKind::Favorites | SectionKind::Folder),
         id,
         name,
+        emoji,
         kind,
         items,
     }
@@ -937,6 +955,7 @@ mod tests {
             expanded: None,
             sort: FolderSort::Custom,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            emoji: None,
         }
     }
 
@@ -998,6 +1017,42 @@ mod tests {
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
         }
+    }
+
+    #[test]
+    fn user_created_sections_keep_their_icon_and_system_folders_ignore_one() {
+        let directory = sectioned_directory(
+            false,
+            vec![
+                FolderInfo {
+                    id: "fav".into(),
+                    name: "Favorites".into(),
+                    kind: FolderKind::Favorites,
+                    expanded: None,
+                    sort: FolderSort::Custom,
+                    conversation_ids: Vec::new(),
+                    emoji: Some("star".into()),
+                },
+                FolderInfo {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    kind: FolderKind::UserCreated,
+                    expanded: None,
+                    sort: FolderSort::Custom,
+                    conversation_ids: Vec::new(),
+                    emoji: Some("launch".into()),
+                },
+            ],
+        );
+        let collapsed = HashSet::new();
+        let sections = build_sections(&input(&[], &directory, &collapsed));
+        let fav = sections.iter().find(|section| section.id == "fav").unwrap();
+        let work = sections
+            .iter()
+            .find(|section| section.id == "work")
+            .unwrap();
+        assert_eq!(fav.emoji, None);
+        assert_eq!(work.emoji.as_deref(), Some("launch"));
     }
 
     #[test]

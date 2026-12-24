@@ -176,6 +176,7 @@ const CAPTION_START_LIMIT: Duration = Duration::from_secs(40);
 const SEND_CAPABILITIES_LABEL: &str = "POST applyChannelParameters";
 const BLUR_TIMING_EVERY_TICKS: u32 = TICKS_PER_SECOND * 2;
 const HEALTH_EVERY_TICKS: u32 = TICKS_PER_SECOND * crate::diagnostics::STATS_SAMPLE_SECONDS;
+const VIDEO_RECEIVE_LOG_SECONDS: u32 = 30;
 const BOT_PREFIX: &str = "28:";
 const RECORDING_START_LIMIT: Duration = Duration::from_secs(40);
 const SAME_PEER_ANSWER_LIMIT: Duration = Duration::from_secs(40);

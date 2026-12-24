@@ -29,6 +29,7 @@ mod copilot;
 mod default_reactions;
 mod download;
 mod draft;
+mod edited_media;
 mod emoticon_tags;
 mod emotion_sync;
 mod engine;
@@ -202,11 +203,11 @@ pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use presence::{Activity, Availability, Presence};
 pub use preview::{
-    AUDIO_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW, IMAGE_PREVIEW,
-    LOOP_PREVIEW, PreviewEmoji, RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW,
-    RECORDING_STOPPED_PREVIEW, TRANSCRIPT_PREVIEW, TextPreview, USER_ADDED_PREVIEW,
-    USER_JOINED_PREVIEW, VIDEO_PREVIEW, is_event_preview, preview_text, preview_with_emoji,
-    search_message_preview,
+    AUDIO_PREVIEW, BOT_ADDED_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW,
+    IMAGE_PREVIEW, LOOP_PREVIEW, MEETING_ENDED_PREVIEW, MEETING_STARTED_PREVIEW, PreviewEmoji,
+    RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW, RECORDING_STOPPED_PREVIEW,
+    TRANSCRIPT_PREVIEW, TextPreview, USER_ADDED_PREVIEW, USER_JOINED_PREVIEW, VIDEO_PREVIEW,
+    is_event_preview, preview_text, preview_with_emoji, search_message_preview,
 };
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
@@ -228,7 +229,9 @@ pub use stored::{
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
     readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
 };
-pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
+pub use table::{
+    Cell, CellPlace, MergedCell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit,
+};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
 pub use teams_quote::chatsvc_kept_html;
 pub use time_zone::{local_time, utc_from_zone};

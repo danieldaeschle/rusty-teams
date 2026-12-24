@@ -375,6 +375,7 @@ mod tests {
                 expanded: None,
                 sort: FolderSort::Custom,
                 conversation_ids: vec!["fav".into()],
+                emoji: None,
             },
             FolderInfo {
                 id: "empty".into(),
@@ -383,6 +384,7 @@ mod tests {
                 expanded: None,
                 sort: FolderSort::Custom,
                 conversation_ids: Vec::new(),
+                emoji: None,
             },
         ];
         directory.section_settings.set(ChatSection::Muted, true);

@@ -911,6 +911,7 @@ mod tests {
             })
         };
         let cell = |text: &str| TableCell {
+            place: Default::default(),
             inline: Inline::plain(text),
             images: Vec::new(),
             align: Align::default(),

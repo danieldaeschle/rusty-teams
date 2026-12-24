@@ -336,6 +336,9 @@ settings:
     position_detail: Кут основного екрана
     test: Тестове сповіщення
     test_detail: Показує спливне сповіщення з налаштуваннями вище
+    system_notifications: Використовувати системні сповіщення для повідомлень
+    system_notifications_detail: Дозвольте сповіщення в налаштуваннях системи та надішліть тест нижче.
+    unread_badge: Показувати кількість непрочитаних повідомлень на піктограмі
     send_test: Надіслати тестове сповіщення
     notification_sound: Звук сповіщення
     urgent_sound: Звук термінового сповіщення
@@ -569,6 +572,17 @@ tray:
   notifications: Сповіщення
   mute_sound: Вимкнути звук
 notify:
+  delivery_app: "Банери в застосунку."
+  delivery_system: "Вибрано системні сповіщення. Надішліть тест."
+  delivery_off: "Сповіщення вимкнено. Тест ігнорує правила повідомлень."
+  delivery_bundle: "Для системних сповіщень відкрийте інстальований Rusty Teams.app."
+  delivery_denied: "Сповіщення заблоковано. Дозвольте Rusty Teams у Системні параметри → Сповіщення."
+  delivery_accepted: "macOS прийняла сповіщення. Зосередження може приховати банери."
+  delivery_error: "macOS не прийняла сповіщення. Перевірте Системні параметри → Сповіщення."
+  badge_test: "Позначка на іконці"
+  badge_button: "Тест позначки"
+  badge_running: "Тест триває чотири секунди…"
+  badge_detail: "На сумісних системах з’явиться 1 на чотири секунди без зміни стану повідомлень."
   mark_read: Позначити як прочитане
   reply: Відповісти
   decline: Відхилити
@@ -1562,6 +1576,7 @@ sidebar:
     recording_ready: "Запис готовий"
     transcript: "Стенограма доступна"
     user_added: "Користувача додано"
+    bot_added: "Бота додано"
     user_joined: "Користувач приєднався"
 shortcuts:
   search: "Пошук за дією або клавішами"
@@ -2742,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Назва розділу"
   rename: "Перейменувати"
+  icon_add_tooltip: "Додати значок розділу"
+  icon_menu_header: "Значок розділу"
+  icon_change: "Змінити значок"
+  icon_remove: "Видалити значок"
 share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"

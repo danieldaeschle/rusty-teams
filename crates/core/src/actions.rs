@@ -1115,7 +1115,9 @@ impl<R: Remote> SyncEngine<R> {
                 let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
                 outgoing(&conversation, html, &mentions)?
             }
-            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+            Conversation::Channel { .. } => {
+                outgoing(&conversation, html, &self.with_chatsvc_ids(mentions)?)?
+            }
         };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
@@ -1126,10 +1128,7 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let preserved = crate::stored::edit_preserved(&record);
-            if !preserved.quote_html.is_empty() {
-                html = format!("{}{html}", preserved.quote_html);
-            }
-            html.push_str(&preserved.images_html);
+            html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
             extras.files = preserved.files;
             extras.kept = preserved.kept;
             stored_subject = record.subject;

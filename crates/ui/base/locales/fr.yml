@@ -338,6 +338,9 @@ settings:
     position_detail: "Coin de l'écran principal"
     test: Notification de test
     test_detail: Affiche une notification avec les paramètres ci-dessus
+    system_notifications: Utiliser les notifications système pour les messages
+    system_notifications_detail: Autorisez les notifications dans les réglages système, puis envoyez un test ci-dessous.
+    unread_badge: Afficher le nombre de messages non lus sur l’icône
     send_test: Envoyer une notification de test
     notification_sound: Son de notification
     urgent_sound: Son urgent
@@ -569,6 +572,17 @@ tray:
   notifications: Notifications
   mute_sound: Couper le son
 notify:
+  delivery_app: "Bannières dans l’application."
+  delivery_system: "Notifications système activées. Envoyez un test pour vérifier."
+  delivery_off: "Notifications désactivées. Le test ignore les règles de messages."
+  delivery_bundle: "Ouvrez Rusty Teams.app installée pour les notifications système."
+  delivery_denied: "Notifications bloquées. Autorisez Rusty Teams dans Réglages Système → Notifications."
+  delivery_accepted: "macOS a accepté la notification. Concentration peut masquer les bannières."
+  delivery_error: "Échec de la notification macOS. Vérifiez Réglages Système → Notifications."
+  badge_test: "Pastille de l’icône"
+  badge_button: "Tester la pastille"
+  badge_running: "Test de quatre secondes…"
+  badge_detail: "Affiche 1 pendant quatre secondes si possible, sans modifier les messages non lus."
   mark_read: Marquer comme lu
   reply: Répondre
   decline: Refuser
@@ -1562,6 +1576,7 @@ sidebar:
     recording_ready: "L'enregistrement est prêt"
     transcript: "La transcription est disponible"
     user_added: "Utilisateur ajouté"
+    bot_added: "Bot ajouté"
     user_joined: "Un utilisateur a rejoint"
 shortcuts:
   search: "Rechercher une action ou des touches"
@@ -2742,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Nom de la section"
   rename: "Renommer"
+  icon_add_tooltip: "Ajouter une icône de section"
+  icon_menu_header: "Icône de section"
+  icon_change: "Changer d’icône"
+  icon_remove: "Supprimer l’icône"
 share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"

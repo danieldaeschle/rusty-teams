@@ -336,6 +336,9 @@ settings:
     position_detail: زاوية الشاشة الرئيسية
     test: إشعار اختبار
     test_detail: يعرض رسالة منبثقة بالإعدادات أعلاه
+    system_notifications: استخدام إشعارات النظام للرسائل
+    system_notifications_detail: اسمح بالإشعارات في إعدادات النظام ثم أرسل اختبارًا أدناه.
+    unread_badge: إظهار عدد الرسائل غير المقروءة على أيقونة التطبيق
     send_test: إرسال إشعار اختبار
     notification_sound: صوت الإشعار
     urgent_sound: صوت عاجل
@@ -569,6 +572,17 @@ tray:
   notifications: الإشعارات
   mute_sound: كتم الصوت
 notify:
+  delivery_app: "تظهر الرسائل في لافتات داخل التطبيق."
+  delivery_system: "تم اختيار إشعارات النظام. أرسل اختبارًا للتحقق."
+  delivery_off: "الإشعارات متوقفة. يتجاوز الاختبار قواعد الرسائل."
+  delivery_bundle: "افتح تطبيق Rusty Teams.app المثبت لاستخدام إشعارات النظام."
+  delivery_denied: "الإشعارات محظورة. اسمح بها لتطبيق Rusty Teams في إعدادات النظام ← الإشعارات."
+  delivery_accepted: "قبل macOS الإشعار. قد يخفي التركيز اللافتات."
+  delivery_error: "تعذر قبول الإشعار في macOS. تحقق من إعدادات النظام ← الإشعارات."
+  badge_test: "شارة أيقونة التطبيق"
+  badge_button: "اختبار الشارة"
+  badge_running: "اختبار لأربع ثوانٍ…"
+  badge_detail: "يظهر الرقم 1 لأربع ثوانٍ على الأنظمة المدعومة دون تغيير الرسائل غير المقروءة."
   mark_read: تحديد كمقروء
   reply: رد
   decline: رفض
@@ -1562,6 +1576,7 @@ sidebar:
     recording_ready: "التسجيل جاهز"
     transcript: "النص متاح"
     user_added: "تمت إضافة مستخدم"
+    bot_added: "تمت إضافة روبوت"
     user_joined: "انضم مستخدم"
 shortcuts:
   search: "البحث حسب الإجراء أو المفاتيح"
@@ -2740,6 +2755,10 @@ rsvp:
 scheduled_toolbar:
   edit: "تحرير"
 section_dialog:
+  icon_add_tooltip: "إضافة رمز للقسم"
+  icon_change: "تغيير الرمز"
+  icon_menu_header: "رمز القسم"
+  icon_remove: "إزالة الرمز"
   name_placeholder: "اسم القسم"
   rename: "إعادة تسمية"
 share_bar:

@@ -60,6 +60,10 @@ pub struct ActiveCall {
     pub stage_fullscreen: bool,
     pub fullscreen: Option<FullscreenState>,
     pub stage_size: Rc<Cell<(f32, f32)>>,
+    /// Device pixels per layout pixel where the stage was last drawn.
+    pub stage_scale: Rc<Cell<f32>>,
+    /// When the stage was last drawn; `None` before the first time.
+    pub stage_drawn: Rc<Cell<Option<Instant>>>,
     pub sent_wants: Vec<VideoWant>,
     pub share_stage: ShareStage,
     pub bubbles: Vec<ChatBubble>,
@@ -153,6 +157,8 @@ impl ActiveCall {
             stage_fullscreen: false,
             fullscreen: None,
             stage_size: Rc::default(),
+            stage_scale: Rc::default(),
+            stage_drawn: Rc::default(),
             sent_wants: Vec::new(),
             share_stage: ShareStage::default(),
             lobby_tone_at: None,

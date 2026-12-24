@@ -582,6 +582,7 @@ mod tests {
             event.sender_id = None;
             event.call_event_json = Some(
                 teams_core::CallEvent {
+                    huddle: false,
                     phase: teams_core::CallPhase::Ended,
                     call_type: teams_core::CallType::Meeting,
                     call_id: id.to_owned(),
@@ -627,6 +628,7 @@ mod tests {
         joined.sender_id = None;
         joined.call_event_json = Some(
             teams_core::CallEvent {
+                huddle: false,
                 phase: teams_core::CallPhase::Ended,
                 call_type: teams_core::CallType::Meeting,
                 call_id: "last-week".into(),
