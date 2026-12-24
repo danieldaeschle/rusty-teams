@@ -2068,8 +2068,10 @@ impl Render for AppShell {
             }))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
                 this.close_lightbox(window, cx);
-                this.state
-                    .update(cx, |state, cx| state.close_quick_view(cx));
+                this.state.update(cx, |state, cx| {
+                    state.close_quick_view(cx);
+                    state.close_search_page(cx);
+                });
                 this.conversation
                     .update(cx, |conversation, cx| conversation.open_find(window, cx));
             }))
