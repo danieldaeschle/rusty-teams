@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "Chatverlauf entfernen?"
   unmute: "Stummschaltung aufheben"
 chat_pop_out:
+  new_window: "In neuem Fenster öffnen"
+  new_window_thread: "Unterhaltung in neuem Fenster öffnen"
   pop_in: "Zurück ins Hauptfenster holen"
   pop_out: "Chat in eigenem Fenster öffnen"
 emoji_popup:

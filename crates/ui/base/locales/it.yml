@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "Rimuovere la cronologia della chat?"
   unmute: Riattiva notifiche
 chat_pop_out:
+  new_window: "Apri in una nuova finestra"
+  new_window_thread: "Apri la conversazione in una nuova finestra"
   pop_in: Riporta nella finestra principale
   pop_out: Apri in una nuova finestra
 emoji_popup:

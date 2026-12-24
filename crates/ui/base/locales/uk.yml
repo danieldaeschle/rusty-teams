@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "Видалити історію чату?"
   unmute: "Увімкнути звук"
 chat_pop_out:
+  new_window: "Відкрити в новому вікні"
+  new_window_thread: "Відкрити розмову в новому вікні"
   pop_in: "Повернути в головне вікно"
   pop_out: "Відкрити чат в окремому вікні"
 emoji_popup:

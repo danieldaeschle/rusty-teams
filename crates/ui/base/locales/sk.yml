@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "Odstrániť históriu chatu?"
   unmute: "Zapnúť zvuk"
 chat_pop_out:
+  new_window: "Otvoriť v novom okne"
+  new_window_thread: "Otvoriť konverzáciu v novom okne"
   pop_in: "Vrátiť chat do hlavného okna"
   pop_out: "Otvoriť chat v samostatnom okne"
 emoji_popup:

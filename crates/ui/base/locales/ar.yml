@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "إزالة سجل الدردشة؟"
   unmute: "إلغاء الكتم"
 chat_pop_out:
+  new_window: "فتح في نافذة جديدة"
+  new_window_thread: "فتح المحادثة في نافذة جديدة"
   pop_in: "إرجاع إلى النافذة الرئيسية"
   pop_out: "فصل الدردشة"
 emoji_popup:

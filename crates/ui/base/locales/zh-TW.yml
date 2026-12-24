@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "要移除聊天記錄嗎？"
   unmute: "取消靜音"
 chat_pop_out:
+  new_window: "在新視窗中開啟"
+  new_window_thread: "在新視窗中開啟交談"
   pop_in: "收回主視窗"
   pop_out: "彈出聊天"
 emoji_popup:

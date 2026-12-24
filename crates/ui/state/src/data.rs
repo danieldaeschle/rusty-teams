@@ -497,29 +497,19 @@ impl Directory {
     }
 
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
-        let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
-            "Teams is off".to_owned()
-        } else {
-            match self.activity.get(user_id) {
-                Some(activity) if matches!(presence, Presence::Live(_)) => {
-                    activity_label(*activity)
-                }
-                _ => presence.kind().label(),
-            }
+        let base = match self.activity.get(user_id) {
+            Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
+            _ => presence.kind().label(),
         };
-        if presence.kind() != PresenceKind::Available
-            && let Some(when) = self
-                .last_active
-                .get(user_id)
-                .and_then(|iso| format_last_seen(iso))
-        {
-            if base.is_empty() {
-                format!("Last seen {when}")
-            } else {
-                format!("{base} · Last seen {when}")
-            }
-        } else {
-            base
+        let last_seen = self
+            .last_active
+            .get(user_id)
+            .filter(|_| presence.kind() != PresenceKind::Available)
+            .and_then(|at| last_seen_label(at));
+        match last_seen {
+            Some(last_seen) if base.is_empty() => last_seen,
+            Some(last_seen) => format!("{base} · {last_seen}"),
+            None => base,
         }
     }
 
@@ -1035,24 +1025,13 @@ pub fn unread_importance(
         .collect()
 }
 
-fn format_last_seen(iso: &str) -> Option<String> {
-    let parsed = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
-    let elapsed = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
-    let secs = elapsed.num_seconds();
-    if secs < 0 {
-        return None;
-    }
-    if secs < 60 {
-        Some("just now".to_owned())
-    } else if secs < 3600 {
-        Some(format!("{}m ago", secs / 60))
-    } else if secs < 86_400 {
-        Some(format!("{}h ago", secs / 3600))
-    } else if secs < 172_800 {
-        Some("yesterday".to_owned())
-    } else {
-        Some(parsed.format("%b %-d").to_string())
-    }
+/// "Last seen 14:02", or the date before today.
+fn last_seen_label(at: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?.to_utc();
+    let today = chrono::Local::now().date_naive();
+    let when = crate::format::list_time_label(at, today, crate::format::Zone::Local);
+    (at <= chrono::Utc::now())
+        .then(|| app_base::ui_locale::tr_with("state.presence.last_seen", &[("time", &when)]))
 }
 
 pub fn presence_kind_of(availability: Availability) -> PresenceKind {

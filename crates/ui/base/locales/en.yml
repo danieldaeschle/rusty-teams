@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "Remove chat history?"
   unmute: "Unmute"
 chat_pop_out:
+  new_window: "Open in new window"
+  new_window_thread: "Open conversation in new window"
   pop_in: "Pop in back to the main window"
   pop_out: "Pop out chat"
 emoji_popup:

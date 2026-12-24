@@ -5790,7 +5790,11 @@ pub(crate) mod frames {
             assert!(!callable, "the test needs a chat that cannot be called");
         });
         visual.update(|_, cx| {
-            crate::views::chat_pop_out::pop_out_chat(&state, POPPED_OUT, cx);
+            let target = crate::views::app_hooks::PopOutTarget {
+                conversation_id: POPPED_OUT.to_owned(),
+                thread_root: None,
+            };
+            crate::views::chat_pop_out::pop_out(&state, &target, cx);
             state.update(cx, |state, cx| {
                 // Outside demo mode a test has no connection, so no call starts. The
                 // notice tells whether the app tried to place the call or refused the chat.

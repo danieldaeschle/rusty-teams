@@ -916,3 +916,6 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+chat_pop_out:
+  new_window: "Openen in nieuw venster"
+  new_window_thread: "Gesprek openen in nieuw venster"

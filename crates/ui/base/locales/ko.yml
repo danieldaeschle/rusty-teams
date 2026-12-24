@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "채팅 기록을 제거하시겠습니까?"
   unmute: "음소거 해제"
 chat_pop_out:
+  new_window: "새 창에서 열기"
+  new_window_thread: "새 창에서 대화 열기"
   pop_in: "주 창으로 다시 팝업"
   pop_out: "채팅 팝아웃"
 emoji_popup:

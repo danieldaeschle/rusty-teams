@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: Sohbet geçmişi kaldırılsın mı?
   unmute: Sesi aç
 chat_pop_out:
+  new_window: "Yeni pencerede aç"
+  new_window_thread: "Konuşmayı yeni pencerede aç"
   pop_in: Ana pencereye geri al
   pop_out: Sohbeti ayrı pencerede aç
 emoji_popup:

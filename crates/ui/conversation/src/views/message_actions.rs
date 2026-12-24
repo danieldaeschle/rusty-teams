@@ -69,6 +69,8 @@ pub struct MessageMenu {
     pub mark_unread: Option<Action>,
     pub refresh_card: Option<Action>,
     pub read_by: Option<ReadBy>,
+    /// Only on a channel post: its thread in a window of its own.
+    pub pop_out: Option<Action>,
     pub delegate: Vec<DelegateEntry>,
     pub manage_agents: Option<Action>,
     pub pin: OpenChange,
@@ -246,6 +248,7 @@ pub struct MenuActions {
     mark_unread: Option<Action>,
     refresh_card: Option<Action>,
     read_by: Option<ReadBy>,
+    pop_out: Option<Action>,
     share_to_outlook: Option<Action>,
     delegate: Vec<DelegateEntry>,
     manage_agents: Option<Action>,
@@ -272,6 +275,7 @@ impl MenuActions {
             mark_unread: menu.mark_unread.clone(),
             refresh_card: menu.refresh_card.clone(),
             read_by: menu.read_by.clone(),
+            pop_out: menu.pop_out.clone(),
             share_to_outlook: menu.share_to_outlook.clone(),
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
@@ -359,6 +363,13 @@ impl MenuActions {
                 popup = popup.item(item(forward_label(), IconName::Forward, forward));
             }
             (None, _) => {}
+        }
+        if let Some(pop_out) = self.pop_out.clone() {
+            popup = popup.item(item(
+                tr("chat_pop_out.new_window_thread"),
+                IconName::ExternalLink,
+                pop_out,
+            ));
         }
         if let Some(copy_link) = self.copy_link.clone() {
             popup = popup.item(item(tr("common.copy_link"), IconName::Link, copy_link));

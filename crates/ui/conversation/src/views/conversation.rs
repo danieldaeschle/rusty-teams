@@ -64,6 +64,7 @@ mod unsent;
 pub use unsent::any_unsent_message;
 
 use super::add_people_dialog::open_add_people;
+use super::app_hooks::{PopOutTarget, pop_out};
 use super::attachments::FileActions;
 use super::avatar::{bot_tile, member_stack, person_avatar};
 use super::channel_tabs::ChannelPane;
@@ -928,13 +929,25 @@ impl ConversationView {
         )
     }
 
+    fn pop_out_thread(&self, post_id: &str, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let target = PopOutTarget {
+            conversation_id,
+            thread_root: Some(post_id.to_owned()),
+        };
+        pop_out(&self.app, &target, cx);
+    }
+
     pub fn popped_out(
         app: Entity<AppState>,
         selection: Selection,
+        thread_root: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(app, Some(selection), None, window, cx);
+        let mut view = Self::build(app, Some(selection), thread_root, window, cx);
         view.popped_out = true;
         view
     }
@@ -1850,6 +1863,8 @@ impl ConversationView {
                     .message_record(channel_id, key)
                     .is_some_and(|record| record.reply_to_id.is_none())
             });
+        let pop_out = (!in_chat && pinnable && self.pinned_thread.is_none())
+            .then(|| action(|this, key, _, cx| this.pop_out_thread(key, cx)));
         let read_by = own
             .then(|| {
                 self.app
@@ -1892,6 +1907,7 @@ impl ConversationView {
                 .then(|| action(|this, key, _, cx| this.mark_unread_from(key, cx))),
             refresh_card,
             read_by,
+            pop_out,
             delegate,
             manage_agents,
             pin,
@@ -3487,6 +3503,7 @@ mod tests {
                     ConversationView::popped_out(
                         app.clone(),
                         Selection::Chat(PAIR.into()),
+                        None,
                         window,
                         cx,
                     )
@@ -4355,6 +4372,7 @@ mod tests {
                     ConversationView::popped_out(
                         app.clone(),
                         Selection::Chat("old".into()),
+                        None,
                         window,
                         cx,
                     )

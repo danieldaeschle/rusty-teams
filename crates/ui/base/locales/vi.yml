@@ -2615,6 +2615,8 @@ chat_menu:
   remove_history_title: "Xóa lịch sử trò chuyện?"
   unmute: "Bật tiếng"
 chat_pop_out:
+  new_window: "Mở trong cửa sổ mới"
+  new_window_thread: "Mở cuộc trò chuyện trong cửa sổ mới"
   pop_in: "Đưa trở lại cửa sổ chính"
   pop_out: "Mở cuộc trò chuyện trong cửa sổ mới"
 emoji_popup:

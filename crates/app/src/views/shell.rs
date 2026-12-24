@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use super::actions::{NewChat, OpenSearch, OpenSwitcher, ReplyToHovered, ToggleCallMute};
 use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
-use super::app_hooks::{AppHooks, UserInputHandle};
+use super::app_hooks::{AppHooks, UserInputHandle, pop_out_conversation};
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
 use super::calendar_view::CalendarView;
 use super::call_pop_out::on_share_view_keys;
@@ -113,7 +113,7 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
     cx.set_global(AppHooks {
-        pop_out_chat: chat_pop_out::pop_out_chat,
+        pop_out: chat_pop_out::pop_out,
         loaded_orgs: |cx| {
             crate::loaded_orgs::handle(cx)
                 .map(|orgs| orgs.read(cx).states())
@@ -2110,8 +2110,8 @@ impl Render for AppShell {
             }))
             .on_action(cx.listener(|this, _: &PopOutSelectedChat, _, cx| {
                 let selected = this.state.read(cx).selection.clone();
-                if let Some(Selection::Chat(chat_id)) = selected {
-                    chat_pop_out::pop_out_chat(&this.state, &chat_id, cx);
+                if let Some(selected) = selected {
+                    pop_out_conversation(&this.state, selected.conversation_id(), cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenChatFilter, window, cx| {
