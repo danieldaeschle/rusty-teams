@@ -52,6 +52,7 @@ search_page:
   all: "Todas"
   channel: "Canal"
   clear_all: "Limpar tudo"
+  hide_apps: "Esconder aplicativos e bots"
   in: "Em"
   messages: "Mensagens"
   more_channels: "Mais canais"

@@ -52,6 +52,7 @@ search_page:
   all: "Усі"
   channel: "Канал"
   clear_all: "Очистити все"
+  hide_apps: "Приховати програми та боти"
   in: "У"
   messages: "Повідомлення"
   more_channels: "Інші канали"

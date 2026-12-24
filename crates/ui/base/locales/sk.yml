@@ -52,6 +52,7 @@ search_page:
   all: "Všetko"
   channel: "Kanál"
   clear_all: "Vymazať všetko"
+  hide_apps: "Skryť aplikácie a boty"
   in: "V"
   messages: "Správy"
   more_channels: "Ďalšie kanály"
