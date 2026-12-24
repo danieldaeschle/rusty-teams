@@ -367,6 +367,7 @@ pub struct ImageRecord {
 pub struct SearchHit {
     pub conversation_id: String,
     pub message_id: String,
+    pub sender_id: Option<String>,
     pub sender_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub snippet: String,

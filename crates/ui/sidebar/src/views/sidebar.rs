@@ -769,6 +769,8 @@ impl SidebarView {
         if !self.tab_available(tab, cx) {
             return;
         }
+        self.state
+            .update(cx, |state, cx| state.close_search_page(cx));
         let changed = self.tab != tab;
         self.tab = tab;
         if changed {
