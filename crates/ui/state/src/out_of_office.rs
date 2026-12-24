@@ -288,6 +288,20 @@ pub fn summary_label(settings: Option<&OutOfOfficeSettings>) -> String {
     )
 }
 
+/// Keeps the rows of a table on their own lines and the words of two cells apart.
+fn separate_table_part(tag: &str, closing: bool, output: &mut String) {
+    let is = |name: &str| tag.eq_ignore_ascii_case(name);
+    if is("table") || is("tr") {
+        let line = output.trim_end_matches([' ', '\t']);
+        if !line.is_empty() && !line.ends_with('\n') {
+            output.push('\n');
+        }
+    } else if (is("td") || is("th")) && !closing && output.ends_with(|ch: char| !ch.is_whitespace())
+    {
+        output.push(' ');
+    }
+}
+
 pub fn reply_html_to_plain(html: &str) -> String {
     let normalized = html.replace("\r\n", "\n").replace('\r', "\n");
     let stripped = strip_tag_block(
@@ -324,6 +338,8 @@ pub fn reply_html_to_plain(html: &str) -> String {
                     output.push('\n');
                 }
                 skip_inter_tag_newline = true;
+            } else {
+                separate_table_part(name, closing, &mut output);
             }
             index += end_offset + 1;
             continue;
@@ -1049,6 +1065,26 @@ mod tests {
 
         let noisy = "<html><!-- ignore <xml> --><head><script>alert(1)</script></head><body><p>One</p>\n<p>Two</p></body></html>";
         assert_eq!(reply_html_to_plain(noisy), "One\nTwo");
+    }
+
+    #[test]
+    fn a_table_in_an_outlook_reply_keeps_its_rows_and_cells_apart() {
+        let compact = "<p>I am away.</p><table><tbody><tr><td>Phone</td><td>123</td></tr><tr><th>Mail</th><td>ada@example.invalid</td></tr></tbody></table>Ada";
+        let expected = "I am away.\nPhone 123\nMail ada@example.invalid\nAda";
+        assert_eq!(reply_html_to_plain(compact), expected);
+
+        // Cells with paragraphs or line breaks already had their own lines, and keep them.
+        let paragraphs = "Bye<table><tr><td><p>Phone</p></td><td><p>123</p></td></tr></table>";
+        assert_eq!(reply_html_to_plain(paragraphs), "Bye\nPhone\n123");
+        let indented = "<table>\n  <tr>\n    <td>\n    <p>Phone</p>\n    </td>\n  </tr>\n  <tr>\n    <td>Mail</td>\n  </tr>\n</table>";
+        let lines = reply_html_to_plain(indented);
+        let words: Vec<_> = lines.split_whitespace().collect();
+        assert_eq!(words, ["Phone", "Mail"], "{lines:?}");
+        let layout = "<table><tr><td>Hello,<br><br></td></tr><tr><td>Bye</td></tr></table>";
+        assert_eq!(reply_html_to_plain(layout), "Hello,\n\nBye");
+
+        let empty_cell = "<table><tr><td>Phone</td><td></td><td>123</td></tr></table>";
+        assert_eq!(reply_html_to_plain(empty_cell), "Phone 123");
     }
 
     #[test]
