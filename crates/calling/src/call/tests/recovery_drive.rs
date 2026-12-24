@@ -2661,8 +2661,14 @@ async fn a_start_survives_a_new_link_after_our_answer() {
                 let mut offer = direct_offer(&answer, "sendrecv");
                 offer.path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
                 callbacks.send(offer).unwrap();
-                // The page sends one request at a time, so the answer waits for the start.
-                release.notify_one();
+                // The page sends one request at a time, so the answer waits for the start. The
+                // start must stay open until the offer is being handled: accepted before, it has
+                // nothing left to send to the new link.
+                let release = release.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    release.notify_one();
+                });
                 phase = 2;
             }
             2 => {
