@@ -271,7 +271,7 @@ impl DescriptionRequests {
         request_id
     }
 
-    fn is_newest(&self, mid: &str, request_id: u32) -> bool {
+    pub(super) fn is_newest(&self, mid: &str, request_id: u32) -> bool {
         self.newest_by_mid
             .lock()
             .expect("description mid lock")
@@ -511,6 +511,9 @@ fn send_again_later(
     // The mixer may have taken an unanswered first request, so the roster can still speak for it.
     // With an earlier request to fall back to, that one counts again at once.
     let keep = maybe_taken && only_request;
+    if maybe_taken {
+        s.share_takeover.note_lost_answer(request_id);
+    }
     if !keep && s.share_takeover.rollback_share_request(request_id) {
         signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
     }
@@ -627,7 +630,8 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
                         if sending_share && let Some(request_id) = request_id {
                             s.share_takeover.note_share_request(request_id);
                         }
-                        s.share_takeover.repeat_share_request(refusal.request_id);
+                        s.share_takeover
+                            .drop_pending_share_request(refusal.request_id);
                     }
                     None => timeline.record(
                         "updateMediaDescriptions skipped",

@@ -24,7 +24,7 @@ struct GatedMd {
 struct MeetingTab {
     requests: Arc<std::sync::Mutex<Vec<String>>>,
     missed_mute: bool,
-    gated_md: Option<Arc<GatedMd>>,
+    gated_md: Vec<Arc<GatedMd>>,
     /// Every answer to a description from this request ID on gets lost.
     lost_md_from: Option<u64>,
     /// The new description link in the response to a media answer.
@@ -56,15 +56,16 @@ impl Transport for MeetingTab {
                         .unwrap_or_default()
                         .to_owned();
                     requests.lock().unwrap().push(script.clone());
-                    if let Some(gated) = gated_md.as_ref()
-                        && script.contains(UPDATE_MD)
-                        && update_md_bodies(std::slice::from_ref(&script))
-                            .first()
-                            .and_then(|body| {
-                                body["UpdateMediaDescriptions"]["mediaDescriptions"]["requestId"]
-                                    .as_u64()
-                            })
-                            == Some(u64::from(gated.request_id))
+                    let request_id = update_md_bodies(std::slice::from_ref(&script))
+                        .first()
+                        .and_then(|body| {
+                            body["UpdateMediaDescriptions"]["mediaDescriptions"]["requestId"]
+                                .as_u64()
+                        });
+                    if script.contains(UPDATE_MD)
+                        && let Some(gated) = gated_md
+                            .iter()
+                            .find(|gated| request_id == Some(u64::from(gated.request_id)))
                     {
                         let gated = gated.clone();
                         tokio::spawn(async move {
@@ -1544,12 +1545,12 @@ async fn drive_failed_share_switch_rechecks_roster_and_stops_downgraded_share() 
     ] {
         let release = Arc::new(tokio::sync::Notify::new());
         let tab = MeetingTab {
-            gated_md: Some(Arc::new(GatedMd {
+            gated_md: vec![Arc::new(GatedMd {
                 request_id: 3,
                 status,
                 body: failure_body,
                 release: release.clone(),
-            })),
+            })],
             ..Default::default()
         };
         let mut phase = 0u8;
@@ -1895,12 +1896,12 @@ async fn a_share_the_server_refuses_ends_and_can_be_started_again() {
     let release = Arc::new(tokio::sync::Notify::new());
     release.notify_one();
     let tab = MeetingTab {
-        gated_md: Some(Arc::new(GatedMd {
+        gated_md: vec![Arc::new(GatedMd {
             request_id: 2,
             status: 403,
             body: json!({}),
             release,
-        })),
+        })],
         ..Default::default()
     };
     let mut phase = 0u8;
@@ -1960,12 +1961,12 @@ async fn a_lost_answer_does_not_end_the_share() {
     let release = Arc::new(tokio::sync::Notify::new());
     release.notify_one();
     let tab = MeetingTab {
-        gated_md: Some(Arc::new(GatedMd {
+        gated_md: vec![Arc::new(GatedMd {
             request_id: 2,
             status: 500,
             body: json!({}),
             release,
-        })),
+        })],
         ..Default::default()
     };
     let mut started = false;
@@ -2029,6 +2030,88 @@ async fn a_share_the_roster_shows_late_outlives_lost_answers() {
                         assert!(s.local_video.share_live(), "the share ended");
                         return true;
                     }
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+    assert!(
+        !updates.contains(&CallUpdate::Notice(SHARE_REFUSED_NOTICE.into())),
+        "the user was told that nobody sees the share"
+    );
+}
+
+/// The user switches the source while the first request is open. Its answer gets lost and the
+/// second request is refused, but the roster shows the first one, so the share goes on.
+#[tokio::test]
+async fn a_source_switch_does_not_forget_a_lost_answer() {
+    let release = [2, 3].map(|_| Arc::new(tokio::sync::Notify::new()));
+    let gate = |request_id: u32, status, release: &Arc<tokio::sync::Notify>| {
+        Arc::new(GatedMd {
+            request_id,
+            status,
+            body: json!({}),
+            release: release.clone(),
+        })
+    };
+    let tab = MeetingTab {
+        gated_md: vec![gate(2, 500, &release[0]), gate(3, 403, &release[1])],
+        ..Default::default()
+    };
+    let mut phase = 0u8;
+    let mut refused = None;
+    let (updates, _) =
+        run_meeting_share_scenario_with_tab(false, tab, |s, cb_tx, commands, _, requests| {
+            let sent = update_md_bodies(&requests.lock().unwrap()).len();
+            match phase {
+                0 => {
+                    commands
+                        .send(CallCommand::StartShare(share_source()))
+                        .unwrap();
+                    phase = 1;
+                }
+                1 if sent == 1 => {
+                    commands
+                        .send(CallCommand::StartShare(ShareSource {
+                            id: 2,
+                            kind: ShareKind::Window,
+                            title: "Second window".into(),
+                        }))
+                        .unwrap();
+                    phase = 2;
+                }
+                2 if s
+                    .local_video
+                    .share_mid()
+                    .is_some_and(|mid| s.media_description_request.is_newest(&mid, 3)) =>
+                {
+                    release[0].notify_one();
+                    phase = 3;
+                }
+                3 if sent == 2 => {
+                    let own = share_member(
+                        2,
+                        &s.participant.endpoint_id,
+                        &s.participant.participant_id,
+                        "sendonly",
+                        101,
+                        Some(2),
+                    );
+                    let members = json!({ (s.own_mri.clone()): own });
+                    cb_tx
+                        .send(roster_push(s.links.call_id(), 1, 2, members))
+                        .unwrap();
+                    phase = 4;
+                }
+                4 if s.roster.screen_source_of(&s.own_mri) == Some(101) => {
+                    release[1].notify_one();
+                    refused = Some(Instant::now());
+                    phase = 5;
+                }
+                5 if refused.is_some_and(|at| at.elapsed() > Duration::from_millis(500)) => {
+                    assert!(!s.share_takeover.awaits_answer(), "the refusal is in");
+                    return true;
                 }
                 _ => {}
             }
@@ -2363,12 +2446,12 @@ async fn a_stop_survives_a_new_link_of_the_mixer() {
     const NEW_LINK: &str = "https://teams.microsoft.com/new-md";
     let release = Arc::new(tokio::sync::Notify::new());
     let tab = MeetingTab {
-        gated_md: Some(Arc::new(GatedMd {
+        gated_md: vec![Arc::new(GatedMd {
             request_id: 3,
             status: 200,
             body: json!({}),
             release,
-        })),
+        })],
         ..Default::default()
     };
     let mut phase = 0u8;
@@ -2423,12 +2506,12 @@ async fn a_start_survives_a_new_link_after_our_answer() {
     const NEW_LINK: &str = "https://teams.microsoft.com/new-md";
     let release = Arc::new(tokio::sync::Notify::new());
     let tab = MeetingTab {
-        gated_md: Some(Arc::new(GatedMd {
+        gated_md: vec![Arc::new(GatedMd {
             request_id: 2,
             status: 200,
             body: json!({}),
             release: release.clone(),
-        })),
+        })],
         answer_md_link: Some(NEW_LINK),
         ..Default::default()
     };

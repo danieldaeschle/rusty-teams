@@ -6551,7 +6551,7 @@ pub(crate) mod frames {
                         app.update(cx, |state, _| {
                             let call = state.call.as_mut().unwrap();
                             call.model
-                                .apply(CallUpdate::ScreenShare(Some("8:orgid:guard-2".into())));
+                                .apply(CallUpdate::ScreenShare(Some("8:orgid:unknown-2".into())));
                         })
                     });
                     click(&mut call_window, PRESENT_INSTEAD_TAG);
@@ -6589,7 +6589,8 @@ pub(crate) mod frames {
     fn a_new_presenter_is_asked_about_again(cx: &mut TestAppContext) {
         assert!(share_over(
             cx,
-            Some("8:orgid:guard-1"),
+            // Not in the roster, so both presenters are called "Someone".
+            Some("8:orgid:unknown-1"),
             Some(Reply::ClickAfterAChange)
         ));
     }

@@ -1177,9 +1177,15 @@ impl CallModel {
         })
     }
 
-    /// The name of whoever a share started now would replace. `None` while nobody else presents,
-    /// and while we present ourselves: then it only switches the source.
+    /// The name of [`Self::presenter_to_replace_mri`]. Two people can have the same one.
     pub fn presenter_to_replace(&self) -> Option<String> {
+        self.presenter_to_replace_mri()
+            .map(|presenter| self.presenter_name(presenter))
+    }
+
+    /// Whoever a share started now would replace. `None` while nobody else presents, and while we
+    /// present ourselves: then it only switches the source.
+    pub fn presenter_to_replace_mri(&self) -> Option<&str> {
         if self.local_share_source.is_some() {
             return None;
         }
@@ -1188,8 +1194,7 @@ impl CallModel {
             .as_ref()
             .and_then(|share| share.presenter.as_ref())
             .filter(|presenter| Some(*presenter) != self.own_mri.as_ref());
-        let presenter = self.screen_sharer.as_ref().or(content)?;
-        Some(self.presenter_name(presenter))
+        self.screen_sharer.as_ref().or(content).map(String::as_str)
     }
 
     fn presenter_name(&self, presenter: &str) -> String {

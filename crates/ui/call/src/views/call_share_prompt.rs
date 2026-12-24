@@ -33,33 +33,31 @@ impl ShareStart {
 
 /// Starts the share, after a question if it takes the presentation from somebody else.
 pub fn start_share(app: &Entity<AppState>, start: ShareStart, window: &mut Window, cx: &mut App) {
-    let replaced = app
-        .read(cx)
-        .call
-        .as_ref()
-        .and_then(|call| Some((call.id, call.model.presenter_to_replace()?)));
-    let Some((call_id, presenter)) = replaced else {
+    let replaced = app.read(cx).call.as_ref().and_then(|call| {
+        let mri = call.model.presenter_to_replace_mri()?.to_owned();
+        Some((call.id, mri, call.model.presenter_to_replace()?))
+    });
+    let Some((call_id, presenter, name)) = replaced else {
         start.run(app, cx);
         return;
     };
     let detail = tr_with(
         "calls.chrome.present_instead_detail",
-        &[("name", presenter.as_str())],
+        &[("name", name.as_str())],
     );
     let app = app.clone();
     let confirm: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
         window.close_dialog(cx);
-        let now = app
-            .read(cx)
-            .call
-            .as_ref()
-            .map(|call| (call.id, call.model.presenter_to_replace()));
+        let now = app.read(cx).call.as_ref().map(|call| {
+            let same = call.model.presenter_to_replace_mri() == Some(presenter.as_str());
+            (call.id, same)
+        });
         match now {
-            Some((id, Some(name))) if id == call_id && name == presenter => {
+            Some((id, true)) if id == call_id => {
                 start.clone().run(&app, cx);
             }
             // Somebody else presents by now, or nobody does.
-            Some((id, _)) if id == call_id => start_share(&app, start.clone(), window, cx),
+            Some((id, false)) if id == call_id => start_share(&app, start.clone(), window, cx),
             // Another call is in front, and the user did not mean that one.
             _ => {}
         }

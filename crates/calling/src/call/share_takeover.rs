@@ -70,7 +70,7 @@ pub(super) struct ShareTakeover {
     /// Share request IDs echoed as sending in the roster during the current
     /// live share, preserved across superseded commits and rollbacks.
     confirmed_requests: BTreeSet<u32>,
-    /// Requests whose answer got lost and that a newer one repeats. The mixer may have taken them,
+    /// Requests whose answer got lost, also while a newer one repeats or replaces them. The mixer may have taken them,
     /// so the roster can still show one as sending.
     unanswered_requests: BTreeSet<u32>,
     active_content_session: Option<TrackedContentShare>,
@@ -225,23 +225,26 @@ impl ShareTakeover {
         false
     }
 
-    /// A newer request went out in place of `request_id`. If only its answer got lost, the roster
-    /// can still confirm it.
-    pub(super) fn repeat_share_request(&mut self, request_id: u32) {
+    /// The answer to `request_id` got lost. The roster can still confirm it.
+    pub(super) fn note_lost_answer(&mut self, request_id: u32) {
         if self.pending_share_requests.contains(&request_id) {
             self.unanswered_requests.insert(request_id);
         }
-        self.drop_pending_share_request(request_id);
     }
 
     /// The roster shows an unanswered request as sending, so the mixer has the share. Newer
-    /// requests that fail fall back to it.
+    /// requests that fail fall back to it, and it replaces an older one.
     fn adopt_unanswered_request(&mut self, request_id: u32) {
         match &mut self.rollback_request_id {
             Some(previous) if previous.is_none_or(|previous| request_id > previous) => {
                 *previous = Some(request_id);
             }
-            None if self.active_request_id.is_none() => self.active_request_id = Some(request_id),
+            None if self
+                .active_request_id
+                .is_none_or(|active| request_id > active) =>
+            {
+                self.active_request_id = Some(request_id);
+            }
             _ => {}
         }
     }
