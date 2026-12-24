@@ -831,6 +831,15 @@ fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
     Some(key)
 }
 
+/// A table has every row as long as its longest one. One long row over many short ones would take
+/// millions of empty cells.
+fn is_mostly_filler<T>(rows: &[Vec<T>]) -> bool {
+    const FILLED_CELLS: usize = 100_000;
+    let longest = rows.iter().map(Vec::len).max().unwrap_or(0);
+    rows.len().saturating_mul(longest) > FILLED_CELLS
+        && rows.len() * longest / 10 > rows.iter().map(Vec::len).sum::<usize>()
+}
+
 fn cell_content(spans: &[Span], pasted: bool) -> (String, Vec<Mark>) {
     let mut builder = SpanLines {
         pasted,
@@ -880,9 +889,20 @@ impl SpanLines<'_> {
 
     fn append(&mut self, text: &str, kind: &LineKind, marks: &[MarkKind]) {
         let cleaned;
-        let text = if self.images.is_some() && text.contains(IMAGE_SLOT) {
-            cleaned = text.replace(IMAGE_SLOT, "");
-            cleaned.as_str()
+        let is_emoji = marks
+            .iter()
+            .any(|kind| matches!(kind, MarkKind::CustomEmoji(_)));
+        // Also decoded from an entity: in the message box these characters stand for something.
+        let taken = |character: char| {
+            (self.images.is_some() && character == IMAGE_SLOT)
+                || (self.pasted
+                    && (character == super::OBJECT_MARK
+                        || character == TABLE_MARK
+                        || (character == super::CUSTOM_EMOJI_MARK && !is_emoji)))
+        };
+        let text = if text.contains(taken) {
+            cleaned = text.replace(taken, "");
+            &cleaned
         } else {
             text
         };
@@ -1080,7 +1100,7 @@ impl SpanLines<'_> {
                     merged,
                     ..
                 } => {
-                    let rows = rows
+                    let rows: Vec<Vec<_>> = rows
                         .iter()
                         .map(|row| {
                             row.iter()
@@ -1088,6 +1108,14 @@ impl SpanLines<'_> {
                                 .collect()
                         })
                         .collect();
+                    if is_mostly_filler(&rows) {
+                        self.lines.extend(rows.iter().map(|row| {
+                            let cells: Vec<&str> = row.iter().map(|(text, _)| &**text).collect();
+                            DraftLine::text(&cells.join("\t").replace('\n', " "))
+                        }));
+                        self.open = false;
+                        continue;
+                    }
                     self.lines.push(table_line(
                         Table::from_rich_rows(rows)
                             .with_header_rows(*header_rows)

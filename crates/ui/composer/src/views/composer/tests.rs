@@ -4425,6 +4425,7 @@ two https://c.d"
             "<p>Bye</p>",
             "<span style=\"color: red\">Bye</span>",
             "<b>B\u{fffc}ye</b>",
+            "<b>B&#xfffc;y&#xfffb;e</b>",
         ] {
             typist.press("secondary-a");
             paste_only_html(&mut typist, html);
@@ -4435,6 +4436,15 @@ two https://c.d"
         typist.press("secondary-a");
         paste_only_html(&mut typist, &format!("<table>{row}</table>"));
         assert!(typist.value().starts_with("one"), "too large for a table");
+
+        let long = "<td>a</td>".repeat(10_000);
+        let short = "<tr><td>b</td></tr>".repeat(9_999);
+        typist.press("secondary-a");
+        paste_only_html(
+            &mut typist,
+            &format!("<table><tr>{long}</tr>{short}</table>"),
+        );
+        assert!(typist.value().ends_with("b\nb"), "one row is far longer");
     }
 
     #[gpui_kit::test]
