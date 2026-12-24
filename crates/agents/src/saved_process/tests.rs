@@ -36,6 +36,8 @@ struct Fake {
     /// There is time for one pass only.
     last_pass: bool,
     exits_after_look: Vec<u32>,
+    /// What starts right after the first look.
+    starts_after_look: Vec<Seen>,
 }
 
 fn seen((id, parent, second): (u32, u32, u64)) -> Seen {
@@ -70,6 +72,7 @@ impl System for Fake {
         let seen = self.runs.clone();
         let exits = &self.exits_after_look;
         self.runs.retain(|process| !exits.contains(&process.id));
+        self.runs.append(&mut self.starts_after_look);
         self.looks += 1;
         (!self.looks_fail && !self.failing.contains(&self.looks)).then_some(seen)
     }
@@ -296,8 +299,8 @@ fn a_windows_stop_tried_again_finds_what_lost_its_parent() {
 fn a_windows_stop_that_cannot_look_again_holds_the_next_one() {
     let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 200, 300)]);
     fake.then = vec![(300, seen((700, 200, 900)))];
-    // The first two looks see the tree. All others of this stop fail.
-    fake.failing = (3..20).collect();
+    // The first look sees the tree. All others of this stop fail.
+    fake.failing = (2..20).collect();
     assert!(!stop(&by_start(), 0, &mut fake));
     assert_eq!(fake.ended, [300, 200, 100]);
     fake.looks = 20;
@@ -387,8 +390,9 @@ fn a_windows_stop_during_another_one_waits_for_it() {
 /// this could be. It is not ended, but holds the stop.
 #[test]
 fn a_windows_stop_ends_no_child_of_a_process_it_could_not_hold() {
-    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 100, 300)]);
+    let mut fake = Fake::of(&[(100, 4, 100)]);
     fake.exits_after_look.push(100);
+    fake.starts_after_look = [(200, 100, 200), (300, 100, 300)].map(seen).to_vec();
     for _ in 0..2 {
         assert!(!stop(&by_start(), 0, &mut fake));
         assert_eq!(fake.ids(), [200, 300]);
@@ -396,6 +400,23 @@ fn a_windows_stop_ends_no_child_of_a_process_it_could_not_hold() {
     fake.runs.clear();
     assert!(stop(&by_start(), 0, &mut fake));
     assert!(fake.ended.is_empty());
+}
+
+/// The look that finds the saved process also shows what it started. That is ended, whoever of
+/// them exits before the next look.
+#[test]
+fn a_windows_stop_ends_what_its_first_look_showed() {
+    let tree = [(100, 4, 100), (200, 100, 200), (300, 200, 300)];
+    for exits in [&[100][..], &[200], &[100, 200]] {
+        for mark in [by_start(), by_session()] {
+            let mut fake = Fake::of(&tree);
+            fake.named.push(100);
+            fake.exits_after_look = exits.to_vec();
+            assert!(stop(&mark, 0, &mut fake), "{exits:?}");
+            assert!(fake.runs.is_empty(), "{exits:?}");
+            assert!(fake.ended.contains(&300), "{exits:?}");
+        }
+    }
 }
 
 #[test]

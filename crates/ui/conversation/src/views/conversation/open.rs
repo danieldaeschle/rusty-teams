@@ -219,6 +219,7 @@ impl ConversationView {
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
             self.stop_typing(cx);
+            self.reset_agents_chat(cx);
             self.draft_active = true;
             self.current = None;
             self.clear_pending();

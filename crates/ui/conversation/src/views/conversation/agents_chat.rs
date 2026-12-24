@@ -801,6 +801,24 @@ fn terminal_target(cx: &App) -> Option<TerminalTarget> {
 }
 
 /// A fresh, non-zero generation token for New chat.
+/// What the panes share once the store took a session back from a terminal: it is the panel's again.
+fn note_taken_back(
+    store: &Arc<store::Store>,
+    key: &(String, String),
+    generation: u64,
+    session_id: &str,
+    cx: &mut App,
+) {
+    let registry = cx.default_global::<PanelSessionRegistry>();
+    registry
+        .handed_off
+        .remove(&PanelSessionRegistry::key(&key.1, session_id));
+    registry
+        .chats_mut(store)
+        .rolled_back_handoffs
+        .insert(key.clone(), (generation, session_id.to_owned()));
+}
+
 fn new_generation_token() -> u64 {
     let bytes = uuid::Uuid::new_v4();
     let mut word = [0u8; 8];
@@ -1381,10 +1399,11 @@ impl ConversationView {
                 .collect(),
         };
         let taken = session_id.clone();
+        let queue_store = store.clone();
         self.enqueue_panel_persist(
             Box::new(move || {
                 let _ = result_tx.send(take_back_panel_session(
-                    &store,
+                    &queue_store,
                     transcript,
                     &taken,
                     handoff_number,
@@ -1396,7 +1415,8 @@ impl ConversationView {
             let result = result_rx
                 .await
                 .unwrap_or_else(|_| Err("persistence queue closed".to_owned()));
-            let _ = this.update(cx, |this, cx| {
+            let taken = result.is_ok();
+            let shown = this.update(cx, |this, cx| {
                 if this.agents_chat.handoff_pending == Some(epoch) {
                     this.agents_chat.handoff_pending = None;
                 }
@@ -1408,6 +1428,18 @@ impl ConversationView {
                 }
                 cx.notify();
             });
+            // The pane closed meanwhile. The next one of the chat goes on with the session.
+            if shown.is_err() && taken {
+                cx.update(|cx| {
+                    let current = try_find_panel_session(&store, &key.0, &key.1);
+                    if let Ok(Some(current)) = current
+                        && current.generation == store_generation
+                        && !current.is_handed_off(&session_id)
+                    {
+                        note_taken_back(&store, &key, store_generation, &session_id, cx);
+                    }
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -1480,12 +1512,7 @@ impl ConversationView {
             }
             return;
         }
-        cx.default_global::<PanelSessionRegistry>()
-            .handed_off
-            .remove(&PanelSessionRegistry::key(&key.1, session_id));
-        self.panel_chats_mut(cx)
-            .rolled_back_handoffs
-            .insert(key.clone(), (generation, session_id.to_owned()));
+        note_taken_back(&store, key, generation, session_id, cx);
         self.clear_detached_handoff_snapshot(key, generation, session_id);
         let pane = &mut self.agents_chat;
         if pane.loaded_key.as_ref() != Some(key)
@@ -7942,6 +7969,109 @@ mod tests {
                 assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-2"));
             });
         });
+    }
+
+    /// The window may close before the store answers: the next pane of the chat goes on with the
+    /// session all the same.
+    #[gpui_kit::test]
+    fn a_session_taken_back_by_a_pane_that_closed_is_the_panels_again(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (handle, view, _runs, store) = agent_mode_view(cx);
+        cx.run_until_parked();
+        let key = ("chat".to_owned(), "mine".to_owned());
+        let write = |session_id: SessionIdWrite, handoff: HandoffWrite| PanelSessionWrite {
+            conversation_id: key.0.clone(),
+            agent_id: key.1.clone(),
+            generation: 4,
+            session_id,
+            context_sent: true,
+            handoff,
+            destination: None,
+            destination_version: 0,
+            turns: Vec::new(),
+        };
+        let session = SessionIdWrite::Set("sid-1".to_owned());
+        upsert_panel_session(&store, write(session, HandoffWrite::Keep)).unwrap();
+        let detach = SessionIdWrite::Detach {
+            expected: "sid-1".to_owned(),
+        };
+        let hand_off = write(detach, HandoffWrite::Set("sid-1".to_owned()));
+        let number = crate::agents::store::commit_panel_handoff(&store, hand_off, "sid-1")
+            .unwrap()
+            .saved
+            .handoff_number;
+        let fence = super::PanelSessionRegistry::key("mine", "sid-1");
+        let closed = view.downgrade();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(key.clone());
+                this.agents_chat.store_generation = 4;
+                this.agents_chat.session_id = None;
+                this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                this.agents_chat.handoff_number = number;
+                cx.default_global::<super::PanelSessionRegistry>()
+                    .handed_off
+                    .insert(fence.clone());
+                this.take_back_session("sid-1".to_owned(), number, cx);
+                assert!(this.agents_chat.handoff_pending.is_some());
+            });
+            window.remove_window();
+        })
+        .unwrap();
+        drop(view);
+        cx.update(|_| {});
+        assert!(closed.upgrade().is_none());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            let fenced = cx.update(|cx| {
+                let registry = cx.default_global::<super::PanelSessionRegistry>();
+                registry.handed_off.contains(&fence)
+            });
+            if !fenced {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "still handed off");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let saved = super::try_find_panel_session(&store, "chat", "mine");
+        let saved = saved.unwrap().unwrap();
+        assert_eq!(saved.session_id.as_deref(), Some("sid-1"));
+    }
+
+    /// The panel only shows in its chat, and its Stop button with it.
+    #[gpui_kit::test]
+    fn a_question_ends_when_its_chat_is_left_for_none(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        for new_chat in [true, false] {
+            let (handle, view, _runs, _store) = agent_mode_view(cx);
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                let app = view.read(cx).app.clone();
+                view.update(cx, |this, cx| {
+                    this.toggle_agents_chat(window, cx);
+                    assert!(this.agents_chat.loaded_key.is_some());
+                });
+                let generation = view.read(cx).agents_chat.generation;
+                app.update(cx, |state, cx| {
+                    state.new_chat = new_chat;
+                    state.selection = None;
+                    cx.emit(crate::app_state::AppEvent::Selection);
+                });
+                (generation, ())
+            })
+            .map(|(generation, ())| {
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    let pane = &view.read(cx).agents_chat;
+                    assert!(pane.loaded_key.is_none(), "{new_chat}");
+                    // What a running question brings later is dropped, as when a chat is changed.
+                    assert!(pane.generation > generation);
+                });
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]

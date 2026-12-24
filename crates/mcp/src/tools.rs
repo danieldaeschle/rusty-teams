@@ -857,6 +857,8 @@ impl TeamsTools {
             .image(&message, &params.image_id, max_edge)
             .await
             .map_err(failure)?;
+        // The user may have taken the chat away while the image was read.
+        self.readable_kind(&store, &params.conversation_id)?;
         let description = json!({
             "image_id": params.image_id,
             "kind": image.kind,

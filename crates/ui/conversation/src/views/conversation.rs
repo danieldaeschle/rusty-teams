@@ -1240,6 +1240,7 @@ impl ConversationView {
                 match selection {
                     Some(selection) => self.open(selection, window, cx),
                     None => {
+                        self.reset_agents_chat(cx);
                         self.current = None;
                         self.rebuild(true, cx);
                     }

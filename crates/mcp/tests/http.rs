@@ -137,6 +137,7 @@ impl TeamsSource for FakeSource {
         _max_edge: u32,
     ) -> SourceFuture<'a, EncodedImage> {
         Box::pin(async {
+            self.hold(true);
             Ok(EncodedImage {
                 bytes: PIXEL_PNG.to_vec(),
                 mime_type: "image/png".to_owned(),
@@ -2996,6 +2997,35 @@ async fn get_image_returns_an_image_block_and_a_description() {
     assert_eq!(description["kind"], "gif");
     assert_eq!(description["alt"], "dancing cat");
     assert_eq!(description["width"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_image_returns_nothing_once_its_chat_is_taken_away() {
+    let long = std::time::Duration::from_secs(10);
+    let (entered, mut reading) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let held = HeldCall {
+        reads: true,
+        entered,
+        release: Mutex::new(released),
+    };
+    let harness = Harness::start_holding(true, false, true, Some(held)).await;
+    let client = harness.client().await;
+    let read = tokio::spawn(async move {
+        let image = json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "image_id": RICH_IMAGE});
+        call_raw(&client, "get_image", image).await
+    });
+    tokio::time::timeout(long, reading.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut policy = harness.hub.policy();
+    policy.chats = Access::Selected(BTreeSet::new());
+    harness.hub.set_policy(policy);
+    drop(release);
+    let result = tokio::time::timeout(long, read).await.unwrap().unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(result.content.iter().all(|part| part.as_image().is_none()));
 }
 
 #[tokio::test]

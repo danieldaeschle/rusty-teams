@@ -199,7 +199,8 @@ pub struct AgentRun {
     pub while_unread: WhileUnread,
     /// The prompt its agent was started with, until the agent has it (`accept`): a command when
     /// it starts, an ACP agent once it takes the prompt up. An app that ends before sends it
-    /// again at its next start (`send_again`), with the changes in `pending_revisions`.
+    /// again at its next start (`send_again`), with the changes in `pending_revisions`, unless the
+    /// agent may have acted on it (`may_have_acted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unaccepted_prompt: Option<String>,
     /// The user stopped it. Saved: an app that ends before its agent did must not resume it.
@@ -506,6 +507,14 @@ fn can_start_again(settings: &AgentSettings, run: &AgentRun) -> bool {
         && agents.any(|agent| agent.id == run.agent_id && launched_by(run, agent))
 }
 
+/// Whether the agent of an ACP run may have written to Teams although it never said that it has its
+/// prompt: it had the Teams tools before that. Sending the prompt again could write it twice, so
+/// only the user does (Retry).
+fn may_have_acted(run: &AgentRun) -> bool {
+    let had_tools = run.launched_as.as_ref().is_some_and(|as_| as_.teams_mcp);
+    run.unaccepted_prompt.is_some() && run.is_acp() && had_tools
+}
+
 /// The run's session can only be continued by the protocol, and on the system, that started it.
 /// For ACP it must be the same agent too, unedited: the id is the adapter's own, and another one
 /// may know another session by it.
@@ -746,10 +755,11 @@ impl AgentRuns {
         // It is sent again by Retry only.
         let may_have_woken =
             |run: &AgentRun| run.unaccepted_prompt.is_some() && woke_for.contains_key(&run.id);
-        let resumes = |run: &AgentRun| !may_have_woken(run) && can_resume(&settings, run);
+        let retried_only = |run: &AgentRun| may_have_woken(run) || may_have_acted(run);
+        let resumes = |run: &AgentRun| !retried_only(run) && can_resume(&settings, run);
         for run in runs.iter_mut() {
             let unaccepted = run.unaccepted_prompt.is_some() && run.ended_with.is_none();
-            let sends = resumes(run) || !may_have_woken(run) && can_start_again(&settings, run);
+            let sends = resumes(run) || !retried_only(run) && can_start_again(&settings, run);
             if unaccepted && run.is_running() && sends {
                 run.send_again();
             }
@@ -3627,10 +3637,13 @@ pub(super) mod tests {
         let origin = acp_run(1, true, Some("native-1"));
         let session_id = origin.session_id.clone();
         let wakeup = wakeup_of(&session_id);
-        for case in ["taken", "message", "unnamed", "wakeup"] {
+        for case in ["taken", "message", "unnamed", "tools", "wakeup"] {
             let taken = case == "taken";
             // Also before its adapter named the session.
-            let message = matches!(case, "message" | "unnamed");
+            let sent_again = matches!(case, "message" | "unnamed");
+            // Its agent had the Teams tools, and may have used them before it said a word.
+            let tools = case == "tools";
+            let message = sent_again || tools;
             let native = (case != "unnamed").then_some("native-1");
             let prompt = match message {
                 true => "What is new?".to_owned(),
@@ -3661,7 +3674,7 @@ pub(super) mod tests {
                         unaccepted_prompt: Some(prompt.clone()),
                         process_id: Some(999_999_999),
                         process_identity: Some("gone".to_owned()),
-                        ..ours(acp_run(2, true, native))
+                        ..ours(acp_run(2, !sent_again, native))
                     };
                     runs.runs = vec![ours(origin.clone()), woken];
                     runs.next_id = 3;
@@ -3683,18 +3696,17 @@ pub(super) mod tests {
                 restarted.update(cx, |runs, cx| {
                     let run = runs.get(2).unwrap();
                     assert_eq!(runs.resume_queue.contains(&2), taken);
-                    // A message is sent again. A wakeup, which its agent may have had, waits for
-                    // Retry: nothing starts a second run with it.
-                    assert_eq!(run.is_queued(), message);
-                    let sent_again = (message).then(|| prompt.clone());
-                    assert_eq!(run.pending_prompt, sent_again);
+                    // A message is sent again. A wakeup, which its agent may have had, and what it
+                    // may have acted on wait for Retry: nothing starts a second run with them.
+                    assert_eq!(run.is_queued(), sent_again);
+                    assert_eq!(run.pending_prompt, sent_again.then(|| prompt.clone()));
                     let failed = matches!(run.state, RunState::Failed { .. });
-                    assert_eq!(failed, case == "wakeup");
+                    assert_eq!(failed, tools || case == "wakeup");
                     // Also one its agent took up: Retry sends it if the resumed run fails.
                     assert_eq!(runs.woke_for.contains_key(&2), !message);
                     assert_eq!(runs.wakeups.len(), usize::from(case == "wakeup"));
                     assert!(taken || runs.lanes.has_kills_pending(&session_id));
-                    if message {
+                    if sent_again {
                         // Stopped before the agent of before is known to be gone: that is saved.
                         runs.stop(2, cx);
                         let run = runs.get(2).unwrap();

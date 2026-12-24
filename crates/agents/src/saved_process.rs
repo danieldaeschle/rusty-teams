@@ -250,7 +250,7 @@ impl SavedProcess {
             (SavedMark::Unknown, Some(_)) => return Err(known.to_vec()),
         };
         let saved = holder.copied().filter(|_| is_saved);
-        end_tree(saved, known, system).map_err(|mut left| {
+        end_tree(saved, known, all, system).map_err(|mut left| {
             // Also those that were gone before this stop: what they left is looked for only once
             // the rest has ended.
             let gone: Vec<Seen> = known
@@ -350,13 +350,14 @@ fn is_this_app(process: &Seen, app: u32) -> bool {
 /// before that one. `Ok` once a look finds none of them, otherwise what the next stop has to know.
 ///
 /// None is ended before those it was seen to have started, so that a process that starts meanwhile
-/// is still found by its parent. Not found is a process whose parent was already gone at the first
-/// look, and one that seems older than its parent because the clock was set back between their
+/// is still found by its parent. `first`, the look `saved` was found by, counts as well: a parent
+/// in it may be gone by the next one. Not found is a process whose parent was already gone then, and one that seems older than its parent because the clock was set back between their
 /// starts.
 #[cfg(any(windows, test))]
 fn end_tree<S: System>(
     saved: Option<Seen>,
     known: &[Seen],
+    first: &[Seen],
     system: &mut S,
 ) -> Result<(), Vec<Seen>> {
     struct Member<H> {
@@ -378,8 +379,9 @@ fn end_tree<S: System>(
         .collect();
     let mut in_time = true;
     let app = system.app_id();
+    let mut first = Some(first.to_vec());
     loop {
-        let Some(all) = look_in_time(system) else {
+        let Some(all) = first.take().or_else(|| look_in_time(system)) else {
             // Also those that have ended: what they started meanwhile was not seen.
             return Err(tree.iter().map(|member| member.process).collect());
         };

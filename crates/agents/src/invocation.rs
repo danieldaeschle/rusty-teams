@@ -398,10 +398,9 @@ fn plan_launch(
     }
     let extra_tokens = split_command(action.extra_args_for(profile));
     let raw_tokens: Vec<String> = if is_acp {
-        let mut kept = without_protocol_values(command_tokens, |token| {
-            token == "{session_id}" || names_prompt(token)
-        });
-        extend_without_protocol_values(&mut kept, extra_tokens, names_prompt);
+        let over_protocol = |token: &String| token == "{session_id}" || names_prompt(token);
+        let mut kept = without_protocol_values(command_tokens, over_protocol);
+        extend_without_protocol_values(&mut kept, extra_tokens, over_protocol);
         // The app answers what an ACP agent asks to do. With an option that lets it act unasked,
         // the limits of the action would not hold.
         let (program_idx, program) = crate::panel_session::unwrap_launcher_command(&kept);
@@ -2720,7 +2719,7 @@ time.sleep(300)
         // argument for its value, or keep the adapter from starting.
         profile.command =
             "kiro-cli acp --prompt {prompt} --session-id {session_id} --model m".to_owned();
-        action.extra_args = "-p {prompt} --keep".to_owned();
+        action.extra_args = "-p {prompt} --session-id {session_id} --keep".to_owned();
         let plan = build_invocation(&profile, &action, prompt, "sid-acp", None, None).unwrap();
         assert_eq!(
             plan.run.args,
