@@ -124,6 +124,9 @@ pub struct Session {
     pub(crate) transport: Arc<dyn Transport>,
     pub(crate) config: SessionConfig,
     tabs: Arc<HashMap<App, Mutex<Option<TabControl>>>>,
+    /// Held by a write until it left, also while it waits for the tab to load: a later one must
+    /// not overtake it.
+    writes: Arc<Mutex<()>>,
     /// How many batches currently retry a 401 and need a forced token refresh.
     force_refresh: Arc<AtomicUsize>,
     /// Scope -> end of the cooldown after a token wait that found nothing.
@@ -165,6 +168,7 @@ impl Session {
             tenant: None,
             transport,
             tabs: Self::page_connections(&config),
+            writes: Arc::default(),
             config,
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
@@ -208,6 +212,7 @@ impl Session {
     pub fn with_independent_page_queue(&self) -> Session {
         Session {
             tabs: Self::page_connections(&self.config),
+            writes: Arc::default(),
             ..self.clone()
         }
     }
@@ -845,6 +850,11 @@ impl Session {
         reason: CallReason,
     ) -> Result<Option<Value>> {
         let deadline = Instant::now() + LOADING_DOCUMENT_LIMIT;
+        let _turn = if has_write {
+            Some(self.writes.lock().await)
+        } else {
+            None
+        };
         loop {
             let outcome = self
                 .evaluate_once(app, expression, extra, has_write, reason)

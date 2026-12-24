@@ -507,6 +507,7 @@ mod tests {
         document: &'static str,
         loaded_at: tokio::time::Instant,
         evaluations: Arc<AtomicUsize>,
+        finished: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl LoadingTab {
@@ -514,18 +515,32 @@ mod tests {
             document: &'static str,
             load_time: Duration,
         ) -> (Session, Arc<AtomicUsize>) {
+            let (session, evaluations, _) = Self::recorded(document, load_time).await;
+            (session, evaluations)
+        }
+
+        async fn recorded(
+            document: &'static str,
+            load_time: Duration,
+        ) -> (
+            Session,
+            Arc<AtomicUsize>,
+            Arc<std::sync::Mutex<Vec<String>>>,
+        ) {
+            let finished = Arc::<std::sync::Mutex<Vec<String>>>::default();
             let evaluations = Arc::new(AtomicUsize::new(0));
             let session = Session::with_transport(
                 Arc::new(LoadingTab {
                     document,
                     loaded_at: tokio::time::Instant::now() + load_time,
                     evaluations: evaluations.clone(),
+                    finished: finished.clone(),
                 }),
                 SessionConfig::default(),
             )
             .await
             .unwrap();
-            (session, evaluations)
+            (session, evaluations, finished)
         }
     }
 
@@ -538,6 +553,7 @@ mod tests {
             let document = self.document;
             let loaded_at = self.loaded_at;
             let evaluations = self.evaluations.clone();
+            let finished = self.finished.clone();
             Box::pin(async move {
                 let TabChannel {
                     control,
@@ -563,6 +579,8 @@ mod tests {
                                 "description": format!("SecurityError: {LOADING_DOCUMENT_DENIAL}.")
                             }}})
                         } else {
+                            let script = command.params["expression"].to_string();
+                            finished.lock().unwrap().push(script);
                             json!({"result": {"value": crate::test_tab::page_result(200, None)}})
                         }));
                     }
@@ -647,5 +665,24 @@ mod tests {
         assert!(outcome.is_err(), "{outcome:?}");
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(evaluations.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_write_does_not_overtake_one_that_waits_for_the_tab() {
+        let (session, _, finished) =
+            LoadingTab::recorded("about:blank", Duration::from_millis(300)).await;
+        let args = json!({});
+        let first = session.run_page_script(App::Teams, "/* first */", &args, true);
+        let second = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            session
+                .run_page_script(App::Teams, "/* second */", &args, true)
+                .await
+        };
+        let (first, second) = tokio::join!(first, second);
+        assert!(first.is_ok() && second.is_ok());
+        let finished = finished.lock().unwrap();
+        assert_eq!(finished.len(), 2);
+        assert!(finished[0].contains("first") && finished[1].contains("second"));
     }
 }
