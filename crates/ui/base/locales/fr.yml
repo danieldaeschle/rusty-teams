@@ -2757,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Nom de la section"
   rename: "Renommer"
+  icon_add_tooltip: "Ajouter une icône de section"
+  icon_menu_header: "Icône de section"
+  icon_change: "Changer d’icône"
+  icon_remove: "Supprimer l’icône"
 share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"

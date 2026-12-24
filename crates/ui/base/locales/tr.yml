@@ -2757,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: Bölüm adı
   rename: Yeniden adlandır
+  icon_add_tooltip: "Bölüm simgesi ekle"
+  icon_menu_header: "Bölüm simgesi"
+  icon_change: "Simgeyi değiştir"
+  icon_remove: "Simgeyi kaldır"
 share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır

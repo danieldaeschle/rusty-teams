@@ -2757,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Назва розділу"
   rename: "Перейменувати"
+  icon_add_tooltip: "Додати значок розділу"
+  icon_menu_header: "Значок розділу"
+  icon_change: "Змінити значок"
+  icon_remove: "Видалити значок"
 share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"

@@ -2757,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Tên mục"
   rename: "Đổi tên"
+  icon_add_tooltip: "Thêm biểu tượng cho phần"
+  icon_menu_header: "Biểu tượng của phần"
+  icon_change: "Đổi biểu tượng"
+  icon_remove: "Xóa biểu tượng"
 share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"

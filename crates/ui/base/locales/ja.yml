@@ -2541,6 +2541,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "セクション名"
   rename: "名前を変更"
+  icon_add_tooltip: "セクションのアイコンを追加"
+  icon_menu_header: "セクションのアイコン"
+  icon_change: "アイコンを変更"
+  icon_remove: "アイコンを削除"
 share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
