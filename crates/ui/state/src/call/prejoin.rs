@@ -653,7 +653,7 @@ mod tests {
         });
         app.update(cx, |state, cx| {
             state.demo_live_meetings();
-            let mut open = |state: &mut AppState, cx: &mut Context<AppState>| {
+            let open = |state: &mut AppState, cx: &mut Context<AppState>| {
                 state.join_meeting_call("demo-chat-meeting-standup", cx);
                 let (prepared, control) = PreparedCall::new();
                 let pending = state.prejoin.as_ref().unwrap();

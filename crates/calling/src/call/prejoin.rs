@@ -5,7 +5,8 @@ use chatsvc::TrouterCallback;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
-use super::teardown::poll_broker;
+use super::recovery::Recovery;
+use super::teardown::{RemoteCall, poll_broker};
 use crate::CallEngine;
 use crate::roster::{Member, Roster, snapshot_is_partial};
 use crate::signaling::{LeaveReason, MeetingTarget, Signaling};
@@ -97,7 +98,7 @@ impl PreviewRoster {
             } else if total < known && !has_list {
                 // We can't tell whose names to show. Keep known exclusions
                 // for subsequent totals and arrivals after this count.
-                self.roster.retain_preview_members(|member| {
+                self.roster.retain_preview_members(sequence, |member| {
                     arrived_later(member) || (total > 0 && member.joined && excluded_member(member))
                 });
                 self.complete = false;
@@ -165,8 +166,8 @@ impl PreviewRoster {
     }
 
     async fn follow(
-        mut self,
-        mut callbacks: mpsc::UnboundedReceiver<TrouterCallback>,
+        &mut self,
+        callbacks: &mut mpsc::UnboundedReceiver<TrouterCallback>,
         own_mri: &str,
         updates: &watch::Sender<Arc<Attendance>>,
     ) {
@@ -217,8 +218,10 @@ impl CallEngine {
             inner.conversation_service_url.clone(),
         ));
         let from = inner.participant(&uuid::Uuid::new_v4().to_string());
+        // Subscribe before reading the address: it may change during the POST.
+        let mut endpoints = inner.callback_changes();
         let links = inner.callback_links();
-        let callbacks = inner.register_route(&links);
+        let mut callbacks = inner.register_route(&links);
         // Teams subscribes to the conversation that already owns the meeting.
         // The cached address can expire between opening the chat and clicking Join.
         let subscription = match live_url {
@@ -252,11 +255,48 @@ impl CallEngine {
         } else {
             report("subscribed, waiting for roster");
         }
-        tokio::select! {
-            _ = updates.closed() => {}
-            _ = roster.follow(callbacks, &from.mri, &updates) => {}
-            _ = poll_broker(signaling.clone(), conversation.clone(), Arc::new(AtomicBool::new(true))),
-                if conversation.links.contains_key("subscribe") => {}
+        // Release in-flight refresh and broker requests before sending Cancel.
+        {
+            let broker = poll_broker(
+                signaling.clone(),
+                conversation.clone(),
+                Arc::new(AtomicBool::new(true)),
+            );
+            tokio::pin!(broker);
+            let remote = RemoteCall {
+                signaling: signaling.clone(),
+                conversation: conversation.clone(),
+                participant: from.clone(),
+                threadless: false,
+            };
+            let mut recovery = Recovery::default();
+            loop {
+                tokio::select! {
+                    _ = updates.closed() => break,
+                    _ = roster.follow(&mut callbacks, &from.mri, &updates) => break,
+                    _ = &mut broker, if conversation.links.contains_key("subscribe") => break,
+                    Ok(()) = endpoints.changed() => recovery.reconnect(true),
+                    result = recovery.next() => {
+                        if endpoints.has_changed().unwrap_or(false) {
+                            recovery.reconnect(true);
+                            continue;
+                        }
+                        let Some(mut result) = result else {
+                            // Keep the participant and route. A preview has no media leg.
+                            recovery.start(&remote, &inner.refresh_route(links.call_id()), None);
+                            continue;
+                        };
+                        if result.snapshot.as_ref().is_some_and(|body| roster.roster.stale_snapshot(body)) {
+                            result.snapshot = None;
+                        }
+                        if let Some(snapshot) = recovery.finish(result, &report)
+                            && let Some(attendance) = roster.update(&snapshot, true, &from.mri)
+                        {
+                            updates.send_replace(Arc::new(attendance));
+                        }
+                    }
+                }
+            }
         }
         inner.unregister_route(links.call_id());
         updates.send_replace(Arc::default());
@@ -340,6 +380,28 @@ mod tests {
     }
 
     #[test]
+    fn prejoin_count_drop_rejects_queued_names_until_a_newer_update() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":5, "participants":{
+            "a":{"state":"active"}, "b":{"state":"active"}
+        }});
+        roster.update(&list, true, ME).unwrap();
+        let count = json!({"sequenceNumber":9, "participantCounts":{"totalParticipants":1}});
+        assert!(roster.update(&count, false, ME).unwrap().people.is_empty());
+        for seq in [7, 9, 10] {
+            let delta = json!({"sequenceNumber":seq, "participants":{
+                "a":{"state":"active","details":{"displayName":"Ana"}}
+            }});
+            let result = roster.update(&delta, false, ME);
+            if seq <= 9 {
+                assert!(result.is_none(), "queued sequence {seq}");
+            } else {
+                assert_eq!(result.unwrap().people[0].name, "Ana");
+            }
+        }
+    }
+
+    #[test]
     fn count_decrease_clears_names_but_keeps_exclusions_and_member_versions() {
         let mut roster = PreviewRoster::default();
         let list = json!({"sequenceNumber":5, "participants":{
@@ -395,7 +457,7 @@ mod tests {
         let before = roster.update(&answer["roster"], true, ME).unwrap();
         assert_eq!(before.count, 4);
         let (updates, attendance) = watch::channel(Arc::new(before));
-        let (send, callbacks) = mpsc::unbounded_channel();
+        let (send, mut callbacks) = mpsc::unbounded_channel();
         let notify = |event, body: Value| {
             send.send(TrouterCallback {
                 request_id: 1,
@@ -418,7 +480,7 @@ mod tests {
             json!({"sequenceNumber":11, "participants":{"8:orgid:a":null}}),
         );
         drop(send);
-        roster.follow(callbacks, ME, &updates).await;
+        roster.follow(&mut callbacks, ME, &updates).await;
         assert_eq!(attendance.borrow().count, 5);
         assert!(
             attendance

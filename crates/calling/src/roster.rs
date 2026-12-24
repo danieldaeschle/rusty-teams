@@ -370,15 +370,19 @@ impl Roster {
         self.apply_full(snapshot, snapshot["type"] == "MultiPartyEndpoint");
     }
 
-    pub(crate) fn retain_preview_members(&mut self, keep: impl Fn(&Member) -> bool) {
+    pub(crate) fn retain_preview_members(
+        &mut self,
+        sequence: Option<u64>,
+        keep: impl Fn(&Member) -> bool,
+    ) {
         self.members.retain(|member| {
             if keep(member) {
                 return true;
             }
             // A delayed delta must not restore a name invalidated by a headcount.
-            if member.version > 0 {
-                self.departed_versions
-                    .insert(member.mri.clone(), member.version);
+            let floor = member.version.max(sequence.unwrap_or_default());
+            if floor > 0 {
+                self.departed_versions.insert(member.mri.clone(), floor);
             }
             false
         });
