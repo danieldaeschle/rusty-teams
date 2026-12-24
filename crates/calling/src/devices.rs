@@ -458,13 +458,7 @@ pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
     } else {
         started
     };
-    #[cfg(windows)]
-    return device_switch_applied(selected, started);
-    #[cfg(not(windows))]
-    {
-        let _ = started;
-        selected
-    }
+    device_switch_applied(selected, started)
 }
 
 pub fn select_output(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> bool {
