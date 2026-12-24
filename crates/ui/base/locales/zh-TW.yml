@@ -336,6 +336,9 @@ settings:
     position_detail: 主螢幕的角落
     test: 測試通知
     test_detail: 依上方設定顯示測試通知
+    system_notifications: 使用系統通知接收訊息提醒
+    system_notifications_detail: 請在系統設定中允許通知，然後在下方傳送測試通知。
+    unread_badge: 在應用程式圖示上顯示未讀數
     send_test: 傳送測試通知
     notification_sound: 通知音效
     urgent_sound: 緊急通知音效
@@ -569,6 +572,17 @@ tray:
   notifications: 通知
   mute_sound: 關閉通知音效
 notify:
+  delivery_app: "使用應用程式內的橫幅。"
+  delivery_system: "已選取系統通知。請傳送測試通知。"
+  delivery_off: "通知已關閉。測試會略過訊息規則。"
+  delivery_bundle: "請開啟已安裝的 Rusty Teams.app 以使用系統通知。"
+  delivery_denied: "通知已封鎖。請在系統設定 → 通知中允許 Rusty Teams。"
+  delivery_accepted: "macOS 已接受通知。專注模式可能會隱藏橫幅。"
+  delivery_error: "macOS 無法接受通知。請檢查系統設定 → 通知。"
+  badge_test: "應用程式圖示標記"
+  badge_button: "測試標記"
+  badge_running: "測試四秒鐘…"
+  badge_detail: "在支援的桌面上顯示 1 四秒鐘，不變更訊息未讀狀態。"
   mark_read: 標示為已讀
   reply: 回覆
   decline: 拒絕
@@ -1562,6 +1576,7 @@ sidebar:
     recording_ready: "錄製內容已就緒"
     transcript: "已可檢視逐字稿"
     user_added: "已新增使用者"
+    bot_added: "已新增 Bot"
     user_joined: "使用者已加入"
 shortcuts:
   search: "依動作或按鍵搜尋"
@@ -2742,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "區段名稱"
   rename: "重新命名"
+  icon_add_tooltip: "新增區段圖示"
+  icon_menu_header: "區段圖示"
+  icon_change: "變更圖示"
+  icon_remove: "移除圖示"
 share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"

@@ -336,6 +336,9 @@ settings:
     position_detail: Roh hlavnej obrazovky
     test: Testovacie upozornenie
     test_detail: Zobrazí vyskakovacie upozornenie s vyššie uvedenými nastaveniami
+    system_notifications: Používať systémové upozornenia na správy
+    system_notifications_detail: Povoľte upozornenia v nastaveniach systému a odošlite test nižšie.
+    unread_badge: Zobraziť počet neprečítaných správ na ikone
     send_test: Odoslať testovacie upozornenie
     notification_sound: Zvuk upozornenia
     urgent_sound: Zvuk naliehavého upozornenia
@@ -569,6 +572,17 @@ tray:
   notifications: Upozornenia
   mute_sound: Stíšiť zvuk
 notify:
+  delivery_app: "Bannery v aplikácii."
+  delivery_system: "Vybraté systémové upozornenia. Odošlite test."
+  delivery_off: "Upozornenia sú vypnuté. Test obíde pravidlá správ."
+  delivery_bundle: "Systémové upozornenia vyžadujú nainštalovanú aplikáciu Rusty Teams.app."
+  delivery_denied: "Upozornenia sú blokované. Povoľte Rusty Teams v Systémové nastavenia → Hlásenia."
+  delivery_accepted: "macOS prijal hlásenie. Sústredenie môže skryť bannery."
+  delivery_error: "macOS neprijal hlásenie. Skontrolujte Systémové nastavenia → Hlásenia."
+  badge_test: "Odznak ikony"
+  badge_button: "Test odznaku"
+  badge_running: "Test trvá štyri sekundy…"
+  badge_detail: "Na podporovaných systémoch sa na štyri sekundy zobrazí 1 bez zmeny stavu správ."
   mark_read: Označiť ako prečítané
   reply: Odpovedať
   decline: Odmietnuť
@@ -1562,6 +1576,7 @@ sidebar:
     recording_ready: "Nahrávanie je pripravené"
     transcript: "Prepis je k dispozícii"
     user_added: "Používateľ bol pridaný"
+    bot_added: "Bot bol pridaný"
     user_joined: "Používateľ sa pripojil"
 shortcuts:
   search: "Hľadať podľa akcie alebo klávesov"
@@ -2742,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Názov sekcie"
   rename: "Premenovať"
+  icon_add_tooltip: "Pridať ikonu sekcie"
+  icon_menu_header: "Ikona sekcie"
+  icon_change: "Zmeniť ikonu"
+  icon_remove: "Odstrániť ikonu"
 share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"

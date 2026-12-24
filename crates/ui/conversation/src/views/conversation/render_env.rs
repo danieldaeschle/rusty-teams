@@ -134,6 +134,19 @@ impl RenderEnv {
         }
     }
 
+    /// Asks for the bar's org emoji pictures that are not in yet, while a message shows the bar.
+    fn request_quick_reaction_images(&self, quick: &[String], cx: &mut App) {
+        if !quick.iter().any(|key| chatsvc::custom_emoji(key).is_some()) {
+            return;
+        }
+        let (app, quick) = (self.app.clone(), quick.to_vec());
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| {
+                state.request_custom_emoji_images(&quick, cx)
+            });
+        });
+    }
+
     fn reaction_pill(&self, message: &MessageRow) -> Option<ReactionPill> {
         let proposal = self
             .reaction_proposals
@@ -293,6 +306,9 @@ impl RenderEnv {
                 (menu, Some(react), controls, adder)
             })
             .unwrap_or((None, None, None, None));
+        if let Some(menu) = &menu {
+            self.request_quick_reaction_images(&menu.quick, cx);
+        }
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
         let open_context = (right_click_opens_actions && actionable).then(|| {
             let (view, key) = (view.clone(), message.key.clone());
@@ -322,6 +338,7 @@ impl RenderEnv {
                 Some((menu, open, closing, outside))
             })
             .map(|(menu, open, closing, outside)| {
+                self.request_quick_reaction_images(&menu.quick, cx);
                 message_context_menu(
                     menu,
                     &open,

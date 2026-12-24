@@ -193,6 +193,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0046_draft_sync.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0047_folder_emoji.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

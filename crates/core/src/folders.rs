@@ -42,6 +42,7 @@ pub struct ChatFolder {
     /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
     pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 /// The sorts Teams offers for Favorites and custom sections (section menu > Sort).
@@ -73,10 +74,14 @@ impl FolderSort {
 pub enum FolderChange {
     Create {
         name: String,
+        emoji: Option<String>,
     },
     Rename {
         folder_id: String,
-        name: String,
+        /// `None` keeps the current name.
+        name: Option<String>,
+        /// `None` keeps the current icon; `Some(None)` clears it.
+        emoji: Option<Option<String>>,
     },
     Delete {
         folder_id: String,
@@ -421,9 +426,21 @@ impl FolderSource for ChatsvcFolderSource {
     fn change_folders(&self, change: FolderChange) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
         Box::pin(async move {
             let folders = match &change {
-                FolderChange::Create { name } => self.pins.create_folder(name).await?,
-                FolderChange::Rename { folder_id, name } => {
-                    self.pins.rename_folder(folder_id, name).await?
+                FolderChange::Create { name, emoji } => {
+                    self.pins.create_folder(name, emoji.as_deref()).await?
+                }
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    self.pins
+                        .rename_folder(
+                            folder_id,
+                            name.as_deref(),
+                            emoji.as_ref().map(|emoji| emoji.as_deref()),
+                        )
+                        .await?
                 }
                 FolderChange::Delete { folder_id } => self.pins.delete_folder(folder_id).await?,
                 FolderChange::Move {
@@ -458,6 +475,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
             expanded: folder.expanded,
             sort_type: folder.sort_type,
             conversation_ids: folder.conversation_ids,
+            emoji: folder.emoji,
         })
         .collect()
 }
@@ -609,6 +627,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         expanded: folder.expanded,
         sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -626,6 +645,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
         expanded: record.expanded,
         sort_type: record.sort_type,
         conversation_ids: record.conversation_ids,
+        emoji: record.emoji,
     }
 }
 
@@ -929,11 +949,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
-        let _write = self.folder_writes.begin();
+        let write = self.folder_writes.begin();
         let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
-        let folders = self.folder_source()?.change_folders(change).await?;
+        let folders = match self.folder_source()?.change_folders(change).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                // End this write before the recovery read, so a refresh that started earlier
+                // cannot store its older answer over the reconciliation.
+                drop(write);
+                // A write can fail after Teams applied part of the change (for example a renamed
+                // section whose icon was rejected). Reconcile the store with what Teams actually
+                // has before telling the UI the write failed.
+                let _ = self.refresh_folders().await;
+                return Err(error);
+            }
+        };
         let _guard = self.folder_write_lock.lock().await;
-        self.store_folder_answer(folders, toggles)
+        let stored = self.store_folder_answer(folders, toggles);
+        drop(write);
+        stored
     }
 
     /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number. The

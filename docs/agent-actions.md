@@ -21,6 +21,7 @@ Delegate a message to a coding-agent CLI. Hover a message, click the robot butto
 | Rail > Agents | Own page like Saved, Ctrl+6. Shown when at least one action exists. Badge = running runs. Running and Done lists, row click jumps to the message |
 | Toast | On finish or failure: Open chat, Open session (Retry when failed) |
 | Open session | Starts the agent's resume command in a terminal. Runs stay after a restart (last 50) |
+| Wake-up | An agent can end its turn and ask to be resumed later (`schedule_wakeup`), for example to check CI. Its command needs `--session-id {session_id}`, as in the Claude Code and Copilot CLI presets. Any other command, such as Codex CLI, is refused at once and told to finish now or tell you what to check |
 
 ## Placeholders
 

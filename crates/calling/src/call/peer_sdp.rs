@@ -141,7 +141,12 @@ pub(super) async fn direct_sdp(
     kind: SdpKind,
 ) -> Result<String> {
     match gathered {
-        Some(gathered) => with_candidates(teams_sdp, &gathered.candidates().await, kind),
+        Some(gathered) => with_candidates(
+            teams_sdp,
+            &gathered.candidates().await,
+            kind,
+            default_route_addresses,
+        ),
         None => Ok(teams_sdp.to_owned()),
     }
 }

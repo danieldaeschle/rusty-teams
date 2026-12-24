@@ -34,7 +34,7 @@ pub use linux_notifications::{
 #[cfg(target_os = "linux")]
 pub use linux_tray::Tray;
 #[cfg(target_os = "macos")]
-pub use macos_badge::LauncherBadge;
+pub use macos_badge::{LauncherBadge, is_bundled};
 #[cfg(not(windows))]
 pub use stub::*;
 

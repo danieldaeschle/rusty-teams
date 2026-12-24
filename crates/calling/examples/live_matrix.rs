@@ -377,6 +377,7 @@ impl Matrix {
                         Some(VideoWant {
                             mri: self.mri_of(name)?,
                             detail,
+                            width: 0,
                         })
                     })
                     .collect();

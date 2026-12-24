@@ -288,19 +288,23 @@ pub fn summary_label(settings: Option<&OutOfOfficeSettings>) -> String {
     )
 }
 
-/// Keeps the rows of a table on their own lines and the words of two cells apart.
-fn separate_table_part(tag: &str, closing: bool, output: &mut String) {
-    let is = |name: &str| tag.eq_ignore_ascii_case(name);
-    if is("table") || is("tr") {
-        let line = output.trim_end_matches([' ', '\t']);
-        if !line.is_empty() && !line.ends_with('\n') {
-            output.push('\n');
-        }
-    } else if (is("td") || is("th")) && !closing && output.ends_with(|ch: char| !ch.is_whitespace())
-    {
+/// Ends the current line if there is text on it.
+fn start_new_line(output: &mut String) {
+    output.truncate(output.trim_end_matches([' ', '\t']).len());
+    if !output.is_empty() && !output.ends_with('\n') {
+        output.push('\n');
+    }
+}
+
+/// Keeps the words of two cells apart.
+fn start_cell(output: &mut String) {
+    if output.ends_with(|ch: char| !ch.is_whitespace()) {
         output.push(' ');
     }
 }
+
+/// White space between tags that only lays out the HTML source.
+const SOURCE_LAYOUT: &[char] = &['\n', ' ', '\t'];
 
 pub fn reply_html_to_plain(html: &str) -> String {
     let normalized = html.replace("\r\n", "\n").replace('\r', "\n");
@@ -314,7 +318,7 @@ pub fn reply_html_to_plain(html: &str) -> String {
     let mut output = String::with_capacity(stripped.len());
     let bytes = stripped.as_bytes();
     let mut index = 0;
-    let mut skip_inter_tag_newline = false;
+    let mut skipped: &[char] = &[];
     while index < bytes.len() {
         if bytes[index] == b'<'
             && let Some(end_offset) = stripped[index..].find('>')
@@ -326,31 +330,36 @@ pub fn reply_html_to_plain(html: &str) -> String {
                 .next()
                 .unwrap_or("");
             let closing = tag.starts_with('/');
-            if name.eq_ignore_ascii_case("br") {
-                output.push('\n');
-                skip_inter_tag_newline = true;
-            } else if closing
-                && (name.eq_ignore_ascii_case("p")
-                    || name.eq_ignore_ascii_case("div")
-                    || name.eq_ignore_ascii_case("li"))
-            {
-                if !output.ends_with('\n') {
-                    output.push('\n');
+            match name.to_ascii_lowercase().as_str() {
+                "br" => output.push('\n'),
+                "p" | "div" | "li" if closing => start_new_line(&mut output),
+                "table" | "tr" => start_new_line(&mut output),
+                "td" | "th" if closing => {}
+                "td" | "th" => start_cell(&mut output),
+                _ => {
+                    index += end_offset + 1;
+                    continue;
                 }
-                skip_inter_tag_newline = true;
-            } else {
-                separate_table_part(name, closing, &mut output);
             }
+            // Spaces right after a line break can be the indent the user typed.
+            skipped = if name.eq_ignore_ascii_case("br") {
+                &['\n']
+            } else {
+                SOURCE_LAYOUT
+            };
             index += end_offset + 1;
             continue;
         }
         let ch = stripped[index..].chars().next().expect("valid utf-8");
-        if ch == '\n' && skip_inter_tag_newline {
+        if skipped.contains(&ch) {
+            if ch == '\n' {
+                skipped = SOURCE_LAYOUT;
+            }
             index += 1;
             continue;
         }
         if !ch.is_ascii_whitespace() {
-            skip_inter_tag_newline = false;
+            skipped = &[];
         }
         output.push(ch);
         index += ch.len_utf8();
@@ -1073,15 +1082,21 @@ mod tests {
         let expected = "I am away.\nPhone 123\nMail ada@example.invalid\nAda";
         assert_eq!(reply_html_to_plain(compact), expected);
 
+        let rows_on_lines = "<table>\n<tr>\n<td>Phone</td>\n<td>\n123\n</td>\n</tr>\n<tr>\n<td>Mail</td></tr>\n<tr><td>Fax</td></tr>\n</table>\nAda";
+        let expected = "Phone 123\nMail\nFax\nAda";
+        assert_eq!(reply_html_to_plain(rows_on_lines), expected);
+
         // Cells with paragraphs or line breaks already had their own lines, and keep them.
         let paragraphs = "Bye<table><tr><td><p>Phone</p></td><td><p>123</p></td></tr></table>";
         assert_eq!(reply_html_to_plain(paragraphs), "Bye\nPhone\n123");
-        let indented = "<table>\n  <tr>\n    <td>\n    <p>Phone</p>\n    </td>\n  </tr>\n  <tr>\n    <td>Mail</td>\n  </tr>\n</table>";
-        let lines = reply_html_to_plain(indented);
-        let words: Vec<_> = lines.split_whitespace().collect();
-        assert_eq!(words, ["Phone", "Mail"], "{lines:?}");
+        let indented = "<p>Hi</p>\n<table>\n  <tr>\n    <td>\n      <p>Phone</p>\n    </td>\n  </tr>\n  <tr>\n    <td>Mail</td>\n  </tr>\n</table>\n<p>Ada</p>";
+        assert_eq!(reply_html_to_plain(indented), "Hi\nPhone\nMail\nAda");
         let layout = "<table><tr><td>Hello,<br><br></td></tr><tr><td>Bye</td></tr></table>";
         assert_eq!(reply_html_to_plain(layout), "Hello,\n\nBye");
+
+        let typed_indent = "Contacts:\n  - Ada\n  - Bob";
+        let saved = plain_to_reply_html(typed_indent);
+        assert_eq!(reply_html_to_plain(&saved), typed_indent);
 
         let empty_cell = "<table><tr><td>Phone</td><td></td><td>123</td></tr></table>";
         assert_eq!(reply_html_to_plain(empty_cell), "Phone 123");

@@ -397,8 +397,8 @@ pub fn all_day_dates<Tz: TimeZone + Copy>(
     zone: Tz,
 ) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
-        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
-        (nearest_midnight(event.start), nearest_midnight(event.end))
+        let date = |midnight| chatsvc::all_day_date(event, midnight, &zone);
+        (date(event.start), date(event.end))
     } else {
         let end = event.end.with_timezone(&zone);
         let end_day = end.date_naive();
@@ -1064,6 +1064,19 @@ mod tests {
         holiday.end -= Duration::hours(2);
         holiday.all_day = true;
         assert_eq!(all_day_dates(&holiday, warsaw), (nov(9), nov(10)));
+    }
+
+    #[test]
+    fn a_new_zealand_all_day_event_keeps_its_day() {
+        let auckland = chrono_tz::Pacific::Auckland;
+        let berlin = chrono_tz::Europe::Berlin;
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(13);
+        holiday.end -= Duration::hours(13);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, auckland), (nov(9), nov(10)));
+        holiday.time_zone = Some("New Zealand Standard Time".into());
+        assert_eq!(all_day_dates(&holiday, berlin), (nov(9), nov(10)));
     }
 
     #[test]

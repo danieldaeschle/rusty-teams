@@ -336,6 +336,9 @@ settings:
     position_detail: Róg ekranu głównego
     test: Powiadomienie testowe
     test_detail: Pokazuje powiadomienie z powyższymi ustawieniami
+    system_notifications: Używaj powiadomień systemowych o wiadomościach
+    system_notifications_detail: Zezwól na powiadomienia w ustawieniach systemu i wyślij test poniżej.
+    unread_badge: Pokaż liczbę nieprzeczytanych wiadomości na ikonie
     send_test: Wyślij powiadomienie testowe
     notification_sound: Dźwięk powiadomienia
     urgent_sound: Dźwięk pilnego powiadomienia
@@ -569,6 +572,17 @@ tray:
   notifications: Powiadomienia
   mute_sound: Wycisz dźwięk
 notify:
+  delivery_app: "Banery w aplikacji."
+  delivery_system: "Wybrano powiadomienia systemowe. Wyślij test."
+  delivery_off: "Powiadomienia wyłączone. Test pomija reguły wiadomości."
+  delivery_bundle: "Otwórz zainstalowaną aplikację Rusty Teams.app, aby używać powiadomień systemowych."
+  delivery_denied: "Powiadomienia zablokowane. Zezwól na Rusty Teams w Ustawienia systemowe → Powiadomienia."
+  delivery_accepted: "macOS przyjął powiadomienie. Tryb skupienia może ukryć banery."
+  delivery_error: "macOS odrzucił powiadomienie. Sprawdź Ustawienia systemowe → Powiadomienia."
+  badge_test: "Plakietka ikony"
+  badge_button: "Test plakietki"
+  badge_running: "Test trwa cztery sekundy…"
+  badge_detail: "Wyświetla 1 przez cztery sekundy na obsługiwanych systemach bez zmiany stanu wiadomości."
   mark_read: Oznacz jako przeczytane
   reply: Odpowiedz
   decline: Odrzuć
@@ -1562,6 +1576,7 @@ sidebar:
     recording_ready: "Nagranie jest gotowe"
     transcript: "Transkrypcja jest dostępna"
     user_added: "Dodano użytkownika"
+    bot_added: "Dodano bota"
     user_joined: "Użytkownik dołączył"
 shortcuts:
   search: "Szukaj według akcji lub klawiszy"
@@ -2742,6 +2757,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Nazwa sekcji"
   rename: "Zmień nazwę"
+  icon_add_tooltip: "Dodaj ikonę sekcji"
+  icon_menu_header: "Ikona sekcji"
+  icon_change: "Zmień ikonę"
+  icon_remove: "Usuń ikonę"
 share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"

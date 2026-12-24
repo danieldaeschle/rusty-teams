@@ -636,6 +636,8 @@ impl ConversationView {
         })
         .detach();
     }
+
+    /// Whether the first message of a new chat waits or failed: only this view has it.
     pub(super) fn has_draft_pending(&self) -> bool {
         self.draft_active
             && self
@@ -1131,8 +1133,7 @@ fn personal_edit_html(
 ) -> (String, Option<String>) {
     let (mut html, quoted) =
         teams_core::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:live:");
-    html.push_str(text_html);
-    html.push_str(&preserved.images_html);
+    html.push_str(&preserved.with_media(text_html));
     (html, quoted)
 }
 
