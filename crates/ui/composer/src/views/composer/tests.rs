@@ -377,6 +377,32 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn copilot_leaves_the_composer_once_it_refused_the_account(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let mut offered = |refused: bool, demo: bool| {
+            visual.update(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.app.update(cx, |state, _| {
+                        state.mode.demo = demo;
+                        state.engine = Some(crate::app_state::test_engine(state.store.clone()));
+                        state.copilot_refused = refused;
+                        state.sidebar.chats = vec![store::ChatRecord {
+                            id: "chat".into(),
+                            ..Default::default()
+                        }];
+                    });
+                    composer.set_conversation("chat", window, cx);
+                    composer.rewrite_available(cx)
+                })
+            })
+        };
+        assert!(offered(false, false));
+        assert!(!offered(true, false));
+        assert!(offered(true, true));
+    }
+
+    #[gpui_kit::test]
     fn chat_focus_skips_channel_mention_prefetch(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
@@ -2045,6 +2071,34 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn plain_paste_replaces_the_link_editor_selection(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("docs");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://old");
+        typist.press("shift-left shift-left shift-left");
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("example.org".into()));
+        typist.press("ctrl-shift-v");
+        assert_eq!(typist.value(), "docs");
+        typist.press("enter");
+        assert_eq!(
+            typist.draft().link_in(0..4).as_deref(),
+            Some("https://example.org")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_code_block_shortcut_leaves_the_link_editor_draft_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("docs");
+        let draft = typist.draft();
+        typist.press("secondary-a ctrl-k ctrl-shift-b");
+        assert_eq!(typist.draft(), draft);
+    }
+
+    #[gpui_kit::test]
     fn the_link_editor_changes_and_removes_an_autolink(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
 
@@ -2273,6 +2327,27 @@ two https://c.d"
                 .iter()
                 .all(|kind| *kind == teams_core::LineKind::Text)
         );
+    }
+
+    #[gpui_kit::test]
+    fn copy_and_paste_keeps_a_link_only_with_its_clipboard_metadata(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("Minutes");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://example.org/old");
+        typist.press("enter secondary-a secondary-c backspace secondary-v");
+        assert_eq!(
+            typist.draft().link_in(0..7).as_deref(),
+            Some("https://example.org/old")
+        );
+
+        typist.press("secondary-a backspace");
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("Minutes".into()));
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "Minutes");
+        assert!(typist.draft().marks().is_empty());
     }
 
     #[gpui_kit::test]

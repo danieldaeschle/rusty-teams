@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
   personal_library_download_unavailable: "Ainda não disponível no Teams Free pessoal: não há suporte para baixar arquivos da biblioteca"
   personal_link_download_unavailable: "Ainda não disponível no Teams Free pessoal: não é possível baixar o arquivo deste link"
+search_page:
+  all: "Todas"
+  channel: "Canal"
+  clear_all: "Limpar tudo"
+  in: "Em"
+  messages: "Mensagens"
+  more_channels: "Mais canais"
+  more_files: "Mais arquivos"
+  more_group_chats: "Mais chats em grupo"
+  more_messages: "Mais mensagens"
+  more_people: "Mais pessoas"
+  no_results: "Não foi possível encontrar resultados para '%{term}'"
+  person: "Pessoa"
+  type: "Tipo"
 settings:
   search:
     no_results: Nenhuma configuração encontrada
@@ -858,11 +872,15 @@ calls:
     err_cancelled: "A solicitação foi cancelada."
     partial_create: "O link da reunião está pronto, mas não foi possível salvar a reunião nestes calendários: %{calendars}. Link: %{url}"
     caldav_save_only: "Reunião salva, mas este calendário CalDAV não pode enviar convites: %{url}"
+    edit_title: "Editar reunião"
+    err_edit_outdated: "A reunião foi alterada em outro lugar. Feche e abra-a novamente para editar."
+    err_edit_read_only: "Modo somente leitura: reunião não alterada"
     invites_unsent: "Reunião salva, mas os convites não foram enviados: %{url}"
     repeat_never: "Não se repete"
     repeat_daily: "Diariamente"
     repeat_weekdays: "De segunda a sexta"
     repeat_weekly: "Semanalmente"
+    send_update: "Enviar atualização"
   model:
     respond: "Responder"
     size_small: "Pequeno"
@@ -1152,6 +1170,7 @@ calendar:
     open_in_google: Abrir no Google Calendar
     email_guests: Enviar e-mail aos convidados
     canceled_prefix: "Cancelado: "
+    edit: "Editar"
     no_title: (Sem título)
     forward: "Encaminhar"
     forward_occurrence: "Encaminhar ocorrência"
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: "Ir para a caixa de composição"
     go_to_next_unread_conversation: "Ir para a próxima conversa não lida"
     go_to_previous_unread_conversation: "Ir para a conversa não lida anterior"
+    go_to_search: "Ir para a pesquisa"
     hang_up_or_leave: "Desligar ou sair"
     heading_1: "Título 1"
     heading_2: "Título 2"
@@ -2673,6 +2693,7 @@ profile_card:
   unknown_person: "Pessoa desconhecida"
   video_call_with: "Iniciar uma chamada de vídeo com %{name}"
 quick_view:
+  saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
 reactions:
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: "Salvo"
   size: "Tamanho"
 switcher:
-  message_in_conversation: "em %{conversation}"
+  created_by: "Criado por %{author}"
+  find_in_this_channel: "Encontre neste canal"
+  find_in_this_chat: "Localizar neste chat"
   group_channels: "Canais"
   group_chat_subtitle: "Chat em grupo, %{count} participantes"
   group_chat_with_member: "Chat em grupo com %{name}, %{count} participantes"
-  group_chats: "Chats"
-  group_messages: "Mensagens"
+  group_files: "Arquivos"
+  group_group_chats: "Chats em grupo"
   group_people: "Pessoas"
+  group_recent_messages: "Mensagens recentes"
+  group_suggestions: "Sugestões"
+  hint_all_results: "Pressione {key} para exibir todos os resultados"
   hint_close: "Esc para fechar"
   hint_open: "Enter para abrir"
   hint_select: "Setas para selecionar"
-  placeholder: "Ir para um chat, canal, pessoa ou mensagem"
+  more_messages_for: "Ver mais mensagens para"
+  placeholder: "Procure pessoas, mensagens, arquivos e muito mais"
   unknown_sender: "Desconhecido"
 team_page:
   loading: "Carregando membros..."

@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Non ancora disponibile in Teams Free personale: è possibile inviare solo semplici messaggi di chat"
   personal_library_download_unavailable: "Non ancora disponibile in Teams Free personale: i download dalla raccolta file non sono supportati"
   personal_link_download_unavailable: "Non ancora disponibile in Teams Free personale: questo collegamento al file non può essere scaricato"
+search_page:
+  all: "Tutti"
+  channel: "Canale"
+  clear_all: "Cancella tutto"
+  in: "In"
+  messages: "Messaggi"
+  more_channels: "Altri canali"
+  more_files: "Altri file"
+  more_group_chats: "Altre chat di gruppo"
+  more_messages: "Altri messaggi"
+  more_people: "Altre persone"
+  no_results: "Impossibile trovare risultati per '%{term}'"
+  person: "Persona"
+  type: "Tipo"
 settings:
   search:
     no_results: Nessuna impostazione trovata
@@ -844,7 +858,11 @@ calls:
     show_as_tentative: Provvisorio
     show_as_busy: Occupato
     show_as_out_of_office: Fuori sede
+    edit_title: "Modifica riunione"
+    send_update: "Invia aggiornamento"
     err_read_only: Le riunioni non possono essere pianificate in modalità di sola lettura.
+    err_edit_read_only: "Le riunioni non possono essere modificate in modalità di sola lettura."
+    err_edit_outdated: "Questa riunione è stata modificata altrove o non è stato possibile leggerla per intero. Riaprila oppure modifica dettagli e persone in Outlook."
     err_title: Aggiungi un titolo.
     err_date: Scegli una data.
     err_start: Questa ora di inizio non esiste.
@@ -1115,6 +1133,7 @@ calls:
     only_while_sharing: Solo mentre qualcuno condivide
 calendar:
   peek:
+    edit: "Modifica"
     all_day: Tutto il giorno
     teams_meeting: Riunione di Microsoft Teams
     google_meet: Google Meet
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: Vai alla casella di composizione
     go_to_next_unread_conversation: Vai alla conversazione non letta successiva
     go_to_previous_unread_conversation: Vai alla conversazione non letta precedente
+    go_to_search: "Vai alla ricerca"
     hang_up_or_leave: Riaggancia o abbandona
     heading_1: Titolo 1
     heading_2: Titolo 2
@@ -2675,6 +2695,7 @@ profile_card:
 quick_view:
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
+  saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
 reactions:
   choose_emoji: "Scegli un'emoji"
   customize_description: "Fai clic su una reazione qui sotto, quindi scegli un'emoji con cui sostituirla."
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: Salvato
   size: Dimensioni
 switcher:
-  message_in_conversation: "in %{conversation}"
+  created_by: "Creato da %{author}"
+  find_in_this_channel: "Trova nel canale"
+  find_in_this_chat: "Trova in questa chat"
   group_channels: Canali
   group_chat_subtitle: "Chat di gruppo, %{count} partecipanti"
   group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
-  group_chats: Chat
-  group_messages: Messaggi
+  group_files: "File"
+  group_group_chats: "Chat di gruppo"
   group_people: Persone
+  group_recent_messages: "Messaggi recenti"
+  group_suggestions: "Suggerimenti"
+  hint_all_results: "Premi {key} per visualizzare tutti i risultati"
   hint_close: Esc per chiudere
   hint_open: Invio per aprire
   hint_select: Frecce per selezionare
-  placeholder: "Vai a una chat, un canale, una persona o un messaggio"
+  more_messages_for: "Visualizza altri messaggi per"
+  placeholder: "Ricerca persone, messaggi, file e altro"
   unknown_sender: Sconosciuto
 team_page:
   loading: Caricamento dei membri...

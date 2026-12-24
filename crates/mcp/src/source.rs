@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use store::{MessageRecord, Store};
+use store::{MessageRecord, SavedRecording, Store};
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
 
@@ -27,6 +27,10 @@ pub struct Meeting {
     pub organizer: Option<String>,
     pub join_url: Option<String>,
     pub meeting_chat_id: Option<String>,
+    /// Set by `list_meetings` from the cached meeting chat; null when it did not check.
+    pub has_transcript: Option<bool>,
+    /// The newest finished recording of this occurrence, for `get_transcript`.
+    pub recording_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,6 +109,8 @@ pub struct TranscriptTurn {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Transcript {
+    /// The link of the recording the transcript belongs to, when the source knows it.
+    pub recording_url: Option<String>,
     pub recording_name: Option<String>,
     pub created_at: Option<String>,
     pub turns: Vec<TranscriptTurn>,
@@ -224,6 +230,9 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// The meetings that overlap `start..end`, including one that began before `start` or ends
+    /// after `end`, as the Teams calendar view returns them. `list_meetings` relies on this to see
+    /// the neighbours of a listed meeting.
     fn calendar(
         &self,
         _start: DateTime<Utc>,
@@ -234,6 +243,15 @@ pub trait TeamsSource: Send + Sync + 'static {
     }
 
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
+        Box::pin(async { Err(SourceError::Unsupported("transcript")) })
+    }
+
+    /// The transcript of one recording of the meeting chat, when it has several.
+    fn recording_transcript<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+        _recording: SavedRecording,
+    ) -> SourceFuture<'a, Transcript> {
         Box::pin(async { Err(SourceError::Unsupported("transcript")) })
     }
 

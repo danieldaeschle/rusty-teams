@@ -2,7 +2,7 @@
 
 Feature parity with the Microsoft Teams desktop client.
 
-**Parity: 87 %** (103 done, 23 partial, 6 missing of 132). Partial counts half.
+**Parity: 87 %** (104 done, 24 partial, 6 missing of 134). Partial counts half.
 
 ## By area
 
@@ -15,7 +15,7 @@ Feature parity with the Microsoft Teams desktop client.
 | [Message actions](#message-actions) | 100 % | 5 | 0 | 0 |
 | [Channels](#channels) | 100 % | 7 | 0 | 0 |
 | [Notifications](#notifications) | 100 % | 9 | 0 | 0 |
-| [Search and navigation](#search-and-navigation) | 100 % | 7 | 0 | 0 |
+| [Search and navigation](#search-and-navigation) | 94 % | 8 | 1 | 0 |
 | [Presence and people](#presence-and-people) | 100 % | 4 | 0 | 0 |
 | [Look and settings](#look-and-settings) | 100 % | 5 | 0 | 0 |
 | [Calls and meetings](#calls-and-meetings) | 63 % | 17 | 20 | 6 |
@@ -145,6 +145,8 @@ Feature parity with the Microsoft Teams desktop client.
 | Feature | State | Note |
 |---|---|---|
 | Ctrl+K switcher over chats, channels, people | Done |  |
+| Search dropdown with people, suggestions and the sections of Teams | Done | Recent searches come from Teams; meetings are missing |
+| Search results page with tabs and filters | Partial | All, Messages, Files, People, Channels, Group chats. Messages by type, place, person, date, mentions, attachments. Missing: Meetings and Images tabs, own dates, "Hide apps & bots", the `from:` chip (#1294) |
 | Full-text search over cached messages | Done |  |
 | Jump to a message from search | Done |  |
 | Server search over the full history like Teams | Done | Ctrl+K palette and the title bar search dropdown merge Substrate hits (typeahead, people, messages) with the local index; Find in chat and channel query the server |
@@ -203,7 +205,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Whiteboard | Partial | Stage shows "<name> is sharing a whiteboard" with Open in browser, "..." > Whiteboard opens the meeting's board. State parsing unit tested; the share callback link is registered on join but not yet seen live |
 | Call history | Done | Calls tab (Ctrl+5) from the Teams call log: avatar, name, Missed call in red, Outgoing / Incoming / Meeting with duration, time like the chat list. Click calls back or opens the meeting chat; right-click Call back and Open chat. Refreshes on tab open and after a call ends. Read live (counts and shapes); no realtime update |
 | Calls in chat history | Done | Card per call in the chat on the caller's side: "Call ended" with duration and end time, red "Missed call" with Call back, "Meeting started" / "Meeting ended", live start with Join. Started card hides once the call ended. From Graph call events, cached chats refetch once. Missed incoming call not seen live yet |
-| Join by link or meeting ID | Done | "Join with ID" dialog, "Paste a meeting link", Join chip next to Teams meeting links in the composer and messages. IDs and /meet/ links resolve through a roster-only conversation like Teams web; verified live with a self-created scheduled meeting (same meeting chat found) |
+| Join by link or meeting ID | Done | "Join with ID" dialog, "Paste a meeting link", Join chip next to Teams meeting links in the composer and messages. IDs and /meet/ links resolve through a roster-only conversation like Teams web; verified live with a self-created scheduled meeting (same meeting chat found). On macOS the app opens `msteams:` meeting links from Outlook or the Teams web launcher at the pre-join screen, also when they start it |
 | In a call shown in presence | Done | "In a call", "In a meeting", "Presenting" from Teams activity on profile cards and chat headers; no notification sounds during a native call |
 | Schedule a meeting | Partial | Calls tab "New meeting": title, people chips, optional attendees, date, start, end (next half hour, 30 min) or All day (one day), Location (three suggested rooms, "Browse all rooms", availability at the meeting time, seats, several rooms, or any typed place; rooms are invited as resources), Repeat (does not repeat, daily, weekdays, weekly), reminder, Outlook categories, private, details, Teams meeting on or off, Save without and Send with invitations. Rooms come from Graph `/places/microsoft.graph.room`, or `/beta/me/findRooms` (at most 100, no seats) without `Place.Read.All`; not yet live. Missing: Scheduler grid, time suggestions, time zone, end date of a series or a longer all-day event, Save as draft. Outlook-only home keeps Graph `POST /me/events` with `isOnlineMeeting`. With Google home or extra write targets: Teams join link first, then inserts per target (Outlook with join in location; Google `events.insert`). Settings > Calendar chooses home + dual-write. Body builders unit tested; live Google create needs `TEAMS_GOOGLE_CLIENT_ID` |
 | Answer meeting invitations | Partial | Upcoming rows of invited meetings show Accepted / Tentative / Declined / Respond as a menu with "Send a response" (default on); own meetings say Organizer. Outlook: Graph `accept` / `tentativelyAccept` / `decline` (+ iCalUId fallback). Google: Calendar API attendee `responseStatus` patch with `sendUpdates`. Source shown on calendar blocks. Forward from the full view's toolbar on Outlook invites (not your own): people chips and a note, Forward occurrence or Forward series on a recurring meeting, Graph `forward`. The full view's toolbar also has Accept and Decline (single meetings not answered yet), Propose new time (tentative or decline with Graph `proposedNewTime`, when the organizer allows it), and Show as, Reminder and Categorize on the invitee's own copy (Graph `PATCH /me/events/{id}`) |

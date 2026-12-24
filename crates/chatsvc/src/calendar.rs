@@ -26,8 +26,8 @@ pub use other_calendars::{
 };
 pub use reminders::{Reminder, parse_reminders};
 pub use schedule::{
-    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, new_event_body,
-    new_event_body_with_join, parse_created_event,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, event_update_body,
+    new_event_body, new_event_body_with_join, parse_created_event, split_event_body,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
@@ -907,6 +907,22 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     }
 }
 
+/// Title and times of an event read from Graph. The calendar grid takes them from the listing, a
+/// form that opens for an edit needs those of right now.
+pub fn apply_event_schedule(event: &mut CalendarEvent, entry: &Value) {
+    let moment = |key: &str| {
+        let utc = entry.pointer(&format!("/{key}/timeZone"))?.as_str()? == "UTC";
+        utc.then(|| time(entry.get(key)?, "dateTime")).flatten()
+    };
+    if let Some(subject) = text(entry, "subject") {
+        event.subject = subject;
+    }
+    if let (Some(start), Some(end)) = (moment("start"), moment("end")) {
+        event.start = start;
+        event.end = end;
+    }
+}
+
 fn parse_event(entry: &Value) -> Option<CalendarEvent> {
     let join_url = text(entry, "skypeTeamsMeetingUrl").or_else(|| text(entry, "joinUrl"));
     let (source, account_id, calendar_id, sources) = CalendarEvent::outlook_defaults();
@@ -1023,6 +1039,28 @@ mod tests {
     use session::Scope;
 
     use super::*;
+
+    #[test]
+    fn an_edit_opens_with_the_times_the_server_has_now() {
+        let mut event = CalendarEvent {
+            subject: "Old".into(),
+            ..Default::default()
+        };
+        let entry = serde_json::json!({
+            "subject": "Moved",
+            "start": {"dateTime": "2026-12-24T09:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-12-24T10:30:00.0000000", "timeZone": "UTC"},
+        });
+        apply_event_schedule(&mut event, &entry);
+        assert_eq!(event.subject, "Moved");
+        assert_eq!(event.start.to_rfc3339(), "2026-12-24T09:00:00+00:00");
+        assert_eq!(event.end.to_rfc3339(), "2026-12-24T10:30:00+00:00");
+        // A time in another zone, or half an answer, changes nothing.
+        let before = (event.start, event.end);
+        let local = serde_json::json!({"start": {"dateTime": "2026-01-01T09:00:00", "timeZone": "W. Europe Standard Time"}});
+        apply_event_schedule(&mut event, &local);
+        assert_eq!((event.start, event.end), before);
+    }
 
     #[test]
     fn rooms_are_not_attendees() {

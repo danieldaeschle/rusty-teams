@@ -496,7 +496,9 @@ impl CalendarState {
             ));
             self.load_demo_people(monday);
             if let Some(app) = self.app.upgrade() {
-                events.extend(app.read(cx).demo_meetings.iter().cloned());
+                let state = app.read(cx);
+                events.extend(state.demo_meetings.iter().cloned());
+                state.apply_demo_edits(&mut events);
             }
             crate::demo::add_organizer_addresses(&mut events);
             events.retain(|event| event.end > from && event.start < to);

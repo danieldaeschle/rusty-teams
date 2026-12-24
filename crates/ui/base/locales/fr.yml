@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
   personal_library_download_unavailable: "Pas encore disponible sur Teams Free personnel : les téléchargements depuis la bibliothèque de fichiers ne sont pas pris en charge"
   personal_link_download_unavailable: "Pas encore disponible sur Teams Free personnel : ce lien de fichier ne peut pas être téléchargé"
+search_page:
+  all: "Tout"
+  channel: "Canal"
+  clear_all: "Effacer tout"
+  in: "Dans"
+  messages: "Messages"
+  more_channels: "Autres canaux"
+  more_files: "Autres fichiers"
+  more_group_chats: "Autres conversations de groupe"
+  more_messages: "Autres messages"
+  more_people: "Plus de personnes"
+  no_results: "Aucun résultat pour « %{term} »"
+  person: "Personne"
+  type: "Type"
 settings:
   search:
     no_results: Aucun paramètre trouvé
@@ -839,6 +853,8 @@ calls:
     private: "Privé"
     err_calendars: "La réunion n'a pas pu être enregistrée dans %{calendars}."
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
+    err_edit_read_only: "Les réunions ne peuvent pas être modifiées en mode lecture seule."
+    err_edit_outdated: "Cette réunion a été modifiée ailleurs ou n'a pas pu être lue entièrement. Rouvrez-la, ou modifiez ses détails et ses participants dans Outlook."
     err_title: "Ajoutez un titre."
     err_date: "Choisissez une date."
     err_start: "Cette heure de début n'existe pas."
@@ -863,6 +879,8 @@ calls:
     show_as_tentative: "Provisoire"
     show_as_busy: "Occupé"
     show_as_out_of_office: "Absent du bureau"
+    edit_title: "Modifier la réunion"
+    send_update: "Envoyer la mise à jour"
   model:
     respond: "Répondre"
     size_small: "Petite"
@@ -1115,6 +1133,7 @@ calls:
     only_while_sharing: "Uniquement pendant un partage"
 calendar:
   peek:
+    edit: Modifier
     all_day: Toute la journée
     teams_meeting: Réunion Microsoft Teams
     google_meet: Google Meet
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: "Aller à la zone de rédaction"
     go_to_next_unread_conversation: "Aller à la prochaine conversation non lue"
     go_to_previous_unread_conversation: "Aller à la conversation non lue précédente"
+    go_to_search: "Aller à la recherche"
     hang_up_or_leave: "Raccrocher ou quitter"
     heading_1: "Titre 1"
     heading_2: "Titre 2"
@@ -2675,6 +2695,7 @@ profile_card:
 quick_view:
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
+  saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
 reactions:
   choose_emoji: "Choisir un emoji"
   customize_description: "Cliquez sur une réaction ci-dessous, puis choisissez l'emoji qui la remplacera."
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: "Enregistré"
   size: "Taille"
 switcher:
-  message_in_conversation: "dans %{conversation}"
+  created_by: "Créé par %{author}"
+  find_in_this_channel: "Rechercher dans ce canal"
+  find_in_this_chat: "Rechercher dans cette conversation"
   group_channels: "Canaux"
   group_chat_subtitle: "Conversation de groupe, %{count} participants"
   group_chat_with_member: "Conversation de groupe avec %{name}, %{count} participants"
-  group_chats: "Conversations"
-  group_messages: "Messages"
+  group_files: "Fichiers"
+  group_group_chats: "Conversations de groupe"
   group_people: "Personnes"
+  group_recent_messages: "Messages récents"
+  group_suggestions: "Suggestions"
+  hint_all_results: "Appuyez sur {key} pour afficher tous les résultats"
   hint_close: "Échap pour fermer"
   hint_open: "Entrée pour ouvrir"
   hint_select: "Flèches pour sélectionner"
-  placeholder: "Accéder à une conversation, un canal, une personne ou un message"
+  more_messages_for: "Afficher plus de messages pour"
+  placeholder: "Rechercher des personnes, des messages, des fichiers, etc."
   unknown_sender: "Inconnu"
 team_page:
   loading: "Chargement des membres..."

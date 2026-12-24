@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
   personal_library_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Downloads aus der Dateibibliothek werden nicht unterstützt"
   personal_link_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Dieser Dateilink kann nicht heruntergeladen werden"
+search_page:
+  all: "Alle"
+  channel: "Kanal"
+  clear_all: "Alle löschen"
+  in: "In"
+  messages: "Nachrichten"
+  more_channels: "Weitere Kanäle"
+  more_files: "Weitere Dateien"
+  more_group_chats: "Weitere Gruppenchats"
+  more_messages: "Weitere Nachrichten"
+  more_people: "Weitere Personen"
+  no_results: "Es wurden keine Ergebnisse für „%{term}“ gefunden."
+  person: "Person"
+  type: "Typ"
 settings:
   search:
     no_results: Keine Einstellungen gefunden
@@ -844,7 +858,11 @@ calls:
     show_as_tentative: Mit Vorbehalt
     show_as_busy: Gebucht
     show_as_out_of_office: Abwesend
+    edit_title: Besprechung bearbeiten
+    send_update: Update senden
     err_read_only: "Im schreibgeschützten Modus können keine Besprechungen geplant werden."
+    err_edit_read_only: "Im schreibgeschützten Modus können keine Besprechungen bearbeitet werden."
+    err_edit_outdated: "Diese Besprechung wurde anderswo geändert oder konnte nicht vollständig gelesen werden. Öffnen Sie sie erneut oder ändern Sie Details und Personen in Outlook."
     err_title: "Fügen Sie einen Titel hinzu."
     err_date: "Wählen Sie ein Datum."
     err_start: "Diese Startzeit existiert nicht."
@@ -1115,6 +1133,7 @@ calls:
     only_while_sharing: "Nur während einer Freigabe"
 calendar:
   peek:
+    edit: Bearbeiten
     all_day: Ganztägig
     teams_meeting: Microsoft Teams-Besprechung
     google_meet: Google Meet
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: "Zum Eingabefeld wechseln"
     go_to_next_unread_conversation: "Zum nächsten ungelesenen Chat wechseln"
     go_to_previous_unread_conversation: "Zum vorherigen ungelesenen Chat wechseln"
+    go_to_search: "Zur Suche wechseln"
     hang_up_or_leave: "Auflegen oder verlassen"
     heading_1: "Überschrift 1"
     heading_2: "Überschrift 2"
@@ -2675,6 +2695,7 @@ profile_card:
 quick_view:
   unknown_author: "Unbekannt"
   unsave: "Speichern aufheben"
+  saved_detail_empty: "Wenn Sie eine gespeicherte Chatnachricht auswählen, wird sie hier angezeigt."
 reactions:
   choose_emoji: "Emoji auswählen"
   customize_description: "Klicken Sie unten auf eine Reaktion und wählen Sie dann ein Emoji als Ersatz."
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: "Gespeichert"
   size: "Grösse"
 switcher:
-  message_in_conversation: "in %{conversation}"
+  created_by: "Erstellt von %{author}"
+  find_in_this_channel: "In diesem Kanal suchen"
+  find_in_this_chat: "In diesem Chat suchen"
   group_channels: "Kanäle"
   group_chat_subtitle: "Gruppenchat, %{count} Teilnehmende"
   group_chat_with_member: "Gruppenchat mit %{name}, %{count} Teilnehmende"
-  group_chats: "Chats"
-  group_messages: "Nachrichten"
+  group_files: "Dateien"
+  group_group_chats: "Gruppenchats"
   group_people: "Personen"
+  group_recent_messages: "Nachrichtenverlauf"
+  group_suggestions: "Vorschläge"
+  hint_all_results: "Drücken Sie {key}, um alle Ergebnisse anzuzeigen"
   hint_close: "Esc zum Schliessen"
   hint_open: "Eingabe zum Öffnen"
   hint_select: "Pfeiltasten zum Auswählen"
-  placeholder: "Zu einem Chat, Kanal, einer Person oder Nachricht springen"
+  more_messages_for: "Weitere Nachrichten anzeigen für"
+  placeholder: "Suchen nach Personen, Nachrichten, Dateien und mehr"
   unknown_sender: "Unbekannt"
 team_page:
   loading: "Mitglieder werden geladen..."

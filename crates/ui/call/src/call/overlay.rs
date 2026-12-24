@@ -1058,6 +1058,8 @@ mod tests {
     #[gpui_kit::test]
     fn the_x_hides_the_mini_window_until_you_return_to_the_call(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
+        // The test call answers from its own network thread.
+        cx.executor().allow_parking();
         let app = cx.new(|_| {
             AppState::new(
                 std::sync::Arc::new(store::Store::open_in_memory().unwrap()),

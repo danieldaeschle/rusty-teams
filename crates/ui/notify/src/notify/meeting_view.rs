@@ -55,8 +55,9 @@ impl Render for MeetingToastView {
         let Some(toast) = self.app.read(cx).meeting_toasts.get(self.toast_id).cloned() else {
             return div().size_full().bg(theme::popup()).into_any_element();
         };
+        let subject = toast.shown_subject();
         if !self.embedded {
-            window.set_window_title(&toast.subject);
+            window.set_window_title(&subject);
         }
         let subtitle = meeting_subtitle(&toast, Utc::now(), Local::now().offset().fix());
         let toast_id = self.toast_id;
@@ -143,7 +144,7 @@ impl Render for MeetingToastView {
                                         .text_size(px(15.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme::text())
-                                        .child(toast.subject.clone()),
+                                        .child(subject),
                                 )
                                 .child(
                                     h_flex()

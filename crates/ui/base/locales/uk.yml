@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Поки недоступно в особистому Teams Free: можна надсилати лише звичайні повідомлення в чаті"
   personal_library_download_unavailable: "Поки недоступно в особистому Teams Free: завантаження з бібліотеки файлів не підтримується"
   personal_link_download_unavailable: "Поки недоступно в особистому Teams Free: це посилання на файл неможливо завантажити"
+search_page:
+  all: "Усі"
+  channel: "Канал"
+  clear_all: "Очистити все"
+  in: "У"
+  messages: "Повідомлення"
+  more_channels: "Інші канали"
+  more_files: "Інші файли"
+  more_group_chats: "Інші групові чати"
+  more_messages: "Інші повідомлення"
+  more_people: "Більше користувачів"
+  no_results: "Не вдалося знайти результати за запитом «%{term}»"
+  person: "Особа"
+  type: "Тип"
 settings:
   search:
     no_results: Параметрів не знайдено
@@ -844,7 +858,11 @@ calls:
     show_as_tentative: Під питанням
     show_as_busy: Зайнято
     show_as_out_of_office: Поза офісом
+    edit_title: "Змінити нараду"
+    send_update: "Надіслати оновлення"
     err_read_only: "У режимі лише читання наради не можна планувати."
+    err_edit_read_only: "У режимі лише читання наради не можна змінювати."
+    err_edit_outdated: "Цю нараду змінено деінде, або її не вдалося прочитати повністю. Відкрийте її ще раз або змініть подробиці й учасників в Outlook."
     err_title: "Додайте назву."
     err_date: "Виберіть дату."
     err_start: "Такого часу початку не існує."
@@ -1115,6 +1133,7 @@ calls:
     only_while_sharing: "Лише під час демонстрації"
 calendar:
   peek:
+    edit: "Змінити"
     all_day: Увесь день
     teams_meeting: Нарада Microsoft Teams
     google_meet: Google Meet
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: "Перейти до поля введення"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
     go_to_previous_unread_conversation: "Перейти до попередньої непрочитаної розмови"
+    go_to_search: "Перейти до пошуку"
     hang_up_or_leave: "Завершити виклик або вийти"
     heading_1: "Заголовок 1"
     heading_2: "Заголовок 2"
@@ -2675,6 +2695,7 @@ profile_card:
 quick_view:
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
+  saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."
 reactions:
   choose_emoji: "Виберіть емодзі"
   customize_description: "Натисніть реакцію нижче, а потім виберіть емодзі на заміну."
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: "Збережено"
   size: "Розмір"
 switcher:
-  message_in_conversation: "у %{conversation}"
+  created_by: "Автор: %{author}"
+  find_in_this_channel: "Знайти у цьому каналі"
+  find_in_this_chat: "Знайти у цьому чаті"
   group_channels: "Канали"
   group_chat_subtitle: "Груповий чат, учасників: %{count}"
   group_chat_with_member: "Груповий чат, у якому є %{name}, учасників: %{count}"
-  group_chats: "Чати"
-  group_messages: "Повідомлення"
+  group_files: "Файли"
+  group_group_chats: "Групові чати"
   group_people: "Люди"
+  group_recent_messages: "Нещодавні повідомлення"
+  group_suggestions: "Пропозиції"
+  hint_all_results: "Натисніть {key}, щоб переглянути всі результати"
   hint_close: "Esc — закрити"
   hint_open: "Enter — відкрити"
   hint_select: "Стрілки — вибрати"
-  placeholder: "Перейти до чату, каналу, людини чи повідомлення"
+  more_messages_for: "Переглянути інші повідомлення для"
+  placeholder: "Пошук людей, повідомлень, файлів тощо"
   unknown_sender: "Невідомо"
 team_page:
   loading: "Завантаження учасників..."

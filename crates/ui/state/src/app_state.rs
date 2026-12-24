@@ -266,6 +266,8 @@ pub struct AppState {
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
     pub mode: Mode,
+    /// Copilot answered that this account may not write with it.
+    pub copilot_refused: bool,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -316,6 +318,7 @@ pub struct AppState {
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub saved: SavedSet,
@@ -384,10 +387,14 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// A meeting link opened from another app before calls were ready, and since when.
+    pub link_waiting_for_calls: Option<(String, std::time::Instant)>,
     /// Teardown task for a withdrawn/replaced personal launcher so the next launch waits for it.
     personal_call_stop: Option<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
+    #[cfg(test)]
+    pub(crate) next_meeting_lookup: Option<crate::call::join::MeetingLookup>,
     pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
@@ -428,6 +435,7 @@ pub struct AppState {
     pub join_options: crate::call::JoinOptions,
     pub meeting_toasts: crate::call::MeetingToasts,
     pub demo_meetings: Vec<chatsvc::CalendarEvent>,
+    pub(crate) demo_edits: Vec<(String, crate::call::schedule::MeetingDraft)>,
     pub regional_prefs: crate::regional::RegionalPrefs,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub(crate) preview_backgrounds_pending: bool,
@@ -607,6 +615,7 @@ impl AppState {
             live: LiveState::Off,
             last_sync: None,
             mode,
+            copilot_refused: false,
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -645,6 +654,7 @@ impl AppState {
             local_previews: HashMap::new(),
             quick_view: None,
             manage_team: None,
+            search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
             saved: SavedSet::default(),
@@ -699,9 +709,12 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            link_waiting_for_calls: None,
             personal_call_stop: None,
             #[cfg(test)]
             next_demo_call: None,
+            #[cfg(test)]
+            next_meeting_lookup: None,
             call_presence: None,
             system_mic: Default::default(),
             call_count: 0,
@@ -739,6 +752,7 @@ impl AppState {
             join_options: crate::call::JoinOptions::default(),
             meeting_toasts: crate::call::MeetingToasts::default(),
             demo_meetings: Vec::new(),
+            demo_edits: Vec::new(),
             regional_prefs,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
@@ -1579,7 +1593,8 @@ impl AppState {
     fn close_pages(&mut self) -> bool {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
-        left_quick_view || left_manage_team
+        let left_search_page = self.search_page.take().is_some();
+        left_quick_view || left_manage_team || left_search_page
     }
 
     fn on_done(
@@ -2537,6 +2552,7 @@ impl AppState {
     pub fn open_quick_view(&mut self, view: QuickView, cx: &mut Context<Self>) {
         self.cancel_prejoin(cx);
         self.new_chat = false;
+        self.search_page = None;
         self.quick_view = Some(view);
         if view == QuickView::Saved {
             self.refresh_saved(cx);
@@ -2554,6 +2570,7 @@ impl AppState {
 
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
+        self.search_page = None;
         self.new_chat = true;
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);
@@ -2854,6 +2871,7 @@ impl AppState {
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
+                self.open_link_waiting_for_calls(cx);
             }
             BackendEvent::CallPresence(handle) => {
                 self.set_call_presence(handle);
@@ -3344,6 +3362,7 @@ impl AppState {
             remember_personal_cache_owner(&self.account, previous);
         }
         crate::account_context::clear_and_skip_profile_detection(&self.account);
+        self.link_waiting_for_calls = None;
         self.relaunch_process(cx, "switch account", false, true);
     }
 
@@ -3716,6 +3735,7 @@ mod tests {
                 }],
                 hidden: false,
                 hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
                 notifications: Default::default(),
                 mentions: Default::default(),
             }],

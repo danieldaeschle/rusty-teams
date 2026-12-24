@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
   personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
   personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
+search_page:
+  all: "全部"
+  channel: "頻道"
+  clear_all: "全部清除"
+  in: "於"
+  messages: "訊息"
+  more_channels: "更多頻道"
+  more_files: "更多檔案"
+  more_group_chats: "更多群組聊天"
+  more_messages: "更多訊息"
+  more_people: "更多人員"
+  no_results: "找不到搜尋「%{term}」的任何結果"
+  person: "人員"
+  type: "類型"
 settings:
   search:
     no_results: 找不到設定
@@ -844,7 +858,11 @@ calls:
     show_as_tentative: 暫訂
     show_as_busy: 忙碌
     show_as_out_of_office: 不在辦公室
+    edit_title: "編輯會議"
+    send_update: "傳送更新"
     err_read_only: "唯讀模式下無法排程會議。"
+    err_edit_read_only: "唯讀模式下無法編輯會議。"
+    err_edit_outdated: "此會議已在其他地方變更，或無法完整讀取。請重新開啟，或在 Outlook 中變更詳細資料與人員。"
     err_title: "請新增標題。"
     err_date: "請選擇日期。"
     err_start: "該開始時間不存在。"
@@ -1115,6 +1133,7 @@ calls:
     only_while_sharing: "僅在有人分享時顯示"
 calendar:
   peek:
+    edit: "編輯"
     all_day: 全天
     teams_meeting: Microsoft Teams 會議
     google_meet: Google Meet
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
     go_to_previous_unread_conversation: "前往上一個未讀對話"
+    go_to_search: "移至搜尋"
     hang_up_or_leave: "掛斷或離開"
     heading_1: "標題 1"
     heading_2: "標題 2"
@@ -2675,6 +2695,7 @@ profile_card:
 quick_view:
   unknown_author: "未知"
   unsave: "取消儲存"
+  saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"
 reactions:
   choose_emoji: "選擇表情符號"
   customize_description: "點選下方任一個心情回應，然後選擇要替換的表情符號。"
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: "已儲存"
   size: "大小"
 switcher:
-  message_in_conversation: "於 %{conversation}"
+  created_by: "由 %{author} 建立"
+  find_in_this_channel: "在此頻道中尋找"
+  find_in_this_chat: "在此聊天中尋找"
   group_channels: "頻道"
   group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
   group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
-  group_chats: "聊天"
-  group_messages: "訊息"
+  group_files: "檔案"
+  group_group_chats: "群組聊天"
   group_people: "人員"
+  group_recent_messages: "最近的訊息"
+  group_suggestions: "建議"
+  hint_all_results: "按 {key} 以檢視所有結果"
   hint_close: "Esc 關閉"
   hint_open: "Enter 開啟"
   hint_select: "方向鍵選取"
-  placeholder: "跳至聊天、頻道、人員或訊息"
+  more_messages_for: "查看關於下列內容的其他訊息"
+  placeholder: "尋找人員、訊息、檔案等等"
   unknown_sender: "未知"
 team_page:
   loading: "正在載入成員..."

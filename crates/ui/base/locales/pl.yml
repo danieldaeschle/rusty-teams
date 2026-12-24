@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
   personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
   personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
+search_page:
+  all: "Wszystkie"
+  channel: "Kanał"
+  clear_all: "Wyczyść wszystko"
+  in: "W"
+  messages: "Wiadomości"
+  more_channels: "Więcej kanałów"
+  more_files: "Więcej plików"
+  more_group_chats: "Więcej czatów grupowych"
+  more_messages: "Więcej wiadomości"
+  more_people: "Więcej osób"
+  no_results: "Nie można odnaleźć żadnych wyników dla zapytania „%{term}”."
+  person: "Osoba"
+  type: "Typ"
 settings:
   search:
     no_results: Nie znaleziono ustawień
@@ -844,7 +858,11 @@ calls:
     show_as_tentative: Wstępnie
     show_as_busy: Zajęty
     show_as_out_of_office: Poza biurem
+    edit_title: "Edytuj spotkanie"
+    send_update: "Wyślij aktualizację"
     err_read_only: "W trybie tylko do odczytu nie można planować spotkań."
+    err_edit_read_only: "W trybie tylko do odczytu nie można edytować spotkań."
+    err_edit_outdated: "To spotkanie zmieniono w innym miejscu albo nie udało się odczytać go w całości. Otwórz je ponownie lub zmień szczegóły i osoby w Outlooku."
     err_title: "Dodaj tytuł."
     err_date: "Wybierz datę."
     err_start: "Taka godzina rozpoczęcia nie istnieje."
@@ -1115,6 +1133,7 @@ calls:
     only_while_sharing: "Tylko gdy ktoś udostępnia"
 calendar:
   peek:
+    edit: "Edytuj"
     all_day: Cały dzień
     teams_meeting: Spotkanie w aplikacji Microsoft Teams
     google_meet: Google Meet
@@ -1584,6 +1603,7 @@ shortcuts:
     go_to_compose_box: "Przejdź do pola tworzenia wiadomości"
     go_to_next_unread_conversation: "Przejdź do następnej nieprzeczytanej rozmowy"
     go_to_previous_unread_conversation: "Przejdź do poprzedniej nieprzeczytanej rozmowy"
+    go_to_search: "Przejdź do wyszukiwania"
     hang_up_or_leave: "Rozłącz lub opuść"
     heading_1: "Nagłówek 1"
     heading_2: "Nagłówek 2"
@@ -2675,6 +2695,7 @@ profile_card:
 quick_view:
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
+  saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
 reactions:
   choose_emoji: "Wybierz emoji"
   customize_description: "Kliknij reakcję poniżej, a potem wybierz emoji, które ją zastąpi."
@@ -2735,17 +2756,23 @@ shared_tab:
   saved: "Zapisano"
   size: "Rozmiar"
 switcher:
-  message_in_conversation: "w: %{conversation}"
+  created_by: "Utworzone przez %{author}"
+  find_in_this_channel: "Znajdź w tym kanale"
+  find_in_this_chat: "Znajdź w tym czacie"
   group_channels: "Kanały"
   group_chat_subtitle: "Czat grupowy, uczestnicy: %{count}"
   group_chat_with_member: "Czat grupowy, w którym jest %{name}, uczestnicy: %{count}"
-  group_chats: "Czaty"
-  group_messages: "Wiadomości"
+  group_files: "Pliki"
+  group_group_chats: "Czaty grupowe"
   group_people: "Osoby"
+  group_recent_messages: "Ostatnie wiadomości"
+  group_suggestions: "Sugestie"
+  hint_all_results: "Naciśnij klawisz {key}, aby wyświetlić wszystkie wyniki"
   hint_close: "Esc, aby zamknąć"
   hint_open: "Enter, aby otworzyć"
   hint_select: "Strzałki, aby wybrać"
-  placeholder: "Przejdź do czatu, kanału, osoby lub wiadomości"
+  more_messages_for: "Zobacz więcej wiadomości dla"
+  placeholder: "Wyszukaj osoby, wiadomości, pliki i nie tylko"
   unknown_sender: "Nieznany"
 team_page:
   loading: "Wczytywanie członków..."

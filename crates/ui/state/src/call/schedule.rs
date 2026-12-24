@@ -1,3 +1,6 @@
+use std::future::Future;
+use std::sync::Arc;
+
 use chatsvc::{Attendee, CalendarEvent, EventOptions, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{
     DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset as _, TimeZone, Timelike, Utc,
@@ -7,6 +10,7 @@ use graph::MeetingRoom;
 use tokio::sync::oneshot;
 
 use super::agenda::demo_join_url;
+use super::launcher::CallLauncher;
 use crate::app_state::AppState;
 use crate::runtime;
 
@@ -158,10 +162,14 @@ fn timed(
     date: NaiveDate,
     zone: &impl TimeZone,
     time_zone_name: Option<&str>,
+    start: Option<DateTime<Utc>>,
+    end: Option<DateTime<Utc>>,
 ) -> Result<EventTimes, String> {
-    let start = utc_of(zone, date, values.start)
+    let start = start
+        .or_else(|| utc_of(zone, date, values.start))
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
-    let end = utc_of(zone, date, values.end)
+    let end = end
+        .or_else(|| utc_of(zone, date, values.end))
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
     if end <= start {
         return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
@@ -198,6 +206,17 @@ pub fn draft_from_form(
     zone: &impl TimeZone,
     time_zone_name: Option<String>,
 ) -> Result<MeetingDraft, String> {
+    draft_with_times(values, zone, time_zone_name, None, None)
+}
+
+/// `start` and `end` replace what the form's times would give.
+pub(super) fn draft_with_times(
+    values: FormValues,
+    zone: &impl TimeZone,
+    time_zone_name: Option<String>,
+    start: Option<DateTime<Utc>>,
+    end: Option<DateTime<Utc>>,
+) -> Result<MeetingDraft, String> {
     let subject = values.subject.trim();
     if subject.is_empty() {
         return Err(app_base::ui_locale::tr("calls.meeting.err_title"));
@@ -208,7 +227,7 @@ pub fn draft_from_form(
     let times = if values.options.all_day {
         all_day_times(date)
     } else {
-        timed(&values, date, zone, time_zone_name.as_deref())?
+        timed(&values, date, zone, time_zone_name.as_deref(), start, end)?
     };
     let optional_people = only_optional(values.optional_people, &values.people);
     Ok(MeetingDraft {
@@ -347,39 +366,60 @@ impl AppState {
             let _ = sender.send(Ok(()));
             return receiver;
         }
+        let accounts = store::load_calendar_accounts(&self.store);
+        let (teams_account, store) = (self.account.clone(), self.store.clone());
+        self.spawn_calendar_write(
+            "calls.meeting.err_read_only",
+            move |launcher| async move {
+                super::meeting_create::create_across_targets(
+                    launcher,
+                    draft,
+                    accounts,
+                    teams_account,
+                    store,
+                )
+                .await
+                .map(|created| created.warning)
+            },
+            cx,
+        )
+    }
+
+    /// Runs a calendar write for a signed-in, writable account (`read_only_key` names the locale
+    /// message for read-only mode) and reloads the calendar after it. `write` may answer with a
+    /// warning to show.
+    pub(super) fn spawn_calendar_write<Write, Done>(
+        &mut self,
+        read_only_key: &str,
+        write: Write,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>>
+    where
+        Write: FnOnce(Arc<CallLauncher>) -> Done,
+        Done: Future<Output = Result<Option<String>, String>> + Send + 'static,
+    {
+        let (sender, receiver) = oneshot::channel();
         if self.mode.read_only {
-            let _ = sender.send(Err(app_base::ui_locale::tr("calls.meeting.err_read_only")));
+            let _ = sender.send(Err(app_base::ui_locale::tr(read_only_key)));
             return receiver;
         }
         let Some(launcher) = self.call_launcher.clone() else {
             let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
             return receiver;
         };
-        let accounts = store::load_calendar_accounts(&self.store);
-        let (teams_account, store) = (self.account.clone(), self.store.clone());
-        let created = runtime::spawn(async move {
-            super::meeting_create::create_across_targets(
-                launcher,
-                draft,
-                accounts,
-                teams_account,
-                store,
-            )
-            .await
-        });
+        let written = runtime::spawn(write(launcher));
         cx.spawn(async move |this, cx| {
-            let outcome = created
+            let outcome = written
                 .await
                 .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")));
-            if let Ok(created) = &outcome {
-                this.update(cx, |state, cx| {
-                    state.refresh_calendar(cx);
-                    if let Some(warning) = &created.warning {
-                        state.raise_notice(warning.clone(), None, cx);
-                    }
-                })
-                .ok();
-            }
+            // Also after an error: a write can go through although its answer got lost.
+            this.update(cx, |state, cx| {
+                state.refresh_calendar(cx);
+                if let Ok(Some(warning)) = &outcome {
+                    state.raise_notice(warning.clone(), None, cx);
+                }
+            })
+            .ok();
             let _ = sender.send(outcome.map(|_| ()));
         })
         .detach();
