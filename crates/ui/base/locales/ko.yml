@@ -881,6 +881,7 @@ calls:
     rooms_none: "회의실이 없습니다. 위치를 직접 입력할 수 있습니다."
     room_available: "사용 가능"
     room_unavailable: "사용할 수 없음"
+    you_unavailable: "시간이 안 됩니다"
     rooms_series_hint: "가용성은 첫 번째 모임 기준입니다. 종료 날짜가 없는 되풀이 모임은 회의실에서 거절할 수 있습니다."
     rooms_not_booked: "모임을 만들었지만 Outlook 일정에 저장되지 않아 회의실이 예약되지 않았을 수 있습니다. %{url}"
     optional_people: "선택적 참석자"

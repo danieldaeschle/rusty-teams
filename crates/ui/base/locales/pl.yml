@@ -881,6 +881,7 @@ calls:
     rooms_none: "Nie znaleziono sal. Nadal możesz wpisać lokalizację."
     room_available: "Dostępna"
     room_unavailable: "Niedostępna"
+    you_unavailable: "Jesteś niedostępny(-a)"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
     optional_people: "Uczestnicy opcjonalni"

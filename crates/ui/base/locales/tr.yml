@@ -881,6 +881,7 @@ calls:
     rooms_none: "Oda bulunamadı. Yine de bir konum yazabilirsiniz."
     room_available: "Uygun"
     room_unavailable: "Uygun değil"
+    you_unavailable: "Uygun değilsiniz"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
     optional_people: "İsteğe bağlı katılımcılar"

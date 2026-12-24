@@ -881,6 +881,7 @@ calls:
     rooms_none: "No rooms found. You can still type a location."
     room_available: "Available"
     room_unavailable: "Unavailable"
+    you_unavailable: "You are unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
     optional_people: "Optional attendees"

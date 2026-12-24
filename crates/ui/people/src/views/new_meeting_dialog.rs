@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
-use super::scheduler::{Scheduler, TimeChanged};
+use super::scheduler::{DAY_VIEW_WIDTH, Scheduler, TimeChanged};
 use crate::app_state::AppState;
 use crate::call::scheduler::{LaneKind, LaneOwner};
 use crate::call::{
@@ -29,6 +29,9 @@ use crate::theme;
 pub const NEW_MEETING_SEND_TAG: &str = "new-meeting/send";
 const DIALOG_WIDTH: f32 = 520.;
 const SCHEDULER_WIDTH: f32 = 980.;
+const DAY_GAP: f32 = 24.;
+/// What stays free beside a dialog.
+const DIALOG_MARGIN: f32 = 32.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
 pub const DATE_FORMAT: &str = "%a, %b %-d, %Y";
@@ -74,7 +77,9 @@ struct MeetingForm {
     options: EventOptions,
     /// Only Outlook has categories.
     saves_to_outlook: bool,
-    scheduler: Option<Entity<Scheduler>>,
+    /// The own day beside the form, or in place of it everybody's.
+    scheduler: Entity<Scheduler>,
+    scheduler_open: bool,
     error: Option<String>,
     sending: bool,
     _subscriptions: Vec<Subscription>,
@@ -129,7 +134,7 @@ impl MeetingForm {
             .any(|target| target.provider == store::CalendarProvider::Outlook);
         let room_state = state.clone();
         let room = cx.new(|cx| RoomField::new(room_state, window, cx));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&date, |form: &mut Self, _, _: &DatePickerEvent, cx| {
                 form.check_rooms(cx)
             }),
@@ -155,6 +160,16 @@ impl MeetingForm {
                 cx.notify();
             }),
         ];
+        let scheduler = {
+            let (state, date) = (state.clone(), date.clone());
+            let (start, end) = (start.clone(), end.clone());
+            cx.new(|cx| Scheduler::new(state, date, start, end, Vec::new(), None, cx))
+        };
+        subscriptions.push(
+            cx.subscribe(&scheduler, |form: &mut Self, _, _: &TimeChanged, cx| {
+                form.check_rooms(cx)
+            }),
+        );
         let form = MeetingForm {
             state,
             title,
@@ -176,7 +191,8 @@ impl MeetingForm {
                 ..EventOptions::default()
             },
             saves_to_outlook,
-            scheduler: None,
+            scheduler,
+            scheduler_open: false,
             error: None,
             sending: false,
             _subscriptions: subscriptions,
@@ -202,6 +218,8 @@ impl MeetingForm {
     /// The typed times stay and mean another moment, as in Teams.
     fn set_zone(&mut self, zone: Option<TimeZoneChoice>, cx: &mut Context<Self>) {
         self.zone = zone;
+        self.scheduler
+            .update(cx, |scheduler, cx| scheduler.set_zone(zone, cx));
         self.check_rooms(cx);
         cx.notify();
     }
@@ -216,10 +234,9 @@ impl MeetingForm {
             room.set_people(people, cx);
             room.set_window(window, cx);
         });
-        if let Some(scheduler) = &self.scheduler {
-            let owners = self.lane_owners(cx);
-            scheduler.update(cx, |scheduler, cx| scheduler.set_owners(owners, cx));
-        }
+        let owners = self.lane_owners(cx);
+        self.scheduler
+            .update(cx, |scheduler, cx| scheduler.set_owners(owners, cx));
     }
 
     /// Everybody whose day the Scheduler shows, the user first.
@@ -245,23 +262,17 @@ impl MeetingForm {
             .collect()
     }
 
-    fn open_scheduler(&mut self, cx: &mut Context<Self>) {
-        let owners = self.lane_owners(cx);
-        let (state, date) = (self.state.clone(), self.date.clone());
-        let (start, end) = (self.start.clone(), self.end.clone());
-        let zone = self.zone;
-        let scheduler = cx.new(|cx| Scheduler::new(state, date, start, end, owners, zone, cx));
-        self._subscriptions
-            .push(cx.subscribe(&scheduler, |form, _, _: &TimeChanged, cx| {
-                form.check_rooms(cx)
-            }));
-        self.scheduler = Some(scheduler);
+    fn set_scheduler_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.scheduler_open = open;
+        self.scheduler
+            .update(cx, |scheduler, cx| scheduler.set_as_day(!open, cx));
         cx.notify();
     }
 
-    fn close_scheduler(&mut self, cx: &mut Context<Self>) {
-        self.scheduler = None;
-        cx.notify();
+    /// Whether the own day has room beside the form. A whole day has no time to show there.
+    fn shows_day(&self, window: &Window) -> bool {
+        let wanted = DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH + 2. * DIALOG_MARGIN;
+        !self.options.all_day && f32::from(window.viewport_size().width) >= wanted
     }
 
     fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
@@ -476,15 +487,16 @@ fn repeat_label(repeat: Repeat) -> String {
 }
 
 impl Render for MeetingForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(scheduler) = self.scheduler.clone() {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.scheduler_open {
+            let scheduler = self.scheduler.clone();
             return v_flex().gap(px(FIELD_GAP)).child(scheduler).child(
                 h_flex().child(
                     Button::new("meeting-scheduler-back")
                         .debug_selector(|| SCHEDULER_TAG.into())
                         .icon(IconName::ArrowLeft)
                         .label(tr("calls.meeting.back_to_form"))
-                        .on_click(cx.listener(|form, _, _, cx| form.close_scheduler(cx))),
+                        .on_click(cx.listener(|form, _, _, cx| form.set_scheduler_open(false, cx))),
                 ),
             );
         }
@@ -661,7 +673,10 @@ impl Render for MeetingForm {
                 .border_color(theme::border())
                 .child(people.clone())
         };
-        v_flex()
+        let day = self.shows_day(window).then(|| self.scheduler.clone());
+        let fields = v_flex()
+            .flex_1()
+            .min_w_0()
             .debug_selector(|| "new-meeting".into())
             .gap(px(FIELD_GAP))
             .child(labeled(
@@ -734,7 +749,9 @@ impl Render for MeetingForm {
                                 .small()
                                 .icon(IconName::CalendarClock)
                                 .label(tr("calls.meeting.scheduler"))
-                                .on_click(cx.listener(|form, _, _, cx| form.open_scheduler(cx))),
+                                .on_click(
+                                    cx.listener(|form, _, _, cx| form.set_scheduler_open(true, cx)),
+                                ),
                         )
                         // An edit keeps the zone of the meeting.
                         .when(!editing, |row| row.child(zone_button)),
@@ -801,7 +818,12 @@ impl Render for MeetingForm {
                         .text_color(theme::red_soft())
                         .child(error),
                 )
-            })
+            });
+        h_flex()
+            .items_start()
+            .gap(px(DAY_GAP))
+            .child(fields)
+            .children(day)
     }
 }
 
@@ -942,6 +964,9 @@ fn open_meeting_form(
                 form.optional
                     .update(cx, |people, cx| people.set_chips(optional, cx));
             }
+            let (start, end) = (edit.original_start, edit.original_end);
+            form.scheduler
+                .update(cx, |scheduler, _| scheduler.set_edited(start, end));
             form.edit = Some(edit);
         }
         form
@@ -952,7 +977,7 @@ fn open_meeting_form(
     }
     let first_field = form.read(cx).title.clone();
     let opened = form.clone();
-    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
         // Closing would not stop the update, and its error would have no place to show.
@@ -989,8 +1014,10 @@ fn open_meeting_form(
             } else {
                 tr("calls.meeting.new_title")
             })
-            .w(px(if form.read(cx).scheduler.is_some() {
+            .w(px(if form.read(cx).scheduler_open {
                 SCHEDULER_WIDTH
+            } else if form.read(cx).shows_day(window) {
+                DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH
             } else {
                 DIALOG_WIDTH
             }))
@@ -1099,6 +1126,28 @@ mod tests {
         assert!(visual.debug_bounds(SCHEDULER_NEXT_TAG).is_some());
         click(&mut visual, SCHEDULER_TAG);
         assert!(visual.debug_bounds(SCHEDULER_BLOCK_TAG).is_none(), "back");
+    }
+
+    #[gpui_kit::test]
+    fn the_day_beside_the_form_moves_the_meeting(cx: &mut TestAppContext) {
+        use crate::views::scheduler::{DAY_BLOCK_TAG, DAY_VIEW_TAG};
+        use gpui_kit::{MouseButton, point, px, size};
+        let (mut visual, form) = open(cx);
+        visual.simulate_resize(size(px(1200.), px(900.)));
+        let block = visual.debug_bounds(DAY_BLOCK_TAG).expect("block");
+        let later = block.center() + point(px(0.), px(44.));
+        visual.simulate_mouse_down(block.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(later, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(later, MouseButton::Left, Modifiers::default());
+        let start = form.read_with(&visual, |form, cx| form.start.read(cx).time());
+        assert_eq!(start.format("%H:%M").to_string(), "13:00");
+
+        visual.simulate_resize(size(px(700.), px(900.)));
+        assert!(visual.debug_bounds(DAY_VIEW_TAG).is_none(), "no room");
+        visual.simulate_resize(size(px(1200.), px(900.)));
+        assert!(visual.debug_bounds(DAY_VIEW_TAG).is_some());
+        click(&mut visual, ALL_DAY_TAG);
+        assert!(visual.debug_bounds(DAY_VIEW_TAG).is_none(), "all day");
     }
 
     #[gpui_kit::test]

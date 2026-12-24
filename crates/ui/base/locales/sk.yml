@@ -881,6 +881,7 @@ calls:
     rooms_none: "Nenašli sa žiadne miestnosti. Miesto môžete stále zadať."
     room_available: "Dostupná"
     room_unavailable: "Nedostupná"
+    you_unavailable: "Nie ste k dispozícii"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
     rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
     optional_people: "Voliteľní účastníci"

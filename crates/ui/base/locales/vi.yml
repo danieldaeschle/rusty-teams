@@ -881,6 +881,7 @@ calls:
     rooms_none: "Không tìm thấy phòng nào. Bạn vẫn có thể nhập địa điểm."
     room_available: "Còn trống"
     room_unavailable: "Không khả dụng"
+    you_unavailable: "Bạn không rảnh"
     rooms_series_hint: "Tình trạng phòng áp dụng cho cuộc họp đầu tiên. Phòng có thể từ chối chuỗi không có ngày kết thúc."
     rooms_not_booked: "Đã tạo cuộc họp, nhưng không có lịch Outlook nào lưu nó nên phòng có thể chưa được đặt. %{url}"
     optional_people: "Người tham dự tùy chọn"

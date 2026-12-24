@@ -881,6 +881,7 @@ calls:
     rooms_none: "Keine Räume gefunden. Sie können trotzdem einen Ort eingeben."
     room_available: "Verfügbar"
     room_unavailable: "Nicht verfügbar"
+    you_unavailable: "Sie sind nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     optional_people: "Optionale Teilnehmer"

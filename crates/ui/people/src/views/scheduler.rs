@@ -1,4 +1,5 @@
-//! Teams' Scheduler: everybody's day side by side, with the meeting as a block to drag.
+//! Teams' Scheduler: everybody's day side by side, with the meeting as a block to drag. Beside the
+//! form it shows the own day only, from top to bottom.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,6 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::time_field::{TimeField, TimeFieldState};
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::new_meeting_dialog::{DATE_FIELD_WIDTH, TIME_FIELD_WIDTH, labeled};
@@ -35,6 +37,16 @@ const SNAP_MINUTES: i64 = 15;
 /// Suggested times are within these hours.
 const WORK_HOURS: (u32, u32) = (8, 18);
 const FIRST_SHOWN_MINUTE: i64 = 7 * 60 + 30;
+/// The day beside the form.
+pub const DAY_VIEW_WIDTH: f32 = 250.;
+const DAY_VIEW_HEIGHT: f32 = 460.;
+const DAY_HOUR_HEIGHT: f32 = 44.;
+const DAY_LABEL_WIDTH: f32 = 52.;
+const DAY_PEOPLE_HEIGHT: f32 = 108.;
+/// Shorter entries have no room for text.
+const DAY_TEXT_MINUTES: i64 = 20;
+pub const DAY_VIEW_TAG: &str = "scheduler/day";
+pub const DAY_BLOCK_TAG: &str = "scheduler/day/block";
 pub const SCHEDULER_BLOCK_TAG: &str = "scheduler/block";
 pub const SCHEDULER_NEXT_TAG: &str = "scheduler/next-suggestion";
 
@@ -105,6 +117,10 @@ fn x_of(minute: i64) -> f32 {
     minute as f32 / 60. * HOUR_WIDTH
 }
 
+fn y_of(minute: i64) -> f32 {
+    minute as f32 / 60. * DAY_HOUR_HEIGHT
+}
+
 /// The block moved: the rooms have to be asked for its new time.
 pub struct TimeChanged;
 
@@ -117,10 +133,15 @@ pub struct Scheduler {
     /// The zone the times of the form are in, `None` for the one of the computer.
     zone: Option<TimeZoneChoice>,
     lanes: Vec<Lane>,
-    loaded_for: Option<(NaiveDate, Vec<LaneOwner>)>,
+    loaded_for: Option<(DateTime<Utc>, Vec<LaneOwner>)>,
+    /// Only the own day, beside the form.
+    as_day: bool,
+    /// The meeting being edited. It must not make its own time look taken.
+    edited: Option<(DateTime<Utc>, DateTime<Utc>)>,
     drag: Option<Drag>,
     timeline: Rc<Cell<Option<Bounds<Pixels>>>>,
     scroll: ScrollHandle,
+    day_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,13 +176,34 @@ impl Scheduler {
             zone,
             lanes: Vec::new(),
             loaded_for: None,
+            as_day: true,
+            edited: None,
             drag: None,
             timeline: Rc::default(),
             scroll,
+            day_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
+        let shown = (this.block(cx).start - 60).max(0);
+        this.day_scroll.set_offset(point(px(0.), px(-y_of(shown))));
         this.load(cx);
         this
+    }
+
+    pub fn set_as_day(&mut self, as_day: bool, cx: &mut Context<Self>) {
+        self.as_day = as_day;
+        self.drag = None;
+        cx.notify();
+    }
+
+    pub fn set_edited(&mut self, start: DateTime<Utc>, end: DateTime<Utc>) {
+        self.edited = Some((start, end));
+    }
+
+    pub fn set_zone(&mut self, zone: Option<TimeZoneChoice>, cx: &mut Context<Self>) {
+        self.zone = zone;
+        self.load(cx);
+        cx.notify();
     }
 
     pub fn set_owners(&mut self, owners: Vec<LaneOwner>, cx: &mut Context<Self>) {
@@ -182,17 +224,17 @@ impl Scheduler {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let Some((date, midnight)) = self.day(cx) else {
+        let Some((_, midnight)) = self.day(cx) else {
             return;
         };
-        let wanted = (date, self.owners.clone());
+        let wanted = (midnight, self.owners.clone());
         if self.loaded_for.as_ref() == Some(&wanted) {
             return;
         }
         self.lanes.retain(|lane| {
             self.loaded_for
                 .as_ref()
-                .is_some_and(|(day, _)| *day == date)
+                .is_some_and(|(day, _)| *day == midnight)
                 && self.owners.contains(&lane.owner)
         });
         self.loaded_for = Some(wanted.clone());
@@ -202,11 +244,16 @@ impl Scheduler {
             midnight + Duration::minutes(DAY_MINUTES),
         );
         cx.spawn(async move |this, cx| {
-            let Ok(lanes) = answer.await else {
+            let Ok(mut lanes) = answer.await else {
                 return;
             };
             this.update(cx, |this, cx| {
                 if this.loaded_for.as_ref() == Some(&wanted) {
+                    for lane in &mut lanes {
+                        if let Some(busy) = &mut lane.busy {
+                            busy.retain(|entry| this.edited != Some((entry.start, entry.end)));
+                        }
+                    }
                     this.lanes = lanes;
                     cx.notify();
                 }
@@ -237,6 +284,10 @@ impl Scheduler {
 
     fn minute_at(&self, position: Point<Pixels>) -> Option<i64> {
         let bounds = self.timeline.get()?;
+        if self.as_day {
+            let below = f32::from(position.y - bounds.top());
+            return Some((below / DAY_HOUR_HEIGHT * 60.).round() as i64);
+        }
         Some((f32::from(position.x - bounds.left()) / HOUR_WIDTH * 60.).round() as i64)
     }
 
@@ -382,28 +433,168 @@ impl Scheduler {
                         let free = lane
                             .zip(window)
                             .and_then(|(lane, (start, end))| lane.is_free(start, end));
-                        name_cell(LANE_HEIGHT)
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(div().min_w_0().truncate().child(owner.invitee.name.clone()))
-                            .children(free.map(|free| {
-                                div()
-                                    .flex_none()
-                                    .text_size(theme::text_caption())
-                                    .text_color(if free {
-                                        theme::green()
-                                    } else {
-                                        theme::red_soft()
-                                    })
-                                    .child(tr(if free {
-                                        "calls.meeting.room_available"
-                                    } else {
-                                        "calls.meeting.room_unavailable"
-                                    }))
-                            }))
+                        availability_row(owner, free)
                     }
                 }
             }))
+    }
+
+    /// Lets the mouse move and resize the block on `timeline`.
+    fn draggable(&self, timeline: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        timeline
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let Some(minute) = this.minute_at(event.position) else {
+                        return;
+                    };
+                    let block = this.block(cx);
+                    let drag = block.grabbed(minute);
+                    this.drag = Some(drag);
+                    this.set_block(block.dragged(drag, minute), window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.drag = None;
+                }
+                let Some((drag, minute)) = this.drag.zip(this.minute_at(event.position)) else {
+                    return;
+                };
+                let block = this.block(cx);
+                let moved = block.dragged(drag, minute);
+                if moved != block {
+                    this.set_block(moved, window, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.drag = None),
+            )
+    }
+
+    /// The subject of an own entry, when the calendar of the app has it.
+    fn subject_of(&self, entry: &BusyTime, cx: &App) -> Option<String> {
+        let state = self.state.read(cx);
+        let mut events = state
+            .calendar_events
+            .iter()
+            .chain(&state.grid_events.events);
+        events
+            .find(|event| !event.cancelled && (event.start, event.end) == (entry.start, entry.end))
+            .map(|event| event.subject.clone())
+    }
+
+    fn day_view(&self, cx: &mut Context<Self>) -> Div {
+        let Some((date, midnight)) = self.day(cx) else {
+            return div();
+        };
+        let block = self.block(cx);
+        let at = |minute: i64| midnight + Duration::minutes(minute);
+        let is_free = |lane: &Lane| lane.is_free(at(block.start), at(block.end));
+        // The user is the first owner.
+        let own = self.owners.first();
+        let mine = self.lanes.iter().find(|lane| Some(&lane.owner) == own);
+        let taken = mine.and_then(is_free) == Some(false);
+        let entries: Vec<Div> = mine
+            .and_then(|lane| lane.busy.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let start = (entry.start - midnight).num_minutes().max(0);
+                let end = (entry.end - midnight).num_minutes().min(DAY_MINUTES);
+                (start < end).then(|| {
+                    let text = (end - start >= DAY_TEXT_MINUTES)
+                        .then(|| self.subject_of(entry, cx))
+                        .flatten();
+                    day_entry(start, end)
+                        .bg(entry_color(entry))
+                        .children(text.map(|text| div().truncate().child(text)))
+                })
+            })
+            .collect();
+        let label = |minute| crate::format::clock_label(&time_at(minute));
+        let color = if taken {
+            theme::red_soft()
+        } else {
+            theme::accent()
+        };
+        let measured = self.timeline.clone();
+        let hours = div()
+            .id("scheduler-day-timeline")
+            .relative()
+            .w_full()
+            .h(px(24. * DAY_HOUR_HEIGHT))
+            .cursor_pointer()
+            .child(
+                canvas(
+                    move |bounds, _, _| measured.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children((0..24).map(|hour| {
+                div()
+                    .absolute()
+                    .top(px(hour as f32 * DAY_HOUR_HEIGHT))
+                    .left_0()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(label(hour * 60))
+            }))
+            .children(entries)
+            .child(
+                day_entry(block.start, block.end)
+                    .debug_selector(|| DAY_BLOCK_TAG.into())
+                    .border_l_2()
+                    .border_color(color)
+                    .bg(color.opacity(0.3))
+                    .child(div().truncate().child(format!(
+                        "{} - {}",
+                        label(block.start),
+                        label(block.end)
+                    )))
+                    .when(taken, |shown| {
+                        shown.child(div().truncate().child(tr("calls.meeting.you_unavailable")))
+                    }),
+            );
+        let hours = self.draggable(hours, cx);
+        let people = self.owners.iter().skip(1).map(|owner| {
+            let lane = self.lanes.iter().find(|lane| lane.owner == *owner);
+            availability_row(owner, lane.and_then(is_free))
+        });
+        v_flex()
+            .debug_selector(|| DAY_VIEW_TAG.into())
+            .w(px(DAY_VIEW_WIDTH))
+            .flex_none()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(theme::text_label())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::format::weekday_date_year_label(date)),
+            )
+            .child(
+                div()
+                    .id("scheduler-day-scroll")
+                    .w_full()
+                    .h(px(DAY_VIEW_HEIGHT))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.day_scroll)
+                    .child(hours),
+            )
+            .child(
+                v_flex()
+                    .id("scheduler-day-people")
+                    .w_full()
+                    .max_h(px(DAY_PEOPLE_HEIGHT))
+                    .overflow_y_scroll()
+                    .children(people),
+            )
     }
 
     fn timeline(
@@ -480,36 +671,8 @@ impl Scheduler {
                     .border_x_2()
                     .border_color(theme::accent())
                     .bg(theme::accent().opacity(0.18)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    let Some(minute) = this.minute_at(event.position) else {
-                        return;
-                    };
-                    let block = this.block(cx);
-                    let drag = block.grabbed(minute);
-                    this.drag = Some(drag);
-                    this.set_block(block.dragged(drag, minute), window, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.drag = None;
-                }
-                let Some((drag, minute)) = this.drag.zip(this.minute_at(event.position)) else {
-                    return;
-                };
-                let block = this.block(cx);
-                let moved = block.dragged(drag, minute);
-                if moved != block {
-                    this.set_block(moved, window, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.drag = None),
             );
+        let grid = self.draggable(grid, cx);
         div()
             .id("scheduler-scroll")
             .flex_1()
@@ -542,6 +705,40 @@ fn name_cell(height: f32) -> Div {
         .items_center()
         .pr(px(12.))
         .text_size(theme::text_label())
+}
+
+/// Somebody's name and whether they are free at the time of the meeting, if that is known.
+fn availability_row(owner: &LaneOwner, free: Option<bool>) -> Div {
+    name_cell(LANE_HEIGHT)
+        .justify_between()
+        .gap(px(8.))
+        .child(div().min_w_0().truncate().child(owner.invitee.name.clone()))
+        .children(free.map(|free| {
+            let (color, text) = if free {
+                (theme::green(), "calls.meeting.room_available")
+            } else {
+                (theme::red_soft(), "calls.meeting.room_unavailable")
+            };
+            div()
+                .flex_none()
+                .text_size(theme::text_caption())
+                .text_color(color)
+                .child(tr(text))
+        }))
+}
+
+/// An entry of the day view.
+fn day_entry(start: i64, end: i64) -> Div {
+    v_flex()
+        .absolute()
+        .top(px(y_of(start)))
+        .h(px(y_of(end - start)))
+        .left(px(DAY_LABEL_WIDTH))
+        .right_0()
+        .px(px(6.))
+        .overflow_hidden()
+        .rounded(px(4.))
+        .text_size(theme::text_caption())
 }
 
 fn lane_ground(top: f32) -> Div {
@@ -591,6 +788,9 @@ fn entry_color(entry: &BusyTime) -> Hsla {
 
 impl Render for Scheduler {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.as_day {
+            return self.day_view(cx);
+        }
         let block = self.block(cx);
         let day = self.day(cx).map(|(_, midnight)| midnight);
         let meeting = day.map(|midnight| {

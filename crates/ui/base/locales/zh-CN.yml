@@ -881,6 +881,7 @@ calls:
     rooms_none: "未找到会议室。你仍可输入位置。"
     room_available: "可用"
     room_unavailable: "不可用"
+    you_unavailable: "你没有空"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
     optional_people: "可选与会者"
