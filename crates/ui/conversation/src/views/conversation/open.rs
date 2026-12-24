@@ -53,6 +53,7 @@ impl ConversationView {
         }
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
+        self.leave_reply_editor(cx);
         let next_conversation_id = selection.conversation_id().to_owned();
         self.composer.update(cx, |composer, cx| {
             composer.leave_conversation(&next_conversation_id, cx)
@@ -149,7 +150,7 @@ impl ConversationView {
         self.composer.update(cx, |composer, cx| {
             composer.set_conversation(&conversation_id, window, cx);
         });
-        self.sync_reply_composer(window, cx);
+        self.return_to_reply_editor(cx);
         if self.in_feed() {
             window.focus(&self.focus_handle, cx);
         } else if !self.draft_active {
@@ -218,6 +219,7 @@ impl ConversationView {
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
             self.stop_typing(cx);
+            self.leave_reply_editor(cx);
             self.draft_active = true;
             self.current = None;
             self.clear_pending();
