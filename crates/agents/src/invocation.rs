@@ -618,7 +618,9 @@ pub enum ProcessMark<'a> {
     /// that id runs (on Windows: a process whose parent had the id).
     SessionId(&'a str),
     /// Nothing: it is never killed, and the stop fails while a process has the id, or the group
-    /// of that id runs (on Windows: a process whose parent had the id).
+    /// of that id runs (on Windows: a process whose parent had the id). A stop on Windows that
+    /// found a process with the id also fails until Windows has started again: what that one
+    /// started was not seen.
     Unknown,
 }
 
@@ -2196,7 +2198,9 @@ mod tests {
         assert!(!child.wait().await.unwrap().success());
         // Gone.
         assert!(stop(ProcessMark::Identity(&identity)).await);
-        assert!(stop(ProcessMark::Unknown).await);
+        // On Windows the stop above that could not tell the process did not see what it had
+        // started, which could still run: only a restart of Windows confirms that one.
+        assert_eq!(stop(ProcessMark::Unknown).await, !cfg!(windows));
     }
 
     /// `kill` returns once the signal is sent: a saved process counts as stopped only once it has
