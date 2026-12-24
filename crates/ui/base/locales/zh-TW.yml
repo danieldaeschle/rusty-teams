@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: 清除工作地點
   build: "建置版本 %{build_id}"
 sidebar:
+  syncing: "正在同步 %{done}/%{total}"
   pinned: 已釘選
   quick_views: 快速檢視
   teams: 團隊

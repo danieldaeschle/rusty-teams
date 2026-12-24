@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: Limpar local de trabalho
   build: "Compilação %{build_id}"
 sidebar:
+  syncing: "Sincronizando %{done} de %{total}"
   pinned: Fixado
   quick_views: Acesso rápido
   teams: Equipes

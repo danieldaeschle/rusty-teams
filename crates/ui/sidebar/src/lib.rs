@@ -10,8 +10,8 @@ use app_base::{downloads, format, updater};
 use app_ui_kit::{appearance, emoticons, theme, window_corners};
 use app_widgets::{active_appearance, i18n};
 use state::{
-    activity, app_state, channel_menu, chat_actions, data, emoji, local_previews, notice, notify,
-    own_status, people, reaction_model, rows, settings_section, sidebar_model, team_admin,
+    activity, app_state, backend, channel_menu, chat_actions, data, emoji, local_previews, notice,
+    notify, own_status, people, reaction_model, rows, settings_section, sidebar_model, team_admin,
 };
 #[cfg(test)]
 use state::{demo, typing};

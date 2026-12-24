@@ -1,5 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme;
@@ -217,6 +218,11 @@ pub fn count_badge(count: u32, muted: bool) -> Div {
 }
 
 pub fn page_header(title: &str) -> Div {
+    page_header_with_note(title, None)
+}
+
+/// `note` stands next to the title and gives way first.
+pub fn page_header_with_note(title: &str, note: Option<AnyElement>) -> Div {
     div()
         .h(px(52.))
         .flex()
@@ -227,12 +233,21 @@ pub fn page_header(title: &str) -> Div {
         .pr(px(12.))
         .child(
             div()
+                .flex()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .items_baseline()
+                .gap(px(10.))
                 .text_size(px(16.))
                 .font_weight(FontWeight::BOLD)
-                .child(title.to_owned()),
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(note.is_some(), |title| title.flex_none())
+                        .truncate()
+                        .child(title.to_owned()),
+                )
+                .children(note),
         )
 }
 

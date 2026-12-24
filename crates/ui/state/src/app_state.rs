@@ -110,6 +110,7 @@ pub enum CalendarRequest {
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
+    SyncProgress,
     Activity,
     Selection,
     /// The channel already open was picked again in the sidebar: its posts show again.
@@ -552,6 +553,16 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
     }
 }
 
+/// `TEAMS_DEMO_SYNC=3/8` shows a sync that has read 3 of 8 chats.
+fn demo_sync_progress(demo: bool) -> Option<crate::backend::SyncProgress> {
+    let value = std::env::var("TEAMS_DEMO_SYNC").ok().filter(|_| demo)?;
+    let (done, total) = value.split_once('/')?;
+    Some(crate::backend::SyncProgress {
+        done: done.parse().ok()?,
+        total: total.parse().ok()?,
+    })
+}
+
 impl AppState {
     /// Emit [`AppEvent::Refresh`] and notify observers.
     ///
@@ -622,7 +633,7 @@ impl AppState {
             sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
-            sync_progress: None,
+            sync_progress: demo_sync_progress(mode.demo),
             mode,
             copilot_refused: false,
             directory: Directory::default(),
@@ -3178,12 +3189,7 @@ impl AppState {
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
-                let cleared = self.sync_progress.take().is_some();
                 if !first {
-                    if cleared {
-                        cx.emit(AppEvent::Status);
-                        cx.notify();
-                    }
                     return;
                 }
                 self.refresh_saved(cx);
@@ -3192,8 +3198,7 @@ impl AppState {
             BackendEvent::SyncProgress(progress) => {
                 if self.sync_progress != progress {
                     self.sync_progress = progress;
-                    cx.emit(AppEvent::Status);
-                    cx.notify();
+                    cx.emit(AppEvent::SyncProgress);
                 }
             }
             BackendEvent::SwitchToPersonal { account } => {

@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: مسح موقع العمل
   build: "الإصدار %{build_id}"
 sidebar:
+  syncing: "مزامنة %{done} من %{total}"
   pinned: مثبّتة
   quick_views: عروض سريعة
   teams: الفرق

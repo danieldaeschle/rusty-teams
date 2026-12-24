@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: Vymazať pracovisko
   build: "Zostavenie %{build_id}"
 sidebar:
+  syncing: "Synchronizácia %{done} z %{total}"
   pinned: Pripnuté
   quick_views: Rýchle zobrazenia
   teams: Teams

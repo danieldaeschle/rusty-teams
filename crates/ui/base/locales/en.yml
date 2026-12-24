@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: Clear work location
   build: "Build %{build_id}"
 sidebar:
+  syncing: "Syncing %{done} of %{total}"
   pinned: Pinned
   quick_views: Quick views
   teams: Teams

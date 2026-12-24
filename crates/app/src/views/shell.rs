@@ -1933,7 +1933,6 @@ impl Render for AppShell {
             .map(|banner| {
                 render_connection_banner(
                     banner,
-                    state.sync_progress.as_ref(),
                     rail_space(window_width),
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |state, cx| {
@@ -1955,17 +1954,6 @@ impl Render for AppShell {
                         this.state.update(cx, |state, cx| state.leave_guest_org(cx))
                     }),
                 )
-                .into_any_element()
-            })
-            .or_else(|| {
-                state
-                    .sync_progress
-                    .as_ref()
-                    .filter(|_| !self.splash.is_up())
-                    .map(|progress| {
-                        render_sync_progress_banner(progress, rail_space(window_width))
-                            .into_any_element()
-                    })
             });
         // With all notifications off the call card and the ringtone are gone, so the call is
         // still shown here, quietly: every ringing call, each with its own buttons.

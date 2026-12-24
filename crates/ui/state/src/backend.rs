@@ -104,20 +104,16 @@ enum Resync {
     Full,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How many chats a sync has read of those it reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncProgress {
-    pub phase: String,
     pub done: usize,
     pub total: usize,
 }
 
 impl SyncProgress {
-    pub fn percent(&self) -> u8 {
-        if self.total == 0 {
-            0
-        } else {
-            ((self.done.min(self.total) * 100) / self.total) as u8
-        }
+    pub fn share(self) -> f32 {
+        self.done.min(self.total) as f32 / self.total.max(1) as f32
     }
 }
 
@@ -142,6 +138,7 @@ pub enum BackendEvent {
         at: DateTime<Utc>,
         full: bool,
     },
+    /// `None` when the sync is over, also after an error or a stop.
     SyncProgress(Option<SyncProgress>),
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),

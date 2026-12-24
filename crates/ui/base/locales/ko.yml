@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: "작업 위치 삭제"
   build: "빌드 %{build_id}"
 sidebar:
+  syncing: "%{total}개 중 %{done}개 동기화"
   pinned: "고정됨"
   quick_views: "빨리 보기"
   teams: "팀"
