@@ -448,7 +448,7 @@ impl ReactionPicker {
             .hover(|cell| cell.bg(theme::popup_hover()))
             .map(|cell| {
                 let Some(emoji) = chatsvc::custom_emoji(&shown) else {
-                    return cell.child(emoticons::emoji_presentation(&shown));
+                    return cell.child(emoticons::picture(&shown, 20.));
                 };
                 let label = format!(":{}:", emoji.name);
                 let cell =
@@ -589,7 +589,7 @@ impl ReactionPicker {
             .cursor_pointer()
             .when(active, |tab| tab.bg(theme::popup_hover()))
             .hover(|tab| tab.bg(theme::popup_hover()))
-            .child(emoticons::emoji_presentation(glyph))
+            .child(emoticons::picture(glyph, 16.))
             .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
