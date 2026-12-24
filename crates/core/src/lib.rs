@@ -23,6 +23,7 @@ mod chat_send;
 mod chat_settings_sync;
 mod cloud_files;
 mod code_languages;
+mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod default_reactions;
@@ -136,8 +137,8 @@ pub use chatsvc::{
 };
 pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
 pub use chatsvc::{
-    CallDirection, CallLogEntry, CallOutcome, ChatApp, ForcedAvailability, ForcedKind,
-    ForwardResult, Gif, PinnedMessage, PostFollowState, PresenceStatus, SavedMessage,
+    CallDirection, CallLogEntry, CallOutcome, ChatApp, ComposeDraft, DraftList, ForcedAvailability,
+    ForcedKind, ForwardResult, Gif, PinnedMessage, PostFollowState, PresenceStatus, SavedMessage,
     ScheduledDraft, StatusNote, WindowDirection, WorkLocation, WorkLocationKind,
     WorkLocationSource,
 };
@@ -148,6 +149,7 @@ pub use chatsvc::{
     parse_language_settings, target_patch,
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
+pub use compose_drafts::{ComposeContent, compose_content, compose_draft_record};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,

@@ -4,6 +4,28 @@ use gpui_kit::Context;
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState};
+use crate::i18n::tr;
+use crate::notice::truncated;
+use crate::outgoing::Outgoing;
+
+const DRAFT_PREVIEW_CHARS: usize = 200;
+const IMAGE_ONLY_PREVIEW: &str = "composer.draft.image";
+
+pub fn draft_preview(outgoing: &Outgoing) -> String {
+    let text = outgoing
+        .text()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = Some(text)
+        .filter(|text| !text.is_empty())
+        .or_else(|| outgoing.subject.clone())
+        .or_else(|| outgoing.banner.as_ref().map(|banner| banner.title.clone()));
+    let Some(text) = text else {
+        return tr(IMAGE_ONLY_PREVIEW).to_owned();
+    };
+    truncated(&text, DRAFT_PREVIEW_CHARS)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalPreview {
@@ -35,6 +57,7 @@ impl AppState {
         previews: HashMap<String, LocalPreview>,
         cx: &mut Context<Self>,
     ) {
+        self.sync_local_drafts(cx);
         if previews != self.local_previews {
             self.local_previews = previews;
             cx.emit(AppEvent::LocalPreviews);

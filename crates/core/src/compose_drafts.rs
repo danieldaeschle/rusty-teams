@@ -1,0 +1,87 @@
+use chatsvc::{ComposeDraft, DraftList};
+use serde_json::Value;
+use store::{MessageImportance, MessageRecord};
+
+use crate::engine::SyncEngine;
+use crate::error::Result;
+use crate::mapping::message_record;
+use crate::mentions::{MentionInput, apply_mentions};
+use crate::native::graph_message;
+use crate::remote::Remote;
+use crate::teams_quote::{chatsvc_mention_html, message_properties};
+
+/// A draft as Teams stores it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposeContent {
+    pub html: String,
+    pub properties: Value,
+}
+
+/// `None` when a mention has no form Teams could read back.
+pub fn compose_content(
+    html: &str,
+    mentions: &[MentionInput],
+    importance: MessageImportance,
+) -> Option<ComposeContent> {
+    let (html, mentions) = apply_mentions(html, mentions);
+    let properties = message_properties(
+        None,
+        &mentions,
+        importance.stored(),
+        &Value::Array(Vec::new()),
+    )?;
+    Some(ComposeContent {
+        html: chatsvc_mention_html(&html, &mentions),
+        properties,
+    })
+}
+
+/// The draft as a message; `None` when it holds more than text and mentions (a picture, a file,
+/// a card, a quote, a subject), which the local draft would lose.
+pub fn compose_draft_record(draft: &ComposeDraft) -> Option<MessageRecord> {
+    let message = graph_message(&draft.inner_thread_id, draft.message.as_ref()?)?;
+    let record = message_record(&draft.inner_thread_id, &message)?;
+    let plain = matches!(record.attachments_json.trim(), "" | "[]")
+        && record.subject.as_deref().unwrap_or_default().is_empty()
+        && !record.body_html.contains("<img")
+        && !record.body_html.contains("<attachment");
+    plain.then_some(record)
+}
+
+impl<R: Remote> SyncEngine<R> {
+    pub async fn draft_list(&self) -> Result<DraftList> {
+        let mut drafts = self.remote.draft_list().await?;
+        drafts.scheduled.sort_by_key(|draft| draft.send_at);
+        Ok(drafts)
+    }
+
+    pub async fn save_compose_draft(
+        &self,
+        inner_thread_id: &str,
+        content: &ComposeContent,
+        client_message_id: &str,
+        draft_id: Option<&str>,
+    ) -> Result<()> {
+        let display_name = self.display_name().await?;
+        self.remote
+            .save_compose_draft(
+                inner_thread_id,
+                &content.html,
+                &content.properties,
+                &display_name,
+                client_message_id,
+                draft_id,
+            )
+            .await
+    }
+
+    pub async fn delete_compose_draft(&self, draft_id: &str) -> Result<()> {
+        self.remote.cancel_scheduled(draft_id).await
+    }
+
+    pub fn handle_draft_event(&self, event: &chatsvc::MessageEvent) {
+        if event.kind == chatsvc::EventKind::DraftsChanged {
+            let _ = self.events.send(crate::events::CoreEvent::DraftsChanged);
+        }
+    }
+}

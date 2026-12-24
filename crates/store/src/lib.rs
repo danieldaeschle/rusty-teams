@@ -7,6 +7,7 @@ mod calendar_accounts;
 mod calendar_cache;
 mod chats;
 mod discarded_uploads;
+mod draft_sync;
 mod drafts;
 mod error;
 mod external_people;
@@ -40,6 +41,7 @@ pub use calendar_accounts::{
 };
 pub use calendar_cache::CachedCalendarEvent;
 pub use discarded_uploads::DiscardedUpload;
+pub use draft_sync::DraftSync;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
 pub use keyring_lock::{keyring_lock, try_keyring_lock};

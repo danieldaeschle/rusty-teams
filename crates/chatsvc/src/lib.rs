@@ -96,7 +96,7 @@ pub use chat_settings::{
     NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };
 pub use conversations::{ConversationState, Conversations};
-pub use drafts::{ScheduledDraft, ScheduledDrafts};
+pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
 pub use forward::{ForwardResult, MAX_FORWARD_MESSAGES};
@@ -125,7 +125,7 @@ pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
     TopicProblem, topic_problem,
 };
-pub use messages::{ConversationRef, Messages};
+pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
     ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
     PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,

@@ -212,6 +212,7 @@ fn quick_event(event: &AppEvent) -> bool {
         event,
         AppEvent::Saved
             | AppEvent::LocalPreviews
+            | AppEvent::StoredDrafts
             | AppEvent::Sidebar
             | AppEvent::Directory
             | AppEvent::Messages(_)
