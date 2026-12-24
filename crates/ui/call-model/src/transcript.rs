@@ -1,33 +1,199 @@
-use std::time::Duration;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use calling::captions::CaptionIdSource;
 
 const RECENT_WINDOW: usize = 16;
+
+// A final result can capitalize names and sentence starts. Keep word
+// boundaries, apostrophes, hyphens and punctuation inside numbers significant.
+fn matches_caption_final(partial: &str, final_text: &str) -> bool {
+    fn unpunctuated(word: &str) -> &str {
+        word.trim_end_matches([',', '.', '?', '!', ':', ';', '…'])
+    }
+    let mut before = partial.split_whitespace().enumerate().peekable();
+    let mut after = final_text.split_whitespace();
+    while let Some((index, raw)) = before.next() {
+        let Some(final_word) = after.next() else {
+            return false;
+        };
+        let word = unpunctuated(raw);
+        let next = unpunctuated(final_word);
+        let same = word == next || {
+            let mut left = word.chars();
+            let mut right = next.chars();
+            let (Some(a), Some(b)) = (left.next(), right.next()) else {
+                return false;
+            };
+            a.is_lowercase()
+                && b.is_uppercase()
+                && a.to_lowercase().eq(b.to_lowercase())
+                && left.as_str() == right.as_str()
+        };
+        if !same {
+            // Only the last word may be unfinished. Require matching context
+            // before it so a lone "no" never absorbs "nothing".
+            return index > 0
+                && before.peek().is_none()
+                && next
+                    .strip_prefix(word)
+                    .is_some_and(|tail| completes_word(word, tail));
+        }
+    }
+    after.next().is_none() && partial.chars().any(char::is_alphanumeric)
+}
+
+fn completes_word(fragment: &str, tail: &str) -> bool {
+    !fragment.is_empty()
+        && fragment.chars().all(char::is_alphabetic)
+        && tail.starts_with(char::is_alphabetic)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptEntry {
     pub id: String,
+    pub(crate) id_source: CaptionIdSource,
     pub speaker: String,
     pub text: String,
     pub offset: Duration,
+    pub(crate) user_id: String,
+    pub(crate) is_final: Option<bool>,
+    pub(crate) updated: Instant,
+}
+
+impl TranscriptEntry {
+    fn same_speaker(&self, other: &Self) -> bool {
+        if !self.user_id.is_empty() || !other.user_id.is_empty() {
+            self.user_id == other.user_id
+        } else {
+            self.speaker == other.speaker
+        }
+    }
+
+    fn extends_partial(&self, next: &Self) -> bool {
+        if self.is_final != Some(false)
+            || self.id_source == CaptionIdSource::Utterance
+            || self.user_id.is_empty()
+            || next.updated.saturating_duration_since(self.updated) >= crate::model::CAPTION_SHOWN
+        {
+            return false;
+        }
+        if next.is_final == Some(true) && matches_caption_final(&self.text, &next.text) {
+            return true;
+        }
+        if next.id_source == CaptionIdSource::Utterance {
+            return false;
+        }
+        let results =
+            self.id_source == CaptionIdSource::Result && next.id_source == CaptionIdSource::Result;
+        if self.text == next.text && self.id != next.id {
+            // A growing phrase can be sent twice under successive result IDs.
+            // For a lone fragment require a quick repeat before it grows.
+            return results
+                && next.is_final == Some(false)
+                && (self.text.split_whitespace().nth(1).is_some()
+                    || (next.updated.saturating_duration_since(self.updated)
+                        < Duration::from_secs(1)
+                        && self.text.chars().nth(3).is_some()
+                        && self.text.chars().all(char::is_alphabetic)));
+        }
+        // A partial can run into the next sentence. The final closes only
+        // the first sentence; the following result starts with the remainder.
+        if results
+            && next.is_final == Some(true)
+            && let Some(sentence) = next.text.strip_suffix(['.', '!', '?'])
+            && sentence.chars().any(char::is_alphanumeric)
+            && self
+                .text
+                .strip_prefix(sentence)
+                .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+        {
+            return true;
+        }
+        next.text.strip_prefix(&self.text).is_some_and(|tail| {
+            // The final may complete a lone fragment without an intervening
+            // partial. In that case require a single word plus punctuation.
+            if results
+                && self.text.chars().nth(3).is_some()
+                && completes_word(&self.text, tail)
+                && (next.is_final == Some(false)
+                    || (next.is_final == Some(true)
+                        && tail
+                            .trim_end_matches(['.', '?', '!', '…'])
+                            .chars()
+                            .all(char::is_alphabetic)))
+            {
+                return true;
+            }
+            tail.is_empty()
+                || tail.starts_with(char::is_whitespace)
+                || tail.starts_with(|c: char| c.is_ascii_punctuation())
+                || self
+                    .text
+                    .rsplit_once(char::is_whitespace)
+                    .is_some_and(|(_, fragment)| completes_word(fragment, tail))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
     entries: Vec<TranscriptEntry>,
+    // A delayed result can still carry the ID replaced by the final caption.
+    superseded: VecDeque<(String, String)>,
 }
 
 impl Transcript {
-    pub fn note(&mut self, entry: TranscriptEntry) {
+    /// Return the row so the overlay and transcript update the same utterance.
+    pub(crate) fn note(&mut self, mut entry: TranscriptEntry) -> Option<(usize, &TranscriptEntry)> {
+        if entry.id_source == CaptionIdSource::Result
+            && self
+                .superseded
+                .iter()
+                .any(|(user, id)| user == &entry.user_id && id == &entry.id)
+        {
+            return None;
+        }
         let start = self.entries.len().saturating_sub(RECENT_WINDOW);
-        let known = self.entries[start..]
+        let recent = &self.entries[start..];
+        // Without an utterance/result ID the parser falls back to the user ID.
+        // That identifies a speaker, not every sentence they will say.
+        let known = recent
             .iter()
-            .rposition(|existing| existing.id == entry.id);
-        match known {
-            Some(position) => {
-                let existing = &mut self.entries[start + position];
-                existing.speaker = entry.speaker;
-                existing.text = entry.text;
+            .rposition(|old| {
+                entry.id_source != CaptionIdSource::Speaker
+                    && old.id_source == entry.id_source
+                    && old.id == entry.id
+                    && old.same_speaker(&entry)
+            })
+            .or_else(|| {
+                recent
+                    .iter()
+                    .rposition(|old| old.same_speaker(&entry))
+                    .filter(|&i| recent[i].extends_partial(&entry))
+            });
+        if let Some(position) = known {
+            let row = start + position;
+            let existing = &mut self.entries[row];
+            if existing.is_final == Some(true) && entry.is_final != Some(true) {
+                return None;
             }
-            None => self.entries.push(entry),
+            if existing.id_source == CaptionIdSource::Result
+                && (existing.id != entry.id || existing.id_source != entry.id_source)
+            {
+                if self.superseded.len() == RECENT_WINDOW {
+                    self.superseded.pop_front();
+                }
+                self.superseded
+                    .push_back((existing.user_id.clone(), existing.id.clone()));
+            }
+            entry.offset = existing.offset;
+            *existing = entry;
+            Some((row, existing))
+        } else {
+            let row = self.entries.len();
+            self.entries.push(entry);
+            Some((row, &self.entries[row]))
         }
     }
 
@@ -57,12 +223,39 @@ pub fn clock_label(offset: Duration) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn caption_punctuation_preserves_word_boundaries_and_numbers() {
+        assert!(matches_caption_final("Sì sì", "Sì, sì!"));
+        assert!(matches_caption_final("è vero", "È vero."));
+        assert!(matches_caption_final("hello hello", "Hello. Hello."));
+        assert!(matches_caption_final("sì sì va bene", "Sì! Sì? Va bene."));
+        assert!(!matches_caption_final("visit us", "Visit. US."));
+        assert!(matches_caption_final("visit paris", "Visit Paris."));
+        assert!(!matches_caption_final("visit paris", "Visit PARIS."));
+        assert!(matches_caption_final(
+            "yes we need ban",
+            "Yes, we need bananas today."
+        ));
+        assert!(!matches_caption_final("no", "nothing"));
+        assert!(!matches_caption_final("buy 10", "buy 100"));
+        assert!(!matches_caption_final("buy ban today", "buy bananas today"));
+        assert!(!matches_caption_final("visit us", "Visit US."));
+        assert!(!matches_caption_final("we're here", "were here."));
+        assert!(!matches_caption_final("1,200", "1200"));
+        assert!(!matches_caption_final("now here", "nowhere."));
+        assert!(!matches_caption_final("go", "go, go."));
+    }
+
     fn entry(id: &str, speaker: &str, text: &str, seconds: u64) -> TranscriptEntry {
         TranscriptEntry {
             id: id.into(),
+            id_source: CaptionIdSource::Result,
             speaker: speaker.into(),
             text: text.into(),
             offset: Duration::from_secs(seconds),
+            user_id: speaker.into(),
+            is_final: Some(false),
+            updated: Instant::now(),
         }
     }
 
@@ -72,6 +265,57 @@ mod tests {
         transcript.note(entry("b", "Bo Sample", "The build is green", 9));
         transcript.note(entry("c", "Ana Example", "Great, then we ship", 14));
         transcript
+    }
+
+    #[test]
+    fn caption_shortening_requires_a_complete_sentence_and_result_ids() {
+        let partial = entry("a", "Ana", "Plan ahead now", 1);
+        let mut next = entry("b", "Ana", "Plan.", 2);
+        assert!(!partial.extends_partial(&next));
+        next.is_final = Some(true);
+        for text in ["Plan", "Plan a.", "Plant.", "Plan,"] {
+            next.text = text.into();
+            assert!(!partial.extends_partial(&next));
+        }
+        next.text = "Plan.".into();
+        next.id_source = CaptionIdSource::Utterance;
+        assert!(!partial.extends_partial(&next));
+        let mut repeat = entry("b", "Ana", "Plan ahead now", 2);
+        repeat.is_final = None;
+        assert!(!partial.extends_partial(&repeat));
+        let first = entry("a", "Ana", "Plan", 1);
+        let mut later = entry("b", "Ana", "Plan", 2);
+        later.updated = first.updated + Duration::from_secs(1);
+        assert!(!first.extends_partial(&later));
+        assert!(!entry("a", "Ana", "no", 1).extends_partial(&entry("b", "Ana", "no", 2)));
+        assert!(!entry("a", "Ana", "no", 1).extends_partial(&entry("b", "Ana", "nothing", 2)));
+    }
+
+    #[test]
+    fn caption_single_fragment_cannot_absorb_a_different_phrase() {
+        let first = entry("a", "Ana", "Plan", 1);
+        let mut next = entry("b", "Ana", "Planet earth.", 2);
+        next.is_final = Some(true);
+        assert!(!first.extends_partial(&next));
+        next.text = "Planet.".into();
+        next.id_source = CaptionIdSource::Utterance;
+        assert!(!first.extends_partial(&next));
+        next.id_source = CaptionIdSource::Result;
+        next.updated = first.updated + crate::model::CAPTION_SHOWN;
+        assert!(!first.extends_partial(&next));
+    }
+
+    #[test]
+    fn caption_partial_can_finish_a_word_before_the_final_arrives() {
+        let mut transcript = Transcript::default();
+        transcript.note(entry("a", "Ana", "We need ban", 1));
+        transcript.note(entry("b", "Ana", "We need bananas", 2));
+        let mut last = entry("c", "Ana", "We need bananas.", 3);
+        last.is_final = Some(true);
+        transcript.note(last);
+        assert_eq!(transcript.entries.len(), 1);
+        assert_eq!(transcript.entries[0].text, "We need bananas.");
+        assert_eq!(transcript.entries[0].offset, Duration::from_secs(1));
     }
 
     #[test]
@@ -100,7 +344,9 @@ mod tests {
     fn an_old_id_far_back_is_a_new_entry() {
         let mut transcript = sample();
         for index in 0..RECENT_WINDOW {
-            transcript.note(entry(&format!("x{index}"), "Ana Example", "filler", 30));
+            let mut completed = entry(&format!("x{index}"), "Ana Example", "filler", 30);
+            completed.is_final = Some(true);
+            transcript.note(completed);
         }
         transcript.note(entry("a", "Ana Example", "again", 99));
         assert_eq!(transcript.filtered("").len(), 3 + RECENT_WINDOW + 1);
