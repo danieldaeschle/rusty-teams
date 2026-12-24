@@ -2259,6 +2259,7 @@ state:
   replies:
     count_one: "%{count} odpowiedź"
     count_other: "%{count} odpowiedzi"
+    last_reply: "Ostatnia odpowiedź %{time}"
     from_one: "%{count} odpowiedź od: %{people}"
     from_other: "%{count} odpowiedzi od: %{people}"
     two: "%{first} i %{second}"

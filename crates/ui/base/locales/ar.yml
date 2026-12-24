@@ -2259,6 +2259,7 @@ state:
   replies:
     count_one: "%{count} رد"
     count_other: "%{count} ردود"
+    last_reply: "آخر رد %{time}"
     from_one: "%{count} رد من %{people}"
     from_other: "%{count} ردود من %{people}"
     two: "%{first} و%{second}"

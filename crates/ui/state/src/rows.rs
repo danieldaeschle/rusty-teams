@@ -27,6 +27,7 @@ use crate::format;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
 use crate::render::{Block, layout_blocks, layout_message_blocks};
+use crate::sidebar_model::ChannelKind;
 use crate::translation::{TranslationContext, TranslationLine};
 
 const POST_VISIBLE_REPLIES: usize = 3;
@@ -373,12 +374,46 @@ pub struct PostRow {
 }
 
 /// What a Threads channel shows under a post instead of its replies.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ThreadSummary {
     pub reply_count: usize,
     /// Each person once, in the order of their first reply.
     pub repliers: Vec<Replier>,
     pub last_reply_at: Option<DateTime<Utc>>,
+    /// "3 replies".
+    pub count_label: String,
+    /// "Last reply 12:12"; none while there is no reply.
+    pub last_reply_label: Option<String>,
+}
+
+impl ThreadSummary {
+    /// A reply still on its way counts like a stored one, so the footer does not wait for it.
+    fn add_local_reply(&mut self, reply: &MessageRow) {
+        self.reply_count += 1;
+        self.count_label = replies_label(self.reply_count, &[]);
+        let known = self
+            .repliers
+            .iter()
+            .any(|known| match (&known.sender_id, &reply.sender_id) {
+                (Some(known), Some(sender)) => known == sender,
+                _ => {
+                    known.sender_id.is_none()
+                        && reply.sender_id.is_none()
+                        && known.name == reply.author
+                }
+            });
+        if !known {
+            self.repliers.push(Replier {
+                sender_id: reply.sender_id.clone(),
+                name: reply.author.clone(),
+            });
+        }
+        self.last_reply_at = Some(reply.created_at);
+        self.last_reply_label = Some(app_base::ui_locale::tr_with(
+            "state.replies.last_reply",
+            &[("time", &reply.time)],
+        ));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1197,7 +1232,7 @@ fn post_row(
 fn thread_summary_row(
     root: MessageRow,
     mut replies: Vec<&MessageRecord>,
-    _context: &RowContext,
+    context: &RowContext,
     _timeline: &CallTimeline,
 ) -> PostRow {
     // A call notice is not something a person wrote: it counts for nothing in the footer.
@@ -1219,11 +1254,23 @@ fn thread_summary_row(
             });
         }
     }
+    let last_reply_at = replies.last().map(|reply| reply.created_at);
+    let reply_count = replies.len();
     PostRow {
         summary: Some(ThreadSummary {
-            reply_count: replies.len(),
+            reply_count,
             repliers,
-            last_reply_at: replies.last().map(|reply| reply.created_at),
+            last_reply_at,
+            count_label: replies_label(reply_count, &[]),
+            last_reply_label: last_reply_at.map(|time| {
+                app_base::ui_locale::tr_with(
+                    "state.replies.last_reply",
+                    &[(
+                        "time",
+                        &format::post_time_label(time, context.today, context.offset),
+                    )],
+                )
+            }),
         }),
         ..PostRow::local(root)
     }
@@ -1365,11 +1412,20 @@ fn feed_rows(
     rows
 }
 
-pub fn place_local_rows(rows: &mut Vec<Row>, local: Vec<MessageRow>, order: ChannelPostOrder) {
+pub fn place_local_rows(
+    rows: &mut Vec<Row>,
+    local: Vec<MessageRow>,
+    order: ChannelPostOrder,
+    kind: ChannelKind,
+) {
     let newest_first = order == ChannelPostOrder::NewestFirst;
     for message in local {
         let Some(root_id) = message.reply_root.clone() else {
-            let row = Row::Post(Box::new(PostRow::local(message)));
+            let mut post = PostRow::local(message);
+            if kind == ChannelKind::Threads {
+                post.summary = Some(ThreadSummary::default());
+            }
+            let row = Row::Post(Box::new(post));
             if newest_first {
                 rows.insert(0, row);
             } else {
@@ -1381,6 +1437,16 @@ pub fn place_local_rows(rows: &mut Vec<Row>, local: Vec<MessageRow>, order: Chan
             .iter()
             .position(|row| matches!(row, Row::Post(post) if post.root.key == root_id));
         if let Some(position) = position {
+            if let Row::Post(post) = &mut rows[position]
+                && let Some(summary) = &mut post.summary
+            {
+                // A Threads post stays where it was written. A reply that is scheduled or failed is
+                // not a reply yet: the thread view shows it.
+                if message.delivery == Delivery::Sending {
+                    summary.add_local_reply(&message);
+                }
+                continue;
+            }
             let mut row = rows.remove(position);
             if let Row::Post(post) = &mut row {
                 post.replies.push(message);
@@ -2114,6 +2180,23 @@ mod tests {
         assert_eq!(summary.reply_count, 0);
         assert!(summary.repliers.is_empty());
         assert_eq!(summary.last_reply_at, None);
+        assert_eq!(summary.last_reply_label, None);
+    }
+
+    #[test]
+    fn the_footer_names_the_count_and_the_time_of_the_last_reply() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            reply_by("x1", "r1", "Ada", 9),
+            reply_by("x2", "r1", "Ben", 12),
+        ];
+        let rows = thread_channel_rows(&records, &context(), false);
+        let summary = summary_of(&rows[0]);
+        assert_eq!(summary.count_label, "2 replies");
+        assert_eq!(
+            summary.last_reply_label.as_deref(),
+            Some("Last reply Yesterday 12:00")
+        );
     }
 
     #[test]
@@ -2207,6 +2290,7 @@ mod tests {
             &mut rows,
             vec![pending_reply, pending_post],
             ChannelPostOrder::NewestFirst,
+            ChannelKind::Posts,
         );
         assert_eq!(keys(&rows), vec!["pending-2", "r2", "r1", LOAD_OLDER_KEY]);
         let replies: Vec<&str> = post_of(&rows[1])
@@ -2244,6 +2328,7 @@ mod tests {
             &mut rows,
             vec![pending_reply, pending_post],
             ChannelPostOrder::OldestFirst,
+            ChannelKind::Posts,
         );
         assert_eq!(keys(&rows), vec![LOAD_OLDER_KEY, "r1", "r2", "pending-2"]);
         let replies: Vec<&str> = post_of(&rows[2])
@@ -2252,6 +2337,69 @@ mod tests {
             .map(|reply| reply.key.as_str())
             .collect();
         assert_eq!(replies, vec!["pending-1"]);
+    }
+
+    #[test]
+    fn a_failed_local_reply_does_not_count_in_the_summary_of_a_threads_post() {
+        let records = vec![record("r1", None, 8, 6), reply_by("x1", "r1", "Ada", 9)];
+        let mut rows = thread_channel_rows(&records, &context(), false);
+        let mut failed = message_row(&record("pending-1", Some("r1"), 12, 6), &context());
+        failed.reply_root = Some("r1".into());
+        failed.delivery = Delivery::Failed("no network".into());
+        place_local_rows(
+            &mut rows,
+            vec![failed],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        assert_eq!(summary_of(&rows[0]).reply_count, 1);
+    }
+
+    #[test]
+    fn a_local_reply_counts_in_the_summary_of_a_threads_post_and_leaves_it_in_place() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            reply_by("x1", "r1", "Ada", 9),
+            record("r2", None, 10, 6),
+        ];
+        let mut rows = thread_channel_rows(&records, &context(), false);
+        let mut pending = message_row(&record("pending-1", Some("r1"), 12, 6), &context());
+        pending.reply_root = Some("r1".into());
+        pending.delivery = Delivery::Sending;
+        pending.author = "Me".into();
+        pending.sender_id = Some("id-me".into());
+        place_local_rows(
+            &mut rows,
+            vec![pending],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        assert_eq!(keys(&rows), vec!["r1", "r2"]);
+        let post = post_of(&rows[0]);
+        assert!(post.replies.is_empty());
+        let summary = summary_of(&rows[0]);
+        assert_eq!(summary.reply_count, 2);
+        assert_eq!(summary.count_label, "2 replies");
+        assert_eq!(summary.repliers.len(), 2);
+        assert_eq!(summary.repliers[1].name, "Me");
+        assert_eq!(
+            summary.last_reply_label.as_deref(),
+            Some("Last reply 12:00")
+        );
+    }
+
+    #[test]
+    fn a_local_post_in_a_threads_channel_has_an_empty_summary() {
+        let mut rows = thread_channel_rows(&[record("r1", None, 8, 6)], &context(), false);
+        let pending = message_row(&record("pending-1", None, 12, 6), &context());
+        place_local_rows(
+            &mut rows,
+            vec![pending],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        assert_eq!(keys(&rows), vec!["r1", "pending-1"]);
+        assert_eq!(summary_of(&rows[1]).reply_count, 0);
     }
 
     #[test]
@@ -2264,7 +2412,12 @@ mod tests {
         );
         let mut orphan = message_row(&record("pending-1", Some("gone"), 12, 6), &context());
         orphan.reply_root = Some("gone".into());
-        place_local_rows(&mut rows, vec![orphan], ChannelPostOrder::NewestFirst);
+        place_local_rows(
+            &mut rows,
+            vec![orphan],
+            ChannelPostOrder::NewestFirst,
+            ChannelKind::Posts,
+        );
         assert_eq!(keys(&rows), vec!["r1"]);
     }
 

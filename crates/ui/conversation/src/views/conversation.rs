@@ -83,6 +83,7 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
+use super::thread_post::render_thread_post;
 use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
@@ -103,11 +104,11 @@ use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, flat_rows,
-    message_text, placeholder_rows, thread_list_rows, thread_rows,
+    message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
-use crate::sidebar_model::Face;
+use crate::sidebar_model::{ChannelKind, Face};
 use crate::theme;
 use crate::translation::TranslationLine;
 use crate::typing::typing_tooltip;
@@ -336,7 +337,8 @@ pub struct ConversationView {
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
-    last_channel_post_order: ChannelPostOrder,
+    /// The layout and order the rows were last built for.
+    last_feed_shape: (ChannelKind, ChannelPostOrder),
     last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
@@ -434,6 +436,7 @@ struct RebuildPlan {
     missing_thread: bool,
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
+    channel_kind: ChannelKind,
 }
 
 struct LoadedRecords {
@@ -511,7 +514,12 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             }
         },
         ViewMode::ThreadList => (
-            thread_list_rows(records, context, has_older, plan.channel_post_order),
+            match plan.channel_kind {
+                ChannelKind::Threads => thread_channel_rows(records, context, has_older),
+                ChannelKind::Posts => {
+                    thread_list_rows(records, context, has_older, plan.channel_post_order)
+                }
+            },
             has_older,
         ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
@@ -1019,7 +1027,7 @@ impl ConversationView {
                 measure: typing_measure,
             }
         });
-        let last_channel_post_order = app.read(cx).channel_post_order;
+        let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
             app,
@@ -1037,7 +1045,7 @@ impl ConversationView {
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
-            last_channel_post_order,
+            last_feed_shape,
             last_message_density,
             older_anchor: None,
             draft,
@@ -1297,17 +1305,7 @@ impl ConversationView {
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
-                let order = self.channel_post_order(cx);
-                let order_changed = order != self.last_channel_post_order;
-                self.last_channel_post_order = order;
-                if order_changed {
-                    self.feed_stash = None;
-                }
-                if order_changed && self.in_feed() {
-                    self.rebuild(true, cx);
-                } else {
-                    self.rebuild_in_background(cx);
-                }
+                self.rebuild_for_feed_shape(cx);
                 let density = self.app.read(cx).account_chat_settings().message_density;
                 if density != self.last_message_density {
                     self.last_message_density = density;
@@ -1333,6 +1331,9 @@ impl ConversationView {
             }
             AppEvent::Sidebar => {
                 self.reload_channel_tabs(cx);
+                if self.current.is_some() && self.feed_shape(cx) != self.last_feed_shape {
+                    self.rebuild_for_feed_shape(cx);
+                }
                 self.mark_read(ReadTrigger::Incoming, cx);
                 self.refresh_reactor_names(cx);
                 if self.draft_active {
@@ -2125,8 +2126,15 @@ impl Render for ConversationView {
                         }
                         Some(Row::Post(post)) => {
                             let actions = env.post_actions(post, window, cx);
-                            let state = env.app.read(cx);
-                            render_post(post, index, actions, &state.directory, cx)
+                            match &post.summary {
+                                Some(summary) => {
+                                    render_thread_post(post, summary, index, actions, &env.app, cx)
+                                }
+                                None => {
+                                    let state = env.app.read(cx);
+                                    render_post(post, index, actions, &state.directory, cx)
+                                }
+                            }
                         }
                         Some(Row::Skeleton(skeleton)) => {
                             render_skeleton_row(skeleton, index, !comfy)

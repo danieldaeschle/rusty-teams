@@ -2259,6 +2259,7 @@ state:
   replies:
     count_one: "%{count} 則回覆"
     count_other: "%{count} 則回覆"
+    last_reply: "最後回覆 %{time}"
     from_one: "來自 %{people} 的 %{count} 則回覆"
     from_other: "來自 %{people} 的 %{count} 則回覆"
     two: "%{first} 和 %{second}"

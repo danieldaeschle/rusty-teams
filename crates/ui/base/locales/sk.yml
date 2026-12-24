@@ -2259,6 +2259,7 @@ state:
   replies:
     count_one: "%{count} odpoveď"
     count_other: "%{count} odpovedí"
+    last_reply: "Posledná odpoveď %{time}"
     from_one: "%{count} odpoveď od používateľov %{people}"
     from_other: "%{count} odpovedí od používateľov %{people}"
     two: "%{first} a %{second}"
