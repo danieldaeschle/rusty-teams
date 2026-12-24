@@ -459,19 +459,21 @@ impl AgentsSettings {
                             move |_, _, cx| test_this.update(cx, |this, cx| this.test_agent(cx)),
                         ),
                     )
-                    .children(status.map(|(text, color)| {
+                    // Wraps: it can say why something failed, which nothing else shows.
+                    .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .truncate()
+                            .debug_selector(|| "agent-form/status".into())
                             .text_size(theme::text_small())
-                            .text_color(color)
-                            .child(text)
-                    }))
-                    .child(div().flex_1())
+                            .children(
+                                status.map(|(text, color)| div().text_color(color).child(text)),
+                            ),
+                    )
                     .child(
                         div()
                             .id("agent-delete")
+                            .flex_none()
                             .cursor_pointer()
                             .text_size(theme::text_label())
                             .text_color(theme::red_soft())

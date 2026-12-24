@@ -1588,6 +1588,39 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_reason_no_models_were_loaded_shows_in_full(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let runs = cx.new(|cx| AgentRuns::new(app, cx));
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| settings.agents = vec![api_agent("http://api.example.com/v1", "sk")],
+                cx,
+            )
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| AgentsSettings::new(runs.clone(), cx));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(600.), gpui_kit::px(900.)));
+        view.update_in(cx, |this, window, cx| this.open_agent("api", window, cx));
+        cx.run_until_parked();
+        let refused = view.read_with(cx, |this, _| matches!(this.probe, Probe::Missing(_)));
+        assert!(refused, "the key would go out unencrypted");
+        let shown = cx.debug_bounds("agent-form/status").unwrap();
+        view.update(cx, |this, cx| {
+            this.probe = Probe::Missing("short".to_owned());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let one_line = cx.debug_bounds("agent-form/status").unwrap();
+        assert!(
+            shown.size.height >= one_line.size.height * 2.,
+            "{shown:?} {one_line:?}"
+        );
+        assert!(shown.right() <= gpui_kit::px(600.), "{shown:?}");
+    }
+
+    #[gpui_kit::test]
     fn the_acp_teams_tools_switch_keeps_the_mcp_flag_of_other_outputs(cx: &mut TestAppContext) {
         let _guard = crate::i18n::locale_test_lock();
         cx.update(gpui_kit::init);
