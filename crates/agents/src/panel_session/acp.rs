@@ -2392,6 +2392,19 @@ fn handle_session_update(
     }
 }
 
+/// Whether Stop was asked for and not read yet. `armed` turns false once nobody can ask any more:
+/// `stop` must not be read again then.
+fn stop_waits(stop: &mut oneshot::Receiver<()>, armed: &mut bool) -> bool {
+    match stop.try_recv() {
+        Ok(()) => true,
+        Err(oneshot::error::TryRecvError::Empty) => false,
+        Err(oneshot::error::TryRecvError::Closed) => {
+            *armed = false;
+            false
+        }
+    }
+}
+
 /// Runs a single ACP turn for message actions (`runner::run` when `OutputFormat::Acp`).
 pub(crate) async fn run_oneshot_action(
     plan: RunPlan,
@@ -2514,7 +2527,7 @@ pub(crate) async fn run_oneshot_action(
         .as_ref()
         .and_then(|cfg| cfg.resume_session_id.clone());
 
-    let ((session_id, supports_load, close_supported, history), stop_armed) = {
+    let ((session_id, supports_load, close_supported, history), mut stop_armed) = {
         let handshake = async {
             let init_result = initialize_agent(
                 &mut writer,
@@ -2629,6 +2642,14 @@ pub(crate) async fn run_oneshot_action(
             }
         }
     };
+    // The handshake may have ended while Stop already waited: its agent never gets the prompt.
+    if stop_armed && stop_waits(&mut stop, &mut stop_armed) {
+        return RunOutcome {
+            status: RunStatus::Stopped,
+            exit_code: None,
+            stop_unconfirmed: !agent.kill(&[]).await,
+        };
+    }
     // Only an id that can be loaded again is worth keeping. The prompt names the app's own id of
     // the run, which the agent's Teams tools are bound to.
     if supports_load {
@@ -2746,6 +2767,19 @@ pub(crate) async fn run_oneshot_action(
 mod tests {
     use super::*;
     use crate::profile::AgentProfile;
+
+    #[test]
+    fn a_stop_that_waits_is_seen_before_the_prompt_is_sent() {
+        let mut armed = true;
+        let (sender, mut stop) = oneshot::channel();
+        assert!(!stop_waits(&mut stop, &mut armed) && armed);
+        sender.send(()).unwrap();
+        assert!(stop_waits(&mut stop, &mut armed));
+        // The app let go of the run without stopping it: the turn goes on.
+        let (sender, mut stop) = oneshot::channel::<()>();
+        drop(sender);
+        assert!(!stop_waits(&mut stop, &mut armed) && !armed);
+    }
 
     #[test]
     fn legacy_agy_command_is_upgraded_to_agy_acp() {

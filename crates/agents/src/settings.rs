@@ -156,8 +156,18 @@ impl AgentSettings {
             .or_else(|| self.agents.first())
     }
 
-    /// Selected panel model override for an agent, or `None` when using the agent's default.
+    /// Selected panel model override for an agent, or `None` when using the agent's default. A
+    /// command that runs once per question gets no model from the panel: a choice made before the
+    /// agent was changed to one is kept, but does not count.
     pub fn chat_agent_model(&self, agent_id: &str) -> Option<&str> {
+        let agent = self.agents.iter().find(|agent| agent.id == agent_id);
+        let runs_as_written = |agent: &AgentProfile| {
+            agent.is_command()
+                && crate::detect_panel_protocol(agent) == crate::PanelProtocol::CliOneShot
+        };
+        if agent.is_some_and(runs_as_written) {
+            return None;
+        }
         self.chat_agent_models
             .get(agent_id)
             .map(String::as_str)
@@ -350,6 +360,26 @@ impl AgentSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_does_not_count_for_an_agent_that_runs_once_per_question() {
+        let mut settings = AgentSettings {
+            agents: vec![AgentProfile::claude_host()],
+            ..AgentSettings::default()
+        };
+        let id = settings.agents[0].id.clone();
+        settings
+            .chat_agent_models
+            .insert(id.clone(), "opus".to_owned());
+        assert_eq!(settings.chat_agent_model(&id), Some("opus"));
+        let claude = settings.agents[0].clone();
+        settings.agents[0].command = "mine --ask {prompt}".to_owned();
+        settings.agents[0].output = OutputFormat::Text;
+        assert_eq!(settings.chat_agent_model(&id), None);
+        // Changed back, the choice is there again.
+        settings.agents[0] = claude;
+        assert_eq!(settings.chat_agent_model(&id), Some("opus"));
+    }
 
     #[test]
     fn default_round_trips_and_is_valid() {
