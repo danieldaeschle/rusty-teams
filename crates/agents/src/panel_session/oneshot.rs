@@ -228,8 +228,9 @@ async fn execute_turn(
             }
             RunStatus::Stopped => {
                 // It had got to work, so the CLI has the session: the next question goes on with it.
-                // Should it not, that one is asked again in a fresh session.
+                // Should the CLI refuse it, that one is asked again in a fresh session.
                 if resumable && had_output && !stop_unconfirmed {
+                    *completed_any_turn &= should_resume;
                     *active_session_id = Some(observed_session_id);
                     *session_established = true;
                 }

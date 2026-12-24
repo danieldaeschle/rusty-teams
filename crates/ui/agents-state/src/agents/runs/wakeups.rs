@@ -530,6 +530,7 @@ impl AgentRuns {
         // One a run woke for is no longer ahead.
         let wakeup = self
             .wakeup_of(session_id)
+            .filter(|wakeup| !wakeup.waits_for_session)
             .filter(|wakeup| !self.woke_for.values().any(|carried| carried == *wakeup))?;
         Some(if self.is_in_terminal(session_id) {
             wakeup.held_step()
@@ -736,11 +737,17 @@ impl AgentRuns {
     }
 
     /// The runs that keep a wakeup still saved for Retry: they failed before their agent had it.
+    /// And those that one which waits for its session needs, to continue that.
     pub(super) fn wakeup_carriers(&self) -> HashSet<u64> {
-        self.woke_for
+        let carriers = self.woke_for.iter();
+        let carriers = carriers.filter(|(_, wakeup)| self.wakeups.contains(wakeup));
+        let waiting = self
+            .wakeups
             .iter()
-            .filter(|(_, wakeup)| self.wakeups.contains(wakeup))
+            .filter(|wakeup| wakeup.waits_for_session);
+        carriers
             .map(|(run_id, _)| *run_id)
+            .chain(waiting.filter_map(|wakeup| self.latest_run_of(&wakeup.session_id)))
             .collect()
     }
 

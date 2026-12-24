@@ -1965,7 +1965,7 @@ async fn what_a_tool_read_is_not_sent_once_the_token_of_its_call_is_taken_back()
                 assert_ne!(answer.unwrap().is_error, Some(true), "{path}");
                 continue;
             }
-            // The connection of an agent's own token can end before the answer.
+            // The server also ends the connection of an agent's own token, mostly before the answer.
             let wait = match path {
                 "/mcp" => long,
                 _ => std::time::Duration::from_millis(500),

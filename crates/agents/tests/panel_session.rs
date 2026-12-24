@@ -3332,16 +3332,20 @@ async fn a_question_stopped_while_its_resume_fails_is_not_asked_again() {
 }
 
 /// A one-shot CLI that works on its first question until it is stopped, and answers when it
-/// resumes the session of that one.
+/// resumes the session of that one, or refuses to when the folder has `forgets`.
 const STOPPED_FIRST_ANSWER_SCRIPT: &str = r#"
 import os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 flag = "--resume" if "--resume" in sys.argv else "--session-id"
 with open(os.path.join(here, "runs.log"), "a", encoding="utf-8") as fh:
     fh.write(flag + " " + sys.argv[sys.argv.index(flag) + 1] + "\n")
-if flag == "--resume":
-    print("resumed answer")
+if flag == "--resume" and os.path.exists(os.path.join(here, "forgets")):
+    print("No conversation found with session ID: " + sys.argv[sys.argv.index(flag) + 1])
+    sys.exit(1)
+if flag == "--resume" or os.path.exists(os.path.join(here, "stopped")):
+    print("next answer")
     sys.exit(0)
+open(os.path.join(here, "stopped"), "w").close()
 print("first words", flush=True)
 time.sleep(60)
 "#;
@@ -3351,65 +3355,72 @@ async fn a_one_shot_cli_goes_on_with_the_session_of_a_stopped_first_answer() {
     let Some(python) = python_binary() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("cli.py");
-    std::fs::write(&script, STOPPED_FIRST_ANSWER_SCRIPT).unwrap();
-    let mut session = PanelSession::start(PanelSessionConfig {
-        profile: AgentProfile {
-            id: "cli".to_owned(),
-            name: "CLI".to_owned(),
-            command: format!(
-                "\"{}\" \"{}\" --session-id {{session_id}} {{prompt}}",
-                python.display(),
-                script.display()
-            ),
-            output: OutputFormat::Text,
-            ..AgentProfile::default()
-        },
-        working_dir: dir.path().to_string_lossy().into_owned(),
-        system_prompt: String::new(),
-        resume_session_id: None,
-        model_override: None,
-        mcp: None,
-        mcp_config_directory: None,
-    });
-    let handle = session.interrupt_handle();
-    let (tx, mut events) = mpsc::unbounded_channel();
-    let stop = async {
-        while let Some(event) = events.recv().await {
-            if matches!(event, PanelSessionEvent::TextDelta(_)) {
-                handle.interrupt();
-                break;
-            }
+    for forgets in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("cli.py");
+        std::fs::write(&script, STOPPED_FIRST_ANSWER_SCRIPT).unwrap();
+        if forgets {
+            std::fs::write(dir.path().join("forgets"), b"").unwrap();
         }
-    };
-    let long = Duration::from_secs(40);
-    let (stopped, ()) = tokio::time::timeout(long, async {
-        tokio::join!(session.ask("q".to_owned(), "q".to_owned(), tx), stop)
-    })
-    .await
-    .expect("the turn ends");
-    let PanelTurnOutcome::Interrupted {
-        session_id: Some(stopped_id),
-        ..
-    } = stopped
-    else {
-        panic!("expected a stopped turn with its session, got {stopped:?}");
-    };
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let next = tokio::time::timeout(long, session.ask("q".to_owned(), "q".to_owned(), tx))
+        let mut session = PanelSession::start(PanelSessionConfig {
+            profile: AgentProfile {
+                id: "cli".to_owned(),
+                name: "CLI".to_owned(),
+                command: format!(
+                    "\"{}\" \"{}\" --session-id {{session_id}} {{prompt}}",
+                    python.display(),
+                    script.display()
+                ),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            },
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        let handle = session.interrupt_handle();
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let stop = async {
+            while let Some(event) = events.recv().await {
+                if matches!(event, PanelSessionEvent::TextDelta(_)) {
+                    handle.interrupt();
+                    break;
+                }
+            }
+        };
+        let long = Duration::from_secs(40);
+        let (stopped, ()) = tokio::time::timeout(long, async {
+            tokio::join!(session.ask("q".to_owned(), "q".to_owned(), tx), stop)
+        })
         .await
         .expect("the turn ends");
-    assert!(
-        matches!(&next, PanelTurnOutcome::Completed { final_text, .. }
-            if final_text.contains("resumed answer")),
-        "{next:?}"
-    );
-    let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
-    let runs: Vec<&str> = runs.lines().collect();
-    let expected = ["--session-id", "--resume"].map(|flag| format!("{flag} {stopped_id}"));
-    assert_eq!(runs, expected);
-    session.shutdown();
+        let PanelTurnOutcome::Interrupted {
+            session_id: Some(stopped_id),
+            ..
+        } = stopped
+        else {
+            panic!("expected a stopped turn with its session, got {stopped:?}");
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let next = tokio::time::timeout(long, session.ask("q".to_owned(), "q".to_owned(), tx))
+            .await
+            .expect("the turn ends");
+        assert!(
+            matches!(&next, PanelTurnOutcome::Completed { final_text, .. }
+            if final_text.contains("next answer")),
+            "{next:?}"
+        );
+        let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+        let runs: Vec<&str> = runs.lines().collect();
+        let expected = ["--session-id", "--resume"].map(|flag| format!("{flag} {stopped_id}"));
+        assert_eq!(runs[..2], expected);
+        // Refused, the question goes to a fresh session.
+        assert_eq!(runs.len(), if forgets { 3 } else { 2 });
+        session.shutdown();
+    }
 }
 
 /// A one-shot CLI with plain output that prints what `says` holds. It fails when it resumes, or

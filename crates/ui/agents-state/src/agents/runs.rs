@@ -784,7 +784,10 @@ impl AgentRuns {
         if carriers_unknown {
             // With the runs: from then on, what they bring can be read again.
             agent_runs.hold_due_wakeups();
-            agent_runs.held_outdated |= !agent_runs.save_wakeups_with_runs(cx);
+            // Without runs, they may only not have been read.
+            if !agent_runs.runs.is_empty() {
+                agent_runs.held_outdated |= !agent_runs.save_wakeups_with_runs(cx);
+            }
         } else if changed {
             agent_runs.save_runs(cx);
         }
@@ -2131,6 +2134,8 @@ impl AgentRuns {
                     // (`PromptSent`): its start alone takes nothing back from a terminal.
                     let sent = !run.launched || run.unaccepted_prompt.is_some();
                     let accepted = sent && !run.is_acp();
+                    // A command the app resumes: it had its prompt before, and has its session now.
+                    let resumed = (!sent && !run.is_acp()).then(|| run.session_id.clone());
                     run.process_id = Some(process_id);
                     run.process_identity = identity;
                     run.launched = true;
@@ -2141,6 +2146,9 @@ impl AgentRuns {
                     self.persist(cx);
                     if accepted {
                         self.accept(run_id, cx);
+                    }
+                    if let Some(session_id) = resumed {
+                        self.release_held_wakeup(&session_id, cx);
                     }
                 }
                 return;
@@ -5090,8 +5098,20 @@ pub(super) mod tests {
             });
         }
         let restarted = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+        // A command the app resumes has the session again.
         cx.update(|cx| {
-            restarted.update(cx, |runs, cx| runs.release_held_wakeup("session-2", cx));
+            restarted.update(cx, |runs, cx| {
+                let run = runs.run_mut(2).unwrap();
+                run.state = RunState::Running;
+                run.launched = true;
+                let started = agents::RunUpdate::Started {
+                    process_id: 4_000_000,
+                    identity: None,
+                };
+                runs.apply_update(2, started, cx);
+                assert!(!runs.wakeup_of("session-2").unwrap().waits_for_session);
+                runs.run_mut(2).unwrap().state = RunState::Done;
+            });
         });
         cx.run_until_parked();
         cx.update(|cx| {
