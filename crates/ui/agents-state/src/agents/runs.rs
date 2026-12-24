@@ -5292,48 +5292,61 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    fn what_a_wakeup_continues_stays_in_the_history(cx: &mut TestAppContext) {
-        let (_app, runs) = setup(cx, "true");
+    fn what_is_still_to_be_sent_keeps_the_runs_it_continues_in_the_history(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, runs) = setup(cx, "true");
         let limit = run_store::RUNS_HISTORY_LIMIT as u64;
         cx.update(|cx| {
-            runs.update(cx, |runs, _| {
-                // In each session one started, and later ones failed before that.
-                let api = finished_run(1);
-                let acp = acp_run(2, true, Some("native-1"));
-                let unnamed = |id, origin: &AgentRun| AgentRun {
-                    id,
+            runs.update(cx, |runs, cx| {
+                let acp = acp_run(1, true, Some("native-1"));
+                let session_id = acp.session_id.clone();
+                let unnamed = AgentRun {
+                    id: 2,
                     native_session_id: None,
-                    ..origin.clone()
+                    ..acp.clone()
                 };
-                let failed = |id, origin: &AgentRun| AgentRun {
+                // Then an API agent answered in it, and the last two did not start.
+                let api = AgentRun {
+                    session_id: session_id.clone(),
+                    ..finished_run(3)
+                };
+                let failed = |id| AgentRun {
                     launched: false,
-                    launched_as: None,
-                    ..unnamed(id, origin)
+                    sent_to: Some(SessionTarget {
+                        session_id: session_id.clone(),
+                        working_dir: String::new(),
+                        inbox: None,
+                    }),
+                    ..failed_continuation(id, &session_id)
                 };
-                let sessions = [api.session_id.clone(), acp.session_id.clone()];
-                runs.runs = vec![
-                    api.clone(),
-                    acp.clone(),
-                    unnamed(3, &acp),
-                    failed(4, &api),
-                    failed(5, &acp),
-                    failed(6, &api),
-                    failed(7, &acp),
-                ];
-                runs.runs.extend((8..=limit + 8).map(finished_run));
-                runs.wakeups = sessions.iter().map(|session| wakeup_of(session)).collect();
-                runs.prune_finished();
-                let kept: Vec<u64> = runs.runs.iter().map(|run| run.id).take(6).collect();
-                assert_eq!(kept, [1, 2, 3, 6, 7, 9]);
-                assert_eq!(
-                    runs.native_session_of(&sessions[1]).as_deref(),
-                    Some("native-1")
-                );
-                // Nothing continues the sessions any more.
-                runs.wakeups.clear();
-                runs.prune_finished();
-                assert_eq!(runs.runs.len() as u64, limit);
-                assert!(runs.get(7).is_none());
+                let all: Vec<AgentRun> = [acp, unnamed, api, failed(4), failed(5)]
+                    .into_iter()
+                    .chain((6..=limit + 6).map(finished_run))
+                    .collect();
+                // A wakeup, feedback on a draft, and a message, each with the session's last run.
+                for keeps in 0..4 {
+                    runs.runs = all.clone();
+                    runs.wakeups.clear();
+                    runs.resuming_revisions.clear();
+                    match keeps {
+                        0 => runs.wakeups.push(wakeup_of(&session_id)),
+                        1 => drop(runs.resuming_revisions.insert(5, Vec::new())),
+                        2 => runs.run_mut(5).unwrap().pending_prompt = Some("go on".to_owned()),
+                        _ => {}
+                    }
+                    runs.prune_finished();
+                    assert!(runs.save_wakeups_with_runs(cx));
+                    let saved = run_store::load_runs(&app.read(cx).store);
+                    for kept in [&runs.runs, &saved] {
+                        let ids: Vec<u64> = kept.iter().map(|run| run.id).take(5).collect();
+                        let expected = match keeps {
+                            3 => [7, 8, 9, 10, 11],
+                            _ => [1, 2, 3, 5, 7],
+                        };
+                        assert_eq!(ids, expected, "{keeps}");
+                    }
+                }
             })
         });
     }

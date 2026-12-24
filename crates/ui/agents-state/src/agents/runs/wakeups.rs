@@ -737,14 +737,26 @@ impl AgentRuns {
     }
 
     /// The runs that keep a wakeup still saved for Retry: they failed before their agent had it.
-    /// And those a saved wakeup needs to continue its session (`continued_from`).
+    /// And those that something still to be sent needs to continue its session (`continued_from`):
+    /// a saved wakeup, or a run that waits or keeps it for Retry.
     pub(super) fn wakeup_carriers(&self) -> HashSet<u64> {
         let carriers = self.woke_for.iter();
         let carriers = carriers.filter(|(_, wakeup)| self.wakeups.contains(wakeup));
-        let wakeups = self.wakeups.iter();
+        let keeps = |run: &&AgentRun| {
+            self.resuming_revisions.contains_key(&run.id)
+                || run.keeps_prompt() && run.sent_to.is_some()
+        };
+        let kept_for = self.runs.iter().filter(keeps);
+        let sessions: HashSet<&str> = kept_for
+            .map(|run| run.session_id.as_str())
+            .chain(self.wakeups.iter().map(|wakeup| wakeup.session_id.as_str()))
+            .collect();
+        let continued = sessions
+            .into_iter()
+            .flat_map(|session_id| self.continued_from(session_id));
         carriers
             .map(|(run_id, _)| *run_id)
-            .chain(wakeups.flat_map(|wakeup| self.continued_from(&wakeup.session_id)))
+            .chain(continued)
             .collect()
     }
 
