@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::account_context::TeamsContext;
@@ -62,6 +62,9 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(8),
 ];
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
+/// First wait before a failed presence refresh after a reconnect runs again; it doubles up to the cap.
+const PRESENCE_REFRESH_RETRY: Duration = Duration::from_secs(10);
+const PRESENCE_REFRESH_RETRY_MAX: Duration = Duration::from_secs(160);
 const MAX_ERROR_CHARS: usize = 120;
 const IMAGE_DIRECTORY: &str = "images";
 pub(crate) const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
@@ -1198,6 +1201,8 @@ async fn realtime_loop(
     let mut last_failure = None;
     let mut last_forget = None;
     let mut last_awaited_sign_in = false;
+    // Counts presence refreshes after a reconnect or wake, so that a newer one ends an older retry.
+    let presence_pass = Arc::new(AtomicU64::new(0));
     loop {
         let _ = events.send(BackendEvent::Live(LiveState::Connecting));
         let config = RealtimeConfig {
@@ -1254,6 +1259,7 @@ async fn realtime_loop(
                             let resend = resend.clone();
                             let live_retry = live_retry.clone();
                             let first_read_started = first_read_started.clone();
+                            let presence_pass = presence_pass.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let probe_started = Instant::now();
                                 let outcome =
@@ -1274,13 +1280,14 @@ async fn realtime_loop(
                                     let _ = nudge.send(Resync::Full);
                                 }
                                 if action.refresh_presence {
-                                    tokio::spawn(async move {
-                                        if let Err(error) = engine.presence_reconnected().await {
-                                            crate::diagnostics::record(format!(
-                                                "presence: refresh after wake failed: {error}"
-                                            ));
-                                        }
-                                    });
+                                    tokio::spawn(refresh_presence_until_done(
+                                        presence_pass,
+                                        "wake",
+                                        move || {
+                                            let engine = engine.clone();
+                                            async move { engine.presence_reconnected().await }
+                                        },
+                                    ));
                                 }
                             })));
                             continue;
@@ -1334,13 +1341,14 @@ async fn realtime_loop(
                             if status.kind == StatusKind::Connected && !was_live {
                                 // statuses pushed while we where down are gone, read them again
                                 let engine = engine.clone();
-                                tokio::spawn(async move {
-                                    if let Err(error) = engine.presence_reconnected().await {
-                                        crate::diagnostics::record(format!(
-                                            "presence: refresh after reconnect failed: {error}"
-                                        ));
-                                    }
-                                });
+                                tokio::spawn(refresh_presence_until_done(
+                                    presence_pass.clone(),
+                                    "reconnect",
+                                    move || {
+                                        let engine = engine.clone();
+                                        async move { engine.presence_reconnected().await }
+                                    },
+                                ));
                             }
                             let read_started = first_read_started.load(Ordering::SeqCst);
                             if let Some(resync) = gap.resync_after(status.kind, read_started) {
@@ -1633,6 +1641,45 @@ fn failures_after_error(failed_starts: u32, awaits_sign_in: bool) -> u32 {
 /// The wait before the next start; after a start that worked and then ended, the base wait.
 fn realtime_retry(failed_starts: u32) -> Duration {
     crate::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
+}
+
+/// Subscribes to presence again and reads every watched person once, after the live link or the
+/// computer came back. A failed pass would leave everyone as they were before the gap, a call
+/// that ended still red, until each person changes again: so it runs again, with a growing wait,
+/// until it works or a newer pass takes over.
+async fn refresh_presence_until_done<F, Fut>(
+    pass: Arc<AtomicU64>,
+    after: &'static str,
+    mut refresh: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = teams_core::Result<()>>,
+{
+    let mine = pass.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut failures = 0u32;
+    loop {
+        let Err(error) = refresh().await else {
+            if failures > 0 {
+                crate::diagnostics::record(format!(
+                    "presence: refresh after {after} worked after {failures} retries"
+                ));
+            }
+            return;
+        };
+        if failures == 0 {
+            crate::diagnostics::record(format!("presence: refresh after {after} failed: {error}"));
+        }
+        failures += 1;
+        let wait = crate::live_backoff::doubling(
+            PRESENCE_REFRESH_RETRY,
+            PRESENCE_REFRESH_RETRY_MAX,
+            failures,
+        );
+        tokio::time::sleep(wait).await;
+        if pass.load(Ordering::SeqCst) != mine {
+            return;
+        }
+    }
 }
 
 async fn presence_resubscribe_loop(engine: Arc<Engine>) {
@@ -2622,5 +2669,58 @@ mod tests {
             RetryOutcome::Elapsed
         );
         assert_eq!(started.elapsed(), Duration::from_secs(5));
+    }
+
+    fn refused() -> teams_core::Result<()> {
+        Err(teams_core::Error::Io(std::io::Error::other(
+            "Access is denied for this document",
+        )))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_presence_refresh_runs_again_until_it_works() {
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let started = Instant::now();
+        refresh_presence_until_done(Arc::new(AtomicU64::new(0)), "reconnect", move || {
+            let call = counted.fetch_add(1, Ordering::SeqCst);
+            async move { if call < 2 { refused() } else { Ok(()) } }
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(started.elapsed(), PRESENCE_REFRESH_RETRY * 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_newer_presence_refresh_ends_the_older_retry() {
+        let pass = Arc::new(AtomicU64::new(0));
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let older = tokio::spawn(refresh_presence_until_done(
+            pass.clone(),
+            "reconnect",
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            },
+        ));
+        tokio::task::yield_now().await;
+        refresh_presence_until_done(pass, "wake", || async { Ok(()) }).await;
+        older.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn presence_refresh_retries_stay_within_a_few_minutes() {
+        let wait = |failures| {
+            crate::live_backoff::doubling(
+                PRESENCE_REFRESH_RETRY,
+                PRESENCE_REFRESH_RETRY_MAX,
+                failures,
+            )
+        };
+        assert_eq!(wait(1), Duration::from_secs(10));
+        assert_eq!(wait(4), Duration::from_secs(80));
+        assert_eq!(wait(9), PRESENCE_REFRESH_RETRY_MAX);
     }
 }
