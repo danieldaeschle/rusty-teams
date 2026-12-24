@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use crate::markdown::escape_html;
 use crate::mentions::MentionInput;
-use crate::spans::{FontSize, Span, pasted_html_to_spans};
+use crate::spans::{FontSize, Span, pasted_html_to_spans, pasted_spans};
 use crate::stored::MentionInfo;
 use crate::table::{TABLE_MARK, Table, markdown_table};
 
@@ -1190,6 +1190,11 @@ impl Draft {
                 )
             });
         formatted.then_some(PastedHtml { draft, images })
+    }
+
+    /// The text of the clipboard's HTML without pictures, for a clipboard that has no plain text.
+    pub fn pasted_html_text(html: &str) -> String {
+        Draft::from_spans(&pasted_spans(html)).plain_text()
     }
 
     pub(crate) fn inline_lines_html(&self) -> Vec<String> {

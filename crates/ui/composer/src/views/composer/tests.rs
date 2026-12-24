@@ -4398,6 +4398,80 @@ two https://c.d"
         assert!(html.contains('A') && html.contains('1'), "{html}");
     }
 
+    /// Pastes a clipboard that has HTML and nothing else, as PowerShell's `Set-Clipboard -AsHtml`
+    /// leaves it.
+    fn paste_only_html(typist: &mut Typist, html: &str) {
+        press_with_only_html(typist, "secondary-v", html);
+    }
+
+    fn press_with_only_html(typist: &mut Typist, keys: &str, html: &str) {
+        use crate::views::composer::upload::TEST_CLIPBOARD_HTML;
+
+        TEST_CLIPBOARD_HTML.with(|slot| *slot.borrow_mut() = Some(html.to_owned()));
+        typist.press(keys);
+        TEST_CLIPBOARD_HTML.with(|slot| slot.borrow_mut().take());
+    }
+
+    #[gpui_kit::test]
+    fn a_clipboard_with_only_html_is_pasted_with_its_formatting(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        assert!(typist.cx.read_from_clipboard().is_none());
+        paste_only_html(&mut typist, "<b>Hello</b>, <i>World</i>!");
+        assert_eq!(typist.value(), "Hello, World!");
+        let html = typist.outgoing().html();
+        assert!(html.contains("<b>Hello</b>"), "{html}");
+
+        for html in [
+            "<p>Bye</p>",
+            "<span style=\"color: red\">Bye</span>",
+            "<b>B\u{fffc}ye</b>",
+        ] {
+            typist.press("secondary-a");
+            paste_only_html(&mut typist, html);
+            assert_eq!(typist.value(), "Bye");
+        }
+
+        let row = "<tr><td>one</td><td>two</td></tr>".repeat(1001);
+        typist.press("secondary-a");
+        paste_only_html(&mut typist, &format!("<table>{row}</table>"));
+        assert!(typist.value().starts_with("one"), "too large for a table");
+    }
+
+    #[gpui_kit::test]
+    fn only_html_becomes_plain_text_where_no_formatting_goes(cx: &mut TestAppContext) {
+        let mut code = typist(cx);
+        code.type_text("```");
+        paste_only_html(&mut code, "<b>let</b> x;");
+        let html = code.outgoing().html();
+        assert!(html.contains("let x;"), "{html}");
+
+        let mut table = typist(cx);
+        insert_table(&mut table, 1, 2);
+        table.type_text("a");
+        paste_only_html(&mut table, "<i>pasted</i>");
+        let html = table.outgoing().html();
+        assert!(html.contains("<td>apasted</td>"), "{html}");
+
+        let mut plain = typist(cx);
+        press_with_only_html(&mut plain, "secondary-shift-v", "<b>Hello</b>");
+        assert_eq!(plain.value(), "Hello");
+        assert!(!plain.outgoing().html().contains("<b>"));
+
+        let mut markdown = markdown_typist(cx);
+        paste_only_html(&mut markdown, "<b>Hello</b>");
+        assert_eq!(markdown.value(), "Hello");
+        assert!(!markdown.outgoing().html().contains("<b>"));
+    }
+
+    #[gpui_kit::test]
+    fn pasting_an_empty_clipboard_keeps_the_selected_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("stay");
+        typist.press("secondary-a");
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "stay");
+    }
+
     #[gpui_kit::test]
     fn a_paste_still_reading_the_clipboard_stays_in_its_chat(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
