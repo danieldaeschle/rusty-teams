@@ -2456,6 +2456,34 @@ async fn server_search_is_anchored_to_my_user_and_tenant() {
     };
     assert_eq!(identities, [expected.clone(), expected]);
 }
+#[tokio::test]
+async fn a_complete_email_finds_only_the_person_who_has_it() {
+    let fake = Arc::new(Fake::default());
+    let mut ada = directory_user("user-ada", "Ada Example");
+    ada.mail = Some("ada@other.example".to_owned());
+    let adam = directory_user("user-adam", "Adam Example");
+    *fake.directory_users.lock().unwrap() = vec![adam, ada];
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    let session = substrate_search::SearchSession::new();
+    let ids = |people: Vec<substrate_search::SearchPerson>| -> Vec<_> {
+        people.into_iter().map(|person| person.user_id).collect()
+    };
+    let ada_id = Some("user-ada".to_owned());
+    // A mail contact without a user id does not stop the lookup.
+    let contact = substrate_search::SearchPerson {
+        email_addresses: vec!["ada@other.example".to_owned()],
+        ..Default::default()
+    };
+    *fake.suggested_people.lock().unwrap() = vec![contact];
+
+    let email = "Ada@Other.example ";
+    assert_eq!(
+        ids(engine.people_with_email(email).await),
+        std::slice::from_ref(&ada_id)
+    );
+    let suggestions = engine.server_suggestions(&session, email).await.unwrap();
+    assert_eq!(ids(suggestions.people), [ada_id, None]);
+}
 const STALE_FORWARD: &str = r#"[{"content_type":"forwardedMessageReference","name":null,"url":null,"text":null,"size":null,"quote":null,"id":"orig-1","content":null}]"#;
 fn stale_forward(conversation_id: &str, message_id: &str, minute: i64) -> store::MessageRecord {
     let mut stale =

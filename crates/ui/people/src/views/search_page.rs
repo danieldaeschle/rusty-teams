@@ -8,8 +8,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{MessageScope, SearchHit, Store};
+use teams_core::needs_email_lookup;
 use teams_core::substrate_search::{
-    QueryRequest, QueryResults, QueryScope, SearchSession, Suggestions,
+    QueryRequest, QueryResults, QueryScope, SearchPerson, SearchSession, Suggestions,
 };
 
 use super::search_page_filters::{Filters, Kind, Place};
@@ -288,11 +289,50 @@ impl SearchPageView {
                         view.next_from += page_size;
                     }
                     view.apply_teams(answer, cx);
+                    if view.misses_person_with_email() {
+                        view.ask_directory(cx);
+                    }
                 }
             })
             .ok();
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Teams' search leaves out people of other organizations, also by their full email.
+    fn misses_person_with_email(&self) -> bool {
+        let query = self.page.as_ref().map_or("", |page| page.query.as_str());
+        self.status == Status::Ready
+            && matches!(self.tab(), SearchTab::All | SearchTab::People)
+            && needs_email_lookup(&self.server.people, query)
+    }
+
+    fn ask_directory(&mut self, cx: &mut Context<Self>) {
+        let query = self.page.as_ref().map(|page| page.query.clone());
+        let Some((query, engine)) = query.zip(self.app.read(cx).engine.clone()) else {
+            return;
+        };
+        self.status = Status::Loading;
+        let generation = self.generation;
+        let receiver = runtime::spawn(async move { engine.people_with_email(&query).await });
+        cx.spawn(async move |this, cx| {
+            let found = receiver.await.unwrap_or_default();
+            this.update(cx, |view, cx| {
+                if view.generation == generation {
+                    view.add_directory_people(found, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// They come first, because the All tab shows only a few people.
+    fn add_directory_people(&mut self, found: Vec<SearchPerson>, cx: &mut Context<Self>) {
+        self.status = Status::Ready;
+        self.server.people.splice(0..0, found);
+        self.load_photos(cx);
         cx.notify();
     }
 
@@ -1117,6 +1157,45 @@ mod tests {
             assert_eq!(view.status, Status::Failed);
         });
         assert_eq!(shown(cx, SearchTab::Messages).len(), 3, "nothing is lost");
+    }
+
+    #[gpui_kit::test]
+    fn a_complete_email_finds_a_person_that_teams_left_out(cx: &mut TestAppContext) {
+        const EMAIL: &str = "ada@other.example";
+        let (app, view) = open_page(cx);
+        let person = |name: &str, user_id: Option<&str>, email: &str| SearchPerson {
+            user_id: user_id.map(str::to_owned),
+            display_name: name.into(),
+            email_addresses: vec![email.into()],
+            ..Default::default()
+        };
+        let mut search = |query: &str, tab, people: Vec<SearchPerson>| {
+            app.update(cx, |state, cx| state.open_search_page(query, tab, cx));
+            cx.run_until_parked();
+            view.update(cx, |view, cx| {
+                let mut answer = QueryResults::default();
+                answer.people.items = people;
+                view.apply_teams(Some(answer), cx);
+                view.misses_person_with_email()
+            })
+        };
+        let ada = person("Ada", Some("ada"), EMAIL);
+        let contact = person("Ada", None, EMAIL);
+        assert!(search(EMAIL, SearchTab::All, Vec::new()));
+        assert!(!search("ada", SearchTab::People, Vec::new()));
+        assert!(!search(EMAIL, SearchTab::Files, Vec::new()));
+        assert!(!search(EMAIL, SearchTab::All, vec![ada.clone()]));
+        let adam = person("Adam", Some("adam"), "adam@other.example");
+        // Teams knows her without that address, and as a mail contact that can't be opened.
+        let other_address = person("Ada", Some("ada"), "a.lace@other.example");
+        let answer = vec![contact, adam, other_address];
+        assert!(search(EMAIL, SearchTab::People, answer));
+
+        view.update(cx, |view, cx| {
+            view.add_directory_people(vec![ada], cx);
+            assert_eq!(names(view, SearchTab::People, cx), ["Ada", "Adam"]);
+            assert!(!view.misses_person_with_email());
+        });
     }
 
     #[gpui_kit::test]
