@@ -966,6 +966,7 @@ pub(super) async fn prepare(
             options,
             &input,
             muted,
+            false,
             None,
             &current.peer,
             &track,

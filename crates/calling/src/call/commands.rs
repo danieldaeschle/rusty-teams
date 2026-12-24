@@ -156,6 +156,21 @@ pub(super) fn settle_share_pause(
 ) {
     let paused = s.direct_hold(control);
     pause_share(s, paused, timeline);
+    if paused && let Some(next) = &s.next {
+        // An answer before the hold put the screen there. `set_lines` brings it back when this
+        // peer takes over.
+        take_screen_off(&next.session.peer, &s.local_video.share_track(), timeline);
+    }
+}
+
+fn take_screen_off(peer: &PeerConnection, screen: &RtcVideoTrack, timeline: &Timeline) {
+    for sender in peer.senders() {
+        if matches!(sender.track(), Some(MediaStreamTrack::Video(track)) if track.id() == screen.id())
+            && let Err(error) = sender.set_track(None)
+        {
+            timeline.record("share pause failed", error.to_string());
+        }
+    }
 }
 
 fn pause_share(s: &mut DriveState, paused: bool, timeline: &Timeline) {
@@ -393,11 +408,13 @@ pub(super) async fn on_command(
                 track.set_enabled(false);
             }
             s.mic.cancel();
+            let on_hold = s.direct_hold(control);
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
                 s.muted || s.local_hold,
+                on_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -449,11 +466,13 @@ pub(super) async fn on_command(
                 output: s.output.clone(),
             });
             if s.software_audio.is_some() {
+                let on_hold = s.direct_hold(control);
                 sync_software_audio(
                     &s.factory,
                     options,
                     &s.input,
                     s.muted || s.local_hold,
+                    on_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -480,11 +499,13 @@ pub(super) async fn on_command(
                 // and for a pending one `settle_microphone` does it later with these settings.
                 return Ok(DriveStep::Stay);
             }
+            let on_hold = s.direct_hold(control);
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
                 s.muted || s.local_hold,
+                on_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,

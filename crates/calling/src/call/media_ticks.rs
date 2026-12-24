@@ -379,7 +379,7 @@ pub(super) fn refresh_devices(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
     notification: Option<&[String]>,
 ) -> bool {
@@ -459,11 +459,13 @@ pub(super) fn refresh_devices(
     if ((resuming || input_changed) && s.software_audio.is_some())
         || (resuming && wanted.is_some() && !s.mic.pending())
     {
+        let on_hold = s.direct_hold(control);
         sync_software_audio(
             &s.factory,
             options,
             &s.input,
             resuming || s.muted || s.local_hold,
+            on_hold,
             s.remote_audio.clone(),
             &s.current.peer,
             &s.track,

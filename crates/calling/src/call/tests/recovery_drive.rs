@@ -2602,6 +2602,172 @@ async fn a_cancelled_hold_keeps_a_camera_that_was_turned_on_again() {
     .await;
 }
 
+/// An offer of Teams for a new peer (`escalation`), or a later one for the same new peer.
+fn offer_of_teams(
+    s: &setup::DriveState,
+    callbacks: &mpsc::UnboundedSender<TrouterCallback>,
+    escalation: bool,
+) {
+    let lines = conference_answer_sdp(s.offered.as_ref().expect("our offer"));
+    let mut offer = direct_offer(&lines, "sendrecv");
+    let mut body: Value = serde_json::from_str(&offer.body).unwrap();
+    body["mediaRenegotiation"]["mediaContent"]["escalationOccurring"] = json!(escalation);
+    offer.body = body.to_string();
+    offer.path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+    callbacks.send(offer).unwrap();
+}
+
+/// Whether the new peer has the screen before it takes over.
+fn new_peer_has_the_screen(s: &setup::DriveState) -> bool {
+    let screen = s.local_video.share_track().id();
+    let senders = s.next.as_ref().expect("a new peer").session.peer.senders();
+    senders.iter().any(|sender| {
+        matches!(sender.track(), Some(MediaStreamTrack::Video(track)) if track.id() == screen)
+    })
+}
+
+fn new_peer_takes_over(s: &mut setup::DriveState) {
+    let next = s.next.as_mut().expect("a new peer");
+    next.connected = true;
+    next.retargeted = true;
+}
+
+/// Teams moves the call to a new peer while our Hold waits. Its second offer attaches the screen
+/// there, before or after the click.
+async fn hold_while_teams_moves_the_call(offered_before_the_click: bool) {
+    let mut phase = if offered_before_the_click { 10u8 } else { 20 };
+    let mut answers = 0;
+    let mut shared = false;
+    run_meeting_share_scenario(false, |s, callbacks, commands, _, requests| {
+        if !shared {
+            make_direct(s);
+            commands
+                .send(CallCommand::StartShare(share_source()))
+                .unwrap();
+            shared = true;
+            return false;
+        }
+        let new_peer = s.next.as_ref().is_some_and(|next| next.answered.is_some());
+        match phase {
+            10 | 20 if s.local_video.share_live() => {
+                offer_of_teams(s, callbacks, true);
+                phase += 1;
+            }
+            11 if new_peer => {
+                answers = answered(requests);
+                offer_of_teams(s, callbacks, false);
+                phase = 12;
+            }
+            12 if answered(requests) > answers => {
+                assert!(new_peer_has_the_screen(s), "without a hold");
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 13;
+            }
+            // The click is handled in the pass before, the peers follow at the start of this one.
+            13 if s.hold_requested == Some(true) => phase = 30,
+            21 if new_peer => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 22;
+            }
+            22 if s.hold_requested == Some(true) => {
+                answers = answered(requests);
+                offer_of_teams(s, callbacks, false);
+                phase = 23;
+            }
+            23 if answered(requests) > answers => {
+                // Before the loop looks after the new peer again: the answer itself left it off.
+                assert!(!new_peer_has_the_screen(s), "the answer during the hold");
+                phase = 30;
+            }
+            30 => {
+                assert!(!new_peer_has_the_screen(s), "the hold waits");
+                assert!(!sends_the_screen(s));
+                if offered_before_the_click {
+                    commands.send(CallCommand::Hold(false)).unwrap();
+                    phase = 31;
+                } else {
+                    new_peer_takes_over(s);
+                    phase = 40;
+                }
+            }
+            31 if !s.hold_asked() => {
+                new_peer_takes_over(s);
+                phase = 50;
+            }
+            40 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert_eq!(s.layout, Layout::Conference);
+                assert!(!sends_the_screen(s));
+                return true;
+            }
+            50 if s.layout == Layout::Conference => {
+                assert!(s.local_video.share_live() && sends_the_screen(s), "resumed");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_peer_does_not_get_the_screen_while_a_hold_waits() {
+    hold_while_teams_moves_the_call(false).await;
+}
+
+#[tokio::test]
+async fn a_new_peer_loses_the_screen_with_the_click_on_hold() {
+    hold_while_teams_moves_the_call(true).await;
+}
+
+/// The computer sound could not start before. With the new peer it starts, in the middle of a hold.
+#[tokio::test]
+async fn sound_that_starts_with_a_new_peer_is_off_while_a_hold_waits() {
+    let mut phase = 0u8;
+    let mut answers = 0;
+    run_meeting_share_scenario(false, |s, callbacks, commands, _, requests| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() && s.software_audio.is_some() => {
+                offer_of_teams(s, callbacks, true);
+                phase = 2;
+            }
+            2 if s.next.as_ref().is_some_and(|next| next.answered.is_some()) => {
+                answers = answered(requests);
+                offer_of_teams(s, callbacks, false);
+                phase = 3;
+            }
+            3 if answered(requests) > answers => {
+                s.software_audio = None;
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 4;
+            }
+            4 if s.hold_requested == Some(true) => {
+                assert!(s.software_audio.is_none());
+                new_peer_takes_over(s);
+                phase = 5;
+            }
+            5 if s.layout == Layout::Conference => {
+                // The hold request went out in the same pass, before the loop silences again.
+                assert!(matches!(change_in_flight(s), Some(Change::Hold { .. })));
+                let audio = s.software_audio.as_ref().expect("started");
+                assert!(!audio.track.enabled());
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// The other side accepts the offer that runs.
 fn accept_the_offer(s: &setup::DriveState, callbacks: &mpsc::UnboundedSender<TrouterCallback>) {
     let pending = s.same_peer.as_ref().expect("an offer runs");

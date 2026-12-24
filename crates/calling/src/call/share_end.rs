@@ -107,11 +107,13 @@ pub(super) fn sync_share_software_audio(
             s.software_audio.as_ref(),
         );
     }
+    let on_hold = s.direct_hold(control);
     sync_software_audio(
         &s.factory,
         options,
         &s.input,
         muted,
+        on_hold,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,
@@ -121,10 +123,6 @@ pub(super) fn sync_share_software_audio(
         control,
         timeline,
     );
-    if s.direct_hold(control) {
-        // Switched on during the hold.
-        hold_computer_sound(true, s.software_audio.as_ref());
-    }
 }
 
 fn share_software_muted(

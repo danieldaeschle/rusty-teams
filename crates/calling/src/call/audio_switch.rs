@@ -298,6 +298,7 @@ pub(super) fn sync_software_audio(
     options: &CallOptions,
     input: &DeviceChoice,
     muted: bool,
+    on_hold: bool,
     remote_audio: Option<RtcAudioTrack>,
     peer: &PeerConnection,
     device_track: &RtcAudioTrack,
@@ -314,10 +315,11 @@ pub(super) fn sync_software_audio(
     if running.is_some() {
         timeline.record("software audio", "stopping");
     }
-    // A restart during a hold, for example for another microphone, stays silent.
-    let held = software_audio
-        .as_ref()
-        .is_some_and(|audio| !audio.track.enabled());
+    // A start or restart during a hold, for example for another microphone, stays silent.
+    let held = on_hold
+        || software_audio
+            .as_ref()
+            .is_some_and(|audio| !audio.track.enabled());
     *software_audio = None;
     let was_sharing_sound = running.is_some_and(|plan| plan.computer_sound);
     let Some(plan) = wanted else {
@@ -331,7 +333,7 @@ pub(super) fn sync_software_audio(
         options.tone_hz,
         input,
         plan,
-        muted,
+        muted || on_hold,
         remote_audio,
     )
     .and_then(|audio| {

@@ -477,7 +477,7 @@ fn go_live(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) -> bool {
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -492,11 +492,13 @@ fn go_live(
         return devices::select_input(&s.factory, &s.input) && s.factory.recording_is_initialized();
     }
     // Music mode. When our capture fails, this falls back to the device track by itself.
+    let on_hold = s.direct_hold(control);
     sync_software_audio(
         &s.factory,
         options,
         &s.input,
         true,
+        on_hold,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,

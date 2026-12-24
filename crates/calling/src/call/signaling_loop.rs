@@ -498,11 +498,13 @@ pub(super) async fn promote_escalation(
             && s.playout_enabled()
             && (s.software_audio.is_some() || !s.mic.pending())
         {
+            let on_hold = s.direct_hold(control);
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
                 s.muted || s.local_hold,
+                on_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -1347,6 +1349,8 @@ pub(super) async fn on_callback(
                         .as_ref()
                         .and_then(|pending| pending.answered.as_ref())
                         .map(|answered| answered.remote.plan());
+                    // The new peer gets the screen from `set_lines` when it takes over.
+                    let keep_screen_off = on_pending && s.direct_hold(control);
                     let was_sending_share = !on_pending
                         && s.layout == Layout::OneToOne
                         && s.local_video.share_sending();
@@ -1360,7 +1364,7 @@ pub(super) async fn on_callback(
                             .share_live()
                             .then(|| s.local_video.share_mid())
                             .flatten(),
-                        s.local_video.share_live().then_some(&share_track),
+                        (s.local_video.share_live() && !keep_screen_off).then_some(&share_track),
                         s.local_video.camera_on(),
                         gathered,
                         keep_slots,
@@ -2239,11 +2243,13 @@ pub(super) async fn on_peer_event(
             remote_track.set_enabled(s.playout_enabled());
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
             if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
+                let on_hold = s.direct_hold(control);
                 sync_software_audio(
                     &s.factory,
                     options,
                     &s.input,
                     s.muted || s.local_hold,
+                    on_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
