@@ -50,7 +50,15 @@ fn write_shim(dir: &Path, name: &str, python: &Path, script: &str) -> PathBuf {
             python.display(),
             script_path.display()
         );
-        std::fs::write(&shim_path, content).unwrap();
+        // Written by another process: an agent that another test starts meanwhile would inherit
+        // the open file, and Linux runs no file that is open for writing.
+        let draft = dir.join(format!("{name}.draft"));
+        std::fs::write(&draft, content).unwrap();
+        let copied = std::process::Command::new("cp")
+            .args([&draft, &shim_path])
+            .status()
+            .unwrap();
+        assert!(copied.success());
         let mut perms = std::fs::metadata(&shim_path).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&shim_path, perms).unwrap();
@@ -3866,7 +3874,13 @@ async fn act_through_launcher(
     stop: bool,
 ) -> (agents::RunOutcome, String) {
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "acp-launcher", python, FAKE_ACP_LAUNCHER_SCRIPT);
+    let launcher_fails = prompt.contains("LAUNCHER_FAILS");
+    let script = if launcher_fails {
+        FAKE_ACP_LAUNCHER_SCRIPT.replace("os._exit(0)", "os._exit(1)")
+    } else {
+        FAKE_ACP_LAUNCHER_SCRIPT.to_owned()
+    };
+    let shim = write_shim(dir.path(), "acp-launcher", python, &script);
     let profile = AgentProfile {
         id: "acp-launcher".to_owned(),
         name: "ACP launcher".to_owned(),
@@ -3919,7 +3933,7 @@ async fn act_through_launcher(
         "{worker}"
     );
     let completed = matches!(outcome.status, RunStatus::Completed { .. });
-    assert_eq!(distro_stop.exists(), !completed);
+    assert_eq!(distro_stop.exists(), !completed || launcher_fails);
     (outcome, worker)
 }
 
@@ -3971,4 +3985,9 @@ async fn an_acp_action_ends_what_its_launcher_left_running_unless_it_succeeded()
     );
     assert!(!completed.stop_unconfirmed);
     assert!(still_runs, "what a successful action left running stays");
+
+    // With a launcher that broke, the agent itself may still run in its distro.
+    let (completed, worker) = act_through_launcher(&python, "LAUNCHER_FAILS", false).await;
+    kill_worker(&worker);
+    assert!(matches!(completed.status, RunStatus::Completed { .. }));
 }
