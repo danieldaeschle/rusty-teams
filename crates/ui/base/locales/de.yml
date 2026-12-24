@@ -1527,6 +1527,10 @@ sidebar:
   sort: Sortieren
   sort_custom: Benutzerdefiniert
   sort_most_recent: Neueste
+  view: "Ansicht"
+  view_all: "Alle"
+  view_unread_only: "Nur ungelesene"
+  see_read: "Gelesene anzeigen"
   delete_section: Abschnitt löschen
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
@@ -2666,6 +2670,7 @@ members:
   remove_title: "%{name} aus der Unterhaltung entfernen?"
   view_and_add: "Teilnehmende anzeigen und hinzufügen"
 message_menu:
+  read_by: "Gelesen von %{count} von %{total}"
   agents: "Agenten"
   copy_text: "Text kopieren"
   edit: "Bearbeiten"

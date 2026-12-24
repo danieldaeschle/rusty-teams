@@ -44,6 +44,7 @@ impl FakeFolders {
             kind,
             expanded: true,
             sort_type: None,
+            unread_only: false,
             conversation_ids: ids(items),
             emoji: None,
         };
@@ -239,6 +240,7 @@ impl FolderSource for FakeFolders {
                     kind: FolderKind::UserCreated,
                     expanded: true,
                     sort_type: None,
+                    unread_only: false,
                     conversation_ids: Vec::new(),
                     emoji,
                 }),
@@ -279,6 +281,16 @@ impl FolderSource for FakeFolders {
                         .find(|folder| folder.id == folder_id)
                         .unwrap()
                         .sort_type = Some(sort.server_value().to_owned());
+                }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .unread_only = unread_only;
                 }
             }
             if self

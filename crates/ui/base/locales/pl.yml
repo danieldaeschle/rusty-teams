@@ -1527,6 +1527,10 @@ sidebar:
   sort: "Sortuj"
   sort_custom: "Niestandardowe"
   sort_most_recent: "Najnowsze"
+  view: "Widok"
+  view_all: "Wszystkie"
+  view_unread_only: "Tylko nieprzeczytane"
+  see_read: "Pokaż przeczytane"
   delete_section: Usuń sekcję
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.
@@ -2666,6 +2670,7 @@ members:
   remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
 message_menu:
+  read_by: "Przeczytane przez %{count} z %{total}"
   agents: "Agenci"
   copy_text: "Kopiuj tekst"
   edit: "Edytuj"

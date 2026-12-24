@@ -2264,6 +2264,7 @@ fn folder_record(folder: &Folder) -> FolderRecord {
         kind: kind.to_owned(),
         expanded: folder.expanded,
         sort_type: folder.sort_type.clone(),
+        unread_only: folder.unread_only,
         conversation_ids: folder.conversation_ids.clone(),
         emoji: folder.emoji.clone(),
     }
@@ -3077,6 +3078,7 @@ mod tests {
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
                     sort_type: Some("MostRecent".into()),
+                    unread_only: false,
                     emoji: None,
                 },
                 Folder {
@@ -3086,6 +3088,7 @@ mod tests {
                     expanded: false,
                     conversation_ids: vec!["19:proj-a@thread.v2".into()],
                     sort_type: None,
+                    unread_only: false,
                     emoji: None,
                 },
                 Folder {
@@ -3095,6 +3098,7 @@ mod tests {
                     expanded: true,
                     conversation_ids: Vec::new(),
                     sort_type: None,
+                    unread_only: false,
                     emoji: None,
                 },
             ],

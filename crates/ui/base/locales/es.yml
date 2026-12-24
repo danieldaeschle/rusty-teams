@@ -840,6 +840,10 @@ sidebar:
   sort: Ordenar
   sort_custom: Personalizado
   sort_most_recent: Más recientes
+  view: "Vista"
+  view_all: "Todo"
+  view_unread_only: "Solo no leídos"
+  see_read: "Ver leídos"
   delete_section: Eliminar sección
   delete_section_title: "¿Eliminar la sección «%{name}»?"
   delete_section_detail: Los chats que contiene vuelven a Chats.

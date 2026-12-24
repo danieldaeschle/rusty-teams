@@ -213,12 +213,18 @@ struct SectionMenuTarget {
     next_id: Option<String>,
     movable: bool,
     sort: Option<FolderSort>,
+    unread_only: Option<bool>,
     read_only: bool,
 }
 
 const SECTION_SORTS: [(&str, FolderSort); 2] = [
     ("sidebar.sort_custom", FolderSort::Custom),
     ("sidebar.sort_most_recent", FolderSort::MostRecent),
+];
+
+const SECTION_VIEWS: [(&str, bool); 2] = [
+    ("sidebar.view_all", false),
+    ("sidebar.view_unread_only", true),
 ];
 
 fn section_menu_targets(
@@ -245,6 +251,12 @@ fn section_menu_targets(
             .flatten()
             .filter(|_| movable(section) && section.id != FAVORITES_PLACEHOLDER_ID)
     };
+    let unread_only = |section: &Section| {
+        (section.kind != SectionKind::Muted
+            && movable(section)
+            && section.id != FAVORITES_PLACEHOLDER_ID)
+            .then_some(section.unread_only)
+    };
     sections
         .iter()
         .enumerate()
@@ -264,6 +276,7 @@ fn section_menu_targets(
                 .map(|other| other.id.clone()),
             movable: movable(section),
             sort: sort(section),
+            unread_only: unread_only(section),
             read_only,
         })
         .collect()
@@ -390,6 +403,24 @@ fn section_menu(
     target: &SectionMenuTarget,
 ) -> PopupMenu {
     let mut popup = popup;
+    if let Some(current) = target.unread_only {
+        popup = SECTION_VIEWS
+            .iter()
+            .fold(popup.label(tr("sidebar.view")), |popup, (label, view)| {
+                let (state, folder_id, view) = (state.clone(), target.id.clone(), *view);
+                popup.item(
+                    PopupMenuItem::new(tr(label))
+                        .checked(view == current)
+                        .disabled(target.read_only)
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |state, cx| {
+                                state.show_section_unread_only(&folder_id, view, cx)
+                            });
+                        }),
+                )
+            })
+            .separator();
+    }
     if let Some(current) = target.sort {
         popup = SECTION_SORTS
             .iter()
@@ -621,10 +652,18 @@ impl SidebarView {
                 }
                 this.expand_team_of_selection(cx);
             }
-            if matches!(
-                event,
-                AppEvent::Sidebar | AppEvent::Directory | AppEvent::Typing | AppEvent::Refresh
-            ) {
+            let changes_sections = match event {
+                AppEvent::Sidebar | AppEvent::Directory | AppEvent::Typing | AppEvent::Refresh => {
+                    true
+                }
+                // Only a section that lists unread chats depends on the open chat and the drafts.
+                AppEvent::Selection | AppEvent::LocalPreviews => {
+                    let folders = &state.read(cx).directory.folders;
+                    folders.iter().any(|folder| folder.unread_only)
+                }
+                _ => false,
+            };
+            if changes_sections {
                 this.sections_cache.borrow_mut().take();
             }
             if matches!(
@@ -1304,7 +1343,9 @@ impl SidebarView {
 
     fn see_more_row(&self, section: &Section, cx: &mut Context<Self>) -> impl IntoElement {
         let toggle_id = section.id.clone();
-        let label = if section.hidden_count > 0 {
+        let label = if section.hidden_count > 0 && section.unread_only {
+            tr("sidebar.see_read")
+        } else if section.hidden_count > 0 {
             let mut args = HashMap::new();
             args.insert("count".to_owned(), section.hidden_count.to_string());
             tr_args("sidebar.see_more", &args)
@@ -1572,12 +1613,14 @@ impl SidebarView {
         let state = self.state.read(cx);
         let now = Utc::now();
         let offset = app_base::format::Zone::Local;
+        let kept_when_read = state.chats_kept_when_read();
         let input = SectionInput {
             chats: &state.sidebar.chats,
             teams: &state.sidebar.teams,
             directory: &state.directory,
             collapsed: &state.collapsed,
             expanded_lists: &state.expanded_lists,
+            kept_when_read: &kept_when_read,
             typing: &state.typing,
             now,
             offset,
@@ -1768,7 +1811,10 @@ impl SidebarView {
                     y += row_height;
                 }
             }
-            if section.kind == SectionKind::Others {
+            // A list of unread chats is short: its end says nothing about how far the user scrolled.
+            if section.kind == SectionKind::Others
+                && (!section.unread_only || section.list_expanded)
+            {
                 others_end = Some(y);
             }
             if section.hidden_count > 0 || section.list_expanded {
@@ -2806,6 +2852,7 @@ mod tests {
             items: Vec::new(),
             hidden_count: 0,
             list_expanded: false,
+            unread_only: false,
             show_empty_hint: false,
         }
     }
@@ -2832,6 +2879,7 @@ mod tests {
             kind,
             expanded: None,
             sort,
+            unread_only: false,
             conversation_ids: Vec::new(),
             emoji: None,
         };

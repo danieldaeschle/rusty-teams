@@ -41,6 +41,7 @@ pub struct ChatFolder {
     pub expanded: bool,
     /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
     pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
     pub emoji: Option<String>,
 }
@@ -93,6 +94,11 @@ pub enum FolderChange {
     Sort {
         folder_id: String,
         sort: FolderSort,
+    },
+    /// Section menu > View.
+    View {
+        folder_id: String,
+        unread_only: bool,
     },
 }
 
@@ -452,6 +458,14 @@ impl FolderSource for ChatsvcFolderSource {
                         .set_folder_sort(folder_id, sort.server_value())
                         .await?
                 }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    self.pins
+                        .set_folder_unread_only(folder_id, *unread_only)
+                        .await?
+                }
             };
             Ok(convert(folders))
         })
@@ -474,6 +488,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
             },
             expanded: folder.expanded,
             sort_type: folder.sort_type,
+            unread_only: folder.unread_only,
             conversation_ids: folder.conversation_ids,
             emoji: folder.emoji,
         })
@@ -626,6 +641,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         .to_owned(),
         expanded: folder.expanded,
         sort_type: folder.sort_type.clone(),
+        unread_only: folder.unread_only,
         conversation_ids: folder.conversation_ids.clone(),
         emoji: folder.emoji.clone(),
     }
@@ -644,6 +660,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
         },
         expanded: record.expanded,
         sort_type: record.sort_type,
+        unread_only: record.unread_only,
         conversation_ids: record.conversation_ids,
         emoji: record.emoji,
     }

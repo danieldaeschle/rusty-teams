@@ -164,6 +164,27 @@ pub fn receipt_label(state: &teams_core::ReceiptState) -> Option<String> {
     }
 }
 
+/// Who read an own message in a group chat, for its "Read by" menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadBy {
+    pub names: Vec<String>,
+    pub total: usize,
+}
+
+/// `None` in a 1:1 chat, where the tick says it all, and while nobody has read the message.
+pub fn read_by(state: teams_core::ReceiptState) -> Option<ReadBy> {
+    match state {
+        teams_core::ReceiptState::Read {
+            readers,
+            total_others,
+        } if total_others > 1 => Some(ReadBy {
+            names: readers.into_iter().map(|reader| reader.name).collect(),
+            total: total_others,
+        }),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduledState {
     Waiting,
@@ -1558,6 +1579,21 @@ mod tests {
             Some("Sent")
         );
         assert_eq!(receipt_label(&teams_core::ReceiptState::Unknown), None);
+    }
+
+    #[test]
+    fn a_group_message_names_its_readers_and_a_direct_one_does_not() {
+        let state = |total_others| teams_core::ReceiptState::Read {
+            readers: vec![teams_core::ReceiptReader {
+                name: "Bea".into(),
+                at: Utc::now(),
+            }],
+            total_others,
+        };
+        let shown = read_by(state(3)).unwrap();
+        assert_eq!((shown.names, shown.total), (vec!["Bea".to_owned()], 3));
+        assert_eq!(read_by(state(1)), None);
+        assert_eq!(read_by(teams_core::ReceiptState::Sent), None);
     }
 
     fn record(id: &str, reply_to: Option<&str>, hour: u32, day: u32) -> MessageRecord {

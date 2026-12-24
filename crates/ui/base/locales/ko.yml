@@ -1527,6 +1527,10 @@ sidebar:
   sort: "정렬"
   sort_custom: "사용자 지정"
   sort_most_recent: "최신순"
+  view: "보기"
+  view_all: "모두"
+  view_unread_only: "읽지 않은 항목만"
+  see_read: "읽은 항목 보기"
   delete_section: "섹션 삭제"
   delete_section_title: "\"%{name}\" 섹션을 삭제하시겠습니까?"
   delete_section_detail: "이 섹션의 채팅은 다시 '채팅' 섹션으로 이동합니다."
@@ -2666,6 +2670,7 @@ members:
   remove_title: "대화에서 %{name} 님을 제거하시겠습니까?"
   view_and_add: "참가자 보기 및 추가"
 message_menu:
+  read_by: "%{total}명 중 %{count}명 읽음"
   agents: "에이전트"
   copy_text: "텍스트 복사"
   edit: "편집"

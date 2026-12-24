@@ -1357,6 +1357,7 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::Favorites,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             // Teams keeps a favorite channel in Favorites next to the chats.
             conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
             emoji: None,
@@ -1367,6 +1368,7 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::UserCreated,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids(&[
                 "demo-chat-customer-1",
                 "demo-chat-customer-2",
@@ -1382,6 +1384,7 @@ pub fn seed_directory(state: &mut AppState) {
             expanded: None,
             // Sorted by recency; switching to Custom shows the saved order.
             sort: FolderSort::MostRecent,
+            unread_only: false,
             conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
             emoji: Some("launch".to_owned()),
         },
@@ -1391,6 +1394,7 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::UserCreated,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: Vec::new(),
             emoji: None,
         },
@@ -1542,6 +1546,15 @@ fn seed_message_actions(state: &mut AppState) {
         })
         .collect();
     state.saved.replace(saved);
+}
+
+/// Two people have read the own messages of a demo group.
+pub fn read_by(chat_id: &str) -> Option<crate::rows::ReadBy> {
+    let names = ["Mara Lindqvist", "Jonas Ortega"].map(str::to_owned);
+    (chat_id == "demo-chat-release").then(|| crate::rows::ReadBy {
+        names: names.to_vec(),
+        total: 4,
+    })
 }
 
 pub fn forwarded_message(

@@ -1527,6 +1527,10 @@ sidebar:
   sort: "Sırala"
   sort_custom: "Özel"
   sort_most_recent: "En yeni"
+  view: "Görünüm"
+  view_all: "Tümü"
+  view_unread_only: "Yalnızca okunmamış"
+  see_read: "Okunanları gör"
   delete_section: Bölümü sil
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
@@ -2666,6 +2670,7 @@ members:
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
   view_and_add: Katılımcıları görüntüle ve ekle
 message_menu:
+  read_by: "%{total} kişiden %{count} kişi okudu"
   agents: Agent'lar
   copy_text: Metni kopyala
   edit: Düzenle

@@ -1527,6 +1527,10 @@ sidebar:
   sort: "Sắp xếp"
   sort_custom: "Tùy chỉnh"
   sort_most_recent: "Gần đây nhất"
+  view: "Dạng xem"
+  view_all: "Tất cả"
+  view_unread_only: "Chỉ chưa đọc"
+  see_read: "Xem mục đã đọc"
   delete_section: "Xóa mục"
   delete_section_title: "Xóa mục \"%{name}\"?"
   delete_section_detail: "Các cuộc trò chuyện trong mục sẽ chuyển về Trò chuyện."
@@ -2666,6 +2670,7 @@ members:
   remove_title: "Xóa %{name} khỏi cuộc hội thoại?"
   view_and_add: "Xem và thêm người tham gia"
 message_menu:
+  read_by: "%{count} trên %{total} người đã đọc"
   agents: "Trợ lý AI"
   copy_text: "Sao chép văn bản"
   edit: "Chỉnh sửa"

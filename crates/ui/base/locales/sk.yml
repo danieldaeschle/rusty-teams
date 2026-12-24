@@ -1527,6 +1527,10 @@ sidebar:
   sort: "Zoradiť"
   sort_custom: "Vlastné"
   sort_most_recent: "Najnovšie"
+  view: "Zobrazenie"
+  view_all: "Všetko"
+  view_unread_only: "Iba neprečítané"
+  see_read: "Zobraziť prečítané"
   delete_section: Odstrániť sekciu
   delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.
@@ -2666,6 +2670,7 @@ members:
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
 message_menu:
+  read_by: "Prečítalo %{count} z %{total}"
   agents: "Agenti"
   copy_text: "Kopírovať text"
   edit: "Upraviť"

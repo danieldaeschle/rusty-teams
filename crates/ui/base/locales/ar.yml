@@ -1527,6 +1527,10 @@ sidebar:
   sort: "فرز"
   sort_custom: "مخصص"
   sort_most_recent: "الأحدث"
+  view: "العرض"
+  view_all: "الكل"
+  view_unread_only: "غير المقروءة فقط"
+  see_read: "عرض المقروءة"
   delete_section: حذف القسم
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
@@ -2666,6 +2670,7 @@ members:
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
 message_menu:
+  read_by: "قرأها %{count} من %{total}"
   agents: "الوكلاء"
   copy_text: "نسخ النص"
   edit: "تحرير"

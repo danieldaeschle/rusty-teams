@@ -1850,6 +1850,13 @@ impl ConversationView {
                     .message_record(channel_id, key)
                     .is_some_and(|record| record.reply_to_id.is_none())
             });
+        let read_by = own
+            .then(|| {
+                self.app
+                    .read(cx)
+                    .message_read_by(self.chat_id()?.as_str(), key)
+            })
+            .flatten();
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
         MessageMenu {
@@ -1884,6 +1891,7 @@ impl ConversationView {
             mark_unread: (in_chat && !own)
                 .then(|| action(|this, key, _, cx| this.mark_unread_from(key, cx))),
             refresh_card,
+            read_by,
             delegate,
             manage_agents,
             pin,

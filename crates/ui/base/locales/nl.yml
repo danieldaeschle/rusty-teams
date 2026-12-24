@@ -831,6 +831,10 @@ sidebar:
   sort: Sorteren
   sort_custom: Aangepast
   sort_most_recent: Meest recent
+  view: "Weergave"
+  view_all: "Alles"
+  view_unread_only: "Alleen ongelezen"
+  see_read: "Gelezen weergeven"
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.

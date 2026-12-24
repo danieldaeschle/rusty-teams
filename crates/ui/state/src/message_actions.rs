@@ -11,7 +11,7 @@ use crate::format;
 use crate::forward_selection::{FORWARD_IMAGE_LIMIT, FORWARD_SELECTION_LIMIT, image_limit_reason};
 use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
-use crate::rows::{message_text, reply_excerpt};
+use crate::rows::{ReadBy, message_text, read_by, reply_excerpt};
 use crate::runtime;
 
 #[derive(Default)]
@@ -103,6 +103,18 @@ impl AppState {
             .ok()?
             .remove(message_id)
             .filter(|record| !record.deleted)
+    }
+
+    /// Teams names nobody while the own read receipts are off.
+    pub fn message_read_by(&self, chat_id: &str, message_id: &str) -> Option<ReadBy> {
+        if self.mode.demo {
+            return crate::demo::read_by(chat_id);
+        }
+        let engine = self.engine.as_ref()?;
+        self.account_chat_settings()
+            .read_receipts
+            .then(|| read_by(engine.receipt_state(chat_id, message_id)))
+            .flatten()
     }
 
     pub fn is_saved(&self, conversation_id: &str, message_id: &str) -> bool {

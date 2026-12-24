@@ -1527,6 +1527,10 @@ sidebar:
   sort: "排序"
   sort_custom: "自定义"
   sort_most_recent: "最近"
+  view: "视图"
+  view_all: "全部"
+  view_unread_only: "仅未读"
+  see_read: "查看已读"
   delete_section: 删除分区
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
@@ -2666,6 +2670,7 @@ members:
   remove_title: "要将 %{name} 从对话中移除吗？"
   view_and_add: "查看和添加参与者"
 message_menu:
+  read_by: "%{total} 人中有 %{count} 人已读"
   agents: "智能体"
   copy_text: "复制文本"
   edit: "编辑"

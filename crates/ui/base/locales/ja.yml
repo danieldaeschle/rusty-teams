@@ -1371,6 +1371,10 @@ status_menu:
   clear_work_location: 勤務場所を消去
   build: "ビルド %{build_id}"
 sidebar:
+  view: "表示"
+  view_all: "すべて"
+  view_unread_only: "未読のみ"
+  see_read: "既読を表示"
   pinned: ピン留め
   quick_views: クイック ビュー
   teams: チーム
@@ -2447,6 +2451,7 @@ members:
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
 message_menu:
+  read_by: "%{total} 人中 %{count} 人が既読"
   agents: "エージェント"
   copy_text: "テキストをコピー"
   edit: "編集"

@@ -8,6 +8,9 @@ use super::transport::CsaTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
 
+const VIEW_ALL: &str = "All";
+const VIEW_UNREAD_ONLY: &str = "UnreadOnly";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderKind {
     Favorites,
@@ -25,6 +28,8 @@ pub struct Folder {
     pub expanded: bool,
     /// Raw `sortType` as the server sends it, e.g. `UserDefinedCustomOrder` or `MostRecent`.
     pub sort_type: Option<String>,
+    /// `viewType` is `UnreadOnly`; the key is missing on a folder whose view was never changed.
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
     /// Teams emoji metadata id for a user-created section icon, when one is set.
     pub emoji: Option<String>,
@@ -124,6 +129,7 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
             .get("isExpanded")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        unread_only: folder.get("viewType").and_then(Value::as_str) == Some(VIEW_UNREAD_ONLY),
         sort_type: folder
             .get("sortType")
             .and_then(Value::as_str)
@@ -270,11 +276,13 @@ fn is_full_state(body: &Value) -> bool {
 
 /// A write answer may omit folders without the partial flag (seen as a sidebar left with only the
 /// target section after a chat move); it counts as the state only when it keeps every known folder,
-/// and the sort of each folder that had one.
+/// and the sort and view of each folder that had one.
 fn keeps_folders(before: &Folders, after: &Folders) -> bool {
     before.folders.iter().all(|folder| {
         after.folders.iter().any(|kept| {
-            kept.id == folder.id && (folder.sort_type.is_none() || kept.sort_type.is_some())
+            kept.id == folder.id
+                && (folder.sort_type.is_none() || kept.sort_type.is_some())
+                && (!folder.unread_only || kept.unread_only)
         })
     })
 }
@@ -459,6 +467,30 @@ impl<T: CsaTransport> Pins<T> {
                 Method::Put,
                 Some(folder_id),
                 json!({"sortType": sort_type}),
+            )))
+        })
+        .await
+    }
+
+    /// Sets whether Teams lists all chats of the folder or only the unread ones.
+    pub async fn set_folder_unread_only(
+        &self,
+        folder_id: &str,
+        unread_only: bool,
+    ) -> Result<Folders> {
+        self.write(|state| {
+            if state.find(folder_id)?.unread_only == unread_only {
+                return Ok(None);
+            }
+            let view = if unread_only {
+                VIEW_UNREAD_ONLY
+            } else {
+                VIEW_ALL
+            };
+            Ok(Some(FolderWrite::reread(
+                Method::Put,
+                Some(folder_id),
+                json!({"viewType": view}),
             )))
         })
         .await
@@ -672,12 +704,12 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_sort_type_of_each_folder() {
+    fn reads_the_sort_and_view_of_each_folder() {
         let body = json!({
             "folderHierarchyVersion": 5,
             "conversationFolders": [
-                {"id": "f", "folderType": "Favorites", "sortType": "MostRecent", "conversationFolderItems": []},
-                {"id": "a", "name": "A", "folderType": "UserCreated", "sortType": "UserDefinedCustomOrder", "conversationFolderItems": []},
+                {"id": "f", "folderType": "Favorites", "sortType": "MostRecent", "viewType": "All", "conversationFolderItems": []},
+                {"id": "a", "name": "A", "folderType": "UserCreated", "sortType": "UserDefinedCustomOrder", "viewType": "UnreadOnly", "conversationFolderItems": []},
                 {"id": "r", "folderType": "RecentChats", "conversationFolderItems": []}
             ]
         });
@@ -691,6 +723,8 @@ mod tests {
             sorts,
             [Some("MostRecent"), Some("UserDefinedCustomOrder"), None]
         );
+        let unread_only: Vec<bool> = parsed.folders.iter().map(|it| it.unread_only).collect();
+        assert_eq!(unread_only, [false, true, false]);
     }
 
     #[test]
@@ -721,6 +755,7 @@ mod tests {
                     kind: *kind,
                     expanded: true,
                     sort_type: None,
+                    unread_only: false,
                     conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
                     emoji: None,
                 })

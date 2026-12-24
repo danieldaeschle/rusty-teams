@@ -48,6 +48,8 @@ pub struct FolderInfo {
     pub expanded: Option<bool>,
     /// Section menu > Sort. Only Favorites and custom sections offer it.
     pub sort: FolderSort,
+    /// Section menu > View: only the unread chats are listed.
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
     pub emoji: Option<String>,
 }
@@ -768,6 +770,7 @@ impl Directory {
                         kind: FolderKind::UserCreated,
                         expanded: None,
                         sort: FolderSort::Custom,
+                        unread_only: false,
                         conversation_ids: Vec::new(),
                         emoji: emoji
                             .as_deref()
@@ -811,6 +814,14 @@ impl Directory {
             FolderChange::Sort { folder_id, sort } => {
                 if let Some(index) = position(&self.folders, folder_id) {
                     self.folders[index].sort = *sort;
+                }
+            }
+            FolderChange::View {
+                folder_id,
+                unread_only,
+            } => {
+                if let Some(index) = position(&self.folders, folder_id) {
+                    self.folders[index].unread_only = *unread_only;
                 }
             }
         }
@@ -938,6 +949,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
             kind: folder_kind(&record.kind),
             expanded: Some(record.expanded),
             sort: FolderSort::of(record.sort_type.as_deref()),
+            unread_only: record.unread_only,
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
@@ -953,6 +965,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         kind: FolderKind::Favorites,
         expanded: None,
         sort: FolderSort::Custom,
+        unread_only: false,
         conversation_ids: Vec::new(),
         emoji: None,
     }]
@@ -1387,6 +1400,7 @@ mod tests {
             kind,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             emoji: None,
         }

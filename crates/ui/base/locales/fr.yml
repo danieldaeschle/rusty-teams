@@ -1527,6 +1527,10 @@ sidebar:
   sort: Trier
   sort_custom: Personnalisé
   sort_most_recent: Les plus récents
+  view: "Affichage"
+  view_all: "Tout"
+  view_unread_only: "Non lus uniquement"
+  see_read: "Voir les éléments lus"
   delete_section: Supprimer la section
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
@@ -2666,6 +2670,7 @@ members:
   remove_title: "Retirer %{name} de la conversation ?"
   view_and_add: "Afficher et ajouter des participants"
 message_menu:
+  read_by: "Lu par %{count} sur %{total}"
   agents: "Agents"
   copy_text: "Copier le texte"
   edit: "Modifier"

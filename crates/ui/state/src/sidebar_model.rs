@@ -116,6 +116,8 @@ pub struct Section {
     pub items: Vec<ChatItem>,
     pub hidden_count: usize,
     pub list_expanded: bool,
+    /// Section menu > View > Unread only. The hidden rows are the read chats, below the unread.
+    pub unread_only: bool,
     pub show_empty_hint: bool,
 }
 
@@ -126,6 +128,8 @@ pub struct SectionInput<'a> {
     pub directory: &'a Directory,
     pub collapsed: &'a HashSet<String>,
     pub expanded_lists: &'a HashSet<String>,
+    /// Chats that stay in a section with only unread chats although they are read.
+    pub kept_when_read: &'a HashSet<String>,
     pub typing: &'a TypingState,
     pub now: DateTime<Utc>,
     pub offset: Zone,
@@ -582,7 +586,8 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
             let items: Vec<ChatItem> = items
                 .into_iter()
                 .map(|(_, item)| ChatItem {
-                    reorderable: custom,
+                    // Teams does not reorder a list of unread chats either.
+                    reorderable: custom && !folder.unread_only,
                     ..item
                 })
                 .collect();
@@ -877,12 +882,27 @@ fn section(
         .iter()
         .filter(|item| item.unread.is_unread() && !item.muted)
         .count() as u32;
-    let paged = kind == SectionKind::Muted;
-    let list_expanded = paged && count > SECTION_PAGE_SIZE && input.expanded_lists.contains(&id);
-    let hidden_count = if paged && !list_expanded {
-        count.saturating_sub(SECTION_PAGE_SIZE)
+    let unread_only = kind != SectionKind::Muted
+        && input
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == id && folder.unread_only);
+    let shown = if unread_only {
+        let listed =
+            |item: &ChatItem| item.unread.is_unread() || input.kept_when_read.contains(&item.id);
+        items.sort_by_key(|item| !listed(item));
+        items.iter().filter(|item| listed(item)).count()
+    } else if kind == SectionKind::Muted {
+        SECTION_PAGE_SIZE
     } else {
+        count
+    };
+    let list_expanded = count > shown && input.expanded_lists.contains(&id);
+    let hidden_count = if list_expanded {
         0
+    } else {
+        count.saturating_sub(shown)
     };
     items.truncate(count - hidden_count);
     for item in items.iter_mut().filter(|item| item.muted) {
@@ -896,7 +916,8 @@ fn section(
         unread_chats,
         hidden_count,
         list_expanded,
-        show_empty_hint: items.is_empty()
+        unread_only,
+        show_empty_hint: count == 0
             && !collapsed
             && matches!(kind, SectionKind::Favorites | SectionKind::Folder),
         id,
@@ -954,6 +975,7 @@ mod tests {
             kind,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             emoji: None,
         }
@@ -1013,6 +1035,7 @@ mod tests {
             directory,
             collapsed,
             expanded_lists: &NO_EXPANDED,
+            kept_when_read: &NO_EXPANDED,
             typing,
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
@@ -1030,6 +1053,7 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: None,
                     sort: FolderSort::Custom,
+                    unread_only: false,
                     conversation_ids: Vec::new(),
                     emoji: Some("star".into()),
                 },
@@ -1039,6 +1063,7 @@ mod tests {
                     kind: FolderKind::UserCreated,
                     expanded: None,
                     sort: FolderSort::Custom,
+                    unread_only: false,
                     conversation_ids: Vec::new(),
                     emoji: Some("launch".into()),
                 },
@@ -1664,6 +1689,64 @@ mod tests {
             ..input(&chats, &directory, &collapsed)
         });
         assert_eq!(item_ids(&sections[0]), vec!["b", "wordle", "a", "c"]);
+    }
+
+    #[test]
+    fn a_section_with_only_unread_chats_keeps_the_read_ones_behind_see_read() {
+        let chats: Vec<ChatRecord> = ["read", "news", "open", "mail"]
+            .into_iter()
+            .map(|id| ChatRecord {
+                unread: matches!(id, "news" | "mail"),
+                ..chat(id, "group", false)
+            })
+            .collect();
+        let work = folder(
+            "work",
+            FolderKind::UserCreated,
+            &["read", "news", "open", "mail"],
+        );
+        let directory = Directory {
+            me: Some(me()),
+            folders: vec![FolderInfo {
+                unread_only: true,
+                ..work
+            }],
+            ..Default::default()
+        };
+        let collapsed = HashSet::new();
+        let kept_when_read = HashSet::from(["open".to_owned()]);
+        let expanded = HashSet::from(["work".to_owned()]);
+        let input = SectionInput {
+            kept_when_read: &kept_when_read,
+            ..input(&chats, &directory, &collapsed)
+        };
+        let section = &build_sections(&input)[0];
+        assert_eq!(item_ids(section), ["news", "open", "mail"]);
+        assert_eq!((section.hidden_count, section.list_expanded), (1, false));
+        assert!(section.items.iter().all(|item| !item.reorderable));
+
+        let section = &build_sections(&SectionInput {
+            expanded_lists: &expanded,
+            ..input
+        })[0];
+        assert_eq!(item_ids(section), ["news", "open", "mail", "read"]);
+        assert_eq!((section.hidden_count, section.list_expanded), (0, true));
+    }
+
+    #[test]
+    fn a_section_whose_chats_are_all_read_is_not_an_empty_section() {
+        let chats = [chat("read", "group", false)];
+        let mut favorites = folder("fav", FolderKind::Favorites, &["read"]);
+        favorites.unread_only = true;
+        let directory = Directory {
+            me: Some(me()),
+            folders: vec![favorites],
+            ..Default::default()
+        };
+        let collapsed = HashSet::new();
+        let section = &build_sections(&input(&chats, &directory, &collapsed))[0];
+        assert!(section.items.is_empty() && !section.show_empty_hint);
+        assert_eq!(section.hidden_count, 1);
     }
 
     #[test]

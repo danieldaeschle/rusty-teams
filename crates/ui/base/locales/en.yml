@@ -1527,6 +1527,10 @@ sidebar:
   sort: Sort
   sort_custom: Custom
   sort_most_recent: Most recent
+  view: "View"
+  view_all: "All"
+  view_unread_only: "Unread only"
+  see_read: "See read"
   delete_section: Delete section
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
@@ -2666,6 +2670,7 @@ members:
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
 message_menu:
+  read_by: "Read by %{count} of %{total}"
   agents: "Agents"
   copy_text: "Copy text"
   edit: "Edit"

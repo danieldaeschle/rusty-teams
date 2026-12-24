@@ -1527,6 +1527,10 @@ sidebar:
   sort: "Сортувати"
   sort_custom: "Власний порядок"
   sort_most_recent: "Найновіші"
+  view: "Перегляд"
+  view_all: "Усі"
+  view_unread_only: "Лише непрочитані"
+  see_read: "Показати прочитані"
   delete_section: Видалити розділ
   delete_section_title: "Видалити розділ «%{name}»?"
   delete_section_detail: Чати з нього повернуться до розділу «Чати».
@@ -2666,6 +2670,7 @@ members:
   remove_title: "Вилучити %{name} з розмови?"
   view_and_add: "Переглянути й додати учасників"
 message_menu:
+  read_by: "Прочитали %{count} з %{total}"
   agents: "Агенти"
   copy_text: "Копіювати текст"
   edit: "Редагувати"

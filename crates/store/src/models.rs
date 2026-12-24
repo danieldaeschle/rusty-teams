@@ -80,6 +80,7 @@ pub struct FolderRecord {
     pub kind: String,
     pub expanded: bool,
     pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
     pub emoji: Option<String>,
 }
