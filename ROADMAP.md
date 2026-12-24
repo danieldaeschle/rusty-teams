@@ -71,6 +71,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Quotes and replies | Done |  |
 | Reactions shown | Done |  |
 | Edited and deleted markers | Done |  |
+| Messages that mention you | Done | Your name in red, a red outline around the bubble and a red @ beside it; posts and replies in a channel get the name and the @ |
 | Inline images | Done |  |
 | File cards | Done |  |
 | Load older messages on scroll | Done |  |

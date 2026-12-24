@@ -13,7 +13,7 @@ use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    on_right_click,
+    mention_mark, on_right_click,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -211,6 +211,7 @@ fn message_header(
         .when(row.delivery == Delivery::Sending, |line| {
             line.child(symbol("schedule", 13., theme::text_muted()))
         })
+        .when(row.mentions_me, |line| line.child(mention_mark()))
 }
 
 fn author_name(index: usize, author: String, profile_user: Option<&str>) -> Stateful<Div> {

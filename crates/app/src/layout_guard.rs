@@ -224,8 +224,8 @@ pub(crate) mod frames {
     };
     use crate::views::message_actions::{MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG};
     use crate::views::message_row::{
-        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, TOOLBAR_RIGHT_INSET, bubble_padding_y,
-        select_box_selector,
+        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, MENTION_MARK_TAG, TOOLBAR_RIGHT_INSET,
+        bubble_padding_y, select_box_selector,
     };
     use crate::views::pin_banner::{BANNER_INSET, PIN_BANNER_TAG};
     use crate::views::post_card::{
@@ -6453,6 +6453,80 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_mention_mark_stands_next_to_a_bubble_as_wide_as_before(cx: &mut TestAppContext) {
+        const MENTION_CHAT: &str = "demo-chat-allhands";
+        let name = r#"<at id="0">Dana</at>"#;
+        let words = "please read this ".repeat(40);
+        let cell = "<td>averyveryverylongword</td>";
+        let bodies = [
+            format!("<p>{name}</p>"),
+            format!("<p>{name} {words}</p>"),
+            format!("<p>{name}</p><table><tr>{}</tr></table>", cell.repeat(5)),
+        ];
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let show = |visual: &mut VisualTestContext, body: &str, mentions_me: bool| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    let page = state.store.messages(MENTION_CHAT, None, 1);
+                    let mut messages = page.expect("messages");
+                    let user = if mentions_me {
+                        demo::DEMO_USER_ID
+                    } else {
+                        "ada"
+                    };
+                    messages[0].body_html = body.to_owned();
+                    messages[0].mentions_json =
+                        serde_json::json!([{ "id": 0, "name": "Dana", "user_id": user }])
+                            .to_string();
+                    state.store.upsert_messages(&messages).expect("stored");
+                    let conversation_id = MENTION_CHAT.to_owned();
+                    let changed = teams_core::CoreEvent::MessagesChanged { conversation_id };
+                    state.apply(crate::backend::BackendEvent::Core(changed), cx);
+                    state.select(Selection::Chat(MENTION_CHAT.to_owned()), cx)
+                })
+            });
+            collect(visual, mentions_me.then_some(MENTION_MARK_TAG));
+            let bubble = BUBBLE_TAGS
+                .iter()
+                .find_map(|tag| visual.debug_bounds(tag))
+                .expect("bubble");
+            (bubble, visual.debug_bounds(MENTION_MARK_TAG))
+        };
+        for (width, height) in SIZES {
+            visual.simulate_resize(size(px(width), px(height)));
+            for body in &bodies {
+                let (plain, no_mark) = show(&mut visual, body, false);
+                assert_eq!(no_mark, None);
+                let (bubble, mark) = show(&mut visual, body, true);
+                let mark = mark.expect("mark");
+                let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+                let at = format!("{width}x{height}: {mark:?} beside {bubble:?}, was {plain:?}");
+                assert!(inside_horizontally(timeline, mark), "{at}");
+                assert_eq!(f32::from(mark.left() - bubble.right()), 6., "{at}");
+                assert!(
+                    mark.top() >= bubble.top() && mark.bottom() <= bubble.bottom(),
+                    "{at}"
+                );
+                // In a narrow window the bubble has to share its place with the mark.
+                let shares_its_place = width <= 640. && mark.right() == plain.right();
+                assert!(
+                    bubble.size.width >= plain.size.width || shares_its_place,
+                    "{at}"
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_that_mentions_me_has_the_mark_in_its_post(cx: &mut TestAppContext) {
+        let mut visual = open_channel(cx, MENTION_MARK_TAG);
+        let card = visual.debug_bounds(POST_CARD_TAG).expect("post");
+        let mark = visual.debug_bounds(MENTION_MARK_TAG).expect("mark");
+        assert!(inside_horizontally(card, mark), "{mark:?} in {card:?}");
+    }
+
+    #[gpui_kit::test]
     fn importance_label_sits_inside_its_bubble_on_the_text_edge(cx: &mut TestAppContext) {
         let (handle, state) = mount_with(cx, true);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -7917,6 +7991,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "notify/ring_view.rs",
         "theme::green()",
         "state signal (pulsing ring around the caller while it rings), not a resting outline",
+    ),
+    (
+        "views/message_row.rs",
+        "theme::red_soft()",
+        "state signal (the message mentions you), as in Teams",
     ),
     (
         "settings/mcp.rs",

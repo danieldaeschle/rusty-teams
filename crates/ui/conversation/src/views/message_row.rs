@@ -71,6 +71,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
 const SERIES_START_GAP: f32 = 8.;
@@ -90,6 +91,10 @@ const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
 const SAVED_MARK_SIZE: f32 = 12.;
 const FORWARDED_SIZE: f32 = 11.;
+const MENTION_MARK_SIZE: f32 = 16.;
+const MENTION_MARK_GAP: f32 = 6.;
+/// Centres the mark on the first line of text, below the bubble's border and padding.
+const MENTION_MARK_DROP: f32 = 2.8;
 const IMPORTANCE_LABEL_SIZE: f32 = 12.;
 const IMPORTANCE_LINE_HEIGHT: f32 = 16.;
 const COMPACT_IMPORTANCE_LINE_HEIGHT: f32 = 14.;
@@ -375,7 +380,13 @@ fn bubble_max_width(
         let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
         width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
     }
-    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let bubble_width = width.max(row_width.min(NARROW_BUBBLE_WIDTH));
+    let mark_width = if row.mentions_me {
+        MENTION_MARK_GAP + MENTION_MARK_SIZE
+    } else {
+        0.
+    };
+    px((bubble_width + mark_width).min(row_width)).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -439,6 +450,9 @@ fn bubble(
         })
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
+        })
+        .when(row.mentions_me, |bubble| {
+            bubble.border_1().border_color(theme::red_soft())
         })
         .when(scheduled, |bubble| {
             bubble.border_1().border_color(
@@ -635,6 +649,31 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
             .text_color(theme::red())
             .child(label),
     )
+}
+
+/// Teams: a red @ beside a message that mentions the signed-in user.
+pub(super) fn mention_mark() -> Div {
+    div()
+        .debug_selector(|| MENTION_MARK_TAG.into())
+        .flex_none()
+        .child(symbol(
+            "alternate_email",
+            MENTION_MARK_SIZE,
+            theme::red_soft(),
+        ))
+}
+
+fn with_mention_mark(bubble: Stateful<Div>, row: &MessageRow, compact: bool) -> AnyElement {
+    if !row.mentions_me {
+        return bubble.into_any_element();
+    }
+    h_flex()
+        .max_w_full()
+        .items_start()
+        .gap(px(MENTION_MARK_GAP))
+        .child(div().min_w_0().child(bubble))
+        .child(mention_mark().mt(px(bubble_padding_y(compact) + MENTION_MARK_DROP)))
+        .into_any_element()
 }
 
 pub(super) fn forwarded_header() -> Div {
@@ -955,7 +994,9 @@ fn left_row(
             ),
         );
     }
-    column = column.child(bubble(row, index, own, directory, extras, cx));
+    let compact = extras.compact;
+    let bubble = bubble(row, index, own, directory, extras, cx);
+    column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));
@@ -1289,6 +1330,7 @@ mod density_tests {
             time: "09:00".to_owned(),
             day_header: None,
             blocks: Vec::new(),
+            mentions_me: false,
             jumbo: None,
             edited: false,
             deleted: false,
