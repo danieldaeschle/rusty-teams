@@ -9313,6 +9313,7 @@ name = "session"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "futures-util",
  "log",
  "reqwest 0.13.5",
