@@ -1,7 +1,7 @@
 //! Meetings in the search: the ones the calendar of the app has, and the ones Teams finds.
 
 use chatsvc::CalendarEvent;
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Datelike as _, Local, Utc};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use teams_core::substrate_search::SearchEvent;
@@ -88,7 +88,12 @@ pub fn meeting_row(frame: Stateful<Div>, meeting: &MeetingResult) -> Stateful<Di
     let start = meeting.start.with_timezone(&Local);
     let date = start.date_naive();
     let time = |time: DateTime<Utc>| format::clock_label(&time.with_timezone(&Local));
-    let mut when = format::weekday_date_label(date);
+    let this_year = date.year() == Local::now().year();
+    let mut when = if this_year {
+        format::weekday_date_label(date)
+    } else {
+        format::weekday_date_year_label(date)
+    };
     if !meeting.all_day {
         when = format!("{when}, {}", time(meeting.start));
         if let Some(end) = meeting.end {
