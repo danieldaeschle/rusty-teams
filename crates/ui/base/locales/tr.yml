@@ -60,6 +60,7 @@ search_page:
   more_channels: "Diğer kanallar"
   more_files: "Diğer dosyalar"
   more_group_chats: "Diğer grup sohbetleri"
+  more_meetings: "Daha fazla toplantı"
   more_messages: "Diğer iletiler"
   more_people: "Diğer kişiler"
   no_results: "'%{term}' için hiçbir sonuç bulunamadı"
@@ -2836,6 +2837,7 @@ switcher:
   group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_files: "Dosyalar"
   group_group_chats: "Grup sohbetleri"
+  group_meetings: "Toplantılar"
   group_people: Kişiler
   group_recent_messages: "Son mesajlar"
   group_suggestions: "Öneriler"

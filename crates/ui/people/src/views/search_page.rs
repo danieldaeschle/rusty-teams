@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{Local, NaiveDate};
+use chrono::{Local, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -18,6 +18,7 @@ use super::switcher::{
     Candidate, MessageResult, SwitcherEvent, candidate_avatar, candidates_from, message_results,
     stored_candidate,
 };
+use super::switcher_meetings::{found_meetings, in_order, known_meetings, meeting_row};
 use super::switcher_parts::{
     AVATAR_SIZE, file_row, message_row, person_photo, row_frame, row_text,
 };
@@ -91,6 +92,7 @@ fn scope_of(tab: SearchTab) -> QueryScope {
         SearchTab::People => QueryScope::People,
         SearchTab::Channels => QueryScope::Channels,
         SearchTab::GroupChats => QueryScope::Chats,
+        SearchTab::Meetings => QueryScope::Meetings,
     }
 }
 
@@ -102,6 +104,7 @@ fn more_label(tab: SearchTab) -> Option<String> {
         SearchTab::People => "search_page.more_people",
         SearchTab::Channels => "search_page.more_channels",
         SearchTab::GroupChats => "search_page.more_group_chats",
+        SearchTab::Meetings => "search_page.more_meetings",
     }))
 }
 
@@ -371,7 +374,7 @@ impl SearchPageView {
     /// Cached rows that are still hidden, or a next page of Teams.
     fn has_more(&self) -> bool {
         let cached = match self.tab() {
-            SearchTab::All | SearchTab::Files => 0,
+            SearchTab::All | SearchTab::Files | SearchTab::Meetings => 0,
             SearchTab::Messages => self.local_messages.len(),
             tab => {
                 let wanted = self.local.iter();
@@ -415,12 +418,14 @@ impl SearchPageView {
             SearchTab::People => answer.people.more_available,
             SearchTab::Channels => answer.channels.more_available,
             SearchTab::GroupChats => answer.chats.more_available,
+            SearchTab::Meetings => answer.events.more_available,
         };
         self.server.people.extend(answer.people.items);
         self.server.chats.extend(answer.chats.items);
         self.server.channels.extend(answer.channels.items);
         self.server.messages.extend(answer.messages.items);
         self.server.files.extend(answer.files.items);
+        self.server.events.extend(answer.events.items);
         self.add_stored_conversations(cx);
         self.load_photos(cx);
     }
@@ -468,6 +473,14 @@ impl SearchPageView {
             }
             SearchTab::People => self.people(cx),
             SearchTab::Channels | SearchTab::GroupChats => self.conversations_of(tab),
+            SearchTab::Meetings => {
+                let query = self.page.as_ref().map_or("", |page| page.query.as_str());
+                let known = known_meetings(self.app.read(cx), query);
+                in_order(known, found_meetings(&self.server.events), Utc::now())
+                    .into_iter()
+                    .map(Row::Meeting)
+                    .collect()
+            }
         }
     }
 
@@ -795,6 +808,7 @@ impl SearchPageView {
                 .child(row_text(person.name.clone(), person.subtitle.clone())),
             Row::Message(message) => message_row(frame, message, directory),
             Row::File(file) => file_row(frame, file),
+            Row::Meeting(meeting) => meeting_row(frame, meeting),
             Row::FindInConversation(_) | Row::RecentSearch(_) | Row::MoreMessages(_) => frame,
         };
         let event = row.pick_event();
@@ -814,6 +828,7 @@ impl SearchPageView {
             (SearchTab::Messages, SECTION_ROWS),
             (SearchTab::Files, SECTION_ROWS),
             (SearchTab::Channels, SECTION_ROWS),
+            (SearchTab::Meetings, SECTION_ROWS),
         ]
         .into_iter()
         .map(|(tab, limit)| {
@@ -1129,6 +1144,7 @@ mod tests {
             Row::Person(person) => person.name,
             Row::Message(message) => message.key().1.to_owned(),
             Row::File(file) => file.name,
+            Row::Meeting(meeting) => meeting.subject,
             _ => unreachable!("not on the results page"),
         })
         .collect()
@@ -1175,6 +1191,43 @@ mod tests {
             assert_eq!(view.status, Status::Failed);
         });
         assert_eq!(shown(cx, SearchTab::Messages).len(), 3, "nothing is lost");
+    }
+
+    #[gpui_kit::test]
+    fn meetings_of_the_calendar_and_of_teams_are_listed_together(cx: &mut TestAppContext) {
+        let (app, view) = open_page(cx);
+        let next_hour = chrono::Utc::now() + chrono::Duration::hours(1);
+        app.update(cx, |state, cx| {
+            state.calendar_events = [("Budget review", false), ("Budget call", true)]
+                .map(|(subject, cancelled)| chatsvc::CalendarEvent {
+                    subject: subject.into(),
+                    start: next_hour,
+                    end: next_hour,
+                    cancelled,
+                    ..Default::default()
+                })
+                .into();
+            state.open_search_page("budget", SearchTab::Meetings, cx)
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            assert_eq!(names(view, SearchTab::Meetings, cx), ["Budget review"]);
+            let found = |subject: &str, start| teams_core::substrate_search::SearchEvent {
+                subject: subject.into(),
+                start: Some(start),
+                ..Default::default()
+            };
+            let mut answer = QueryResults::default();
+            answer.events.items = vec![
+                found("Budget review", next_hour),
+                found("Budget 2026", next_hour - chrono::Duration::days(300)),
+            ];
+            view.apply_teams(Some(answer), cx);
+            assert_eq!(
+                names(view, SearchTab::Meetings, cx),
+                ["Budget review", "Budget 2026"]
+            );
+        });
     }
 
     #[gpui_kit::test]

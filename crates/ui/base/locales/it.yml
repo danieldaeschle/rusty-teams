@@ -60,6 +60,7 @@ search_page:
   more_channels: "Altri canali"
   more_files: "Altri file"
   more_group_chats: "Altre chat di gruppo"
+  more_meetings: "Altre riunioni"
   more_messages: "Altri messaggi"
   more_people: "Altre persone"
   no_results: "Impossibile trovare risultati per '%{term}'"
@@ -2836,6 +2837,7 @@ switcher:
   group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
   group_files: "File"
   group_group_chats: "Chat di gruppo"
+  group_meetings: "Riunioni"
   group_people: Persone
   group_recent_messages: "Messaggi recenti"
   group_suggestions: "Suggerimenti"

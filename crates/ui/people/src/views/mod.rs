@@ -11,6 +11,7 @@ pub mod scheduler;
 pub mod search_page;
 mod search_page_filters;
 pub mod switcher;
+mod switcher_meetings;
 mod switcher_parts;
 mod switcher_people;
 mod switcher_rows;
