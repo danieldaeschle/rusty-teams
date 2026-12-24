@@ -2584,15 +2584,14 @@ mod tests {
         let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let mut report = ProgressReport::new(events, 8);
         report.started = Instant::now() - PROGRESS_AFTER;
-        report
-            .during(tokio::time::sleep(Duration::from_millis(5)))
-            .await;
+        // The chat answers only once the progress shows, so no timer can win against it.
+        let answer = report.during(tokio::time::timeout(PROGRESS_AFTER * 10, receiver.recv()));
         assert!(matches!(
-            receiver.try_recv(),
-            Ok(BackendEvent::SyncProgress(Some(SyncProgress {
+            answer.await,
+            Ok(Some(BackendEvent::SyncProgress(Some(SyncProgress {
                 done: 0,
                 total: 8
-            })))
+            }))))
         ));
         report.during(std::future::ready(())).await;
         assert!(receiver.try_recv().is_err());
