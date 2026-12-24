@@ -20,3 +20,40 @@ pub enum Error {
     #[error("database lock poisoned")]
     Poisoned,
 }
+
+impl Error {
+    /// Opening the same file again gives the same error.
+    pub fn is_permanent(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        match self {
+            Error::Sqlite(error) => matches!(
+                error.sqlite_error_code(),
+                Some(DatabaseCorrupt | NotADatabase)
+            ),
+            Error::SchemaTooNew { .. } => true,
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Error, Store};
+
+    #[test]
+    fn a_broken_or_newer_file_stays_unopened_but_a_missing_folder_may_come() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("cache.sqlite3");
+        std::fs::write(&path, [b'x'; 8192]).unwrap();
+        assert!(Store::open(&path).err().unwrap().is_permanent());
+
+        let newer = Error::SchemaTooNew {
+            found: 2,
+            supported: 1,
+        };
+        assert!(newer.is_permanent());
+        // A file where the folder should be.
+        let error = Store::open(&path.join("cache.sqlite3")).err().unwrap();
+        assert!(!error.is_permanent());
+    }
+}

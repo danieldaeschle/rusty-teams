@@ -166,6 +166,19 @@ impl AppState {
         cx.emit(AppEvent::Status);
     }
 
+    /// The window stays where it is, because the org's cache cannot be opened.
+    pub fn announce_unopened_org(
+        &mut self,
+        org: &Org,
+        error: &store::Error,
+        cx: &mut Context<Self>,
+    ) {
+        let error = crate::notice::errors::describe_store(error);
+        let detail = format!("{}: {error}", org.name);
+        let text = app_base::ui_locale::tr_with("notice.generic_detail", &[("detail", &detail)]);
+        self.raise_notice(text, None, cx);
+    }
+
     /// Marks this state as the one the window shows, and remembers its org for the next start.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
