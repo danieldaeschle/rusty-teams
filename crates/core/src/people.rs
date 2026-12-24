@@ -782,6 +782,27 @@ impl<R: Remote> SyncEngine<R> {
         mentions
     }
 
+    /// An edited channel post goes to the chat service, which has its own team and tag ids.
+    pub(crate) fn with_chatsvc_ids(&self, mentions: &[MentionInput]) -> Result<Vec<MentionInput>> {
+        let mut mentions = mentions.to_vec();
+        for mention in &mut mentions {
+            match &mut mention.target {
+                MentionTarget::Team { team_id } if !team_id.starts_with("19:") => {
+                    if let Some(thread) = self.store.verified_team_thread_id(team_id)? {
+                        *team_id = thread;
+                    }
+                }
+                MentionTarget::Tag { tag_id } => {
+                    if let Some(tag) = crate::teams_quote::chatsvc_tag_id(tag_id) {
+                        *tag_id = tag;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(mentions)
+    }
+
     fn local_people(&self, conversation_id: &str) -> Result<Vec<PersonCandidate>> {
         let member = |user_id: &str, display_name: &str| PersonCandidate {
             user_id: user_id.to_owned(),

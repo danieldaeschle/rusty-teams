@@ -22,6 +22,7 @@ fn event(phase: CallPhase, call_id: &str, initiator: &str, seconds: Option<u64>)
         participant_ids: Vec::new(),
         participant_names: Vec::new(),
         recording: None,
+        huddle: false,
     }
 }
 

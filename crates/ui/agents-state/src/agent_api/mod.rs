@@ -281,7 +281,7 @@ pub fn revoke_session_token(session_id: &str, cx: &App) {
     }
 }
 
-pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
+pub fn set_app_sessions(sessions: HashMap<String, mcp::AppSession>, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.set_app_sessions(sessions);
     }
@@ -1055,6 +1055,7 @@ impl AgentApi {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use gpui_kit::{AppContext as _, TestAppContext};
     use mcp::{NewProposal, Proposal, ProposalFile};
@@ -1146,6 +1147,32 @@ mod tests {
         assert_eq!(agent_label(Some("codex")), "Codex");
         assert_eq!(agent_label(Some("other")), "Agent");
         assert_eq!(agent_label(None), "Agent");
+    }
+
+    #[gpui_kit::test]
+    fn an_edited_command_decides_at_once_whether_its_session_can_be_woken(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let run = crate::agents::fixtures::finished_run(1);
+        crate::agents::store::save_runs(&store, std::slice::from_ref(&run));
+        start_demo(store.clone(), cx);
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            crate::agents::install(app, cx);
+        });
+        let schedule_with = |command: &str| {
+            cx.update(|cx| {
+                let runs = crate::agents::runs_handle(cx).unwrap();
+                runs.update(cx, |runs, cx| {
+                    runs.update_settings(|settings| settings.agents[0].command = command.into(), cx)
+                });
+                let hub = handle(cx).unwrap().read(cx).hub.clone();
+                hub.schedule_wakeup(&run.session_id, Duration::from_secs(600), "check", "PR")
+            })
+        };
+        assert!(schedule_with("claude -p --session-id {session_id}").is_ok());
+        let refusal = schedule_with("codex exec {prompt}").unwrap_err();
+        assert!(refusal.contains("can't be woken"), "{refusal}");
+        assert!(schedule_with("claude -p --session-id {session_id}").is_ok());
     }
 
     #[gpui_kit::test]

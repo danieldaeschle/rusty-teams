@@ -390,6 +390,8 @@ fn main() {
     application
         .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
+            #[cfg(windows)]
+            cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();

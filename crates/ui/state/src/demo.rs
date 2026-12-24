@@ -1675,6 +1675,7 @@ fn call_event(
         participant_ids: participant_ids.iter().map(|id| (*id).to_owned()).collect(),
         participant_names: Vec::new(),
         recording: None,
+        huddle: false,
     }
 }
 

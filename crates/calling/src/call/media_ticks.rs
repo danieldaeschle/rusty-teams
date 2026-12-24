@@ -175,6 +175,18 @@ pub(super) async fn on_stats(
             ),
         );
     }
+    if s.ticks
+        .is_multiple_of(TICKS_PER_SECOND * VIDEO_RECEIVE_LOG_SECONDS)
+    {
+        let router = s.video.router();
+        if let Some(line) = s.video_receive_log.line(
+            &snapshot.video_decodes,
+            f64::from(VIDEO_RECEIVE_LOG_SECONDS),
+            |mid| router.key_for(mid).map(|key| router.width_for(&key)),
+        ) {
+            timeline.record("video receive", line);
+        }
+    }
     if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS) {
         control.send(CallUpdate::Sample(StatsSample {
             audio_in_packets: snapshot.inbound_packets,

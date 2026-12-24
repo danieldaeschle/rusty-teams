@@ -5,10 +5,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome,
-    MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo,
-    ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
+    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft,
+    MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability,
+    QuoteInfo, ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -1480,7 +1481,7 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
         .hub
         .set_app_sessions(std::collections::HashMap::from([(
             "app-run".to_owned(),
-            None,
+            AppSession::default(),
         )]));
     harness.hub.grant_free_writing(
         ALLOWED_CHAT,
@@ -1511,11 +1512,16 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
 #[tokio::test]
 async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     let harness = Harness::start(true).await;
+    let wakeable = AppSession {
+        can_be_woken: true,
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), None),
-            ("second".to_owned(), None),
+            ("first".to_owned(), wakeable.clone()),
+            ("second".to_owned(), wakeable),
+            ("no-resume".to_owned(), AppSession::default()),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))
@@ -1532,6 +1538,14 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
         let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
         assert!(error, "{body}");
     }
+    let no_resume = harness
+        .client_with_token(&harness.hub.session_token("no-resume"))
+        .await;
+    for session in ["no-resume", "first"] {
+        let (error, body) = call(&no_resume, "schedule_wakeup", args(session, "check")).await;
+        assert!(error, "{body}");
+        assert!(body.contains("can't be woken"), "{body}");
+    }
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");
     assert!(body.contains("prompt"), "{body}");
@@ -1540,11 +1554,15 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
 #[tokio::test]
 async fn a_claimed_session_id_never_borrows_another_runs_window() {
     let harness = Harness::start(true).await;
+    let claude = AppSession {
+        agent: Some("claude".to_owned()),
+        ..AppSession::default()
+    };
     harness
         .hub
         .set_app_sessions(std::collections::HashMap::from([
-            ("first".to_owned(), Some("claude".to_owned())),
-            ("second".to_owned(), Some("claude".to_owned())),
+            ("first".to_owned(), claude.clone()),
+            ("second".to_owned(), claude),
         ]));
     let first = harness
         .client_with_token(&harness.hub.session_token("first"))

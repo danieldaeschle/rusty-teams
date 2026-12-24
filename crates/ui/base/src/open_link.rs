@@ -132,6 +132,15 @@ pub fn open_url(cx: &mut App, raw: &str) {
     }
 }
 
+/// The page of the system settings where the user allows notifications.
+pub fn open_notification_settings(cx: &mut App) {
+    cx.open_url(if cfg!(target_os = "macos") {
+        "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+    } else {
+        "ms-settings:notifications"
+    });
+}
+
 fn scheme_of(raw: &str) -> &str {
     raw.trim()
         .split_once(':')
