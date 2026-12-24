@@ -241,10 +241,10 @@ impl NotificationCenter {
         let tray = if app.read(cx).mode.demo || !settings.show_in_tray {
             None
         } else {
-            Tray::new(initial_presence.clone(), app_icon.png(), waker.clone())
+            Tray::new(initial_presence.clone(), &app_icon.png(), waker.clone())
         };
         let last_tray_presence = tray.as_ref().map(|_| initial_presence);
-        platform::set_window_icon(window, app_icon.png());
+        platform::set_window_icon(window, &app_icon.png());
         let appearance_observation = cx.observe_global::<ActiveAppearance>(|this, cx| {
             this.apply_app_icon(active_appearance::current(cx).app_icon(), cx)
         });
@@ -562,7 +562,7 @@ impl NotificationCenter {
     pub fn attach_main_window(&mut self, window: &mut Window) {
         self.main_window = window.window_handle();
         self.main_native = platform::native_handle(window);
-        platform::set_window_icon(window, self.app_icon.png());
+        platform::set_window_icon(window, &self.app_icon.png());
     }
 
     pub fn start_in_background(&self, window: &mut Window, cx: &mut App) {
@@ -2629,10 +2629,10 @@ impl NotificationCenter {
 
         let mention = self.show_mention_dot();
         if let Some(tray) = &mut self.tray {
-            tray.set_app_icon(icon.png(), mention);
+            tray.set_app_icon(&icon.png(), mention);
         }
         let _ = self.main_window.update(cx, |_, window, _| {
-            platform::set_window_icon(window, icon.png())
+            platform::set_window_icon(window, &icon.png())
         });
     }
 
@@ -2642,7 +2642,7 @@ impl NotificationCenter {
             self.last_tray_presence = None;
         } else if self.tray.is_none() && !self.demo_mode {
             let presence = tray_presence_from(self.app.read(cx), self.show_mention_dot());
-            self.tray = Tray::new(presence, self.app_icon.png(), (*self.waker).clone());
+            self.tray = Tray::new(presence, &self.app_icon.png(), (*self.waker).clone());
             self.last_tray_presence = None;
         }
     }

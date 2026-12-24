@@ -20,7 +20,7 @@ mod tests {
 
     #[test]
     fn blue_matches_bundled_dock_footprint() {
-        let blue = padded_icon(AppIcon::Blue.png()).unwrap();
+        let blue = padded_icon(&AppIcon::Accent(0x5b5fc7).png()).unwrap();
         let red = include_bytes!("../../../../../app/assets/icon/teams-rust-macos-1024.png");
         let bounds = |png: &[u8]| {
             let image = image::load_from_memory(png).unwrap().into_rgba8();

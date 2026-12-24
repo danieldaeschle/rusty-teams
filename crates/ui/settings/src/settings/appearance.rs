@@ -76,36 +76,37 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         }
         None => tr("settings.appearance.color_scheme_detail"),
     };
-    let icon_tiles = std::iter::once(None)
-        .chain(AppIcon::ALL.map(Some))
-        .map(|choice| {
-            let app = app.clone();
-            let label = match choice {
-                None => tr("settings.appearance.app_icon_auto"),
-                Some(AppIcon::RustyTeams) => "Rusty Teams".to_owned(),
-                Some(AppIcon::Blue) => tr("settings.appearance.app_icon_blue"),
-            };
-            tile(
-                SharedString::from(format!(
-                    "settings-app-icon-{}",
-                    choice.map_or("auto", AppIcon::key)
-                )),
-                label,
-                choice == current.icon_override,
-                preview_frame(theme::background())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        img(app_widgets::views::title_bar::app_icon_preview(choice)).size(px(64.)),
-                    ),
+    let icon_tiles = [false, true].into_iter().map(|original| {
+        let app = app.clone();
+        let (id, label, image) = if original {
+            (
+                "rusty-teams",
+                tr("settings.appearance.app_icon_original"),
+                app_widgets::views::title_bar::app_icon_image(AppIcon::RustyTeams),
             )
-            .w(px(192.))
-            .on_click(move |_, _, cx| {
-                let store = app.read(cx).store.clone();
-                active_appearance::set_app_icon(choice, &store, cx);
-            })
-        });
+        } else {
+            (
+                "auto",
+                tr("settings.appearance.app_icon_auto"),
+                app_widgets::views::title_bar::app_icon_preview(current.scheme_icon()),
+            )
+        };
+        tile(
+            SharedString::from(format!("settings-app-icon-{id}")),
+            label,
+            original == current.original_icon,
+            preview_frame(theme::background())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(image).size(px(64.))),
+        )
+        .w(px(192.))
+        .on_click(move |_, _, cx| {
+            let store = app.read(cx).store.clone();
+            active_appearance::set_app_icon(original, &store, cx);
+        })
+    });
     let theme_choices = ThemeChoice::ALL
         .into_iter()
         .map(|choice| {

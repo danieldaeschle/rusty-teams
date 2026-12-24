@@ -363,9 +363,9 @@ settings:
     team_mentions: Ekip @bahsetmeleri
   appearance:
     app_icon: Uygulama simgesi
-    app_icon_detail: Renk düzenini izleyin veya sabit bir simge seçin.
-    app_icon_auto: Otomatik
-    app_icon_blue: Mavi
+    app_icon_detail: Bu hesabın vurgu rengini kullanın veya orijinal Rusty Teams simgesini koruyun.
+    app_icon_auto: Vurgu rengi
+    app_icon_original: Orijinal
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"

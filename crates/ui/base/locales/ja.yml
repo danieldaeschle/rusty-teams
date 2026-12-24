@@ -316,9 +316,9 @@ settings:
     team_mentions: "チームの @メンション"
   appearance:
     app_icon: アプリアイコン
-    app_icon_detail: 配色に合わせるか、固定アイコンを選択します。
-    app_icon_auto: 配色に合わせる
-    app_icon_blue: ブルー
+    app_icon_detail: このアカウントのアクセント カラーまたは元の Rusty Teams アイコンを使用します。
+    app_icon_auto: アクセント カラー
+    app_icon_original: オリジナル
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ

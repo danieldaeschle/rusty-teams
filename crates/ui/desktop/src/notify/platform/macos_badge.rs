@@ -50,7 +50,7 @@ pub fn set_dock_icon(png: &[u8]) {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
-    let default = png == app_base::app_icon::AppIcon::default().png();
+    let default = png == app_base::app_icon::ORIGINAL;
     if default && is_bundled() {
         // Passing nil restores the original bundle icon.
         unsafe { app.setApplicationIconImage(None) };

@@ -139,10 +139,10 @@ pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut Ap
     restyle(cx);
 }
 
-pub fn set_app_icon(icon: Option<appearance::AppIcon>, store: &Store, cx: &mut App) {
+pub fn set_app_icon(original_icon: bool, store: &Store, cx: &mut App) {
     store_settings(
         AppearanceSettings {
-            icon_override: icon,
+            original_icon,
             ..current(cx)
         },
         store,

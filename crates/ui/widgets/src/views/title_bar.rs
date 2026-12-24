@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{TitleBar, h_flex};
@@ -54,49 +54,62 @@ pub fn window_options() -> WindowOptions {
     options
 }
 
-pub fn app_icon_image(app_icon: AppIcon) -> Arc<Image> {
-    static IMAGES: [OnceLock<Arc<Image>>; AppIcon::ALL.len()] =
-        [const { OnceLock::new() }; AppIcon::ALL.len()];
-    let index = AppIcon::ALL
-        .iter()
-        .position(|candidate| *candidate == app_icon)
-        .unwrap_or(0);
-    IMAGES[index]
-        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, app_icon.png().to_vec())))
-        .clone()
+pub fn app_icon_image(icon: AppIcon) -> Arc<Image> {
+    cached_icon(icon, false)
 }
 
-/// Only the automatic choice in Settings shows both colors. Desktop icons
-/// always use one of the original images.
-pub fn app_icon_preview(choice: Option<AppIcon>) -> Arc<Image> {
-    if let Some(icon) = choice {
-        return app_icon_image(icon);
+fn cached_icon(icon: AppIcon, preview: bool) -> Arc<Image> {
+    // Keep only the original, the current accent and its settings preview.
+    type Slot = Option<(AppIcon, Arc<Image>)>;
+    thread_local! {
+        static IMAGES: std::cell::RefCell<[Slot; 3]> = const { std::cell::RefCell::new([None,None,None]) };
     }
-    static SPLIT: OnceLock<Arc<Image>> = OnceLock::new();
-    SPLIT
-        .get_or_init(|| {
+    IMAGES.with_borrow_mut(|images| {
+        let slot = &mut images[if preview {
+            2
+        } else {
+            usize::from(icon != AppIcon::RustyTeams)
+        }];
+        if let Some((key, image)) = slot
+            && *key == icon
+        {
+            return image.clone();
+        }
+        let bytes = if preview {
             let mut bytes = std::io::Cursor::new(Vec::new());
-            split_icon_preview()
+            split_icon_preview(icon)
                 .write_to(&mut bytes, ::image::ImageFormat::Png)
                 .expect("encode app icon preview");
-            Arc::new(Image::from_bytes(ImageFormat::Png, bytes.into_inner()))
-        })
-        .clone()
+            bytes.into_inner()
+        } else {
+            icon.png().to_vec()
+        };
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes));
+        *slot = Some((icon, image.clone()));
+        image
+    })
 }
 
-fn split_icon_preview() -> ::image::RgbaImage {
+/// The diagonal bands are a settings illustration. The desktop uses one colour.
+pub fn app_icon_preview(icon: AppIcon) -> Arc<Image> {
+    cached_icon(icon, true)
+}
+
+fn split_icon_preview(icon: AppIcon) -> ::image::RgbaImage {
     let decode = |icon: AppIcon| {
-        ::image::load_from_memory(icon.png())
-            .expect("bundled app icon")
+        ::image::load_from_memory(&icon.png())
+            .expect("app icon")
             .into_rgba8()
     };
-    let mut preview = decode(AppIcon::RustyTeams);
-    let blue = decode(AppIcon::Blue);
-    let (width, height) = preview.dimensions();
-    assert_eq!(blue.dimensions(), (width, height));
+    let left = decode(AppIcon::Accent(0x1bb795));
+    let right = decode(AppIcon::Accent(0x8962e8));
+    let mut preview = decode(icon);
+    let width = preview.width();
     for (x, y, pixel) in preview.enumerate_pixels_mut() {
-        if x + y >= width {
-            *pixel = blue[(x, y)];
+        if x + y < width * 3 / 4 {
+            *pixel = left[(x, y)];
+        } else if x + y >= width * 5 / 4 {
+            *pixel = right[(x, y)];
         }
     }
     preview
@@ -510,20 +523,13 @@ impl RenderOnce for TitleBarRow {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn app_icon_preview_splits_the_originals_diagonally() {
-        use super::AppIcon;
-        let preview = super::split_icon_preview();
-        let size = preview.width();
-        assert_eq!(size, preview.height());
-        for (icon, offset) in [
-            (AppIcon::RustyTeams, size / 4),
-            (AppIcon::Blue, 3 * size / 4),
-        ] {
-            let source = ::image::load_from_memory(icon.png()).unwrap().into_rgba8();
-            for point in [(offset, size / 2), (size / 2, offset)] {
-                assert_eq!(preview[point], source[point]);
-            }
-        }
+    fn app_icon_preview_shows_the_account_accent_in_the_middle() {
+        let icon = AppIcon::Accent(0x1984eb);
+        let preview = super::split_icon_preview(icon);
+        let source = ::image::load_from_memory(&icon.png()).unwrap().into_rgba8();
+        assert_eq!(preview[(128, 90)], source[(128, 90)]);
+        assert_ne!(preview[(70, 70)], source[(70, 70)]);
+        assert_ne!(preview[(180, 180)], source[(180, 180)]);
     }
 
     use crate::i18n::tr;
@@ -567,7 +573,7 @@ mod tests {
                 )
                 .child(render_title_bar(
                     None,
-                    AppIcon::ALL[0],
+                    AppIcon::RustyTeams,
                     Some("work".into()),
                     Some(tr("title_bar.demo")),
                     super::TitleNav {

@@ -177,7 +177,7 @@ fn restore_menu_entry(layout: &Layout, executable: &Path) {
         && linux_desktop::write_desktop_entry(layout, executable).is_ok();
     let entry_migrated =
         layout.desktop_file().is_file() && linux_desktop::migrate_desktop_entry(layout, executable);
-    let default_icon = app_ui_kit::appearance::AppIcon::RustyTeams.png();
+    let default_icon = app_base::app_icon::ORIGINAL;
     let icon_written = !layout.largest_icon().is_file()
         && linux_desktop::install_icon(layout, default_icon).is_ok();
     if entry_written || entry_migrated || icon_written {

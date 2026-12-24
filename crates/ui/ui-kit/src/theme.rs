@@ -12,7 +12,7 @@ mod type_scale;
 pub mod watch;
 
 pub use schemes::{
-    ColorScheme, HIGH_CONTRAST, Palette, RUSTY_TEAMS, SCHEMES, Shade, TEAMS, activate_scheme,
+    ColorScheme, HIGH_CONTRAST, Palette, SCHEMES, Shade, activate_scheme,
     active_palette as palette, active_scheme as scheme, active_shade as shade, default_scheme,
     palettes, scheme_by_id, schemes, set_active_scheme, set_active_shade, set_thread_scheme,
     set_thread_shade,

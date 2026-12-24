@@ -261,9 +261,9 @@ settings:
     show_preview: Mostrar vista previa del mensaje
   appearance:
     app_icon: Icono de la aplicación
-    app_icon_detail: Usa la combinación de colores o elige un icono fijo.
-    app_icon_auto: Automático
-    app_icon_blue: Azul
+    app_icon_detail: Usa el color de énfasis de esta cuenta o conserva el icono original de Rusty Teams.
+    app_icon_auto: Color de énfasis
+    app_icon_original: Original
     color_scheme: Esquema de colores
     color_scheme_detail: Los colores de Rusty Teams
     theme: Tema

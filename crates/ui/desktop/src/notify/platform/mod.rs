@@ -12,6 +12,8 @@ mod tray_icon_impl;
 #[cfg(any(windows, target_os = "macos"))]
 pub use tray_icon_impl::Tray;
 
+#[cfg(any(target_os = "macos", test))]
+mod dock_art;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_sound;
 #[cfg(target_os = "linux")]
@@ -20,8 +22,6 @@ mod linux_tray;
 mod macos_audio_device;
 #[cfg(target_os = "macos")]
 mod macos_badge;
-#[cfg(any(target_os = "macos", test))]
-mod dock_art;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(target_os = "linux")]

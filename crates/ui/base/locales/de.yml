@@ -363,9 +363,9 @@ settings:
     team_mentions: "@Erwähnungen im Team"
   appearance:
     app_icon: App-Symbol
-    app_icon_detail: Dem Farbschema folgen oder ein festes Symbol wählen.
-    app_icon_auto: Automatisch
-    app_icon_blue: Blau
+    app_icon_detail: Akzentfarbe dieses Kontos oder das ursprüngliche Rusty Teams-Symbol verwenden.
+    app_icon_auto: Akzentfarbe
+    app_icon_original: Original
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"

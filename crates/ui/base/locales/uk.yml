@@ -363,9 +363,9 @@ settings:
     team_mentions: "@Згадки команди"
   appearance:
     app_icon: Піктограма програми
-    app_icon_detail: Використовуйте колірну схему або виберіть постійну піктограму.
-    app_icon_auto: Автоматично
-    app_icon_blue: Синя
+    app_icon_detail: Використовуйте колір акценту цього облікового запису або оригінальну піктограму Rusty Teams.
+    app_icon_auto: Колір акценту
+    app_icon_original: Оригінальна
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"

@@ -363,9 +363,9 @@ settings:
     team_mentions: "團隊 @提及"
   appearance:
     app_icon: 應用程式圖示
-    app_icon_detail: 跟隨配色方式或選擇固定圖示。
-    app_icon_auto: 跟隨配色方式
-    app_icon_blue: 藍色
+    app_icon_detail: 使用此帳戶的輔色或保留原始 Rusty Teams 圖示。
+    app_icon_auto: 符合輔色
+    app_icon_original: 原始圖示
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
