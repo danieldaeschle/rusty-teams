@@ -129,6 +129,7 @@ pub struct ReceiveChange {
 
 pub struct VideoReceive {
     own_mri: String,
+    own_endpoint: Option<(String, String)>,
     router: VideoRouter,
     table: SlotTable,
     held: Vec<Option<Assignment>>,
@@ -146,6 +147,7 @@ impl VideoReceive {
     pub fn new(own_mri: String, router: VideoRouter) -> Self {
         VideoReceive {
             own_mri,
+            own_endpoint: None,
             router,
             table: SlotTable::default(),
             held: Vec::new(),
@@ -158,6 +160,14 @@ impl VideoReceive {
             quality: VideoQuality::default(),
             refresh_limits: false,
         }
+    }
+
+    /// Identifies our own local endpoint so screen-share receive selection
+    /// excludes only this endpoint and can still display a companion device
+    /// signed in under `own_mri`.
+    pub fn with_own_endpoint(mut self, endpoint_id: String, participant_id: String) -> Self {
+        self.own_endpoint = Some((endpoint_id, participant_id));
+        self
     }
 
     pub fn set_incoming_enabled(&mut self, enabled: bool) {
@@ -224,8 +234,13 @@ impl VideoReceive {
         // The roster knows who shares even when the mixer did not give us a subscription link.
         // Keep the stage indicator and route in sync regardless of that link.
         if let Some(slot) = self.table.screen.clone() {
-            let wanted = roster
-                .screen_share(&self.own_mri)
+            let screen = match &self.own_endpoint {
+                Some((endpoint_id, participant_id)) => {
+                    roster.screen_share_for(&self.own_mri, endpoint_id, participant_id)
+                }
+                None => roster.screen_share(&self.own_mri),
+            };
+            let wanted = screen
                 .filter(|_| !self.meeting_held)
                 .map(|(mri, source)| Assignment {
                     mri,
@@ -526,5 +541,87 @@ mod tests {
 
         assert!(!hub.publish_if(key, picture, || router.is_current("11", generation)));
         assert!(hub.drain().is_empty());
+    }
+
+    #[tokio::test]
+    async fn companion_device_screen_share_is_routed_when_own_endpoint_is_known() {
+        let router = VideoRouter::default();
+        let mut video = VideoReceive::new("8:orgid:me".into(), router.clone())
+            .with_own_endpoint("ep-pc".into(), "leg-pc".into());
+        let (queue, mut requests) = mpsc::unbounded_channel();
+        video.negotiated(
+            SlotTable {
+                people: vec![],
+                screen: Some(ReceiveSlot {
+                    mid: "11".into(),
+                    stream_id: 7,
+                }),
+            },
+            Some(SourceRequester {
+                queue,
+                task: tokio::spawn(async {}),
+            }),
+        );
+
+        let mut roster = Roster::for_self("8:orgid:me");
+        // Only our own local endpoint sharing must not route to the receive stage.
+        roster.apply(&json!({
+            "type": "Delta",
+            "sequenceNumber": 1,
+            "participants": {
+                "8:orgid:me": {
+                    "version": 1,
+                    "state": "active",
+                    "endpoints": {
+                        "ep-pc": {
+                            "participantId": "leg-pc",
+                            "call": {"mediaStreams": [{
+                                "type": "applicationsharing-video",
+                                "direction": "sendonly",
+                                "sourceId": 101
+                            }]}
+                        }
+                    }
+                }
+            }
+        }));
+        assert_eq!(video.reselect(&roster), ReceiveChange::default());
+        assert_eq!(router.key_for("11"), None);
+
+        // Companion device under the same account takes over: must subscribe and route.
+        roster.apply(&json!({
+            "type": "Delta",
+            "sequenceNumber": 2,
+            "participants": {
+                "8:orgid:me": {
+                    "version": 2,
+                    "state": "active",
+                    "endpoints": {
+                        "ep-pc": {
+                            "participantId": "leg-pc",
+                            "call": {"mediaStreams": [{
+                                "type": "applicationsharing-video",
+                                "direction": "recvonly",
+                                "sourceId": 101
+                            }]}
+                        },
+                        "ep-phone": {
+                            "participantId": "leg-phone",
+                            "call": {"mediaStreams": [{
+                                "type": "applicationsharing-video",
+                                "direction": "sendonly",
+                                "sourceId": 109
+                            }]}
+                        }
+                    }
+                }
+            }
+        }));
+        let change = video.reselect(&roster);
+        assert_eq!(change.screen_sharer, Some(Some("8:orgid:me".into())));
+        assert_eq!(router.key_for("11"), Some(VideoKey::Screen));
+        let queued = requests.try_recv().unwrap();
+        assert!(queued.request.screen);
+        assert_eq!(queued.request.source, Some(109));
     }
 }

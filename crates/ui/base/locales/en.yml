@@ -759,6 +759,9 @@ calls:
     no_camera: No camera found
     sharing_when_connected: Sharing starts once the call is connected
     no_share_sources: No screens or windows available to share
+    present_instead_title: "Present instead?"
+    present_instead_detail: "%{name} is presenting. If you share now, that presentation ends."
+    present_instead_confirm: "Present"
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound

@@ -759,6 +759,9 @@ calls:
     no_camera: Keine Kamera gefunden
     sharing_when_connected: "Freigabe startet, sobald der Anruf verbunden ist"
     no_share_sources: Keine Bildschirme oder Fenster zum Teilen verfügbar
+    present_instead_title: "Stattdessen präsentieren?"
+    present_instead_detail: "%{name} präsentiert gerade. Wenn Sie jetzt teilen, endet diese Präsentation."
+    present_instead_confirm: "Präsentieren"
     no_windows: Keine Fenster gefunden
     lobby_waiting: Warten in der Lobby...
     include_computer_sound: Computerton einbeziehen

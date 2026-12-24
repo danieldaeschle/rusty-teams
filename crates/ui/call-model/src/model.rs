@@ -1177,22 +1177,43 @@ impl CallModel {
         })
     }
 
-    pub fn sharing_label(&self) -> Option<String> {
-        let sharer = self.screen_sharer.as_ref()?;
-        let sharer_user = user_id_from_mri(sharer);
-        let name = self
-            .tiles
+    /// The name of [`Self::presenter_to_replace_mri`]. Two people can have the same one.
+    pub fn presenter_to_replace(&self) -> Option<String> {
+        self.presenter_to_replace_mri()
+            .map(|presenter| self.presenter_name(presenter))
+    }
+
+    /// Whoever a share started now would replace. `None` while nobody else presents, and while we
+    /// present ourselves: then it only switches the source.
+    pub fn presenter_to_replace_mri(&self) -> Option<&str> {
+        if self.local_share_source.is_some() {
+            return None;
+        }
+        let content = self
+            .whiteboard
+            .as_ref()
+            .and_then(|share| share.presenter.as_ref())
+            .filter(|presenter| Some(*presenter) != self.own_mri.as_ref());
+        self.screen_sharer.as_ref().or(content).map(String::as_str)
+    }
+
+    fn presenter_name(&self, presenter: &str) -> String {
+        let user = user_id_from_mri(presenter);
+        self.tiles
             .iter()
             .find(|tile| {
-                tile.mri == *sharer
-                    || (sharer_user.is_some() && user_id_from_mri(&tile.mri) == sharer_user)
+                tile.mri == presenter || (user.is_some() && user_id_from_mri(&tile.mri) == user)
             })
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
             .map_or_else(
                 || app_base::ui_locale::tr("calls.model.someone"),
                 str::to_owned,
-            );
+            )
+    }
+
+    pub fn sharing_label(&self) -> Option<String> {
+        let name = self.presenter_name(self.screen_sharer.as_ref()?);
         Some(app_base::ui_locale::tr_with(
             "calls.model.is_sharing",
             &[("name", name.as_str())],
@@ -2731,6 +2752,55 @@ mod tests {
         assert_eq!(model.whiteboard_url(), None);
         model.apply(CallUpdate::Whiteboard(None));
         assert_eq!(model.whiteboard_label(), None);
+    }
+
+    #[test]
+    fn only_a_share_of_somebody_else_is_replaced() {
+        let mut model = meeting_with_me();
+        let own = model.own_mri.clone().expect("own identity");
+        model.apply(CallUpdate::Roster(vec![entry(
+            "8:orgid:ana",
+            "Ana",
+            false,
+            false,
+        )]));
+        assert_eq!(model.presenter_to_replace(), None, "nobody presents");
+
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:ana".into())));
+        assert_eq!(model.presenter_to_replace().as_deref(), Some("Ana"));
+        model.apply(CallUpdate::LocalShare(Some(ShareSource {
+            id: 1,
+            kind: calling::ShareKind::Screen,
+            title: "Screen".into(),
+        })));
+        assert_eq!(
+            model.presenter_to_replace(),
+            None,
+            "only the source changes"
+        );
+        model.apply(CallUpdate::LocalShare(None));
+        model.apply(CallUpdate::ScreenShare(None));
+        assert_eq!(model.presenter_to_replace(), None, "Ana stopped");
+
+        let content = |presenter: Option<&str>| {
+            CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s".into(),
+                presenter: presenter.map(str::to_owned),
+                subject: "Whiteboard".into(),
+                url: None,
+                whiteboard: true,
+            }))
+        };
+        model.apply(content(Some("8:orgid:ana")));
+        assert_eq!(model.presenter_to_replace().as_deref(), Some("Ana"));
+        model.apply(content(Some(&own)));
+        assert_eq!(model.presenter_to_replace(), None, "our own whiteboard");
+        model.apply(content(None));
+        assert_eq!(
+            model.presenter_to_replace(),
+            None,
+            "the call would not replace it"
+        );
     }
 
     #[test]

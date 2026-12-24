@@ -20,6 +20,8 @@ mod recovery_drive;
 mod screen_loopback;
 mod setup;
 mod share_carry;
+mod share_end;
+mod share_takeover;
 mod signaling_loop;
 mod stats;
 mod teardown;
@@ -31,13 +33,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use self::description_resend::{
-    DescriptionRequests, DescriptionResend, Refusal, on_refusal, resend_refused_descriptions,
+    DescriptionOutcome, DescriptionRequests, DescriptionResend, follow_description_link,
+    on_description_outcome, resend_refused_descriptions,
 };
 pub(crate) use self::prepared::JoinNow;
 pub use self::prepared::{Click, PreparedCall};
 use self::share_carry::{
     ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
 };
+use self::share_end::{ShareEnd, end_share, settle_ended_share, sync_share_software_audio};
+use self::share_takeover::{ShareStolenReason, ShareTakeover};
 use self::{audio_switch::*, bots::*, escalation::*, peer_sdp::*, stats::*, teardown::*};
 
 use chatsvc::TrouterCallback;
@@ -79,8 +84,9 @@ use crate::health::{
     CallHealth, HealthCounters, HealthSampler, QualityTracker, TransportDetails, health_from_stats,
 };
 use crate::hold::{
-    HoldState, INACTIVE, MediaLine, accepted_modalities, direction_of, is_hold, keep_media_running,
-    offer_modalities, offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
+    HoldState, INACTIVE, MediaLine, ShareModality, accepted_modalities, direction_of, is_hold,
+    keep_media_running, offer_modalities, offer_sends_video, reject_line, rewrite_directions,
+    stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
 use crate::mic_processing::MicSettings;
@@ -480,19 +486,21 @@ impl CallEngine {
         advance(&mut state, CallSignal::Dial, &control);
         let mut live = Live::default();
         let recording = Arc::new(Mutex::new(Recording::default()));
-        let outcome = drive(
-            inner,
-            &options,
-            &timeline,
-            &recording,
-            plan,
-            &mut live,
-            &mut control,
-            &mut state,
-            &mut report,
-            #[cfg(test)]
-            |_, _| {},
-        )
+        let outcome = on_heap(|| {
+            drive(
+                inner,
+                &options,
+                &timeline,
+                &recording,
+                plan,
+                &mut live,
+                &mut control,
+                &mut state,
+                &mut report,
+                #[cfg(test)]
+                |_, _| {},
+            )
+        })
         .await;
         // Leaving can take seconds, and a call that failed early never used this camera.
         control.running_camera = None;
@@ -593,7 +601,7 @@ where
 /// of `drive` on the stack at once, about 2 MB, all a thread has. `step` runs in a function of its
 /// own, because even building the future costs its whole size there.
 #[inline(never)]
-fn on_heap<F: Future>(step: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+pub(super) fn on_heap<F: Future>(step: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
     Box::pin(step())
 }
 
@@ -669,6 +677,18 @@ async fn drive(
             .await
         {
             break;
+        }
+        if session.share_takeover.needs_hold_recheck()
+            && session.layout == Layout::Conference
+            && !(session.local_hold || session.hold_asked())
+        {
+            signaling_loop::reconcile_share_takeover(
+                &mut session,
+                options,
+                live,
+                control,
+                timeline,
+            );
         }
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);
@@ -748,7 +768,7 @@ async fn drive(
                 DriveWake::Callback(Incoming::Snapshot(snapshot))
             }
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
-            Some(refusal) = session.description_refusals.recv() => DriveWake::DescriptionRefused(refusal),
+            Some(outcome) = session.description_outcomes.recv() => DriveWake::DescriptionOutcome(outcome),
             Some(event) = session.current.events.recv() => DriveWake::Peer(event),
             Some(event) = next_peer_event(&mut session.next) => DriveWake::NextPeer(event),
             command = control.recv() => DriveWake::Command(command),
@@ -1095,8 +1115,8 @@ async fn drive(
                 carry_share_to_own_line(&mut session, options, live, control, timeline).await;
                 setup::DriveStep::Stay
             }
-            DriveWake::DescriptionRefused(refusal) => {
-                on_refusal(&mut session, refusal, timeline);
+            DriveWake::DescriptionOutcome(outcome) => {
+                on_description_outcome(&mut session, options, live, control, outcome, timeline);
                 setup::DriveStep::Stay
             }
             DriveWake::DescriptionResend => {
@@ -1144,7 +1164,7 @@ enum DriveWake {
     OutgoingTimeout,
     KeepAlive,
     ShareCarry,
-    DescriptionRefused(Refusal),
+    DescriptionOutcome(DescriptionOutcome),
     DescriptionResend,
 }
 
@@ -2121,6 +2141,24 @@ mod tests {
                 RemoteSends {
                     camera: true,
                     share: false,
+                },
+                BROWSER_OFFER
+            )),
+            vec!["sendrecv", "recvonly", "sendonly"]
+        );
+        // Taking over an active remote screen share offers sendonly on the
+        // share line (matching Teams desktop) while keeping the remote camera.
+        assert_eq!(
+            directions(&directions_for(
+                Layout::OneToOne,
+                false,
+                false,
+                true,
+                CAMERA_MID,
+                Some(ONE_TO_ONE_SHARE_MID),
+                RemoteSends {
+                    camera: true,
+                    share: true,
                 },
                 BROWSER_OFFER
             )),

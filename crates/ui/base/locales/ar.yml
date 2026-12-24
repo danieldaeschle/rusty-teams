@@ -759,6 +759,9 @@ calls:
     no_camera: لم يتم العثور على كاميرا
     sharing_when_connected: تبدأ المشاركة بمجرد الاتصال بالمكالمة
     no_share_sources: لا توجد شاشات أو نوافذ متاحة للمشاركة
+    present_instead_title: "هل تريد التقديم بدلاً من ذلك؟"
+    present_instead_detail: "%{name} يقدّم الآن. إذا بدأت المشاركة، فستتوقف مشاركته."
+    present_instead_confirm: "التقديم"
     no_windows: لم يتم العثور على نوافذ
     lobby_waiting: "في ساحة الانتظار..."
     include_computer_sound: تضمين صوت الحاسوب
