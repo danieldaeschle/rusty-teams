@@ -782,7 +782,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.move_schedule_highlight(-1, window, cx);
                     cx.stop_propagation();
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_up(cx) {
                     this.move_highlight(-1, cx);
                     cx.stop_propagation();
                 } else if this.editing.is_none()
@@ -849,7 +849,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.activate_schedule_row(window, cx);
                     cx.stop_propagation();
-                } else if this.popup_takes_enter() {
+                } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if !action.secondary && this.break_line(action.shift, window, cx) {
@@ -882,7 +882,7 @@ impl Render for Composer {
                 if this.table_key(TableKey::Next, window, cx) {
                     cx.stop_propagation();
                 } else if this.link_editor.is_some() {
-                } else if this.popup_takes_enter() {
+                } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if this.indent(false, window, cx) {
