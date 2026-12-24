@@ -212,6 +212,7 @@ pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::NOTES_CHAT_ID;
+pub use server_search::needs_email_lookup;
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{
     Align, CODE_BLOCK_ITEMTYPE, CalendarBodyPart, FontSize, Span, calendar_body_parts,
