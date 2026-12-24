@@ -197,6 +197,10 @@ fn remove(path: PathBuf) -> io::Result<()> {
 pub fn install_binary(executable: &Path, layout: &Layout) -> io::Result<PathBuf> {
     let target = layout.installed_binary();
     fs::create_dir_all(layout.install_dir())?;
+    // Check the launcher can be replaced BEFORE touching the download: a
+    // linked or unwritable existing entry would fail the entry write only
+    // after the binary was already moved and the icons installed.
+    writable_target_permissions(&layout.desktop_file())?;
     if fs::canonicalize(executable).ok() != fs::canonicalize(&target).ok() {
         if is_build_output(executable) {
             copy_file(executable, &target)?;
@@ -1155,6 +1159,35 @@ mod tests {
                 .mode()
                 & 0o777,
             0o600
+        );
+    }
+
+    #[test]
+    fn an_install_with_an_unreplaceable_launcher_keeps_the_download() {
+        let home = tempfile::tempdir().unwrap();
+        let downloads = home.path().join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        let binary = downloads.join("teams");
+        fs::write(&binary, b"v1").unwrap();
+        let layout = Layout::new(home.path().join("share"));
+        // A linked launcher is externally owned: the install must refuse
+        // BEFORE moving the download (Greptile P1 on #1657).
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        let referent = home.path().join("elsewhere.desktop");
+        fs::write(&referent, "[Desktop Entry]\n").unwrap();
+        std::os::unix::fs::symlink(&referent, layout.desktop_file()).unwrap();
+
+        assert!(install_binary(&binary, &layout).is_err());
+        assert!(
+            binary.exists(),
+            "the download must not be moved when the launcher cannot be replaced"
+        );
+        assert!(!layout.installed_binary().exists());
+        assert!(
+            fs::symlink_metadata(layout.desktop_file())
+                .unwrap()
+                .file_type()
+                .is_symlink()
         );
     }
 }
