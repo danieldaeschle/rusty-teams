@@ -27,6 +27,19 @@ pub fn bounded(source: impl Into<ImageSource>) -> ImageSource {
     }
 }
 
+/// The [`bounded`] image of a file, for code that paints by hand: the same cache entry as `img(bounded(path))`.
+pub fn bounded_path(
+    path: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    load(Request::Full(&path_resource(path)), window, cx)
+}
+
+fn path_resource(path: &Path) -> Resource {
+    Resource::Path(path.into())
+}
+
 /// Like [`bounded`], but a still picture is decoded scaled down to at most [`PREVIEW_EDGE`] pixels, for thumbnails of full-size photos.
 pub fn preview(path: PathBuf) -> ImageSource {
     let path: Arc<Path> = path.into();
@@ -550,5 +563,14 @@ mod tests {
             .save_with_format(&animation, ImageFormat::Gif)
             .unwrap();
         assert!(decode_preview(&animation).is_none());
+    }
+
+    #[test]
+    fn a_bounded_path_shares_the_entry_of_bounded() {
+        let path = std::path::PathBuf::from("/cache/images/ab12.png");
+        let ImageSource::Resource(shown) = ImageSource::from(path.clone()) else {
+            panic!("a path is a resource");
+        };
+        assert_eq!(hash(&path_resource(&path)), hash(&shown));
     }
 }
