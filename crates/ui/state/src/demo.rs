@@ -1154,7 +1154,16 @@ fn seed_chats(store: &Store) {
             } else {
                 demo.title.to_owned()
             },
-            member_summary: demo.title.to_owned(),
+            member_summary: if demo.kind == "group" {
+                let others = demo.members.iter();
+                let names: Vec<&str> = others
+                    .filter(|member| member.user_id.as_deref() != Some(DEMO_USER_ID))
+                    .map(|member| member.display_name.as_str())
+                    .collect();
+                names.join(", ")
+            } else {
+                demo.title.to_owned()
+            },
             last_message_at: Some(demo.time),
             unread: demo.unread,
             members: demo.members,

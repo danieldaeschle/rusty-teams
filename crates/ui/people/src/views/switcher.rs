@@ -18,7 +18,7 @@ use teams_core::substrate_search::{
 };
 use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
-use super::avatar::{person_avatar, spec_avatar, team_avatar};
+use super::avatar::{collect_missing_faces, person_avatar, spec_avatar, team_avatar};
 use super::profile_card::previews_profile;
 use super::shortcuts::keys_for_label;
 use super::switcher_people::PeopleIndex;
@@ -594,15 +594,20 @@ impl Switcher {
     }
 
     fn load_photos(&self, cx: &mut Context<Self>) {
-        let user_ids: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|entry| match &entry.row {
-                Row::Person(person) => Some(person.user_id.clone()),
-                Row::Message(message) => message.author_id.clone(),
-                _ => None,
-            })
-            .collect();
+        let mut user_ids = Vec::new();
+        let directory = &self.app.read(cx).directory;
+        for entry in &self.rows {
+            match &entry.row {
+                Row::Person(person) => user_ids.push(person.user_id.clone()),
+                Row::Message(message) => user_ids.extend(message.author_id.clone()),
+                Row::Conversation(candidate) => {
+                    if let CandidateAvatar::Chat(spec) = &candidate.avatar {
+                        collect_missing_faces(spec, directory, &mut user_ids);
+                    }
+                }
+                _ => {}
+            }
+        }
         if !user_ids.is_empty() {
             let app = self.app.clone();
             cx.defer(move |cx| app.update(cx, |state, cx| state.request_avatars(user_ids, cx)));
