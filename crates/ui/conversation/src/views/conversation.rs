@@ -351,6 +351,8 @@ pub struct ConversationView {
     last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
+    /// The text a link put into the compose box. Unchanged, the next link may replace it.
+    link_text: Option<String>,
     draft_active: bool,
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
@@ -1075,6 +1077,7 @@ impl ConversationView {
             last_message_density,
             older_anchor: None,
             draft,
+            link_text: None,
             draft_active: false,
             feedback: None,
             draft_created: None,
@@ -3583,6 +3586,65 @@ mod tests {
                 .expect("new chat in the sidebar");
             assert_eq!(chat.last_message_preview.as_deref(), Some("Hello Lea"));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_with_people_a_name_and_a_text_prepares_a_new_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                crate::demo::seed_directory(&mut state);
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        let open = |cx: &mut TestAppContext, query: &str| {
+            let link = format!("https://teams.microsoft.com/l/chat/0/0?users={query}");
+            cx.update(|cx| {
+                assert!(app.update(cx, |state, cx| state.open_clicked_link(&link, cx)));
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                let draft = view.draft.read(cx);
+                let names: Vec<_> = draft.chips().iter().map(|pick| pick.name.clone()).collect();
+                let unsent = view.composer.read(cx).unsent(cx);
+                let text = unsent.map(|unsent| unsent.text().to_owned());
+                (names, draft.group_name(cx), text, view.conversation_id())
+            })
+        };
+        let pair = "mara.lindqvist@example.com,jonas.ortega@example.com";
+        let (names, name, text, chat) = open(cx, &format!("{pair}&topicName=Plan&message=Hi"));
+        assert_eq!(names, ["Mara Lindqvist", "Jonas Ortega"]);
+        assert_eq!((name.as_str(), text.as_deref()), ("Plan", Some("Hi")));
+        assert_eq!(chat, None);
+
+        let (names, _, text, chat) = open(cx, "mara.lindqvist@example.com&message=Lunch");
+        assert_eq!(names, ["Mara Lindqvist"]);
+        assert_eq!(text.as_deref(), Some("Lunch"));
+        assert!(chat.is_some(), "the chat with that person");
+
+        let (.., text, _) = open(cx, &format!("{pair}&message=Hello"));
+        assert_eq!(text.as_deref(), Some("Hello"));
+        view.update(cx, |view, _| view.link_text = None);
+        let (.., text, _) = open(cx, &format!("{pair}&message=Bye"));
+        assert_eq!(text.as_deref(), Some("Hello"), "a text of the user stays");
+
+        let (names, ..) = open(cx, "mara.lindqvist@example.com");
+        assert!(names.is_empty());
+        assert!(app.read_with(cx, |state, _| !state.new_chat && state.selection.is_some()));
     }
 
     #[gpui_kit::test]

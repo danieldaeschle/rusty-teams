@@ -8,7 +8,6 @@ use teams_core::{MessageLinkTarget, PlaceLink};
 
 use super::join::JoinMode;
 use crate::app_state::{AppEvent, AppState, Selection};
-use crate::data::existing_one_on_one;
 use crate::org_actions::{OpenTarget, OrgRequest};
 
 pub use app_base::start_flags::{ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, UNMUTE_FLAG};
@@ -227,13 +226,11 @@ impl AppState {
                         .find(|team| Some(&team.team.id) == group_id.as_ref())?;
                     Some(Selection::Channel(team.channels.first()?.id.clone()))
                 }),
-                PlaceLink::Person(address) => {
-                    let user_id = self.directory.user_id_for_address(&address);
-                    let me = self.directory.me.as_ref();
-                    user_id
-                        .and_then(|id| existing_one_on_one(&self.sidebar.chats, me, id))
-                        .map(|chat| Selection::Chat(chat.id.clone()))
-                }
+                PlaceLink::NewChat {
+                    addresses,
+                    name,
+                    text,
+                } => return self.open_new_chat_link(link, addresses, name, text, cx),
             };
             let Some(selection) = selection else {
                 return false;

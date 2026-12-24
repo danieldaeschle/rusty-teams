@@ -237,11 +237,15 @@ impl ConversationView {
             self.on_draft_changed(window, cx);
             self.rebuild(true, cx);
         }
-        let people = self
+        let start = self
             .app
-            .update(cx, |state, _| std::mem::take(&mut state.new_chat_people));
-        if !people.is_empty() {
-            let chips = people
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
+        if !start.people.is_empty() || start.text.is_some() {
+            self.drop_link_text(window, cx);
+        }
+        if !start.people.is_empty() {
+            let chips = start
+                .people
                 .into_iter()
                 .filter_map(|person| {
                     Some(Pick {
@@ -253,12 +257,38 @@ impl ConversationView {
                     })
                 })
                 .collect();
-            self.draft
-                .update(cx, |draft, cx| draft.set_chips(chips, cx));
+            self.draft.update(cx, |draft, cx| {
+                draft.set_group_name(start.group_name.as_deref().unwrap_or_default(), window, cx);
+                draft.set_chips(chips, cx);
+            });
+        }
+        if let Some(text) = start.text {
+            // Opens the chat with that person first: it has a compose text of its own.
+            self.on_draft_changed(window, cx);
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_empty(cx) {
+                    composer.set_text(&text, window, cx);
+                    self.link_text = composer.unsent(cx).map(|unsent| unsent.text().to_owned());
+                }
+                composer.focus(window, cx);
+            });
+            cx.notify();
+            return;
         }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
+    }
+    fn drop_link_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.link_text.take() else {
+            return;
+        };
+        self.composer.update(cx, |composer, cx| {
+            let unsent = composer.unsent(cx);
+            if unsent.is_some_and(|unsent| unsent.text() == text) {
+                composer.set_text("", window, cx);
+            }
+        });
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_active = false;
