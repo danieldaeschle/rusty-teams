@@ -170,18 +170,16 @@ impl CallRecorder {
         self.settle(feature, Outcome::Confirmed(at_ms));
     }
 
-    /// A hold is shown before the other side answers. One that ends without a Resume has failed, so
-    /// it is open again for the reason in the timeline.
-    fn reopen_hold(&mut self) -> bool {
+    /// We are not on hold any more. A hold is shown before the other side answers, so one that ends
+    /// without a Resume has failed and is open again for the reason in the timeline.
+    fn end_own_hold(&mut self, at_ms: u128) {
         let last = self.features.iter_mut().rfind(|r| r.feature == "hold");
         match last {
-            Some(record)
-                if record.detail == "hold" && matches!(record.outcome, Outcome::Confirmed(_)) =>
-            {
-                record.outcome = Outcome::Requested;
-                true
+            Some(record) if record.detail == "hold" => record.outcome = Outcome::Requested,
+            Some(record) if record.outcome == Outcome::Requested => {
+                record.outcome = Outcome::Confirmed(at_ms);
             }
-            _ => false,
+            _ => {}
         }
     }
 
@@ -205,8 +203,10 @@ impl CallRecorder {
             CallUpdate::Hold(state) => {
                 self.states
                     .push((at_ms, format!("hold {}", hold_name(*state))));
-                if *state == HoldState::Local || !self.reopen_hold() {
+                if *state == HoldState::Local {
                     self.confirm("hold");
+                } else {
+                    self.end_own_hold(at_ms);
                 }
             }
             CallUpdate::Recording(_) => self.confirm("recording"),
@@ -677,6 +677,27 @@ mod tests {
             .collect();
         assert_eq!(results, ["ok", "ok", "failed", "no confirmation"]);
         assert_eq!(json["features"][2]["error"], "code 500");
+    }
+
+    #[test]
+    fn a_hold_by_the_other_side_does_not_confirm_our_failed_hold() {
+        for resumed in [false, true] {
+            let mut recorder = recorder();
+            recorder.command(&CallCommand::Hold(true));
+            recorder.observe(&CallUpdate::Hold(HoldState::Local));
+            recorder.observe(&CallUpdate::Hold(HoldState::Active));
+            if resumed {
+                for (hold, state) in [(true, HoldState::Local), (false, HoldState::Active)] {
+                    recorder.command(&CallCommand::Hold(hold));
+                    recorder.observe(&CallUpdate::Hold(state));
+                }
+            }
+            recorder.observe(&CallUpdate::Hold(HoldState::Remote));
+            recorder.observe(&CallUpdate::Hold(HoldState::Active));
+            let json: serde_json::Value =
+                serde_json::from_str(&recorder.document().json).expect("valid json");
+            assert_eq!(json["features"][0]["result"], "no confirmation");
+        }
     }
 
     #[test]
