@@ -764,6 +764,16 @@ calls:
     call_back: "回撥"
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
+  share:
+    entire_screen: "整個螢幕"
+    windows: "視窗"
+    screen_n: "螢幕 %{n}"
+    preview: "預覽"
+    options: "分享選項"
+    grid_view: "格線檢視"
+    list_view: "清單檢視"
+    minimize_preview: "縮小預覽"
+    expand_preview: "展開預覽"
   chrome:
     no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
@@ -778,9 +788,7 @@ calls:
     open_chat: 開啟聊天
     close_chat: 關閉聊天
     share_entire_screen: 分享整個螢幕
-    share_screen_n: "分享螢幕 %{n}"
     share_window: 分享視窗
-    share_window_ellipsis: 分享視窗...
     computer_sound_on: 電腦音效已開啟
     computer_sound_off: 電腦音效已關閉
     sharing_label: "您正在分享：%{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
-    optimize_motion: 針對動作最佳化
+    optimize_motion: "針對影片播放最佳化"
     show_me_over_content: 將我顯示於內容上方
     camera_on_first: 請先開啟攝影機
     noise_suppression: 雜音抑制
@@ -873,6 +881,7 @@ calls:
     rooms_none: "找不到會議室。您仍可輸入位置。"
     room_available: "可用"
     room_unavailable: "無法使用"
+    you_unavailable: "您沒有空"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
     rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
     optional_people: "選擇性出席者"
@@ -920,6 +929,7 @@ calls:
     repeat_no_end: "無結束日期"
     err_repeat_until: "系列不能在第一次會議之前結束。"
     scheduler: "排程"
+    time_zone: "時區"
     back_to_form: "返回"
     required_people: "必要出席者"
     availability: "可用性"

@@ -344,6 +344,7 @@ impl Render for CallWindowView {
                 .call
                 .as_ref()
                 .is_some_and(|call| call.options_dialog.is_some()),
+            state.call.as_ref().is_some_and(super::share_panel::is_open),
             state
                 .call
                 .as_ref()

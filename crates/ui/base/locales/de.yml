@@ -764,6 +764,16 @@ calls:
     call_back: "Zurückrufen"
     open_chat: "Chat öffnen"
     remove_speed_dial: "Aus Kurzwahl entfernen"
+  share:
+    entire_screen: "Gesamter Bildschirm"
+    windows: "Fenster"
+    screen_n: "Bildschirm %{n}"
+    preview: "Vorschau"
+    options: "Freigabeoptionen"
+    grid_view: "Rasteransicht"
+    list_view: "Listenansicht"
+    minimize_preview: "Vorschau verkleinern"
+    expand_preview: "Vorschau vergrössern"
   chrome:
     video_call: Videoanruf
     audio_call: Audioanruf
@@ -777,9 +787,7 @@ calls:
     open_chat: Chat öffnen
     close_chat: Chat schliessen
     share_entire_screen: Gesamten Bildschirm freigeben
-    share_screen_n: "Bildschirm %{n} freigeben"
     share_window: Fenster freigeben
-    share_window_ellipsis: Fenster freigeben...
     computer_sound_on: Computerton ein
     computer_sound_off: Computerton aus
     sharing_label: "Sie geben frei: %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Keine Fenster gefunden
     lobby_waiting: Warten in der Lobby...
     include_computer_sound: Computerton einbeziehen
-    optimize_motion: Für Bewegung optimieren
+    optimize_motion: "Für Videowiedergabe optimieren"
     show_me_over_content: Mich über meinen Inhalt anzeigen
     camera_on_first: Kamera zuerst einschalten
     noise_suppression: Rauschunterdrückung
@@ -873,6 +881,7 @@ calls:
     rooms_none: "Keine Räume gefunden. Sie können trotzdem einen Ort eingeben."
     room_available: "Verfügbar"
     room_unavailable: "Nicht verfügbar"
+    you_unavailable: "Sie sind nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     optional_people: "Optionale Teilnehmer"
@@ -920,6 +929,7 @@ calls:
     repeat_no_end: "Kein Enddatum"
     err_repeat_until: "Die Serie darf nicht vor der ersten Besprechung enden."
     scheduler: "Terminplaner"
+    time_zone: "Zeitzone"
     back_to_form: "Zurück"
     required_people: "Erforderliche Teilnehmer"
     availability: "Verfügbarkeit"

@@ -764,6 +764,16 @@ calls:
     call_back: "Rappeler"
     open_chat: "Ouvrir la conversation"
     remove_speed_dial: "Retirer de la numérotation rapide"
+  share:
+    entire_screen: "Écran entier"
+    windows: "Fenêtres"
+    screen_n: "Écran %{n}"
+    preview: "Aperçu"
+    options: "Options de partage"
+    grid_view: "Affichage en grille"
+    list_view: "Affichage en liste"
+    minimize_preview: "Réduire l'aperçu"
+    expand_preview: "Agrandir l'aperçu"
   chrome:
     video_call: Appel vidéo
     audio_call: Appel audio
@@ -777,9 +787,7 @@ calls:
     open_chat: Ouvrir la conversation
     close_chat: Fermer la conversation
     share_entire_screen: "Partager tout l'écran"
-    share_screen_n: "Partager l'écran %{n}"
     share_window: Partager une fenêtre
-    share_window_ellipsis: Partager une fenêtre…
     computer_sound_on: "Son de l'ordinateur activé"
     computer_sound_off: "Son de l'ordinateur désactivé"
     sharing_label: "Vous partagez : %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: Aucune fenêtre trouvée
     lobby_waiting: En attente dans la salle d'attente…
     include_computer_sound: "Inclure le son de l'ordinateur"
-    optimize_motion: Optimiser pour le mouvement
+    optimize_motion: "Optimiser pour la lecture vidéo"
     show_me_over_content: "Afficher ma vidéo par-dessus mon contenu"
     camera_on_first: "Allumez d'abord votre caméra"
     noise_suppression: Suppression du bruit
@@ -873,6 +881,7 @@ calls:
     rooms_none: "Aucune salle trouvée. Vous pouvez toujours saisir un lieu."
     room_available: "Disponible"
     room_unavailable: "Non disponible"
+    you_unavailable: "Vous n'êtes pas disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
     optional_people: "Participants facultatifs"
@@ -912,6 +921,7 @@ calls:
     repeat_no_end: "Sans date de fin"
     err_repeat_until: "La série ne peut pas se terminer avant la première réunion."
     scheduler: "Planificateur"
+    time_zone: "Fuseau horaire"
     back_to_form: "Retour"
     required_people: "Participants obligatoires"
     availability: "Disponibilité"

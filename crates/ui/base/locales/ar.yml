@@ -764,6 +764,16 @@ calls:
     call_back: "إعادة الاتصال"
     open_chat: "فتح المحادثة"
     remove_speed_dial: "إزالة من الاتصال السريع"
+  share:
+    entire_screen: "الشاشة بأكملها"
+    windows: "النوافذ"
+    screen_n: "الشاشة %{n}"
+    preview: "معاينة"
+    options: "خيارات المشاركة"
+    grid_view: "عرض الشبكة"
+    list_view: "عرض القائمة"
+    minimize_preview: "تصغير المعاينة"
+    expand_preview: "توسيع المعاينة"
   chrome:
     video_call: مكالمة فيديو
     audio_call: مكالمة صوتية
@@ -777,9 +787,7 @@ calls:
     open_chat: فتح المحادثة
     close_chat: إغلاق المحادثة
     share_entire_screen: مشاركة الشاشة بالكامل
-    share_screen_n: "مشاركة الشاشة %{n}"
     share_window: مشاركة نافذة
-    share_window_ellipsis: مشاركة نافذة...
     computer_sound_on: صوت الحاسوب مفعّل
     computer_sound_off: صوت الحاسوب معطّل
     sharing_label: "أنت تشارك: %{label}"
@@ -794,7 +802,7 @@ calls:
     no_windows: لم يتم العثور على نوافذ
     lobby_waiting: "في ساحة الانتظار..."
     include_computer_sound: تضمين صوت الحاسوب
-    optimize_motion: تحسين للحركة
+    optimize_motion: "تحسين لتشغيل الفيديو"
     show_me_over_content: إظهاري فوق المحتوى الخاص بي
     camera_on_first: شغّل كاميرتك أولاً
     noise_suppression: كبت الضوضاء
@@ -873,6 +881,7 @@ calls:
     rooms_none: "لم يتم العثور على غرف. لا يزال بإمكانك كتابة موقع."
     room_available: "متاحة"
     room_unavailable: "غير متاحة"
+    you_unavailable: "أنت غير متاح"
     rooms_series_hint: "يُعرض التوفر للاجتماع الأول فقط. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
     rooms_not_booked: "تم إنشاء الاجتماع، لكن لم يحفظه أي تقويم Outlook، لذا قد لا تكون الغرف محجوزة. %{url}"
     optional_people: "الحضور الاختياريون"
@@ -920,6 +929,7 @@ calls:
     repeat_no_end: "بلا نهاية"
     err_repeat_until: "يجب ألا ينتهي التكرار قبل الاجتماع الأول."
     scheduler: "المجدول"
+    time_zone: "المنطقة الزمنية"
     back_to_form: "رجوع"
     required_people: "الحضور المطلوبون"
     availability: "التوفر"
