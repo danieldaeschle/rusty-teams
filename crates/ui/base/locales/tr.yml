@@ -336,6 +336,9 @@ settings:
     position_detail: Ana ekranın köşesi
     test: Test bildirimi
     test_detail: Yukarıdaki ayarlarla bir bildirim gösterir
+    system_notifications: Mesajlar için sistem bildirimlerini kullan
+    system_notifications_detail: Sistem ayarlarında bildirimlere izin verin ve aşağıdan bir test gönderin.
+    unread_badge: Uygulama simgesinde okunmamış mesaj sayısını göster
     send_test: Test bildirimi gönder
     notification_sound: Bildirim sesi
     urgent_sound: Acil ses
@@ -569,6 +572,17 @@ tray:
   notifications: Bildirimler
   mute_sound: Sesi kapat
 notify:
+  delivery_app: "Uygulama içi bildirimler."
+  delivery_system: "Sistem bildirimleri seçildi. Test gönderin."
+  delivery_off: "Bildirimler kapalı. Test, ileti kurallarını atlar."
+  delivery_bundle: "Sistem bildirimleri için yüklü Rusty Teams.app uygulamasını açın."
+  delivery_denied: "Bildirimler engellendi. Sistem Ayarları → Bildirimler bölümünde Rusty Teams’e izin verin."
+  delivery_accepted: "macOS bildirimi kabul etti. Odak, bildirimleri gizleyebilir."
+  delivery_error: "macOS bildirimi kabul etmedi. Sistem Ayarları → Bildirimler bölümünü kontrol edin."
+  badge_test: "Uygulama simgesi rozeti"
+  badge_button: "Rozeti dene"
+  badge_running: "Dört saniyelik test…"
+  badge_detail: "Desteklenen sistemlerde okunmamış iletileri değiştirmeden dört saniye boyunca 1 gösterir."
   mark_read: Okundu olarak işaretle
   reply: Yanıtla
   decline: Reddet

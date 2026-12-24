@@ -338,6 +338,9 @@ settings:
     position_detail: Ecke des Hauptbildschirms
     test: Testbenachrichtigung
     test_detail: Zeigt einen Toast mit den obigen Einstellungen
+    system_notifications: Systembenachrichtigungen für Nachrichten verwenden
+    system_notifications_detail: Erlaube Benachrichtigungen in den Systemeinstellungen und sende unten einen Test.
+    unread_badge: Anzahl ungelesener Nachrichten am App-Symbol anzeigen
     send_test: Testbenachrichtigung senden
     notification_sound: Benachrichtigungston
     urgent_sound: Dringlichkeitston
@@ -569,6 +572,17 @@ tray:
   notifications: Benachrichtigungen
   mute_sound: Ton stumm schalten
 notify:
+  delivery_app: "Nachrichten erscheinen als Banner in der App."
+  delivery_system: "Systemmitteilungen ausgewählt. Zum Prüfen einen Test senden."
+  delivery_off: "Mitteilungen aus. Der Test umgeht Nachrichtenregeln."
+  delivery_bundle: "Für Systemmitteilungen die installierte Rusty Teams.app öffnen."
+  delivery_denied: "Mitteilungen blockiert. Rusty Teams unter Systemeinstellungen → Mitteilungen erlauben."
+  delivery_accepted: "macOS hat die Mitteilung angenommen. Fokus kann Banner ausblenden."
+  delivery_error: "macOS konnte die Mitteilung nicht annehmen. Systemeinstellungen → Mitteilungen prüfen."
+  badge_test: "Kennzeichen am App-Symbol"
+  badge_button: "Kennzeichen testen"
+  badge_running: "Test für vier Sekunden…"
+  badge_detail: "Auf unterstützten Systemen erscheint vier Sekunden lang eine 1. Der Lesestatus bleibt erhalten."
   mark_read: Als gelesen markieren
   reply: Antworten
   decline: Ablehnen

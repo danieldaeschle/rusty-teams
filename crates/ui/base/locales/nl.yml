@@ -232,6 +232,9 @@ settings:
     position_detail: Hoek van het hoofdscherm
     test: Testmelding
     test_detail: Toont een melding met de instellingen hierboven
+    system_notifications: Systeemmeldingen gebruiken voor berichten
+    system_notifications_detail: Sta meldingen toe in de systeeminstellingen en stuur hieronder een test.
+    unread_badge: Aantal ongelezen berichten op het pictogram tonen
     send_test: Testmelding verzenden
     notification_sound: Meldingsgeluid
     urgent_sound: Urgent geluid
@@ -351,6 +354,17 @@ tray:
   notifications: Meldingen
   mute_sound: Geluid dempen
 notify:
+  delivery_app: "Banners in de app."
+  delivery_system: "Systeemmeldingen gekozen. Stuur een test."
+  delivery_off: "Meldingen staan uit. De test negeert berichtregels."
+  delivery_bundle: "Open de geïnstalleerde Rusty Teams.app voor systeemmeldingen."
+  delivery_denied: "Meldingen geblokkeerd. Sta Rusty Teams toe in Systeeminstellingen → Meldingen."
+  delivery_accepted: "macOS heeft de melding geaccepteerd. Focus kan banners verbergen."
+  delivery_error: "macOS weigerde de melding. Controleer Systeeminstellingen → Meldingen."
+  badge_test: "Badge op appicoon"
+  badge_button: "Badge testen"
+  badge_running: "Test van vier seconden…"
+  badge_detail: "Toont vier seconden lang 1 op ondersteunde desktops zonder de leesstatus te wijzigen."
   mark_read: Markeren als gelezen
   reply: Beantwoorden
   decline: Weigeren
