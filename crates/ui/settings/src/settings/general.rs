@@ -250,7 +250,6 @@ fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)
@@ -372,7 +371,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
 
         use crate::i18n::tr_args;
         use crate::linux_install::{self, Installation};
-        use crate::views::settings_rows::{control_row, text_button};
+        use crate::views::settings_rows::{control_group, control_row, text_button};
 
         let with = |key: &str, name: &str, value: String| {
             let mut args = HashMap::new();
@@ -392,7 +391,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             Installation::OtherCopy => with("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
-        let mut buttons = h_flex().gap(px(8.)).flex_none();
+        let mut buttons = control_group();
         if installation != Installation::Running && !packaged {
             let label = match installation {
                 Installation::OtherCopy => tr("install.replace"),
@@ -682,7 +681,6 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)

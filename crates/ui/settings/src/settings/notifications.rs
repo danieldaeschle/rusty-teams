@@ -21,7 +21,7 @@ use crate::presence_follow::{
 };
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_row, select, stacked_field, text_button, toggle_row,
+    Choice, caption, control_group, control_row, select, stacked_field, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -527,9 +527,7 @@ fn sound_row(
     control_row(
         title,
         "",
-        h_flex()
-            .gap(px(8.))
-            .items_center()
+        control_group()
             .child(select(id, alert_sound_label(current), !enabled, choices))
             .child(
                 text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {

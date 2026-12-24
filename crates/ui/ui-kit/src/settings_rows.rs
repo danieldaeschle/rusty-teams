@@ -19,6 +19,8 @@ pub const SELECT_WIDTH: f32 = 216.;
 const ROW_PADDING: f32 = 12.;
 const ROW_GAP: f32 = 12.;
 const ROW_RADIUS: f32 = 8.;
+/// With less room than this for its title, a row puts the control on a line below.
+const TITLE_MIN_WIDTH: f32 = 120.;
 const BUTTON_HEIGHT: f32 = 32.;
 const BUTTON_RADIUS: f32 = 8.;
 const SCROLL_MENU_AFTER: usize = 10;
@@ -137,9 +139,16 @@ pub fn control_row(
     detail: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    let title = titled(title, detail, theme::text_muted());
     row()
-        .child(titled(title, detail, theme::text_muted()))
+        .flex_wrap()
+        .child(title.min_w(px(TITLE_MIN_WIDTH)))
         .child(control)
+}
+
+/// Several controls of one row, on more lines when they don't fit on one.
+pub fn control_group() -> Div {
+    h_flex().flex_wrap().gap(px(8.)).items_center()
 }
 
 /// Label above a full-width control. Use for text inputs so `Input::size_full`
@@ -304,4 +313,62 @@ pub fn menu_select(
         )
         .dropdown_menu(move |menu, _, _| build(menu))
         .listbox()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div, px,
+    };
+
+    use super::{ROW_INSET, control_row};
+
+    const ROW: &str = "row";
+    const CONTROL: &str = "row/control";
+
+    struct Row {
+        width: f32,
+        control: f32,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let detail = "A longer text that says what the setting does and wraps";
+            let control = div()
+                .debug_selector(|| CONTROL.into())
+                .flex_none()
+                .size(px(self.control));
+            let row = control_row("Color scheme", detail, control);
+            div()
+                .w(px(self.width))
+                .child(row.debug_selector(|| ROW.into()))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_narrow_row_puts_the_control_below_the_title(cx: &mut TestAppContext) {
+        // The settings in the narrowest window, then with a pixel too few, enough, and plenty.
+        for (width, control, below) in [
+            (264., 240., true),
+            (264., 72., false),
+            (395., 240., true),
+            (396., 240., false),
+            (744., 240., false),
+        ] {
+            let (_, cx) = cx.add_window_view(|_, _| Row { width, control });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let row = cx.debug_bounds(ROW).unwrap();
+            let control = cx.debug_bounds(CONTROL).unwrap();
+            let inner = row.inset(px(ROW_INSET));
+            assert!(control.right() <= inner.right(), "{width}: {control:?}");
+            let left = if below {
+                inner.left()
+            } else {
+                inner.right() - control.size.width
+            };
+            assert_eq!(control.left(), left, "{width}");
+        }
+    }
 }
