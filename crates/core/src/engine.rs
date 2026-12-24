@@ -175,6 +175,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) departure_tries_lock: Mutex<()>,
     pub(crate) mark_all_channels_lock: tokio::sync::Mutex<()>,
     pub(crate) activity: Mutex<crate::activity_sync::ActivityState>,
+    /// When the last feed fetch for a tag mention started. Held while one runs, so they share it.
+    pub(crate) tag_mention_fetch: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     pub(crate) chat_paging: Mutex<ChatPaging>,
     pub(crate) locally_hidden_lock: Mutex<()>,
     pub(crate) bot_partners: Mutex<crate::bot_partners::BotPartners>,
@@ -245,6 +247,7 @@ impl<R: Remote> SyncEngine<R> {
             departure_tries_lock: Mutex::default(),
             mark_all_channels_lock: tokio::sync::Mutex::new(()),
             activity: Mutex::new(crate::activity_sync::ActivityState::default()),
+            tag_mention_fetch: tokio::sync::Mutex::new(None),
             folder_chat_paging: Mutex::new(chat_paging.clone()),
             chat_paging: Mutex::new(chat_paging),
             locally_hidden_lock: Mutex::new(()),

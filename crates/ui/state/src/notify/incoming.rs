@@ -375,9 +375,8 @@ fn channel_signals(
     ChannelSignals {
         mentions_channel: group_kinds.contains(&GroupMentionKind::Channel),
         mentions_team: group_kinds.contains(&GroupMentionKind::Team),
-        mentions_other_group: group_kinds
-            .iter()
-            .any(|kind| matches!(kind, GroupMentionKind::Tag | GroupMentionKind::Chat)),
+        mentions_other_group: group_kinds.contains(&GroupMentionKind::Chat),
+        mentions_tag: group_kinds.contains(&GroupMentionKind::Tag),
         in_my_thread,
         hidden: channel_hidden(sidebar, &record.conversation_id),
         is_reply: record.reply_to_id.is_some(),
@@ -1147,6 +1146,9 @@ mod tests {
         assert!(
             signals.mentions_team && !signals.mentions_channel && !signals.mentions_other_group
         );
+        message.mentions_json = r#"[{"user_id":null,"name":"On call","target_id":"tag-1","group":true,"group_kind":"tag"}]"#.into();
+        let signals = collect_one(message.clone(), &store).signals;
+        assert!(signals.mentions_tag && !signals.mentions_channel && !signals.mentions_other_group);
         message.mentions_json = r#"[{"user_id":null,"name":"bot","target_id":"bot-1"}]"#.into();
         assert!(!collect_one(message, &store).signals.mentions_channel);
     }

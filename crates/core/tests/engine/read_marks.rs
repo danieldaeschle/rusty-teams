@@ -286,3 +286,111 @@ async fn a_newer_post_after_a_channel_read_mark_is_unread() {
 
     assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
 }
+
+fn tag_mention(message_id: &str) -> chatsvc::ActivityItem {
+    chatsvc::ActivityItem {
+        activity_id: message_id.into(),
+        activity_type: "mention".into(),
+        activity_subtype: "tag".into(),
+        source_thread_id: CHANNEL.into(),
+        source_message_id: Some(message_id.into()),
+        timestamp_ms: 20,
+        version_ms: 20,
+        ..chatsvc::ActivityItem::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tag_mention_reaches_me_only_when_the_feed_lists_that_message() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    fake.activity_feed.lock().unwrap().items = vec![tag_mention("mine")];
+
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "mine").await,
+        Some(true)
+    );
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 1);
+    // The stored feed answers without another request.
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "mine").await,
+        Some(true)
+    );
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 1);
+
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "other").await,
+        Some(false)
+    );
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn tag_mentions_that_come_together_share_the_feed_fetches() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let lookups: Vec<_> = (0..10)
+        .map(|index| {
+            let engine = engine.clone();
+            tokio::spawn(async move {
+                engine
+                    .tag_mention_reaches_me(CHANNEL, &format!("other-{index}"))
+                    .await
+            })
+        })
+        .collect();
+    for lookup in lookups {
+        assert!(lookup.await.unwrap() == Some(false));
+    }
+    assert!(*fake.activity_feed_calls.lock().unwrap() <= 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tag_mention_the_feed_lists_late_or_as_read_is_told_apart() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let waiting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.tag_mention_reaches_me(CHANNEL, "late").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    fake.activity_feed.lock().unwrap().items = vec![tag_mention("late")];
+    assert!(waiting.await.unwrap() == Some(true));
+
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        read_flag: true,
+        ..tag_mention("read")
+    }];
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "read").await,
+        Some(false)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_feed_that_does_not_answer_leaves_a_tag_mention_open_in_time() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let never = Arc::new(tokio::sync::Notify::new());
+    let stall = || {
+        *fake.pause_activity_feed.lock().unwrap() = Some((entered.clone(), never.clone()));
+    };
+    stall();
+    let started = tokio::time::Instant::now();
+    let waiting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.tag_mention_reaches_me(CHANNEL, "post").await }
+    });
+    entered.notified().await;
+    stall();
+    assert_eq!(waiting.await.unwrap(), None);
+    assert!(started.elapsed() <= std::time::Duration::from_secs(41));
+
+    // One answer is enough.
+    stall();
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "post").await,
+        Some(false)
+    );
+}

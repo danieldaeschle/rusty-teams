@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
+use std::time::Duration;
 
-use chatsvc::{ActivitySnapshot, MentionActivity, mentions_of};
+use chatsvc::{ActivitySnapshot, MentionActivity, MentionKind, mentions_of};
 use chrono::Utc;
 use store::Store;
+use tokio::time::Instant;
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -11,6 +13,14 @@ use crate::events::CoreEvent;
 use crate::remote::Remote;
 
 const META_ACTIVITY_FEED: &str = "activity_feed";
+/// Teams adds a tag mention to the feed about two seconds after the message. A push refreshes the
+/// stored feed then, so it is looked at every second this many times before the feed is fetched.
+const TAG_MENTION_LOOKS: usize = 5;
+const TAG_MENTION_LOOK_EVERY: Duration = Duration::from_secs(1);
+/// The feed is fetched a second time after this long, for an entry that comes late.
+const TAG_MENTION_LAST_FETCH_AFTER: Duration = Duration::from_secs(15);
+/// How long a lookup waits for one fetch, with those of other lookups before it.
+const TAG_MENTION_FETCH_LIMIT: Duration = Duration::from_secs(10);
 
 pub fn stored_activity_feed(store: &Store) -> Option<ActivitySnapshot> {
     let text = store.meta(META_ACTIVITY_FEED).ok().flatten()?;
@@ -91,7 +101,71 @@ impl ActivityState {
     }
 }
 
+/// An unread mention of me, by name or through a tag, in this message.
+fn lists_mention(mentions: &[MentionActivity], conversation_id: &str, message_id: &str) -> bool {
+    mentions.iter().any(|mention| {
+        mention.kind == MentionKind::Personal
+            && !mention.is_read
+            && mention.source_thread_id == conversation_id
+            && mention.source_message_id.as_deref() == Some(message_id)
+    })
+}
+
 impl<R: Remote> SyncEngine<R> {
+    /// Whether a tag mentioned in a new channel message has me in it. The message does not say:
+    /// Teams adds the mention to the activity feed of the tag's members only. Waits for that entry,
+    /// usually up to 20 seconds and never more than 40. `None` when the feed could not be read.
+    pub async fn tag_mention_reaches_me(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Option<bool> {
+        for _ in 0..TAG_MENTION_LOOKS {
+            if lists_mention(&self.stored_mentions(), conversation_id, message_id) {
+                return Some(true);
+            }
+            tokio::time::sleep(TAG_MENTION_LOOK_EVERY).await;
+        }
+        let listed =
+            |mentions: Vec<MentionActivity>| lists_mention(&mentions, conversation_id, message_id);
+        let first = self.mentions_from_now().await.map(listed);
+        if first == Some(true) {
+            return first;
+        }
+        tokio::time::sleep(TAG_MENTION_LAST_FETCH_AFTER).await;
+        self.mentions_from_now().await.map(listed).or(first)
+    }
+
+    fn stored_mentions(&self) -> Vec<MentionActivity> {
+        let stored = self.activity.lock().unwrap().current(&self.store);
+        stored.as_ref().map(mentions_of).unwrap_or_default()
+    }
+
+    /// The feed's mentions, fetched no earlier than this call. Several waiting messages, as after a
+    /// reconnect, share a fetch.
+    async fn mentions_from_now(&self) -> Option<Vec<MentionActivity>> {
+        match tokio::time::timeout(TAG_MENTION_FETCH_LIMIT, self.shared_mentions_fetch()).await {
+            Ok(Ok(mentions)) => Some(mentions),
+            Ok(Err(error)) => {
+                self.report(format!("cannot look up a tag mention: {error}"));
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    async fn shared_mentions_fetch(&self) -> Result<Vec<MentionActivity>> {
+        let wanted = Instant::now();
+        let mut last = self.tag_mention_fetch.lock().await;
+        if last.is_some_and(|started| started >= wanted) {
+            return Ok(self.stored_mentions());
+        }
+        let started = Instant::now();
+        let mentions = self.refresh_activity_feed().await?;
+        *last = Some(started);
+        Ok(mentions)
+    }
+
     /// The server feed, stored for the Activity panel; its mentions feed the channel badges.
     pub(crate) async fn refresh_activity_feed(&self) -> Result<Vec<MentionActivity>> {
         let mut snapshot = self.remote.activity_feed().await?;

@@ -32,7 +32,7 @@ use super::ring_view::RingView;
 use super::rules::{
     ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
     decide_proposal, in_call, meeting_start_sound, ringtone_for, should_flash, should_ringback,
-    shows_preview, unread_mention,
+    shows_preview, unread_mention, waits_for_tag, with_my_tag,
 };
 use super::settings;
 use super::sound_cache::{self, SoundHandle};
@@ -159,6 +159,8 @@ pub struct NotificationCenter {
     sources: Vec<Source>,
     throttle: SoundThrottle,
     urgent_repeats: UrgentRepeats,
+    /// Org, conversation and message of each tag mention waiting for whether I am in the tag.
+    tag_lookups: HashSet<(EntityId, String, String)>,
     windows: HashMap<u64, OpenWindow>,
     opening: HashSet<u64>,
     call_windows: HashMap<CallToast, OpenWindow>,
@@ -270,6 +272,7 @@ impl NotificationCenter {
             sources,
             throttle: SoundThrottle::default(),
             urgent_repeats: UrgentRepeats::default(),
+            tag_lookups: HashSet::new(),
             windows: HashMap::new(),
             opening: HashSet::new(),
             call_windows: HashMap::new(),
@@ -714,6 +717,8 @@ impl NotificationCenter {
             self.unread_mentions.remove(&conversation_id);
             self.stack.remove_conversation(&conversation_id);
             self.urgent_repeats.stop_conversation(&conversation_id);
+            self.tag_lookups
+                .retain(|(_, waiting, _)| *waiting != conversation_id);
         }
         self.refresh_badge(cx);
     }
@@ -847,17 +852,78 @@ impl NotificationCenter {
             self.unread_mentions
                 .insert(incoming.conversation_id.clone());
         }
-        let decision = decide(&self.settings, &incoming, environment);
-        self.present(source, &incoming, decision, cx);
+        self.show_incoming(source, &incoming, environment, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
             self.waker.wake();
         }
+        if waits_for_tag(&self.settings, &incoming, environment) {
+            self.show_if_in_tag(source, with_my_tag(incoming), cx);
+        }
+    }
+
+    fn show_incoming(
+        &mut self,
+        source: &Entity<AppState>,
+        incoming: &Incoming,
+        environment: Environment,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = decide(&self.settings, incoming, environment);
+        self.present(source, incoming, decision, cx);
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
         {
             platform::flash(native);
         }
+    }
+
+    /// Shows a message with a tag mention once Teams counts me in the tag. When that cannot be
+    /// found out it shows too: a toast too many is better than a missed call for help.
+    fn show_if_in_tag(
+        &mut self,
+        source: &Entity<AppState>,
+        incoming: Incoming,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (
+            source.entity_id(),
+            incoming.conversation_id.clone(),
+            incoming.message_id.clone(),
+        );
+        self.tag_lookups.insert(key.clone());
+        let engine = source.read(cx).engine.clone();
+        let lookup = engine.map(|engine| {
+            let (conversation_id, message_id) = (
+                incoming.conversation_id.clone(),
+                incoming.message_id.clone(),
+            );
+            runtime::spawn(async move {
+                engine
+                    .tag_mention_reaches_me(&conversation_id, &message_id)
+                    .await
+            })
+        });
+        let source = source.clone();
+        cx.spawn(async move |this, cx| {
+            let in_tag = match lookup {
+                Some(lookup) => !matches!(lookup.await, Ok(Some(false))),
+                None => true,
+            };
+            this.update(cx, |center, cx| {
+                // Gone once the channel was opened or marked read meanwhile.
+                let waiting = center.tag_lookups.remove(&key);
+                if !in_tag || !waiting || !center.sources.iter().any(|known| known.state == source)
+                {
+                    return;
+                }
+                let environment = center.environment(&incoming.conversation_id, cx);
+                center.show_incoming(&source, &incoming, environment, cx);
+                center.waker.wake();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn present(
@@ -2588,6 +2654,8 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         self.unread_mentions.remove(conversation_id);
+        self.tag_lookups
+            .retain(|(_, waiting, _)| waiting != conversation_id);
         let conversation_id = conversation_id.to_owned();
         source.update(cx, |state, cx| state.mark_chat_read(&conversation_id, cx));
         self.refresh_badge(cx);
@@ -3155,10 +3223,10 @@ mod tests {
     use gpui_kit::{App, AppContext as _, TestAppContext, WindowBackgroundAppearance, WindowKind};
 
     use super::{
-        ActivityCenter, AppEvent, AppState, NotificationCenter, Slot, WorkArea, popup_options,
-        preview_lines, unread_conversation_ids,
+        ActivityCenter, AppEvent, AppState, ChatKind, Incoming, NotificationCenter, Slot, WorkArea,
+        demo_incoming, popup_options, preview_lines, unread_conversation_ids,
     };
-    use crate::app_state::Mode;
+    use crate::app_state::{Mode, Selection};
     use store::{Sidebar, Store};
 
     #[test]
@@ -3393,6 +3461,67 @@ mod tests {
                 assert!(!center.shown_mention_dot, "the org is closed");
             });
         });
+    }
+
+    /// Without an engine nobody can say who is in the tag, so the post shows, unless it was opened.
+    #[gpui_kit::test]
+    fn a_tag_mention_shows_unless_its_channel_was_opened_meanwhile(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(|window, cx| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store, mode));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(app.clone(), activity, window, cx));
+            (app, center)
+        });
+        let post = || {
+            let kind = ChatKind::Channel {
+                team: "Team".into(),
+                channel: "General".into(),
+            };
+            let mut post = Incoming {
+                conversation_id: "ch".into(),
+                kind,
+                mentions_me: false,
+                ..demo_incoming().remove(0)
+            };
+            post.signals.mentions_tag = true;
+            post
+        };
+        let shown = |center: &mut NotificationCenter| {
+            let found = center
+                .stack
+                .visible()
+                .iter()
+                .any(|toast| toast.conversation_id == "ch");
+            center.stack.remove_conversation("ch");
+            found
+        };
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.handle_incoming_from(&app, post(), cx);
+                assert!(!shown(center), "not known yet");
+            })
+        });
+        window.run_until_parked();
+        window.update(|_, cx| center.update(cx, |center, _| assert!(shown(center))));
+
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.handle_incoming_from(&app, post(), cx);
+            });
+            app.update(cx, |state, _| {
+                state.selection = Some(Selection::Channel("ch".into()));
+            });
+            center.update(cx, |center, cx| center.on_selection(cx));
+        });
+        window.run_until_parked();
+        window.update(|_, cx| center.update(cx, |center, _| assert!(!shown(center))));
     }
 
     #[gpui_kit::test]
