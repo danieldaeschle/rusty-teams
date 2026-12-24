@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -322,17 +323,36 @@ pub fn write_desktop_entry(layout: &Layout, executable: &Path) -> io::Result<()>
 const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
 
 /// Replaces `path` with `fresh` only while it still holds `expected`, through a
-/// temporary file renamed into place like `copy_file` does for the binary. An
-/// interrupted write leaves the previous entry intact instead of a truncated
-/// one, and an edit another writer made after the first check is re-checked
-/// here, just before the rename, and left untouched. Returns true when it
-/// replaced the entry.
+/// temporary file renamed into place like `copy_file` does for the binary. A
+/// failed or interrupted write leaves the previous entry intact instead of a
+/// truncated one, and an edit another writer made before the re-check below is
+/// detected and left untouched; the window between the re-check and the rename
+/// itself is one syscall and is not closable without writers that cooperate.
+/// The temporary file is created with `create_new` under this process's id, so
+/// it never clobbers or follows a file another writer left behind, and only the
+/// files this call created are cleaned up; a leftover file colliding with this
+/// pid only skips this start's migration, which the next start retries.
+/// Returns true when it replaced the entry.
 fn replace_entry_if_unchanged(path: &Path, expected: &str, fresh: &str) -> bool {
-    let partial = path.with_extension("partial");
-    if fs::write(&partial, fresh).is_err() {
+    let partial = path.with_extension(format!("partial-{}", std::process::id()));
+    let Ok(mut file) = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+    else {
+        // Not created by this call: leave whatever is there alone.
+        return false;
+    };
+    if file.write_all(fresh.as_bytes()).is_err() {
+        let _ = fs::remove_file(&partial);
         return false;
     }
-    let unchanged = fs::read_to_string(path).is_ok_and(|now| now == expected);
+    // Best effort: keep the entry's permission bits across the rename.
+    if let Ok(metadata) = fs::metadata(path) {
+        let _ = fs::set_permissions(&partial, metadata.permissions());
+    }
+    let unchanged = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+        && fs::read_to_string(path).is_ok_and(|now| now == expected);
     if !unchanged {
         let _ = fs::remove_file(&partial);
         return false;
@@ -347,8 +367,10 @@ fn replace_entry_if_unchanged(path: &Path, expected: &str, fresh: &str) -> bool 
 /// Rewrites the menu entry only when it is a regular file byte-identical to the
 /// previous template, adding the keys it gained since. A symlink, a special file
 /// or any customization is left untouched, like AppRun leaves foreign launchers.
-/// The rewrite goes through `replace_entry_if_unchanged`, so an interrupted write
-/// cannot damage the entry and a concurrent edit is not overwritten.
+/// The rewrite goes through `replace_entry_if_unchanged`, so a failed or
+/// interrupted write cannot damage the entry and an edit made before its
+/// re-check is left untouched; the residual windows around the re-check are
+/// documented on the helper.
 /// Returns true when it rewrote the entry.
 pub fn migrate_desktop_entry(layout: &Layout, executable: &Path) -> bool {
     let path = layout.desktop_file();
@@ -776,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_migration_write_leaves_the_old_entry_intact() {
+    fn a_leftover_temporary_file_is_not_clobbered_and_the_migration_retries() {
         let home = tempfile::tempdir().unwrap();
         let layout = Layout::new(home.path());
         let executable = layout.installed_binary();
@@ -784,16 +806,20 @@ mod tests {
         let previous = fresh.replacen("StartupNotify=false\n", "", 1);
         fs::create_dir_all(layout.applications_dir()).unwrap();
         fs::write(layout.desktop_file(), &previous).unwrap();
-        // The temporary file cannot be written (it is a directory), which is
-        // what a failed or interrupted write looks like to the migration.
-        let partial = layout.desktop_file().with_extension("partial");
-        fs::create_dir(&partial).unwrap();
+        // A leftover temporary file colliding with this pid: create_new refuses
+        // to clobber it, so the migration skips this start and both files stay
+        // byte-identical.
+        let partial = layout
+            .desktop_file()
+            .with_extension(format!("partial-{}", std::process::id()));
+        fs::write(&partial, "someone else's file").unwrap();
 
         assert!(!migrate_desktop_entry(&layout, &executable));
         assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), previous);
+        assert_eq!(fs::read_to_string(&partial).unwrap(), "someone else's file");
 
-        // A failed attempt can be retried: with the way clear it migrates.
-        fs::remove_dir(&partial).unwrap();
+        // A skipped attempt can be retried: with the way clear it migrates.
+        fs::remove_file(&partial).unwrap();
         assert!(migrate_desktop_entry(&layout, &executable));
         assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
         assert!(!partial.exists());
@@ -803,6 +829,7 @@ mod tests {
     fn an_edit_made_after_the_first_check_is_not_overwritten() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("rusty-teams.desktop");
+        let partial = path.with_extension(format!("partial-{}", std::process::id()));
         let previous = "[Desktop Entry]\nExec=/old\n";
         let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
         // Another writer saved the entry after the first byte-match check.
@@ -811,12 +838,43 @@ mod tests {
 
         assert!(!replace_entry_if_unchanged(&path, previous, fresh));
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
-        assert!(!path.with_extension("partial").exists());
+        assert!(!partial.exists());
 
-        // While the entry still holds the expected bytes, the replace goes through.
+        // While the entry still holds the expected bytes, the replace goes
+        // through and keeps the entry's permission bits across the rename.
+        use std::os::unix::fs::PermissionsExt as _;
         fs::write(&path, previous).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(replace_entry_if_unchanged(&path, previous, fresh));
         assert_eq!(fs::read_to_string(&path).unwrap(), fresh);
-        assert!(!path.with_extension("partial").exists());
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_symlink_appearing_before_the_rename_is_not_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let partial = path.with_extension(format!("partial-{}", std::process::id()));
+        let previous = "[Desktop Entry]\nExec=/old\n";
+        let fresh = "[Desktop Entry]\nExec=/old\nStartupNotify=false\n";
+        // The entry was swapped for a symlink whose referent holds the expected
+        // bytes: the re-check must see the link, not the referent.
+        let referent = home.path().join("elsewhere.desktop");
+        fs::write(&referent, previous).unwrap();
+        std::os::unix::fs::symlink(&referent, &path).unwrap();
+
+        assert!(!replace_entry_if_unchanged(&path, previous, fresh));
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&referent).unwrap(), previous);
+        assert!(!partial.exists());
     }
 }
