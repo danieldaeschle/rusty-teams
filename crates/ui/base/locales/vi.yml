@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Tất cả"
   channel: "Kênh"
+  clear: "Xóa"
   clear_all: "Xóa tất cả"
+  from_day: "Từ"
   hide_apps: "Ẩn ứng dụng và bot"
   in: "Trong"
   messages: "Tin nhắn"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Xem thêm người"
   no_results: "Chúng tôi không tìm thấy kết quả nào cho '%{term}'"
   person: "Người"
+  select_date: "Chọn ngày"
+  to_day: "Đến"
   type: "Loại"
 settings:
   search:
