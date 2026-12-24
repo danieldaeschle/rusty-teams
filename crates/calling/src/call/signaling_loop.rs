@@ -1003,6 +1003,8 @@ pub(super) async fn on_callback(
                             }
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                // The accepted offer had the camera off.
+                                s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.
                                 mic_start::silence_sent_audio(s, live, control);
                                 control.send(CallUpdate::Hold(HoldState::from_flags(
@@ -1217,7 +1219,6 @@ pub(super) async fn on_callback(
                         );
                     }
                     let camera_track = s.local_video.camera_track();
-                    let share_track = s.local_video.share_track();
                     match answer_on_new_peer(
                         &s.factory,
                         &s.grant,
@@ -1227,7 +1228,6 @@ pub(super) async fn on_callback(
                         s.is_meeting && s.signaling_hold(),
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
-                        s.local_video.share_live().then_some(&share_track),
                     )
                     .await
                     {

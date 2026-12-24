@@ -679,7 +679,7 @@ async fn drive(
         {
             break;
         }
-        if session.hold_requested.is_some()
+        if (session.hold_requested.is_some() || session.camera_stop_untold)
             && let setup::DriveStep::Stop =
                 on_heap(|| commands::sync_direct_hold(&mut session, live, control, timeline, state))
                     .await

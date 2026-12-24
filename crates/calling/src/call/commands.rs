@@ -188,6 +188,34 @@ fn pause_share(s: &mut DriveState, paused: bool, timeline: &Timeline) {
     }
 }
 
+/// Tries once more to continue a share that libwebrtc kept paused after our hold. The next offer
+/// would bring it back, but maybe none comes. If it still fails, the share ends with a notice.
+pub(super) async fn retry_share_continue(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    if s.negotiation_busy() || s.direct_hold(control) {
+        return;
+    }
+    let error = match s.local_video.retry_share_continue() {
+        Ok(true) => return timeline.record("screen share", "continues after a second try"),
+        Ok(false) => return,
+        Err(error) => error,
+    };
+    timeline.record("share continue failed", error.to_string());
+    let end = ShareEnd::Refusal(notice_with_detail(SHARING_START_NOTICE, error));
+    if s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct {
+        s.local_video.stop_share();
+        end_share(s, options, live, control, timeline, end);
+        on_heap(|| offer_share_stop(s, timeline)).await;
+    } else {
+        stop_mixer_share(s, options, live, control, timeline, end);
+    }
+}
+
 /// Sends the Hold or Resume a direct call still owes the user, once no other negotiation runs.
 pub(super) async fn sync_direct_hold(
     s: &mut DriveState,
@@ -197,30 +225,22 @@ pub(super) async fn sync_direct_hold(
     state: &mut CallState,
 ) -> DriveStep {
     // A reconnect goes first: an unanswered hold would block the ICE restart until the call ends.
-    if s.same_peer.is_some()
-        || s.glare_resend.is_some()
-        || s.next.is_some()
-        || s.reconnect_deadline.is_some()
-        || s.restart_requested
-        || s.restart_at.is_some()
-    {
+    if s.negotiation_busy() {
         return DriveStep::Stay;
     }
-    let camera_stop_untold = std::mem::take(&mut s.camera_stop_untold);
-    match s.hold_requested.take() {
-        Some(hold) if hold != s.local_hold => {
-            return offer_hold(s, hold, live, control, timeline, state).await;
-        }
-        // Resume took the hold back, but the camera stays off. A preview means that the user has
-        // turned it on again and it waits for a new peer.
-        Some(false)
-            if camera_stop_untold
-                && !s.local_video.camera_on()
-                && !s.local_video.camera_previewing() =>
-        {
-            control.defer(CallCommand::SetCamera(false));
-        }
-        _ => {}
+    if let Some(hold) = s.hold_requested.take()
+        && hold != s.local_hold
+    {
+        return offer_hold(s, hold, live, control, timeline, state).await;
+    }
+    // Resume took the hold back or the hold failed, but the camera stays off. A preview means that
+    // the user has turned it on again and it waits for a new peer.
+    if !s.local_hold
+        && std::mem::take(&mut s.camera_stop_untold)
+        && !s.local_video.camera_on()
+        && !s.local_video.camera_previewing()
+    {
+        control.defer(CallCommand::SetCamera(false));
     }
     DriveStep::Stay
 }

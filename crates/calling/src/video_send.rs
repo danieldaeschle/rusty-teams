@@ -297,6 +297,8 @@ pub struct LocalVideo {
     share_parameters_pending: bool,
     /// Our own hold of a direct call: the share keeps its line and its capture but sends nothing.
     share_paused: bool,
+    /// The share should send again after a pause, but libwebrtc refused.
+    share_continue_refused: bool,
     camera_bitrate_cap: Option<u64>,
     /// The saved camera choice the call report already named as missing.
     missing_camera_reported: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
@@ -335,6 +337,7 @@ impl LocalVideo {
             portal_bound: false,
             share_parameters_pending: false,
             share_paused: false,
+            share_continue_refused: false,
             camera_bitrate_cap: None,
             missing_camera_reported: Arc::default(),
             camera_target: Arc::default(),
@@ -994,6 +997,7 @@ impl LocalVideo {
             return Ok(false);
         }
         self.share_paused = paused;
+        self.share_continue_refused = false;
         let live = self.share_live();
         // With the picker open for another source the old one is not live, but its track is still
         // on the line and would send what the picker brings.
@@ -1012,19 +1016,43 @@ impl LocalVideo {
             if paused {
                 let _ = share.sender().set_track(None);
             } else {
+                self.share_continue_refused = true;
                 self.attach_screen(&share.sender())?;
             }
             return Err(error);
         }
         if !paused {
             self.attach_screen(&share.sender())?;
-            // Every layer is on now, so the limits have to go on again.
-            if let Some(requested) = self.screen.requested.as_mut() {
-                requested.applied_for = None;
-            }
-            self.record_refreshed_send_limits();
+            self.renew_share_limits();
         }
         Ok(live)
+    }
+
+    /// Every layer is on after a pause, so the limits have to go on again.
+    fn renew_share_limits(&mut self) {
+        if let Some(requested) = self.screen.requested.as_mut() {
+            requested.applied_for = None;
+        }
+        self.record_refreshed_send_limits();
+    }
+
+    /// The second and last try after a refused continue. Returns whether it was needed and worked.
+    pub fn retry_share_continue(&mut self) -> Result<bool> {
+        if !std::mem::take(&mut self.share_continue_refused) || !self.share_live() {
+            return Ok(false);
+        }
+        // With the pause refused as well, the line never stopped, or an offer has started it since.
+        let sending = self.share_line().is_none_or(|share| {
+            let encodings = share.sender().parameters().encodings;
+            encodings.iter().any(|encoding| encoding.active)
+        });
+        if sending {
+            return Ok(false);
+        }
+        self.share_parameters_pending = true;
+        self.apply_pending_share_parameters()?;
+        self.renew_share_limits();
+        Ok(true)
     }
 
     /// A rolled-back offer that goes out again (glare) must bring the share
@@ -1648,6 +1676,7 @@ impl LocalVideo {
         self.portal_keep = false;
         self.portal_bound = false;
         self.screen.capture = None;
+        self.share_continue_refused = false;
         self.hub.forget(&VideoKey::LocalScreen);
         if let Some(share) = self.share_line() {
             self.share_parameters_pending = Self::set_active(&share.sender(), false).is_err();

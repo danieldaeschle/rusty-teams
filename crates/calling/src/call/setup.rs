@@ -110,7 +110,7 @@ pub(super) struct DriveState {
     /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
     /// negotiation can run at a time. A meeting has `meeting_hold`.
     pub(super) hold_requested: Option<bool>,
-    /// A waiting Hold stopped the camera and the other side does not know yet.
+    /// A Hold stopped the camera and the other side has not accepted an offer without it yet.
     pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
@@ -269,6 +269,16 @@ impl DriveState {
     /// A meeting has its own way, `set_meeting_media_hold`.
     pub(super) fn direct_hold(&self, control: &mut CallControl) -> bool {
         !self.is_meeting && (self.local_hold || self.hold_asked() || control.hold_waits())
+    }
+
+    /// Another negotiation runs, or a reconnect is about to start one.
+    pub(super) fn negotiation_busy(&self) -> bool {
+        self.same_peer.is_some()
+            || self.glare_resend.is_some()
+            || self.next.is_some()
+            || self.reconnect_deadline.is_some()
+            || self.restart_requested
+            || self.restart_at.is_some()
     }
 
     /// A hold is on its way to the other side, or waits to go out.
