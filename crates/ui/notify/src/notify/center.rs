@@ -911,7 +911,7 @@ impl NotificationCenter {
                 None => true,
             };
             this.update(cx, |center, cx| {
-                // Gone once the channel was opened or marked read meanwhile.
+                // Gone once the channel was opened meanwhile.
                 let waiting = center.tag_lookups.remove(&key);
                 if !in_tag || !waiting || !center.sources.iter().any(|known| known.state == source)
                 {
@@ -2663,8 +2663,6 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         self.unread_mentions.remove(conversation_id);
-        self.tag_lookups
-            .retain(|(_, waiting, _)| waiting != conversation_id);
         let conversation_id = conversation_id.to_owned();
         source.update(cx, |state, cx| state.mark_chat_read(&conversation_id, cx));
         self.refresh_badge(cx);
@@ -3233,7 +3231,7 @@ mod tests {
 
     use super::{
         ActivityCenter, AppEvent, AppState, ChatKind, Incoming, NotificationCenter, Slot, WorkArea,
-        demo_incoming, popup_options, preview_lines, unread_conversation_ids,
+        demo_incoming, platform, popup_options, preview_lines, unread_conversation_ids,
     };
     use crate::app_state::{Mode, Selection};
     use store::{Sidebar, Store};
@@ -3473,6 +3471,7 @@ mod tests {
     }
 
     /// Without an engine nobody can say who is in the tag, so the post shows, unless it was opened.
+    /// A quiet system, such as the session of a Windows CI runner, shows no toast at all.
     #[gpui_kit::test]
     fn a_tag_mention_shows_unless_its_channel_was_opened_meanwhile(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
@@ -3518,7 +3517,11 @@ mod tests {
             })
         });
         window.run_until_parked();
-        window.update(|_, cx| center.update(cx, |center, _| assert!(shown(center))));
+        window.update(|_, cx| {
+            center.update(cx, |center, _| {
+                assert_eq!(shown(center), !platform::system_quiet())
+            })
+        });
 
         window.update(|_, cx| {
             center.update(cx, |center, cx| {
