@@ -66,6 +66,24 @@ fi
 export DISPLAY=":$display_number"
 unset WAYLAND_DISPLAY
 export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+# kill -0 above says the server is alive, not that it answers X requests yet: wait
+# for one before launching the app, and stop early if the server dies in between.
+server_ready=false
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! kill -0 "$xvfb_pid" 2>/dev/null; then
+    break
+  fi
+  if timeout 1 xdotool getdisplaygeometry >/dev/null 2>&1; then
+    server_ready=true
+    break
+  fi
+  sleep 0.5
+done
+if [[ $server_ready != true ]]; then
+  cat "$xvfb_errors" >&2
+  echo "headless-shot.sh: Xvfb on :$display_number never answered an X request" >&2
+  exit 1
+fi
 "$binary" --demo >/dev/null 2>&1 &
 app_pid=$!
 sleep "$wait_seconds"
