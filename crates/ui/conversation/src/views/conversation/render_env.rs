@@ -16,6 +16,7 @@ use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
+use crate::sidebar_model::ChannelKind;
 use crate::translation::TranslationLine;
 use crate::views::adaptive_card::{ensure_cards_inputs, request_card_refreshes};
 use crate::views::attachments::ImageActions;
@@ -334,7 +335,11 @@ impl RenderEnv {
                     .filter(|chip| chip.mine)
                     .map(|chip| chip.glyph())
                     .collect();
-                let menu = this.message_menu(message, mine, None, view.clone(), cx);
+                let mut menu = this.message_menu(message, mine, None, view.clone(), cx);
+                if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
+                    // The same as the toolbar: Teams has only Reply in thread on these posts.
+                    menu.reply = None;
+                }
                 let (closing, outside) = (view.clone(), view.clone());
                 Some((menu, open, closing, outside))
             })
