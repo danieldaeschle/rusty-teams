@@ -2803,8 +2803,7 @@ impl NotificationCenter {
     pub fn open_reply(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
         let now = Instant::now();
         let toast = self.stack.get_mut(id)?;
-        toast.reply = ReplyState::Open;
-        toast.timer.pause(now);
+        toast.open_reply(now);
         let draft = toast.reply_text.clone();
         cx.notify();
         Some(draft)
@@ -2812,9 +2811,7 @@ impl NotificationCenter {
 
     pub fn close_reply(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(toast) = self.stack.get_mut(id) {
-            toast.reply = ReplyState::Closed;
-            toast.reply_text.clear();
-            toast.hovered = false;
+            toast.close_reply();
         }
         cx.notify();
     }
@@ -2872,13 +2869,23 @@ impl NotificationCenter {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SENT_DURATION).await;
                 this.update(cx, |center, cx| {
-                    center.mark_conversation_read(&conversation_id, &source, cx);
+                    if !center.newer_posts_came(id) {
+                        center.mark_conversation_read(&conversation_id, &source, cx);
+                    }
                     center.drop_toast(id, cx);
                 })
                 .ok();
             })
             .detach();
         }
+    }
+
+    /// Newer posts than the answered one came on their own card: the channel stays unread.
+    fn newer_posts_came(&self, id: u64) -> bool {
+        self.stack
+            .get(id)
+            .and_then(|toast| toast.answering.as_ref())
+            .is_some_and(|answering| answering.newer_posts)
     }
 
     /// The loaded org whose chat list holds `conversation_id`, else the shown org.
@@ -3503,11 +3510,15 @@ mod tests {
 
     use std::sync::Arc;
 
-    use gpui_kit::{App, AppContext as _, TestAppContext, WindowBackgroundAppearance, WindowKind};
+    use gpui_kit::{
+        App, AppContext as _, Entity, TestAppContext, Window, WindowBackgroundAppearance,
+        WindowKind,
+    };
 
     use super::{
-        ActivityCenter, AppEvent, AppState, ChatKind, Incoming, NotificationCenter, Slot, WorkArea,
-        demo_incoming, platform, popup_options, preview_lines, unread_conversation_ids,
+        ActivityCenter, AppEvent, AppState, ChatKind, Incoming, Instant, NotificationCenter,
+        ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options, preview_lines,
+        unread_conversation_ids,
     };
     use crate::app_state::{Mode, Selection};
     use store::{Sidebar, Store};
@@ -3810,6 +3821,96 @@ mod tests {
         });
         window.run_until_parked();
         window.update(|_, cx| center.update(cx, |center, _| assert!(!shown(center))));
+    }
+
+    /// Read only, so every submitted reply fails at once.
+    fn read_only_center(
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Entity<AppState>, Entity<NotificationCenter>) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+        let center = cx.new(|cx| NotificationCenter::new(app.clone(), activity, window, cx));
+        app.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.mode.read_only = true;
+        });
+        (app, center)
+    }
+
+    fn push_post(center: &mut NotificationCenter, message_id: &str) -> u64 {
+        let post = Incoming {
+            conversation_id: "ch".into(),
+            message_id: message_id.into(),
+            kind: ChatKind::Channel {
+                team: "Team".into(),
+                channel: "General".into(),
+            },
+            ..demo_incoming().remove(0)
+        };
+        center.stack.push(&post, Instant::now()).id
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_reply_answers_the_post_its_field_was_opened_on(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            let target = |center: &NotificationCenter, id: u64| {
+                center.stack.get(id).unwrap().message_id.clone()
+            };
+            center.update(cx, |center, cx| {
+                let id = push_post(center, "first");
+                center.open_reply(id, cx);
+                assert_ne!(push_post(center, "second"), id);
+                assert_eq!(target(center, id), "first");
+
+                center.submit_reply(id, "Yes".into(), cx);
+                assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Failed);
+                push_post(center, "third");
+                assert_eq!(target(center, id), "first", "for a retry");
+                assert_eq!(center.reply_text(id).as_deref(), Some("Yes"));
+
+                center.stack.remove_conversation("ch");
+                let id = push_post(center, "fourth");
+                center.open_reply(id, cx);
+                center.close_reply(id, cx);
+                assert_eq!(push_post(center, "fifth"), id);
+                center.open_reply(id, cx);
+                assert_eq!(target(center, id), "fifth", "opened again on the newest");
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_sent_reply_leaves_the_channel_unread_when_newer_posts_came(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        for newer_post in [false, true] {
+            center.update(window, |center, cx| {
+                app.update(cx, |state, _| state.sidebar = sidebar());
+                center.unread_mentions.insert("ch".into());
+                let id = push_post(center, "first");
+                center.open_reply(id, cx);
+                if newer_post {
+                    let newer = push_post(center, "second");
+                    center.dismiss(newer, cx);
+                }
+                center.finish_reply(id, true, cx);
+            });
+            window.executor().advance_clock(super::SENT_DURATION);
+            window.run_until_parked();
+            center.read_with(window, |center, _| {
+                assert_eq!(center.unread_mentions.contains("ch"), newer_post);
+            });
+        }
     }
 
     #[gpui_kit::test]
