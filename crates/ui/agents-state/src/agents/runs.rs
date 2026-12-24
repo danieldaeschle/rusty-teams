@@ -2292,7 +2292,9 @@ impl AgentRuns {
 
     fn finish(&mut self, run_id: u64, outcome: Option<RunOutcome>, cx: &mut Context<Self>) {
         self.stops.remove(&run_id);
-        self.stopping.remove(&run_id);
+        // Also asked once the agent had ended, while the run waited for a write (`agent_ended`).
+        // The run then ends as its agent did, but nothing goes on by itself.
+        let stop_asked = self.stopping.remove(&run_id);
         let was_resuming = self.resuming.remove(&run_id);
         if let Some(token) = self.run_tokens.remove(&run_id) {
             mcp_bridge::revoke_token(&token, cx);
@@ -2367,6 +2369,7 @@ impl AgentRuns {
         }
         if let Some(held) = self.held_revisions.remove(&session_id)
             && !user_stopped
+            && !stop_asked
         {
             self.resume_with_revisions(&session_id, held, cx);
         }
@@ -3916,6 +3919,54 @@ pub(super) mod tests {
                 let runs = restarted.read(cx);
                 assert_eq!(runs.woke_for.get(&1), Some(&wakeup));
                 assert_eq!(runs.woke_for.values().any(|kept| *kept == saved), waits);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn requested_changes_are_not_sent_after_a_stop_that_came_once_the_agent_had_ended(
+        cx: &mut TestAppContext,
+    ) {
+        for stopped in [false, true] {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            run_store::save_settings(&store, &fake_settings("true"));
+            let running = AgentRun {
+                agent_id: "fake".to_owned(),
+                action_id: "ask".to_owned(),
+                state: RunState::Running,
+                ended_at: None,
+                ..finished_run(1)
+            };
+            let session_id = running.session_id.clone();
+            let held = save_revision_of(&store, &session_id);
+            cx.update(|cx| {
+                crate::agent_api::init(store.clone(), false, cx);
+                let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+                let runs = cx.new(|cx| AgentRuns::new(app, cx));
+                runs.update(cx, |runs, cx| {
+                    runs.lanes.admit(&session_id, 1);
+                    runs.runs = vec![running];
+                    runs.next_id = 2;
+                    let (stop, _receiver) = super::oneshot::channel();
+                    runs.stops.insert(1, stop);
+                    runs.resume_when_idle(&session_id, held, cx);
+                    let done = agents::RunOutcome {
+                        status: agents::RunStatus::Completed {
+                            final_text: "ok".to_owned(),
+                        },
+                        exit_code: Some(0),
+                        stop_unconfirmed: false,
+                    };
+                    // It waits for a write of its session now.
+                    drop(runs.agent_ended(1, Some(done.clone()), cx));
+                    if stopped {
+                        runs.stop(1, cx);
+                    }
+                    runs.finish(1, Some(done), cx);
+                    assert_eq!(runs.get(1).unwrap().state, RunState::Done);
+                    assert_eq!(runs.get(2).is_none(), stopped);
+                    assert!(runs.held_revisions.is_empty() && runs.stopping.is_empty());
+                });
             });
         }
     }
