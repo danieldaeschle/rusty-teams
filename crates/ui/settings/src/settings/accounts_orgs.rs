@@ -2,7 +2,8 @@
 //! organizations in Microsoft Teams"): the loaded accounts, each with Sign out, or Remove for one
 //! beside others that nobody is signed in to (it has nothing to sign out), and per org the
 //! toggle that turns its notifications and its place in the profile menu on or off. Below them
-//! the experimental account group of the rail, which Teams does not have.
+//! the experimental account group of the rail, which Teams does not have, and below
+//! that the experimental account tabs in the title bar, also Teams-free.
 
 use app_base::orgs::Org;
 use app_base::ui_locale::tr_with;
