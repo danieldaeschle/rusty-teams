@@ -279,6 +279,9 @@ impl QuickViewPane {
     fn hide_detail(&mut self, cx: &mut Context<Self>) {
         self.selected_saved = None;
         self.cover_detail(cx);
+        if let Some(detail) = &self.detail_conversation {
+            detail.update(cx, |view, cx| view.stop_agents_turn(cx));
+        }
     }
 
     /// A detail nobody sees must not mark its chat read, and hands its draft over.
@@ -874,8 +877,12 @@ mod tests {
             })
             .unwrap()
         });
-        drop(pane);
         let detail = detail.unwrap();
+        // Hidden, it stays for when it is shown again, but no agent goes on in it.
+        let stopped = detail.update(cx, |view, _| view.mark_agents_turn_running());
+        pane.update(cx, |pane, cx| pane.hide_detail(cx));
+        assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+        drop(pane);
         assert!(detail.read_with(cx, |view, _| view.is_agents_chat_open()));
         cx.update_window(handle, |_, window, _| window.remove_window())
             .unwrap();

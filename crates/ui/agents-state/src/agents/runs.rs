@@ -258,12 +258,20 @@ impl AgentRun {
     }
 
     /// It is over, and only history: not one whose stop is not confirmed, whose session is not
-    /// all stored under its new id (`renamed_from`), or that keeps what it was to send for Retry.
+    /// all stored under its new id (`renamed_from`), that keeps what it was to send for Retry, or
+    /// that tells which requested changes an agent had before (`marks_sent`).
     pub(super) fn is_settled(&self) -> bool {
         self.is_finished()
             && !self.unconfirmed_stop
             && self.renamed_from.is_empty()
             && !self.keeps_prompt()
+            && !self.marks_sent()
+    }
+
+    /// Its agent may have acted on the changes in `pending_revisions`: no start of the app sends
+    /// them again by itself (`AgentRuns::sent_before`).
+    fn marks_sent(&self) -> bool {
+        !self.pending_revisions.is_empty() && self.writes_over_acp() && !self.keeps_prompt()
     }
 
     /// The inbox of a session found in a session folder of the settings: opening or resuming
@@ -837,9 +845,17 @@ impl AgentRuns {
             .filter(|run| run.carries_feedback())
             .map(|run| (run.id, run.pending_revisions.clone()))
             .collect();
+        // Changes no draft waits for any more are not offered again, so nothing has to tell that an
+        // agent had them. A run that Retry still sends them for keeps them, to say so.
+        for run in runs.iter_mut() {
+            if run.marks_sent() && !run.carries_feedback() {
+                run.pending_revisions
+                    .retain(|revision| wakeups::still_waits(revision, cx));
+            }
+        }
         let sent_before = runs
             .iter()
-            .filter(|run| run.writes_over_acp() && !run.keeps_prompt())
+            .filter(|run| run.marks_sent())
             .flat_map(|run| run.pending_revisions.clone())
             .collect();
         let mut agent_runs = AgentRuns {
@@ -1853,11 +1869,7 @@ impl AgentRuns {
             return;
         }
         let prompt = if let Some(revisions) = self.resuming_revisions.get_mut(&run_id) {
-            revisions.retain(|revision| {
-                crate::agent_api::revision(&revision.conversation_id, cx).is_some_and(|waiting| {
-                    waiting.proposal_id == revision.proposal_id && !waiting.delivered
-                })
-            });
+            revisions.retain(|revision| wakeups::still_waits(revision, cx));
             if revisions.is_empty() {
                 self.finish(
                     run_id,
@@ -4081,8 +4093,13 @@ pub(super) mod tests {
     #[gpui_kit::test]
     fn requested_changes_that_waited_when_the_app_ended_are_sent_once(cx: &mut TestAppContext) {
         // Waiting in its session, or in one whose terminal may have started; and that again, but
-        // the draft waits for no changes any more.
-        for (may_be_in_terminal, answered) in [(false, false), (true, false), (true, true)] {
+        // the draft waits for no changes any more, or an agent had them since.
+        for (may_be_in_terminal, answered) in [
+            (false, None),
+            (true, None),
+            (true, Some("replaced")),
+            (true, Some("delivered")),
+        ] {
             let store = Arc::new(Store::open_in_memory().unwrap());
             run_store::save_settings(&store, &fake_settings("true"));
             let origin = AgentRun {
@@ -4113,7 +4130,7 @@ pub(super) mod tests {
                     .set_meta("agents.opening_in_terminal", &before)
                     .unwrap();
             }
-            if answered {
+            if answered == Some("replaced") {
                 store.set_meta("mcp.revisions", "{}").unwrap();
             }
             cx.update(|cx| {
@@ -4130,9 +4147,15 @@ pub(super) mod tests {
                         return;
                     }
                     assert!(runs.get(2).unwrap().is_finished());
+                    if answered == Some("delivered") {
+                        // A later run of the session had them from a call.
+                        crate::agent_api::mark_revision_delivered("19:chat", "p1", cx);
+                    }
                     let started = runs.retry(2, cx);
                     let sent = runs.resuming_revisions.get(&3);
-                    if answered {
+                    if answered.is_some() {
+                        assert_eq!(started, Err(super::tr("agent_run.feedback_outdated")));
+                        assert!(runs.get(3).is_none());
                         assert_eq!(sent, None);
                         // Nor is the text sent as a message by the next click.
                         assert_eq!(runs.get(2).unwrap().pending_prompt, None);
@@ -4237,6 +4260,40 @@ pub(super) mod tests {
                         assert_eq!(runs.resuming_revisions.get(&3), Some(&vec![held.clone()]));
                         assert!(runs.get(2).unwrap().pending_revisions.is_empty());
                     }
+                })
+            });
+        }
+    }
+
+    /// More runs than the history holds do not make the app forget which changes an agent had.
+    #[gpui_kit::test]
+    fn a_stopped_run_with_requested_changes_stays_until_they_are_answered(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        run_store::save_settings(&store, &fake_settings("true"));
+        let held = save_revision_of(&store, "session-1");
+        let stopped = AgentRun {
+            session_id: "session-1".to_owned(),
+            state: RunState::Stopped,
+            pending_revisions: vec![held.clone()],
+            ..acp_run(1, true, Some("native-1"))
+        };
+        let later = (2..=run_store::RUNS_HISTORY_LIMIT as u64 + 5).map(finished_run);
+        let all: Vec<AgentRun> = std::iter::once(stopped).chain(later).collect();
+        run_store::save_runs(&store, &all, &std::collections::HashSet::new());
+        for answered in [false, true] {
+            if answered {
+                store.set_meta("mcp.revisions", "{}").unwrap();
+            }
+            cx.update(|cx| {
+                crate::agent_api::init(store.clone(), false, cx);
+                let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+                let runs = cx.new(|cx| AgentRuns::new(app, cx));
+                runs.update(cx, |runs, cx| {
+                    let known = (!answered).then(|| held.clone());
+                    assert_eq!(runs.sent_before, Vec::from_iter(known));
+                    runs.prune_finished();
+                    assert_eq!(runs.get(1).is_none(), answered);
+                    runs.persist(cx);
                 })
             });
         }

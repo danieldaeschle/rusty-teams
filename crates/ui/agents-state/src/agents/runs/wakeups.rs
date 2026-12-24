@@ -1499,14 +1499,17 @@ impl AgentRuns {
     }
 }
 
-/// The feedback of `held` whose draft still waits for it: not answered or replaced since.
-fn outstanding(held: Vec<HeldRevision>, cx: &App) -> Vec<HeldRevision> {
-    held.into_iter()
-        .filter(|revision| {
-            crate::agent_api::revision(&revision.conversation_id, cx)
-                .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id)
-        })
-        .collect()
+/// The feedback of `held` whose draft still waits for it.
+fn outstanding(mut held: Vec<HeldRevision>, cx: &App) -> Vec<HeldRevision> {
+    held.retain(|revision| still_waits(revision, cx));
+    held
+}
+
+/// The draft was not answered or replaced since, and no agent had the changes: another run of the
+/// session, or a call of its agent, can have brought them meanwhile.
+pub(super) fn still_waits(revision: &HeldRevision, cx: &App) -> bool {
+    crate::agent_api::revision(&revision.conversation_id, cx)
+        .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id && !waiting.delivered)
 }
 
 fn is_app_session(run: &AgentRun) -> bool {

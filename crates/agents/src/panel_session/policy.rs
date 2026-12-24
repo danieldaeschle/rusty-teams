@@ -291,9 +291,23 @@ pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
         std::path::PathBuf::from(root).join(joined)
     };
     // A program may take `..` out of the path before it uses it, or leave that to the system, which
-    // follows a symlink first. A folder that is missing hides what comes after it from the walk.
-    verify_host_symlinks(&full, &canon_root)
+    // follows a symlink first.
+    !leaves_a_missing_folder(&full)
+        && verify_host_symlinks(&full, &canon_root)
         && verify_host_symlinks(&without_parent_parts(&full), &canon_root)
+}
+
+/// A folder that is missing hides what comes after it from [`verify_host_symlinks`]. When the path
+/// goes up again behind it, that can be a symlink out of the workspace.
+fn leaves_a_missing_folder(path: &std::path::Path) -> bool {
+    let mut before = std::path::PathBuf::new();
+    for part in path.components() {
+        if part == std::path::Component::ParentDir && std::fs::symlink_metadata(&before).is_err() {
+            return true;
+        }
+        before.push(part);
+    }
+    false
 }
 
 fn without_parent_parts(path: &std::path::Path) -> std::path::PathBuf {
@@ -602,11 +616,16 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
         std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("src/link")).unwrap();
         let root = dir.path().to_string_lossy().into_owned();
         for (path, expected) in [
             ("link/new.rs", false),
             ("missing/../link/new.rs", false),
-            ("missing/../src/new.rs", true),
+            ("missing/../src/link/../new.rs", false),
+            ("src/link/../new.rs", false),
+            // Refused as well: nothing tells what the folder is once it is there.
+            ("missing/../src/new.rs", false),
+            ("missing/new.rs", true),
             ("src/../new.rs", true),
         ] {
             assert_eq!(is_path_inside_root(path, &root), expected, "{path}");

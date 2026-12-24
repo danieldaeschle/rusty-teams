@@ -2297,6 +2297,21 @@ impl ConversationView {
         self.agents_chat.open = true;
     }
 
+    /// A turn of an API agent that never ends by itself. Returns what tells that it was stopped.
+    #[cfg(test)]
+    pub fn mark_agents_turn_running(&mut self) -> Arc<AtomicBool> {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.agents_chat.stop = Some(ActiveTurnStop {
+            token: 1,
+            cancelled: cancelled.clone(),
+            stop_signal: Arc::new(tokio::sync::Notify::new()),
+            stopping: false,
+            kind: AgentsStop::Api(runtime.spawn(std::future::pending::<()>()).abort_handle()),
+        });
+        cancelled
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn is_agents_chat_open(&self) -> bool {
         self.agents_chat.open
@@ -2325,6 +2340,14 @@ impl ConversationView {
         self.agents_chat.open = false;
         self.interrupt_agents_chat();
         self.cancel_pending_handoff();
+    }
+
+    /// The pane is hidden and may come back: its panel stays open with what it shows, but no agent
+    /// goes on where nobody can stop it.
+    pub fn stop_agents_turn(&mut self, cx: &mut Context<Self>) {
+        self.interrupt_agents_chat();
+        self.cancel_pending_handoff();
+        cx.notify();
     }
 
     /// The pane's window is closing, or stops showing its chat. What streamed so far is saved as a stopped answer, the turn
