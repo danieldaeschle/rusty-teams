@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const READ_FLAG: &str = "IsRead";
@@ -81,7 +81,8 @@ impl BestMatch {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchPerson {
     pub reference_id: Option<String>,
     pub user_id: Option<String>,
@@ -153,7 +154,8 @@ pub struct SearchMessage {
     pub has_attachments: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchFile {
     pub reference_id: Option<String>,
     pub name: String,
@@ -177,7 +179,8 @@ pub struct SearchEvent {
     pub web_link: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchText {
     pub reference_id: Option<String>,
     pub text: String,
