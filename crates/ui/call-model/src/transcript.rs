@@ -49,6 +49,16 @@ fn completes_word(fragment: &str, tail: &str) -> bool {
         && tail.starts_with(char::is_alphabetic)
 }
 
+// Only the initial letter of a word may change case. Keep the rest exact.
+fn word_tail<'a>(word: &str, next: &'a str) -> Option<&'a str> {
+    let mut left = word.chars();
+    let mut right = next.chars();
+    if !left.next()?.to_lowercase().eq(right.next()?.to_lowercase()) {
+        return None;
+    }
+    right.as_str().strip_prefix(left.as_str())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptEntry {
     pub id: String,
@@ -86,6 +96,24 @@ impl TranscriptEntry {
         }
         let results =
             self.id_source == CaptionIdSource::Result && next.id_source == CaptionIdSource::Result;
+        if results && next.is_final.is_some() {
+            // A temporary capital on the unfinished word can disappear.
+            if let Some((context, fragment)) = self.text.rsplit_once(' ')
+                && let Some(rest) = next
+                    .text
+                    .strip_prefix(context)
+                    .and_then(|s| s.strip_prefix(' '))
+                && word_tail(fragment, rest).is_some_and(|tail| completes_word(fragment, tail))
+            {
+                return true;
+            }
+            if next.is_final == Some(true)
+                && word_tail(&self.text, &next.text)
+                    .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+            {
+                return true;
+            }
+        }
         if self.text == next.text && self.id != next.id {
             // A growing phrase can be sent twice under successive result IDs.
             // For a lone fragment require a quick repeat before it grows.
@@ -140,31 +168,43 @@ impl TranscriptEntry {
 pub struct Transcript {
     entries: Vec<TranscriptEntry>,
     // A delayed result can still carry the ID replaced by the final caption.
-    superseded: VecDeque<(String, String)>,
+    superseded: VecDeque<(String, String, usize)>,
 }
 
 impl Transcript {
     /// Return the row so the overlay and transcript update the same utterance.
     pub(crate) fn note(&mut self, mut entry: TranscriptEntry) -> Option<(usize, &TranscriptEntry)> {
+        let start = self.entries.len().saturating_sub(RECENT_WINDOW);
+        let mut prior = None;
         if entry.id_source == CaptionIdSource::Result
-            && self
+            && let Some(index) = self
                 .superseded
                 .iter()
-                .any(|(user, id)| user == &entry.user_id && id == &entry.id)
+                .rposition(|(user, id, _)| user == &entry.user_id && id == &entry.id)
         {
-            return None;
+            let row = self.superseded[index].2;
+            if entry.is_final != Some(true)
+                || self.entries[row].is_final != Some(false)
+                || row < start
+            {
+                return None;
+            }
+            self.superseded.remove(index);
+            prior = Some(row - start);
         }
-        let start = self.entries.len().saturating_sub(RECENT_WINDOW);
         let recent = &self.entries[start..];
         // Without an utterance/result ID the parser falls back to the user ID.
         // That identifies a speaker, not every sentence they will say.
-        let known = recent
-            .iter()
-            .rposition(|old| {
-                entry.id_source != CaptionIdSource::Speaker
-                    && old.id_source == entry.id_source
-                    && old.id == entry.id
-                    && old.same_speaker(&entry)
+        let known = prior
+            .or_else(|| {
+                recent.iter().rposition(|old| {
+                    entry.id_source != CaptionIdSource::Speaker
+                        && old.id_source == entry.id_source
+                        && old.id == entry.id
+                        && (old.same_speaker(&entry)
+                            || (entry.id_source == CaptionIdSource::Utterance
+                                && (entry.user_id.is_empty() || old.user_id.is_empty())))
+                })
             })
             .or_else(|| {
                 recent
@@ -185,7 +225,11 @@ impl Transcript {
                     self.superseded.pop_front();
                 }
                 self.superseded
-                    .push_back((existing.user_id.clone(), existing.id.clone()));
+                    .push_back((existing.user_id.clone(), existing.id.clone(), row));
+            }
+            if entry.user_id.is_empty() && !existing.user_id.is_empty() {
+                entry.user_id.clone_from(&existing.user_id);
+                entry.speaker.clone_from(&existing.speaker);
             }
             entry.offset = existing.offset;
             *existing = entry;
@@ -289,6 +333,55 @@ mod tests {
         assert!(!first.extends_partial(&later));
         assert!(!entry("a", "Ana", "no", 1).extends_partial(&entry("b", "Ana", "no", 2)));
         assert!(!entry("a", "Ana", "no", 1).extends_partial(&entry("b", "Ana", "nothing", 2)));
+    }
+
+    #[test]
+    fn caption_fragment_case_can_change_as_it_grows() {
+        let partial = entry("a", "Ana", "Read the Mess", 1);
+        assert!(partial.extends_partial(&entry("b", "Ana", "Read the messages", 2)));
+        assert!(!partial.extends_partial(&entry("b", "Ana", "Read the mistakes", 2)));
+        let mut finished = entry("b", "Ana", "Read the messages.", 2);
+        finished.is_final = Some(true);
+        assert!(partial.extends_partial(&finished));
+    }
+
+    #[test]
+    fn caption_superseded_result_can_finalize_its_own_row() {
+        let mut t = Transcript::default();
+        t.note(entry("a", "Ana", "we should", 1));
+        t.note(entry("b", "Ana", "we should go", 2));
+        t.note(entry("c", "Ana", "Other words", 3));
+        let mut done = entry("a", "Ana", "We should go now.", 4);
+        done.is_final = Some(true);
+        assert_eq!(t.note(done).unwrap().0, 0);
+        assert_eq!(t.entries[0].text, "We should go now.");
+        assert!(t.note(entry("b", "Ana", "we should go", 5)).is_none());
+    }
+
+    #[test]
+    fn caption_utterance_keeps_speaker_when_metadata_changes() {
+        let mut t = Transcript::default();
+        let mut part = entry("a", "Ana", "hi", 1);
+        part.id_source = CaptionIdSource::Utterance;
+        let mut anonymous = part.clone();
+        anonymous.user_id.clear();
+        anonymous.speaker.clear();
+        t.note(anonymous.clone());
+        t.note(part.clone());
+        t.note(anonymous);
+        assert_eq!(t.entries.len(), 1);
+        assert_eq!(t.entries[0].user_id, "Ana");
+        assert_eq!(t.entries[0].speaker, "Ana");
+        part.user_id = "Bo".into();
+        t.note(part);
+        assert_eq!(t.entries.len(), 2);
+    }
+
+    #[test]
+    fn caption_capitalized_final_can_add_words() {
+        let mut done = entry("b", "Ana", "Buongiorno a tutti.", 2);
+        done.is_final = Some(true);
+        assert!(entry("a", "Ana", "buongiorno", 1).extends_partial(&done));
     }
 
     #[test]
