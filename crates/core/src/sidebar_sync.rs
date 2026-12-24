@@ -68,6 +68,9 @@ impl<R: Remote> SyncEngine<R> {
         // Also on error: a sync that fails halfway keeps the members and profiles it learned.
         crate::native::save_caches(&self.store);
         if chats.is_ok() {
+            if scope == StateScope::All && teams.refreshed {
+                self.mark_new_channels().await;
+            }
             let _ = self.events.send(CoreEvent::SidebarChanged);
         }
         self.refresh_receipts_of_changed_chats().await;
@@ -81,6 +84,17 @@ impl<R: Remote> SyncEngine<R> {
             channels: teams.channels,
             failed_teams: teams.failed,
         })
+    }
+
+    /// The channel list arrives alongside the read marks: a channel stored after them has none yet.
+    async fn mark_new_channels(&self) {
+        let Ok(my_user_id) = self.my_user_id().await else {
+            return;
+        };
+        let horizon = *self.app_channel_horizon_ms.lock().unwrap();
+        let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+        let known = self.confirmed_chat_states(&mut confirmed, std::time::Instant::now());
+        self.apply_channel_read_states(Some(&known), &my_user_id, horizon);
     }
 
     async fn refresh_chats(&self, force: bool, scope: StateScope) -> Result<ChatRefresh> {
