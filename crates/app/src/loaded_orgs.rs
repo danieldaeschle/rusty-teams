@@ -143,6 +143,16 @@ pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
         .find(|state| state.read(cx).call.is_some())
 }
 
+/// Whether any loaded org has a call, also one on hold or still connecting.
+pub fn any_in_call(cx: &App) -> bool {
+    handle(cx).is_some_and(|orgs| {
+        orgs.read(cx)
+            .states()
+            .iter()
+            .any(|state| state.read(cx).in_call())
+    })
+}
+
 /// The org a quit or a sign-out asks about: the one that holds the call, else the shown one.
 pub fn call_or_shown(cx: &App) -> Option<Entity<AppState>> {
     call_holder(cx).or_else(|| Some(handle(cx)?.read(cx).shown().clone()))
@@ -223,11 +233,11 @@ impl LoadedOrgs {
         if target != self.shown {
             let previous = std::mem::replace(&mut self.shown, target.clone());
             previous.update(cx, |state, cx| {
-                state.set_shown(false);
+                state.set_shown(false, cx);
                 cx.notify();
             });
             target.update(cx, |state, cx| {
-                state.set_shown(true);
+                state.set_shown(true, cx);
                 cx.emit(AppEvent::Status);
                 cx.notify();
             });
@@ -391,7 +401,7 @@ impl LoadedOrgs {
             self.show_state(self.home.clone(), None, cx);
         }
         if let Some(center) = crate::views::shell::notification_center(cx) {
-            center.update(cx, |center, _| center.forget_org(&guest.state));
+            center.update(cx, |center, cx| center.forget_org(&guest.state, cx));
         }
         cx.emit(LoadedOrgsEvent::Closed(guest.state.clone()));
         crate::views::shell::forget_org_parts(&guest.state, cx);

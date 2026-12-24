@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Image, ImageFormat};
 use store::{ChatRecord, MessageImportance, Store, is_bot_id};
 
-use teams_core::{Activity, Availability, ChatSectionSettings, FolderChange, is_notes_chat};
+use teams_core::{
+    Activity, Availability, ChatSectionSettings, FolderChange, FolderSort, is_notes_chat,
+};
 use tokio::sync::oneshot;
 
 use crate::avatar_image::AvatarPhoto;
@@ -19,6 +21,8 @@ const MEETING_KIND_MARKER: &str = "meeting";
 const MUTED_KIND_MARKER: &str = "muted";
 const PRESENCE_MAX_AGE: Duration = Duration::from_secs(60);
 const PUSHED_PRESENCE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+/// How long a failed read waits for the next one. Shorter than the refresh timer's period.
+const PRESENCE_RETRY_AGE: Duration = Duration::from_secs(30);
 const MEMBER_FACE_LIMIT: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +46,10 @@ pub struct FolderInfo {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: Option<bool>,
+    /// Section menu > Sort. Only Favorites and custom sections offer it.
+    pub sort: FolderSort,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,9 +150,12 @@ pub struct Directory {
     pub activity: HashMap<String, Activity>,
     pub off_work: HashSet<String>,
     pub hide_offline_badge: HashSet<String>,
+    pub device_types: HashMap<String, String>,
     pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
+    /// Contacts whose last read failed; what is shown for them is not fresh, whatever its time.
+    pub presence_retry: HashSet<String>,
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
@@ -154,6 +164,10 @@ pub struct Directory {
     pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
+    /// Avatars that need a backend fetch once the engine or personal session connects.
+    pub avatars_waiting_refresh: HashSet<String>,
+    pub(crate) avatar_generation: u64,
+    pub(crate) avatar_applied_generation: HashMap<String, u64>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
     /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
@@ -350,12 +364,44 @@ impl Directory {
         self.avatars.insert(user_id.to_owned(), state);
     }
 
+    pub fn next_avatar_generation(&mut self) -> u64 {
+        self.avatar_generation = self.avatar_generation.wrapping_add(1);
+        self.avatar_generation
+    }
+
+    pub fn set_avatar_if_newer(
+        &mut self,
+        user_id: &str,
+        state: AvatarState,
+        generation: u64,
+    ) -> bool {
+        if self
+            .avatar_applied_generation
+            .get(user_id)
+            .is_some_and(|applied| *applied >= generation)
+        {
+            return false;
+        }
+        self.avatar_applied_generation
+            .insert(user_id.to_owned(), generation);
+        self.set_avatar(user_id, state);
+        true
+    }
+
     pub fn pending_avatars(&self) -> Vec<String> {
         self.avatars
             .iter()
             .filter(|(_, state)| matches!(state, AvatarState::Pending))
             .map(|(user_id, _)| user_id.clone())
             .collect()
+    }
+
+    pub fn queue_avatars_for_refresh(&mut self, user_ids: impl IntoIterator<Item = String>) {
+        self.avatars_waiting_refresh.extend(user_ids);
+    }
+
+    pub fn take_avatars_waiting_refresh(&mut self) -> Vec<String> {
+        self.avatars_waiting_refresh.drain().collect()
     }
 
     pub fn presence_of(&self, user_id: &str) -> Presence {
@@ -418,6 +464,22 @@ impl Directory {
         } else {
             self.hide_offline_badge.remove(user_id)
         }
+    }
+
+    pub fn set_device_type(&mut self, user_id: &str, device_type: Option<String>) -> bool {
+        match device_type {
+            Some(device_type) if !device_type.is_empty() => {
+                self.device_types
+                    .insert(user_id.to_owned(), device_type.clone())
+                    .as_deref()
+                    != Some(device_type.as_str())
+            }
+            _ => self.device_types.remove(user_id).is_some(),
+        }
+    }
+
+    pub fn device_type(&self, user_id: &str) -> Option<&str> {
+        self.device_types.get(user_id).map(String::as_str)
     }
 
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
@@ -488,8 +550,21 @@ impl Directory {
     }
 
     pub fn set_presence(&mut self, user_id: &str, kind: PresenceKind) -> bool {
+        self.presence_retry.remove(user_id);
         self.presence
             .insert(user_id.to_owned(), (kind, Instant::now()))
+            .is_none_or(|(previous, _)| previous != kind)
+    }
+
+    /// Updates presence kind without advancing an existing observation timestamp (used after
+    /// failed reads so stale cached engine values are not marked fresh).
+    pub fn set_presence_keeping_time(&mut self, user_id: &str, kind: PresenceKind) -> bool {
+        let observed = self
+            .presence
+            .get(user_id)
+            .map_or_else(Instant::now, |(_, at)| *at);
+        self.presence
+            .insert(user_id.to_owned(), (kind, observed))
             .is_none_or(|(previous, _)| previous != kind)
     }
 
@@ -499,6 +574,12 @@ impl Directory {
         } else {
             PRESENCE_MAX_AGE
         };
+        if self.presence_retry.contains(user_id) {
+            return self
+                .presence_requested
+                .get(user_id)
+                .is_none_or(|at| now.duration_since(*at) >= PRESENCE_RETRY_AGE);
+        }
         let fresh = |at: &Instant| now.duration_since(*at) < max_age;
         let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
         let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
@@ -531,6 +612,16 @@ impl Directory {
     pub fn mark_presence_requested(&mut self, user_ids: &[String], now: Instant) {
         for user_id in user_ids {
             self.presence_requested.insert(user_id.clone(), now);
+            self.presence_retry.remove(user_id);
+        }
+    }
+
+    /// The read asked for at `asked` failed. A contact asked for again since is that read's.
+    pub fn presence_read_failed(&mut self, user_ids: &[String], asked: Instant) {
+        for user_id in user_ids {
+            if self.presence_requested.get(user_id) == Some(&asked) {
+                self.presence_retry.insert(user_id.clone());
+            }
         }
     }
 
@@ -649,7 +740,7 @@ impl Directory {
         let position =
             |folders: &[FolderInfo], id: &str| folders.iter().position(|folder| folder.id == id);
         match change {
-            FolderChange::Create { name } => {
+            FolderChange::Create { name, emoji } => {
                 let index = position(&self.folders, created_id).unwrap_or_else(|| {
                     self.folders
                         .iter()
@@ -664,13 +755,30 @@ impl Directory {
                         name: name.clone(),
                         kind: FolderKind::UserCreated,
                         expanded: None,
+                        sort: FolderSort::Custom,
                         conversation_ids: Vec::new(),
+                        emoji: emoji
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned),
                     },
                 );
             }
-            FolderChange::Rename { folder_id, name } => {
+            FolderChange::Rename {
+                folder_id,
+                name,
+                emoji,
+            } => {
                 if let Some(index) = position(&self.folders, folder_id) {
-                    self.folders[index].name = name.clone();
+                    if let Some(name) = name {
+                        self.folders[index].name = name.clone();
+                    }
+                    if let Some(emoji) = emoji {
+                        self.folders[index].emoji = emoji
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned);
+                    }
                 }
             }
             FolderChange::Delete { folder_id } => {
@@ -688,11 +796,19 @@ impl Directory {
                     self.folders.insert(target, moved);
                 }
             }
+            FolderChange::Sort { folder_id, sort } => {
+                if let Some(index) = position(&self.folders, folder_id) {
+                    self.folders[index].sort = *sort;
+                }
+            }
         }
     }
 }
 
 pub const PENDING_FOLDER_PREFIX: &str = "pending-section:";
+
+/// The empty Favorites shown before the first folder read; it is not a folder on the server.
+pub const FAVORITES_PLACEHOLDER_ID: &str = "favorites";
 
 pub fn is_pending_folder(folder_id: &str) -> bool {
     folder_id.starts_with(PENDING_FOLDER_PREFIX)
@@ -809,33 +925,44 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         .map(|record| FolderInfo {
             kind: folder_kind(&record.kind),
             expanded: Some(record.expanded),
+            sort: FolderSort::of(record.sort_type.as_deref()),
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
+            emoji: record.emoji,
         })
         .collect();
     if !stored.is_empty() {
         return stored;
     }
     vec![FolderInfo {
-        id: "favorites".to_owned(),
+        id: FAVORITES_PLACEHOLDER_ID.to_owned(),
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
+        sort: FolderSort::Custom,
         conversation_ids: Vec::new(),
+        emoji: None,
     }]
+}
+
+/// The glyph to show for a section's Teams emoji metadata id, when one resolves.
+pub fn section_icon(emoji: Option<&str>) -> Option<&'static str> {
+    let resolved = app_ui_kit::emoticons::resolve(Some(emoji?), "")?;
+    Some(resolved.emoticon.unicode)
 }
 
 pub fn pinned_channels(store: &Store) -> Vec<String> {
     store.pinned_channel_ids().unwrap_or_default()
 }
 
-pub fn cached_avatar(store: &Store, user_id: &str) -> Option<AvatarState> {
-    let record = store.avatar(user_id).ok().flatten()?;
-    Some(match record.bytes {
-        Some(bytes) => avatar_state_from(&record.content_type, bytes, is_bot_id(user_id)),
-        None => AvatarState::Missing,
-    })
+pub fn avatar_state_from_record(record: store::AvatarRecord, user_id: &str) -> AvatarState {
+    match record.bytes {
+        Some(bytes) if !bytes.is_empty() => {
+            avatar_state_from(&record.content_type, bytes, is_bot_id(user_id))
+        }
+        _ => AvatarState::Missing,
+    }
 }
 
 pub fn avatar_state_from(content_type: &str, bytes: Vec<u8>, is_bot: bool) -> AvatarState {
@@ -1247,8 +1374,51 @@ mod tests {
             name: id.into(),
             kind,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            emoji: None,
         }
+    }
+
+    #[test]
+    fn apply_folder_change_keeps_and_clears_section_icons() {
+        let mut directory = Directory::default();
+        let create = FolderChange::Create {
+            name: "Work".into(),
+            emoji: Some("launch".into()),
+        };
+        directory.apply_folder_change(&create, "work");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
+        let rename = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: Some("Later".into()),
+            emoji: Some(Some("star".into())),
+        };
+        directory.apply_folder_change(&rename, "");
+        assert_eq!(directory.folders[0].name, "Later");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("star"));
+        let icon_only = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: None,
+            emoji: Some(Some("launch".into())),
+        };
+        directory.apply_folder_change(&icon_only, "");
+        assert_eq!(directory.folders[0].name, "Later");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
+        let clear = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: None,
+            emoji: Some(None),
+        };
+        directory.apply_folder_change(&clear, "");
+        assert_eq!(directory.folders[0].emoji, None);
+    }
+
+    #[test]
+    fn section_icons_resolve_teams_emoji_metadata_ids() {
+        assert_eq!(super::section_icon(Some("launch")), Some("\u{1f680}"));
+        assert_eq!(super::section_icon(Some("unknown-icon")), None);
+        assert_eq!(super::section_icon(None), None);
     }
 
     #[test]
@@ -1344,10 +1514,17 @@ mod tests {
         assert_eq!(order(&directory), ["todo", "fav", "work", "recent"]);
         let rename = FolderChange::Rename {
             folder_id: "work".into(),
-            name: "Job".into(),
+            name: Some("Job".into()),
+            emoji: None,
         };
         directory.apply_folder_change(&rename, "");
         assert_eq!(directory.folders[2].name, "Job");
+        let sort = FolderChange::Sort {
+            folder_id: "work".into(),
+            sort: FolderSort::MostRecent,
+        };
+        directory.apply_folder_change(&sort, "");
+        assert_eq!(directory.folders[2].sort, FolderSort::MostRecent);
         let delete = FolderChange::Delete {
             folder_id: "work".into(),
         };
@@ -1365,7 +1542,10 @@ mod tests {
             ],
             ..Default::default()
         };
-        let create = FolderChange::Create { name: "New".into() };
+        let create = FolderChange::Create {
+            name: "New".into(),
+            emoji: None,
+        };
         let pending_id = format!("{PENDING_FOLDER_PREFIX}1");
         directory.apply_folder_change(&create, &pending_id);
         directory.apply_folder_change(&create, &pending_id);
@@ -1569,6 +1749,23 @@ mod tests {
             vec!["u"]
         );
         assert_eq!(directory.presence_of("u").kind(), PresenceKind::Unknown);
+    }
+
+    #[test]
+    fn a_failed_presence_read_is_tried_again_after_a_pause() {
+        let mut directory = Directory::default();
+        let ids = ["u".to_owned()];
+        let start = Instant::now();
+        directory.mark_presence_requested(&ids, start);
+        directory.set_presence_keeping_time("u", PresenceKind::Away);
+        directory.presence_read_failed(&ids, start);
+        assert!(!directory.needs_presence("u", start + Duration::from_secs(1), true));
+        let next = start + Duration::from_secs(45);
+        assert!(directory.needs_presence("u", next, true));
+
+        directory.mark_presence_requested(&ids, next);
+        directory.presence_read_failed(&ids, start);
+        assert!(!directory.presence_retry.contains("u"));
     }
 
     #[test]

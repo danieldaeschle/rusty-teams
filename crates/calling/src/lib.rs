@@ -29,6 +29,7 @@ pub mod end;
 pub mod engine;
 pub mod error;
 pub mod framing;
+pub mod gpu_compositor;
 #[cfg(target_os = "linux")]
 pub mod gpu_effects;
 pub mod health;
@@ -37,6 +38,8 @@ pub mod host_load;
 pub mod join;
 pub mod latest;
 pub mod level;
+#[cfg(target_os = "macos")]
+mod loopback_macos;
 #[cfg(windows)]
 mod loopback_windows;
 pub mod luma_effects;
@@ -70,6 +73,7 @@ pub mod relay;
 pub mod renegotiation;
 pub mod ring;
 pub mod roster;
+pub mod running_camera;
 pub mod screen;
 pub mod sdp;
 pub mod segmentation;
@@ -101,7 +105,7 @@ pub(crate) mod win_timer;
 pub use audio_io::AudioMode;
 pub use background::{BackgroundCache, BackgroundChoice, BackgroundPicture, DefaultBackground};
 pub use breakout::BreakoutMove;
-pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, run_test_call};
+pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, Click, PreparedCall, run_test_call};
 pub use camera::{CameraCaptureStats, CameraDevice, camera_entries};
 pub use captions::{CaptionEntry, CaptionState, SPOKEN_LANGUAGES};
 pub use control::{
@@ -127,7 +131,7 @@ pub use renegotiation::MediaPath;
 pub use ring::{RING_TIMEOUT, RingEnd, RingSignal, RingState};
 pub use roster::{AttendeeLimits, MeetingRole, PublishedState, RaisedHand, RosterEntry, Spotlight};
 pub use screen::{ShareKind, SharePicker, ShareSource};
-pub use signaling::{Callee, MeetingTarget, RunningCall};
+pub use signaling::{Callee, MeetingTarget};
 pub use sound_capture::LoopbackKind;
 pub use state::{CallSignal, CallState, EndReason};
 pub use transfer::Replacement;

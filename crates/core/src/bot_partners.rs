@@ -170,10 +170,15 @@ impl<R: Remote> SyncEngine<R> {
         self.fetch_bot_profiles(&missing).await;
         let mut changed = Vec::new();
         for bot_id in bot_ids {
-            let image_url = self
-                .bot_partners()
-                .profile(&bot_id)
-                .and_then(|profile| profile.image_url.clone());
+            let image_url = {
+                let partners = self.bot_partners();
+                if !partners.known.contains_key(&bot_id) {
+                    continue;
+                }
+                partners
+                    .profile(&bot_id)
+                    .and_then(|profile| profile.image_url.clone())
+            };
             let photo = match image_url {
                 Some(url) => match self.bot_icon(&url).await {
                     Ok(photo) => Some(photo),
@@ -185,7 +190,9 @@ impl<R: Remote> SyncEngine<R> {
                 None => None,
             };
             let user_id = format!("{BOT_MRI_PREFIX}{bot_id}");
-            if photo.is_some() {
+            let previous = self.store.avatar(&user_id)?;
+            let next_bytes = photo.as_ref().map(|photo| photo.bytes.as_slice());
+            if previous.as_ref().and_then(|record| record.bytes.as_deref()) != next_bytes {
                 changed.push(user_id.clone());
             }
             self.store.upsert_avatar(&AvatarRecord {

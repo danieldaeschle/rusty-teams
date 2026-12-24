@@ -117,6 +117,28 @@ impl Composer {
         self.set_post_subject(subject.unwrap_or_default(), window, cx);
     }
 
+    /// Gives an edit that began in the thread its subject field once the post shows in the feed.
+    pub fn edit_as_post(
+        &mut self,
+        subject: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.post_subject.is_none() {
+            return;
+        }
+        let Some(edit) = self.editing.as_mut().filter(|edit| !edit.post) else {
+            return;
+        };
+        edit.post = true;
+        let draft_subject = self.post_subject_text(cx);
+        if let Some((draft, ..)) = &mut self.draft_before_edit {
+            draft.subject = draft.subject.take().or(draft_subject);
+        }
+        self.begin_post_edit(subject, window, cx);
+        cx.notify();
+    }
+
     pub(super) fn post_subject_text(&self, cx: &App) -> Option<String> {
         let subject = self.post_subject.as_ref().filter(|_| self.post_layout())?;
         let text = subject.read(cx).value().trim().to_owned();
@@ -129,6 +151,12 @@ impl Composer {
             self.save_draft_now(cx);
             self.conversation_id = None;
         }
+    }
+
+    pub fn has_headline(&self, cx: &App) -> bool {
+        self.announcement
+            .as_ref()
+            .is_some_and(|draft| !draft.headline.read(cx).value().trim().is_empty())
     }
 
     pub(super) fn announcement_banner(&self, cx: &App) -> Option<AnnouncementBanner> {
@@ -307,7 +335,7 @@ impl Composer {
                 .items_center()
                 .rounded(px(10.))
                 .bg(theme::surface_raised())
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(audience_hint(*count))
         })
@@ -467,7 +495,7 @@ impl Composer {
                 ))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                         .child(me.display_name.clone()),
@@ -555,7 +583,7 @@ impl Composer {
                     .items_center()
                     .rounded(px(6.))
                     .bg(theme::accent())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::on_accent())
                     .child(tr(POST_LABEL))

@@ -8,7 +8,7 @@ use store::{ChatPreview, MessageRecord};
 use crate::call_event::{CallEvent, CallPhase, call_event};
 use crate::external_image::is_giphy_url;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
-use crate::roster_event::{RosterChange, roster_event};
+use crate::roster_event::{RosterChange, RosterEvent, roster_event};
 use crate::spans::{Span, html_to_spans};
 use crate::stored::{AttachmentInfo, LOOP_CARD_TYPE, attachments};
 
@@ -63,13 +63,19 @@ pub const RECORDING_READY_PREVIEW: &str = "Recording is ready";
 pub const TRANSCRIPT_PREVIEW: &str = "Transcript is available";
 pub const USER_ADDED_PREVIEW: &str = "User added";
 pub const USER_JOINED_PREVIEW: &str = "User joined";
-const EVENT_PREVIEWS: [&str; 6] = [
+pub const BOT_ADDED_PREVIEW: &str = "Bot added";
+pub const MEETING_STARTED_PREVIEW: &str = "Meeting started";
+pub const MEETING_ENDED_PREVIEW: &str = "Meeting ended";
+const EVENT_PREVIEWS: [&str; 9] = [
     RECORDING_STARTED_PREVIEW,
     RECORDING_STOPPED_PREVIEW,
     RECORDING_READY_PREVIEW,
     TRANSCRIPT_PREVIEW,
     USER_ADDED_PREVIEW,
     USER_JOINED_PREVIEW,
+    BOT_ADDED_PREVIEW,
+    MEETING_STARTED_PREVIEW,
+    MEETING_ENDED_PREVIEW,
 ];
 
 const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
@@ -78,6 +84,7 @@ const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
 const MEMBERS_ADDED_TYPE: &str = "#microsoft.graph.membersAddedEventMessageDetail";
 const MEMBERS_JOINED_TYPE: &str = "#microsoft.graph.membersJoinedEventMessageDetail";
+const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
 
 #[derive(Default)]
 struct BodyParts {
@@ -428,14 +435,19 @@ fn system_event_preview(detail: &Value) -> Option<&'static str> {
         },
         TRANSCRIPT_TYPE => Some(TRANSCRIPT_PREVIEW),
         MEMBERS_JOINED_TYPE => Some(USER_JOINED_PREVIEW),
-        MEMBERS_ADDED_TYPE if added_only_self(detail) => Some(USER_JOINED_PREVIEW),
-        MEMBERS_ADDED_TYPE => Some(USER_ADDED_PREVIEW),
-        _ => None,
+        MEMBERS_ADDED_TYPE => Some(
+            RosterEvent::from_graph(detail, None)
+                .map_or(USER_ADDED_PREVIEW, |roster| added_preview(&roster)),
+        ),
+        APP_INSTALLED_TYPE => Some(BOT_ADDED_PREVIEW),
+        _ => CallEvent::from_graph(detail).and_then(|event| call_preview(&event)),
     }
 }
 
-fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
-    match phase {
+fn call_preview(event: &CallEvent) -> Option<&'static str> {
+    match event.phase {
+        CallPhase::Started if event.huddle => Some(MEETING_STARTED_PREVIEW),
+        CallPhase::Ended if event.huddle => Some(MEETING_ENDED_PREVIEW),
         CallPhase::RecordingStarted => Some(RECORDING_STARTED_PREVIEW),
         CallPhase::RecordingStopped => Some(RECORDING_STOPPED_PREVIEW),
         CallPhase::RecordingSaved => Some(RECORDING_READY_PREVIEW),
@@ -444,29 +456,43 @@ fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
     }
 }
 
-/// Teams leaves call start and end out of the chat list line; recordings and transcripts stay in it.
+/// Teams leaves call start and end out of the chat list line; recordings, transcripts and the
+/// audio meetings of a group chat (huddles) stay in it.
 pub(crate) fn keeps_previous_line(record: &MessageRecord) -> bool {
-    call_event(record).is_some_and(|event| event.phase.is_call())
+    call_event(record).is_some_and(|event| event.phase.is_call() && !event.huddle)
 }
 
 /// Teams keeps a chat in place when someone leaves it or it is renamed; only being added moves it.
 pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
-    roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
+    roster_event(record).is_none_or(|roster| puts_in_the_list(roster.change))
 }
 
-fn added_only_self(detail: &Value) -> bool {
-    let Some(initiator) = detail.pointer("/initiator/user/id").and_then(Value::as_str) else {
-        return false;
-    };
-    let members = detail
-        .get("members")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    !members.is_empty()
-        && members
-            .iter()
-            .all(|member| member.get("id").and_then(Value::as_str) == Some(initiator))
+/// [`moves_the_chat`] for the last message the chat listing names.
+pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
+    message
+        .event_detail
+        .as_ref()
+        .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
+        .is_none_or(|roster| puts_in_the_list(roster.change))
+}
+
+fn puts_in_the_list(change: RosterChange) -> bool {
+    matches!(change, RosterChange::Added | RosterChange::AppAdded)
+}
+
+/// The line of an "added" event: someone who added only themselves joined the chat. The chat
+/// listing and the stored event both read it from the [`RosterEvent`], so they give the same line.
+/// A member named without an id is someone else, as a guest can be.
+fn added_preview(roster: &RosterEvent) -> &'static str {
+    let joined = roster.unknown_members == 0
+        && roster.initiator_id.as_deref().is_some_and(|initiator| {
+            !roster.member_ids.is_empty() && roster.member_ids.iter().all(|id| id == initiator)
+        });
+    if joined {
+        USER_JOINED_PREVIEW
+    } else {
+        USER_ADDED_PREVIEW
+    }
 }
 
 pub(crate) struct OwnedPreview {
@@ -488,7 +514,7 @@ impl OwnedPreview {
         let detail = message.event_detail.as_ref().filter(|_| !regular);
         let call = detail
             .and_then(CallEvent::from_graph)
-            .is_some_and(|event| event.phase.is_call());
+            .is_some_and(|event| event.phase.is_call() && !event.huddle);
         // The same body and attachments the stored message gets, so the list line matches the opened chat.
         let html = (regular && !deleted).then(|| crate::mapping::body_html(message));
         let text = if deleted {
@@ -533,9 +559,13 @@ impl OwnedPreview {
         let text = if record.deleted {
             None
         } else if let Some(event) = &event {
-            call_phase_preview(event.phase).map(str::to_owned)
+            call_preview(event).map(str::to_owned)
         } else if let Some(roster) = &roster {
-            (roster.change == RosterChange::Added).then(|| USER_ADDED_PREVIEW.to_owned())
+            match roster.change {
+                RosterChange::Added => Some(added_preview(roster).to_owned()),
+                RosterChange::AppAdded => Some(BOT_ADDED_PREVIEW.to_owned()),
+                _ => None,
+            }
         } else {
             message_preview(&record.body_html, &attachments(record))
         };
@@ -546,7 +576,7 @@ impl OwnedPreview {
             sender_name: record.sender_name.clone().filter(|_| sender),
             deleted: record.deleted,
             system: !sender,
-            call: event.is_some_and(|event| event.phase.is_call()),
+            call: event.is_some_and(|event| event.phase.is_call() && !event.huddle),
         }
     }
 
@@ -590,6 +620,44 @@ mod tests {
         assert!(!moves_the_chat(&roster("Left")));
         assert!(!moves_the_chat(&roster("Removed")));
         assert!(moves_the_chat(&MessageRecord::default()));
+    }
+
+    #[test]
+    fn huddles_and_new_bots_are_lines_of_the_chat_list() {
+        let line = |message_type: &str, content: &str| {
+            let message = crate::native::graph_message(
+                "19:a@thread.v2",
+                &serde_json::json!({
+                    "id": "1794474789021",
+                    "messagetype": message_type,
+                    "content": content,
+                    "from": "https://x/contacts/8:orgid:ann",
+                    "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+                }),
+            )
+            .unwrap();
+            let listed = OwnedPreview::from_graph(&message);
+            // The chat itself has no row for a new bot, so only the listing names it.
+            if let Some(record) = crate::mapping::message_record("c", &message) {
+                assert_eq!(listed.text, OwnedPreview::from_record(&record).text);
+            }
+            assert_eq!(listed.keeps_stored_line(), listed.text.is_none());
+            listed.text
+        };
+        let call = |rest: &str| {
+            line(
+                "Event/Call",
+                &format!("{rest}<partlist></partlist><callId>c</callId>"),
+            )
+        };
+        let huddle = r#"<call conversationType="huddleGroupCall"/>"#;
+        assert_eq!(call(huddle).as_deref(), Some(MEETING_STARTED_PREVIEW));
+        let ended = format!("<ended/>{huddle}");
+        assert_eq!(call(&ended).as_deref(), Some(MEETING_ENDED_PREVIEW));
+        assert_eq!(call("<ended/>"), None);
+        let bot = "<addmember><initiator>8:orgid:ann</initiator><target>28:b</target></addmember>";
+        let added = line("ThreadActivity/AddMember", bot);
+        assert_eq!(added.as_deref(), Some(BOT_ADDED_PREVIEW));
     }
 
     #[test]
@@ -987,6 +1055,55 @@ mod tests {
             added(serde_json::json!([{"id": "me"}])).as_deref(),
             Some(USER_JOINED_PREVIEW)
         );
+    }
+
+    #[test]
+    fn a_stored_member_event_gets_the_line_the_chat_listing_gives_it() {
+        let user = |id: &str| serde_json::json!({"user": {"id": id}});
+        let (joined, added) = (USER_JOINED_PREVIEW, USER_ADDED_PREVIEW);
+        for (members, initiator, expected) in [
+            (serde_json::json!([{"id": "me"}]), user("me"), joined),
+            (serde_json::json!([{"id": "other"}]), user("me"), added),
+            (
+                serde_json::json!([{"id": "me"}, {"id": "other"}]),
+                user("me"),
+                added,
+            ),
+            // A member without an id, as a guest can be, is someone else.
+            (
+                serde_json::json!([{"id": "me"}, {"displayName": "Guest"}]),
+                user("me"),
+                added,
+            ),
+            (
+                serde_json::json!([{"id": "bot"}]),
+                serde_json::json!({"application": {"id": "bot"}}),
+                joined,
+            ),
+        ] {
+            let message = graph_message(serde_json::json!({
+                "id": "1",
+                "messageType": "systemEventMessage",
+                "createdDateTime": "2026-12-01T10:00:00Z",
+                "eventDetail": {
+                    "@odata.type": MEMBERS_ADDED_TYPE,
+                    "members": members,
+                    "initiator": initiator,
+                },
+            }));
+            let roster = crate::roster_event::RosterEvent::from_graph(
+                message.event_detail.as_ref().unwrap(),
+                None,
+            )
+            .unwrap();
+            let record = MessageRecord {
+                call_event_json: Some(serde_json::json!({ "roster": roster }).to_string()),
+                ..MessageRecord::default()
+            };
+            let line = OwnedPreview::from_record(&record).text;
+            assert_eq!(line, OwnedPreview::from_graph(&message).text, "{members}");
+            assert_eq!(line.as_deref(), Some(expected), "{members}");
+        }
     }
 
     #[test]

@@ -67,6 +67,25 @@ fn a_mark_sits_on_its_letter() {
     assert_eq!(f32::from(layout.width), letter_width);
 }
 
+#[test]
+fn a_number_at_the_start_of_a_right_to_left_line_is_drawn() {
+    for text in ["1. نن", "12 نن", "1) نن 2", "۱. نن", "١. نن"] {
+        let layout = shape(text);
+        for (index, letter) in text.char_indices() {
+            assert!(
+                !glyphs_at(&layout, index).is_empty(),
+                "{letter:?} at {index} in {text:?}"
+            );
+        }
+        let letters = f32::from(shape(text.trim_start_matches(|c: char| c != 'ن')).width);
+        let number = &glyphs_at(&layout, 0)[0];
+        assert!(
+            f32::from(number.position.x) > letters,
+            "right of the letters"
+        );
+    }
+}
+
 fn wrapped(text: &str, wrap_width: Option<Pixels>) -> WrappedLine {
     let system = WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(shaper()))));
     let runs = [TextRun {

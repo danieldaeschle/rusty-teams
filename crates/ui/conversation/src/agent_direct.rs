@@ -1,6 +1,9 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
+
+mod files;
 
 use chrono::Utc;
 use gpui_kit::*;
@@ -9,6 +12,7 @@ use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
 use crate::app_state::AppState;
+use crate::backend::Engine;
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::outbox::{deliver, new_outbox_id, outbox_record};
@@ -94,19 +98,32 @@ fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
     }
 }
 
-fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
+pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
     let conversation_id = entry.proposal.conversation_id.clone();
     let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
     let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
         agent_api::hold_for_review(&conversation_id, cx);
         return;
     };
+    if let Some(reason) = files_refusal(state.read(cx), &conversation_id, &entry.proposal.files) {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, reason, cx);
+        return;
+    }
     let in_channel = destination == Destination::Channel;
     let target_message = entry
         .proposal
         .reply_to_message_id
         .as_deref()
         .and_then(|message_id| message(state, &conversation_id, message_id, cx));
+    if !entry.proposal.files.is_empty()
+        && entry.proposal.reply_to_message_id.is_some()
+        && target_message.is_none()
+    {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, tr("agent_run.message_gone"), cx);
+        return;
+    }
     let Route {
         target,
         thread_root_id,
@@ -120,20 +137,64 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
             .unwrap_or_else(|| tr("common.unknown")),
         excerpt: reply_excerpt(&record),
     });
-    let outgoing = outgoing_for(&entry, quote, destination);
-    let outbox_id = new_outbox_id();
-    let store = state.read(cx).store.clone();
-    if let Some(record) = outbox_record(
-        &outbox_id,
-        &conversation_id,
+    let delivery = Delivery {
+        id: new_outbox_id(),
+        conversation_id,
         target,
-        thread_root_id.as_deref(),
-        &outgoing,
-        Utc::now(),
-    ) {
-        store.put_outbox(&record).ok();
+        thread_root_id,
+        outgoing: outgoing_for(&entry, quote, destination),
+    };
+    if !entry.proposal.files.is_empty() {
+        files::send(state, engine, entry.proposal, delivery, cx);
+        return;
     }
-    agent_api::resolve_proposal(&conversation_id, Outcome::Sent, cx);
+    if let Some(record) = delivery.record() {
+        state.read(cx).store.put_outbox(&record).ok();
+    }
+    agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
+    deliver_queued(state, engine, delivery, cx);
+}
+
+/// Why the draft's files cannot go to this conversation: the composer refuses them there too.
+pub(crate) fn files_refusal(
+    state: &AppState,
+    conversation_id: &str,
+    files: &[mcp::ProposalFile],
+) -> Option<String> {
+    let refused = !files.is_empty() && state.chat_has_external_member(conversation_id);
+    refused.then(|| tr("attachments.files_external"))
+}
+
+struct Delivery {
+    id: String,
+    conversation_id: String,
+    target: OutboxTarget,
+    thread_root_id: Option<String>,
+    outgoing: Outgoing,
+}
+
+impl Delivery {
+    fn record(&self) -> Option<store::OutboxRecord> {
+        outbox_record(
+            &self.id,
+            &self.conversation_id,
+            self.target,
+            self.thread_root_id.as_deref(),
+            &self.outgoing,
+            Utc::now(),
+        )
+    }
+}
+
+fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Delivery, cx: &mut App) {
+    let Delivery {
+        id: outbox_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    } = delivery;
+    let store = engine.store().clone();
     state.update(cx, |state, cx| {
         state.outbox_changed(conversation_id.clone(), cx)
     });
@@ -340,9 +401,14 @@ fn direct_edit(
 
 #[cfg(test)]
 mod tests {
-    use store::{MessageRecord, OutboxTarget};
+    use std::sync::Arc;
 
-    use super::{Route, route};
+    use store::{ChatRecord, MemberRecord, MessageRecord, OutboxTarget, Store};
+
+    use super::{Route, files_refusal, route};
+    use crate::agent_api::ProposalEntry;
+    use crate::app_state::{AppState, Mode};
+    use crate::views::proposal_parts::sample_entry;
 
     fn record(message_id: &str, reply_to_id: Option<&str>) -> MessageRecord {
         MessageRecord {
@@ -382,5 +448,40 @@ mod tests {
             to_reply.quoted.map(|quoted| quoted.message_id).as_deref(),
             Some("r2")
         );
+    }
+
+    #[test]
+    fn files_are_refused_in_a_chat_with_an_outsider() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        state.sidebar.chats = vec![ChatRecord {
+            id: "mixed".into(),
+            kind: "meeting".into(),
+            members: vec![MemberRecord {
+                user_id: Some("ann".into()),
+                display_name: "Ann".into(),
+            }],
+            ..Default::default()
+        }];
+        state.directory.external.insert("ann".into(), None);
+
+        let refusal = |state: &AppState, entry: &ProposalEntry| {
+            let proposal = &entry.proposal;
+            files_refusal(state, &proposal.conversation_id, &proposal.files)
+        };
+        let mut entry = sample_entry("report", &[], &[]);
+        entry.proposal.conversation_id = "mixed".into();
+        assert_eq!(refusal(&state, &entry), None);
+        entry.proposal.files = vec![mcp::ProposalFile {
+            name: "report.pdf".into(),
+            path: None,
+            bytes: Arc::new(b"%PDF".to_vec()),
+        }];
+        assert_eq!(
+            refusal(&state, &entry),
+            Some(crate::i18n::tr("attachments.files_external"))
+        );
+        entry.proposal.conversation_id = "own".into();
+        assert_eq!(refusal(&state, &entry), None);
     }
 }

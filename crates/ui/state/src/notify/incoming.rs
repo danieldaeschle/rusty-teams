@@ -8,6 +8,13 @@ use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
 
 const RECENT_WINDOW: usize = 20;
+/// How long a chat the chat list did not know yet keeps its messages waiting, and how old a
+/// waiting message may be when the chat shows up, so a long wait does not pop up old ones.
+const UNLISTED_KEPT: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
+/// How much older than the chat's first sighting a waiting message may be: written just before
+/// it, or clocks that differ. Older history (a team or chat joined with its past messages) stays
+/// quiet.
+const UNLISTED_GRACE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 const LATE_ARRIVALS_KEPT: usize = 500;
 
 #[derive(Default)]
@@ -43,6 +50,9 @@ pub struct IncomingTracker {
     /// My user ids in the account's other loaded orgs. A chat that a guest org lists can carry
     /// what I wrote under my home id, and the other way round.
     own_elsewhere: Vec<String>,
+    /// Chats whose messages came before the chat list had them, the first messages of a new
+    /// chat, and since when. Their watermark stays, so the messages count once it does.
+    unlisted: HashMap<String, DateTime<Utc>>,
 }
 
 impl IncomingTracker {
@@ -51,6 +61,7 @@ impl IncomingTracker {
             started,
             watermarks: HashMap::new(),
             own_elsewhere: Vec::new(),
+            unlisted: HashMap::new(),
         }
     }
 
@@ -66,14 +77,81 @@ impl IncomingTracker {
         late_arrivals: &LateArrivals,
         conversation_id: &str,
     ) -> Vec<Incoming> {
-        let Ok(records) = store.messages(conversation_id, None, RECENT_WINDOW) else {
+        let now = Utc::now();
+        if chat_context(sidebar, conversation_id).is_none() {
+            self.unlisted
+                .entry(conversation_id.to_owned())
+                .or_insert(now);
+            return Vec::new();
+        }
+        let waited_until = self.unlisted.get(conversation_id).map(|since| {
+            let seen = self
+                .watermarks
+                .get(conversation_id)
+                .copied()
+                .unwrap_or(self.started);
+            seen.max(*since - UNLISTED_GRACE)
+                .max(now - UNLISTED_KEPT)
+                .max(self.started)
+        });
+        // A chat that waited can hold more new messages than one look reads, so it reads all of
+        // them: at most the last 30 minutes, and its first message is not cut off. It stops
+        // waiting only once that read worked; a failed one is tried again on the next look.
+        let records = match waited_until {
+            Some(seen) => store.messages_between(conversation_id, seen, DateTime::<Utc>::MAX_UTC),
+            None => store.messages(conversation_id, None, RECENT_WINDOW),
+        };
+        let Ok(records) = records else {
             return Vec::new();
         };
+        if let Some(seen) = waited_until {
+            self.unlisted.remove(conversation_id);
+            self.watermarks.insert(conversation_id.to_owned(), seen);
+        }
         let records = records
             .into_iter()
             .filter(|record| !late_arrivals.contains(&record.conversation_id, &record.message_id))
             .collect();
         self.fresh(records, store, sidebar, my_user_id)
+    }
+
+    /// The waiting messages of chats the chat list now has.
+    pub fn collect_unlisted(
+        &mut self,
+        store: &Store,
+        sidebar: &Sidebar,
+        my_user_id: Option<&str>,
+        late_arrivals: &LateArrivals,
+    ) -> Vec<Incoming> {
+        // A chat still not listed after the wait is given up: what it holds counts as seen,
+        // except its last few minutes, which may hold a message that arrived just now.
+        let now = Utc::now();
+        let watermarks = &mut self.watermarks;
+        self.unlisted.retain(|conversation_id, since| {
+            let given_up =
+                now - *since > UNLISTED_KEPT && chat_context(sidebar, conversation_id).is_none();
+            if given_up {
+                let seen = watermarks.entry(conversation_id.clone()).or_default();
+                *seen = (*seen).max(now - UNLISTED_GRACE);
+            }
+            !given_up
+        });
+        let listed: Vec<String> = self
+            .unlisted
+            .keys()
+            .filter(|conversation_id| chat_context(sidebar, conversation_id).is_some())
+            .cloned()
+            .collect();
+        listed
+            .iter()
+            .flat_map(|conversation_id| {
+                self.collect(store, sidebar, my_user_id, late_arrivals, conversation_id)
+            })
+            .collect()
+    }
+
+    pub fn has_unlisted(&self) -> bool {
+        !self.unlisted.is_empty()
     }
 
     fn fresh(
@@ -202,10 +280,10 @@ pub fn build_incoming(
     let chat = chat_signals(store, sidebar, &record.conversation_id, my_user_id);
     let muted = is_muted_chat(sidebar, &record.conversation_id);
     // A muted chat notifies for personal mentions only, not for @everyone, as in Teams (MC793965).
-    let mentions_me = mentions_me(record, my_user_id)
-        || (!muted
-            && !matches!(kind, ChatKind::Channel { .. })
-            && teams_core::mentions_whole_chat(record));
+    let personal = mentions_me(record, my_user_id);
+    let everyone = !muted
+        && !matches!(kind, ChatKind::Channel { .. })
+        && teams_core::mentions_whole_chat(record);
     Some(Incoming {
         conversation_id: record.conversation_id.clone(),
         message_id: record.message_id.clone(),
@@ -214,7 +292,9 @@ pub fn build_incoming(
         sender_id: record.sender_id.clone(),
         sender_name: record.sender_name.clone().unwrap_or_default(),
         preview: preview_of(record),
-        mentions_me,
+        mentions_me: personal || everyone,
+        everyone_only: everyone && !personal,
+        mentions_everyone: everyone,
         muted,
         signals,
         chat,
@@ -426,6 +506,7 @@ mod tests {
                 .iter()
                 .map(|id| (*id).to_owned())
                 .collect(),
+            threaded_channel_ids: Vec::new(),
             notifications: HashMap::new(),
             mentions: Default::default(),
         }
@@ -501,6 +582,7 @@ mod tests {
             event.sender_id = None;
             event.call_event_json = Some(
                 teams_core::CallEvent {
+                    huddle: false,
                     phase: teams_core::CallPhase::Ended,
                     call_type: teams_core::CallType::Meeting,
                     call_id: id.to_owned(),
@@ -546,6 +628,7 @@ mod tests {
         joined.sender_id = None;
         joined.call_event_json = Some(
             teams_core::CallEvent {
+                huddle: false,
                 phase: teams_core::CallPhase::Ended,
                 call_type: teams_core::CallType::Meeting,
                 call_id: "last-week".into(),
@@ -566,6 +649,164 @@ mod tests {
         let message = record("group", "u1", Utc::now(), "hi");
         let incoming = build_incoming(&message, &store, &with_meeting, Some("me")).unwrap();
         assert!(incoming.chat.participated);
+    }
+
+    #[test]
+    fn a_new_chats_first_message_counts_once_the_chat_list_has_it() {
+        let start = Utc::now() - Duration::minutes(1);
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_messages(&[record("new", "u1", start + Duration::seconds(5), "hi")])
+            .unwrap();
+        let late = LateArrivals::default();
+        let mut listed = sidebar();
+        listed.chats.push(ChatRecord {
+            id: "new".into(),
+            kind: "oneOnOne".into(),
+            title: "Ada".into(),
+            ..Default::default()
+        });
+        let mut tracker = IncomingTracker::new(start);
+
+        assert!(
+            tracker
+                .collect(&store, &sidebar(), Some("me"), &late, "new")
+                .is_empty()
+        );
+        assert!(tracker.has_unlisted());
+        assert!(
+            tracker
+                .collect_unlisted(&store, &sidebar(), Some("me"), &late)
+                .is_empty()
+        );
+        let found = tracker.collect_unlisted(&store, &listed, Some("me"), &late);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].preview, Preview::Text("hi".into()));
+        assert!(!tracker.has_unlisted());
+        assert!(
+            tracker
+                .collect_unlisted(&store, &listed, Some("me"), &late)
+                .is_empty()
+        );
+        assert!(
+            tracker
+                .collect(&store, &listed, Some("me"), &late, "new")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_new_chat_listed_after_many_messages_announces_its_first() {
+        let start = Utc::now() - Duration::minutes(1);
+        let store = Store::open_in_memory().unwrap();
+        let records: Vec<_> = (0..=RECENT_WINDOW as i64)
+            .map(|index| {
+                let at = start + Duration::seconds(5 + index);
+                record("new", "u1", at, &index.to_string())
+            })
+            .collect();
+        store.upsert_messages(&records).unwrap();
+        let late = LateArrivals::default();
+        let mut listed = sidebar();
+        listed.chats.push(ChatRecord {
+            id: "new".into(),
+            kind: "group".into(),
+            title: "Project".into(),
+            ..Default::default()
+        });
+        let mut tracker = IncomingTracker::new(start);
+        assert!(
+            tracker
+                .collect(&store, &sidebar(), Some("me"), &late, "new")
+                .is_empty()
+        );
+
+        // More messages than one look reads came before the chat list had the chat.
+        let found = tracker.collect_unlisted(&store, &listed, Some("me"), &late);
+        assert_eq!(found.len(), RECENT_WINDOW + 1);
+        assert_eq!(found[0].preview, Preview::Text("0".into()));
+        assert!(
+            tracker
+                .collect(&store, &listed, Some("me"), &late, "new")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_chat_listed_late_announces_what_waited_unless_it_waited_too_long() {
+        let now = Utc::now();
+        let start = now - Duration::hours(2);
+        let late = LateArrivals::default();
+        let mut listed = sidebar();
+        listed.chats.push(ChatRecord {
+            id: "new".into(),
+            kind: "oneOnOne".into(),
+            title: "Ada".into(),
+            ..Default::default()
+        });
+        let previews = |found: Vec<Incoming>| -> Vec<Preview> {
+            found.into_iter().map(|found| found.preview).collect()
+        };
+        let texts = |texts: &[&str]| -> Vec<Preview> {
+            texts
+                .iter()
+                .map(|text| Preview::Text((*text).into()))
+                .collect()
+        };
+        let store_ages = |ages: &[i64]| {
+            let store = Store::open_in_memory().unwrap();
+            let records: Vec<_> = ages
+                .iter()
+                .map(|age| record("new", "u1", now - Duration::minutes(*age), &age.to_string()))
+                .collect();
+            store.upsert_messages(&records).unwrap();
+            store
+        };
+        for by_reload in [true, false] {
+            let listed_now = |tracker: &mut IncomingTracker, store: &Store| {
+                if by_reload {
+                    tracker.collect_unlisted(store, &listed, Some("me"), &late)
+                } else {
+                    tracker.collect(store, &listed, Some("me"), &late, "new")
+                }
+            };
+            // Listed ten minutes after its first message: that counts, history before does not.
+            let store = store_ages(&[25, 9]);
+            let mut tracker = IncomingTracker::new(start);
+            tracker
+                .unlisted
+                .insert("new".into(), now - Duration::minutes(10));
+            let found = listed_now(&mut tracker, &store);
+            assert_eq!(previews(found), texts(&["9"]), "by reload: {by_reload}");
+            assert!(!tracker.has_unlisted());
+
+            // Listed after a long wait: only what is at most 30 minutes old.
+            let store = store_ages(&[39, 29]);
+            let mut tracker = IncomingTracker::new(start);
+            tracker
+                .unlisted
+                .insert("new".into(), now - Duration::minutes(40));
+            let found = listed_now(&mut tracker, &store);
+            assert_eq!(previews(found), texts(&["29"]), "by reload: {by_reload}");
+        }
+
+        // A chat still unlisted after the wait is given up, and its old messages stay quiet when
+        // it shows up later; one that came just before, or a newer one, still counts.
+        let store = store_ages(&[39, 1]);
+        let mut tracker = IncomingTracker::new(start);
+        tracker
+            .unlisted
+            .insert("new".into(), now - Duration::minutes(40));
+        assert!(
+            tracker
+                .collect_unlisted(&store, &sidebar(), Some("me"), &late)
+                .is_empty()
+        );
+        assert!(!tracker.has_unlisted());
+        let fresh = record("new", "u1", Utc::now() + Duration::seconds(1), "fresh");
+        store.upsert_messages(&[fresh]).unwrap();
+        let found = tracker.collect(&store, &listed, Some("me"), &late, "new");
+        assert_eq!(previews(found), texts(&["1", "fresh"]));
     }
 
     #[test]
@@ -833,6 +1074,24 @@ mod tests {
             decision_with(&personal, &muted, DesktopNotifications::Off),
             silent
         );
+        // Only an @everyone without a personal mention follows "Everyone in chat @mentions".
+        let everyone_only = |message: &MessageRecord| {
+            build_incoming(message, &store, &sidebar(), Some("me"))
+                .unwrap()
+                .everyone_only
+        };
+        assert!(everyone_only(&everyone));
+        assert!(!everyone_only(&both));
+        assert!(!everyone_only(&personal));
+        assert!(!everyone_only(&plain));
+        let mentions_everyone = |message: &MessageRecord| {
+            build_incoming(message, &store, &sidebar(), Some("me"))
+                .unwrap()
+                .mentions_everyone
+        };
+        assert!(mentions_everyone(&everyone));
+        assert!(mentions_everyone(&both));
+        assert!(!mentions_everyone(&personal));
     }
 
     #[test]

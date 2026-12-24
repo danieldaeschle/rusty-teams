@@ -43,6 +43,25 @@ notice:
   personal_reaction_unavailable: "個人用 Teams Free ではまだ使えません: リアクションは送信されませんでした"
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
+search_page:
+  all: "すべて"
+  channel: "チャネル"
+  clear: "クリア"
+  clear_all: "すべてクリア"
+  from_day: "開始日"
+  hide_apps: "アプリとボットを非表示にする"
+  in: "範囲"
+  messages: "メッセージ"
+  more_channels: "その他のチャネル"
+  more_files: "その他のファイル"
+  more_group_chats: "その他のグループ チャット"
+  more_messages: "その他のメッセージ"
+  more_people: "その他のユーザー"
+  no_results: "「%{term}」に該当する結果は見つかりませんでした"
+  person: "ユーザー"
+  select_date: "日付を選択"
+  to_day: "終了日"
+  type: "種類"
 settings:
   search:
     no_results: 設定が見つかりません
@@ -70,6 +89,10 @@ settings:
     music_mode_detail: "エコー キャンセルは維持し、それ以外はオフにします"
     report: "通話ごとにテスト レポートを保存する"
     report_detail: "仮名化され、このコンピューターにのみ保存されます"
+    no_second_ringer: "なし"
+    second_ringer: "セカンダリ着信音デバイス"
+    second_ringer_detail: "着信時にこのデバイスでも着信音を鳴らします"
+    second_ringer_missing: "%{device}（未接続）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -112,6 +135,8 @@ settings:
     copy_button: コピー
     open_logs: ログ フォルダー
     open_logs_detail: diagnostics.log と通話ダンプ
+    third_party: "サードパーティに関する通知"
+    third_party_detail: "このアプリに含まれるコード、フォント、画像のライセンス"
   caption:
     system: システム
     browser: ブラウザー
@@ -267,6 +292,9 @@ settings:
     position_detail: メイン画面の隅
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
+    system_notifications: メッセージにシステム通知を使用する
+    system_notifications_detail: システム設定で通知を許可し、下でテスト通知を送信してください。
+    unread_badge: アプリのアイコンに未読数を表示する
     send_test: テスト通知を送信
     notification_sound: 通知音
     urgent_sound: 緊急時のサウンド
@@ -319,6 +347,10 @@ settings:
     channel_posts_detail: "チャネルの [投稿] フィードでの投稿の並び順"
     density: メッセージの表示間隔
     read_receipts: 開封確認メッセージ
+    status_icons: "メッセージの状態アイコン"
+    status_icons_detail: "自分のメッセージの送信済みと既読の表示方法"
+    status_icons_teams: "Teams (丸いチェックと目)"
+    status_icons_ticks: "チェック マーク"
     message_actions: 右クリックでメッセージ アクションを表示する
     muted_section: ミュートした項目を専用のセクションに表示する
     enter_to: "メッセージの入力中に Enter キーを押すと"
@@ -464,6 +496,7 @@ sign_out:
   title: "サインアウトしますか?"
   body: "%{app} が再起動し、このデバイスからこのアカウント (サインイン情報、キャッシュされたチャット、下書き、アプリの設定) を削除します。チャットは Teams に残ります。"
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
+  other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
   custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
@@ -481,6 +514,17 @@ tray:
   notifications: 通知
   mute_sound: サウンドをミュート
 notify:
+  delivery_app: "アプリ内バナーを使用します。"
+  delivery_system: "システム通知を選択しました。テストを送信してください。"
+  delivery_off: "通知はオフです。テストはメッセージの規則を無視します。"
+  delivery_bundle: "システム通知にはインストール済みの Rusty Teams.app を開いてください。"
+  delivery_denied: "通知がブロックされています。システム設定 → 通知で Rusty Teams を許可してください。"
+  delivery_accepted: "macOS が通知を受け付けました。集中モードではバナーが非表示になる場合があります。"
+  delivery_error: "macOS が通知を受け付けませんでした。システム設定 → 通知を確認してください。"
+  badge_test: "アプリアイコンのバッジ"
+  badge_button: "バッジをテスト"
+  badge_running: "4秒間テスト中…"
+  badge_detail: "対応環境で未読状態を変えずに4秒間「1」を表示します。"
   mark_read: 既読にする
   reply: 返信
   decline: 拒否
@@ -541,13 +585,14 @@ install:
   open_release: リリースを開く
   up_to_date: Rusty Teams は最新です
   update_failed: "更新を確認できませんでした: %{detail}"
+  download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
   notice:
     not_connected: まだ Teams に接続していません
+    already_in_call: "すでに通話中です"
     call_elsewhere: "別の組織ですでに通話中です"
     read_only: 読み取り専用モードでは通話はオフです
     not_callable: このチャットでは通話できません
-    live_state_unknown: "進行中の通話を確認できませんでした。もう一度お試しください。"
     meeting_unavailable: この会議には参加できません
     answer_failed: 通話に応答できませんでした
     consult_ended: 相談が終了しました
@@ -636,6 +681,7 @@ calls:
     device_disconnected_using: "%{detail} が切断されました。%{detail2} を使用しています。"
     stop_reason_macos: "macOS がキャプチャを停止しました"
     stop_reason_system: "システムがキャプチャを停止しました"
+    stop_reason_no_picture: "システムから画像が届きませんでした"
   page:
     title: 通話
     history: 履歴
@@ -670,6 +716,9 @@ calls:
     no_camera: カメラが見つかりません
     sharing_when_connected: 共有は通話の接続後に開始されます
     no_share_sources: 共有できる画面またはウィンドウがありません
+    present_instead_title: "代わりに発表しますか？"
+    present_instead_detail: "%{name} が発表中です。今共有すると、その発表は終了します。"
+    present_instead_confirm: "発表"
     no_windows: ウィンドウが見つかりません
     lobby_waiting: ロビーで待機しています...
     include_computer_sound: コンピューター サウンドを含める
@@ -738,7 +787,18 @@ calls:
     repeat: 繰り返し
     details: 詳細
     details_placeholder: 詳細を追加
-    teams_link_added: Teams 会議のリンクが追加されます
+    location: "場所"
+    location_placeholder: "会議室または場所を追加"
+    rooms: "会議室"
+    rooms_suggested: "候補"
+    rooms_browse: "すべての会議室を参照"
+    rooms_loading: "会議室を読み込んでいます…"
+    rooms_failed: "会議室を読み込めませんでした。場所は入力できます。"
+    rooms_none: "会議室が見つかりません。場所は入力できます。"
+    room_available: "空き"
+    room_unavailable: "空きなし"
+    rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
+    rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
     show_as: 予定の公開方法
     show_as_free: 空き時間
     show_as_working_elsewhere: 他の場所で作業中
@@ -773,12 +833,11 @@ calls:
     layout_speaker: "スピーカー"
     layout_content: "コンテンツにフォーカス"
     in_this_call: "この通話の参加者"
+    in_this_meeting: "この会議の参加者"
     group_organizers: "開催者"
     group_presenters: "発表者"
     group_attendees: "出席者"
     role_organizer: "開催者"
-    role_presenter: "発表者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "やや悪い"
     level_bad: "悪い"
@@ -1070,6 +1129,32 @@ calendar:
     add_calendar: 予定表を追加
     my_calendars: 自分の予定表
     outlook_groups: グループ
+    people_calendars: "ユーザーの予定表"
+    show_this_only: "これのみを表示"
+    hide_calendar: "この予定表を非表示"
+    people_not_saved: "変更をアカウントに保存できませんでした。"
+    person_not_loaded: "この予定表を読み込めませんでした。"
+    color: "色"
+    color_automatic: "自動"
+    color_custom: "カスタム"
+    color_hue: "色相"
+    color_saturation: "彩度"
+    color_brightness: "明るさ"
+    move_up: "上へ移動"
+    move_down: "下へ移動"
+    move_to: "移動先"
+    rename_group: "名前の変更"
+    delete_group: "削除"
+    delete_group_text: "グループ %{name} が削除されます。"
+    new_group: "新しい予定表グループ"
+    group_name: "グループ名"
+    arrange_by_name: "名前順に並べ替え"
+    add_from_directory: "ディレクトリから追加"
+    add_from_directory_hint: "組織のユーザーを選択して予定表を表示します。"
+    add_other_calendar: "その他の予定表"
+    merge: "統合"
+    merge_tip: "選択したすべての予定表を1つのビューに表示"
+    split_tip: "予定表を並べて表示"
     outlook_no_access: アクセス権なし
     show_all: すべて表示
     show_fewer: 表示を減らす
@@ -1134,7 +1219,7 @@ agents:
     note: "エージェントには、メッセージ、その送信者、それ以前の最大 20 件のメッセージが渡されます。あなたの操作なしに Teams に送信されるものはありません。"
     on_this_computer: このコンピューター上
     scan_again: 再スキャン
-    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity の CLI はありません。"
+    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity、DeepSeek Harness、Hermes Agent の CLI はありません。"
     agents_header: エージェント
     actions_header: アクション - メニューにこの順で表示
     write_with: 文章作成に使う
@@ -1362,6 +1447,7 @@ sidebar:
     recording_ready: "レコーディングの準備ができました"
     transcript: "トランスクリプトを利用できます"
     user_added: "ユーザーが追加されました"
+    bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
   search: "操作またはキーで検索"
@@ -1385,6 +1471,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "チャット リストをチャットのみでフィルター"
     filter_chat_list_by_meeting_chats_only: "チャット リストを会議チャットのみでフィルター"
     filter_chat_list_by_muted_chats_only: "チャット リストをミュートしたチャットのみでフィルター"
+    mark_all_as_read: すべて既読にする
+    collapse_all_sections: すべてのセクションを折りたたむ
     filter_chat_list_by_unread_chats_only: "チャット リストを未読のチャットのみでフィルター"
     find_in_chat: "チャット内を検索"
     full_screen: "全画面表示"
@@ -1392,6 +1480,7 @@ shortcuts:
     go_to_compose_box: "作成ボックスに移動"
     go_to_next_unread_conversation: "次の未読の会話に移動"
     go_to_previous_unread_conversation: "前の未読の会話に移動"
+    go_to_search: "検索に移動"
     hang_up_or_leave: "通話を切る、または退出"
     heading_1: "見出し 1"
     heading_2: "見出し 2"
@@ -1733,6 +1822,7 @@ composer:
     add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
     everyone: "チャットの全員に通知"
+    not_in_chat: "このチャットにいません"
     suggestions: "候補"
     tag: "タグ"
     team: "チーム"
@@ -1981,6 +2071,7 @@ state:
   replies:
     count_one: "%{count} 件の返信"
     count_other: "%{count} 件の返信"
+    last_reply: "最後の返信 %{time}"
     from_one: "%{people} から %{count} 件の返信"
     from_other: "%{people} から %{count} 件の返信"
     two: "%{first} と %{second}"
@@ -2450,6 +2541,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "セクション名"
   rename: "名前を変更"
+  icon_add_tooltip: "セクションのアイコンを追加"
+  icon_menu_header: "セクションのアイコン"
+  icon_change: "アイコンを変更"
+  icon_remove: "アイコンを削除"
 share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
@@ -2472,15 +2567,23 @@ shared_tab:
   saved: "保存しました"
   size: "サイズ"
 switcher:
+  created_by: "作成者: %{author}"
+  find_in_this_channel: "このチャネル内で検索"
+  find_in_this_chat: "このチャット内で検索"
   group_channels: "チャネル"
   group_chat_subtitle: "グループ チャット、%{count} 人の参加者"
-  group_chats: "チャット"
-  group_messages: "メッセージ"
+  group_chat_with_member: "%{name} とのグループ チャット、%{count} 人の参加者"
+  group_files: "ファイル"
+  group_group_chats: "グループ チャット"
   group_people: "ユーザー"
+  group_recent_messages: "最近のメッセージ"
+  group_suggestions: "候補"
+  hint_all_results: "{key} キーを押してすべての結果を表示します"
   hint_close: "Esc で閉じる"
   hint_open: "Enter で開く"
   hint_select: "矢印キーで選択"
-  placeholder: "チャット、チャネル、ユーザー、メッセージに移動"
+  more_messages_for: "その他のメッセージを見る"
+  placeholder: "ユーザー、メッセージ、ファイルなどを検索します"
   unknown_sender: "不明"
 team_page:
   loading: "メンバーを読み込んでいます..."

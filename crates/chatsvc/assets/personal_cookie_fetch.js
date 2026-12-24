@@ -5,7 +5,37 @@ try {
   // Both attempts share the download deadline. The authz request has its own timeout.
   const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
-  const findBearer = (pattern, now) => {
+  const activeHomeAccountId = () => {
+    let activeHome = null;
+    const homes = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i) || "";
+      let entry;
+      try {
+        entry = JSON.parse(localStorage.getItem(key));
+      } catch (error) {
+        continue;
+      }
+      if (!entry || typeof entry !== "object") continue;
+      if (key.endsWith("active-account-filters") && entry.homeAccountId) {
+        activeHome = entry.homeAccountId;
+      }
+      if (
+        entry.credentialType === "AccessToken" &&
+        entry.homeAccountId &&
+        !homes.includes(entry.homeAccountId)
+      ) {
+        homes.push(entry.homeAccountId);
+      }
+    }
+    if (activeHome) return { home: activeHome, ambiguous: false };
+    if (homes.length > 1) return { home: null, ambiguous: true };
+    return { home: homes.length === 1 ? homes[0] : null, ambiguous: false };
+  };
+
+  const findBearer = (pattern, now, identity) => {
+    if (identity && identity.ambiguous) return null;
+    const requiredHome = identity ? identity.home : null;
     let bearer = null;
     let bestExpires = 0;
     for (let i = 0; i < localStorage.length; i++) {
@@ -25,6 +55,9 @@ try {
       ) {
         continue;
       }
+      if (requiredHome && entry.homeAccountId !== requiredHome) {
+        continue;
+      }
       const expires = Number(entry.expiresOn) * 1000;
       if (!Number.isFinite(expires) || expires <= now || expires <= bestExpires) {
         continue;
@@ -39,24 +72,44 @@ try {
   };
 
   // Requests run side by side; those without a token wait for the one that is fetching it.
+  // Bind cached tokens to the active MSAL homeAccountId so an account switch never reuses
+  // another account's SkypeToken or bearer.
+  const currentIdentity = activeHomeAccountId();
   const acquireSkype = (forceRefresh) => {
-    if (!forceRefresh && cache.token && cache.expires && cache.expires > Date.now() + 60000) {
-      return { token: cache.token, fresh: false };
+    if (currentIdentity.ambiguous) {
+      return { error: { status: 0, body: "ambiguous active account on the personal page" } };
     }
-    if (!cache.acquiring) {
-      const acquiring = fetchSkype();
+    if (
+      !forceRefresh &&
+      cache.token &&
+      cache.homeAccountId === currentIdentity.home &&
+      cache.expires &&
+      cache.expires > Date.now() + 60000
+    ) {
+      return { token: cache.token, ams: cache.ams, fresh: false };
+    }
+    if (cache.homeAccountId !== currentIdentity.home) {
+      cache.imageAuthExpires = 0;
+    }
+    if (!cache.acquiring || cache.acquiringHome !== currentIdentity.home) {
+      const acquiringHome = currentIdentity.home;
+      const acquiring = fetchSkype(currentIdentity);
       cache.acquiring = acquiring;
+      cache.acquiringHome = acquiringHome;
       const done = () => {
-        if (cache.acquiring === acquiring) cache.acquiring = null;
+        if (cache.acquiring === acquiring) {
+          cache.acquiring = null;
+          cache.acquiringHome = undefined;
+        }
       };
       acquiring.then(done, done);
     }
     return cache.acquiring;
   };
 
-  const fetchSkype = async () => {
+  const fetchSkype = async (identity) => {
     const now = Date.now();
-    const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now);
+    const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now, identity);
     if (!bearer) {
       return { error: { status: 0, body: "no auth.fl.teams access token on the personal page" } };
     }
@@ -90,10 +143,17 @@ try {
     if (typeof skype !== "string" || !skype) {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
-    cache.token = skype;
-    cache.ams = answer.regionGtms && answer.regionGtms.ams;
-    cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
-    return { token: skype, fresh: true };
+    const amsUrl = answer.regionGtms && answer.regionGtms.ams;
+    // Only publish into the shared cache if this identity is still active, so a late
+    // overlapping acquisition from a previous account cannot clobber the active token.
+    const latest = activeHomeAccountId();
+    if (!latest.ambiguous && latest.home === identity.home) {
+      cache.token = skype;
+      cache.homeAccountId = identity.home;
+      cache.ams = amsUrl;
+      cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
+    }
+    return { token: skype, ams: amsUrl, fresh: true };
   };
 
   const ensureImageAuthCookie = async (skypeToken, forceRefresh) => {
@@ -101,7 +161,7 @@ try {
     if (!forceRefresh && cache.imageAuthExpires && cache.imageAuthExpires > now + 60000) {
       return { ok: true };
     }
-    const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now);
+    const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
     if (!mtBearer) {
       return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
     }
@@ -165,14 +225,16 @@ try {
       headers["Content-Type"] = "application/json";
     }
     // Middle-tier (/api/mt/…) needs the mtsvc MSAL access token from page storage.
-    if (/\/api\/mt\//i.test(args.url || "")) {
-      const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now);
+    // Restrict to the teams.live.com origin so a service-provided calling URL on
+    // another host can never receive the middle-tier bearer.
+    const sameOrigin = /^https:\/\/teams\.live\.com\//i.test(args.url || "");
+    if (sameOrigin && /^https:\/\/teams\.live\.com\/api\/mt\//i.test(args.url || "")) {
+      const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
       if (!mtBearer) {
         return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
       }
       headers.Authorization = "Bearer " + mtBearer;
     }
-    const sameOrigin = /^https:\/\/teams\.live\.com\//i.test(args.url || "");
     const init = {
       method: args.method || "GET",
       credentials: sameOrigin ? "include" : "omit",
@@ -186,10 +248,10 @@ try {
 
   // Creates an AMS image readable by the conversation's members, then stores its bytes, as Teams
   // web does. The host comes from the account's own authz answer (regionGtms.ams).
-  const uploadImage = async (skypeToken) => {
+  const uploadImage = async (skypeToken, amsHost) => {
     let ams;
     try {
-      ams = new URL(cache.ams);
+      ams = new URL(amsHost);
     } catch (error) {
       return { status: 0, body: "authz_no_ams_host" };
     }
@@ -236,11 +298,11 @@ try {
   let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
   if (acquired.error) return acquired.error;
   if (args.upload) {
-    const uploaded = await uploadImage(acquired.token);
+    const uploaded = await uploadImage(acquired.token, acquired.ams);
     if (uploaded.status !== 401 || acquired.fresh) return uploaded;
     acquired = await acquireSkype(true);
     if (acquired.error) return acquired.error;
-    return await uploadImage(acquired.token);
+    return await uploadImage(acquired.token, acquired.ams);
   }
   if (args.authMode === "cookie") {
     const primed = await ensureImageAuthCookie(acquired.token, false);

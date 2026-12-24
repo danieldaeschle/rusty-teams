@@ -565,21 +565,14 @@ impl BrowserHost {
             None
         };
         let typed_email = self.0.typed_email.clone();
-        let saved_personal_account = personal
-            .then(|| {
-                AccountContext::path(&self.0.account)
-                    .map(|path| AccountContext::load(&path))
-                    .and_then(|context| personal_login_hint_account(&context))
-            })
+        let personal_context = personal
+            .then(|| AccountContext::path(&self.0.account).map(|path| AccountContext::load(&path)))
             .flatten();
         browser.set_login_hint({
             let store = store.clone();
-            move || {
-                login_hint(
-                    &|key: &str| store.meta(key),
-                    &typed_email,
-                    saved_personal_account.as_deref(),
-                )
+            move || match &personal_context {
+                Some(context) => state::personal_sync::login_hint(&store, context),
+                None => login_hint(&|key: &str| store.meta(key), &typed_email),
             }
         });
         let meta = move |key: &str| {
@@ -1090,6 +1083,10 @@ fn discard_personal_profile(profile: &str) {
     }
 }
 
+fn is_guest_upn(value: &str) -> bool {
+    value.to_ascii_lowercase().contains("#ext#@")
+}
+
 /// Whose sign-in the Teams start URLs name: the account the app is signed in as. Until the first
 /// sign-in it is the email typed at the cold-start prompt, so Microsoft does not ask for it again.
 /// A cache that knows its user means the app has signed in, perhaps as another account, and a
@@ -1097,37 +1094,23 @@ fn discard_personal_profile(profile: &str) {
 fn login_hint<E>(
     meta: &impl Fn(&str) -> Result<Option<String>, E>,
     typed_email: &TypedEmail,
-    saved_account: Option<&str>,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
-    if let Ok(Some(upn)) = known(META_UPN) {
-        return Some(upn);
+    let upn = known(META_UPN).ok().flatten();
+    if upn.as_deref().is_some_and(|name| !is_guest_upn(name)) {
+        return upn;
     }
     match known(META_EMAIL) {
-        Ok(Some(email)) => return Some(email),
+        Ok(Some(email)) => return (!is_guest_upn(&email)).then_some(email),
+        // A guest UPN identifies a known account, even if its mailbox is missing.
+        Ok(None) if upn.is_some() => return None,
         Ok(None) => {}
-        Err(_) => return saved_login_hint(saved_account),
+        Err(_) => return None,
     }
     match known(META_USER_ID) {
-        Ok(None) => typed_email
-            .get()
-            .or_else(|| saved_login_hint(saved_account)),
-        Ok(Some(_)) | Err(_) => saved_login_hint(saved_account),
+        Ok(None) => typed_email.get(),
+        Ok(Some(_)) | Err(_) => None,
     }
-}
-
-/// Personal path: the handoff name, else the cold-start mail. Work passes `None`.
-fn personal_login_hint_account(context: &AccountContext) -> Option<String> {
-    context
-        .personal_account
-        .as_deref()
-        .and_then(|account| saved_login_hint(Some(account)))
-        .or_else(|| context.typed_email().map(str::to_owned))
-}
-
-fn saved_login_hint(account: Option<&str>) -> Option<String> {
-    let account = account?.trim();
-    account.contains('@').then(|| account.to_owned())
 }
 
 /// How [`LinuxTransport::check`] treats a personal-account look after the browser answered.
@@ -1162,8 +1145,8 @@ struct TypedEmail {
 }
 
 impl TypedEmail {
-    /// Empty outside the work path's home org: nobody has checked that Teams Free passes a
-    /// `login_hint` on to its sign-in, and the app enters a guest org only after it has signed in.
+    /// Empty outside the work path's home org: a personal start has its own rule
+    /// (`personal_sync::login_hint`), and the app enters a guest org only after it has signed in.
     fn new(context_path: Option<PathBuf>, context: TeamsContext, in_guest_org: bool) -> TypedEmail {
         let context_path = context_path.filter(|_| context == TeamsContext::Work && !in_guest_org);
         let email = context_path.as_deref().and_then(|path| {
@@ -1774,7 +1757,7 @@ mod tests {
             let found = cache.iter().find(|(name, _)| *name == key);
             Ok::<_, ()>(found.map(|(_, value)| (*value).to_owned()))
         };
-        login_hint(&meta, typed_email, None)
+        login_hint(&meta, typed_email)
     }
 
     fn typed_context() -> AccountContext {
@@ -1782,6 +1765,29 @@ mod tests {
             context: TeamsContext::Work,
             account_key: "ada@contoso.example".to_owned(),
             personal_account: None,
+        }
+    }
+
+    #[test]
+    fn guest_sign_in_uses_only_the_guests_mailbox() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("account-context.json");
+        typed_context().save(&path).unwrap();
+        let typed = TypedEmail::new(Some(path), TeamsContext::Work, false);
+        for upn in [
+            "guest_other.example#EXT#@org.example",
+            "guest_other.example#ext#@org.example",
+        ] {
+            assert_eq!(
+                hint(
+                    &[(META_UPN, upn), (META_EMAIL, "guest@other.example")],
+                    &typed
+                )
+                .as_deref(),
+                Some("guest@other.example")
+            );
+            assert_eq!(hint(&[(META_UPN, upn)], &typed), None);
+            assert_eq!(hint(&[(META_UPN, upn), (META_EMAIL, upn)], &typed), None);
         }
     }
 
@@ -1833,43 +1839,6 @@ mod tests {
     }
 
     #[test]
-    fn a_personal_start_names_the_handoff_account_when_the_cache_is_empty() {
-        let typed_email = TypedEmail::new(None, TeamsContext::Personal, false);
-        let meta = |_: &str| Ok::<Option<String>, ()>(None);
-        assert_eq!(login_hint(&meta, &typed_email, None), None);
-        assert_eq!(
-            login_hint(&meta, &typed_email, Some("ada@example.test")).as_deref(),
-            Some("ada@example.test")
-        );
-        assert_eq!(
-            personal_login_hint_account(&AccountContext {
-                context: TeamsContext::Personal,
-                account_key: String::new(),
-                personal_account: Some("ada@example.test".to_owned()),
-            })
-            .as_deref(),
-            Some("ada@example.test")
-        );
-        assert_eq!(
-            personal_login_hint_account(&AccountContext {
-                context: TeamsContext::Personal,
-                account_key: "grace@example.test".to_owned(),
-                personal_account: None,
-            })
-            .as_deref(),
-            Some("grace@example.test")
-        );
-        assert_eq!(
-            personal_login_hint_account(&AccountContext {
-                context: TeamsContext::Personal,
-                account_key: "not-a-mail".to_owned(),
-                personal_account: None,
-            }),
-            None
-        );
-    }
-
-    #[test]
     fn unverified_waits_until_startup_wait_and_mismatch_stops_at_once() {
         use session::PersonalAccountCheck::{Match, Mismatch, Unverified};
         assert_eq!(personal_check_wait(Match, None), PersonalCheckWait::Ready);
@@ -1899,12 +1868,12 @@ mod tests {
         let typed_email = TypedEmail::new(Some(context_path), TeamsContext::Work, false);
 
         let unreadable = |_: &str| Err::<Option<String>, ()>(());
-        assert_eq!(login_hint(&unreadable, &typed_email, None), None);
+        assert_eq!(login_hint(&unreadable, &typed_email), None);
         let only_the_email_reads = |key: &str| match key {
             META_EMAIL => Ok::<Option<String>, ()>(None),
             _ => Err(()),
         };
-        assert_eq!(login_hint(&only_the_email_reads, &typed_email, None), None);
+        assert_eq!(login_hint(&only_the_email_reads, &typed_email), None);
         assert_eq!(typed_email.get().as_deref(), Some("ada@contoso.example"));
     }
 

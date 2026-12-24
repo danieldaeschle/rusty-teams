@@ -7,14 +7,10 @@ use store::{AttachmentImage, DraftRecord, Store};
 use teams_core::Draft;
 
 use super::{Composer, Outgoing};
-use crate::i18n::tr;
-use crate::local_previews::load_local_previews;
-use crate::notice::truncated;
+use crate::local_previews::{draft_preview, load_local_previews};
 use crate::stored_outgoing::{decode, encode};
 
 const DRAFT_SAVE_DELAY: Duration = Duration::from_millis(500);
-const DRAFT_PREVIEW_CHARS: usize = 200;
-const IMAGE_ONLY_PREVIEW: &str = "composer.draft.image";
 
 pub(super) type ImageFingerprint = (String, Vec<(String, usize, Option<u32>, Option<u32>)>);
 
@@ -31,22 +27,6 @@ fn fingerprint(conversation_id: &str, images: &[AttachmentImage]) -> ImageFinger
         })
         .collect();
     (conversation_id.to_owned(), images)
-}
-
-fn draft_preview(outgoing: &Outgoing) -> String {
-    let text = outgoing
-        .text()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let text = Some(text)
-        .filter(|text| !text.is_empty())
-        .or_else(|| outgoing.subject.clone())
-        .or_else(|| outgoing.banner.as_ref().map(|banner| banner.title.clone()));
-    let Some(text) = text else {
-        return tr(IMAGE_ONLY_PREVIEW).to_owned();
-    };
-    truncated(&text, DRAFT_PREVIEW_CHARS)
 }
 
 enum DraftWrite {
@@ -135,6 +115,9 @@ impl Composer {
                 if composer.draft_writes.issued == sequence {
                     composer.saved_images = fingerprint.filter(|_| saved);
                 }
+                if saved && composer.draft_writes.issued == sequence {
+                    composer.draft_save = None;
+                }
                 if DraftWrites::latest(&check, sequence) {
                     composer
                         .app
@@ -213,6 +196,9 @@ impl Composer {
         };
         let saved = self.write_draft_now(write, cx);
         self.saved_images = fingerprint.filter(|_| saved);
+        if saved {
+            self.draft_save = None;
+        }
         saved
     }
 
@@ -265,6 +251,44 @@ impl Composer {
             if has_storable_draft || had_pending_save {
                 self.save_draft_now(cx);
             }
+        }
+    }
+
+    /// Returns whether a debounced draft save is still pending or failed to land.
+    pub fn has_unsaved_draft(&self) -> bool {
+        self.draft_save.is_some()
+    }
+
+    /// Whether there is something that the stored draft leaves out, such as a file or an edit.
+    pub fn has_unstored_content(&self, cx: &App) -> bool {
+        if self.draft_key().is_none() {
+            return !self.is_empty(cx);
+        }
+        self.has_unsaved_draft() || self.tray.has_chips()
+    }
+
+    /// Reloads the stored draft for the current conversation if an external writer changed it.
+    pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A stored draft has no files: loading it would take the attached ones away.
+        if self.draft_save.is_some() || self.tray.has_chips() {
+            return;
+        }
+        let Some(key) = self.draft_key() else {
+            return;
+        };
+        let stored = self.app.read(cx).store.draft(&key).ok().flatten();
+        let current = self
+            .storable_draft(cx)
+            .and_then(|outgoing| encode(&outgoing));
+        let matches = match (stored, current) {
+            (Some(record), Some(local)) => {
+                record.payload == local.payload && record.images == local.images
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !matches {
+            self.load_stored_draft(window, cx);
         }
     }
 

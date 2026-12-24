@@ -299,6 +299,7 @@ fn table_rows_and_header() {
         ),
         vec![Span::Table {
             header_rows: 1,
+            merged: Vec::new(),
             aligns: vec![],
             rows: vec![
                 vec![vec![text("Area")], vec![text("Owner")]],

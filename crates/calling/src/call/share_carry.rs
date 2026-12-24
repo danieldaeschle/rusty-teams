@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use super::setup::DriveState;
-use super::signaling_loop::report_stopped_share;
 use super::*;
 
 const WAIT: Duration = Duration::from_secs(3);
@@ -112,7 +111,7 @@ pub(super) async fn carry_share_to_own_line(
     s: &mut DriveState,
     options: &CallOptions,
     live: &mut Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) {
     let negotiating = s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
@@ -163,19 +162,23 @@ pub(super) fn stop_carried_share(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) {
     s.share_carry = ShareCarry::Idle;
     if s.local_video.share_live() && !s.local_video.share_sending() {
+        let share_mid = s.local_video.share_mid();
         s.local_video.stop_share();
-        report_stopped_share(
+        if let Some(mid) = share_mid {
+            s.media_description_request.cancel_mid(&mid);
+        }
+        end_share(
             s,
             options,
             live,
             control,
             timeline,
-            SHARE_STOPPED_GROUP_CALL_NOTICE.into(),
+            ShareEnd::Refusal(SHARE_STOPPED_GROUP_CALL_NOTICE.into()),
         );
     }
 }
@@ -185,7 +188,7 @@ pub(super) fn share_carry_failed(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) -> bool {
     if !matches!(s.share_carry, ShareCarry::Offered { .. }) {
