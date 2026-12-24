@@ -400,6 +400,20 @@ pub enum MentionBadge {
     Team,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKind {
+    Threads,
+    Posts,
+}
+
+pub fn channel_kind(team: &SidebarTeam, channel_id: &str) -> ChannelKind {
+    if team.threaded_channel_ids.iter().any(|id| id == channel_id) {
+        ChannelKind::Threads
+    } else {
+        ChannelKind::Posts
+    }
+}
+
 /// Teams pulls a hidden channel into the list while it holds personal @mentions.
 pub fn channel_shown(team: &SidebarTeam, channel_id: &str) -> bool {
     !team.hidden_channel_ids.iter().any(|id| id == channel_id)
@@ -1083,6 +1097,15 @@ mod tests {
         assert_eq!(visible_chat_ids(&sections), vec!["fav", "other"]);
     }
 
+    #[test]
+    fn a_channel_is_threads_only_when_the_team_lists_it() {
+        let mut entry = team("t", false, &["a", "b"], &[]);
+        entry.threaded_channel_ids = vec!["a".to_owned()];
+        assert_eq!(channel_kind(&entry, "a"), ChannelKind::Threads);
+        assert_eq!(channel_kind(&entry, "b"), ChannelKind::Posts);
+        assert_eq!(channel_kind(&entry, "unknown"), ChannelKind::Posts);
+    }
+
     fn team(
         id: &str,
         hidden: bool,
@@ -1111,6 +1134,7 @@ mod tests {
                 .iter()
                 .map(|id| (*id).to_owned())
                 .collect(),
+            threaded_channel_ids: Vec::new(),
             notifications: HashMap::new(),
             mentions: Default::default(),
         }

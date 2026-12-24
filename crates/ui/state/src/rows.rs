@@ -368,6 +368,23 @@ pub struct PostRow {
     pub hidden_reply_count: usize,
     pub hidden_repliers: Vec<String>,
     pub is_new: bool,
+    /// Set in a Threads channel, where the replies stay collapsed behind it.
+    pub summary: Option<ThreadSummary>,
+}
+
+/// What a Threads channel shows under a post instead of its replies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadSummary {
+    pub reply_count: usize,
+    /// Each person once, in the order of their first reply.
+    pub repliers: Vec<Replier>,
+    pub last_reply_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replier {
+    pub sender_id: Option<String>,
+    pub name: String,
 }
 
 impl PostRow {
@@ -378,6 +395,7 @@ impl PostRow {
             hidden_reply_count: 0,
             hidden_repliers: Vec::new(),
             is_new: false,
+            summary: None,
         }
     }
 
@@ -1172,6 +1190,42 @@ fn post_row(
             .map(|reply| post_message_row(reply, context, timeline))
             .collect(),
         is_new: false,
+        summary: None,
+    }
+}
+
+fn thread_summary_row(
+    root: MessageRow,
+    mut replies: Vec<&MessageRecord>,
+    _context: &RowContext,
+    _timeline: &CallTimeline,
+) -> PostRow {
+    // A call notice is not something a person wrote: it counts for nothing in the footer.
+    replies.retain(|reply| reply.call_event_json.is_none());
+    replies.sort_by_key(|reply| reply.created_at);
+    let mut repliers: Vec<Replier> = Vec::new();
+    for reply in &replies {
+        let name = reply.sender_name.clone().unwrap_or_else(unknown_author);
+        let known = repliers
+            .iter()
+            .any(|known| match (&known.sender_id, &reply.sender_id) {
+                (Some(known), Some(sender)) => known == sender,
+                _ => known.sender_id.is_none() && reply.sender_id.is_none() && known.name == name,
+            });
+        if !known {
+            repliers.push(Replier {
+                sender_id: reply.sender_id.clone(),
+                name,
+            });
+        }
+    }
+    PostRow {
+        summary: Some(ThreadSummary {
+            reply_count: replies.len(),
+            repliers,
+            last_reply_at: replies.last().map(|reply| reply.created_at),
+        }),
+        ..PostRow::local(root)
     }
 }
 
@@ -1205,6 +1259,34 @@ pub fn thread_list_rows(
     has_older: bool,
     order: ChannelPostOrder,
 ) -> Vec<Row> {
+    feed_rows(records, context, has_older, order, false, post_row)
+}
+
+/// A Threads channel: oldest at the top and the newest at the bottom, like a chat. A post keeps
+/// its replies out of sight and carries a summary of them instead.
+pub fn thread_channel_rows(
+    records: &[MessageRecord],
+    context: &RowContext,
+    has_older: bool,
+) -> Vec<Row> {
+    feed_rows(
+        records,
+        context,
+        has_older,
+        ChannelPostOrder::OldestFirst,
+        true,
+        thread_summary_row,
+    )
+}
+
+fn feed_rows(
+    records: &[MessageRecord],
+    context: &RowContext,
+    has_older: bool,
+    order: ChannelPostOrder,
+    by_post_time: bool,
+    build: impl Fn(MessageRow, Vec<&MessageRecord>, &RowContext, &CallTimeline) -> PostRow,
+) -> Vec<Row> {
     let events: Vec<Option<CallEvent>> = records.iter().map(call_event).collect();
     let timeline = CallTimeline::new(&events);
     let ended: HashMap<&str, (&MessageRecord, &CallEvent)> = records
@@ -1228,13 +1310,21 @@ pub fn thread_list_rows(
         .map(|(id, (record, _))| (*id, *record))
         .collect();
     let mut threads = group_threads(records);
+    // Threads keeps a post where it was written, so a reply does not move it.
+    let moment = |thread: &Thread| {
+        if by_post_time {
+            records_by_id
+                .get(thread.root_id.as_str())
+                .map_or_else(DateTime::default, |root| root.created_at)
+        } else {
+            last_activity(thread, &records_by_id)
+        }
+    };
     match order {
         ChannelPostOrder::NewestFirst => {
-            threads.sort_by_key(|thread| std::cmp::Reverse(last_activity(thread, &records_by_id)));
+            threads.sort_by_key(|thread| std::cmp::Reverse(moment(thread)))
         }
-        ChannelPostOrder::OldestFirst => {
-            threads.sort_by_key(|thread| last_activity(thread, &records_by_id));
-        }
+        ChannelPostOrder::OldestFirst => threads.sort_by_key(moment),
     }
     let mut rows: Vec<Row> = threads
         .iter()
@@ -1257,7 +1347,7 @@ pub fn thread_list_rows(
                 .iter()
                 .filter_map(|id| records_by_id.get(id.as_str()).copied())
                 .collect();
-            Some(Row::Post(Box::new(post_row(
+            Some(Row::Post(Box::new(build(
                 root_row, replies, context, &timeline,
             ))))
         })
@@ -1872,6 +1962,7 @@ mod tests {
     fn reply_by(id: &str, root: &str, sender: &str, hour: u32) -> MessageRecord {
         let mut reply = record(id, Some(root), hour, 6);
         reply.sender_name = Some(sender.into());
+        reply.sender_id = Some(format!("id-{sender}"));
         reply
     }
 
@@ -1925,6 +2016,125 @@ mod tests {
         assert_eq!(shown, vec!["x4", "x5", "x6"]);
         assert_eq!(post.hidden_reply_count, 2);
         assert_eq!(post.hidden_repliers, vec!["Ada Lovelace"]);
+    }
+
+    fn summary_of(row: &Row) -> &ThreadSummary {
+        post_of(row).summary.as_ref().expect("a thread summary")
+    }
+
+    #[test]
+    fn a_threads_channel_keeps_the_replies_out_of_the_row_and_summarises_them() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            reply_by("x1", "r1", "Ada Lovelace", 9),
+            reply_by("x2", "r1", "Ben Carter", 10),
+            reply_by("x3", "r1", "Ada Lovelace", 11),
+            reply_by("x4", "r1", "Cy Young", 12),
+            reply_by("x5", "r1", "Dee Park", 13),
+        ];
+        let rows = thread_channel_rows(&records, &context(), false);
+        let post = post_of(&rows[0]);
+        assert!(post.replies.is_empty());
+        assert_eq!(post.hidden_reply_count, 0);
+        let summary = summary_of(&rows[0]);
+        assert_eq!(summary.reply_count, 5);
+        let names: Vec<&str> = summary.repliers.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Ada Lovelace", "Ben Carter", "Cy Young", "Dee Park"]
+        );
+        assert_eq!(
+            summary.last_reply_at,
+            Some(records.last().unwrap().created_at)
+        );
+    }
+
+    #[test]
+    fn a_call_notice_is_not_a_reply_in_the_summary() {
+        let mut call = reply_by("x1", "r1", "Ada", 9);
+        call.call_event_json = Some("{}".into());
+        let records = vec![
+            record("r1", None, 8, 6),
+            call,
+            reply_by("x2", "r1", "Ben", 10),
+        ];
+        let rows = thread_channel_rows(&records, &context(), false);
+        let summary = summary_of(&rows[0]);
+        assert_eq!(summary.reply_count, 1);
+        let names: Vec<&str> = summary.repliers.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Ben"]);
+        assert_eq!(summary.last_reply_at, Some(records[2].created_at));
+        let only_call = vec![record("r1", None, 8, 6), {
+            let mut call = reply_by("x1", "r1", "Ada", 9);
+            call.call_event_json = Some("{}".into());
+            call
+        }];
+        let rows = thread_channel_rows(&only_call, &context(), false);
+        assert_eq!(summary_of(&rows[0]).reply_count, 0);
+        assert_eq!(summary_of(&rows[0]).last_reply_at, None);
+    }
+
+    #[test]
+    fn two_people_with_the_same_name_are_two_repliers() {
+        let mut first = reply_by("x1", "r1", "Alex Kim", 9);
+        first.sender_id = Some("alex-1".into());
+        let mut second = reply_by("x2", "r1", "Alex Kim", 10);
+        second.sender_id = Some("alex-2".into());
+        let mut again = reply_by("x3", "r1", "Alex Kim", 11);
+        again.sender_id = Some("alex-1".into());
+        let records = vec![record("r1", None, 8, 6), first, second, again];
+        let rows = thread_channel_rows(&records, &context(), false);
+        let ids: Vec<Option<&str>> = summary_of(&rows[0])
+            .repliers
+            .iter()
+            .map(|r| r.sender_id.as_deref())
+            .collect();
+        assert_eq!(ids, [Some("alex-1"), Some("alex-2")]);
+    }
+
+    #[test]
+    fn a_saved_recording_does_not_move_a_post_in_a_threads_channel() {
+        let mut recording = reply_by("x1", "r1", "Ada", 12);
+        recording.call_event_json =
+            Some(call_event_of(CallPhase::RecordingSaved, "c1", "a", None, &[]).to_json());
+        let records = vec![
+            record("r1", None, 8, 6),
+            record("r2", None, 9, 6),
+            recording,
+        ];
+        let rows = thread_channel_rows(&records, &context(), false);
+        assert_eq!(keys(&rows), ["r1", "r2"]);
+        assert_eq!(summary_of(&rows[0]).reply_count, 0);
+    }
+
+    #[test]
+    fn a_post_without_replies_has_an_empty_summary() {
+        let rows = thread_channel_rows(&[record("r1", None, 8, 6)], &context(), false);
+        let summary = summary_of(&rows[0]);
+        assert_eq!(summary.reply_count, 0);
+        assert!(summary.repliers.is_empty());
+        assert_eq!(summary.last_reply_at, None);
+    }
+
+    #[test]
+    fn a_threads_channel_lists_the_posts_by_their_own_time_and_a_reply_does_not_move_one() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            record("r2", None, 9, 6),
+            record("r3", None, 10, 6),
+            reply_by("x1", "r1", "Ada", 11),
+        ];
+        let rows = thread_channel_rows(&records, &context(), true);
+        assert_eq!(keys(&rows), ["load-older", "r1", "r2", "r3"]);
+        let rows = thread_channel_rows(&records, &context(), false);
+        assert_eq!(keys(&rows), ["r1", "r2", "r3"]);
+    }
+
+    #[test]
+    fn the_posts_layout_has_no_summary() {
+        let records = vec![record("r1", None, 8, 6), reply_by("x1", "r1", "Ada", 9)];
+        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
+        assert_eq!(post_of(&rows[0]).summary, None);
     }
 
     #[test]
