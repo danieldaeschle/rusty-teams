@@ -7,10 +7,20 @@ const RECENT_WINDOW: usize = 16;
 
 // A final result can capitalize names and sentence starts. Keep word
 // boundaries, apostrophes, hyphens and punctuation inside numbers significant.
+fn unpunctuated(word: &str) -> &str {
+    word.trim_end_matches([',', '.', '?', '!', ':', ';', '…'])
+}
+
+fn replays_final(saved: &str, delayed: &str) -> bool {
+    let mut words = saved.split_whitespace().map(unpunctuated);
+    delayed.split_whitespace().map(unpunctuated).all(|word| {
+        words
+            .next()
+            .is_some_and(|old| old == word || word_tail(old, word) == Some(""))
+    })
+}
+
 fn matches_caption_final(partial: &str, final_text: &str) -> bool {
-    fn unpunctuated(word: &str) -> &str {
-        word.trim_end_matches([',', '.', '?', '!', ':', ';', '…'])
-    }
     let mut before = partial.split_whitespace().enumerate().peekable();
     let mut after = final_text.split_whitespace();
     while let Some((index, raw)) = before.next() {
@@ -187,18 +197,7 @@ impl Transcript {
             let saved = &self.entries[row];
             if entry.is_final != Some(true)
                 || row < start
-                || (saved.is_final == Some(true) && {
-                    // A later final can add words through a previous ID. Don't
-                    // let an identical or shorter replay undo that correction.
-                    let stem = entry.text.trim_end_matches(['.', '?', '!', '…']);
-                    saved
-                        .text
-                        .trim_end_matches(['.', '?', '!', '…'])
-                        .strip_prefix(stem)
-                        .is_some_and(|tail| {
-                            tail.is_empty() || tail.starts_with(char::is_whitespace)
-                        })
-                })
+                || (saved.is_final == Some(true) && replays_final(&saved.text, &entry.text))
             {
                 return None;
             }
@@ -419,7 +418,7 @@ mod tests {
         let mut longer = entry("b", "Ana", "We should go now please.", 6);
         longer.is_final = Some(true);
         assert_eq!(t.note(longer).unwrap().0, 0);
-        let mut replay = entry("a", "Ana", "We should go now.", 7);
+        let mut replay = entry("a", "Ana", "we should go, now.", 7);
         replay.is_final = Some(true);
         assert!(t.note(replay).is_none());
         assert_eq!(t.entries[0].text, "We should go now please.");
