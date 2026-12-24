@@ -850,6 +850,10 @@ impl CallEngine {
         if self.inner.already_seen(&notification) {
             return;
         }
+        self.start_ring(notification);
+    }
+
+    fn start_ring(&self, notification: CallNotification) {
         let ring_id = self.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
         let (commands, receiver) = mpsc::unbounded_channel();
         self.inner
@@ -857,7 +861,13 @@ impl CallEngine {
             .lock()
             .expect("rings lock")
             .insert(ring_id, commands);
-        tokio::spawn(ring_task(self.clone(), notification, ring_id, receiver));
+        // Held here, not in the task: the page could move before the task runs.
+        let page_stays = self.inner.hold_page();
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let _page_stays = page_stays;
+            ring_task(engine, notification, ring_id, receiver).await;
+        });
     }
 }
 
@@ -877,7 +887,6 @@ async fn ring_task(
     commands: mpsc::UnboundedReceiver<RingCommand>,
 ) {
     let inner = engine.inner.clone();
-    let _page_stays = inner.hold_page();
     prefetch_relay(inner.clone());
     let callback_changes = inner.callback_changes();
     let links = inner.callback_links();
@@ -1443,11 +1452,15 @@ mod tests {
             let held = (session::App::Personal, true);
             let released = (session::App::Personal, false);
 
-            let (_commands, commands) = mpsc::unbounded_channel();
             // Without an attach link the ring ends at once.
             let mut notification = dummy_notification();
             notification.links = Default::default();
-            ring_task(engine.clone(), notification, 1, commands).await;
+            engine.start_ring(notification);
+            assert_eq!(!holds().is_empty(), personal, "before the ring's task ran");
+            let ended = || engine.inner.rings.lock().unwrap().is_empty();
+            while !ended() || holds().len() % 2 == 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
             let ring = if personal {
                 vec![held, released]
             } else {

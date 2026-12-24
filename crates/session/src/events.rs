@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -14,6 +16,9 @@ use crate::error::{Error, Result};
 use crate::transport::PageLease;
 
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The time limit of a request in `personal_cookie_fetch.js` that names none. One that does ends
+/// before its caller here does.
+const PAGE_REQUEST_LIMIT: Duration = Duration::from_secs(180);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabEvent {
@@ -45,6 +50,8 @@ pub struct TabCommand {
     pub params: Value,
     pub reason: CallReason,
     dispatch: Option<oneshot::Sender<()>>,
+    /// Set once a write went out.
+    written: Arc<AtomicBool>,
     reply: oneshot::Sender<Result<Value>>,
 }
 
@@ -52,9 +59,12 @@ impl TabCommand {
     /// Call immediately before sending. Skip a write if its caller already timed out.
     #[must_use]
     pub fn begin_dispatch(&mut self) -> bool {
-        self.dispatch
-            .take()
-            .is_none_or(|started| started.send(()).is_ok())
+        let Some(started) = self.dispatch.take() else {
+            return true;
+        };
+        let goes_out = started.send(()).is_ok();
+        self.written.store(goes_out, Ordering::SeqCst);
+        goes_out
     }
 
     pub fn respond(self, outcome: Result<Value>) {
@@ -115,7 +125,7 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        Self::answer(self.enqueue(method, params, CallReason::Normal, None)?).await
+        Self::answer(self.enqueue(method, params, CallReason::Normal, None, Arc::default())?).await
     }
 
     fn enqueue(
@@ -124,6 +134,7 @@ impl TabControl {
         params: Value,
         reason: CallReason,
         dispatch: Option<oneshot::Sender<()>>,
+        written: Arc<AtomicBool>,
     ) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
@@ -131,6 +142,7 @@ impl TabControl {
             params,
             reason,
             dispatch,
+            written,
             reply,
         };
         self.commands
@@ -188,9 +200,16 @@ impl TabControl {
     ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
         let (dispatch, started) = has_write.then(oneshot::channel).unzip();
-        let mut answer = self.enqueue("Runtime.evaluate", params, reason, dispatch)?;
+        let written = Arc::<AtomicBool>::default();
+        let mut answer = self.enqueue(
+            "Runtime.evaluate",
+            params,
+            reason,
+            dispatch,
+            written.clone(),
+        )?;
         if let Some(lease) = lease {
-            answer = self.hold_until_settled(answer, lease);
+            answer = self.hold_until_settled(answer, lease, written, timeout);
         }
         Self::evaluation_result(answer, timeout)
             .await
@@ -213,22 +232,31 @@ impl TabControl {
     }
 
     /// The script can go on in the page after its caller timed out or went away, so the lease
-    /// ends with the script's answer, or with the command when that never started or its tab or
-    /// connection closed. No time limit here: the page script limits its own requests, so it always answers.
-    /// The clone keeps the connection open for that answer.
+    /// ends with the script's answer. The page script limits its own requests, so it always
+    /// answers. The clone keeps the connection open for that answer. When the connection is lost
+    /// all the same, a write that went out can go on unseen, so the lease stays for as long as its
+    /// requests can run.
     fn hold_until_settled(
         &self,
         answer: oneshot::Receiver<Result<Value>>,
         lease: PageLease,
+        written: Arc<AtomicBool>,
+        timeout: Duration,
     ) -> oneshot::Receiver<Result<Value>> {
         let (forward, forwarded) = oneshot::channel();
         let connection = self.clone();
         tokio::spawn(async move {
             let outcome = answer.await;
-            drop((lease, connection));
-            if let Ok(outcome) = outcome {
-                let _ = forward.send(outcome);
+            drop(connection);
+            let lost = !matches!(outcome, Ok(Ok(_)));
+            match outcome {
+                Ok(outcome) => drop(forward.send(outcome)),
+                Err(_) => drop(forward),
             }
+            if lost && written.load(Ordering::SeqCst) {
+                tokio::time::sleep(timeout.max(PAGE_REQUEST_LIMIT)).await;
+            }
+            drop(lease);
         });
         forwarded
     }
@@ -475,6 +503,9 @@ mod tests {
                 command.respond(Ok(json!({})));
             } else {
                 drop(command);
+                tokio::time::sleep(PAGE_REQUEST_LIMIT / 2).await;
+                assert!(page.try_write().is_err(), "nobody saw the write end");
+                tokio::time::sleep(PAGE_REQUEST_LIMIT / 2).await;
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
             assert!(page.try_write().is_ok());
