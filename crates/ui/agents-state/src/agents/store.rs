@@ -1386,7 +1386,17 @@ impl SavedRuns {
 
     /// `Ok(None)` when this version saved no runs yet.
     pub fn load(store: &Store) -> Result<Option<Self>, String> {
-        read_meta(store, SAVED_RUNS_KEY)
+        Self::read(store)?
+    }
+
+    /// As [`Self::load`], but the outer error is the store's, which may give them later, and the
+    /// inner one says that they are damaged.
+    pub fn read(store: &Store) -> Result<Result<Option<Self>, String>, String> {
+        let json = store
+            .meta(SAVED_RUNS_KEY)
+            .map_err(|error| error.to_string())?;
+        let saved = json.map(|json| serde_json::from_str(&json)).transpose();
+        Ok(saved.map_err(|error| error.to_string()))
     }
 }
 

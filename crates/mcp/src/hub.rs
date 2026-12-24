@@ -2952,12 +2952,14 @@ fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
 }
 
 fn needs_review(state: &HubState, conversation_id: &str, writer: Option<&str>) -> bool {
+    // The window has moved to the id the session has now (`rename_owner`).
+    let mut writer = writer.map(str::to_owned);
+    follow_rename(state, &mut writer, &mut None);
     let granted = state
         .free_writing
         .get(conversation_id)
         .is_some_and(|grant| {
-            grant.until > Utc::now()
-                && (grant.holder.is_none() || grant.holder.as_deref() == writer)
+            grant.until > Utc::now() && (grant.holder.is_none() || grant.holder == writer)
         });
     state.policy.review && !granted
 }
@@ -4980,6 +4982,9 @@ mod tests {
         // Named twice before the app could save the run.
         hub.rename_session("launched", "resumed", false);
         hub.rename_session("resumed", "named", false);
+        // Its agent still calls with the token of the first id.
+        assert!(!hub.needs_review("c1", holder("launched").as_deref()));
+        assert!(hub.needs_review("c1", holder("another").as_deref()));
         assert!(hub.session_in_use("named") && !hub.session_in_use("launched"));
         assert_eq!(
             try_write_as(&hub, "c2", "session:named"),

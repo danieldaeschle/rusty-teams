@@ -105,11 +105,6 @@ impl PendingWakeup {
     }
 }
 
-fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key: &str) -> T {
-    let read = run_store::read_meta(store, key);
-    read.ok().flatten().unwrap_or_default()
-}
-
 /// `None` when the store did not give them: they may still be there. A list that is damaged is
 /// copied to another key, as the next save replaces it.
 fn read_list(store: &store::Store, key: &str) -> Option<Vec<PendingWakeup>> {
@@ -131,18 +126,22 @@ fn read_list(store: &store::Store, key: &str) -> Option<Vec<PendingWakeup>> {
 }
 
 /// The saved wakeups, and the held ones that no longer count. `runs` are the saved runs: they
-/// tell which do. The third value is true when some could not be read
-/// (`AgentRuns::wakeups_unread`).
+/// tell which do. The third value is true when the store did not give some, or not what tells
+/// whether the held ones count (`AgentRuns::wakeups_unread`).
 pub(super) fn load(
     store: &store::Store,
     runs: &[AgentRun],
 ) -> (Vec<PendingWakeup>, Vec<PendingWakeup>, bool) {
     let ahead = read_list(store, WAKEUPS_KEY);
     let held = read_list(store, HELD_WAKEUPS_KEY);
-    let unread = ahead.is_none() || held.is_none();
+    let known = run_store::SavedRuns::read(store);
+    let unread = ahead.is_none() || held.is_none() || known.is_err();
     let mut wakeups = ahead.unwrap_or_default();
     wakeups.retain(|wakeup| !wakeup.has_ended(runs));
-    let (held, mut outdated) = still_held(held.unwrap_or_default(), store, runs);
+    let (held, mut outdated) = match (held, known) {
+        (Some(held), Ok(known)) => still_held(held, known, runs),
+        _ => (Vec::new(), Vec::new()),
+    };
     for wakeup in held {
         // One its session asked an earlier version for since has replaced it.
         let replaced = wakeups
@@ -205,11 +204,11 @@ fn carried_record(
 /// Those of the saved `held` wakeups that still count, and those that are out of date.
 fn still_held(
     mut held: Vec<PendingWakeup>,
-    store: &store::Store,
+    known: Result<Option<run_store::SavedRuns>, String>,
     runs: &[AgentRun],
 ) -> (Vec<PendingWakeup>, Vec<PendingWakeup>) {
     held.retain(|wakeup| !wakeup.has_ended(runs));
-    match run_store::SavedRuns::load(store) {
+    match known {
         Ok(Some(known)) => held
             .into_iter()
             .partition(|wakeup| !settled_by_earlier_version(runs, &wakeup.session_id, &known)),
@@ -285,18 +284,22 @@ fn stopped_outcome() -> RunOutcome {
 
 /// Deletes the wakeups that no longer count, before the runs are saved: that ends what tells the
 /// held ones apart. Not without runs, which may only not have been read. False when the store
-/// refused.
+/// did not give or take them.
 pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
     if runs.is_empty() {
         return true;
     }
-    let mut ahead: Vec<PendingWakeup> = load_meta(store, WAKEUPS_KEY);
+    let (Some(mut ahead), Some(held), Ok(known)) = (
+        read_list(store, WAKEUPS_KEY),
+        read_list(store, HELD_WAKEUPS_KEY),
+        run_store::SavedRuns::read(store),
+    ) else {
+        return false;
+    };
     let saved_ahead = ahead.len();
     ahead.retain(|wakeup| !wakeup.has_ended(runs));
-    let held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
     let saved_held = held.len();
-    let (held, _) = still_held(held, store, runs);
-    // One that cannot be read stays as it is.
+    let (held, _) = still_held(held, known, runs);
     let write = |key: &str, wakeups: &[PendingWakeup], saved: usize| {
         wakeups.len() == saved
             || serde_json::to_string(wakeups).is_ok_and(|json| store.set_meta(key, &json).is_ok())
@@ -874,11 +877,23 @@ impl AgentRuns {
     /// Deletes this wakeup only: one its session asked for since stays.
     fn delete_wakeup(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
         self.wakeups.retain(|kept| kept != wakeup);
-        if !self.save_wakeups(cx) {
-            // A restart would wake the agent: tried again with the runs.
-            self.held_outdated = true;
-            self.ensure_ticking(cx);
+        if self.save_wakeups(cx) {
+            return;
         }
+        // A restart would wake the agent: tried again with the runs. A run of the session says
+        // that it must not, for when the lists cannot be saved (`wakeups_unread`).
+        self.held_outdated = true;
+        if !wakeup.has_ended(&self.runs) {
+            let mut runs = self.runs.iter_mut().rev();
+            let mut runs = runs
+                .by_ref()
+                .filter(|run| run.session_id == wakeup.session_id);
+            if let Some(run) = runs.find(|run| run.ended_wakeup.is_none()) {
+                run.end_wakeup(wakeup, false);
+            }
+            self.save_runs(cx);
+        }
+        self.ensure_ticking(cx);
     }
 
     /// The agent has the prompt it was started with, and what that brings. False when that was
@@ -1362,7 +1377,7 @@ impl AgentRuns {
     }
 
     /// Only the sessions that stay in a terminal. With the wakeups, which are saved by whether
-    /// their session does.
+    /// their session does, unless they could not be read: they stay as they are then.
     fn save_in_terminal(&self, cx: &App) -> Result<(), String> {
         if self.rename_unsaved {
             return Err(RUNS_NOT_SAVED.to_owned());
@@ -1379,17 +1394,18 @@ impl AgentRuns {
             .collect();
         let json = serde_json::to_string(&current).map_err(|error| error.to_string())?;
         let opening = serde_json::to_string(&opening).map_err(|error| error.to_string())?;
-        let (ahead, held) = self.records_of(&self.wakeups)?;
-        self.app
-            .read(cx)
-            .store
-            .set_metas(&[
-                (WAKEUPS_KEY, ahead.as_str()),
-                (HELD_WAKEUPS_KEY, held.as_str()),
-                (IN_TERMINAL_KEY, json.as_str()),
-                (OPENING_KEY, opening.as_str()),
-            ])
-            .map_err(|error| error.to_string())
+        let mut records = vec![
+            (IN_TERMINAL_KEY, json.as_str()),
+            (OPENING_KEY, opening.as_str()),
+        ];
+        let lists = (!self.wakeups_unread).then(|| self.records_of(&self.wakeups));
+        let lists = lists.transpose()?;
+        if let Some((ahead, held)) = &lists {
+            records.push((WAKEUPS_KEY, ahead.as_str()));
+            records.push((HELD_WAKEUPS_KEY, held.as_str()));
+        }
+        let store = &self.app.read(cx).store;
+        store.set_metas(&records).map_err(|error| error.to_string())
     }
 }
 
