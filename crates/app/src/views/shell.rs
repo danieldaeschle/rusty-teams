@@ -1282,6 +1282,10 @@ impl AppShell {
                 self.state
                     .update(cx, |state, cx| state.open_search_page(query, *tab, cx));
             }
+            SwitcherEvent::ShowMessagesFrom { user_id, name } => {
+                self.state
+                    .update(cx, |state, cx| state.open_messages_from(user_id, name, cx));
+            }
             SwitcherEvent::OpenLink(link) => {
                 let browser = crate::external_browser::load(&self.state.read(cx).store);
                 crate::external_browser::open_url_for_browser(cx, &browser, link);
@@ -1977,7 +1981,7 @@ impl Render for AppShell {
                 )
             })
             .collect();
-        let search_query = state.search_page.as_ref().map(|page| page.query.clone());
+        let search_query = state.search_page.as_ref().and_then(|page| page.label());
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
@@ -2232,7 +2236,7 @@ impl Render for AppShell {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .child(crate::frame_log::probe("first"))
             .child(user_activity::input_probe(self.user_input.clone()))
             .child(navigation::side_button_probe(cx.weak_entity()))

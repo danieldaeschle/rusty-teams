@@ -137,9 +137,16 @@ impl SearchPageView {
             }
             return;
         }
-        let query = |page: &Option<SearchPage>| page.as_ref().map(|page| page.query.clone());
-        if query(&self.page) != query(&page) {
-            self.filters = Filters::default();
+        let search = |page: &Option<SearchPage>| {
+            let page = page.as_ref()?;
+            Some((page.query.clone(), page.from.clone()))
+        };
+        if search(&self.page) != search(&page) {
+            let from = page.as_ref().and_then(|page| page.from.clone());
+            self.filters = Filters {
+                from: from.map(|(user_id, name)| Sender { user_id, name }),
+                ..Filters::default()
+            };
         }
         self.page = page;
         if self.page.is_some() {
@@ -204,8 +211,8 @@ impl SearchPageView {
             self.local = self
                 .people_index
                 .search(&page.query, &self.candidates, usize::MAX);
-            self.search_cache(page.query, cx);
         }
+        self.search_cache(page.query, cx);
         self.ask_teams(cx);
     }
 
@@ -583,7 +590,7 @@ impl SearchPageView {
                         .ghost()
                         .compact()
                         .h(px(CHIP_HEIGHT))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .label(tr("search_page.clear_all"))
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.change_filters(|filters| *filters = Filters::default(), cx)
@@ -612,7 +619,7 @@ impl SearchPageView {
             .rounded(px(CHIP_HEIGHT / 2.))
             .h(px(CHIP_HEIGHT))
             .max_w(px(200.))
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |chip| {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -653,7 +660,7 @@ impl SearchPageView {
             .items_center()
             .rounded_full()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |chip| {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -776,7 +783,7 @@ impl SearchPageView {
             .px(px(12.))
             .pt(px(16.))
             .pb(px(6.))
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text())
             .child(tab.label())
@@ -795,7 +802,7 @@ impl SearchPageView {
             .mx(px(12.))
             .my(px(6.))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::accent_text())
             .hover(|link| link.underline())
             .child(label)
@@ -859,7 +866,7 @@ impl SearchPageView {
             div()
                 .px(px(12.))
                 .py(px(10.))
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(note)
         }))
@@ -884,9 +891,20 @@ fn cached_messages(
     conversations: &HashMap<String, (String, Selection)>,
     my_id: Option<&str>,
 ) -> Vec<SearchHit> {
-    let mut hits = store
-        .best_messages(query, CACHED_MESSAGES)
-        .unwrap_or_default();
+    let from = filters.from.as_ref().map_or("", |from| from.name.as_str());
+    let senders = from.split_whitespace().map(|word| format!("from:{word}"));
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_owned)
+        .chain(senders)
+        .collect();
+    let terms = words.join(" ");
+    let found = if query.is_empty() {
+        store.search_messages(&terms, None, CACHED_MESSAGES)
+    } else {
+        store.best_messages(&terms, CACHED_MESSAGES)
+    };
+    let mut hits = found.unwrap_or_default();
     if filters.is_active() {
         hits.retain(|hit| {
             let Some((_, selection)) = conversations.get(&hit.conversation_id) else {
@@ -1082,6 +1100,19 @@ mod tests {
             assert!(names(view, SearchTab::Messages, cx).is_empty());
             assert!(!view.has_more());
             assert!(view.note(true).unwrap().contains("budget"));
+        });
+        app.update(cx, |state, cx| state.open_messages_from("ben", "Ben", cx));
+        view.update(cx, |view, _| {
+            assert_eq!(view.filters.from.as_ref().unwrap().name, "Ben");
+            assert_eq!(view.filters.kind, None);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            assert_eq!(
+                names(view, SearchTab::Messages, cx),
+                ["2"],
+                "from the cache"
+            );
         });
         app.update(cx, |state, cx| {
             state.open_search_page("ready", SearchTab::Messages, cx)

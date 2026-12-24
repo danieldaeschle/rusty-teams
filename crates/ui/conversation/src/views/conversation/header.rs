@@ -294,7 +294,7 @@ impl ConversationView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::row_hover()))
@@ -428,7 +428,7 @@ impl ConversationView {
                             h_flex()
                                 .gap(px(4.))
                                 .items_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .when_some(subline_device_icon, |row, icon| {
                                     row.child(

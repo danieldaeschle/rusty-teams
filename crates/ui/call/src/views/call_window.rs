@@ -241,7 +241,7 @@ impl Render for MeetingPreviewWindow {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .child(title_bar(
                 self.app.clone(),
                 Some(id),
@@ -293,7 +293,7 @@ fn title_bar(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(title),
@@ -406,7 +406,7 @@ impl Render for CallWindowView {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.));
+            .text_size(theme::text_body());
         on_share_view_keys(root, &self.app)
             .on_action(call_action::<ToggleCallMute>(
                 &self.app,
