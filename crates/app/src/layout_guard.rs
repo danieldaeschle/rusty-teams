@@ -812,6 +812,10 @@ pub(crate) mod frames {
         prepare: impl FnOnce(&Entity<AppState>, &mut App),
     ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         cx.update(gpui_kit::init);
+        if agent_api {
+            // The demo's agent server answers from the network thread.
+            cx.executor().allow_parking();
+        }
         cx.update(|cx| {
             crate::theme::apply(cx);
             bind_keys(cx);

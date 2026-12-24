@@ -730,6 +730,8 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
         cx.update(|cx| agent_api::init(store.clone(), true, cx));
         let (window, view) = cx.update(|cx| {
             let app = cx.new(|_| {
@@ -808,6 +810,8 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
         cx.update(|cx| agent_api::init(store.clone(), true, cx));
         let app = cx.new(|_| {
             let mode = Mode {
