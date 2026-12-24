@@ -373,7 +373,16 @@ impl NativeHttp {
             let mut failure: Option<SharedFailure> = None;
             for app in session.config.apps.iter().copied() {
                 match session
-                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
+                    .run_with_token_with_reason(
+                        app,
+                        scope,
+                        TOKEN_BODY,
+                        &json!({}),
+                        force_refresh,
+                        Duration::ZERO,
+                        false,
+                        crate::events::CallReason::BackgroundTokenLookup,
+                    )
                     .await
                 {
                     Ok(Value::String(token)) => {
