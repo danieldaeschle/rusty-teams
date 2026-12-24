@@ -188,7 +188,7 @@ impl TabControl {
             .await
             .map_err(|error| {
                 // A loading document can refuse storage before the script body runs. That is
-                // not an ambiguous write: the wrappers retry this denial once.
+                // not an ambiguous write: the session runs it again once the tab has loaded.
                 if error.is_loading_document_denial() {
                     return error;
                 }
