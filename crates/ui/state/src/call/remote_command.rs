@@ -329,6 +329,11 @@ impl AppState {
     }
 
     /// The conversation never showed up: the window stays where it is and says so.
+    /// Something newer was asked for: the link that waits opens nothing any more.
+    pub fn forget_pending_link(&mut self) {
+        self.pending_link = None;
+    }
+
     fn drop_pending_link(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.pending_link.take() {
             let text = link_failure_notice(Some(&pending.target), &self.orgs);

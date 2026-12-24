@@ -377,6 +377,21 @@ fn a_chat_opened_just_before_the_command_does_not_stop_it(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_link_that_still_waits_does_not_replace_a_newer_chat(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    running.home.update(cx, |state, cx| {
+        // A link waits only until the first sync.
+        state.last_sync = None;
+        state.open_message_link("msteams:/l/message/19%3Anew%40thread.v2/1791368000000", cx);
+        assert!(state.pending_link.is_some());
+    });
+    cx.run_until_parked();
+    forward(&running, conversation(NOTES), cx);
+    sync_new_chat(&running.home, cx);
+    assert_eq!(shown_conversation(&running, cx).as_deref(), Some(NOTES));
+}
+
+#[gpui_kit::test]
 fn a_later_command_replaces_one_that_waits(cx: &mut TestAppContext) {
     let running = running_app(cx);
     // Asked from the chat that is open, so only the replacing keeps the first one away.

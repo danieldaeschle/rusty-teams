@@ -1201,6 +1201,9 @@ impl AppShell {
     /// Opens what a second process asked for, also a cached chat missing from the list. One that is not synced yet gets
     /// `LINK_WAIT`.
     pub(crate) fn open_requested(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
+        // An older link that still waits for its chat must not replace this one later.
+        self.state
+            .update(cx, |state, _| state.forget_pending_link());
         if let OpenTarget::Conversation(id) = &target {
             let state = self.state.read(cx);
             if let Some(selection) = selection_for_or_store(&state.sidebar, &state.store, id) {
