@@ -46,6 +46,7 @@ const FOOTER_BUTTON_VERTICAL: f32 = 4.;
 const NEW_STRIPE_WIDTH: f32 = 3.;
 const NEW_BADGE_HEIGHT: f32 = 20.;
 pub const POST_IN_CHANNEL_ANNOUNCE_TAG: &str = "post-in-channel/announcement";
+const SUBJECT_SIZE: f32 = 14.;
 pub const POST_CARD_TAG: &str = "post-card";
 pub const POST_AVATAR_TAG: &str = "post-card/avatar";
 pub const POST_BODY_TAG: &str = "post-card/body";
@@ -297,7 +298,7 @@ fn message_block(
         .subject
         .clone()
         .filter(|_| role == Role::Root)
-        .map(subject_heading);
+        .map(|subject| subject_heading(subject, SUBJECT_SIZE));
     let banner = row
         .banner
         .as_ref()

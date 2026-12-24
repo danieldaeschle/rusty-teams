@@ -74,7 +74,8 @@ pub const BUBBLE_TAGS: [&str; 12] = [
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
 pub const SUBJECT_TAG: &str = "message-subject";
-const SUBJECT_SIZE: f32 = 14.;
+/// Teams draws the title of a post in a bubble larger than its text.
+const SUBJECT_SIZE: f32 = 18.;
 pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
@@ -476,7 +477,7 @@ fn bubble(
         row.subject
             .clone()
             .filter(|_| !row.deleted)
-            .map(subject_heading),
+            .map(|subject| subject_heading(subject, SUBJECT_SIZE)),
     );
     if row.forwarded {
         content = content.child(forwarded_header());
@@ -660,10 +661,10 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
 }
 
 /// The title of a channel post, bold above its text.
-pub(super) fn subject_heading(subject: String) -> Div {
+pub(super) fn subject_heading(subject: String, size: f32) -> Div {
     div()
         .debug_selector(|| SUBJECT_TAG.into())
-        .text_size(px(SUBJECT_SIZE))
+        .text_size(px(size))
         .font_weight(FontWeight::BOLD)
         .text_color(theme::text())
         .child(subject)
