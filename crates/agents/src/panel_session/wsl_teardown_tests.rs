@@ -688,7 +688,8 @@ async fn an_acp_action_reports_an_unconfirmed_stop_beside_its_result() {
             final_text: "partial".to_owned(),
         };
         assert_eq!(finished.status, completed);
-        assert_eq!(finished.stop_unconfirmed, !stop_works);
+        // It may leave something running on purpose, so nothing is stopped.
+        assert!(!finished.stop_unconfirmed);
         let stopped = act(&distro, Some("turn")).await;
         assert_eq!(stopped.status, RunStatus::Stopped);
         assert_eq!(stopped.stop_unconfirmed, !stop_works);

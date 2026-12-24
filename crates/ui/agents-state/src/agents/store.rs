@@ -1319,7 +1319,10 @@ pub fn load_settings(store: &Store) -> AgentSettings {
                         acp.retain(|id, _| unknown.contains(id));
                         settings.restore_acp(&acp);
                     }
-                    Err(error) => log::warn!("agents: could not read which speak ACP: {error}"),
+                    Err(error) => {
+                        log::warn!("agents: could not read which speak ACP: {error}");
+                        settings.unknown_protocol = unknown;
+                    }
                 }
             }
             Some(settings)
@@ -1328,10 +1331,16 @@ pub fn load_settings(store: &Store) -> AgentSettings {
 }
 
 pub fn save_settings(store: &Store, settings: &AgentSettings) {
+    let json = settings.to_json();
+    if !settings.unknown_protocol.is_empty() {
+        // What could not be read stays, for the next start to read.
+        let _ = store.set_meta(SETTINGS_KEY, &json);
+        return;
+    }
     let Ok(acp) = serde_json::to_string(&settings.acp_agents()) else {
         return;
     };
-    let _ = store.set_metas(&[(SETTINGS_KEY, &settings.to_json()), (ACP_AGENTS_KEY, &acp)]);
+    let _ = store.set_metas(&[(SETTINGS_KEY, &json), (ACP_AGENTS_KEY, &acp)]);
 }
 
 pub fn load_runs(store: &Store) -> Vec<AgentRun> {
@@ -1495,6 +1504,52 @@ mod tests {
         settings.agents[0].output = agents::OutputFormat::Text;
         save_settings(&store, &settings);
         store.set_meta(ACP_AGENTS_KEY, &acp).unwrap();
+        assert_eq!(load_settings(&store), settings);
+    }
+
+    #[test]
+    fn an_agent_of_an_earlier_version_speaks_acp_again_once_that_can_be_read() {
+        let store = Store::open_in_memory().unwrap();
+        let mut settings = AgentSettings::default();
+        settings.agents.truncate(2);
+        for agent in &mut settings.agents {
+            agent.output = agents::OutputFormat::Acp;
+        }
+        save_settings(&store, &settings);
+        let acp = store.meta(ACP_AGENTS_KEY).unwrap().unwrap();
+        // An earlier version saves them without what it does not know.
+        let json = store.meta(SETTINGS_KEY).unwrap().unwrap();
+        let mut earlier: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for agent in earlier["agents"].as_array_mut().unwrap() {
+            let known = agent.as_object_mut().unwrap().remove("speaks_acp");
+            assert_eq!(known, Some(true.into()));
+        }
+        store.set_meta(SETTINGS_KEY, &earlier.to_string()).unwrap();
+        store.set_meta(ACP_AGENTS_KEY, "{not json").unwrap();
+
+        // Two starts that cannot read it, each of which saves a change.
+        for name in ["First", "Second"] {
+            let mut loaded = load_settings(&store);
+            assert_eq!(loaded.agents[0].output, agents::OutputFormat::Text);
+            loaded.agents[0].name = name.to_owned();
+            save_settings(&store, &loaded);
+            let kept = store.meta(ACP_AGENTS_KEY).unwrap();
+            assert_eq!(kept.as_deref(), Some("{not json"));
+        }
+        // The user picks ACP for one of them meanwhile: that is known now.
+        let mut loaded = load_settings(&store);
+        loaded.agents[1].output = agents::OutputFormat::Acp;
+        save_settings(&store, &loaded);
+        assert_eq!(
+            load_settings(&store).agents[1].output,
+            agents::OutputFormat::Acp
+        );
+
+        store.set_meta(ACP_AGENTS_KEY, &acp).unwrap();
+        settings.agents[0].name = "Second".to_owned();
+        assert_eq!(load_settings(&store), settings);
+        save_settings(&store, &load_settings(&store));
+        store.set_meta(ACP_AGENTS_KEY, "{not json").unwrap();
         assert_eq!(load_settings(&store), settings);
     }
 

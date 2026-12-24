@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,11 @@ pub struct AgentSettings {
     /// Config folders besides `~/.claude` whose `sessions` folder lists running sessions, such
     /// as the `CLAUDE_CONFIG_DIR` of a second Claude Code profile.
     pub session_folders: Vec<String>,
+    /// Agents of [`AgentSettings::saved_without_protocol`] for which the
+    /// [`AgentSettings::acp_agents`] could not be read. They are saved without it again, so that
+    /// the next start asks again.
+    #[serde(skip)]
+    pub unknown_protocol: BTreeSet<String>,
 }
 
 impl Default for AgentSettings {
@@ -71,6 +76,7 @@ impl Default for AgentSettings {
             chat_agent_models: HashMap::new(),
             retired_agent_ids: Vec::new(),
             session_folders: Vec::new(),
+            unknown_protocol: BTreeSet::new(),
         }
     }
 }
@@ -190,7 +196,10 @@ impl AgentSettings {
             if acp {
                 agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Text));
             }
-            agent.insert(SPEAKS_ACP.to_owned(), acp.into());
+            let id = agent.get("id").and_then(|id| id.as_str());
+            if acp || !id.is_some_and(|id| self.unknown_protocol.contains(id)) {
+                agent.insert(SPEAKS_ACP.to_owned(), acp.into());
+            }
         }
         json.to_string()
     }
@@ -212,7 +221,7 @@ impl AgentSettings {
 
     /// The ids of the agents an earlier version saved last: the settings `json` does not say
     /// whether they speak ACP. Those get it back from [`AgentSettings::restore_acp`].
-    pub fn saved_without_protocol(json: &str) -> Vec<String> {
+    pub fn saved_without_protocol(json: &str) -> BTreeSet<String> {
         let mut raw = serde_json::from_str(json).unwrap_or_default();
         saved_agents(&mut raw)
             .filter(|agent| !agent.contains_key(SPEAKS_ACP))
@@ -809,7 +818,7 @@ mod tests {
             agent.remove("acp_teams_tools");
         }
         let json = saved.to_string();
-        let ids: Vec<_> = settings.agents.iter().map(|it| it.id.clone()).collect();
+        let ids: BTreeSet<_> = settings.agents.iter().map(|it| it.id.clone()).collect();
         assert_eq!(AgentSettings::saved_without_protocol(&json), ids);
         let mut loaded = AgentSettings::from_json(&json).unwrap();
         assert_eq!(loaded.agents[0].output, OutputFormat::Text);
