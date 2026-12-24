@@ -17,6 +17,7 @@ use gpui_kit::*;
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
 use super::scheduler::{DAY_VIEW_WIDTH, Scheduler, TimeChanged};
+use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
 use crate::call::scheduler::{LaneKind, LaneOwner};
 use crate::call::{
@@ -34,7 +35,6 @@ const DAY_GAP: f32 = 24.;
 const DIALOG_MARGIN: f32 = 32.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
-pub const DATE_FORMAT: &str = "%a, %b %-d, %Y";
 const DETAILS_MIN_ROWS: usize = 3;
 const DETAILS_MAX_ROWS: usize = 6;
 pub const TIME_FIELD_WIDTH: f32 = 96.;
@@ -106,22 +106,10 @@ impl MeetingForm {
             })
         };
         let (people, optional) = (people_field(), people_field());
-        let date = cx.new(|cx| {
-            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
-            picker.set_date(start_moment.date(), window, cx);
-            picker
-        });
-        let until = cx.new(|cx| DatePickerState::new(window, cx).date_format(DATE_FORMAT));
-        let start = cx.new(|cx| {
-            let mut field = TimeFieldState::new(window, cx);
-            field.set_time(start_moment.time(), window, cx);
-            field
-        });
-        let end = cx.new(|cx| {
-            let mut field = TimeFieldState::new(window, cx);
-            field.set_time(end_moment.time(), window, cx);
-            field
-        });
+        let date = date_field(Some(start_moment.date()), window, cx);
+        let until = date_field(None, window, cx);
+        let start = time_field(start_moment.time(), window, cx);
+        let end = time_field(end_moment.time(), window, cx);
         let details = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(DETAILS_MIN_ROWS, DETAILS_MAX_ROWS)
