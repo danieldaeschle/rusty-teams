@@ -49,8 +49,8 @@ use app_widgets::{
 use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
-    connection_banner, data, demo, external_browser, manage_team, notice, org_actions,
-    settings_section, sidebar_model,
+    connection_banner, data, demo, directory_stills, external_browser, manage_team, notice,
+    org_actions, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -473,6 +473,8 @@ fn main() {
                 events = session.connect(&mut state);
                 state
             });
+            // The home org's cache serves every org and window: the Teams stills are public.
+            directory_stills::install_still_source(&state, cx);
             if let Some(key) = sign_out_notice {
                 state.update(cx, |state, cx| {
                     state.raise_notice(app_base::ui_locale::tr(key), None, cx)
