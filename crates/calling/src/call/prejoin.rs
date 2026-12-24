@@ -170,7 +170,7 @@ impl PreviewRoster {
         callbacks: &mut mpsc::UnboundedReceiver<TrouterCallback>,
         own_mri: &str,
         updates: &watch::Sender<Arc<Attendance>>,
-    ) {
+    ) -> &'static str {
         while let Some(callback) = callbacks.recv().await {
             let Ok((_, event)) =
                 decode_body(&callback).and_then(|body| classify(&callback.path, body))
@@ -183,12 +183,13 @@ impl PreviewRoster {
                         updates.send_replace(Arc::new(attendance));
                     }
                 }
-                CallEvent::ConversationEnd(_) | CallEvent::End(_) | CallEvent::Rejection(_) => {
-                    break;
-                }
+                CallEvent::ConversationEnd(_) => return "conversation ended",
+                CallEvent::End(_) => return "call ended",
+                CallEvent::Rejection(_) => return "rejected",
                 _ => {}
             }
         }
+        "no more callbacks"
     }
 }
 
@@ -273,8 +274,14 @@ impl CallEngine {
             loop {
                 tokio::select! {
                     _ = updates.closed() => break,
-                    _ = roster.follow(&mut callbacks, &from.mri, &updates) => break,
-                    _ = &mut broker, if conversation.links.contains_key("subscribe") => break,
+                    ended = roster.follow(&mut callbacks, &from.mri, &updates) => {
+                        report(ended);
+                        break;
+                    }
+                    _ = &mut broker, if conversation.links.contains_key("subscribe") => {
+                        report("broker ended");
+                        break;
+                    }
                     Ok(()) = endpoints.changed() => recovery.reconnect(true),
                     result = recovery.next() => {
                         if endpoints.has_changed().unwrap_or(false) {

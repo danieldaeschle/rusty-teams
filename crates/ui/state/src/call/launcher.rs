@@ -471,16 +471,29 @@ impl CallLauncher {
         updates: watch::Sender<Arc<calling::call::prejoin::Attendance>>,
     ) {
         let started = std::time::Instant::now();
+        let engine = tokio::select! {
+            _ = updates.closed() => return,
+            engine = self.ready_engine() => engine,
+        };
+        // A meeting opened from a link has no live state yet. The meeting service answers it with
+        // a conversation of its own that names nobody and ends at once.
+        let live_url = match (live_url, &engine) {
+            (None, Ok(engine)) => {
+                let session = engine.session();
+                let state = calling::meeting::fetch_live_meeting(&session, &target.thread_id);
+                tokio::select! {
+                    _ = updates.closed() => return,
+                    state = state => state.ok().flatten().and_then(|live| live.conversation_url),
+                }
+            }
+            (live_url, _) => live_url,
+        };
         let report = |status: &'static str| {
             crate::diagnostics::record(format!(
                 "calls: prejoin roster live_url={} {status} after {} ms",
                 live_url.is_some(),
                 started.elapsed().as_millis()
             ));
-        };
-        let engine = tokio::select! {
-            _ = updates.closed() => return,
-            engine = self.ready_engine() => engine,
         };
         if let Ok(engine) = engine {
             engine
