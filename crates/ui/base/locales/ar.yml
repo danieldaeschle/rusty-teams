@@ -52,6 +52,7 @@ search_page:
   all: "الكل"
   channel: "قناة"
   clear_all: "إلغاء تحديد الكل"
+  hide_apps: "إخفاء التطبيقات والروبوتات"
   in: "في"
   messages: "الرسائل"
   more_channels: "مزيد من القنوات"

@@ -52,6 +52,7 @@ search_page:
   all: "Tümü"
   channel: "Kanal"
   clear_all: "Tümünü temizle"
+  hide_apps: "Uygulamaları ve robotları gizle"
   in: "Konumu"
   messages: "Mesajlar"
   more_channels: "Diğer kanallar"

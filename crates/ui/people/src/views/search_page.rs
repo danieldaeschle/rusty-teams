@@ -597,6 +597,13 @@ impl SearchPageView {
                 |filters| filters.has_attachment = !filters.has_attachment,
                 cx,
             ))
+            .child(self.toggle(
+                "search-hide-apps",
+                tr("search_page.hide_apps"),
+                self.filters.hide_apps,
+                |filters| filters.hide_apps = !filters.hide_apps,
+                cx,
+            ))
             .when(self.filters.is_active(), |bar| {
                 bar.child(
                     Button::new("search-clear")

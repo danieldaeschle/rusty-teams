@@ -113,6 +113,32 @@ async fn empty_text_asks_for_the_zero_query_state() {
 }
 
 #[tokio::test]
+async fn hiding_apps_is_asked_for_with_the_header_of_teams() {
+    for (filters, flight) in [
+        (
+            vec![MessageFilter::WithoutApps],
+            Some("FilterBotMessagesOnTeamsFlight"),
+        ),
+        (Vec::new(), None),
+    ] {
+        let recorder = Recorder::answering(200, fixture(QUERY));
+        client(&recorder)
+            .query(
+                &SearchSession::new(),
+                &QueryRequest::new("erika", QueryScope::Messages).with_filters(filters),
+            )
+            .await
+            .unwrap();
+        let request = recorder.only_request();
+        assert_eq!(header(&request, "x-client-flights"), flight);
+        assert_eq!(
+            request.body.clone().unwrap()["EntityRequests"][0]["query"]["queryString"],
+            "NOT (isClientSoftDeleted:TRUE) AND erika"
+        );
+    }
+}
+
+#[tokio::test]
 async fn query_posts_to_the_search_service_with_version_one() {
     let recorder = Recorder::answering(200, fixture(QUERY));
     let results = client(&recorder)
