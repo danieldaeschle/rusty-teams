@@ -162,7 +162,7 @@ pub use substrate_search::{
     Suggestions,
 };
 pub use team_admin::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, Mailbox, NewChannel, TeamAdmin,
+    ChannelEdit, ChannelPrivacy, ExistingChannel, LeaveTeamOutcome, Mailbox, NewChannel, TeamAdmin,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

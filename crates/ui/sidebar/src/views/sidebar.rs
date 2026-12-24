@@ -22,6 +22,7 @@ use super::channel_menu::channel_menu;
 use super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::create_channel_dialog::open_create_channel_dialog;
 use super::last_views::LastViews;
+use super::leave_team_dialog::confirm_leave_team;
 use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
@@ -2146,6 +2147,7 @@ impl SidebarView {
             let team_menu_flags = TeamMenuState {
                 hidden: entry.hidden,
                 can_add_channel: entry.rights.add_channel,
+                can_leave: entry.rights.leave,
             };
             h_flex()
                 .id(SharedString::from(format!("team-{team_id}")))
@@ -2671,14 +2673,19 @@ fn team_menu(
                     TeamMenuItem::Hide => IconName::EyeOff,
                     TeamMenuItem::ManageTeam => IconName::Settings,
                     TeamMenuItem::CopyLink => IconName::Link,
+                    TeamMenuItem::Leave => IconName::LogOut,
                 }))
                 .on_click(move |_, window, cx| {
                     if item == TeamMenuItem::AddChannel {
                         open_create_channel_dialog(action_state.clone(), &action_id, window, cx);
                         return;
                     }
+                    if item == TeamMenuItem::Leave {
+                        confirm_leave_team(action_state.clone(), &action_id, window, cx);
+                        return;
+                    }
                     action_state.update(cx, |state, cx| match item {
-                        TeamMenuItem::AddChannel => {}
+                        TeamMenuItem::AddChannel | TeamMenuItem::Leave => {}
                         TeamMenuItem::Show => state.set_team_shown(&action_id, true, cx),
                         TeamMenuItem::Hide => state.set_team_shown(&action_id, false, cx),
                         TeamMenuItem::ManageTeam => state.open_manage_team(&action_id, cx),

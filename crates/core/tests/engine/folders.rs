@@ -408,6 +408,24 @@ impl FolderSource for FakeFolders {
             Ok(())
         })
     }
+
+    fn leave_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<chatsvc::LeaveTeamOutcome>> {
+        Box::pin(async move {
+            let mut calls = self.calls.lock().unwrap();
+            let refused = !calls.iter().any(|call| call.starts_with("leave"));
+            calls.push(format!("leave {team_thread_id} {group_id} {my_user_id}"));
+            Ok(if refused {
+                chatsvc::LeaveTeamOutcome::LastOwner
+            } else {
+                chatsvc::LeaveTeamOutcome::Left
+            })
+        })
+    }
 }
 #[tokio::test]
 async fn channel_pin_and_show_hide_go_through_the_source_and_cache() {

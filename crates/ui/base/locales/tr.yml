@@ -2429,6 +2429,7 @@ state:
     delete: Kanalı sil
     add: Kanal ekle
     manage_team: Ekibi yönet
+    leave_team: "Ekipten ayrıl"
     copy_failed: "Bağlantı kopyalanamadı: %{reason}"
     open_web_failed: "Teams web'de açılamadı: %{reason}"
     copied_to_clipboard: Panoya kopyalandı
@@ -2456,6 +2457,8 @@ state:
     name_length: Kanal adları en fazla 50 karakter olabilir.
     delete_failed: "%{name} kanalını silemedik. Yeniden silmeyi deneyin."
     deleted: "%{name} silindi"
+    leave_failed: "Ekipten ayrılamadınız."
+    leave_last_owner: "%{team} ekibinin son sahibisiniz. Ekipten ayrılabilmeniz için en az bir sahip daha olmalı."
   filters:
     more: Daha fazla filtre
     fewer: Daha az filtre
@@ -2614,6 +2617,9 @@ channel_dialog:
   delete_private: "%{channel} kanalını silmek istediğinizden emin misiniz? Tüm dosyalar ve konuşmalar silinecek."
   delete_standard: "%{channel} kanalını silmek istediğinizden emin misiniz? Tüm konuşmalar silinecek."
   delete_title: Kanalı sil
+  leave_title: "%{team} ekibinden ayrılmak istediğinizden emin misiniz?"
+  leave_no: "Hayır"
+  leave_yes: "Evet"
   description: Açıklama
   description_optional: Açıklama (isteğe bağlı)
   description_placeholder: Bir açıklama ekleyerek başkalarının doğru kanalı bulmasına yardımcı olun

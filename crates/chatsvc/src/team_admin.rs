@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::language_settings::with_headers;
 use crate::messages::{encode, ensure_success};
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
@@ -45,6 +45,15 @@ pub struct Mailbox<'a> {
     pub object_id: &'a str,
     pub tenant_id: &'a str,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveTeamOutcome {
+    Left,
+    /// A team keeps at least one owner.
+    LastOwner,
+}
+
+const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
     fn anchor(&self) -> String {
@@ -209,6 +218,36 @@ impl<T: CsaTransport> TeamAdmin<T> {
         ensure_success(&answer)
     }
 
+    pub async fn leave_team(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        my_user_id: &str,
+    ) -> Result<LeaveTeamOutcome> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Put,
+                format!(
+                    "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/members",
+                    self.region,
+                    encode(team_thread_id)
+                ),
+                json!({
+                    "userMri": format!("8:orgid:{my_user_id}"),
+                    "updateType": "DemotedAndLeft",
+                    "groupId": group_id,
+                }),
+            )))
+            .await?;
+        // A refusal can also come with status 200 and only the code in the body.
+        match answer.body["errorCode"].as_str().unwrap_or_default() {
+            LAST_OWNER_CODE => Ok(LeaveTeamOutcome::LastOwner),
+            "" => ensure_success(&answer).map(|()| LeaveTeamOutcome::Left),
+            code => Err(Error::UnexpectedAnswer(format!("leave team: {code}"))),
+        }
+    }
+
     fn middle_tier_channel_url(&self, channel: ExistingChannel<'_>) -> String {
         format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/channels/{}",
@@ -252,15 +291,18 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         requests: Mutex<Vec<Request>>,
+        refusal: Option<&'static str>,
     }
 
     impl CsaTransport for &Recorder {
         async fn send(&self, request: Request) -> Result<ApiResponse> {
             self.requests.lock().unwrap().push(request);
             Ok(ApiResponse {
-                status: 200,
+                status: if self.refusal.is_some() { 400 } else { 200 },
                 retry_after: None,
-                body: Value::Null,
+                body: self
+                    .refusal
+                    .map_or(Value::Null, |code| json!({"errorCode": code})),
             })
         }
     }
@@ -325,6 +367,38 @@ mod tests {
         assert_eq!(body["spaceThreadId"], "19:team@thread.skype");
         assert_eq!(body["channelType"], "Private");
         assert!(middle_tier.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn leaving_a_team_takes_the_own_membership_off_it() {
+        for (refusal, expected) in [
+            (None, Some(LeaveTeamOutcome::Left)),
+            (Some(LAST_OWNER_CODE), Some(LeaveTeamOutcome::LastOwner)),
+            (Some("Forbidden"), None),
+        ] {
+            let middle_tier = Recorder {
+                refusal,
+                ..Recorder::default()
+            };
+            let provisioning = Recorder::default();
+            let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+            let outcome = admin
+                .leave_team("19:team@thread.skype", "group-1", "me")
+                .await;
+            assert_eq!(outcome.ok(), expected, "{refusal:?}");
+            let requests = middle_tier.requests.lock().unwrap();
+            assert_eq!(
+                (requests[0].method, requests[0].url.as_str()),
+                (
+                    Method::Put,
+                    "https://teams.cloud.microsoft/api/mt/emea/beta/teams/19%3Ateam%40thread.skype/members"
+                )
+            );
+            assert_eq!(
+                requests[0].body.as_ref().unwrap(),
+                &json!({"userMri": "8:orgid:me", "updateType": "DemotedAndLeft", "groupId": "group-1"})
+            );
+        }
     }
 
     const STANDARD: ExistingChannel<'static> = ExistingChannel {

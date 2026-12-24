@@ -39,7 +39,8 @@ impl Store {
                 "SELECT teams.id, teams.name, team_layout.position, COALESCE(team_layout.hidden, 0),
                         COALESCE(team_layout.owner, 0), COALESCE(team_layout.add_channel, 0),
                         COALESCE(team_layout.add_private_channel, 0),
-                        COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0)
+                        COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0),
+                        COALESCE(team_layout.leave, 0)
                  FROM teams LEFT JOIN team_layout ON team_layout.team_id = teams.id",
             )?
             .query_map([], |row| {
@@ -56,6 +57,7 @@ impl Store {
                         add_private_channel: row.get(6)?,
                         edit_channel: row.get(7)?,
                         delete_channel: row.get(8)?,
+                        leave: row.get(9)?,
                     },
                 })
             })?
@@ -163,8 +165,8 @@ impl Store {
         {
             let mut team_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO team_layout
-                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel, leave)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             let mut thread_insert = transaction.prepare_cached(
                 // Reject ambiguous layouts. A second General designation invalidates the mapping.
@@ -189,7 +191,8 @@ impl Store {
                     team.rights.add_channel,
                     team.rights.add_private_channel,
                     team.rights.edit_channel,
-                    team.rights.delete_channel
+                    team.rights.delete_channel,
+                    team.rights.leave
                 ])?;
                 for channel in &team.channels {
                     if channel.general {
@@ -271,6 +274,19 @@ impl Store {
     pub fn remove_channel(&self, channel_id: &str) -> Result<()> {
         self.lock()?
             .execute("DELETE FROM channels WHERE id = ?1", [channel_id])?;
+        Ok(())
+    }
+
+    /// With its channels and their messages.
+    pub fn remove_team(&self, team_id: &str) -> Result<()> {
+        let channel_ids: Vec<String> = self
+            .read()?
+            .prepare_cached("SELECT id FROM channels WHERE team_id = ?1")?
+            .query_map([team_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        self.remove_chats(&channel_ids)?;
+        self.lock()?
+            .execute("DELETE FROM teams WHERE id = ?1", [team_id])?;
         Ok(())
     }
 

@@ -2762,6 +2762,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
             rights: store::TeamRights {
                 add_channel: true,
                 add_private_channel: true,
+                leave: true,
                 ..Default::default()
             },
             team_id: (*team_id).to_owned(),

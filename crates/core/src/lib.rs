@@ -143,7 +143,9 @@ pub use chatsvc::{
     ScheduledDraft, StatusNote, WindowDirection, WorkLocation, WorkLocationKind,
     WorkLocationSource,
 };
-pub use chatsvc::{ChannelPrivacy, ChatSection, ChatSectionSettings, RecordingPolicy};
+pub use chatsvc::{
+    ChannelPrivacy, ChatSection, ChatSectionSettings, LeaveTeamOutcome, RecordingPolicy,
+};
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,

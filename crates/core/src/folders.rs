@@ -9,8 +9,8 @@ use chatsvc::settings::{
 };
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
-    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, Mailbox, NewChannel,
-    Pins, TeamAdmin, UserSettings, pins::SessionTransport,
+    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, LeaveTeamOutcome,
+    Mailbox, NewChannel, Pins, TeamAdmin, UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -193,6 +193,14 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel deletion without chatsvc")) })
     }
+    fn leave_team<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("leaving a team without chatsvc")) })
+    }
 }
 
 pub struct ChatsvcFolderSource {
@@ -303,6 +311,20 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.delete_channel(channel, mailbox).await?) })
+    }
+
+    fn leave_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .leave_team(team_thread_id, group_id, my_user_id)
+                .await?)
+        })
     }
 
     fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
@@ -587,6 +609,7 @@ fn layout_record(
             add_private_channel: team.rights.add_private_channel,
             edit_channel: team.rights.edit_channel,
             delete_channel: team.rights.delete_channel,
+            leave: team.rights.leave,
         },
         channels: team
             .channels

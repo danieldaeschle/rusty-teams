@@ -672,6 +672,30 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     );
 }
 #[tokio::test]
+async fn a_left_team_stays_gone_while_graph_still_lists_it() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_sidebar_full().await.unwrap();
+    let teams = || engine.store().sidebar().unwrap().teams.len();
+
+    let refused = engine.leave_team("team-1").await.unwrap();
+    assert_eq!(refused, chatsvc::LeaveTeamOutcome::LastOwner);
+    assert_eq!(teams(), 1, "the last owner stays");
+
+    engine.leave_team("team-1").await.unwrap();
+    assert_eq!(
+        source.calls.lock().unwrap().last().unwrap(),
+        &format!("leave {CHANNEL} team-1 {ME}")
+    );
+    assert_eq!(teams(), 0);
+    assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(teams(), 0);
+}
+#[tokio::test]
 async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() =

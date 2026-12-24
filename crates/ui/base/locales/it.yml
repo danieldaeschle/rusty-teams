@@ -2429,6 +2429,7 @@ state:
     delete: Elimina canale
     add: Aggiungi canale
     manage_team: Gestisci team
+    leave_team: "Lascia il team"
     copy_failed: "Copia del link non riuscita: %{reason}"
     open_web_failed: "Impossibile aprire Teams sul web: %{reason}"
     copied_to_clipboard: Copiato negli appunti
@@ -2456,6 +2457,8 @@ state:
     name_length: I nomi dei canali possono contenere fino a 50 caratteri.
     delete_failed: "Impossibile eliminare il canale %{name}. Riprova a eliminarlo."
     deleted: "Il canale %{name} è stato eliminato"
+    leave_failed: "Non è stato possibile lasciare il team."
+    leave_last_owner: "Sei l'ultimo proprietario del team %{team}. Per lasciarlo deve esserci almeno un altro proprietario."
   filters:
     more: Altri filtri
     fewer: Meno filtri
@@ -2614,6 +2617,9 @@ channel_dialog:
   delete_private: "Vuoi davvero eliminare il canale %{channel}? Tutti i file e le conversazioni verranno eliminati."
   delete_standard: "Vuoi davvero eliminare il canale %{channel}? Tutte le conversazioni verranno eliminate."
   delete_title: Elimina canale
+  leave_title: "Vuoi davvero lasciare il team %{team}?"
+  leave_no: "No"
+  leave_yes: "Sì"
   description: Descrizione
   description_optional: Descrizione (facoltativa)
   description_placeholder: Aiuta gli altri a trovare il canale giusto fornendo una descrizione
