@@ -3778,6 +3778,58 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_reply_in_a_threads_channel_never_overwrites_the_post_being_edited(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-2";
+        let posts: Vec<_> = store
+            .messages(channel, None, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|post| post.reply_to_id.is_none())
+            .collect();
+        let is_own = |post: &&store::MessageRecord| {
+            post.sender_id.as_deref() == Some(crate::demo::DEMO_USER_ID)
+        };
+        let own = posts.iter().find(is_own).unwrap().message_id.clone();
+        let other = posts.iter().find(|post| !is_own(post)).unwrap();
+        let other = other.message_id.clone();
+        cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap();
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.channel_kind(cx), super::ChannelKind::Threads);
+                    view.begin_edit(&own, window, cx);
+                    assert!(view.composer.read(cx).is_editing());
+                    view.open_reply_editor(other.clone(), None, window, cx);
+                    assert!(!view.composer.read(cx).is_editing());
+                    assert_eq!(view.open_thread_root(), Some(other));
+                });
+            })
+            .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
     fn editing_a_channel_post_keeps_its_mentions(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());

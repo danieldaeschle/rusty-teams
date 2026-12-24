@@ -408,6 +408,12 @@ impl ThreadSummary {
                 name: reply.author.clone(),
             });
         }
+        if self
+            .last_reply_at
+            .is_some_and(|last| last > reply.created_at)
+        {
+            return;
+        }
         self.last_reply_at = Some(reply.created_at);
         self.last_reply_label = Some(app_base::ui_locale::tr_with(
             "state.replies.last_reply",

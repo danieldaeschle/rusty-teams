@@ -245,6 +245,12 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
+            // The reply goes into the main composer: an edit still open there would take it.
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_editing() {
+                    composer.cancel_edit(window, cx);
+                }
+            });
             self.open_thread(root_id, window, cx);
             if quote.is_some() {
                 self.composer
