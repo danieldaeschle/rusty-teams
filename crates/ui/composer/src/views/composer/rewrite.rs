@@ -17,6 +17,7 @@ use app_ui_kit::spinner::spinner;
 
 pub const REWRITE_BUTTON_TAG: &str = "composer/actions/copilot";
 pub const REWRITE_PANEL_TAG: &str = "composer/copilot";
+pub const ADJUST_CHIP_TAG: &str = "composer-copilot-adjust";
 const BUTTON_LABEL: &str = "composer.rewrite.button";
 const REWRITE_SYSTEM: &str = "You rewrite a Teams chat draft. Reply with only the new message text. Keep the meaning. Do not add a preamble. Write in the same language as the draft.";
 const ADJUST_LABEL: &str = "composer.rewrite.adjust";
@@ -40,8 +41,8 @@ const DEMO_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
 #[derive(Default)]
 pub(super) struct RewritePanel {
-    open: bool,
-    adjust_menu: bool,
+    pub(super) open: bool,
+    pub(super) adjust_menu: bool,
     result: Option<RewriteResult>,
     generation: u64,
     custom_input: Option<Entity<InputState>>,
@@ -430,19 +431,16 @@ impl Composer {
     }
 
     fn adjust_chip(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        Self::chip(
-            "composer-copilot-adjust",
-            "more_horiz",
-            tr(ADJUST_LABEL),
-            busy,
-        )
-        .child(symbol("keyboard_arrow_down", CHIP_ICON, theme::text_soft()))
-        .when(!busy, |chip| {
-            chip.on_click(cx.listener(|this, _, _, cx| {
-                this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
-                cx.notify();
-            }))
-        })
+        Self::chip(ADJUST_CHIP_TAG, "more_horiz", tr(ADJUST_LABEL), busy)
+            .debug_selector(|| ADJUST_CHIP_TAG.into())
+            .child(symbol("keyboard_arrow_down", CHIP_ICON, theme::text_soft()))
+            .when(!busy, |chip| {
+                chip.on_click(cx.listener(|this, _, _, cx| {
+                    this.rewrite.adjust_menu =
+                        !(this.rewrite.adjust_menu || this.menus_at_press.adjust);
+                    cx.notify();
+                }))
+            })
     }
 
     fn render_adjust_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

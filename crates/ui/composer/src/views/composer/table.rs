@@ -861,6 +861,19 @@ impl Composer {
         true
     }
 
+    /// The format bar button closes its open menu, the shortcut keeps it open.
+    pub(super) fn press_table_menu(
+        &mut self,
+        kind: TableLineMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.table_menu = None;
+        if self.menus_at_press.table_menu != Some(kind) {
+            self.open_table_menu(kind, window, cx);
+        }
+    }
+
     pub(super) fn accept_table_menu(
         &mut self,
         edit: Option<TableEdit>,
@@ -889,7 +902,8 @@ impl Composer {
             }),
             std::rc::Rc::new(move |_, _, cx| {
                 let _ = composer.update(cx, |this, cx| {
-                    this.table_menu = (!menu).then(|| TableMenu::new(kind));
+                    let open = menu || this.menus_at_press.table_menu == Some(kind);
+                    this.table_menu = (!open).then(|| TableMenu::new(kind));
                     cx.notify();
                 });
             }),

@@ -87,7 +87,6 @@ impl Composer {
         let chosen = language.unwrap_or_else(|| PLAIN_LANGUAGE.to_owned());
         let name = teams_core::code_language(&chosen)
             .map_or(chosen.clone(), |language| language_name(language));
-        let open = self.code_language_menu == Some(line);
         let toggle = composer.clone();
         let button = h_flex()
             .id(ElementId::Name(format!("code-language-{at}").into()))
@@ -108,6 +107,8 @@ impl Composer {
             .on_click(move |_, _, cx| {
                 toggle
                     .update(cx, |this, cx| {
+                        let open = [this.code_language_menu, this.menus_at_press.code_language]
+                            .contains(&Some(line));
                         this.code_language_menu = (!open).then_some(line);
                         cx.notify();
                     })
