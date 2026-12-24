@@ -334,9 +334,9 @@ const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
 /// temporary file renamed into place like `copy_file` does for the binary. A
 /// failed or interrupted write leaves the previous entry intact instead of a
 /// truncated one, and an edit another writer made before the re-check below is
-/// detected and left untouched. Two residual windows are accepted and documented
-/// here: between the metadata/read pair of the re-check, and between the
-/// re-check and the rename (one syscall each); closing them needs writers that
+/// detected and left untouched. Residual windows are accepted and documented
+/// here: between the metadata/read pair of the re-check, and between the last
+/// check and the rename (a few syscalls each); closing them needs writers that
 /// cooperate. The temporary file is created with `create_new` under a per-attempt
 /// name (pid + nonce), so it never clobbers or follows a file another writer left
 /// behind and a leftover file cannot block a later start; only the files this
@@ -369,17 +369,48 @@ fn partial_path(path: &Path) -> PathBuf {
 /// exists its permission bits are carried over, it must be a regular file we
 /// could have written in place (linked or special destinations are externally
 /// owned and refused, like AppRun treats them), and a read-only target is not
-/// replaced (rename would only need directory authority). Returns the io result.
+/// replaced (rename would only need directory authority). Owner, group and
+/// ACLs are not preserved when an existing target is replaced (single-user
+/// ~/.local installs are unaffected). Returns the io result.
 fn write_entry(path: &Path, contents: &str) -> io::Result<()> {
     write_entry_at(path, &partial_path(path), contents)
+}
+
+/// The permission bits of an existing target this process could have written
+/// in place, or `None` for a first write. Non-regular destinations (symlinks,
+/// special files) are refused: they are externally owned (AppRun treats linked
+/// launchers the same way) and a rename would detach the link. A target we
+/// could not have written is refused too, preserving the old in-place EACCES
+/// semantics that a bare rename would bypass with directory authority alone.
+/// The bits are read as late as possible, just before the rename; the checks
+/// and the rename are separate syscalls, so a chmod or a type swap in those
+/// windows can still be lost — closing them needs writers that cooperate or
+/// kernel no-replace/exchange operations.
+fn writable_target_perms(path: &Path) -> io::Result<Option<fs::Permissions>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing to replace a non-regular launcher entry",
+        ));
+    }
+    fs::OpenOptions::new().write(true).open(path)?;
+    Ok(Some(fs::metadata(path)?.permissions()))
 }
 
 /// The attempt behind `write_entry` with an explicit temporary path, so tests
 /// can inject collisions deterministically. A `create_new` collision propagates
 /// without cleanup because this call created nothing; every later error removes
-/// only the temporary file this call created. The temporary file carries
-/// restrictive bits (0600) from creation, so a killed attempt never leaves a
-/// readable staged copy of the launcher behind.
+/// only the temporary file this call created. The temporary file starts with
+/// restrictive bits (0600, owner-only) so a killed attempt never leaves a staged
+/// copy more permissive than that behind; the bits are then aligned to the
+/// target's before the rename. Owner, group and ACLs are not preserved by the
+/// mode-bit copy when a target is replaced (single-user ~/.local installs are
+/// unaffected).
 fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -390,31 +421,15 @@ fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()>
         let _ = fs::remove_file(partial);
         return Err(error);
     }
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => {
-            if !metadata.file_type().is_file() {
-                // Linked or special destinations are externally owned: refuse
-                // rather than detach the link by renaming over it.
-                let _ = fs::remove_file(partial);
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing to replace a non-regular launcher entry",
-                ));
-            }
-            // Preserve the old in-place semantics: a target we could not have
-            // written is not replaced (rename would only need directory
-            // authority).
-            if let Err(error) = fs::OpenOptions::new().write(true).open(path) {
-                let _ = fs::remove_file(partial);
-                return Err(error);
-            }
-            if let Err(error) = fs::set_permissions(partial, metadata.permissions()) {
-                let _ = fs::remove_file(partial);
-                return Err(error);
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+    let perms = match writable_target_perms(path) {
+        Ok(perms) => perms,
         Err(error) => {
+            let _ = fs::remove_file(partial);
+            return Err(error);
+        }
+    };
+    if let Some(perms) = perms {
+        if let Err(error) = fs::set_permissions(partial, perms) {
             let _ = fs::remove_file(partial);
             return Err(error);
         }
@@ -448,23 +463,22 @@ fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) ->
         let _ = fs::remove_file(partial);
         return false;
     }
-    // Preserve the old in-place semantics: a target we could not have written
-    // is not migrated (rename would only need directory authority).
-    if fs::OpenOptions::new().write(true).open(path).is_err() {
-        let _ = fs::remove_file(partial);
-        return false;
-    }
-    // Carry the permission bits over after the re-check, just before the
-    // rename, so a permission-only tightening in between is not lost; if the
-    // copy fails the migration aborts and retries on the next start rather than
-    // installing default bits over a restrictive entry.
-    let Ok(metadata) = fs::metadata(path) else {
-        let _ = fs::remove_file(partial);
-        return false;
+    // Preserve the old in-place semantics and carry the permission bits over
+    // after the re-check, just before the rename (see writable_target_perms:
+    // non-regular or unwritable targets are refused, bits read as late as
+    // possible).
+    let perms = match writable_target_perms(path) {
+        Ok(perms) => perms,
+        Err(_) => {
+            let _ = fs::remove_file(partial);
+            return false;
+        }
     };
-    if fs::set_permissions(partial, metadata.permissions()).is_err() {
-        let _ = fs::remove_file(partial);
-        return false;
+    if let Some(perms) = perms {
+        if fs::set_permissions(partial, perms).is_err() {
+            let _ = fs::remove_file(partial);
+            return false;
+        }
     }
     fs::rename(partial, path)
         .inspect_err(|_| {
@@ -1069,6 +1083,15 @@ mod tests {
     fn a_read_only_entry_is_not_replaced() {
         use std::os::unix::fs::PermissionsExt as _;
         let home = tempfile::tempdir().unwrap();
+        // Privileged runners (root, CAP_DAC_OVERRIDE) can open a 0444 file for
+        // writing, which would make the refusal assertions fail: skip there.
+        let probe = home.path().join("probe");
+        fs::write(&probe, b"").unwrap();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o444)).unwrap();
+        if fs::OpenOptions::new().write(true).open(&probe).is_ok() {
+            eprintln!("skipping: this runner can write read-only files (privileged)");
+            return;
+        }
         let layout = Layout::new(home.path());
         let executable = layout.installed_binary();
         let fresh = desktop_entry(&executable);
