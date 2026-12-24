@@ -1,0 +1,95 @@
+//! The tint of a message somebody jumped to: it fades in once, holds and fades out once.
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::prelude::*;
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ease_in_out};
+
+use crate::theme;
+
+pub const JUMP_HIGHLIGHT_PERIOD: Duration = Duration::from_millis(2400);
+const FADE_IN: Duration = Duration::from_millis(240);
+const FADE_OUT: Duration = Duration::from_millis(960);
+const TINT: f32 = 0.3;
+
+/// It keeps its own start: rows are named after their number, so an animation would start again
+/// when messages load above.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JumpHighlight {
+    pub message_key: String,
+    started: Instant,
+}
+
+impl JumpHighlight {
+    /// A second jump to the same message keeps the tint it has and holds it longer.
+    pub fn new(message_key: String, previous: Option<&Self>, now: Instant) -> Self {
+        let level = previous
+            .filter(|previous| previous.message_key == message_key)
+            .map_or(0., |previous| level(now - previous.started));
+        Self {
+            message_key,
+            started: now - FADE_IN.mul_f32(level),
+        }
+    }
+
+    fn opacity(&self, now: Instant) -> f32 {
+        ease_in_out(level(now - self.started))
+    }
+}
+
+fn level(elapsed: Duration) -> f32 {
+    let left = JUMP_HIGHLIGHT_PERIOD.saturating_sub(elapsed);
+    let fade_in = elapsed.as_secs_f32() / FADE_IN.as_secs_f32();
+    let fade_out = left.as_secs_f32() / FADE_OUT.as_secs_f32();
+    fade_in.min(fade_out).min(1.)
+}
+
+/// `shape` is the empty box to tint. With reduced motion the tint is just there.
+pub fn jump_tint(shape: Div, highlight: JumpHighlight, cx: &App) -> AnyElement {
+    let tint = shape.absolute().inset_0().bg(theme::accent().opacity(TINT));
+    if cx.reduce_motion() {
+        return tint.into_any_element();
+    }
+    // Only asks for frames: one that ends would leave a second jump without them.
+    let frames = Animation::new(JUMP_HIGHLIGHT_PERIOD).repeat();
+    tint.with_animation("jump-highlight", frames, move |tint, _| {
+        tint.opacity(highlight.opacity(Instant::now()))
+    })
+    .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(highlight: &JumpHighlight, start: Instant, millis: u64) -> f32 {
+        highlight.opacity(start + Duration::from_millis(millis))
+    }
+
+    #[test]
+    fn it_fades_in_holds_and_fades_out_once() {
+        let start = Instant::now();
+        let highlight = JumpHighlight::new("a".into(), None, start);
+        assert_eq!(after(&highlight, start, 0), 0.);
+        assert_eq!(after(&highlight, start, 240), 1.);
+        assert_eq!(after(&highlight, start, 1440), 1.);
+        assert!(after(&highlight, start, 1920) < 1.);
+        assert_eq!(after(&highlight, start, 2400), 0.);
+        assert_eq!(after(&highlight, start, 9000), 0.);
+    }
+
+    #[test]
+    fn a_second_jump_goes_on_from_the_tint_it_has() {
+        let start = Instant::now();
+        let first = JumpHighlight::new("a".into(), None, start);
+        for millis in [0, 120, 240, 1000, 1920, 2400] {
+            let now = start + Duration::from_millis(millis);
+            let again = JumpHighlight::new("a".into(), Some(&first), now);
+            let (before, after) = (first.opacity(now), again.opacity(now));
+            assert!((before - after).abs() < 0.01, "{millis}: {before} {after}");
+            assert_eq!(again.opacity(now + Duration::from_millis(1200)), 1.);
+            let other = JumpHighlight::new("b".into(), Some(&first), now);
+            assert_eq!(other.opacity(now), 0., "{millis}");
+        }
+    }
+}

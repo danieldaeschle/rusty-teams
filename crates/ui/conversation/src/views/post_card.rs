@@ -9,11 +9,12 @@ use super::attachments::{attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
+use super::jump_highlight::jump_tint;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    jump_highlight, mention_mark, on_right_click,
+    mention_mark, on_right_click,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -281,7 +282,7 @@ fn message_block(
         hovered,
         menu,
         scheduled_menu,
-        highlighted,
+        highlight,
         translation: translation_actions,
         timeline,
         agent_run,
@@ -374,8 +375,8 @@ fn message_block(
         .when(role == Role::Reply, |block| {
             block.bg(theme::reply_surface())
         })
-        .when(highlighted, |block| {
-            block.child(jump_highlight(&row.key, Corners::default()))
+        .when_some(highlight, |block, highlight| {
+            block.child(jump_tint(div(), highlight, cx))
         })
         .when_some(hovered, |block, hovered| {
             block.on_hover(move |is_hovered, _, cx| hovered(*is_hovered, cx))
