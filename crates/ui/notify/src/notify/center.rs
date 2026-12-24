@@ -270,8 +270,7 @@ impl NotificationCenter {
         });
         let proposal_observation =
             agent_api::handle(cx).map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
-        #[cfg(windows)]
-        cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
+
         let this = cx.weak_entity();
         cx.on_system_notification_response(move |response, cx| {
             let Some(id) = response
@@ -288,7 +287,30 @@ impl NotificationCenter {
                     Some("rusty:accepted") => Some("notify.delivery_accepted"),
                     _ => None,
                 } {
+                    let Some(incoming) = center.desktop_targets.take_pending(id) else {
+                        return;
+                    };
                     center.native_status = Some(status);
+                    if status != "notify.delivery_accepted" {
+                        let Some(source) = center
+                            .desktop_targets
+                            .get(id)
+                            .and_then(|t| t.source.clone())
+                        else {
+                            return;
+                        };
+                        center.withdraw_native(Some((&incoming.conversation_id, &source)), cx);
+                        // Preserve the message without playing its sound twice.
+                        let outcome = center.stack.push(&incoming, Instant::now());
+                        if let Some(model) = center.stack.get_mut(outcome.id) {
+                            model.time = crate::format::clock_label(&chrono::Local::now());
+                            if source != center.app {
+                                model.org = source.read(cx).orgs.current().cloned();
+                            }
+                            model.source = Some(source);
+                        }
+                        center.sync_windows(cx);
+                    }
                     cx.notify();
                     return;
                 }
@@ -696,7 +718,12 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
-    pub fn forget_org(&mut self, state: &Entity<AppState>) {
+    pub fn forget_org(&mut self, state: &Entity<AppState>, cx: &App) {
+        for id in self.desktop_targets.forget(state) {
+            if !cfg!(target_os = "linux") {
+                cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+            }
+        }
         self.sources.retain(|source| source.state != *state);
     }
 
@@ -985,9 +1012,10 @@ impl NotificationCenter {
         {
             self.withdraw_native(Some((&model.conversation_id, &source)), cx);
             let text = describe(&model, shows_preview(&self.settings));
-            self.desktop_targets.remember(
+            if let Some(evicted) = self.desktop_targets.remember(
                 model.id,
                 super::desktop_targets::DesktopTarget {
+                    pending: cfg!(target_os = "macos").then(|| Box::new(incoming.clone())),
                     seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
                         == Some(true),
                     conversation_id: model.conversation_id,
@@ -997,7 +1025,9 @@ impl NotificationCenter {
                     is_channel: matches!(model.kind, ChatKind::Channel { .. }),
                     proposal_id: None,
                 },
-            );
+            ) {
+                cx.dismiss_system_notification(&format!("{}{evicted}", native_prefix()));
+            }
             cx.show_system_notification(SystemNotification {
                 tag: format!("{}{}", native_prefix(), model.id).into(),
                 title: text.title.into(),
@@ -2233,6 +2263,7 @@ impl NotificationCenter {
                 self.desktop_targets.remember(
                     toast.id,
                     super::desktop_targets::DesktopTarget {
+                        pending: None,
                         seen_unread: false,
                         conversation_id: toast.conversation_id.clone(),
                         message_id: toast.message_id.clone(),
@@ -2885,7 +2916,18 @@ impl NotificationCenter {
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
         }
-        if let Some(org) = target.org {
+        let org = match &target.source {
+            Some(source) if *source != self.app => {
+                let Some(org) = source.read(cx).orgs.current().cloned() else {
+                    return;
+                };
+                Some(org)
+            }
+            Some(_) => None,
+            None => target.org,
+        };
+        if let Some(org) = org {
+            self.raise_main_window(cx);
             self.app.update(cx, |state, cx| {
                 state.switch_org(&org, Some(&target.conversation_id), cx)
             });

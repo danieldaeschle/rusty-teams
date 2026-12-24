@@ -9,6 +9,7 @@ const CAPACITY: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopTarget {
+    pub pending: Option<Box<super::rules::Incoming>>,
     pub conversation_id: String,
     pub message_id: String,
     pub org: Option<Org>,
@@ -24,15 +25,35 @@ pub struct DesktopTargets {
 }
 
 impl DesktopTargets {
-    pub fn remember(&mut self, id: u64, target: DesktopTarget) {
+    pub fn remember(&mut self, id: u64, target: DesktopTarget) -> Option<u64> {
         if let Some(entry) = self.entries.iter_mut().find(|(known, _)| *known == id) {
             entry.1 = target;
-            return;
+            return None;
         }
-        if self.entries.len() == CAPACITY {
-            self.entries.pop_front();
-        }
+        let evicted = (self.entries.len() == CAPACITY).then(|| self.entries.pop_front().unwrap().0);
         self.entries.push_back((id, target));
+        evicted
+    }
+
+    pub fn take_pending(&mut self, id: u64) -> Option<Box<super::rules::Incoming>> {
+        self.entries
+            .iter_mut()
+            .find(|(key, _)| *key == id)?
+            .1
+            .pending
+            .take()
+    }
+
+    pub fn forget(&mut self, source: &Entity<AppState>) -> Vec<u64> {
+        let mut ids = Vec::new();
+        self.entries.retain(|(id, target)| {
+            let remove = target.source.as_ref() == Some(source);
+            if remove {
+                ids.push(*id);
+            }
+            !remove
+        });
+        ids
     }
 
     pub fn withdraw(&mut self, conversation: Option<(&str, &Entity<AppState>)>) -> Vec<u64> {
@@ -84,6 +105,7 @@ mod tests {
 
     fn target(conversation_id: &str) -> DesktopTarget {
         DesktopTarget {
+            pending: None,
             conversation_id: conversation_id.to_owned(),
             message_id: "m".to_owned(),
             org: None,
@@ -115,7 +137,8 @@ mod tests {
         targets.remember(4, super::tests::target("a"));
         assert_eq!(targets.withdraw(Some(("a", &source))), [1, 3]);
         assert!(targets.get(1).is_none());
-        assert_eq!(targets.withdraw(None), [2, 4]);
+        assert_eq!(targets.forget(&source), [2]);
+        assert_eq!(targets.withdraw(None), [4]);
         assert!(targets.withdraw(None).is_empty());
     }
 
@@ -157,7 +180,8 @@ mod tests {
     fn the_oldest_target_goes_first() {
         let mut targets = DesktopTargets::default();
         for id in 0..=CAPACITY as u64 {
-            targets.remember(id, target("a"));
+            let evicted = targets.remember(id, target("a"));
+            assert_eq!(evicted, (id == CAPACITY as u64).then_some(0));
         }
         assert_eq!(targets.get(0), None);
         assert!(targets.get(1).is_some());

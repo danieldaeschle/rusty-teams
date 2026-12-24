@@ -8,6 +8,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use block2::RcBlock;
 use futures::StreamExt as _;
@@ -101,6 +103,8 @@ impl SystemNotificationState {
 }
 
 struct NotificationCenter {
+    // Callbacks can run on a background queue after the user has read the chat.
+    pending: RefCell<HashMap<String, Weak<AtomicBool>>>,
     center: Retained<UNUserNotificationCenter>,
     sender: mpsc::UnboundedSender<SystemNotificationResponse>,
     /// The center's `delegate` property is weak; keeping the delegate retained
@@ -133,6 +137,7 @@ impl NotificationCenter {
         Some(Self {
             center,
             sender,
+            pending: RefCell::default(),
             _delegate: delegate,
             categories: RefCell::new(HashMap::new()),
         })
@@ -159,9 +164,22 @@ impl NotificationCenter {
         // Subsequent calls return the system's current choice without prompting.
         // GPUI exposes a one-way show call. Report results only for Rusty
         // message tags over the delegate's foreground channel.
+        let cancelled = Arc::new(AtomicBool::new(false));
+        {
+            let mut pending = self.pending.borrow_mut();
+            pending.retain(|_, token| token.strong_count() > 0);
+            pending.insert(notification.tag.to_string(), Arc::downgrade(&cancelled));
+        }
         let sender = self.sender.clone();
         let tag = notification.tag.clone();
+        let withdrawn = cancelled.clone();
         let report = move |status: &'static str| {
+            if withdrawn.load(Ordering::Acquire) {
+                if status == "rusty:accepted" {
+                    Self::remove(&UNUserNotificationCenter::currentNotificationCenter(), &tag);
+                }
+                return;
+            }
             if tag.starts_with("rusty-message-") {
                 let _ = sender.unbounded_send(SystemNotificationResponse {
                     tag: tag.clone(),
@@ -170,6 +188,9 @@ impl NotificationCenter {
             }
         };
         let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+            if cancelled.load(Ordering::Acquire) {
+                return;
+            }
             // SAFETY: when non-null, `error` is a valid `NSError` for the
             // duration of the callback.
             if let Some(error) = unsafe { error.as_ref() } {
@@ -248,11 +269,21 @@ impl NotificationCenter {
     }
 
     fn dismiss(&self, tag: &str) {
+        if let Some(cancelled) = self
+            .pending
+            .borrow_mut()
+            .remove(tag)
+            .and_then(|weak| weak.upgrade())
+        {
+            cancelled.store(true, Ordering::Release);
+        }
+        Self::remove(&self.center, tag);
+    }
+
+    fn remove(center: &UNUserNotificationCenter, tag: &str) {
         let identifiers = NSArray::from_retained_slice(&[NSString::from_str(tag)]);
-        self.center
-            .removePendingNotificationRequestsWithIdentifiers(&identifiers);
-        self.center
-            .removeDeliveredNotificationsWithIdentifiers(&identifiers);
+        center.removePendingNotificationRequestsWithIdentifiers(&identifiers);
+        center.removeDeliveredNotificationsWithIdentifiers(&identifiers);
     }
 }
 

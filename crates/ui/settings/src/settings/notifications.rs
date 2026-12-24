@@ -2,6 +2,7 @@ use crate::notify::pause::WeeklyPause;
 use app_base::format::{WeekdayWidth, clock_label, weekday_name};
 use chrono::NaiveTime;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use teams_core::ChatSettingChange;
@@ -176,17 +177,19 @@ pub fn render(
                 test_center.update(cx, |center, cx| center.send_test_notification(cx))
             }),
         ))
-        .child(control_row(
-            tr("notify.badge_test"),
-            tr(if center.read(cx).testing_badge() {
-                "notify.badge_running"
-            } else {
-                "notify.badge_detail"
-            }),
-            text_button("settings-test-badge", tr("notify.badge_button")).on_click(
-                move |_, _, cx| badge_center.update(cx, |center, cx| center.test_badge(cx)),
-            ),
-        ))
+        .when(!app.read(cx).mode.demo || cfg!(windows), |page| {
+            page.child(control_row(
+                tr("notify.badge_test"),
+                tr(if center.read(cx).testing_badge() {
+                    "notify.badge_running"
+                } else {
+                    "notify.badge_detail"
+                }),
+                text_button("settings-test-badge", tr("notify.badge_button")).on_click(
+                    move |_, _, cx| badge_center.update(cx, |center, cx| center.test_badge(cx)),
+                ),
+            ))
+        })
         .child(caption(tr("settings.caption.sound")))
         .child(notification_sound)
         .child(sound_row(
