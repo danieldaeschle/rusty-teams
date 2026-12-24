@@ -424,7 +424,7 @@ fn people_not_listed(app: &Entity<CalendarState>) -> Div {
         .px(px(4.))
         .gap(px(8.))
         .items_center()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(
             div()

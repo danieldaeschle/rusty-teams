@@ -18,7 +18,9 @@ pub use schemes::{
     set_thread_shade,
 };
 
-pub use type_scale::{text_body, text_caption, text_heading, text_label, text_small, text_title};
+pub use type_scale::{
+    TEXT_SMALL, text_body, text_caption, text_heading, text_label, text_small, text_title,
+};
 
 const FONT_FAMILY: &str = "Google Sans Flex";
 const MONO_FAMILIES: [&str; 2] = ["Cascadia Code", "Consolas"];

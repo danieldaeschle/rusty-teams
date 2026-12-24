@@ -153,7 +153,7 @@ fn free_writing_offer(
         };
         div()
             .w_full()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .line_height(px(ASKED_LINE_HEIGHT))
             .text_color(theme::text_muted())
             .debug_selector(|| PROPOSAL_ASKED_TEXT.into())
@@ -558,7 +558,7 @@ pub fn render(
                     .w_full()
                     .truncate()
                     .text_ellipsis_start()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .line_height(px(16.))
                     .text_color(theme::text_muted())
                     .child(folder.to_owned())
@@ -590,7 +590,7 @@ pub fn render(
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(size),
             )
@@ -599,7 +599,7 @@ pub fn render(
         .id("proposal-draft")
         .w_full()
         .gap(px(CARD_GAP))
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |draft| draft.opacity(0.6))
         .children(subject)

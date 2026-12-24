@@ -879,7 +879,7 @@ impl Render for FunPicker {
                 h_flex()
                     .flex_none()
                     .gap(px(12.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .children(categories)
             }))

@@ -789,7 +789,7 @@ impl CalendarView {
                             })
                             .child(
                                 div()
-                                    .text_size(px(20.))
+                                    .text_size(theme::text_title())
                                     .line_height(px(24.))
                                     .text_color(number_color)
                                     .when(is_today, |number| {
@@ -799,7 +799,7 @@ impl CalendarView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(name_color)
                                     .truncate()
                                     .child(weekday_name(day.date.weekday(), WeekdayWidth::Full)),
@@ -833,7 +833,7 @@ impl CalendarView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(panel.color)
                             .child(panel.title.clone()),
@@ -844,7 +844,7 @@ impl CalendarView {
                                 .debug_selector(|| PEOPLE_LOADING_TAG.into())
                                 .flex_none()
                                 .px(px(6.))
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(tr("calendar.view.loading")),
                         )
@@ -985,7 +985,7 @@ impl CalendarView {
                                                                 .flex_1()
                                                                 .min_w_0()
                                                                 .px(px(6.))
-                                                                .text_size(px(12.))
+                                                                .text_size(theme::text_small())
                                                                 .truncate()
                                                                 .child(event_title(&event)),
                                                         )
@@ -1293,7 +1293,7 @@ impl CalendarView {
                             .pr(px(8.))
                             .flex()
                             .justify_end()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .when(hour > 0, |label| label.child(hour_label(hour, twelve_hour)))
                     }))),
@@ -1436,7 +1436,7 @@ fn loading_line(text: String) -> Div {
         .flex_none()
         .px(px(16.))
         .pb(px(6.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(div().min_w_0().truncate().child(text))
 }
@@ -1470,7 +1470,7 @@ fn failure_notice(message: String, button: Button) -> Div {
         .items_center()
         .rounded(px(6.))
         .bg(theme::red_tint())
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .text_color(theme::text())
         .child(div().flex_1().min_w_0().truncate().child(message))
         .child(button.xsmall().outline())

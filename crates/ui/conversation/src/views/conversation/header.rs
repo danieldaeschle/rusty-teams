@@ -427,7 +427,7 @@ impl ConversationView {
                             h_flex()
                                 .gap(px(4.))
                                 .items_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .when_some(subline_device_icon, |row, icon| {
                                     row.child(

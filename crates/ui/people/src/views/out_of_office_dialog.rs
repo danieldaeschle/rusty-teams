@@ -535,7 +535,7 @@ impl Render for OutOfOfficeForm {
                             .gap(px(SECTION_GAP))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(theme::text_label())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(tr("out_of_office.turn_on")),

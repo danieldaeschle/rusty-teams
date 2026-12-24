@@ -78,7 +78,7 @@ fn hint(text: String) -> AnyElement {
 
 fn warning(text: String) -> AnyElement {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::amber())
         .child(text)
         .into_any_element()

@@ -1097,7 +1097,7 @@ impl AgentsSettings {
                     div()
                         .px(px(12.))
                         .py(px(8.))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("agents.settings.session_folders_hint")),
                 ),

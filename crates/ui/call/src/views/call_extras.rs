@@ -147,7 +147,7 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
             .min_w_0()
             .truncate()
             .text_center()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(hsla(0., 0., 1., 0.72))
             .child(subject.to_owned())
     });

@@ -994,7 +994,7 @@ fn more_messages_row(frame: Stateful<Div>, query: &str) -> Stateful<Div> {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(theme::text())
             .child(StyledText::new(label + query).with_highlights(marks)),
     )
@@ -1009,7 +1009,7 @@ fn chip(id: ElementId, label: String, chosen: bool) -> Stateful<Div> {
         .items_center()
         .rounded_full()
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .when(chosen, |chip| {
             chip.bg(theme::accent()).text_color(theme::on_accent())
         })
@@ -1097,7 +1097,7 @@ impl Switcher {
             .px(px(12.))
             .gap(px(16.))
             .items_center()
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::text_muted());
         if self.highlighted.is_none() && !self.typed.is_empty() {
             footer.child(results_hint())
@@ -1133,7 +1133,7 @@ impl Switcher {
                 .w_full()
                 .truncate()
                 .text_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .line_height(px(16.))
                 .child(text)
         };

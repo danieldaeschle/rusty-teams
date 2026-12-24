@@ -335,7 +335,7 @@ impl Render for StatusMessageDialog {
                                         .items_center()
                                         .rounded(px(6.))
                                         .cursor_pointer()
-                                        .text_size(px(13.))
+                                        .text_size(theme::text_label())
                                         .text_color(theme::text())
                                         .hover(|row| row.bg(theme::popup_hover()))
                                         .focus(|row| row.bg(theme::popup_hover()))

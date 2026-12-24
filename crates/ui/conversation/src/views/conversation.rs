@@ -2141,7 +2141,7 @@ impl Render for ConversationView {
                                 .py_2()
                                 .gap(px(6.))
                                 .justify_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(icon(IconName::Loader, 12., theme::text_muted()))
                                 .child(tr("conversation.loading_older"))
@@ -2160,7 +2160,7 @@ impl Render for ConversationView {
                                 .py_2()
                                 .gap(px(6.))
                                 .justify_center()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(icon(IconName::Loader, 12., theme::text_muted()))
                                 .child(tr("conversation.loading_newer"))
@@ -2192,14 +2192,14 @@ impl Render for ConversationView {
                                 })
                                 .child(
                                     div()
-                                        .text_size(px(16.))
+                                        .text_size(theme::text_heading())
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme::text())
                                         .child(start.title.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(tr("conversation.beginning")),
                                 )

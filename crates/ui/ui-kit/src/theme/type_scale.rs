@@ -2,6 +2,9 @@
 
 use gpui_kit::{Pixels, px};
 
+/// `text_small` for a size that others are calculated from.
+pub const TEXT_SMALL: f32 = 12.;
+
 /// Timestamps, counters and other fine print.
 pub fn text_caption() -> Pixels {
     px(11.)
@@ -9,7 +12,7 @@ pub fn text_caption() -> Pixels {
 
 /// Secondary text and hints.
 pub fn text_small() -> Pixels {
-    px(12.)
+    px(TEXT_SMALL)
 }
 
 /// Controls, list rows and labels.

@@ -529,7 +529,7 @@ impl QuickViewPane {
                 .min_w_0()
                 .line_clamp(PREVIEW_LINES)
                 .text_ellipsis()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .line_height(relative(1.4))
                 .text_color(theme::text_soft())
                 .child(emoji_text(text))
@@ -612,7 +612,7 @@ impl QuickViewPane {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(emoji_text(row.place.clone())),
@@ -620,7 +620,7 @@ impl QuickViewPane {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .group_hover(group, |time| time.invisible())
                                     .child(row.time.clone()),
@@ -668,7 +668,7 @@ impl QuickViewPane {
                 div()
                     .max_w(px(320.))
                     .text_center()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .line_height(relative(1.45))
                     .text_color(theme::text_muted())
                     .child(tr("quick_view.saved_detail_empty")),
