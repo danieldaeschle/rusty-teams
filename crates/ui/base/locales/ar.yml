@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "التسجيل جاهز"
     transcript: "النص متاح"
     user_added: "تمت إضافة مستخدم"
+    bot_added: "تمت إضافة روبوت"
     user_joined: "انضم مستخدم"
 shortcuts:
   search: "البحث حسب الإجراء أو المفاتيح"

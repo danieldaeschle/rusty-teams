@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "Recording is ready"
     transcript: "Transcript is available"
     user_added: "User added"
+    bot_added: "Bot added"
     user_joined: "User joined"
 shortcuts:
   search: "Search by action or keys"

@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "Запис готовий"
     transcript: "Стенограма доступна"
     user_added: "Користувача додано"
+    bot_added: "Бота додано"
     user_joined: "Користувач приєднався"
 shortcuts:
   search: "Пошук за дією або клавішами"

@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "录制内容已就绪"
     transcript: "文字记录已可用"
     user_added: "已添加用户"
+    bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
   search: "按操作或按键搜索"

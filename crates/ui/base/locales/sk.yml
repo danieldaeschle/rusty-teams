@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "Nahrávanie je pripravené"
     transcript: "Prepis je k dispozícii"
     user_added: "Používateľ bol pridaný"
+    bot_added: "Bot bol pridaný"
     user_joined: "Používateľ sa pripojil"
 shortcuts:
   search: "Hľadať podľa akcie alebo klávesov"

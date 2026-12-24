@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "Bản ghi đã sẵn sàng"
     transcript: "Đã có bản chép lời"
     user_added: "Đã thêm người dùng"
+    bot_added: "Đã thêm bot"
     user_joined: "Người dùng đã tham gia"
 shortcuts:
   search: "Tìm theo thao tác hoặc phím"

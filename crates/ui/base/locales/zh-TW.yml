@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "錄製內容已就緒"
     transcript: "已可檢視逐字稿"
     user_added: "已新增使用者"
+    bot_added: "已新增 Bot"
     user_joined: "使用者已加入"
 shortcuts:
   search: "依動作或按鍵搜尋"

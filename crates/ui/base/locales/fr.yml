@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "L'enregistrement est prêt"
     transcript: "La transcription est disponible"
     user_added: "Utilisateur ajouté"
+    bot_added: "Bot ajouté"
     user_joined: "Un utilisateur a rejoint"
 shortcuts:
   search: "Rechercher une action ou des touches"

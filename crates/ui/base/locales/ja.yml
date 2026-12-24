@@ -1433,6 +1433,7 @@ sidebar:
     recording_ready: "レコーディングの準備ができました"
     transcript: "トランスクリプトを利用できます"
     user_added: "ユーザーが追加されました"
+    bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
   search: "操作またはキーで検索"

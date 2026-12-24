@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: "녹화 가능"
     transcript: "대화 기록 제공"
     user_added: "사용자 추가됨"
+    bot_added: "봇 추가됨"
     user_joined: "사용자가 참여함"
 shortcuts:
   search: "동작 또는 키로 검색"

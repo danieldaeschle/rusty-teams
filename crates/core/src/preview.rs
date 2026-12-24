@@ -63,13 +63,19 @@ pub const RECORDING_READY_PREVIEW: &str = "Recording is ready";
 pub const TRANSCRIPT_PREVIEW: &str = "Transcript is available";
 pub const USER_ADDED_PREVIEW: &str = "User added";
 pub const USER_JOINED_PREVIEW: &str = "User joined";
-const EVENT_PREVIEWS: [&str; 6] = [
+pub const BOT_ADDED_PREVIEW: &str = "Bot added";
+pub const MEETING_STARTED_PREVIEW: &str = "Meeting started";
+pub const MEETING_ENDED_PREVIEW: &str = "Meeting ended";
+const EVENT_PREVIEWS: [&str; 9] = [
     RECORDING_STARTED_PREVIEW,
     RECORDING_STOPPED_PREVIEW,
     RECORDING_READY_PREVIEW,
     TRANSCRIPT_PREVIEW,
     USER_ADDED_PREVIEW,
     USER_JOINED_PREVIEW,
+    BOT_ADDED_PREVIEW,
+    MEETING_STARTED_PREVIEW,
+    MEETING_ENDED_PREVIEW,
 ];
 
 const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
@@ -78,6 +84,7 @@ const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
 const MEMBERS_ADDED_TYPE: &str = "#microsoft.graph.membersAddedEventMessageDetail";
 const MEMBERS_JOINED_TYPE: &str = "#microsoft.graph.membersJoinedEventMessageDetail";
+const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
 
 #[derive(Default)]
 struct BodyParts {
@@ -432,12 +439,15 @@ fn system_event_preview(detail: &Value) -> Option<&'static str> {
             RosterEvent::from_graph(detail, None)
                 .map_or(USER_ADDED_PREVIEW, |roster| added_preview(&roster)),
         ),
-        _ => None,
+        APP_INSTALLED_TYPE => Some(BOT_ADDED_PREVIEW),
+        _ => CallEvent::from_graph(detail).and_then(|event| call_preview(&event)),
     }
 }
 
-fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
-    match phase {
+fn call_preview(event: &CallEvent) -> Option<&'static str> {
+    match event.phase {
+        CallPhase::Started if event.huddle => Some(MEETING_STARTED_PREVIEW),
+        CallPhase::Ended if event.huddle => Some(MEETING_ENDED_PREVIEW),
         CallPhase::RecordingStarted => Some(RECORDING_STARTED_PREVIEW),
         CallPhase::RecordingStopped => Some(RECORDING_STOPPED_PREVIEW),
         CallPhase::RecordingSaved => Some(RECORDING_READY_PREVIEW),
@@ -446,14 +456,15 @@ fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
     }
 }
 
-/// Teams leaves call start and end out of the chat list line; recordings and transcripts stay in it.
+/// Teams leaves call start and end out of the chat list line; recordings, transcripts and the
+/// audio meetings of a group chat (huddles) stay in it.
 pub(crate) fn keeps_previous_line(record: &MessageRecord) -> bool {
-    call_event(record).is_some_and(|event| event.phase.is_call())
+    call_event(record).is_some_and(|event| event.phase.is_call() && !event.huddle)
 }
 
 /// Teams keeps a chat in place when someone leaves it or it is renamed; only being added moves it.
 pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
-    roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
+    roster_event(record).is_none_or(|roster| puts_in_the_list(roster.change))
 }
 
 /// [`moves_the_chat`] for the last message the chat listing names.
@@ -462,7 +473,11 @@ pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
         .event_detail
         .as_ref()
         .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
-        .is_none_or(|roster| roster.change == RosterChange::Added)
+        .is_none_or(|roster| puts_in_the_list(roster.change))
+}
+
+fn puts_in_the_list(change: RosterChange) -> bool {
+    matches!(change, RosterChange::Added | RosterChange::AppAdded)
 }
 
 /// The line of an "added" event: someone who added only themselves joined the chat. The chat
@@ -499,7 +514,7 @@ impl OwnedPreview {
         let detail = message.event_detail.as_ref().filter(|_| !regular);
         let call = detail
             .and_then(CallEvent::from_graph)
-            .is_some_and(|event| event.phase.is_call());
+            .is_some_and(|event| event.phase.is_call() && !event.huddle);
         // The same body and attachments the stored message gets, so the list line matches the opened chat.
         let html = (regular && !deleted).then(|| crate::mapping::body_html(message));
         let text = if deleted {
@@ -544,9 +559,13 @@ impl OwnedPreview {
         let text = if record.deleted {
             None
         } else if let Some(event) = &event {
-            call_phase_preview(event.phase).map(str::to_owned)
+            call_preview(event).map(str::to_owned)
         } else if let Some(roster) = &roster {
-            (roster.change == RosterChange::Added).then(|| added_preview(roster).to_owned())
+            match roster.change {
+                RosterChange::Added => Some(added_preview(roster).to_owned()),
+                RosterChange::AppAdded => Some(BOT_ADDED_PREVIEW.to_owned()),
+                _ => None,
+            }
         } else {
             message_preview(&record.body_html, &attachments(record))
         };
@@ -557,7 +576,7 @@ impl OwnedPreview {
             sender_name: record.sender_name.clone().filter(|_| sender),
             deleted: record.deleted,
             system: !sender,
-            call: event.is_some_and(|event| event.phase.is_call()),
+            call: event.is_some_and(|event| event.phase.is_call() && !event.huddle),
         }
     }
 
@@ -601,6 +620,44 @@ mod tests {
         assert!(!moves_the_chat(&roster("Left")));
         assert!(!moves_the_chat(&roster("Removed")));
         assert!(moves_the_chat(&MessageRecord::default()));
+    }
+
+    #[test]
+    fn huddles_and_new_bots_are_lines_of_the_chat_list() {
+        let line = |message_type: &str, content: &str| {
+            let message = crate::native::graph_message(
+                "19:a@thread.v2",
+                &serde_json::json!({
+                    "id": "1794474789021",
+                    "messagetype": message_type,
+                    "content": content,
+                    "from": "https://x/contacts/8:orgid:ann",
+                    "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+                }),
+            )
+            .unwrap();
+            let listed = OwnedPreview::from_graph(&message);
+            // The chat itself has no row for a new bot, so only the listing names it.
+            if let Some(record) = crate::mapping::message_record("c", &message) {
+                assert_eq!(listed.text, OwnedPreview::from_record(&record).text);
+            }
+            assert_eq!(listed.keeps_stored_line(), listed.text.is_none());
+            listed.text
+        };
+        let call = |rest: &str| {
+            line(
+                "Event/Call",
+                &format!("{rest}<partlist></partlist><callId>c</callId>"),
+            )
+        };
+        let huddle = r#"<call conversationType="huddleGroupCall"/>"#;
+        assert_eq!(call(huddle).as_deref(), Some(MEETING_STARTED_PREVIEW));
+        let ended = format!("<ended/>{huddle}");
+        assert_eq!(call(&ended).as_deref(), Some(MEETING_ENDED_PREVIEW));
+        assert_eq!(call("<ended/>"), None);
+        let bot = "<addmember><initiator>8:orgid:ann</initiator><target>28:b</target></addmember>";
+        let added = line("ThreadActivity/AddMember", bot);
+        assert_eq!(added.as_deref(), Some(BOT_ADDED_PREVIEW));
     }
 
     #[test]

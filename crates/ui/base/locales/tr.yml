@@ -1562,6 +1562,7 @@ sidebar:
     recording_ready: Kayıt hazır
     transcript: Döküm kullanılabilir
     user_added: Kullanıcı eklendi
+    bot_added: "Bot eklendi"
     user_joined: Kullanıcı katıldı
 shortcuts:
   search: Eylem veya tuşlarla ara
