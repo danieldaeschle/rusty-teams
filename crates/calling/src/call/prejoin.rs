@@ -186,7 +186,7 @@ impl PreviewRoster {
                 CallEvent::ConversationEnd(body) => {
                     return PreviewEnd::of("conversation ended", &body);
                 }
-                CallEvent::End(body) => return PreviewEnd::of("call ended", &body),
+                CallEvent::End(_) => return PreviewEnd::of("call ended", &Value::Null),
                 CallEvent::Rejection(body) => return PreviewEnd::of("rejected", &body),
                 _ => {}
             }
