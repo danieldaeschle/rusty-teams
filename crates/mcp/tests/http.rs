@@ -1161,6 +1161,39 @@ async fn read_messages_respects_scope_and_paging() {
     assert!(is_error);
     assert_eq!(unknown, text);
 
+    let (is_error, selected_dm) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_other@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(selected_dm, text);
+
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    });
+    let (is_error, uncached_dm) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_other@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(!is_error, "{uncached_dm}");
+    let uncached_dm: Value = serde_json::from_str(&uncached_dm).unwrap();
+    assert_eq!(uncached_dm["messages"], json!([]));
+
+    let (is_error, uncached_group) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:nope@thread.v2"}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(uncached_group, text);
+
     let (is_error, body) = call(
         &client,
         "read_messages",

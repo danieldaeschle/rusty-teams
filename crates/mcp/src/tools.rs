@@ -533,7 +533,24 @@ impl TeamsTools {
             ),
         ])?;
         let store = self.store()?;
-        let kind = self.readable_kind(&store, &params.conversation_id)?;
+        let kind = match self.readable_kind(&store, &params.conversation_id) {
+            Ok(kind) => kind,
+            Err(err) => {
+                let policy = self.hub.policy();
+                if conversation_kind(&store, &params.conversation_id)?.is_none()
+                    && is_one_on_one_chat_id(&params.conversation_id)
+                    && policy.can_read(ConversationKind::Chat, &params.conversation_id)
+                {
+                    let _ = self
+                        .source
+                        .refresh_recent(vec![params.conversation_id.clone()])
+                        .await;
+                    ConversationKind::Chat
+                } else {
+                    return Err(err);
+                }
+            }
+        };
         let my_user_id = self.source.me_id();
         let limit = params
             .limit
@@ -2627,6 +2644,12 @@ fn start_of_today() -> DateTime<Utc> {
         .date_naive()
         .and_time(chrono::NaiveTime::MIN)
         .and_utc()
+}
+
+pub(crate) fn is_one_on_one_chat_id(conversation_id: &str) -> bool {
+    conversation_id.starts_with("19:")
+        && conversation_id.ends_with("@unq.gbl.spaces")
+        && conversation_id.contains('_')
 }
 
 pub(crate) fn conversation_kind(
