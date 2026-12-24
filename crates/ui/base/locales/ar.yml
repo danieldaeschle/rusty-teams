@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} غير متصل. يتم استخدام %{detail2}."
     stop_reason_macos: "أوقف macOS الالتقاط"
     stop_reason_system: "أوقف النظام الالتقاط"
+    stop_reason_no_picture: "لم يقدّم النظام أي صورة"
   page:
     title: المكالمات
     history: السجل
@@ -2259,6 +2260,7 @@ state:
   replies:
     count_one: "%{count} رد"
     count_other: "%{count} ردود"
+    last_reply: "آخر رد %{time}"
     from_one: "%{count} رد من %{people}"
     from_other: "%{count} ردود من %{people}"
     two: "%{first} و%{second}"

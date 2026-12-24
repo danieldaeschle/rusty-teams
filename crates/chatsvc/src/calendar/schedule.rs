@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
@@ -354,6 +356,9 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
 /// Teams opens and closes the join block of a meeting body with a line of underscores.
 const JOIN_BLOCK_MARKER: &str = "________________";
 
+/// Long enough to be Teams' line and not a separator of the organizer.
+const LONG_LINE: &str = "________________________________";
+
 /// Parts of every Teams link, also inside a Safe Links address and in the government clouds.
 const TEAMS_HOSTS: [&str; 3] = [
     "teams.microsoft.",
@@ -363,6 +368,9 @@ const TEAMS_HOSTS: [&str; 3] = [
 
 /// What sets a join link apart from links to a chat or to the meeting options.
 const JOIN_PATHS: [&str; 3] = ["meetup-join", "/meet/", "%2fmeet%2f"];
+
+/// Part of the long join links, which people don't write into an agenda.
+const FULL_JOIN_PATH: &str = "/meetup-join/";
 
 /// The Teams join links in `html` in order, each from its host on, with the host's position.
 fn join_links(html: &str) -> Vec<(usize, &str)> {
@@ -412,12 +420,38 @@ pub fn split_event_body(html: &str) -> (String, Option<String>) {
         return (html_to_text(&html[..start]), Some(html[start..].to_owned()));
     }
     match unmarked_block(html) {
-        Some(block) => {
-            let line = JOIN_BLOCK_MARKER.repeat(2);
-            (String::new(), Some(format!("<div>{line}</div>{block}")))
-        }
+        Some(block) => (
+            String::new(),
+            Some(format!("<div>{LONG_LINE}</div>{block}")),
+        ),
         None => (text, None),
     }
+}
+
+/// The organizer's own text of an event body for another meeting, which gets its own join link.
+pub fn reusable_event_text(html: &str) -> String {
+    let (text, join_information) = split_event_body(html);
+    if join_information.is_some() && !text.is_empty() {
+        return text;
+    }
+    if let Some(start) = later_block_start(html) {
+        return html_to_text(&html[..start]);
+    }
+    if join_information.is_some() {
+        return String::new();
+    }
+    let own_lines: Vec<&str> = text
+        .lines()
+        .take_while(|line| !line.contains(LONG_LINE) && !line.contains(FULL_JOIN_PATH))
+        .collect();
+    own_lines.join("\n").trim_end().to_owned()
+}
+
+/// Where the join block starts when the organizer's text has join links of its own.
+fn later_block_start(html: &str) -> Option<usize> {
+    join_links(html)
+        .into_iter()
+        .find_map(|(host, _)| marked_block_start(html, host))
 }
 
 /// The content of a body that is only Teams' join block. Without own text Teams leaves out the
@@ -468,6 +502,11 @@ fn ends_with_only(html: &str, block: Option<usize>, link: &str) -> bool {
 /// organizer's own text.
 fn join_block_start(html: &str) -> Option<usize> {
     let (host, _) = *join_links(html).first()?;
+    marked_block_start(html, host)
+}
+
+/// Where the last line of underscores before the join link at `host` starts.
+fn marked_block_start(html: &str, host: usize) -> Option<usize> {
     let line_end = html[..host].rfind(JOIN_BLOCK_MARKER)? + JOIN_BLOCK_MARKER.len();
     let marker = html[..line_end].trim_end_matches('_').len();
     let own_element = html[..marker]
@@ -485,17 +524,43 @@ fn split_bare_join_link(text: &str) -> Option<(&str, &str)> {
     is_join_link.then(|| (own.trim_end(), link))
 }
 
-fn html_to_text(html: &str) -> String {
-    let without_head = match (html.find("<head"), html.find("</head>")) {
-        (Some(start), Some(end)) if start < end => {
-            format!("{}{}", &html[..start], &html[end + "</head>".len()..])
+/// The elements that stand on lines of their own.
+const LINE_TAGS: [&str; 10] = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"];
+
+/// The first `open` in `html` up to and with its `close`.
+fn enclosed_part(html: &str, open: &str, close: &str) -> Option<Range<usize>> {
+    let start = html.find(open)?;
+    let end = start + html[start..].find(close)? + close.len();
+    Some(start..end)
+}
+
+/// `html` without its head, styles and comments, which are never shown.
+fn without_hidden_parts(html: &str) -> String {
+    let mut shown = html.to_owned();
+    for (open, close) in [
+        ("<head", "</head>"),
+        ("<style", "</style>"),
+        ("<!--", "-->"),
+    ] {
+        while let Some(part) = enclosed_part(&shown, open, close) {
+            shown.replace_range(part, "");
         }
-        _ => html.to_owned(),
-    };
-    let mut text = String::with_capacity(without_head.len());
+    }
+    shown
+}
+
+fn has_open_line(text: &str) -> bool {
+    text.rsplit('\n')
+        .next()
+        .is_some_and(|line| !line.trim().is_empty())
+}
+
+fn html_to_text(html: &str) -> String {
+    let shown = without_hidden_parts(html);
+    let mut text = String::with_capacity(shown.len());
     let mut tag = String::new();
     let mut in_tag = false;
-    for character in without_head.chars() {
+    for character in shown.chars() {
         match character {
             '<' => {
                 in_tag = true;
@@ -510,8 +575,12 @@ fn html_to_text(html: &str) -> String {
                     .unwrap_or("")
                     .to_ascii_lowercase();
                 let closing = tag.starts_with('/');
-                if name == "br" || (closing && matches!(name.as_str(), "p" | "div" | "li")) {
+                let own_line = LINE_TAGS.contains(&name.as_str());
+                let cell_end = closing && matches!(name.as_str(), "td" | "th");
+                if name == "br" || (own_line && (closing || has_open_line(&text))) {
                     text.push('\n');
+                } else if cell_end && !text.ends_with(char::is_whitespace) {
+                    text.push(' ');
                 }
             }
             _ if in_tag => tag.push(character),
@@ -1969,6 +2038,74 @@ mod tests {
         let unclear =
             BLOCK_ONLY_BODY.replace("Microsoft Teams meeting", "Own<br>Microsoft Teams meeting");
         assert_eq!(split_event_body(&unclear).1, None);
+    }
+
+    #[test]
+    fn a_copy_keeps_the_agenda_and_nothing_of_the_old_meeting() {
+        let link = "https://teams.microsoft.com/meet/1?p=x";
+        let block = format!(
+            "<div>{LONG_LINE}</div><a href=\"{link}\">Join</a><br>Passcode: x<div>{LONG_LINE}</div>"
+        );
+        let filtered_block = block.replace("teams.microsoft.com", "filter.example");
+        let parts = "<div>Agenda<br>________________<br>Notes</div>";
+        let parts_text = "Agenda\n________________\nNotes";
+        for (html, copied) in [
+            (BLOCK_ONLY_BODY.to_owned(), ""),
+            (block.clone(), ""),
+            (format!("<p>Agenda</p>{block}"), "Agenda"),
+            (format!("{parts}{block}"), parts_text),
+            (format!("{parts}{filtered_block}"), parts_text),
+            (format!("{parts}{link}"), parts_text),
+            (parts.to_owned(), parts_text),
+            (
+                "<p>Agenda</p>Join: https://teams.example/meetup-join/1".to_owned(),
+                "Agenda",
+            ),
+        ] {
+            assert_eq!(reusable_event_text(&html), copied, "{html}");
+        }
+    }
+
+    #[test]
+    fn a_copy_keeps_the_link_of_another_meeting_in_the_agenda() {
+        let agenda = "<p>First https://teams.microsoft.com/meet/2</p><p>Then us</p>";
+        let block = format!(
+            "<div>{LONG_LINE}</div><a href=\"https://teams.microsoft.com/meet/1\">Join</a>\
+             <a href=\"https://teams.microsoft.com/meetingOptions/?x=1\">Options</a>"
+        );
+        for html in [agenda.to_owned(), format!("{agenda}{block}")] {
+            assert_eq!(
+                reusable_event_text(&html),
+                "First https://teams.microsoft.com/meet/2\nThen us"
+            );
+        }
+    }
+
+    #[test]
+    fn blocks_rows_and_headings_are_lines_and_hidden_parts_are_not_text() {
+        for (html, text) in [
+            (
+                "<head><title>Old</title></head><style>p { color: red }</style><header>Top</header><!-- <p>note</p> --><p>End</p>",
+                "Top\nEnd",
+            ),
+            (
+                "<h1>Agenda &amp; goals</h1>One<h4>Two</h4>Three",
+                "Agenda & goals\nOne\nTwo\nThree",
+            ),
+            (
+                "<table><tr><th>What</th><th>When</th></tr><tr><td>First</td><td>9:00</td></tr></table>",
+                "What When\nFirst 9:00",
+            ),
+            (
+                "<tr><td><p>First</p></td><td><p>9:00</p></td></tr>",
+                "First\n9:00",
+            ),
+            ("<ul><li>First<ul><li>Sub</li></ul></li></ul>", "First\nSub"),
+            ("Agenda<div>Notes</div>", "Agenda\nNotes"),
+            ("<div><p>One</p><p><br></p><p>Two</p></div>", "One\n\nTwo"),
+        ] {
+            assert_eq!(split_event_body(html), (text.to_owned(), None));
+        }
     }
 
     #[test]

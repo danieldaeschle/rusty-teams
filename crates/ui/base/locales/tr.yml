@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} bağlantısı kesildi. %{detail2} kullanılıyor."
     stop_reason_macos: macOS yakalamayı durdurdu
     stop_reason_system: sistem yakalamayı durdurdu
+    stop_reason_no_picture: "sistem görüntü sağlamadı"
   page:
     title: Aramalar
     history: Geçmiş
@@ -2259,6 +2260,7 @@ state:
   replies:
     count_one: "%{count} yanıt"
     count_other: "%{count} yanıt"
+    last_reply: "Son yanıt %{time}"
     from_one: "%{people} kişisinden %{count} yanıt"
     from_other: "%{people} kişilerinden %{count} yanıt"
     two: "%{first} ve %{second}"

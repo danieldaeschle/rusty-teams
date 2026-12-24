@@ -78,8 +78,8 @@ pub use calendar::{
     ScheduleItem, ShowAs, all_day_zone, apply_event_details, apply_event_schedule,
     event_update_body, join_info_text, meet_now_join_url, merge_calendar_events,
     missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
-    parse_calendar_events, parse_created_event, parse_graph_events, same_meeting, split_event_body,
-    strip_html, truncate_preview,
+    parse_calendar_events, parse_created_event, parse_graph_events, reusable_event_text,
+    same_meeting, split_event_body, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{

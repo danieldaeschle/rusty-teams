@@ -77,6 +77,7 @@ pub enum SwitcherEvent {
     PickPerson { user_id: String },
     FindInConversation,
     ShowResults { query: String, tab: SearchTab },
+    ShowMessagesFrom { user_id: String, name: String },
     OpenLink(String),
     Close,
 }
@@ -993,10 +994,31 @@ fn more_messages_row(frame: Stateful<Div>, query: &str) -> Stateful<Div> {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(theme::text())
             .child(StyledText::new(label + query).with_highlights(marks)),
     )
+}
+
+fn chip(id: ElementId, label: String, chosen: bool) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .h(px(26.))
+        .px(px(12.))
+        .flex_none()
+        .items_center()
+        .rounded_full()
+        .cursor_pointer()
+        .text_size(theme::text_small())
+        .when(chosen, |chip| {
+            chip.bg(theme::accent()).text_color(theme::on_accent())
+        })
+        .when(!chosen, |chip| {
+            chip.bg(theme::surface_raised())
+                .text_color(theme::text_soft())
+                .hover(|chip| chip.bg(theme::border_strong()))
+        })
+        .child(div().truncate().child(label))
 }
 
 fn hint(before: String, key: String, after: String) -> Div {
@@ -1032,28 +1054,40 @@ impl Switcher {
             .px(px(12.))
             .pb(px(6.))
             .gap(px(6.))
+            .children(self.typed_person().map(|(user_id, name)| {
+                let label = format!("from:{name}");
+                chip("switcher-chip-from".into(), label, false)
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SwitcherEvent::ShowMessagesFrom {
+                            user_id: user_id.clone(),
+                            name: name.clone(),
+                        })
+                    }))
+            }))
             .children(CHIPS.map(|tab| {
-                let chosen = self.chosen_tab == Some(tab);
-                h_flex()
-                    .id(ElementId::Name(format!("switcher-chip-{tab:?}").into()))
-                    .h(px(26.))
-                    .px(px(12.))
-                    .flex_none()
-                    .items_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_size(px(12.))
-                    .when(chosen, |chip| {
-                        chip.bg(theme::accent()).text_color(theme::on_accent())
-                    })
-                    .when(!chosen, |chip| {
-                        chip.bg(theme::surface_raised())
-                            .text_color(theme::text_soft())
-                            .hover(|chip| chip.bg(theme::border_strong()))
-                    })
-                    .child(tab.label())
+                let id = ElementId::Name(format!("switcher-chip-{tab:?}").into());
+                chip(id, tab.label(), self.chosen_tab == Some(tab))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_tab(tab, cx)))
             }))
+    }
+
+    /// The first person among the top results, once their name is being typed.
+    fn typed_person(&self) -> Option<(String, String)> {
+        if self.query.is_empty() {
+            return None;
+        }
+        let top = self.rows.iter().filter(|entry| entry.group == Group::Top);
+        let mut people = top.filter_map(|entry| match &entry.row {
+            Row::Person(person) => Some((person.user_id.clone(), person.name.clone())),
+            Row::Conversation(candidate) => {
+                let user_id = self.people_index.partner(&candidate.selection)?;
+                Some((user_id.to_owned(), candidate.title.clone()))
+            }
+            _ => None,
+        });
+        people.next()
     }
 
     fn footer(&self) -> Div {
@@ -1063,7 +1097,7 @@ impl Switcher {
             .px(px(12.))
             .gap(px(16.))
             .items_center()
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::text_muted());
         if self.highlighted.is_none() && !self.typed.is_empty() {
             footer.child(results_hint())
@@ -1099,7 +1133,7 @@ impl Switcher {
                 .w_full()
                 .truncate()
                 .text_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .line_height(px(16.))
                 .child(text)
         };

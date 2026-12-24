@@ -27,7 +27,7 @@ pub fn group_header(label: String) -> AnyElement {
         .px(px(ROW_INSET + ROW_PADDING))
         .pt(px(10.))
         .pb(px(4.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(label)
@@ -57,7 +57,7 @@ pub fn row_frame(row: &Row, index: usize, highlighted: bool) -> Stateful<Div> {
 pub fn row_title(title: String) -> Div {
     div()
         .truncate()
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .text_color(theme::text())
         .child(title)
 }
@@ -71,7 +71,7 @@ pub fn row_text(title: String, subtitle: String) -> Div {
             column.child(
                 div()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(subtitle),
             )
@@ -171,7 +171,7 @@ pub fn message_row(
                     div()
                         .line_clamp(2)
                         .text_ellipsis()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_soft())
                         .child(message_text(message)),
                 )
@@ -186,7 +186,7 @@ pub fn message_row(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(message.conversation.clone()),
                         ),
@@ -196,7 +196,7 @@ pub fn message_row(
             div()
                 .flex_none()
                 .pt(px(2.))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(message.date.clone()),
         )
