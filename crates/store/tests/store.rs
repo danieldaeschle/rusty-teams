@@ -3,8 +3,9 @@ use rusqlite::Connection;
 use store::{
     AvatarRecord, ChannelLayoutRecord, ChannelMentions, ChannelNotificationLevel,
     ChannelNotifications, ChannelReadState, ChannelRecord, ChannelTabRecord, ChatPreview,
-    ChatRecord, FolderRecord, MemberRecord, MessageImportance, MessageRecord, ReadHorizonRecord,
-    RecentScope, Store, SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME,
+    ChatRecord, FolderRecord, MemberRecord, MessageImportance, MessageRecord, MessageScope,
+    ReadHorizonRecord, RecentScope, Store, SyncState, TeamLayoutRecord, TeamRecord, TeamRights,
+    UNKNOWN_USER_NAME,
 };
 
 #[test]
@@ -1612,6 +1613,38 @@ fn a_better_match_comes_first_and_a_newer_one_wins_between_equals() {
 }
 
 #[test]
+fn messages_sent_in_a_time_are_found_behind_newer_ones() {
+    let store = search_store();
+    let message_ids = ["day-1", "day-2", "day-3", "day-4"];
+    let day = |day| chrono::Utc.with_ymd_and_hms(2026, 3, day, 0, 0, 0).unwrap();
+    let messages = (1..).zip(message_ids).map(|(number, id)| MessageRecord {
+        created_at: day(number),
+        sender_id: Some("ada".to_owned()),
+        ..html_message("c1", id, 1, "Ada Example", "budget")
+    });
+    store
+        .upsert_messages(&messages.collect::<Vec<_>>())
+        .unwrap();
+    let sent = Some(day(2)..day(4));
+    for (limit, expected) in [(1, &["day-3"][..]), (10, &["day-3", "day-2"][..])] {
+        for user_id in [None, Some("ada")] {
+            let sent = sent.clone();
+            let best = store.best_messages_within("budget", MessageScope { user_id, sent }, limit);
+            assert_eq!(ids_of(&best.unwrap()), expected);
+        }
+        let from_ada = store.messages_from("ada", sent.clone(), limit);
+        assert_eq!(ids_of(&from_ada.unwrap()), expected);
+        for conversation in [None, Some("c1")] {
+            let newest = store.search_messages_sent("budget", conversation, sent.clone(), limit);
+            assert_eq!(ids_of(&newest.unwrap()), expected);
+        }
+    }
+    let elsewhere = store.search_messages_sent("budget", Some("c2"), sent, 10);
+    assert!(elsewhere.unwrap().is_empty());
+    assert_eq!(store.best_messages("budget", 10).unwrap().len(), 4);
+}
+
+#[test]
 fn a_language_named_by_one_letter_finds_only_its_messages() {
     let store = search_store();
     let bodies = ["C# guide", "learn C++", "plan C", "coffee", "guide"];
@@ -1678,12 +1711,13 @@ fn messages_from_a_person_are_theirs_alone_newest_first() {
             deleted,
         ])
         .unwrap();
-    let hits = store.messages_from("ada", 10).unwrap();
+    let hits = store.messages_from("ada", None, 10).unwrap();
     assert_eq!(ids_of(&hits), ["new", "old"]);
     assert_eq!(hits[1].snippet, "The plan is ready");
     assert!(hits[0].snippet.len() < 500, "a preview, not the whole text");
-    assert_eq!(ids_of(&store.messages_from("ada", 1).unwrap()), ["new"]);
-    assert!(store.messages_from("nobody", 10).unwrap().is_empty());
+    let newest = store.messages_from("ada", None, 1).unwrap();
+    assert_eq!(ids_of(&newest), ["new"]);
+    assert!(store.messages_from("nobody", None, 10).unwrap().is_empty());
 }
 
 #[test]
@@ -1703,7 +1737,13 @@ fn the_best_messages_from_a_person_ignore_all_others_before_the_limit() {
             sent("current", 2, "ada", "Ada Example"),
         ])
         .unwrap();
-    let from_ada = |query, limit| store.best_messages_from("ada", query, limit).unwrap();
+    let from_ada = |query, limit| {
+        let scope = MessageScope {
+            user_id: Some("ada"),
+            sent: None,
+        };
+        store.best_messages_within(query, scope, limit).unwrap()
+    };
     assert_eq!(ids_of(&from_ada("budget", 10)), ["current", "renamed"]);
     assert_eq!(ids_of(&from_ada("budget", 1)), ["current"]);
     assert!(from_ada("plan", 10).is_empty());

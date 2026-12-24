@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Усі"
   channel: "Канал"
+  clear: "Очистити"
   clear_all: "Очистити все"
+  from_day: "Від"
   hide_apps: "Приховати програми та боти"
   in: "У"
   messages: "Повідомлення"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Більше користувачів"
   no_results: "Не вдалося знайти результати за запитом «%{term}»"
   person: "Особа"
+  select_date: "Виберіть дату"
+  to_day: "До"
   type: "Тип"
 settings:
   search:

@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "Všetko"
   channel: "Kanál"
+  clear: "Vymazať"
   clear_all: "Vymazať všetko"
+  from_day: "Od"
   hide_apps: "Skryť aplikácie a boty"
   in: "V"
   messages: "Správy"
@@ -62,6 +64,8 @@ search_page:
   more_people: "Ďalší ľudia"
   no_results: "Nenašli sme žiadne výsledky pre výraz %{term}"
   person: "Osoba"
+  select_date: "Vyberte dátum"
+  to_day: "Do"
   type: "Typ"
 settings:
   search:
