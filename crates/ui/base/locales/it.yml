@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Ingrandisci
   zoom_out: Riduci
   full_screen: Attiva modalità a tutto schermo
+  exit_full_screen: Disattiva modalità a tutto schermo
   close: Chiudi
   bring_all_to_front: Porta tutto in primo piano
   help: "Guida di %{app}"

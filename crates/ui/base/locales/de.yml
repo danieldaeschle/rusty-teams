@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Vergrössern
   zoom_out: Verkleinern
   full_screen: Vollbildmodus aktivieren
+  exit_full_screen: Vollbildmodus deaktivieren
   close: Schliessen
   bring_all_to_front: Alle nach vorne bringen
   help: "%{app}-Hilfe"

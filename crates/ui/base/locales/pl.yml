@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Powiększ
   zoom_out: Pomniejsz
   full_screen: Pełny ekran
+  exit_full_screen: Opuść pełny ekran
   close: Zamknij
   bring_all_to_front: Przenieś wszystko na wierzch
   help: "%{app} - pomoc"

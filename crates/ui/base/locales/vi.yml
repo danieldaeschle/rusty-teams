@@ -541,6 +541,7 @@ app_menu:
   zoom_in: "Phóng to"
   zoom_out: "Thu nhỏ"
   full_screen: "Vào chế độ toàn màn hình"
+  exit_full_screen: "Thoát khỏi chế độ toàn màn hình"
   close: "Đóng"
   bring_all_to_front: "Đưa tất cả lên phía trước"
   help: "Trợ giúp %{app}"

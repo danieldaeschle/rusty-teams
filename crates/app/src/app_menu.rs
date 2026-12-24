@@ -9,13 +9,20 @@
 //! macOS windows menu (window list, tiling items). The items macOS adds itself (Dictation,
 //! Emoji, Help search) do not follow the UI language: the bundle has no localizations.
 
+use std::ptr::NonNull;
+
 use app_base::APP_NAME;
 use app_base::ui_locale::{tr, tr_with};
+use block2::RcBlock;
 use gpui_kit::component::input::{Copy, Cut, Delete, Paste, Redo, SelectAll, Undo};
 use gpui_kit::*;
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSApplication;
-use objc2_foundation::NSString;
+use objc2::rc::Retained;
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuDidBeginTrackingNotification, NSWindowStyleMask};
+use objc2_foundation::{
+    NSDictionary, NSNotification, NSNotificationCenter, NSNumber, NSString, NSUserDefaults,
+    ns_string,
+};
 
 use crate::active_locale::ActiveLocale;
 use crate::app_state::AppState;
@@ -63,6 +70,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-+", ZoomIn, Some("!Composer")),
         KeyBinding::new("cmd--", ZoomOut, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("fn-f", ToggleFullScreen, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
     ]);
@@ -91,6 +99,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     cx.set_global(MenuState(state));
     set_menus(cx);
     cx.observe_global::<ActiveLocale>(set_menus).detach();
+    name_full_screen_item_when_menus_open();
 }
 
 /// Full screen, Minimize, Zoom and Bring All to Front act on the windows themselves.
@@ -105,6 +114,55 @@ fn register_window_actions(cx: &mut App) {
     cx.on_action(|_: &BringAllToFront, cx| bring_all_to_front(cx));
 }
 
+/// macOS adds its own "Enter Full Screen" to the View menu because it does not recognize ours.
+/// It reads this setting while the app starts.
+pub fn keep_one_full_screen_item() {
+    let key = ns_string!("NSFullScreenMenuItemEverywhere");
+    let off = NSNumber::new_bool(false);
+    let defaults = NSDictionary::from_slices(&[key], &[off.as_ref()]);
+    // SAFETY: the value is a number, which this key expects.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
+
+fn name_full_screen_item_when_menus_open() {
+    let on_open = RcBlock::new(|_: NonNull<NSNotification>| name_full_screen_item());
+    // SAFETY: AppKit posts this on the main thread, where the block runs right away.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSMenuDidBeginTrackingNotification),
+            None,
+            None,
+            &on_open,
+        );
+    }
+}
+
+/// "Exit Full Screen" while the window in front is in full screen, as in other Mac apps.
+fn name_full_screen_item() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let enter = NSString::from_str(&tr("app_menu.full_screen"));
+    let exit = NSString::from_str(&tr("app_menu.exit_full_screen"));
+    let item = submenu(&app, &tr("app_menu.menu_view")).and_then(|menu| {
+        menu.itemWithTitle(&enter)
+            .or_else(|| menu.itemWithTitle(&exit))
+    });
+    if let Some(item) = item {
+        item.setTitle(if is_front_window_full_screen(&app) {
+            &exit
+        } else {
+            &enter
+        });
+    }
+}
+
+fn is_front_window_full_screen(app: &NSApplication) -> bool {
+    app.mainWindow()
+        .is_some_and(|window| window.styleMask().contains(NSWindowStyleMask::FullScreen))
+}
+
 fn set_menus(cx: &mut App) {
     cx.set_menus(menus(crate::linux_update::checks_releases()));
     register_window_menu(&tr("app_menu.menu_window"));
@@ -117,10 +175,7 @@ fn register_window_menu(name: &str) {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
-    let menu = app
-        .mainMenu()
-        .and_then(|bar| bar.itemWithTitle(&NSString::from_str(name)))
-        .and_then(|item| item.submenu());
+    let menu = submenu(&app, name);
     // An untranslated "Window" is registered already; macOS can add its items twice when
     // the same menu is set again.
     if let Some(menu) = menu
@@ -130,6 +185,12 @@ fn register_window_menu(name: &str) {
     {
         app.setWindowsMenu(Some(&menu));
     }
+}
+
+fn submenu(app: &NSApplication, name: &str) -> Option<Retained<NSMenu>> {
+    app.mainMenu()?
+        .itemWithTitle(&NSString::from_str(name))?
+        .submenu()
 }
 
 struct MenuState(Entity<AppState>);
@@ -312,6 +373,23 @@ mod tests {
             .update(cx, |_, window, _| window.is_fullscreen())
             .unwrap();
         assert!(full);
+    }
+
+    #[gpui_kit::test]
+    fn both_full_screen_shortcuts_of_macos_work(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            register_window_actions(cx);
+            bind_keys(cx);
+        });
+        let window = open(cx, true);
+        activate(cx, window);
+        for (keys, expected) in [("fn-f", true), ("ctrl-cmd-f", false)] {
+            cx.simulate_keystrokes(window, keys);
+            let full = window
+                .update(cx, |_, window, _| window.is_fullscreen())
+                .unwrap();
+            assert_eq!(full, expected, "{keys}");
+        }
     }
 
     #[gpui_kit::test]

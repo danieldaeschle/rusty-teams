@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Yakınlaştır
   zoom_out: Uzaklaştır
   full_screen: Tam ekrana geç
+  exit_full_screen: Tam ekrandan çık
   close: Kapat
   bring_all_to_front: Tümünü öne getir
   help: "%{app} Yardım"

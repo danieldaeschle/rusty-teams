@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Priblížiť
   zoom_out: Oddialiť
   full_screen: Prejsť na celú obrazovku
+  exit_full_screen: Ukončiť režim celej obrazovky
   close: Zavrieť
   bring_all_to_front: Presunúť všetko do popredia
   help: "Pomocník aplikácie %{app}"

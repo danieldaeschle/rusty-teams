@@ -541,6 +541,7 @@ app_menu:
   zoom_in: Zoom In
   zoom_out: Zoom Out
   full_screen: Enter Full Screen
+  exit_full_screen: Exit Full Screen
   close: Close
   bring_all_to_front: Bring All to Front
   help: "%{app} Help"
