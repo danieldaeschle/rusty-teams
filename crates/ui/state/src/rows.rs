@@ -1440,8 +1440,11 @@ pub fn place_local_rows(
             if let Row::Post(post) = &mut rows[position]
                 && let Some(summary) = &mut post.summary
             {
-                // A Threads post stays where it was written.
-                summary.add_local_reply(&message);
+                // A Threads post stays where it was written. A reply that is scheduled or failed is
+                // not a reply yet: the thread view shows it.
+                if message.delivery == Delivery::Sending {
+                    summary.add_local_reply(&message);
+                }
                 continue;
             }
             let mut row = rows.remove(position);
@@ -2337,6 +2340,22 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_local_reply_does_not_count_in_the_summary_of_a_threads_post() {
+        let records = vec![record("r1", None, 8, 6), reply_by("x1", "r1", "Ada", 9)];
+        let mut rows = thread_channel_rows(&records, &context(), false);
+        let mut failed = message_row(&record("pending-1", Some("r1"), 12, 6), &context());
+        failed.reply_root = Some("r1".into());
+        failed.delivery = Delivery::Failed("no network".into());
+        place_local_rows(
+            &mut rows,
+            vec![failed],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        assert_eq!(summary_of(&rows[0]).reply_count, 1);
+    }
+
+    #[test]
     fn a_local_reply_counts_in_the_summary_of_a_threads_post_and_leaves_it_in_place() {
         let records = vec![
             record("r1", None, 8, 6),
@@ -2346,6 +2365,7 @@ mod tests {
         let mut rows = thread_channel_rows(&records, &context(), false);
         let mut pending = message_row(&record("pending-1", Some("r1"), 12, 6), &context());
         pending.reply_root = Some("r1".into());
+        pending.delivery = Delivery::Sending;
         pending.author = "Me".into();
         pending.sender_id = Some("id-me".into());
         place_local_rows(

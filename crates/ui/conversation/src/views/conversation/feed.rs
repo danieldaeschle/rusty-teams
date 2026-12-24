@@ -59,6 +59,25 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn feed_shape(&self, cx: &App) -> (ChannelKind, ChannelPostOrder) {
+        (self.channel_kind(cx), self.channel_post_order(cx))
+    }
+
+    /// Cards and bubbles are different rows, and the order moves the composer and the loader: a
+    /// feed built for another layout or order is built again from the start.
+    pub(super) fn rebuild_for_feed_shape(&mut self, cx: &mut Context<Self>) {
+        if self.feed_shape(cx) == self.last_feed_shape {
+            self.rebuild_in_background(cx);
+            return;
+        }
+        self.feed_stash = None;
+        if self.in_feed() {
+            self.rebuild(true, cx);
+        } else {
+            self.rebuild_in_background(cx);
+        }
+    }
+
     /// A Threads channel reads like a chat, the newest at the bottom, whatever the setting says.
     pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
         match self.channel_kind(cx) {
@@ -225,6 +244,14 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.channel_kind(cx) == ChannelKind::Threads {
+            self.open_thread(root_id, window, cx);
+            if quote.is_some() {
+                self.composer
+                    .update(cx, |composer, cx| composer.set_reply(quote, cx));
+            }
+            return;
+        }
         let composer = self.reply_composer(window, cx);
         let previous = self.reply_root.replace(root_id.clone());
         let changed = previous.as_deref() != Some(root_id.as_str());

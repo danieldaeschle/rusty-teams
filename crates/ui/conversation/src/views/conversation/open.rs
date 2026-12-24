@@ -1031,6 +1031,7 @@ impl ConversationView {
             current.loaded_count = records.len();
         }
         current.has_older = built.has_older;
+        self.last_feed_shape = (plan.channel_kind, plan.channel_post_order);
         current.more_cached = loaded.more_cached;
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);

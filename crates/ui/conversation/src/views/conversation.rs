@@ -337,7 +337,8 @@ pub struct ConversationView {
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
-    last_channel_post_order: ChannelPostOrder,
+    /// The layout and order the rows were last built for.
+    last_feed_shape: (ChannelKind, ChannelPostOrder),
     last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
@@ -1025,7 +1026,7 @@ impl ConversationView {
                 measure: typing_measure,
             }
         });
-        let last_channel_post_order = app.read(cx).channel_post_order;
+        let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
             app,
@@ -1043,7 +1044,7 @@ impl ConversationView {
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
-            last_channel_post_order,
+            last_feed_shape,
             last_message_density,
             older_anchor: None,
             draft,
@@ -1302,17 +1303,7 @@ impl ConversationView {
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
-                let order = self.app.read(cx).channel_post_order;
-                let order_changed = order != self.last_channel_post_order;
-                self.last_channel_post_order = order;
-                if order_changed {
-                    self.feed_stash = None;
-                }
-                if order_changed && self.in_feed() {
-                    self.rebuild(true, cx);
-                } else {
-                    self.rebuild_in_background(cx);
-                }
+                self.rebuild_for_feed_shape(cx);
                 let density = self.app.read(cx).account_chat_settings().message_density;
                 if density != self.last_message_density {
                     self.last_message_density = density;
@@ -1338,6 +1329,9 @@ impl ConversationView {
             }
             AppEvent::Sidebar => {
                 self.reload_channel_tabs(cx);
+                if self.current.is_some() && self.feed_shape(cx) != self.last_feed_shape {
+                    self.rebuild_for_feed_shape(cx);
+                }
                 self.mark_read(ReadTrigger::Incoming, cx);
                 self.refresh_reactor_names(cx);
                 if self.draft_active {
