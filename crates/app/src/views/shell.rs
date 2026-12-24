@@ -149,6 +149,12 @@ fn copy_link(url: &str, cx: &mut App) {
 
 fn open_link(url: &str, cx: &mut App) {
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
+        let app = handle.0.clone();
+        if app.update(cx, |state, cx| state.open_clicked_link(url, cx)) {
+            return;
+        }
+    }
+    if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         let text = opening_link_text(url);
         let browser = crate::external_browser::load(&handle.0.read(cx).store);
         handle

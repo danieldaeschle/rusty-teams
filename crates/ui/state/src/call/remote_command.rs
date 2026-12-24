@@ -4,10 +4,11 @@ use app_base::orgs::Orgs;
 use calling::{CallCommand, DeviceChoice, MuteCommand, ShareKind};
 use gpui_kit::*;
 use serde_json::json;
-use teams_core::MessageLinkTarget;
+use teams_core::{MessageLinkTarget, PlaceLink};
 
 use super::join::JoinMode;
-use crate::app_state::AppState;
+use crate::app_state::{AppState, Selection};
+use crate::data::existing_one_on_one;
 
 pub use app_base::start_flags::{ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, UNMUTE_FLAG};
 const JOIN_COMMAND: &str = "join ";
@@ -168,6 +169,52 @@ impl AppState {
             }
             None => {}
         }
+    }
+
+    /// Opens a Teams link the user clicked in the app, as Teams does: a meeting, a message, a chat,
+    /// a channel or a team. False for every other link and for a place this org's lists do not
+    /// have; those go to the browser.
+    pub fn open_clicked_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
+        let find = |state: &Self, id: &str| crate::app_state::selection_for(&state.sidebar, id);
+        if let Some(target) = teams_core::parse_message_link(link) {
+            let known = find(self, &target.conversation_id).is_some();
+            if known {
+                self.open_message_link(link, cx);
+            }
+            return known;
+        }
+        if let Some(place) = teams_core::parse_place_link(link) {
+            let selection = match place {
+                PlaceLink::Conversation(id) => find(self, &id),
+                PlaceLink::Team {
+                    thread_id,
+                    group_id,
+                } => find(self, &thread_id).or_else(|| {
+                    let teams = &self.sidebar.teams;
+                    let team = teams
+                        .iter()
+                        .find(|team| Some(&team.team.id) == group_id.as_ref())?;
+                    Some(Selection::Channel(team.channels.first()?.id.clone()))
+                }),
+                PlaceLink::Person(address) => {
+                    let user_id = self.directory.user_id_for_address(&address);
+                    let me = self.directory.me.as_ref();
+                    user_id
+                        .and_then(|id| existing_one_on_one(&self.sidebar.chats, me, id))
+                        .map(|chat| Selection::Chat(chat.id.clone()))
+                }
+            };
+            let Some(selection) = selection else {
+                return false;
+            };
+            self.select(selection, cx);
+            return true;
+        }
+        if teams_core::opened_meeting_link(link).is_none() {
+            return false;
+        }
+        self.join_meeting_link(link, cx);
+        true
     }
 
     /// Opens the chat or channel of a Teams message link at that message. A conversation the sidebar does
@@ -365,6 +412,49 @@ mod tests {
     use teams_core::MessageLinkTarget;
 
     use super::{RemoteCommand, link_failure_notice};
+
+    #[gpui_kit::test]
+    fn a_clicked_teams_link_opens_what_the_app_has(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::AppContext as _;
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.sidebar.chats = vec![store::ChatRecord {
+                    id: "19:crew@thread.v2".into(),
+                    kind: "group".into(),
+                    ..Default::default()
+                }];
+                let mut open = |path: &str| {
+                    let link = format!("https://teams.microsoft.com/l/{path}");
+                    let opened = state.open_clicked_link(&link, cx);
+                    (opened, state.selection.take())
+                };
+                let crew = Some(Selection::Chat("19:crew@thread.v2".into()));
+                assert_eq!(
+                    open("chat/19%3Acrew%40thread.v2/conversations"),
+                    (true, crew)
+                );
+                // Unknown places stay with the browser, without a notice.
+                for path in [
+                    "chat/19%3Aother%40thread.v2/0",
+                    "message/19%3Aother%40thread.v2/1791368000000",
+                    "team/19%3Ateam%40thread.tacv2/conversations?groupId=g",
+                    "chat/0/0?users=nobody@example.com",
+                ] {
+                    assert_eq!(open(path), (false, None), "{path}");
+                }
+                assert!(!state.open_clicked_link("https://example.com", cx));
+                assert!(state.notice.is_none());
+            })
+        });
+    }
 
     #[test]
     fn commands_survive_the_trip_through_the_pipe() {
