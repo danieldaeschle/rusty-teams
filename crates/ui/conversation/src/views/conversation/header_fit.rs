@@ -71,11 +71,10 @@ impl HeaderFit {
     }
 
     /// Forgets the parts this frame does not draw. Their recorders do not run, so a value from
-    /// another chat or an earlier layout would otherwise stay.
+    /// another chat or an earlier layout would otherwise stay. The tabs are drawn either way.
     pub(super) fn drawing(&self, inline_tabs: bool, title_extras: bool) {
         if !inline_tabs {
             self.tabs_slot.set(0.);
-            self.tabs.set(0.);
         }
         if !title_extras {
             self.title_extras.set(0.);

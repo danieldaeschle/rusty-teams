@@ -1781,6 +1781,43 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn an_idle_chat_with_tabs_below_its_title_stops_drawing(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        use app_ui_kit::channel_tabs::CHAT_SHARED_TAB_TAG;
+        const IDLE_CHAT: &str = "demo-chat-jonas";
+        const FRAMES: usize = 20;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        // Wide enough for every button, too narrow for the tabs beside the title.
+        visual.simulate_resize(size(px(930.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(IDLE_CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+        let mut asked_for = Vec::new();
+        for _ in 0..FRAMES {
+            asked_for.push(visual.update(|window, cx| window.simulate_next_frame(cx)));
+            visual.run_until_parked();
+        }
+        let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
+        let tab = visual.debug_bounds(CHAT_SHARED_TAB_TAG).expect("tab");
+        assert!(tab.top() > title.bottom(), "the tabs are beside the title");
+        assert!(
+            visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some(),
+            "the buttons are folded"
+        );
+        assert_eq!(
+            asked_for.last(),
+            Some(&0),
+            "frames asked for: {asked_for:?}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_chat_header_without_copilot_gives_its_room_back(cx: &mut TestAppContext) {
         use crate::views::conversation::chat_header_actions::{
             CHAT_HEADER_COPILOT_TAG, CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG,
