@@ -59,11 +59,10 @@ pub struct Sender {
     pub name: String,
 }
 
-fn bare_user_id(user_id: &str) -> String {
-    user_id
-        .strip_prefix(ORG_PREFIX)
-        .unwrap_or(user_id)
-        .to_ascii_lowercase()
+/// The part after the last `:`, as the cache stores the sender of a message.
+pub fn bare_user_id(user_id: &str) -> String {
+    let id = user_id.rsplit(':').next().unwrap_or(user_id);
+    id.to_ascii_lowercase()
 }
 
 pub fn same_user(first: &str, second: &str) -> bool {
@@ -75,5 +74,17 @@ pub fn user_mri(user_id: &str) -> String {
         user_id.to_owned()
     } else {
         format!("{ORG_PREFIX}{user_id}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_is_the_same_with_and_without_a_prefix() {
+        assert!(same_user("8:orgid:ABC-1", "abc-1"));
+        assert!(same_user("8:live:.cid.f00", ".cid.f00"));
+        assert!(!same_user("8:orgid:abc-1", "abc-2"));
     }
 }

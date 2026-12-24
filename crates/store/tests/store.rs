@@ -1661,6 +1661,55 @@ fn search_skips_removed_chats_before_the_limit_and_recovers_on_return() {
 }
 
 #[test]
+fn messages_from_a_person_are_theirs_alone_newest_first() {
+    let store = search_store();
+    let sent = |chat: &str, id: &str, minute, sender: &str, body: &str| MessageRecord {
+        sender_id: Some(sender.to_owned()),
+        ..html_message(chat, id, minute, "Ada Example", body)
+    };
+    let mut deleted = sent("c1", "deleted", 5, "ada", "");
+    deleted.deleted = true;
+    store
+        .upsert_messages(&[
+            sent("c1", "old", 1, "ada", "<p>The <b>plan</b> is ready</p>"),
+            sent("c2", "new", 3, "ada", &"long ".repeat(500)),
+            sent("c1", "namesake", 2, "other-ada", "<p>hello</p>"),
+            sent("removed", "hidden", 4, "ada", "<p>hello</p>"),
+            deleted,
+        ])
+        .unwrap();
+    let hits = store.messages_from("ada", 10).unwrap();
+    assert_eq!(ids_of(&hits), ["new", "old"]);
+    assert_eq!(hits[1].snippet, "The plan is ready");
+    assert!(hits[0].snippet.len() < 500, "a preview, not the whole text");
+    assert_eq!(ids_of(&store.messages_from("ada", 1).unwrap()), ["new"]);
+    assert!(store.messages_from("nobody", 10).unwrap().is_empty());
+}
+
+#[test]
+fn the_best_messages_from_a_person_ignore_all_others_before_the_limit() {
+    let store = search_store();
+    let sent = |id: &str, minute, sender: &str, name: &str| MessageRecord {
+        sender_id: Some(sender.to_owned()),
+        ..html_message("c1", id, minute, name, "<p>budget</p>")
+    };
+    let others: Vec<MessageRecord> = (10..30)
+        .map(|minute| sent(&format!("other {minute}"), minute, "ben", "Ada Example"))
+        .collect();
+    store.upsert_messages(&others).unwrap();
+    store
+        .upsert_messages(&[
+            sent("renamed", 1, "ada", "Ada Maiden"),
+            sent("current", 2, "ada", "Ada Example"),
+        ])
+        .unwrap();
+    let from_ada = |query, limit| store.best_messages_from("ada", query, limit).unwrap();
+    assert_eq!(ids_of(&from_ada("budget", 10)), ["current", "renamed"]);
+    assert_eq!(ids_of(&from_ada("budget", 1)), ["current"]);
+    assert!(from_ada("plan", 10).is_empty());
+}
+
+#[test]
 fn search_filters_by_sender_and_ignores_unsearchable_input() {
     let store = search_store();
     store
