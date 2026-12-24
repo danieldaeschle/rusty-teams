@@ -614,6 +614,40 @@ mod tests {
     }
 
     #[test]
+    fn lists_brave_origin_on_macos_after_brave() {
+        let installed = [
+            "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ];
+        let found = installed_in(
+            Platform::Macos,
+            Some(Path::new("/Users/joe")),
+            &[],
+            &OsString::new(),
+            &|path| installed.iter().any(|known| path == Path::new(known)),
+        );
+        let names: Vec<(&str, Engine)> = found
+            .iter()
+            .map(|browser| (browser.name.as_str(), browser.engine))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Brave Browser", Engine::Chromium),
+                ("Brave Origin", Engine::Chromium)
+            ]
+        );
+        assert_eq!(found[1].path, PathBuf::from(installed[0]));
+        // A folder with no Info.plist, so only the executable name can tell the engine.
+        assert_eq!(
+            Engine::classify_executable(Path::new(
+                "/Volumes/External/Brave Origin.app/Contents/MacOS/Brave Origin"
+            )),
+            Some(Engine::Chromium)
+        );
+    }
+
+    #[test]
     fn lists_flatpak_browsers_chromium_first_and_matches_their_desktop_entry() {
         let root = Path::new("/usr/bin");
         let system = Path::new("/var/lib/flatpak/exports/bin");
@@ -848,6 +882,7 @@ mod tests {
             "com.google.Chrome",
             "org.chromium.Chromium",
             "com.brave.Browser",
+            "com.brave.Browser.origin",
             "com.microsoft.edgemac",
             "com.vivaldi.Vivaldi",
         ] {

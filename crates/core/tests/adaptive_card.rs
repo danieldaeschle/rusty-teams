@@ -644,6 +644,48 @@ fn chat_service_span_mentions_parse_in_text_fact_and_rich_text() {
     );
 }
 
+/// Workflows cards can also arrive with the message body's numbered `<at>` tags.
+#[test]
+fn at_mentions_with_an_id_parse_in_text_fact_and_rich_text() {
+    let mention = |name: &str| Span::Mention {
+        name: name.into(),
+        id: None,
+    };
+    let card = parse(json!({"body": [
+        {"type": "TextBlock", "text": "<at id=\"0\">Ada Sample</at> and <at id=\"1\">Bob Sample</at>: hi"},
+        {"type": "FactSet", "facts": [{"title": "Owner", "value": "<at id=\"0\">Bob &amp; Co</at>"}]},
+        {"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": "<at id=\"0\">Ada Sample</at>"}]},
+        {"type": "TextBlock", "text": "<attachment>plain</at>"}
+    ]}));
+    let CardElement::Text(text) = &card.items[0].element else {
+        panic!("text")
+    };
+    assert_eq!(
+        text.spans,
+        vec![
+            mention("Ada Sample"),
+            Span::Text(" and ".into()),
+            mention("Bob Sample"),
+            Span::Text(": hi".into()),
+        ]
+    );
+    let CardElement::Facts(facts) = &card.items[1].element else {
+        panic!("facts")
+    };
+    assert_eq!(facts[0].value, vec![mention("Bob & Co")]);
+    let CardElement::Text(rich) = &card.items[2].element else {
+        panic!("rich")
+    };
+    assert_eq!(rich.spans, vec![mention("Ada Sample")]);
+    let CardElement::Text(other) = &card.items[3].element else {
+        panic!("other")
+    };
+    assert_eq!(
+        other.spans,
+        vec![Span::Text("<attachment>plain</at>".into())]
+    );
+}
+
 #[test]
 fn span_mention_names_are_measured_after_decoding() {
     let spans = |name: &str| {

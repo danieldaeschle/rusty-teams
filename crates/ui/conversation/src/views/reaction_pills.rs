@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
 use crate::data::Directory;
-use crate::emoticons::reaction_label;
+use crate::emoticons::{picture, reaction_label};
 use crate::reaction_model::{
     ReactionEntry, ReactionTab, Reactor, chip_tooltip, reaction_entries, reaction_tabs,
     reaction_time_label, shows_faces,
@@ -95,6 +95,21 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
             .child(image.alt.unwrap_or_default())
             .into_any_element(),
         None => div().size(px(size)).flex_none().into_any_element(),
+    }
+}
+
+/// A reaction in the message bar or a customize slot: the picture of an org emoji, its name when
+/// that failed, or the emoji.
+pub(super) fn quick_reaction(glyph: &str, size: f32, directory: &Directory) -> AnyElement {
+    match chatsvc::custom_emoji(glyph) {
+        Some(emoji) if directory.image_failed(&emoji.image_url()) => div()
+            .w_full()
+            .truncate()
+            .text_size(theme::text_caption())
+            .child(emoji.name.to_owned())
+            .into_any_element(),
+        Some(_) => reaction_emoji(glyph, glyph, size, directory),
+        None => picture(glyph, size).into_any_element(),
     }
 }
 
