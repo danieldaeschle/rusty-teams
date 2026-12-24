@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_base::ui_locale::{localize_notice, tr, tr_with};
@@ -39,6 +40,7 @@ use crate::notice::NoticeAction;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
+const PICTURES_EVERY: Duration = Duration::from_millis(16);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
@@ -838,6 +840,47 @@ impl AppState {
             .clone()
     }
 
+    /// Shows the waiting pictures at most every [`PICTURES_EVERY`]: the streams of a meeting do
+    /// not arrive together, and each arrival would redraw the whole call window.
+    fn show_waiting_pictures(&mut self, call_id: u64, cx: &mut Context<Self>) {
+        let media = self.call_media.clone();
+        let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
+            return;
+        };
+        if call.pictures_waiting {
+            return;
+        }
+        let now = Instant::now();
+        let wait = call.pictures_taken.map_or(Duration::ZERO, |taken| {
+            PICTURES_EVERY.saturating_sub(now.saturating_duration_since(taken))
+        });
+        if wait.is_zero() {
+            call.pictures_taken = Some(now);
+            if call.pictures.apply(&call.video, cx) {
+                CallMedia::changed(&media, cx);
+            }
+            return;
+        }
+        call.pictures_waiting = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |state, cx| {
+                // The call may have gone on hold meanwhile and must not come back waiting.
+                for call in [&mut state.call, &mut state.held_call]
+                    .into_iter()
+                    .flatten()
+                {
+                    if call.id == call_id {
+                        call.pictures_waiting = false;
+                        call.pictures_taken = None;
+                    }
+                }
+                state.show_waiting_pictures(call_id, cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn apply_call_update(
         &mut self,
         call_id: u64,
@@ -866,8 +909,7 @@ impl AppState {
         match update {
             CallUpdate::Camera(_) => self.camera_starting.set(None),
             CallUpdate::VideoReady => {
-                call.pictures.apply(&call.video, cx);
-                CallMedia::changed(&media, cx);
+                self.show_waiting_pictures(call_id, cx);
                 return;
             }
             CallUpdate::VideoStopped(key) => {
@@ -957,7 +999,18 @@ impl AppState {
         let lobby_before = call.model.lobby_mris();
         let switch_ack = matches!(update, CallUpdate::HeldForSwitch);
         let resumed = matches!(update, CallUpdate::Hold(calling::HoldState::Active));
+        let thumbnails = matches!(
+            update,
+            CallUpdate::ShareSources(_) | CallUpdate::ShareThumbnail { .. }
+        )
+        .then(|| call.model.share_thumbnails.clone());
         call.model.apply(update);
+        for (_, image) in thumbnails.into_iter().flatten() {
+            let kept = &call.model.share_thumbnails;
+            if !kept.iter().any(|(_, shown)| Arc::ptr_eq(shown, &image)) {
+                cx.drop_image(image, None);
+            }
+        }
         if call.model.someone_entered_the_lobby(&lobby_before)
             && call
                 .lobby_tone_at
@@ -1036,6 +1089,9 @@ impl AppState {
             .then(|| CallEndScreen::for_call(call, &reason))
             .flatten();
         call.pictures.clear(cx);
+        for (_, image) in call.model.share_thumbnails.drain(..) {
+            cx.drop_image(image, None);
+        }
         if let Some(thread) = call.chat_thread() {
             cx.emit(AppEvent::CaptionsEnded {
                 thread: thread.to_owned(),
@@ -2496,6 +2552,42 @@ mod tests {
                 Some(CallCommand::Mute(MuteCommand::Unmute))
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn pictures_right_after_others_follow_a_moment_later(cx: &mut TestAppContext) {
+        let app = app_with_call(cx);
+        let publish = |name: &str, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    let hub = state.call.as_ref().unwrap().video.clone();
+                    let key = calling::VideoKey::Person(name.into());
+                    hub.publish(key, calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                    state.apply_call_update(7, CallUpdate::VideoReady, cx);
+                })
+            })
+        };
+        let shown = |name: &str, cx: &mut TestAppContext| {
+            let key = calling::VideoKey::Person(name.into());
+            app.read_with(cx, |state, _| {
+                let call = state.call.as_ref().unwrap();
+                call.pictures.live(&key, Instant::now()).is_some()
+            })
+        };
+        publish("a", cx);
+        assert!(shown("a", cx));
+        app.update(cx, |state, _| {
+            // Far enough ahead that a slow test machine still finds the second one early.
+            state.call.as_mut().unwrap().pictures_taken =
+                Some(Instant::now() + Duration::from_secs(60));
+        });
+        publish("b", cx);
+        publish("c", cx);
+        assert!(!shown("b", cx) && !shown("c", cx));
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+        assert!(shown("b", cx) && shown("c", cx));
+        assert!(!app.read_with(cx, |state, _| state.call.as_ref().unwrap().pictures_waiting));
     }
 
     #[gpui_kit::test]

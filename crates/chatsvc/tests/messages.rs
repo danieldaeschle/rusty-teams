@@ -265,6 +265,28 @@ async fn set_emotion_puts_key_and_numeric_timestamp() {
 }
 
 #[tokio::test]
+async fn a_refused_reaction_key_leads_to_the_other_one_of_the_same_glyph() {
+    let keys = chatsvc::reaction_keys_to_send("\u{231B}");
+    assert_eq!(keys, ["holdon", "231b_hourglassdone"]);
+    let conversation = ConversationRef::chat("19:a@thread.v2");
+    let mock = Mock::new(&[400, 200]);
+    messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let sent = &requests[1].body.as_ref().unwrap()["emotions"]["key"];
+    assert_eq!(sent, "231b_hourglassdone");
+
+    let mock = Mock::new(&[403]);
+    let denied = messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await;
+    assert!(denied.is_err());
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn unset_emotion_deletes_with_key_body_and_retries_a_500() {
     let mock = Mock::new(&[500, 200]);
     messages(&mock)

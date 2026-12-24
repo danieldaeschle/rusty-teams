@@ -259,6 +259,14 @@ impl Composer {
         self.draft_save.is_some()
     }
 
+    /// Whether there is something that the stored draft leaves out, such as a file or an edit.
+    pub fn has_unstored_content(&self, cx: &App) -> bool {
+        if self.draft_key().is_none() {
+            return !self.is_empty(cx);
+        }
+        self.has_unsaved_draft() || self.tray.has_chips()
+    }
+
     /// Reloads the stored draft for the current conversation if an external writer changed it.
     pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A stored draft has no files: loading it would take the attached ones away.

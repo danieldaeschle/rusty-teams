@@ -51,7 +51,9 @@ notice:
 search_page:
   all: "全部"
   channel: "频道"
+  clear: "清除"
   clear_all: "全部清除"
+  from_day: "开始日期"
   hide_apps: "隐藏应用和自动程序"
   in: "在"
   messages: "消息"
@@ -62,6 +64,8 @@ search_page:
   more_people: "更多人员"
   no_results: "找不到 '%{term}' 的任何结果"
   person: "人员"
+  select_date: "选择日期"
+  to_day: "结束日期"
   type: "类型"
 settings:
   search:
@@ -332,6 +336,9 @@ settings:
     position_detail: 主显示器的角落
     test: 测试通知
     test_detail: 按上述设置显示一条弹出通知
+    system_notifications: 使用系统通知接收消息提醒
+    system_notifications_detail: 请在系统设置中允许通知，然后在下方发送测试通知。
+    unread_badge: 在应用图标上显示未读数
     send_test: 发送测试通知
     notification_sound: 通知声音
     urgent_sound: 紧急通知声音
@@ -565,6 +572,17 @@ tray:
   notifications: 通知
   mute_sound: 静音
 notify:
+  delivery_app: "使用应用内横幅。"
+  delivery_system: "已选择系统通知。请发送测试通知。"
+  delivery_off: "通知已关闭。测试会绕过消息规则。"
+  delivery_bundle: "请打开已安装的 Rusty Teams.app 以使用系统通知。"
+  delivery_denied: "通知被阻止。请在系统设置 → 通知中允许 Rusty Teams。"
+  delivery_accepted: "macOS 已接受通知。专注模式可能会隐藏横幅。"
+  delivery_error: "macOS 未能接受通知。请检查系统设置 → 通知。"
+  badge_test: "应用图标角标"
+  badge_button: "测试角标"
+  badge_running: "测试四秒钟…"
+  badge_detail: "在支持的桌面上显示 1 四秒钟，不改变消息未读状态。"
   mark_read: 标记为已读
   reply: 回复
   decline: 拒绝
@@ -1558,6 +1576,7 @@ sidebar:
     recording_ready: "录制内容已就绪"
     transcript: "文字记录已可用"
     user_added: "已添加用户"
+    bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
   search: "按操作或按键搜索"

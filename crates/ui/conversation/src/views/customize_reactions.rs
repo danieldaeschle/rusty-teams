@@ -11,8 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::reaction_picker::{Offer, ReactionPicker};
+use super::reaction_pills::quick_reaction;
 use super::widgets::{Corner, corner_badge, icon};
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::default_reactions::{
     filled, place_in_slot, quick_reaction_glyphs, reaction_id_for_glyph, slots_for,
 };
@@ -39,6 +40,7 @@ struct CustomizeForm {
     saved_tone: u8,
     slots: Vec<Option<String>>,
     skin_tone: u8,
+    _images: Subscription,
 }
 
 impl CustomizeForm {
@@ -55,6 +57,20 @@ impl CustomizeForm {
         let picker_state = state.clone();
         let picker =
             cx.new(|cx| ReactionPicker::new(picker_state, recent, window, cx).for_customizing());
+        let images = cx.subscribe(&state, |form, state, event: &AppEvent, cx| match event {
+            AppEvent::Images(_) => cx.notify(),
+            // Opened on cached chats: nothing could be fetched before.
+            AppEvent::EngineReady => {
+                let reactions = filled(&form.slots);
+                state.update(cx, |state, cx| {
+                    state.request_custom_emoji_images(&reactions, cx)
+                });
+            }
+            _ => {}
+        });
+        state.update(cx, |state, cx| {
+            state.request_custom_emoji_images(&saved_ids, cx)
+        });
         CustomizeForm {
             state,
             picker,
@@ -62,6 +78,7 @@ impl CustomizeForm {
             saved_ids,
             saved_tone,
             skin_tone: saved_tone,
+            _images: images,
         }
     }
 
@@ -71,6 +88,9 @@ impl CustomizeForm {
 
     fn place(&mut self, index: usize, glyph: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(reaction_id) = reaction_id_for_glyph(glyph) {
+            self.state.update(cx, |state, cx| {
+                state.request_custom_emoji_images(std::slice::from_ref(&reaction_id), cx)
+            });
             place_in_slot(&mut self.slots, index, reaction_id);
             changed(window, cx);
         }
@@ -120,9 +140,14 @@ impl CustomizeForm {
             .map(|button| match &glyph {
                 Some(glyph) => button.child(
                     div()
+                        .min_w_0()
                         .text_size(px(SLOT_GLYPH_SIZE))
                         .font_family(theme::EMOJI_FONT_FAMILY)
-                        .child(picture(glyph, SLOT_GLYPH_SIZE)),
+                        .child(quick_reaction(
+                            glyph,
+                            SLOT_GLYPH_SIZE,
+                            &self.state.read(cx).directory,
+                        )),
                 ),
                 None => button.child(icon(IconName::Plus, 18., theme::text_muted())),
             });

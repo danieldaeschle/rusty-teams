@@ -28,6 +28,7 @@ pub fn server_person_results(
     people: &[SearchPerson],
     my_user_id: Option<&str>,
 ) -> Vec<PersonResult> {
+    let mut seen = HashSet::new();
     people
         .iter()
         .filter_map(|person| {
@@ -38,6 +39,7 @@ pub fn server_person_results(
             })
         })
         .filter(|person| Some(person.user_id.as_str()) != my_user_id)
+        .filter(|person| seen.insert(person.user_id.clone()))
         .collect()
 }
 

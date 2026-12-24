@@ -1085,7 +1085,10 @@ impl SpanLines<'_> {
                     self.open = false;
                 }
                 Span::Table {
-                    header_rows, rows, ..
+                    header_rows,
+                    rows,
+                    merged,
+                    ..
                 } => {
                     let rows = rows
                         .iter()
@@ -1096,7 +1099,9 @@ impl SpanLines<'_> {
                         })
                         .collect();
                     self.lines.push(table_line(
-                        Table::from_rich_rows(rows).with_header_rows(*header_rows),
+                        Table::from_rich_rows(rows)
+                            .with_header_rows(*header_rows)
+                            .with_merged(merged),
                     ));
                     self.open = false;
                 }

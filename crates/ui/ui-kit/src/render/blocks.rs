@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use teams_core::{Align, FontSize, PROFILE_LINK_PREFIX, Span};
+use teams_core::{Align, Cell, CellPlace, FontSize, PROFILE_LINK_PREFIX, Span};
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
 pub const CODE_PADDING: &str = "\u{2004}";
@@ -290,6 +290,7 @@ pub struct TableCell {
     /// Images inside the cell, drawn in the cell by a renderer that knows them.
     pub images: Vec<String>,
     pub align: Align,
+    pub place: CellPlace,
 }
 
 impl TableCell {
@@ -303,6 +304,7 @@ impl TableCell {
             inline.without(IMAGE_PLACEHOLDER)
         };
         TableCell {
+            place: CellPlace::default(),
             inline,
             images,
             align,
@@ -629,9 +631,10 @@ fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<B
                 header_rows,
                 aligns,
                 rows,
+                merged,
             } => {
                 flush(&mut current, &mut blocks, frame_code);
-                let rows: Vec<Vec<TableCell>> = rows
+                let mut rows: Vec<Vec<TableCell>> = rows
                     .iter()
                     .map(|row| {
                         (row.iter().enumerate())
@@ -641,6 +644,15 @@ fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<B
                             .collect()
                     })
                     .collect();
+                if !merged.is_empty() {
+                    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+                    for (row_index, row) in rows.iter_mut().enumerate() {
+                        row.resize_with(columns, || TableCell::of(&[], Align::Left));
+                        for (column, cell) in row.iter_mut().enumerate() {
+                            cell.place = CellPlace::of(merged, Cell::new(row_index, column));
+                        }
+                    }
+                }
                 if !rows.is_empty() {
                     blocks.push(Block::Table {
                         header: *header_rows > 0,
@@ -1358,6 +1370,7 @@ mod tests {
 
     fn cell(text: &str) -> TableCell {
         TableCell {
+            place: CellPlace::default(),
             inline: Inline::plain(text),
             images: Vec::new(),
             align: Align::Left,
@@ -1371,6 +1384,7 @@ mod tests {
         };
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            merged: Vec::new(),
             aligns: vec![],
             rows: vec![vec![vec![image], vec![text("words")]]],
         }]);
@@ -1387,6 +1401,7 @@ mod tests {
     fn a_cell_takes_its_column_alignment() {
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            merged: Vec::new(),
             aligns: vec![Align::Center],
             rows: vec![vec![vec![text("a")], vec![text("b")]]],
         }]);
@@ -1409,6 +1424,7 @@ mod tests {
             Span::Rule,
             Span::Table {
                 header_rows: 1,
+                merged: Vec::new(),
                 aligns: vec![],
                 rows: vec![vec![vec![text("a")], vec![text("b")]]],
             },

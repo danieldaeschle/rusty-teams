@@ -7,7 +7,7 @@ use super::shortcuts::fence_language;
 
 use std::ops::Range;
 
-use crate::table::{TABLE_MARK, Table};
+use crate::table::{MergedCell, TABLE_MARK, Table};
 
 pub(super) fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
     left.start < right.end && right.start < left.end
@@ -1108,7 +1108,7 @@ fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
         let after = start + TABLE_MARK.len_utf8()..line.content.len();
         fitted.extend(text_part(line, before));
         let (rows, header_rows) = table.fitted_rows();
-        fitted.extend(table_lines(rows, header_rows));
+        fitted.extend(table_lines(rows, header_rows, table.merged()));
         fitted.extend(text_part(line, after));
     }
     fitted
@@ -1141,10 +1141,16 @@ fn text_part(line: &DraftLine, range: Range<usize>) -> Option<DraftLine> {
 /// (`Table::fills_within_budget`), one text line per row with the cells separated by tabs, as
 /// the table's plain text has them. Every cell's text stays; the formats of such a table do not,
 /// as one line with a format per cell would make every later edit of that line slow.
-fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<DraftLine> {
+fn table_lines(
+    rows: Vec<Vec<(String, Vec<Mark>)>>,
+    header_rows: usize,
+    merged: &[MergedCell],
+) -> Vec<DraftLine> {
     if Table::fills_within_budget(&rows) {
         return vec![table_line(
-            Table::from_rich_rows(rows).with_header_rows(header_rows),
+            Table::from_rich_rows(rows)
+                .with_header_rows(header_rows)
+                .with_merged(merged),
         )];
     }
     rows.into_iter()

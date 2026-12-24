@@ -564,14 +564,12 @@ pub fn mention_candidates(
                 },
             })
         });
-    let group = demo_chats()
+    let everyone = demo_chats()
         .into_iter()
-        .find(|chat| chat.id == conversation_id && chat.kind == "group");
-    let everyone = group
+        .find(|chat| chat.id == conversation_id && matches!(chat.kind, "group" | "meeting"))
         .map(|chat| MentionCandidate::Everyone {
             chat_id: chat.id.to_owned(),
-        })
-        .filter(|candidate| matches(candidate.display_name()));
+        });
     // As in Teams: `@` alone lists people only, and `@channel` and `@team` always match. The
     // team is offered only in a standard channel.
     let scope: Vec<MentionCandidate> = match demo_channel(conversation_id) {
@@ -1673,6 +1671,7 @@ fn call_event(
         participant_ids: participant_ids.iter().map(|id| (*id).to_owned()).collect(),
         participant_names: Vec::new(),
         recording: None,
+        huddle: false,
     }
 }
 
@@ -3723,8 +3722,9 @@ mod tests {
     #[test]
     fn mention_candidates_filter_by_name_and_add_scope_in_channels() {
         let chat = mention_candidates("demo-chat-release", "ma", None);
-        assert_eq!(chat.len(), 1);
+        assert_eq!(chat.len(), 2);
         assert_eq!(chat[0].display_name(), "Mara Lindqvist");
+        assert!(matches!(chat[1], MentionCandidate::Everyone { .. }));
         let channel = mention_candidates("demo-channel-1-1", "gen", None);
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         assert!(

@@ -24,8 +24,10 @@ pub(crate) fn render_image(picture: VideoPicture) -> Option<Arc<RenderImage>> {
 }
 
 impl CallPictures {
-    pub fn apply(&mut self, hub: &VideoHub, cx: &mut App) {
+    /// Takes the waiting pictures; false when there was none.
+    pub fn apply(&mut self, hub: &VideoHub, cx: &mut App) -> bool {
         let now = Instant::now();
+        let mut changed = false;
         for (key, picture) in hub.drain() {
             let picture = Arc::try_unwrap(picture).unwrap_or_else(|shared| (*shared).clone());
             let Some(image) = render_image(picture) else {
@@ -40,7 +42,9 @@ impl CallPictures {
             ) {
                 cx.drop_image(previous.image, None);
             }
+            changed = true;
         }
+        changed
     }
 
     pub fn live(&self, key: &VideoKey, now: Instant) -> Option<Arc<RenderImage>> {

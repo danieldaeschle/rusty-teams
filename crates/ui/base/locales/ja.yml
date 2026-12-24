@@ -46,7 +46,9 @@ notice:
 search_page:
   all: "すべて"
   channel: "チャネル"
+  clear: "クリア"
   clear_all: "すべてクリア"
+  from_day: "開始日"
   hide_apps: "アプリとボットを非表示にする"
   in: "範囲"
   messages: "メッセージ"
@@ -57,6 +59,8 @@ search_page:
   more_people: "その他のユーザー"
   no_results: "「%{term}」に該当する結果は見つかりませんでした"
   person: "ユーザー"
+  select_date: "日付を選択"
+  to_day: "終了日"
   type: "種類"
 settings:
   search:
@@ -288,6 +292,9 @@ settings:
     position_detail: メイン画面の隅
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
+    system_notifications: メッセージにシステム通知を使用する
+    system_notifications_detail: システム設定で通知を許可し、下でテスト通知を送信してください。
+    unread_badge: アプリのアイコンに未読数を表示する
     send_test: テスト通知を送信
     notification_sound: 通知音
     urgent_sound: 緊急時のサウンド
@@ -507,6 +514,17 @@ tray:
   notifications: 通知
   mute_sound: サウンドをミュート
 notify:
+  delivery_app: "アプリ内バナーを使用します。"
+  delivery_system: "システム通知を選択しました。テストを送信してください。"
+  delivery_off: "通知はオフです。テストはメッセージの規則を無視します。"
+  delivery_bundle: "システム通知にはインストール済みの Rusty Teams.app を開いてください。"
+  delivery_denied: "通知がブロックされています。システム設定 → 通知で Rusty Teams を許可してください。"
+  delivery_accepted: "macOS が通知を受け付けました。集中モードではバナーが非表示になる場合があります。"
+  delivery_error: "macOS が通知を受け付けませんでした。システム設定 → 通知を確認してください。"
+  badge_test: "アプリアイコンのバッジ"
+  badge_button: "バッジをテスト"
+  badge_running: "4秒間テスト中…"
+  badge_detail: "対応環境で未読状態を変えずに4秒間「1」を表示します。"
   mark_read: 既読にする
   reply: 返信
   decline: 拒否
@@ -1429,6 +1447,7 @@ sidebar:
     recording_ready: "レコーディングの準備ができました"
     transcript: "トランスクリプトを利用できます"
     user_added: "ユーザーが追加されました"
+    bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
   search: "操作またはキーで検索"

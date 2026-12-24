@@ -174,7 +174,14 @@ pub fn paint_inline_image(
     let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
         return false;
     };
-    paint_inline_frames(image, top_center, line_height, px(INLINE_IMAGE_SIZE), window, cx)
+    paint_inline_frames(
+        image,
+        top_center,
+        line_height,
+        px(INLINE_IMAGE_SIZE),
+        window,
+        cx,
+    )
 }
 
 pub(crate) fn paint_inline_frames(
@@ -904,6 +911,7 @@ mod tests {
             })
         };
         let cell = |text: &str| TableCell {
+            place: Default::default(),
             inline: Inline::plain(text),
             images: Vec::new(),
             align: Align::default(),

@@ -81,10 +81,19 @@ pub struct Settings {
     pub account: NotificationAccountSettings,
     pub corner: Corner,
     pub flash: bool,
+    pub system_notifications: bool,
+    pub unread_badge: bool,
     pub show_in_tray: bool,
     pub close_to_tray: bool,
     pub mute_in_calls: bool,
     pub sounds: SoundSettings,
+}
+
+impl Settings {
+    /// Linux already routes to its desktop service unless in-app delivery is forced.
+    pub fn use_system_notifications(&self) -> bool {
+        !self.in_app_only && (cfg!(target_os = "linux") || self.system_notifications)
+    }
 }
 
 impl Default for Settings {
@@ -95,6 +104,8 @@ impl Default for Settings {
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
             flash: true,
+            system_notifications: cfg!(target_os = "linux"),
+            unread_badge: true,
             show_in_tray: true,
             close_to_tray: true,
             mute_in_calls: false,
