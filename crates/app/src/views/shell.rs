@@ -20,7 +20,7 @@ use super::calls_page::CallsPage;
 use super::chat_pop_out;
 use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::{render_connection_banner, render_pending_call_banner};
-use super::conversation::{ConversationView, hosted_conversation};
+use super::conversation::{ConversationView, any_unsent_message, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
@@ -939,11 +939,9 @@ impl AppShell {
             cx.notify();
             return;
         }
-        let conversation = self.conversation.read(cx);
         let idle = updater::is_idle(IdleInputs {
-            window_active: window.is_window_active(),
-            composer_empty: conversation.composer_is_empty(cx),
-            send_in_flight: conversation.send_in_flight(),
+            window_active: window.is_window_active() || cx.active_window().is_some(),
+            unsent_message: any_unsent_message(cx),
             in_call: crate::loaded_orgs::call_holder(cx).is_some(),
         });
         // On Linux only the user restarts: the update dialog or the title bar button.
