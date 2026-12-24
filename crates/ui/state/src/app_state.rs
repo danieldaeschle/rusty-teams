@@ -774,6 +774,12 @@ impl AppState {
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let copilot_licence = crate::copilot_licence::load(&store);
         let reminders = crate::reminders::ReminderSet::load(&store);
+        let custom_emoji = if mode.demo {
+            crate::demo::CUSTOM_REACTIONS.map(str::to_owned).to_vec()
+        } else {
+            // Offline and while sign-in runs, the pickers offer what the last fetch found.
+            teams_core::saved_custom_emoji(&store)
+        };
         let mut state = AppState {
             account: Account::default(),
             database: None,
@@ -784,11 +790,7 @@ impl AppState {
             cold_start_account_change: None,
             store,
             engine: None,
-            custom_emoji: if mode.demo {
-                crate::demo::CUSTOM_REACTIONS.map(str::to_owned).to_vec()
-            } else {
-                Vec::new()
-            },
+            custom_emoji,
             custom_emoji_next_request: None,
             custom_emoji_task: None,
             custom_emoji_deferred: false,
@@ -1623,6 +1625,12 @@ impl AppState {
         use std::time::Duration;
         self.custom_emoji_task = None;
         let delay = if let Some(keys) = keys {
+            // The saved list already matches what this run started with or last fetched.
+            if keys != self.custom_emoji
+                && let Err(error) = teams_core::store_custom_emoji(&self.store, &keys)
+            {
+                log::warn!("custom emoji catalog not saved: {error}");
+            }
             self.custom_emoji = keys;
             Duration::from_secs(300)
         } else {
@@ -4580,6 +4588,41 @@ mod tests {
         assert!(!state.custom_emoji_loading());
         assert!(state.custom_emoji_engine(refresh + minute / 4).is_none());
         assert!(state.custom_emoji_engine(refresh + minute / 2).is_some());
+    }
+
+    #[test]
+    fn the_custom_emoji_fetched_last_time_are_offered_at_start() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        teams_core::store_custom_emoji(&store, &["party;0-demo".into()]).unwrap();
+        let state = AppState::new(store, Mode::default());
+        assert_eq!(state.custom_emoji, ["party;0-demo"]);
+    }
+
+    #[test]
+    fn a_fetched_custom_emoji_catalog_is_kept_for_the_next_start() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store.clone(), Mode::default());
+        let now = Instant::now();
+        state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
+        assert_eq!(teams_core::saved_custom_emoji(&store), ["party;0-demo"]);
+        state.finish_custom_emoji(None, now);
+        assert_eq!(
+            teams_core::saved_custom_emoji(&store),
+            ["party;0-demo"],
+            "a failed fetch keeps the saved catalog"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_custom_emoji_catalog_is_not_written_again() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store.clone(), Mode::default());
+        let now = Instant::now();
+        state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
+        // Marks the saved list, so a second write would show.
+        teams_core::store_custom_emoji(&store, &["marker".into()]).unwrap();
+        state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
+        assert_eq!(teams_core::saved_custom_emoji(&store), ["marker"]);
     }
 
     #[gpui_kit::test]

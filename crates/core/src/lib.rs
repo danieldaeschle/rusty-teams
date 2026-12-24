@@ -28,6 +28,7 @@ mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod copy_restriction;
+mod custom_emoji_catalog;
 mod default_reactions;
 mod download;
 mod draft;
@@ -163,6 +164,7 @@ pub use compose_drafts::{
     scheduled_draft_record,
 };
 pub use copy_restriction::copy_blocked;
+pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
