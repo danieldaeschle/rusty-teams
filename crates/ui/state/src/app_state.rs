@@ -2509,11 +2509,6 @@ impl AppState {
         .detach();
     }
 
-    /// Whether the user just marked the conversation read and Teams has not answered yet.
-    pub fn is_being_marked_read(&self, conversation_id: &str) -> bool {
-        self.work_read_marks.is_on_its_way(conversation_id)
-    }
-
     fn clear_badges_of_read_marks_on_their_way(&mut self) {
         let marks = &self.work_read_marks;
         for chat in &mut self.sidebar.chats {

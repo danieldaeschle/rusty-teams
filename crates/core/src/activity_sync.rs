@@ -101,18 +101,25 @@ impl ActivityState {
     }
 }
 
-/// An unread mention of me, by name or through a tag, in this message.
-fn lists_mention(mentions: &[MentionActivity], conversation_id: &str, message_id: &str) -> bool {
-    mentions.iter().any(|mention| {
-        mention.kind == MentionKind::Personal
-            && !mention.is_read
-            && mention.source_thread_id == conversation_id
-            && mention.source_message_id.as_deref() == Some(message_id)
-    })
+/// Whether the mention of me in this message, by name or through a tag, is unread. `None` when the
+/// feed does not list one.
+fn unread_mention(
+    mentions: &[MentionActivity],
+    conversation_id: &str,
+    message_id: &str,
+) -> Option<bool> {
+    mentions
+        .iter()
+        .find(|mention| {
+            mention.kind == MentionKind::Personal
+                && mention.source_thread_id == conversation_id
+                && mention.source_message_id.as_deref() == Some(message_id)
+        })
+        .map(|mention| !mention.is_read)
 }
 
 impl<R: Remote> SyncEngine<R> {
-    /// Whether a tag mentioned in a new channel message has me in it. The message does not say:
+    /// Whether a tag mentioned in a new channel message has me in it, with the mention unread. The message does not say:
     /// Teams adds the mention to the activity feed of the tag's members only. Waits for that entry,
     /// usually up to 20 seconds and never more than 40. `None` when the last fetch failed: an entry
     /// that came after an earlier one may be missing.
@@ -122,21 +129,22 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
     ) -> Option<bool> {
         for _ in 0..TAG_MENTION_LOOKS {
-            if lists_mention(&self.stored_mentions(), conversation_id, message_id) {
-                return Some(true);
+            let stored = self.stored_mentions();
+            if let Some(unread) = unread_mention(&stored, conversation_id, message_id) {
+                return Some(unread);
             }
             tokio::time::sleep(TAG_MENTION_LOOK_EVERY).await;
         }
         let listed =
-            |mentions: Vec<MentionActivity>| lists_mention(&mentions, conversation_id, message_id);
-        if self.mentions_from_now().await.is_some_and(listed) {
-            return Some(true);
+            |mentions: Vec<MentionActivity>| unread_mention(&mentions, conversation_id, message_id);
+        if let Some(unread) = self.mentions_from_now().await.and_then(listed) {
+            return Some(unread);
         }
         tokio::time::sleep(TAG_MENTION_LAST_FETCH_AFTER).await;
         match self.mentions_from_now().await {
-            Some(mentions) => Some(listed(mentions)),
+            Some(mentions) => Some(listed(mentions).unwrap_or(false)),
             // A push can have stored the entry since.
-            None => listed(self.stored_mentions()).then_some(true),
+            None => listed(self.stored_mentions()),
         }
     }
 
@@ -161,12 +169,14 @@ impl<R: Remote> SyncEngine<R> {
     async fn shared_mentions_fetch(&self) -> Result<Vec<MentionActivity>> {
         let wanted = Instant::now();
         let mut last = self.tag_mention_fetch.lock().await;
-        if last.is_some_and(|started| started >= wanted) {
-            return Ok(self.stored_mentions());
+        if let Some((started, mentions)) = &*last
+            && *started >= wanted
+        {
+            return Ok(mentions.clone());
         }
         let started = Instant::now();
         let mentions = self.refresh_activity_feed().await?;
-        *last = Some(started);
+        *last = Some((started, mentions.clone()));
         Ok(mentions)
     }
 

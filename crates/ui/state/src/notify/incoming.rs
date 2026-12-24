@@ -384,15 +384,23 @@ fn channel_signals(
     }
 }
 
-/// A channel message that waited before its toast, with the channel's settings as they are now.
-/// `None` once the channel was read up to it.
+/// A channel message that waited before its toast, with its text and the channel's settings as they
+/// are now. `None` once it was deleted.
 pub fn after_waiting(mut incoming: Incoming, store: &Store, sidebar: &Sidebar) -> Option<Incoming> {
-    let read_until = store
-        .channel_read_until(&incoming.conversation_id)
-        .ok()
-        .flatten();
-    if read_until.is_some_and(|read_until| read_until >= incoming.created_at) {
-        return None;
+    let record = store
+        .messages_between(
+            &incoming.conversation_id,
+            incoming.created_at,
+            incoming.created_at,
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .find(|record| record.message_id == incoming.message_id);
+    if let Some(record) = record {
+        if record.deleted {
+            return None;
+        }
+        incoming.preview = preview_of(&record);
     }
     incoming.signals.hidden = channel_hidden(sidebar, &incoming.conversation_id);
     incoming.signals.notifications = channel_notifications(sidebar, &incoming.conversation_id);
@@ -1196,17 +1204,11 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_message_that_waited_follows_a_read_mark_and_hiding_since() {
+    fn a_channel_message_that_waited_follows_an_edit_a_deletion_and_hiding() {
         let store = Store::open_in_memory().unwrap();
-        store
-            .upsert_teams(&[TeamRecord {
-                id: "team-open".into(),
-                name: "Team".into(),
-            }])
-            .unwrap();
-        store.upsert_channels(&sidebar().teams[0].channels).unwrap();
-        let sent = Utc::now();
-        let waited = collect_one(record("channel-open", "u1", sent, "hi"), &store);
+        let mut message = record("channel-open", "u1", Utc::now(), "first");
+        store.upsert_messages(&[message.clone()]).unwrap();
+        let waited = collect_one(message.clone(), &store);
         let after = |sidebar: &Sidebar| after_waiting(waited.clone(), &store, sidebar);
         assert_eq!(after(&sidebar()), Some(waited.clone()));
 
@@ -1214,13 +1216,13 @@ mod tests {
         hidden.teams[0].hidden = true;
         assert!(after(&hidden).unwrap().signals.hidden);
 
-        store
-            .mark_channels_read_through(sent.timestamp_millis() - 1)
-            .unwrap();
-        assert!(after(&sidebar()).is_some());
-        store
-            .mark_channels_read_through(sent.timestamp_millis() + 1)
-            .unwrap();
+        message.body_html = "second".into();
+        message.edited_at = Some(Utc::now());
+        store.upsert_messages(&[message.clone()]).unwrap();
+        assert_eq!(after(&sidebar()).unwrap().preview.text(), Some("second"));
+
+        message.deleted = true;
+        store.upsert_messages(&[message]).unwrap();
         assert_eq!(after(&sidebar()), None);
     }
 

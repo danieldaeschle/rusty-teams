@@ -416,3 +416,38 @@ async fn a_failed_last_fetch_does_not_rule_a_tag_mention_out() {
         assert_eq!(waiting.await.unwrap(), listed_by_a_push.then_some(true));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_tag_mention_read_in_the_feed_stays_quiet_when_a_later_fetch_fails() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let waiting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.tag_mention_reaches_me(CHANNEL, "post").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        read_flag: true,
+        ..tag_mention("post")
+    }];
+    engine.refresh_activity().await;
+    let gate = || Arc::new(tokio::sync::Notify::new());
+    *fake.pause_activity_feed.lock().unwrap() = Some((gate(), gate()));
+    assert_eq!(waiting.await.unwrap(), Some(false));
+}
+
+#[tokio::test]
+async fn a_channel_read_mark_covers_the_posts_before_it_only() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    list_channel(&fake, 31, 20);
+    engine.refresh_sidebar().await.unwrap();
+    let was_read =
+        |minute| engine.channel_message_was_read(CHANNEL, base() + Duration::minutes(minute));
+    assert!(was_read(20) && !was_read(31));
+
+    // Known at once, before a refresh lists it.
+    engine.mark_read(CHANNEL).await.unwrap();
+    assert!(was_read(31));
+    assert!(!was_read(32), "a post that came after the read mark");
+}

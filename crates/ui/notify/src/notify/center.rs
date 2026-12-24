@@ -670,7 +670,6 @@ impl NotificationCenter {
             }
             // The dot of the tray also counts the mentions of the other orgs.
             AppEvent::Sidebar => {
-                self.drop_read_tag_lookups(source, cx);
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
@@ -879,14 +878,6 @@ impl NotificationCenter {
         }
     }
 
-    /// A channel marked read in the channel list: its stored read mark only moves later.
-    fn drop_read_tag_lookups(&mut self, source: &Entity<AppState>, cx: &App) {
-        let state = source.read(cx);
-        self.tag_lookups.retain(|(org, conversation_id, _)| {
-            *org != source.entity_id() || !state.is_being_marked_read(conversation_id)
-        });
-    }
-
     /// Shows a message with a tag mention once Teams counts me in the tag. When that cannot be
     /// found out it shows too: a toast too many is better than a missed call for help.
     fn show_if_in_tag(
@@ -927,6 +918,11 @@ impl NotificationCenter {
                     return;
                 }
                 let state = source.read(cx);
+                if state.engine.as_ref().is_some_and(|engine| {
+                    engine.channel_message_was_read(&incoming.conversation_id, incoming.created_at)
+                }) {
+                    return;
+                }
                 let Some(incoming) = after_waiting(incoming, &state.store, &state.sidebar) else {
                     return;
                 };
