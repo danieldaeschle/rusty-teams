@@ -312,7 +312,7 @@ fn weekly_pause(app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &A
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .child(weekday_name(day, WeekdayWidth::Short));
         let chip = if on {

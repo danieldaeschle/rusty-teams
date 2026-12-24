@@ -2236,7 +2236,7 @@ impl Render for AppShell {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .child(crate::frame_log::probe("first"))
             .child(user_activity::input_probe(self.user_input.clone()))
             .child(navigation::side_button_probe(cx.weak_entity()))
