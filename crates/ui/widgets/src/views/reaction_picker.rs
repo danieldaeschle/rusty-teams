@@ -98,7 +98,7 @@ impl Offer {
 struct PickTarget {
     on_pick: PickHandler,
     on_done: DoneHandler,
-    popover: Option<WeakEntity<PopoverState>>,
+    popover: WeakEntity<PopoverState>,
 }
 
 pub struct ReactionPicker {
@@ -120,7 +120,6 @@ pub struct ReactionPicker {
     tone_menu: Option<(String, Point<Pixels>)>,
     customizing: bool,
     customize: Option<CustomizeHandler>,
-    compact: bool,
     offer: Offer,
     _subscriptions: [Subscription; 2],
 }
@@ -163,7 +162,6 @@ impl ReactionPicker {
             tone_menu: None,
             customizing: false,
             customize: None,
-            compact: false,
             offer: Offer::Any,
             _subscriptions: [subscription, images],
         }
@@ -179,17 +177,6 @@ impl ReactionPicker {
         self
     }
 
-    pub fn for_notification(mut self, on_pick: PickHandler, on_done: DoneHandler) -> Self {
-        self.compact = true;
-        self.offer = Offer::ChatReactions;
-        self.target = Some(PickTarget {
-            on_pick,
-            on_done,
-            popover: None,
-        });
-        self
-    }
-
     pub fn set_target(
         &mut self,
         on_pick: PickHandler,
@@ -202,7 +189,7 @@ impl ReactionPicker {
         self.target = Some(PickTarget {
             on_pick,
             on_done,
-            popover: Some(popover),
+            popover,
         });
         self.selected = selected
             .iter()
@@ -363,11 +350,10 @@ impl ReactionPicker {
             cx.notify();
             return;
         }
-        if let Some(popover) = target.popover {
-            popover
-                .update(cx, |state, cx| state.dismiss(window, cx))
-                .ok();
-        }
+        target
+            .popover
+            .update(cx, |state, cx| state.dismiss(window, cx))
+            .ok();
         (target.on_done)(window, cx);
     }
 
@@ -385,11 +371,10 @@ impl ReactionPicker {
             return;
         };
         if let Some(target) = self.target.take() {
-            if let Some(popover) = target.popover {
-                popover
-                    .update(cx, |state, cx| state.dismiss(window, cx))
-                    .ok();
-            }
+            target
+                .popover
+                .update(cx, |state, cx| state.dismiss(window, cx))
+                .ok();
             (target.on_done)(window, cx);
         }
         open_customize(self.app.clone(), window, cx);
@@ -761,21 +746,6 @@ fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<St
 impl Render for ReactionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.header(cx);
-        if self.compact {
-            let list_height = 3. * ROW_HEIGHT
-                - if header.is_some() {
-                    HEADER_HEIGHT + GAP
-                } else {
-                    0.
-                };
-            return v_flex()
-                .w_full()
-                .gap(px(GAP))
-                .child(self.search_row(cx))
-                .children(header)
-                .child(self.reaction_grid(list_height, cx))
-                .children(self.tone_menu(cx));
-        }
         // The list takes the room of a missing header, so the popup keeps its height.
         let list_height = ROW_HEIGHT * BROWSE_ROWS as f32
             + if header.is_none() {

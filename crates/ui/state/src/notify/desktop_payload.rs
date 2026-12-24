@@ -285,7 +285,7 @@ mod tests {
             timer: ToastTimer::new(Instant::now(), mention),
             reply: ReplyState::Closed,
             reply_text: String::new(),
-            reaction_picker_open: false,
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued: false,

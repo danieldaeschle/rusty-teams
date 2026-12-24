@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use app_ui_kit::render::paint_inline_image;
 use gpui_kit::component::{
@@ -15,7 +15,7 @@ use super::agent_toast::agent_toast_content;
 use super::center::NotificationCenter;
 use super::layout::{
     ACTION_BUTTON, AVATAR_GAP, AVATAR_SIZE, PREVIEW_MAX_LINES, PREVIEW_SIZE, TOAST_PADDING,
-    show_message_reactions, show_reply_controls,
+    show_reply_controls,
 };
 use super::platform;
 use super::ring_view::toast_radius;
@@ -24,13 +24,13 @@ use super::stack::{ReplyState, ToastModel};
 use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe, mention_ranges};
 use crate::i18n::{tr, tr_with};
 use crate::sidebar_model::{AvatarSpec, Face};
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::{spec_avatar, with_presence};
 use crate::views::submitted_text::submitted_text;
 use crate::views::widgets::symbol;
-use app_widgets::views::reaction_picker::{DoneHandler, PickHandler, ReactionPicker};
 
 const CLOSE_SIZE: f32 = 24.;
+const REACTION_LEAVE_DELAY: Duration = Duration::from_millis(120);
 
 pub struct ToastView {
     center: Entity<NotificationCenter>,
@@ -38,7 +38,10 @@ pub struct ToastView {
     input: Entity<TextareaState>,
     focus_handle: FocusHandle,
     last_title: String,
-    reaction_picker: Option<Entity<ReactionPicker>>,
+    reaction_menu_open: bool,
+    reaction_trigger_hovered: bool,
+    reaction_menu_hovered: bool,
+    reaction_leave: Option<Task<()>>,
     reaction_pending: bool,
     reaction_failed: bool,
     _subscriptions: Vec<Subscription>,
@@ -84,7 +87,10 @@ impl ToastView {
             input,
             focus_handle: cx.focus_handle(),
             last_title: String::new(),
-            reaction_picker: None,
+            reaction_menu_open: false,
+            reaction_trigger_hovered: false,
+            reaction_menu_hovered: false,
+            reaction_leave: None,
             reaction_pending: false,
             reaction_failed: false,
             _subscriptions: subscriptions,
@@ -96,7 +102,7 @@ impl ToastView {
         if text.is_empty() {
             return;
         }
-        self.reaction_picker = None;
+        self.close_reaction_menu(cx);
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
         let id = self.id;
@@ -105,13 +111,9 @@ impl ToastView {
     }
 
     fn begin_reply(&mut self, cx: &mut Context<Self>) {
-        let picker_was_open = self.reaction_picker.take().is_some();
-        self.center.update(cx, |center, cx| {
-            if picker_was_open {
-                center.set_reaction_picker(self.id, false, cx);
-            }
-            center.open_reply(self.id, cx);
-        });
+        self.close_reaction_menu(cx);
+        self.center
+            .update(cx, |center, cx| center.open_reply(self.id, cx));
     }
 
     fn activate_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -354,7 +356,7 @@ impl ToastView {
         model: &ToastModel,
         text: &ToastText,
         hovered: bool,
-        reactions: Option<Div>,
+        reaction_trigger: Option<Stateful<Div>>,
         cx: &mut App,
     ) -> Div {
         let subtitle_icon = match &model.kind {
@@ -403,8 +405,14 @@ impl ToastView {
                             .text_color(theme::text())
                             .child(text.title.clone()),
                     )
-                    .children(reactions)
-                    .child(div().flex_none().child(self.side_slot(model, hovered))),
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap(px(4.))
+                            .items_center()
+                            .children(reaction_trigger)
+                            .child(self.side_slot(model, hovered)),
+                    ),
             )
             .child(
                 h_flex()
@@ -416,59 +424,90 @@ impl ToastView {
                     .children(subtitle_icon.map(|name| symbol(name, 14., theme::text_muted())))
                     .child(div().truncate().child(text.subtitle.clone())),
             )
-            .child(preview)
+            .child(
+                div()
+                    .debug_selector(|| "toast/preview".into())
+                    .child(preview),
+            )
     }
 
-    fn reaction_row(&self, model: &ToastModel, quick: Vec<String>, cx: &mut Context<Self>) -> Div {
-        let mention = model.mentions_me;
-        h_flex()
-            .debug_selector(|| "toast/reactions".into())
+    fn reaction_trigger(
+        &self,
+        model: &ToastModel,
+        glyphs: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let hint = if self.reaction_failed {
+            "calls.notice.reaction_failed"
+        } else {
+            "reactions.choose_emoji"
+        };
+        let color = if self.reaction_failed {
+            theme::red()
+        } else {
+            theme::text_soft()
+        };
+        div()
+            .id("toast-reaction-control")
+            .relative()
             .flex_none()
-            .gap(px(4.))
-            .items_center()
-            .justify_end()
-            .children(quick.into_iter().enumerate().map(|(index, glyph)| {
-                let message_id = model.message_id.clone();
-                Self::reaction_button(("toast-reaction", index), mention)
-                    .debug_selector(move || format!("toast/reaction/{index}").into())
-                    .text_size(px(17.))
-                    .child(app_ui_kit::render::elements::emoji_text(glyph.clone()))
-                    .when(self.reaction_pending, |button| button.opacity(0.5))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.submit_reaction(&message_id, &glyph, cx);
-                    }))
-            }))
-            .child({
-                let hint = if self.reaction_failed {
-                    "calls.notice.reaction_failed"
-                } else if model.reaction_picker_open {
-                    "common.close"
-                } else {
-                    "reactions.choose_emoji"
-                };
-                let icon_mark = if model.reaction_picker_open {
-                    "close"
-                } else {
-                    "mood"
-                };
-                let color = if self.reaction_failed {
-                    theme::red()
-                } else {
-                    theme::text_soft()
-                };
-                let message_id = model.message_id.clone();
-                Self::reaction_button("toast-reaction-more", mention)
-                    .debug_selector(|| "toast/reaction/more".into())
-                    .child(symbol(icon_mark, 17., color))
+            .child(
+                Self::reaction_button("toast-reaction-trigger", model.mentions_me)
+                    .size(px(CLOSE_SIZE))
+                    .debug_selector(|| "toast/reaction-trigger".into())
+                    .child(symbol("mood", 16., color))
                     .tooltip(move |window, cx| Tooltip::new(tr(hint)).build(window, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        if !this.close_reaction_picker(window, cx) {
-                            this.open_reaction_picker(&message_id, window, cx);
-                        }
+                    .on_hover(cx.listener(|this, hovered, _, cx| {
+                        this.reaction_hover(*hovered, true, cx);
                     }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.reaction_hover(true, true, cx);
+                    })),
+            )
+            .when(self.reaction_menu_open, |control| {
+                control.child(deferred(self.reaction_menu(model, glyphs, cx)).with_priority(1))
             })
+    }
+
+    fn reaction_menu(
+        &self,
+        model: &ToastModel,
+        glyphs: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let message_id = model.message_id.clone();
+        let mention = model.mentions_me;
+        keep_clicks_in_toast(div().id("toast-reactions"))
+            .absolute()
+            .right_0()
+            .top(px(CLOSE_SIZE))
+            .pt(px(3.))
+            .child(
+                h_flex()
+                    .id("toast-reaction-buttons")
+                    .debug_selector(|| "toast/reactions".into())
+                    .p(px(4.))
+                    .gap(px(2.))
+                    .items_center()
+                    .rounded(px(9.))
+                    .flyout_surface()
+                    .on_hover(cx.listener(|this, hovered, _, cx| {
+                        this.reaction_hover(*hovered, false, cx);
+                    }))
+                    .children(glyphs.into_iter().enumerate().map(|(index, glyph)| {
+                        let message_id = message_id.clone();
+                        Self::reaction_button(("toast-reaction", index), mention)
+                            .debug_selector(move || format!("toast/reaction/{index}").into())
+                            .text_size(px(17.))
+                            .child(app_ui_kit::render::elements::emoji_text(glyph.clone()))
+                            .when(self.reaction_pending, |button| button.opacity(0.5))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.submit_reaction(&message_id, &glyph, cx);
+                            }))
+                    })),
+            )
     }
 
     fn reaction_button(id: impl Into<ElementId>, mention: bool) -> Stateful<Div> {
@@ -489,57 +528,43 @@ impl ToastView {
             .hover(move |button| button.bg(hover))
     }
 
-    fn open_reaction_picker(
-        &mut self,
-        message_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let center = self.center.read(cx);
-        let Some(source) = center
-            .model(self.id)
-            .filter(|toast| toast.message_id == message_id)
-            .and_then(|toast| center.reaction_source(toast, cx))
-        else {
-            return;
-        };
-        let message_id = message_id.to_owned();
-        let view = cx.weak_entity();
-        let on_pick: PickHandler = std::rc::Rc::new(move |glyph, _, cx| {
-            view.update(cx, |this, cx| this.submit_reaction(&message_id, glyph, cx))
-                .ok();
-        });
-        let view = cx.weak_entity();
-        let on_done: DoneHandler = std::rc::Rc::new(move |window, cx| {
-            view.update(cx, |this, cx| this.close_reaction_picker(window, cx))
-                .ok();
-        });
-        let recent = crate::emoji::Recent::load(&source.read(cx).store);
-        let recent = cx.new(|_| recent);
-        let picker = cx.new(|cx| {
-            ReactionPicker::new(source, recent, window, cx).for_notification(on_pick, on_done)
-        });
-        self.reaction_picker = Some(picker.clone());
-        self.center.update(cx, |center, cx| {
-            center.set_reaction_picker(self.id, true, cx)
-        });
-        if let Some(native) = platform::native_handle(window) {
-            platform::set_activatable(native, true);
+    fn reaction_hover(&mut self, hovered: bool, trigger: bool, cx: &mut Context<Self>) {
+        if trigger {
+            self.reaction_trigger_hovered = hovered;
+        } else {
+            self.reaction_menu_hovered = hovered;
         }
-        cx.defer_in(window, move |_, window, cx| {
-            picker.update(cx, |picker, cx| picker.reset(window, cx));
-        });
-        cx.notify();
+        if self.reaction_trigger_hovered || self.reaction_menu_hovered {
+            self.reaction_leave = None;
+            if self.reaction_trigger_hovered && !self.reaction_menu_open {
+                self.reaction_menu_open = true;
+                self.set_reaction_active(true, cx);
+                cx.notify();
+            }
+        } else if self.reaction_menu_open && self.reaction_leave.is_none() {
+            // Leave time to cross from the header button into the overlay.
+            self.reaction_leave = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REACTION_LEAVE_DELAY).await;
+                this.update(cx, |this, cx| this.close_reaction_menu(cx))
+                    .ok();
+            }));
+        }
     }
 
-    fn close_reaction_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.reaction_picker.take().is_none() {
+    fn set_reaction_active(&self, active: bool, cx: &mut Context<Self>) {
+        self.center.update(cx, |center, cx| {
+            center.set_reaction_active(self.id, active, cx)
+        });
+    }
+
+    fn close_reaction_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        self.reaction_leave = None;
+        self.reaction_trigger_hovered = false;
+        self.reaction_menu_hovered = false;
+        if !std::mem::take(&mut self.reaction_menu_open) {
             return false;
         }
-        self.center.update(cx, |center, cx| {
-            center.set_reaction_picker(self.id, false, cx)
-        });
-        window.focus(&self.focus_handle, cx);
+        self.set_reaction_active(self.reaction_pending, cx);
         cx.notify();
         true
     }
@@ -557,6 +582,7 @@ impl ToastView {
         };
         self.reaction_pending = true;
         self.reaction_failed = false;
+        self.set_reaction_active(true, cx);
         cx.notify();
         let message_id = message_id.to_owned();
         let glyph = glyph.to_owned();
@@ -566,10 +592,12 @@ impl ToastView {
                 this.reaction_pending = false;
                 this.reaction_failed = !matches!(outcome, Ok(Ok(())));
                 if !this.reaction_failed {
+                    this.close_reaction_menu(cx);
                     this.center.update(cx, |center, cx| {
                         center.finish_reaction(id, &message_id, &glyph, cx)
                     });
                 }
+                this.set_reaction_active(this.reaction_menu_open, cx);
                 cx.notify();
             });
         })
@@ -723,13 +751,11 @@ fn target_name(model: &ToastModel) -> String {
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
-        let (model, preview_on, bottom, stacked) = {
+        let (model, preview_on) = {
             let center = self.center.read(cx);
             (
                 center.model(id).cloned(),
                 center.settings().account.show_preview,
-                center.settings().corner.is_bottom(),
-                center.message_toasts_stacked(cx),
             )
         };
         let Some(model) = model else {
@@ -758,13 +784,19 @@ impl Render for ToastView {
             }
             ReplyState::Sent | ReplyState::Failed => self.confirmation(&model, cx),
             ReplyState::Closed | ReplyState::Open | ReplyState::Sending => {
-                let reactions = show_message_reactions(&model, stacked)
+                let show_header_actions = hovered || model.reply == ReplyState::Open;
+                let reaction_trigger = (show_header_actions
+                    && show_reply_controls(&model)
+                    && model.reply != ReplyState::Sending)
                     .then(|| self.center.read(cx).reaction_source(&model, cx))
                     .flatten()
                     .map(|source| {
-                        let quick = self.center.read(cx).quick_reactions(&source, cx);
-                        self.reaction_row(&model, quick, cx)
-                    });
+                        let mut glyphs = source.read(cx).quick_reactions();
+                        glyphs.truncate(teams_core::DEFAULT_REACTION_SLOTS);
+                        glyphs
+                    })
+                    .filter(|glyphs| !glyphs.is_empty())
+                    .map(|glyphs| self.reaction_trigger(&model, glyphs, cx));
                 v_flex()
                     .w_full()
                     .gap(px(4.))
@@ -777,8 +809,8 @@ impl Render for ToastView {
                             .child(self.body(
                                 &model,
                                 &text,
-                                hovered || model.reply == ReplyState::Open,
-                                reactions,
+                                show_header_actions,
+                                reaction_trigger,
                                 cx,
                             )),
                     )
@@ -787,20 +819,7 @@ impl Render for ToastView {
                     })
             }
         };
-        let picker = self.reaction_picker.clone().map(|picker| {
-            keep_clicks_in_toast(div().id("toast-reaction-picker"))
-                .debug_selector(|| "toast/reaction/picker".into())
-                .when(bottom, |picker| picker.mb(px(8.)))
-                .when(!bottom, |picker| picker.mt(px(8.)))
-                .child(picker)
-        });
-        let (above, below) = if bottom {
-            (picker, None)
-        } else {
-            (None, picker)
-        };
         let center = self.center.clone();
-        let hover_center = self.center.clone();
         div()
             .id(("toast", id))
             .track_focus(&self.focus_handle)
@@ -811,15 +830,19 @@ impl Render for ToastView {
             .bg(fill)
             .overflow_hidden()
             .cursor_pointer()
-            .on_hover(move |is_hovered, _, cx| {
-                hover_center.update(cx, |center, cx| center.set_hover(id, *is_hovered, cx));
-            })
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered {
+                    this.close_reaction_menu(cx);
+                }
+                this.center
+                    .update(cx, |center, cx| center.set_hover(this.id, *hovered, cx));
+            }))
             .on_click(move |_, _, cx| {
                 center.update(cx, |center, cx| center.activate(id, cx));
             })
             .capture_action(cx.listener(
                 |this, _: &gpui_kit::component::input::Escape, window, cx| {
-                    if this.close_reaction_picker(window, cx) {
+                    if this.close_reaction_menu(cx) {
                         cx.stop_propagation();
                     } else if this.input.focus_handle(cx).contains_focused(window, cx) {
                         this.close_reply(window, cx);
@@ -833,14 +856,7 @@ impl Render for ToastView {
                     this.center.update(cx, |center, cx| center.dismiss(id, cx));
                 }
             }))
-            .child(
-                v_flex()
-                    .size_full()
-                    .p(px(TOAST_PADDING))
-                    .children(above)
-                    .child(content)
-                    .children(below),
-            )
+            .child(v_flex().size_full().p(px(TOAST_PADDING)).child(content))
             .into_any_element()
     }
 }

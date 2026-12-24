@@ -8,7 +8,6 @@ pub const SIDE_MARGIN: f32 = 16.;
 pub const EDGE_MARGIN: f32 = 12.;
 pub const STACK_GAP: f32 = 8.;
 pub const ACTION_BUTTON: f32 = 28.;
-pub const REACTION_PICKER_HEIGHT: f32 = 152.;
 const BASE_HEIGHT: f32 = 70.;
 const PREVIEW_LINE: f32 = 18.;
 pub const PREVIEW_SIZE: f32 = 13.;
@@ -42,12 +41,6 @@ pub fn show_reply_controls(model: &ToastModel) -> bool {
         && !model.watched()
 }
 
-pub fn show_message_reactions(model: &ToastModel, stacked: bool) -> bool {
-    show_reply_controls(model)
-        && model.reply != ReplyState::Sending
-        && (!stacked || model.hovered || model.reaction_picker_open)
-}
-
 pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     if model.agent.is_some() {
         return AGENT_CHROME_HEIGHT
@@ -56,15 +49,7 @@ pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     let base = BASE_HEIGHT + preview_lines.clamp(1, PREVIEW_MAX_LINES) as f32 * PREVIEW_LINE;
     match model.reply {
         ReplyState::Sent | ReplyState::Failed => CONFIRM_HEIGHT,
-        _ if show_reply_controls(model) => {
-            let row_height = ACTION_ROW_SPACING + ACTION_BUTTON;
-            let picker_height = if model.reaction_picker_open {
-                REACTION_PICKER_HEIGHT
-            } else {
-                0.
-            };
-            base + row_height + picker_height
-        }
+        _ if show_reply_controls(model) => base + ACTION_ROW_SPACING + ACTION_BUTTON,
         _ => base,
     }
 }
@@ -214,7 +199,7 @@ mod tests {
             timer: ToastTimer::new(std::time::Instant::now(), false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
-            reaction_picker_open: false,
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued: false,
@@ -233,16 +218,12 @@ mod tests {
         let mut expanded = model("Hi");
         assert!(show_reply_controls(&expanded));
         assert!(!expanded.holds_open());
-        assert!(!show_message_reactions(&expanded, true));
-        expanded.hovered = true;
-        assert!(show_message_reactions(&expanded, true));
-        expanded.hovered = false;
         expanded.reply = ReplyState::Open;
         assert_eq!(toast_height(&expanded, 2), 138.);
         assert!(expanded.holds_open());
         expanded.reply = ReplyState::Closed;
-        expanded.reaction_picker_open = true;
-        assert_eq!(toast_height(&expanded, 2), 138. + REACTION_PICKER_HEIGHT);
+        expanded.reaction_active = true;
+        assert_eq!(toast_height(&expanded, 2), 138.);
         assert!(expanded.holds_open());
         assert!(!expanded.takes_new_messages());
         let mut agent = model("Hi");

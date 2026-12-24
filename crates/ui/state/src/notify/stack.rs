@@ -191,7 +191,7 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
-    pub reaction_picker_open: bool,
+    pub reaction_active: bool,
     pub hovered: bool,
     pub time: String,
     pub queued: bool,
@@ -213,7 +213,7 @@ impl ToastModel {
     }
 
     pub fn holds_open(&self) -> bool {
-        self.reply != ReplyState::Closed || self.reaction_picker_open
+        self.reply != ReplyState::Closed || self.reaction_active
     }
 
     pub fn opacity(&self, now: Instant) -> f32 {
@@ -307,7 +307,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, incoming.mentions_me),
             reply: ReplyState::Closed,
             reply_text: String::new(),
-            reaction_picker_open: false,
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -349,7 +349,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, true),
             reply: ReplyState::Closed,
             reply_text: String::new(),
-            reaction_picker_open: false,
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -388,7 +388,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
-            reaction_picker_open: false,
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -429,7 +429,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
-            reaction_picker_open: false,
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
