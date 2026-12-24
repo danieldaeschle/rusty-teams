@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::adaptive_card::cards_view;
+use super::announcement_banner::announcement_banner;
 use super::attachments::{
     FileActions, ImageActions, attachments_view, message_body_with_trailing_room, table_image_width,
 };
@@ -465,6 +466,12 @@ fn bubble(
     let saved = extras.saved;
     let mut content = v_flex().gap(px(6.));
     content = content.children(importance_header(row, extras.compact));
+    content = content.children(
+        row.banner
+            .as_ref()
+            .filter(|_| !row.deleted)
+            .map(|banner| announcement_banner(banner, directory)),
+    );
     content = content.children(
         row.subject
             .clone()
