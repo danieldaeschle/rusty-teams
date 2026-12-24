@@ -174,6 +174,17 @@ pub fn paint_inline_image(
     let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
         return false;
     };
+    paint_inline_frames(image, top_center, line_height, px(INLINE_IMAGE_SIZE), window, cx)
+}
+
+pub(crate) fn paint_inline_frames(
+    image: std::sync::Arc<RenderImage>,
+    top_center: Point<Pixels>,
+    line_height: Pixels,
+    max_side: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
     if image.frame_count() == 0 {
         return false;
     }
@@ -192,7 +203,7 @@ pub fn paint_inline_image(
             wake_for_next_frame(epoch + elapsed + remaining, window, cx);
         }
     }
-    let side = line_height.min(px(INLINE_IMAGE_SIZE));
+    let side = line_height.min(max_side);
     let origin = top_center + point(-side / 2., (line_height - side) / 2.);
     let image_bounds = Bounds::new(origin, size(side, side));
     let _ = window.paint_image(

@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
@@ -527,25 +525,50 @@ fn split_bare_join_link(text: &str) -> Option<(&str, &str)> {
 /// The elements that stand on lines of their own.
 const LINE_TAGS: [&str; 10] = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"];
 
-/// The first `open` in `html` up to and with its `close`.
-fn enclosed_part(html: &str, open: &str, close: &str) -> Option<Range<usize>> {
-    let start = html.find(open)?;
-    let end = start + html[start..].find(close)? + close.len();
-    Some(start..end)
+/// What a page never shows, from the start of each part to its end.
+const HIDDEN_PARTS: [(&str, &str); 3] = [
+    ("<head", "</head>"),
+    ("<style", "</style>"),
+    ("<!--", "-->"),
+];
+
+fn starts_part(html: &str, open: &str) -> bool {
+    html.strip_prefix(open).is_some_and(|rest| {
+        open == "<!--" || rest.starts_with(|next: char| next == '>' || next.is_ascii_whitespace())
+    })
 }
 
-/// `html` without its head, styles and comments, which are never shown.
-fn without_hidden_parts(html: &str) -> String {
-    let mut shown = html.to_owned();
-    for (open, close) in [
-        ("<head", "</head>"),
-        ("<style", "</style>"),
-        ("<!--", "-->"),
-    ] {
-        while let Some(part) = enclosed_part(&shown, open, close) {
-            shown.replace_range(part, "");
-        }
+/// Where the hidden part that starts at `start` ends. `lowercase` is the whole text.
+fn hidden_end(
+    lowercase: &str,
+    start: usize,
+    last_closes: &[Option<usize>; HIDDEN_PARTS.len()],
+) -> Option<usize> {
+    let rest = &lowercase[start..];
+    let part = HIDDEN_PARTS
+        .iter()
+        .position(|(open, _)| starts_part(rest, open))?;
+    // Parts that are never closed would each search the rest of a long text.
+    last_closes[part].filter(|last| *last > start)?;
+    let (_, close) = HIDDEN_PARTS[part];
+    Some(start + rest.find(close)? + close.len())
+}
+
+/// `html` without its head, styles and comments.
+pub(super) fn without_hidden_parts(html: &str) -> String {
+    let lowercase = html.to_ascii_lowercase();
+    let last_closes = HIDDEN_PARTS.map(|(_, close)| lowercase.rfind(close));
+    let mut shown = String::with_capacity(html.len());
+    let mut position = 0;
+    while let Some(offset) = html[position..].find('<') {
+        let tag = position + offset;
+        shown.push_str(&html[position..tag]);
+        position = hidden_end(&lowercase, tag, &last_closes).unwrap_or_else(|| {
+            shown.push('<');
+            tag + 1
+        });
     }
+    shown.push_str(&html[position..]);
     shown
 }
 

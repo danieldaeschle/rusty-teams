@@ -162,6 +162,7 @@ pub(crate) struct Fake {
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
+    pub(crate) bot_profiles_fail: Mutex<bool>,
     pub(crate) apps_fail: Mutex<bool>,
     pub(crate) apps_delay: Mutex<std::time::Duration>,
     /// Only this chat answers with `apps_delay`; `None` delays every chat.
@@ -1382,6 +1383,14 @@ impl Remote for Handle {
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {
+        if *self.bot_profiles_fail.lock().unwrap() {
+            return Err(chatsvc::Error::Session(session::Error::api(
+                503,
+                "bot_profiles",
+                serde_json::Value::Null,
+            ))
+            .into());
+        }
         Ok(self.bot_profiles.lock().unwrap().clone())
     }
 

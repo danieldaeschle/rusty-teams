@@ -1355,10 +1355,11 @@ pub(crate) mod frames {
                                     call.model.note_caption(
                                         CaptionEntry {
                                             id: format!("guard-{index}"),
+                                            id_source: calling::captions::CaptionIdSource::Utterance,
                                             user_id: "8:orgid:guard-0".into(),
                                             display_name: "Guest 0".into(),
                                             text: "A long guarded sentence that has to wrap inside the panel".into(),
-                                            is_final: true,
+                                            is_final: Some(true),
                                         },
                                         Instant::now(),
                                     );
