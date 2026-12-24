@@ -279,8 +279,10 @@ async fn a_refused_reaction_key_leads_to_the_other_one_of_the_same_glyph() {
     assert_eq!(sent, "231b_hourglassdone");
 
     let mock = Mock::new(&[403]);
-    let denied = messages(&mock).set_first_accepted_emotion(&conversation, "m1", &keys);
-    assert!(denied.await.is_err());
+    let denied = messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await;
+    assert!(denied.is_err());
     assert_eq!(mock.requests().len(), 1);
 }
 
