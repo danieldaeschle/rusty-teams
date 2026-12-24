@@ -37,6 +37,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>$minimumSystemVersion</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>app.rusty-teams.teams.msteams</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>msteams</string>
+                <string>web+msteams</string>
+            </array>
+        </dict>
+    </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>Rusty Teams uses your microphone for calls.</string>
     <key>NSCameraUsageDescription</key>

@@ -14,7 +14,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{Invitee, MeetingDraft, attendee_for};
+use super::schedule::{Invitee, MeetingDraft, attendee_for, without_required};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -478,14 +478,16 @@ impl CallLauncher {
     ) -> Result<chatsvc::NewEvent, String> {
         let session = self.ready_engine().await?.session();
         let graph = graph::Graph::new(session);
-        let mut attendees = Vec::with_capacity(draft.people.len());
-        for invitee in &draft.people {
+        let mut attendees = Vec::with_capacity(draft.people.len() + draft.optional_people.len());
+        for invitee in draft.people.iter().chain(&draft.optional_people) {
             let looked_up = match invitee.mail {
                 Some(_) => None,
                 None => graph.user_mail(&invitee.user_id).await.ok().flatten(),
             };
             attendees.push(attendee_for(invitee, looked_up)?);
         }
+        let optional_attendees = attendees.split_off(draft.people.len());
+        let optional_attendees = without_required(optional_attendees, &attendees);
         Ok(chatsvc::NewEvent {
             subject: draft.subject,
             start: draft.start,
@@ -495,6 +497,7 @@ impl CallLauncher {
             time_zone_name: draft.time_zone_name,
             day_shift: draft.day_shift,
             attendees,
+            optional_attendees,
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
@@ -507,6 +510,7 @@ impl CallLauncher {
                 })
                 .collect(),
             location: draft.location,
+            options: draft.options,
         })
     }
 
@@ -522,16 +526,19 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
-    pub async fn create_meeting_with_join(
+    /// Writes the event with the Teams link it already has, or without one.
+    pub async fn create_resolved_meeting(
         &self,
-        event: chatsvc::NewEvent,
-        join_url: &str,
+        event: &chatsvc::NewEvent,
+        join_url: Option<&str>,
     ) -> Result<chatsvc::CreatedEvent, String> {
         let session = self.ready_engine().await?.session();
-        chatsvc::Calendar::new(&session)
-            .create_event_with_join(&event, join_url)
-            .await
-            .map_err(|error| error.to_string())
+        let calendar = chatsvc::Calendar::new(&session);
+        match join_url {
+            Some(join_url) => calendar.create_event_with_join(event, join_url).await,
+            None => calendar.create_event(event).await,
+        }
+        .map_err(|error| error.to_string())
     }
 
     pub async fn meeting_rooms(&self) -> Result<Vec<graph::MeetingRoom>, String> {
@@ -602,6 +609,34 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn change_calendar_event(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        change: &chatsvc::EventChange,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::Calendar::new(&session)
+            .change_event(event_id, ical_uid, change)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn propose_new_time(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        reply: chatsvc::Reply,
+        time: chatsvc::ProposedTime,
+        comment: &str,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::Calendar::new(&session)
+            .propose_new_time(event_id, ical_uid, reply, time, comment)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn calendar_event_details(
         &self,
         event_id: &str,
@@ -610,6 +645,32 @@ impl CallLauncher {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .event_details(event_id, ical_uid)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Reads the meeting again right before the PATCH, so the join block and the attendee roles in
+    /// it are the server's current ones, not what the form opened with. When that read is not
+    /// enough to replace the details or people safely, nothing is written.
+    pub async fn update_meeting(
+        &self,
+        event_id: &str,
+        lookup_uid: Option<&str>,
+        original: MeetingDraft,
+        edited: MeetingDraft,
+    ) -> Result<(), String> {
+        let original = self.resolve_new_event(original).await?;
+        let edited = self.resolve_new_event(edited).await?;
+        let session = self.ready_engine().await?.session();
+        let calendar = chatsvc::Calendar::new(&session);
+        let (graph_id, current) = calendar
+            .event_for_update(event_id, lookup_uid)
+            .await
+            .map_err(|error| error.to_string())?;
+        let patch = chatsvc::event_update_body(&original, &edited, &current)
+            .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))?;
+        calendar
+            .update_event(&graph_id, patch)
             .await
             .map_err(|error| error.to_string())
     }

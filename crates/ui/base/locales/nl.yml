@@ -504,6 +504,9 @@ calls:
     no_camera: Geen camera gevonden
     sharing_when_connected: Delen begint zodra het gesprek is verbonden
     no_share_sources: Geen schermen of vensters beschikbaar om te delen
+    present_instead_title: "In plaats daarvan presenteren?"
+    present_instead_detail: "%{name} presenteert nu. Als je nu deelt, stopt die presentatie."
+    present_instead_confirm: "Presenteren"
     no_windows: Geen vensters gevonden
     lobby_waiting: Wachten in de lobby...
     include_computer_sound: Computergeluid opnemen
@@ -577,7 +580,6 @@ calls:
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
     rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
-    teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
 calendar:
   peek:
     all_day: Hele dag

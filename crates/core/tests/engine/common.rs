@@ -162,6 +162,7 @@ pub(crate) struct Fake {
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
+    pub(crate) bot_profiles_fail: Mutex<bool>,
     pub(crate) apps_fail: Mutex<bool>,
     pub(crate) apps_delay: Mutex<std::time::Duration>,
     /// Only this chat answers with `apps_delay`; `None` delays every chat.
@@ -175,6 +176,8 @@ pub(crate) struct Fake {
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
+    /// Conversations too old for the first page of the states.
+    pub(crate) old_states: Mutex<Vec<String>>,
     pub(crate) notes_placeholder: Mutex<bool>,
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
@@ -194,6 +197,7 @@ pub(crate) struct Fake {
     pub(crate) window_answer: Mutex<Option<chatsvc::MessageWindow>>,
     pub(crate) window_requests: Mutex<Vec<(String, chatsvc::WindowDirection)>>,
     pub(crate) search_identities: Mutex<Vec<substrate_search::SearchIdentity>>,
+    pub(crate) suggested_people: Mutex<Vec<substrate_search::SearchPerson>>,
     pub(crate) omit_member_email: Mutex<bool>,
     pub(crate) delete_status: Mutex<Option<u16>>,
     pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
@@ -308,7 +312,10 @@ impl Remote for Handle {
             .unwrap()
             .push(identity.clone());
         self.record(format!("server_suggestions:{text}"));
-        Ok(substrate_search::Suggestions::default())
+        Ok(substrate_search::Suggestions {
+            people: self.suggested_people.lock().unwrap().clone(),
+            ..Default::default()
+        })
     }
 
     async fn me(&self) -> Result<User> {
@@ -910,6 +917,13 @@ impl Remote for Handle {
         Ok(states)
     }
 
+    async fn recent_chat_states(&self) -> Result<Vec<chatsvc::ConversationState>> {
+        let mut states = self.chat_states().await?;
+        let old = self.old_states.lock().unwrap().clone();
+        states.retain(|state| !old.contains(&state.id));
+        Ok(states)
+    }
+
     async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
         self.record(format!("mute {chat_id} {muted}"));
         Ok(())
@@ -1373,6 +1387,14 @@ impl Remote for Handle {
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {
+        if *self.bot_profiles_fail.lock().unwrap() {
+            return Err(chatsvc::Error::Session(session::Error::api(
+                503,
+                "bot_profiles",
+                serde_json::Value::Null,
+            ))
+            .into());
+        }
         Ok(self.bot_profiles.lock().unwrap().clone())
     }
 

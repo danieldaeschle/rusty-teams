@@ -73,6 +73,9 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.translate_into"),
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
+            tr("settings.general.out_of_office"),
+            tr("install.auto_updates"),
+            tr("install.nightly_updates"),
         ],
         SettingsSection::Notifications => vec![
             tr("settings.notifications.weekly_pause"),
@@ -89,6 +92,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
             tr("settings.notifications.turn_off_all"),
+            tr("settings.notifications.in_app_only"),
             tr("settings.notifications.flash_taskbar"),
             tr("settings.notifications.hide_in_calls"),
             tr("settings.notifications.send_test"),
@@ -295,7 +299,7 @@ pub fn render_nav(
             div()
                 .mx(px(2. * NAV_PADDING_X))
                 .mb(px(18.))
-                .text_size(px(20.))
+                .text_size(theme::text_title())
                 .line_height(px(26.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
@@ -323,7 +327,7 @@ pub fn render_nav(
                         div()
                             .px(px(2. * NAV_PADDING_X))
                             .py(px(ITEM_PADDING_Y))
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_muted())
                             .child(tr("settings.search.no_results")),
                     )
@@ -345,7 +349,7 @@ pub fn render_nav(
                                 .px(px(2. * NAV_PADDING_X))
                                 .pt(px(12.))
                                 .pb(px(6.))
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text_muted())
                                 .child("RUSTY TEAMS"),
@@ -395,7 +399,7 @@ fn nav_item(
         .items_center()
         .rounded(px(ITEM_RADIUS))
         .cursor_pointer()
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .line_height(px(ITEM_LINE_HEIGHT))
         .when(active, |item| {
             item.bg(theme::popup_hover()).text_color(theme::text())
@@ -435,6 +439,7 @@ mod tests {
         apply_locale("en");
         assert!(matches(SettingsSection::Chats, "read receipts"));
         assert!(matches(SettingsSection::General, "quitting during a call"));
+        assert!(matches(SettingsSection::General, "nightly"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
@@ -488,6 +493,9 @@ mod tests {
                 "settings.general.translate_into",
                 "settings.general.behavior_title",
                 "settings.general.never_translate",
+                "settings.general.out_of_office",
+                "install.auto_updates",
+                "install.nightly_updates",
             ],
             SettingsSection::Notifications => &[
                 "settings.notifications.weekly_pause",
@@ -504,6 +512,7 @@ mod tests {
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
                 "settings.notifications.turn_off_all",
+                "settings.notifications.in_app_only",
                 "settings.notifications.flash_taskbar",
                 "settings.notifications.hide_in_calls",
                 "settings.notifications.send_test",
@@ -558,8 +567,13 @@ mod tests {
             "\n",
             include_str!("google_client_form.rs"),
         );
+        let general_source = concat!(
+            include_str!("general.rs"),
+            "\n",
+            include_str!("sign_in_browser_form.rs"),
+        );
         let pages = [
-            (SettingsSection::General, include_str!("general.rs")),
+            (SettingsSection::General, general_source),
             (
                 SettingsSection::Notifications,
                 include_str!("notifications.rs"),

@@ -1,12 +1,12 @@
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
+pub use app_base::month_grid::{MONTH_GRID_DAYS, first_of_month, month_grid_start, week_start};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
-pub const MONTH_GRID_DAYS: i64 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeekBlock {
@@ -71,11 +71,6 @@ impl WeekLayout {
             current
         })
     }
-}
-
-pub fn week_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    let back = (7 + date.weekday().num_days_from_monday() - first_day.num_days_from_monday()) % 7;
-    date - Duration::days(i64::from(back))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -166,14 +161,6 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
                 .collect()
         }
     }
-}
-
-pub fn first_of_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
-}
-
-pub fn month_grid_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    week_start(first_of_month(date), first_day)
 }
 
 /// The grid starts up to six days before the 1st, so a week in is always inside the shown month.

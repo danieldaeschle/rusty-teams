@@ -33,7 +33,9 @@ common:
   copied: Copié
   open_link: Ouvrir le lien
   copy_link: Copier le lien
+  open_in: "Ouvrir dans"
   open_in_app: "Ouvrir dans l'application de bureau"
+  open_in_browser: "Ouvrir dans le navigateur"
   preview: "Aperçu"
   search: "Rechercher"
   unknown: "Inconnu"
@@ -46,6 +48,25 @@ notice:
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
   personal_library_download_unavailable: "Pas encore disponible sur Teams Free personnel : les téléchargements depuis la bibliothèque de fichiers ne sont pas pris en charge"
   personal_link_download_unavailable: "Pas encore disponible sur Teams Free personnel : ce lien de fichier ne peut pas être téléchargé"
+search_page:
+  all: "Tout"
+  channel: "Canal"
+  clear: "Effacer"
+  clear_all: "Effacer tout"
+  from_day: "Du"
+  hide_apps: "Masquer des applications et des robots"
+  in: "Dans"
+  messages: "Messages"
+  more_channels: "Autres canaux"
+  more_files: "Autres fichiers"
+  more_group_chats: "Autres conversations de groupe"
+  more_messages: "Autres messages"
+  more_people: "Plus de personnes"
+  no_results: "Aucun résultat pour « %{term} »"
+  person: "Personne"
+  select_date: "Sélectionner une date"
+  to_day: "Au"
+  type: "Type"
 settings:
   search:
     no_results: Aucun paramètre trouvé
@@ -119,6 +140,8 @@ settings:
     copy_button: Copier
     open_logs: Dossier des journaux
     open_logs_detail: "diagnostics.log et vidages d'appel"
+    third_party: "Avis de tiers"
+    third_party_detail: "Les licences du code, des polices et des images de cette application"
   caption:
     system: SYSTÈME
     browser: NAVIGATEUR
@@ -139,6 +162,7 @@ settings:
     diagnostics: "DIAGNOSTICS"
     install: "INSTALLATION"
     meetings_and_calls: "RÉUNIONS ET APPELS"
+    out_of_office: "ABSENT DU BUREAU"
     people: "PERSONNES"
     ringtones: "SONNERIES"
     server: "SERVEUR"
@@ -253,6 +277,17 @@ settings:
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
     sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
     sign_in_browser_automatic: Automatique
+    sign_in_browser_other: Autre navigateur…
+    sign_in_browser_path: Chemin du navigateur
+    sign_in_browser_path_detail: "Chemin vers un exécutable de navigateur basé sur Firefox ou Chromium, ou vers un paquet .app macOS. À utiliser pour un navigateur situé sur un autre disque ou hors des dossiers analysés."
+    sign_in_browser_path_placeholder: Chemin vers l'exécutable du navigateur ou le paquet .app
+    sign_in_browser_path_use: Utiliser ce navigateur
+    sign_in_browser_path_empty: Saisissez un chemin de navigateur.
+    sign_in_browser_path_not_found: Aucun navigateur trouvé à ce chemin.
+    sign_in_browser_path_not_executable: Le fichier à ce chemin ne peut pas être exécuté.
+    sign_in_browser_path_unsupported: Ce n'est pas un navigateur basé sur Chromium ou Firefox pris en charge.
+    sign_in_browser_path_save_failed: Impossible d'enregistrer le choix du navigateur.
+    sign_in_browser_restart_failed: Impossible de redémarrer l'application pour utiliser le nouveau navigateur.
     external_browser: Ouvrir les liens et la connexion Google avec
     external_browser_detail: Ne change pas le navigateur de la session Teams.
     external_browser_system: Valeur par défaut du système
@@ -266,6 +301,11 @@ settings:
     behavior_auto: Traduire automatiquement tous les messages
     behavior_never: Ne jamais traduire
     never_translate: Ne jamais traduire les messages dans ces langues
+    out_of_office: "Absent du bureau"
+    out_of_office_detail: "Définir vos réponses automatiques et votre message d'absence"
+    out_of_office_on: "Les réponses automatiques sont activées"
+    out_of_office_scheduled: "Planifié : %{start} – %{end}"
+    schedule: "Planifier"
     spellcheck: "Correction orthographique"
     spellcheck_detail: "Souligner les mots mal orthographiés dans la zone de rédaction"
     spellcheck_languages: "Langues"
@@ -284,6 +324,8 @@ settings:
     schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
     turn_off_all: Désactiver toutes les notifications
     turn_off_all_detail: "Aucune bannière, notification du bureau, son, sonnerie, rappel de réunion ni clignotement de la barre des tâches. Les pastilles de messages non lus restent"
+    in_app_only: Afficher les notifications uniquement dans Rusty Teams
+    in_app_only_detail: "Les cartes apparaissent dans le coin de la fenêtre principale, sans fenêtre propre ni notification du bureau. Visibles seulement tant que la fenêtre est à l’écran"
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
@@ -405,6 +447,9 @@ settings:
     all_chats: "Toutes les conversations"
     calendar: "Calendrier et réunions"
     calendar_detail: "Horaires, titres, organisateurs, liens de participation"
+    calendar_details: "Détails du calendrier"
+    calendar_details_detail: "Descriptions, participants, lieux et UID iCal ; le texte écrit par d'autres n'est pas fiable"
+    calendar_details_needs_calendar: "Activez d'abord Calendrier et réunions"
     channels: "Canaux"
     channels_selected: "%{count} sélectionnés"
     chats: "Conversations"
@@ -573,6 +618,9 @@ install:
   update_checking: Recherche de mises à jour…
   auto_updates: Mises à jour
   auto_updates_detail: Recherche les nouvelles versions. Une copie installée se met à jour elle-même ; les autres copies ouvrent la page des versions
+  nightly_updates: "Recevoir les versions nightly"
+  nightly_updates_detail: "Proposer aussi les versions nightly et préversions"
+  nightly_updates_stay_detail: "Reste sur cette version jusqu'à la sortie d'une version stable plus récente"
   update_available_title: Mise à jour disponible
   update_available_body: "Rusty Teams %{version} est disponible. Votre version : %{current}."
   update_now: Mettre à jour
@@ -684,6 +732,7 @@ calls:
     device_disconnected_using: "%{detail} a été déconnecté. %{detail2} est utilisé."
     stop_reason_macos: "macOS a arrêté la capture"
     stop_reason_system: "le système a arrêté la capture"
+    stop_reason_no_picture: "le système n'a fourni aucune image"
   page:
     title: Appels
     history: Historique
@@ -718,6 +767,9 @@ calls:
     no_camera: Aucune caméra trouvée
     sharing_when_connected: "Le partage commence une fois l'appel connecté"
     no_share_sources: Aucun écran ni aucune fenêtre disponible pour le partage
+    present_instead_title: "Présenter à la place ?"
+    present_instead_detail: "%{name} présente actuellement. Si vous partagez maintenant, cette présentation prendra fin."
+    present_instead_confirm: "Présenter"
     no_windows: Aucune fenêtre trouvée
     lobby_waiting: En attente dans la salle d'attente…
     include_computer_sound: "Inclure le son de l'ordinateur"
@@ -798,8 +850,19 @@ calls:
     room_unavailable: "Non disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
-    teams_link_added: Le lien de réunion Teams est ajouté
+    optional_people: "Participants facultatifs"
+    add_optional: "Ajouter un participant facultatif"
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    reminder_at_start: "Au moment de l'événement"
+    week_before: "%{count} semaine avant"
+    category: "Catégorie"
+    category_none: "Aucune catégorie"
+    private: "Privé"
+    err_calendars: "La réunion n'a pas pu être enregistrée dans %{calendars}."
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
+    err_edit_read_only: "Les réunions ne peuvent pas être modifiées en mode lecture seule."
+    err_edit_outdated: "Cette réunion a été modifiée ailleurs ou n'a pas pu être lue entièrement. Rouvrez-la, ou modifiez ses détails et ses participants dans Outlook."
     err_title: "Ajoutez un titre."
     err_date: "Choisissez une date."
     err_start: "Cette heure de début n'existe pas."
@@ -824,6 +887,8 @@ calls:
     show_as_tentative: "Provisoire"
     show_as_busy: "Occupé"
     show_as_out_of_office: "Absent du bureau"
+    edit_title: "Modifier la réunion"
+    send_update: "Envoyer la mise à jour"
   model:
     respond: "Répondre"
     size_small: "Petite"
@@ -1076,6 +1141,7 @@ calls:
     only_while_sharing: "Uniquement pendant un partage"
 calendar:
   peek:
+    edit: Modifier
     all_day: Toute la journée
     teams_meeting: Réunion Microsoft Teams
     google_meet: Google Meet
@@ -1205,6 +1271,20 @@ calendar:
     m12: Décembre
   dialog:
     request_cancelled: "La demande a été annulée."
+  actions:
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    propose_time: "Proposer un nouvel horaire"
+    categorize: "Classer"
+    clear_categories: "Effacer toutes les catégories"
+    tentative_and_propose: "Provisoire et proposer un nouvel horaire"
+    decline_and_propose: "Refuser et proposer un nouvel horaire"
+    delete_title: "Supprimer \"%{title}\" ?"
+    duplicate: "Dupliquer"
+    err_read_only: "Mode lecture seule : réunion non modifiée"
+    err_failed: "Impossible de modifier la réunion"
+    note: "Répondre avec une note"
+    week_before: "1 semaine avant"
   forward:
     title: Transférer la réunion
     series_title: Transférer la série
@@ -1375,6 +1455,7 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+  schedule_out_of_office: "Planifier une absence"
 downloads:
   title: "Téléchargements"
   empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
@@ -1524,10 +1605,13 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
+    go_back: "Revenir en arrière"
+    go_forward: "Avancer"
     go_to_a_specific_chat_or_channel: "Aller à une conversation ou un canal précis"
     go_to_compose_box: "Aller à la zone de rédaction"
     go_to_next_unread_conversation: "Aller à la prochaine conversation non lue"
     go_to_previous_unread_conversation: "Aller à la conversation non lue précédente"
+    go_to_search: "Aller à la recherche"
     hang_up_or_leave: "Raccrocher ou quitter"
     heading_1: "Titre 1"
     heading_2: "Titre 2"
@@ -1787,12 +1871,15 @@ proposal:
   minutes_ago: "il y a %{count} min"
   hours_ago: "il y a %{count} h"
   days_ago: "il y a %{count} j"
+  return_to_posts: "Revenez aux publications du canal pour modifier ce brouillon."
+  composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
   proposes_reply: "%{agent} propose une réponse"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"
   not_connected: "pas encore connecté"
+  needs_review: "votre vérification est maintenant nécessaire"
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
@@ -2178,6 +2265,7 @@ state:
   replies:
     count_one: "%{count} réponse"
     count_other: "%{count} réponses"
+    last_reply: "Dernière réponse %{time}"
     from_one: "%{count} réponse de %{people}"
     from_other: "%{count} réponses de %{people}"
     two: "%{first} et %{second}"
@@ -2616,6 +2704,7 @@ profile_card:
 quick_view:
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
+  saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
 reactions:
   choose_emoji: "Choisir un emoji"
   customize_description: "Cliquez sur une réaction ci-dessous, puis choisissez l'emoji qui la remplacera."
@@ -2680,17 +2769,23 @@ shared_tab:
   saved: "Enregistré"
   size: "Taille"
 switcher:
-  message_in_conversation: "dans %{conversation}"
+  created_by: "Créé par %{author}"
+  find_in_this_channel: "Rechercher dans ce canal"
+  find_in_this_chat: "Rechercher dans cette conversation"
   group_channels: "Canaux"
   group_chat_subtitle: "Conversation de groupe, %{count} participants"
   group_chat_with_member: "Conversation de groupe avec %{name}, %{count} participants"
-  group_chats: "Conversations"
-  group_messages: "Messages"
+  group_files: "Fichiers"
+  group_group_chats: "Conversations de groupe"
   group_people: "Personnes"
+  group_recent_messages: "Messages récents"
+  group_suggestions: "Suggestions"
+  hint_all_results: "Appuyez sur {key} pour afficher tous les résultats"
   hint_close: "Échap pour fermer"
   hint_open: "Entrée pour ouvrir"
   hint_select: "Flèches pour sélectionner"
-  placeholder: "Accéder à une conversation, un canal, une personne ou un message"
+  more_messages_for: "Afficher plus de messages pour"
+  placeholder: "Rechercher des personnes, des messages, des fichiers, etc."
   unknown_sender: "Inconnu"
 team_page:
   loading: "Chargement des membres..."
@@ -2703,7 +2798,9 @@ team_page:
   owners: "Propriétaires"
   search_placeholder: "Rechercher des membres"
 title_bar:
+  back: "Précédent"
   demo: "Démo"
+  forward: "Suivant"
   read_only: "Lecture seule"
 transfer:
   consult_first: "Consulter d'abord"
@@ -2877,3 +2974,27 @@ errors:
     devtools: "devtools : %{error}"
     parse: "réponse inattendue : %{error}"
     launch: "échec du lancement : %{error}"
+
+out_of_office:
+  title: "Absent du bureau"
+  turn_on: "Activer les réponses automatiques"
+  intro: "Configurez un message pour informer les autres que vous êtes en congé ou indisponible. Votre statut d'absence sera également synchronisé avec votre calendrier Outlook."
+  message_label: "Message d'absence"
+  message_info: "Votre message s'affichera lorsque quelqu'un vous contactera dans Teams ou ouvrira votre profil. Il sera également envoyé en réponse automatique dans Outlook."
+  message_placeholder: "Saisissez votre message d'absence ici"
+  outside_org: "Envoyer des réponses en dehors de mon organisation"
+  contacts_only: "Uniquement à mes contacts"
+  all_outside: "Tous les expéditeurs externes"
+  external_placeholder: "Saisissez votre message d'absence pour les personnes extérieures à votre organisation"
+  time_period: "Envoyer des réponses uniquement pendant une plage horaire"
+  start: "Début"
+  end: "Fin"
+  err_empty_message: "Saisissez un message de réponse automatique"
+  err_order: "L'heure de fin devrait être postérieure à l'heure de début"
+  err_date: "Choisissez une date de début et une date de fin"
+  err_time: "Saisissez une heure de début et une heure de fin valides"
+  loading: "Chargement des paramètres d'absence…"
+  load_failed: "Impossible de charger les paramètres d'absence"
+  saving: "Enregistrement…"
+  save_failed: "Impossible d'enregistrer les paramètres d'absence"
+  conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."

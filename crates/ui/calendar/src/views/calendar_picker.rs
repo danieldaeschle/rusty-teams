@@ -17,7 +17,6 @@ use gpui_kit::*;
 use store::{CalDavAccount, CalendarAccounts, GoogleAccount, IcsSubscription, OutlookCalendarInfo};
 
 use super::add_person_calendar::open_add_from_directory;
-use super::calendar_mini_month::mini_month_grid;
 use super::people_group_dialogs::{confirm_delete_group, open_group_name};
 use super::person_color_dialog::open_custom_color;
 use crate::CalendarState;
@@ -30,6 +29,7 @@ use crate::people_calendars::{PERSON_COLORS, PeopleCalendars};
 use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
+use app_ui_kit::mini_month::mini_month_grid;
 
 pub const PICKER_WIDTH: f32 = 236.;
 pub const CALENDAR_PANE_TAG: &str = "shell/islands/calendar/picker";
@@ -69,7 +69,7 @@ pub fn render(
         .gap(px(4.))
         .child(
             div()
-                .text_size(px(16.))
+                .text_size(theme::text_heading())
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme::text())
                 .pb(px(8.))
@@ -144,7 +144,7 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
                 .child(
                     div()
                         .pl(px(4.))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(app_base::format::month_year_label(month)),
@@ -184,6 +184,7 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
             state.calendar_layout().first_day,
             Local::now().date_naive(),
             MINI_CELL,
+            ..,
             Rc::new(move |date, _, cx| {
                 pick.update(cx, |state, cx| state.show_calendar_date(date, cx))
             }),
@@ -424,7 +425,7 @@ fn people_not_listed(app: &Entity<CalendarState>) -> Div {
         .px(px(4.))
         .gap(px(8.))
         .items_center()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(
             div()
@@ -749,7 +750,7 @@ fn outlook_row(
         row.child(
             div()
                 .flex_none()
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(tr("calendar.view.outlook_no_access")),
         )
@@ -771,7 +772,7 @@ fn show_all_row(
         .flex()
         .items_center()
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::accent_text())
         .child(if expanded {
             tr("calendar.view.show_fewer")
@@ -977,7 +978,7 @@ fn group(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(title),
@@ -1019,7 +1020,7 @@ fn calendar_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text())
                 .child(label),
         )

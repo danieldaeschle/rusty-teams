@@ -31,7 +31,9 @@ common:
   quit: Encerrar
   copy: "Copiar"
   copied: Copiado
+  open_in: "Abrir em"
   open_in_app: "Abrir no aplicativo da área de trabalho"
+  open_in_browser: "Abrir no navegador"
   open_link: "Abrir link"
   copy_link: "Copiar link"
   preview: "Ouvir"
@@ -46,6 +48,25 @@ notice:
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
   personal_library_download_unavailable: "Ainda não disponível no Teams Free pessoal: não há suporte para baixar arquivos da biblioteca"
   personal_link_download_unavailable: "Ainda não disponível no Teams Free pessoal: não é possível baixar o arquivo deste link"
+search_page:
+  all: "Todas"
+  channel: "Canal"
+  clear: "Limpar"
+  clear_all: "Limpar tudo"
+  from_day: "De"
+  hide_apps: "Esconder aplicativos e bots"
+  in: "Em"
+  messages: "Mensagens"
+  more_channels: "Mais canais"
+  more_files: "Mais arquivos"
+  more_group_chats: "Mais chats em grupo"
+  more_messages: "Mais mensagens"
+  more_people: "Mais pessoas"
+  no_results: "Não foi possível encontrar resultados para '%{term}'"
+  person: "Pessoa"
+  select_date: "Selecione uma data"
+  to_day: "Até"
+  type: "Tipo"
 settings:
   search:
     no_results: Nenhuma configuração encontrada
@@ -119,6 +140,8 @@ settings:
     copy_button: Copiar
     open_logs: Pasta de logs
     open_logs_detail: diagnostics.log e dumps de chamada
+    third_party: "Aviso de terceiros"
+    third_party_detail: "As licenças do código, das fontes e das imagens deste aplicativo"
   caption:
     system: SISTEMA
     browser: NAVEGADOR
@@ -139,6 +162,7 @@ settings:
     diagnostics: "DIAGNÓSTICO"
     install: "INSTALAR"
     meetings_and_calls: "REUNIÕES E CHAMADAS"
+    out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
     server: "SERVIDOR"
@@ -253,6 +277,17 @@ settings:
     sign_in_browser_detail: "O Teams é executado em um perfil próprio deste navegador, oculto após o login. Automático usa seu navegador padrão se for baseado em Chromium ou Firefox. Alterar isso reinicia o app."
     sign_in_browser_port_note: "Este navegador mantém aberta uma porta de depuração local, que outros programas neste computador podem usar para controlar sua sessão do Teams. Um navegador baseado em Chromium evita isso."
     sign_in_browser_automatic: Automático
+    sign_in_browser_other: Outro navegador…
+    sign_in_browser_path: Caminho do navegador
+    sign_in_browser_path_detail: "Caminho para um executável de navegador baseado em Firefox ou Chromium, ou um pacote .app do macOS. Use isto para um navegador em outro disco ou fora das pastas verificadas."
+    sign_in_browser_path_placeholder: Caminho para o executável do navegador ou pacote .app
+    sign_in_browser_path_use: Usar este navegador
+    sign_in_browser_path_empty: Digite um caminho de navegador.
+    sign_in_browser_path_not_found: Nenhum navegador encontrado neste caminho.
+    sign_in_browser_path_not_executable: O arquivo neste caminho não pode ser executado.
+    sign_in_browser_path_unsupported: Este não é um navegador compatível baseado em Chromium ou Firefox.
+    sign_in_browser_path_save_failed: Não foi possível salvar a escolha do navegador.
+    sign_in_browser_restart_failed: Não foi possível reiniciar o app para usar o novo navegador.
     external_browser: Abrir links e login do Google com
     external_browser_detail: Não altera o navegador da sessão do Teams.
     external_browser_system: Padrão do sistema
@@ -266,6 +301,11 @@ settings:
     behavior_auto: Traduzir todas as mensagens automaticamente
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
+    out_of_office: Ausência temporária
+    out_of_office_detail: Configure suas respostas automáticas e a mensagem de ausência temporária
+    out_of_office_on: As respostas automáticas estão ativadas
+    out_of_office_scheduled: "Agendado: %{start} – %{end}"
+    schedule: Agendar
     spellcheck: "Verificação ortográfica"
     spellcheck_detail: "Sublinhar palavras com erros ortográficos na caixa de composição"
     spellcheck_languages: "Idiomas"
@@ -306,6 +346,8 @@ settings:
     show_preview: Mostrar prévia da mensagem
     channel_mentions: "@Menções ao canal"
     everyone_mentions: "@Menções a todos no chat"
+    in_app_only: "Mostrar notificações somente no Rusty Teams"
+    in_app_only_detail: "Os cartões aparecem no canto da janela principal, sem janelas próprias e sem notificações da área de trabalho. Visíveis somente enquanto a janela está na tela"
     personal_mentions: "@Menções pessoais"
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"
@@ -398,6 +440,9 @@ settings:
     up_stay: "Permanecer na caixa de composição"
   mcp:
     add_channel: "+ Adicionar canal"
+    calendar_details: "Detalhes do calendário"
+    calendar_details_detail: "Descrições, participantes, locais e UIDs do iCal; textos de outras pessoas não são confiáveis"
+    calendar_details_needs_calendar: "Ative Calendário e reuniões primeiro"
     add_chat: "+ Adicionar chat"
     added: "Adicionado"
     all: "Todos"
@@ -586,6 +631,9 @@ install:
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
   download_failed: "Falha ao baixar a atualização: %{detail}"
+  nightly_updates: "Receber versões nightly"
+  nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
+  nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
@@ -684,6 +732,7 @@ calls:
     device_disconnected_using: "Dispositivo desconectado: %{detail}. Usando %{detail2}."
     stop_reason_macos: "o macOS interrompeu a captura"
     stop_reason_system: "o sistema interrompeu a captura"
+    stop_reason_no_picture: "o sistema não forneceu nenhuma imagem"
   page:
     title: Chamadas
     history: Histórico
@@ -718,6 +767,9 @@ calls:
     no_camera: Nenhuma câmera encontrada
     sharing_when_connected: O compartilhamento começa quando a chamada estiver conectada
     no_share_sources: Não há telas ou janelas disponíveis para compartilhar
+    present_instead_title: "Apresentar no lugar?"
+    present_instead_detail: "%{name} está apresentando. Se você compartilhar agora, essa apresentação será encerrada."
+    present_instead_confirm: "Apresentar"
     no_windows: Nenhuma janela encontrada
     lobby_waiting: Aguardando no lobby...
     include_computer_sound: Incluir som do computador
@@ -798,7 +850,16 @@ calls:
     room_unavailable: "Indisponível"
     rooms_series_hint: "A disponibilidade é da primeira reunião. Uma sala pode recusar uma série sem data de término."
     rooms_not_booked: "Reunião criada, mas nenhum calendário do Outlook a salvou, então as salas podem não estar reservadas. %{url}"
-    teams_link_added: O link de reunião do Teams foi adicionado
+    optional_people: "Participantes opcionais"
+    add_optional: "Adicionar participante opcional"
+    reminder: "Lembrete"
+    reminder_off: "Não me lembrar"
+    reminder_at_start: "No horário do evento"
+    week_before: "%{count} semana antes"
+    category: "Categoria"
+    category_none: "Sem categoria"
+    private: "Particular"
+    err_calendars: "Não foi possível salvar a reunião em %{calendars}."
     show_as: "Mostrar como"
     show_as_free: "Disponível"
     show_as_working_elsewhere: "Trabalhando em outro lugar"
@@ -819,11 +880,15 @@ calls:
     err_cancelled: "A solicitação foi cancelada."
     partial_create: "O link da reunião está pronto, mas não foi possível salvar a reunião nestes calendários: %{calendars}. Link: %{url}"
     caldav_save_only: "Reunião salva, mas este calendário CalDAV não pode enviar convites: %{url}"
+    edit_title: "Editar reunião"
+    err_edit_outdated: "A reunião foi alterada em outro lugar. Feche e abra-a novamente para editar."
+    err_edit_read_only: "Modo somente leitura: reunião não alterada"
     invites_unsent: "Reunião salva, mas os convites não foram enviados: %{url}"
     repeat_never: "Não se repete"
     repeat_daily: "Diariamente"
     repeat_weekdays: "De segunda a sexta"
     repeat_weekly: "Semanalmente"
+    send_update: "Enviar atualização"
   model:
     respond: "Responder"
     size_small: "Pequeno"
@@ -1113,6 +1178,7 @@ calendar:
     open_in_google: Abrir no Google Calendar
     email_guests: Enviar e-mail aos convidados
     canceled_prefix: "Cancelado: "
+    edit: "Editar"
     no_title: (Sem título)
     forward: "Encaminhar"
     forward_occurrence: "Encaminhar ocorrência"
@@ -1205,6 +1271,20 @@ calendar:
     m12: Dezembro
   dialog:
     request_cancelled: "A solicitação foi cancelada."
+  actions:
+    reminder: "Lembrete"
+    reminder_off: "Não me lembrar"
+    propose_time: "Propor novo horário"
+    categorize: "Categorizar"
+    clear_categories: "Limpar todas as categorias"
+    tentative_and_propose: "Provisório e propor novo horário"
+    decline_and_propose: "Recusar e propor novo horário"
+    delete_title: "Excluir \"%{title}\"?"
+    duplicate: "Duplicar"
+    err_read_only: "Modo somente leitura: reunião não alterada"
+    err_failed: "Não foi possível alterar a reunião"
+    note: "Responder com uma nota"
+    week_before: "1 semana antes"
   forward:
     title: "Encaminhar reunião"
     series_title: "Encaminhar série"
@@ -1375,6 +1455,7 @@ status:
   clear_after: "Limpar mensagem de status após"
   show_when_messaged: "Mostrar quando as pessoas me enviarem uma mensagem"
   clear_message: "Limpar mensagem"
+  schedule_out_of_office: Agendar ausência temporária
 downloads:
   title: "Downloads"
   empty: "Os arquivos de chats e canais que você baixar aparecem aqui."
@@ -1524,10 +1605,13 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrar lista de chats somente por chats não lidos"
     find_in_chat: "Localizar no chat"
     full_screen: "Tela inteira"
+    go_back: "Voltar"
+    go_forward: "Avançar"
     go_to_a_specific_chat_or_channel: "Ir para um chat ou canal específico"
     go_to_compose_box: "Ir para a caixa de composição"
     go_to_next_unread_conversation: "Ir para a próxima conversa não lida"
     go_to_previous_unread_conversation: "Ir para a conversa não lida anterior"
+    go_to_search: "Ir para a pesquisa"
     hang_up_or_leave: "Desligar ou sair"
     heading_1: "Título 1"
     heading_2: "Título 2"
@@ -1787,12 +1871,15 @@ proposal:
   minutes_ago: "há %{count} min"
   hours_ago: "há %{count} h"
   days_ago: "há %{count} d"
+  return_to_posts: "Volte às postagens do canal para editar este rascunho."
+  composer_busy: "Conclua ou limpe o rascunho atual antes de editar este."
   proposes_post: "%{agent} propõe uma postagem"
   proposes_reply: "%{agent} propõe uma resposta"
   outdated: "A resposta de %{agent} está desatualizada - você respondeu às %{time}"
   could_not_send: "Não foi possível enviar - %{reason}"
   read_only: "modo somente leitura"
   not_connected: "ainda não conectado"
+  needs_review: "agora precisa da sua revisão"
   mentions: "Menções: %{names}"
   edit: "Editar"
   discard: "Descartar"
@@ -2178,6 +2265,7 @@ state:
   replies:
     count_one: "%{count} resposta"
     count_other: "%{count} respostas"
+    last_reply: "Última resposta %{time}"
     from_one: "%{count} resposta de %{people}"
     from_other: "%{count} respostas de %{people}"
     two: "%{first} e %{second}"
@@ -2614,6 +2702,7 @@ profile_card:
   unknown_person: "Pessoa desconhecida"
   video_call_with: "Iniciar uma chamada de vídeo com %{name}"
 quick_view:
+  saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
 reactions:
@@ -2680,17 +2769,23 @@ shared_tab:
   saved: "Salvo"
   size: "Tamanho"
 switcher:
-  message_in_conversation: "em %{conversation}"
+  created_by: "Criado por %{author}"
+  find_in_this_channel: "Encontre neste canal"
+  find_in_this_chat: "Localizar neste chat"
   group_channels: "Canais"
   group_chat_subtitle: "Chat em grupo, %{count} participantes"
   group_chat_with_member: "Chat em grupo com %{name}, %{count} participantes"
-  group_chats: "Chats"
-  group_messages: "Mensagens"
+  group_files: "Arquivos"
+  group_group_chats: "Chats em grupo"
   group_people: "Pessoas"
+  group_recent_messages: "Mensagens recentes"
+  group_suggestions: "Sugestões"
+  hint_all_results: "Pressione {key} para exibir todos os resultados"
   hint_close: "Esc para fechar"
   hint_open: "Enter para abrir"
   hint_select: "Setas para selecionar"
-  placeholder: "Ir para um chat, canal, pessoa ou mensagem"
+  more_messages_for: "Ver mais mensagens para"
+  placeholder: "Procure pessoas, mensagens, arquivos e muito mais"
   unknown_sender: "Desconhecido"
 team_page:
   loading: "Carregando membros..."
@@ -2703,7 +2798,9 @@ team_page:
   owners: "Proprietários"
   search_placeholder: "Pesquisar membros"
 title_bar:
+  back: "Voltar"
   demo: "Demonstração"
+  forward: "Avançar"
   read_only: "Somente leitura"
 transfer:
   consult_first: "Consultar primeiro"
@@ -2877,3 +2974,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "resposta inesperada: %{error}"
     launch: "falha ao iniciar: %{error}"
+out_of_office:
+  title: Ausência temporária
+  turn_on: Ativar respostas automáticas
+  intro: "Configure uma mensagem para avisar que você está de férias ou indisponível para responder. Seu status de ausência temporária também será sincronizado com seu calendário do Outlook."
+  message_label: "Mensagem de ausência temporária"
+  message_info: "Sua mensagem aparecerá quando as pessoas entrarem em contato com você no Teams ou abrirem seu perfil. Ela também será enviada como resposta automática no Outlook."
+  message_placeholder: Digite aqui sua mensagem de ausência temporária
+  outside_org: Enviar respostas para fora da minha organização
+  contacts_only: "Somente para meus contatos"
+  all_outside: "Todos os remetentes externos"
+  external_placeholder: Digite sua mensagem de ausência temporária para pessoas fora da sua organização
+  time_period: Enviar respostas somente durante um período
+  start: Início
+  end: Término
+  err_empty_message: Insira uma mensagem de resposta automática
+  err_order: "O horário de término deve ser posterior ao horário de início"
+  err_date: Escolha uma data de início e de término
+  err_time: Insira um horário de início e de término válido
+  loading: "Carregando configurações de ausência temporária..."
+  load_failed: "Não foi possível carregar as configurações de ausência temporária"
+  saving: "Salvando..."
+  save_failed: "Não foi possível salvar as configurações de ausência temporária"
+  conflict: "As configurações de ausência temporária foram alteradas no Outlook. As configurações mais recentes foram recarregadas."

@@ -164,6 +164,10 @@ pub struct Directory {
     pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
+    /// Avatars that need a backend fetch once the engine or personal session connects.
+    pub avatars_waiting_refresh: HashSet<String>,
+    pub(crate) avatar_generation: u64,
+    pub(crate) avatar_applied_generation: HashMap<String, u64>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
     /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
@@ -360,12 +364,44 @@ impl Directory {
         self.avatars.insert(user_id.to_owned(), state);
     }
 
+    pub fn next_avatar_generation(&mut self) -> u64 {
+        self.avatar_generation = self.avatar_generation.wrapping_add(1);
+        self.avatar_generation
+    }
+
+    pub fn set_avatar_if_newer(
+        &mut self,
+        user_id: &str,
+        state: AvatarState,
+        generation: u64,
+    ) -> bool {
+        if self
+            .avatar_applied_generation
+            .get(user_id)
+            .is_some_and(|applied| *applied >= generation)
+        {
+            return false;
+        }
+        self.avatar_applied_generation
+            .insert(user_id.to_owned(), generation);
+        self.set_avatar(user_id, state);
+        true
+    }
+
     pub fn pending_avatars(&self) -> Vec<String> {
         self.avatars
             .iter()
             .filter(|(_, state)| matches!(state, AvatarState::Pending))
             .map(|(user_id, _)| user_id.clone())
             .collect()
+    }
+
+    pub fn queue_avatars_for_refresh(&mut self, user_ids: impl IntoIterator<Item = String>) {
+        self.avatars_waiting_refresh.extend(user_ids);
+    }
+
+    pub fn take_avatars_waiting_refresh(&mut self) -> Vec<String> {
+        self.avatars_waiting_refresh.drain().collect()
     }
 
     pub fn presence_of(&self, user_id: &str) -> Presence {
@@ -920,12 +956,13 @@ pub fn pinned_channels(store: &Store) -> Vec<String> {
     store.pinned_channel_ids().unwrap_or_default()
 }
 
-pub fn cached_avatar(store: &Store, user_id: &str) -> Option<AvatarState> {
-    let record = store.avatar(user_id).ok().flatten()?;
-    Some(match record.bytes {
-        Some(bytes) => avatar_state_from(&record.content_type, bytes, is_bot_id(user_id)),
-        None => AvatarState::Missing,
-    })
+pub fn avatar_state_from_record(record: store::AvatarRecord, user_id: &str) -> AvatarState {
+    match record.bytes {
+        Some(bytes) if !bytes.is_empty() => {
+            avatar_state_from(&record.content_type, bytes, is_bot_id(user_id))
+        }
+        _ => AvatarState::Missing,
+    }
 }
 
 pub fn avatar_state_from(content_type: &str, bytes: Vec<u8>, is_bot: bool) -> AvatarState {

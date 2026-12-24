@@ -70,6 +70,7 @@ impl AppState {
             return;
         };
         self.quick_view = None;
+        self.search_page = None;
         self.manage_team = Some(ManageTeam {
             team_id: team_id.to_owned(),
             team_name,

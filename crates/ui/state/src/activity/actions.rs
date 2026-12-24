@@ -11,13 +11,14 @@ impl AppState {
             return;
         };
         let receiver = crate::runtime::spawn(async move {
+            let mut all_marked = true;
             for message_id in &message_ids {
-                engine.mark_activity_read(message_id).await?;
+                all_marked &= engine.mark_activity_read(message_id).await.is_ok();
             }
-            Ok::<(), teams_core::Error>(())
+            all_marked
         });
         cx.spawn(async move |this, cx| {
-            if !matches!(receiver.await, Ok(Ok(()))) {
+            if !matches!(receiver.await, Ok(true)) {
                 this.update(cx, |_, cx| cx.emit(AppEvent::Activity)).ok();
             }
         })

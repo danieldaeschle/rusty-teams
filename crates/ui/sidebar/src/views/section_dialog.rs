@@ -260,7 +260,7 @@ impl SectionNameForm {
                 div()
                     .text_size(px(ICON_SIZE))
                     .font_family(theme::EMOJI_FONT_FAMILY)
-                    .child(emoticons::emoji_presentation(glyph))
+                    .child(emoticons::picture(glyph, ICON_SIZE))
                     .into_any_element()
             } else {
                 icon(
@@ -322,7 +322,7 @@ impl SectionNameForm {
                                         .font_family(theme::EMOJI_FONT_FAMILY)
                                         .cursor_pointer()
                                         .hover(|cell| cell.bg(theme::popup_hover()))
-                                        .child(emoticons::emoji_presentation(glyph))
+                                        .child(emoticons::picture(glyph, 20.))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.choose_emoji(glyph, window, cx)
                                         }))

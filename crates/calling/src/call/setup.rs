@@ -35,7 +35,7 @@ pub(super) struct DriveState {
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
     pub(super) media_description_request: DescriptionRequests,
-    pub(super) description_refusals: mpsc::UnboundedReceiver<Refusal>,
+    pub(super) description_outcomes: mpsc::UnboundedReceiver<DescriptionOutcome>,
     pub(super) description_resend: DescriptionResend,
     pub(super) current: PeerSession,
     pub(super) signaling: Arc<Signaling>,
@@ -107,6 +107,14 @@ pub(super) struct DriveState {
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
     pub(super) meeting_hold: MeetingHold,
+    /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
+    /// negotiation can run at a time. A meeting has `meeting_hold`.
+    pub(super) hold_requested: Option<bool>,
+    /// What a direct call last told the user about holds, see `settle_direct_hold`.
+    pub(super) shown_hold: HoldState,
+    /// A Hold stopped the camera and the other side may not know. Cleared once a hold is accepted
+    /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
+    pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
@@ -122,6 +130,7 @@ pub(super) struct DriveState {
     pub(super) glare_resend: Option<GlareResend>,
     pub(super) share_stop_dispatch_retry: Option<Instant>,
     pub(super) share_carry: ShareCarry,
+    pub(super) share_takeover: ShareTakeover,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) content_share: Option<whiteboard::ContentShare>,
@@ -249,6 +258,12 @@ impl DriveState {
         !self.audio_disabled && !(self.is_meeting && self.local_hold)
     }
 
+    /// Whether the user hears the other side now. Our own hold of a direct call counts from the
+    /// click on; `playout_enabled` covers a meeting hold.
+    pub(super) fn hears_others(&self, control: &mut CallControl) -> bool {
+        self.playout_enabled() && !self.direct_hold(control)
+    }
+
     pub(super) fn audio_receivers(&self) -> impl Iterator<Item = &RtcAudioTrack> {
         // The audio device is shared. Silence only this meeting's tracks,
         // including the replacement peer while a reconnect is in flight.
@@ -259,12 +274,30 @@ impl DriveState {
         self.remote_audio.iter().chain(replacement)
     }
 
-    /// A hold is on its way to the other side.
+    /// Our own hold of a direct call, from the click on. Nothing of the user may leave.
+    /// A meeting has its own way, `set_meeting_media_hold`.
+    pub(super) fn direct_hold(&self, control: &mut CallControl) -> bool {
+        !self.is_meeting && (self.local_hold || self.hold_asked() || control.hold_waits())
+    }
+
+    /// Another negotiation runs, or a reconnect is about to start one.
+    pub(super) fn negotiation_busy(&self) -> bool {
+        self.same_peer.is_some()
+            || self.glare_resend.is_some()
+            || self.next.is_some()
+            || self.reconnect_deadline.is_some()
+            || self.restart_requested
+            || self.restart_at.is_some()
+    }
+
+    /// A hold is on its way to the other side, or waits to go out.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
-        self.same_peer
-            .as_ref()
-            .is_some_and(|pending| is_hold(&pending.change))
+        self.hold_requested == Some(true)
+            || self
+                .same_peer
+                .as_ref()
+                .is_some_and(|pending| is_hold(&pending.change))
             || self
                 .glare_resend
                 .as_ref()
@@ -323,7 +356,7 @@ pub(super) async fn prepare(
     plan: Plan,
     live: &mut Live,
     control: &mut CallControl,
-) -> Result<DriveState> {
+) -> Result<Box<DriveState>> {
     let own_mri = inner.own_mri();
     control.send(CallUpdate::OwnIdentity {
         mri: own_mri.clone(),
@@ -492,7 +525,7 @@ pub(super) async fn prepare(
             timeline,
         )?;
     }
-    let (mut media_description_request, description_refusals) = DescriptionRequests::new(1);
+    let (mut media_description_request, description_outcomes) = DescriptionRequests::new(1);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -914,7 +947,10 @@ pub(super) async fn prepare(
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
-    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default());
+    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default()).with_own_endpoint(
+        participant.endpoint_id.clone(),
+        participant.participant_id.clone(),
+    );
     if let (Some(mid), Some(mri)) = (&direct_video_mid, &peer_mri) {
         video.router().set(mid, Some(VideoKey::Person(mri.clone())));
     }
@@ -949,6 +985,7 @@ pub(super) async fn prepare(
             options,
             &input,
             muted,
+            false,
             None,
             &current.peer,
             &track,
@@ -1007,7 +1044,12 @@ pub(super) async fn prepare(
     let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
     let mut echo_add_pending = false;
 
-    let mut drive_state = DriveState {
+    let share_takeover = ShareTakeover::new(roster.other_screen_sharers(
+        &own_mri,
+        &participant.endpoint_id,
+        &participant.participant_id,
+    ));
+    let mut drive_state = Box::new(DriveState {
         _device_watcher,
         own_mri,
         links,
@@ -1029,7 +1071,7 @@ pub(super) async fn prepare(
         local_video,
         camera_choice,
         media_description_request,
-        description_refusals,
+        description_outcomes,
         description_resend: DescriptionResend::default(),
         current,
         signaling,
@@ -1100,6 +1142,9 @@ pub(super) async fn prepare(
         main_meeting_sent,
         local_hold,
         meeting_hold: MeetingHold::default(),
+        hold_requested: None,
+        shown_hold: HoldState::from_flags(local_hold, remote_hold),
+        camera_stop_untold: false,
         remote_hold,
         same_peer,
         send_requests,
@@ -1115,6 +1160,7 @@ pub(super) async fn prepare(
         glare_resend,
         share_stop_dispatch_retry: None,
         share_carry: ShareCarry::Idle,
+        share_takeover,
         deferred_changes,
         remote_direct_share,
         content_share: None,
@@ -1122,7 +1168,7 @@ pub(super) async fn prepare(
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
-    };
+    });
     if let Some(meeting_state) = conversation.meeting_state.as_ref() {
         super::signaling_loop::apply_conversation_update(
             &mut drive_state,

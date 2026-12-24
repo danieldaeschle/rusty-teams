@@ -498,9 +498,13 @@ impl CallWindows {
                     handle,
                 ))
             }
-            Err(_) => {
-                self.app
-                    .update(cx, |state, cx| state.cancel_pending_join(id, cx));
+            Err(error) => {
+                app_base::diagnostics::record(format!("meeting preview window: {error}"));
+                self.app.update(cx, |state, cx| {
+                    state.cancel_pending_join(id, cx);
+                    let text = app_base::ui_locale::tr("calls.notice.meeting_unavailable");
+                    state.raise_notice(text, None, cx);
+                });
             }
         }
     }
@@ -1058,6 +1062,8 @@ mod tests {
     #[gpui_kit::test]
     fn the_x_hides_the_mini_window_until_you_return_to_the_call(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
+        // The test call answers from its own network thread.
+        cx.executor().allow_parking();
         let app = cx.new(|_| {
             AppState::new(
                 std::sync::Arc::new(store::Store::open_in_memory().unwrap()),

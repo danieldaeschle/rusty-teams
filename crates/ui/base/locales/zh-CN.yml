@@ -33,7 +33,9 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
+  open_in: "打开方式"
   open_in_app: "在桌面应用中打开"
+  open_in_browser: "在浏览器中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"
@@ -46,6 +48,25 @@ notice:
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"
   personal_library_download_unavailable: "Teams 免费版个人帐户暂不支持从文件库下载。"
   personal_link_download_unavailable: "Teams 免费版个人帐户暂不支持下载此文件链接。"
+search_page:
+  all: "全部"
+  channel: "频道"
+  clear: "清除"
+  clear_all: "全部清除"
+  from_day: "开始日期"
+  hide_apps: "隐藏应用和自动程序"
+  in: "在"
+  messages: "消息"
+  more_channels: "更多频道"
+  more_files: "更多文件"
+  more_group_chats: "更多群组聊天"
+  more_messages: "更多消息"
+  more_people: "更多人员"
+  no_results: "找不到 '%{term}' 的任何结果"
+  person: "人员"
+  select_date: "选择日期"
+  to_day: "结束日期"
+  type: "类型"
 settings:
   search:
     no_results: 未找到相关设置
@@ -119,6 +140,8 @@ settings:
     copy_button: 复制
     open_logs: 日志文件夹
     open_logs_detail: diagnostics.log 和通话转储文件
+    third_party: "第三方声明"
+    third_party_detail: "此应用中的代码、字体和图片的许可证"
   caption:
     system: 系统
     browser: 浏览器
@@ -139,6 +162,7 @@ settings:
     diagnostics: "诊断"
     install: "安装"
     meetings_and_calls: "会议和通话"
+    out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
     server: "服务器"
@@ -253,6 +277,17 @@ settings:
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
     sign_in_browser_automatic: 自动
+    sign_in_browser_other: "其他浏览器…"
+    sign_in_browser_path: "浏览器路径"
+    sign_in_browser_path_detail: "Firefox 或 Chromium 系浏览器可执行文件或 macOS .app 捆绑包的路径。用于位于其他驱动器或扫描文件夹之外的浏览器。"
+    sign_in_browser_path_placeholder: "浏览器可执行文件或 .app 捆绑包的路径"
+    sign_in_browser_path_use: "使用此浏览器"
+    sign_in_browser_path_empty: "请输入浏览器路径。"
+    sign_in_browser_path_not_found: "此路径下未找到浏览器。"
+    sign_in_browser_path_not_executable: "此路径下的文件无法运行。"
+    sign_in_browser_path_unsupported: "这不是受支持的 Chromium 或 Firefox 系浏览器。"
+    sign_in_browser_path_save_failed: "无法保存浏览器选择。"
+    sign_in_browser_restart_failed: "无法重启应用以使用新的浏览器。"
     external_browser: 用于打开链接和登录 Google 的浏览器
     external_browser_detail: 不会更改 Teams 会话浏览器。
     external_browser_system: 系统默认
@@ -266,6 +301,11 @@ settings:
     behavior_auto: 自动翻译所有消息
     behavior_never: 从不翻译
     never_translate: 从不翻译以下语言的消息
+    out_of_office: "外出"
+    out_of_office_detail: "设置自动回复和外出消息"
+    out_of_office_on: "自动回复已开启"
+    out_of_office_scheduled: "已安排：%{start} – %{end}"
+    schedule: "安排"
     spellcheck: 拼写检查
     spellcheck_detail: 在撰写框中为拼写错误的单词添加下划线
     spellcheck_languages: 语言
@@ -306,6 +346,8 @@ settings:
     show_preview: 显示消息预览
     channel_mentions: "@提及频道"
     everyone_mentions: "@提及聊天中的所有人"
+    in_app_only: "仅在 Rusty Teams 内显示通知"
+    in_app_only_detail: "卡片显示在主窗口的角落，不会打开单独的窗口，也没有桌面通知。仅当窗口显示在屏幕上时才能看到"
     personal_mentions: "@提及我"
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
@@ -405,6 +447,9 @@ settings:
     all_chats: "所有聊天"
     calendar: "日历和会议"
     calendar_detail: "时间、标题、组织者、加入链接"
+    calendar_details: "日历详细信息"
+    calendar_details_detail: "说明、参与者、地点和 iCal UID；他人编写的文本不可信"
+    calendar_details_needs_calendar: "请先开启日历和会议"
     channels: "频道"
     channels_selected: "已选择 %{count} 个"
     chats: "聊天"
@@ -573,6 +618,9 @@ install:
   update_checking: 正在检查更新…
   auto_updates: 更新
   auto_updates_detail: 检查是否有新版本。已安装的副本可自行更新，其他副本会打开发布页面
+  nightly_updates: "接收 Nightly 版本"
+  nightly_updates_detail: "同时提供 Nightly 版本和预发布版本"
+  nightly_updates_stay_detail: "在更新的稳定版本发布前保持当前版本"
   update_available_title: 有可用更新
   update_available_body: "Rusty Teams %{version} 现已推出。你当前使用的是 %{current}。"
   update_now: 更新
@@ -684,6 +732,7 @@ calls:
     device_disconnected_using: "%{detail} 已断开连接。正在使用 %{detail2}。"
     stop_reason_macos: "macOS 已停止捕获"
     stop_reason_system: "系统已停止捕获"
+    stop_reason_no_picture: "系统未提供画面"
   page:
     title: 通话
     history: 历史记录
@@ -718,6 +767,9 @@ calls:
     no_camera: 未找到摄像头
     sharing_when_connected: 通话接通后将开始共享
     no_share_sources: 没有可共享的屏幕或窗口
+    present_instead_title: "改为由你演示？"
+    present_instead_detail: "%{name} 正在演示。如果你现在共享，该演示将结束。"
+    present_instead_confirm: "演示"
     no_windows: 未找到窗口
     lobby_waiting: 正在大厅中等待…
     include_computer_sound: 包括计算机声音
@@ -798,14 +850,27 @@ calls:
     room_unavailable: "不可用"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
-    teams_link_added: 将添加 Teams 会议链接
+    optional_people: "可选与会者"
+    add_optional: "添加可选与会者"
+    reminder: "提醒"
+    reminder_off: "不提醒我"
+    reminder_at_start: "事件发生时"
+    week_before: "提前 %{count} 周"
+    category: "类别"
+    category_none: "无类别"
+    private: "私密"
+    err_calendars: "无法将会议保存到 %{calendars}。"
     show_as: 显示为
     show_as_free: 空闲
     show_as_working_elsewhere: 在其他地方工作
     show_as_tentative: 暂定
     show_as_busy: 忙碌
     show_as_out_of_office: 外出
+    edit_title: "编辑会议"
+    send_update: "发送更新"
     err_read_only: "只读模式下无法安排会议。"
+    err_edit_read_only: "只读模式下无法编辑会议。"
+    err_edit_outdated: "此会议已在别处更改，或未能读取全部内容。请重新打开，或在 Outlook 中更改详细信息和人员。"
     err_title: "请添加标题。"
     err_date: "请选择日期。"
     err_start: "该开始时间不存在。"
@@ -1076,6 +1141,7 @@ calls:
     only_while_sharing: "仅在有人共享时可用"
 calendar:
   peek:
+    edit: "编辑"
     all_day: 全天
     teams_meeting: Microsoft Teams 会议
     google_meet: Google Meet
@@ -1205,6 +1271,20 @@ calendar:
     m12: 12月
   dialog:
     request_cancelled: "已取消请求。"
+  actions:
+    reminder: "提醒"
+    reminder_off: "不提醒我"
+    propose_time: "建议新时间"
+    categorize: "分类"
+    clear_categories: "清除所有类别"
+    tentative_and_propose: "暂定并建议新时间"
+    decline_and_propose: "拒绝并建议新时间"
+    delete_title: "删除\"%{title}\"?"
+    duplicate: "复制会议"
+    err_read_only: "只读模式：未更改会议"
+    err_failed: "无法更改会议"
+    note: "附带备注回复"
+    week_before: "1 周前"
   forward:
     title: 转发会议
     series_title: 转发系列会议
@@ -1375,6 +1455,7 @@ status:
   clear_after: 在以下时间后清除状态消息
   show_when_messaged: 在他人向我发送消息时显示
   clear_message: 清除消息
+  schedule_out_of_office: "安排外出"
 downloads:
   title: "下载"
   empty: "你从聊天和频道下载的文件会显示在这里。"
@@ -1524,10 +1605,13 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"
+    go_back: "后退"
+    go_forward: "前进"
     go_to_a_specific_chat_or_channel: "转到指定聊天或频道"
     go_to_compose_box: "转到撰写框"
     go_to_next_unread_conversation: "转到下一个未读对话"
     go_to_previous_unread_conversation: "转到上一个未读对话"
+    go_to_search: "转到搜索"
     hang_up_or_leave: "挂断或离开"
     heading_1: "标题 1"
     heading_2: "标题 2"
@@ -1787,12 +1871,15 @@ proposal:
   minutes_ago: "%{count} 分钟前"
   hours_ago: "%{count} 小时前"
   days_ago: "%{count} 天前"
+  return_to_posts: "请返回频道帖子以编辑此草稿。"
+  composer_busy: "请先完成或清除当前草稿，再编辑此草稿。"
   proposes_post: "%{agent} 建议发布帖子"
   proposes_reply: "%{agent} 建议这样回复"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"
   not_connected: "尚未连接"
+  needs_review: "现在需要你审核"
   mentions: "提及：%{names}"
   edit: 编辑
   discard: 放弃
@@ -2178,6 +2265,7 @@ state:
   replies:
     count_one: "%{count} 条回复"
     count_other: "%{count} 条回复"
+    last_reply: "最后回复 %{time}"
     from_one: "%{count} 条回复，来自 %{people}"
     from_other: "%{count} 条回复，来自 %{people}"
     two: "%{first} 和 %{second}"
@@ -2616,6 +2704,7 @@ profile_card:
 quick_view:
   unknown_author: "未知"
   unsave: "取消保存"
+  saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"
 reactions:
   choose_emoji: "选择表情符号"
   customize_description: "单击下方的表情回应，再选择一个表情符号来替换它。"
@@ -2680,17 +2769,23 @@ shared_tab:
   saved: "已保存"
   size: "大小"
 switcher:
-  message_in_conversation: "在 %{conversation} 中"
+  created_by: "创建者: %{author}"
+  find_in_this_channel: "在此频道中查找"
+  find_in_this_chat: "在此聊天中查找"
   group_channels: "频道"
   group_chat_subtitle: "群聊，%{count} 名参与者"
   group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
-  group_chats: "聊天"
-  group_messages: "消息"
+  group_files: "文件"
+  group_group_chats: "群组聊天"
   group_people: "人员"
+  group_recent_messages: "最近的消息"
+  group_suggestions: "建议"
+  hint_all_results: "按 {key} 查看所有结果"
   hint_close: "按 Esc 关闭"
   hint_open: "按 Enter 打开"
   hint_select: "按方向键选择"
-  placeholder: "跳转到聊天、频道、人员或消息"
+  more_messages_for: "查看更多消息"
+  placeholder: "查找人员、消息、文件等"
   unknown_sender: "未知"
 team_page:
   loading: "正在加载成员…"
@@ -2703,7 +2798,9 @@ team_page:
   owners: "所有者"
   search_placeholder: "搜索成员"
 title_bar:
+  back: "后退"
   demo: "演示"
+  forward: "前进"
   read_only: "只读"
 transfer:
   consult_first: "先咨询"
@@ -2877,3 +2974,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "响应异常：%{error}"
     launch: "启动失败：%{error}"
+out_of_office:
+  title: "外出"
+  turn_on: "开启自动回复"
+  intro: "设置消息，让其他人知道你正在休假或无法回复。你的外出状态也会同步到 Outlook 日历。"
+  message_label: "外出消息"
+  message_info: "当人们在 Teams 中联系你或打开你的个人资料时，此消息会显示。它也会在 Outlook 中作为自动回复发送。"
+  message_placeholder: "在此输入外出消息"
+  outside_org: "向我的组织外发送回复"
+  contacts_only: "仅发送给我的联系人"
+  all_outside: "所有外部发件人"
+  external_placeholder: "输入给组织外人员的外出消息"
+  time_period: "仅在一段时间内发送回复"
+  start: "开始"
+  end: "结束"
+  err_empty_message: "请输入自动回复消息"
+  err_order: "结束时间应晚于开始时间"
+  err_date: "请选择开始和结束日期"
+  err_time: "请输入有效的开始和结束时间"
+  loading: "正在加载外出设置..."
+  load_failed: "无法加载外出设置"
+  saving: "正在保存..."
+  save_failed: "无法保存外出设置"
+  conflict: "外出设置已在 Outlook 中更改。已重新加载最新设置。"

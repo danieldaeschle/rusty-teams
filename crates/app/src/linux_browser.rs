@@ -1083,6 +1083,10 @@ fn discard_personal_profile(profile: &str) {
     }
 }
 
+fn is_guest_upn(value: &str) -> bool {
+    value.to_ascii_lowercase().contains("#ext#@")
+}
+
 /// Whose sign-in the Teams start URLs name: the account the app is signed in as. Until the first
 /// sign-in it is the email typed at the cold-start prompt, so Microsoft does not ask for it again.
 /// A cache that knows its user means the app has signed in, perhaps as another account, and a
@@ -1092,11 +1096,14 @@ fn login_hint<E>(
     typed_email: &TypedEmail,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
-    if let Ok(Some(upn)) = known(META_UPN) {
-        return Some(upn);
+    let upn = known(META_UPN).ok().flatten();
+    if upn.as_deref().is_some_and(|name| !is_guest_upn(name)) {
+        return upn;
     }
     match known(META_EMAIL) {
-        Ok(Some(email)) => return Some(email),
+        Ok(Some(email)) => return (!is_guest_upn(&email)).then_some(email),
+        // A guest UPN identifies a known account, even if its mailbox is missing.
+        Ok(None) if upn.is_some() => return None,
         Ok(None) => {}
         Err(_) => return None,
     }
@@ -1758,6 +1765,29 @@ mod tests {
             context: TeamsContext::Work,
             account_key: "ada@contoso.example".to_owned(),
             personal_account: None,
+        }
+    }
+
+    #[test]
+    fn guest_sign_in_uses_only_the_guests_mailbox() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("account-context.json");
+        typed_context().save(&path).unwrap();
+        let typed = TypedEmail::new(Some(path), TeamsContext::Work, false);
+        for upn in [
+            "guest_other.example#EXT#@org.example",
+            "guest_other.example#ext#@org.example",
+        ] {
+            assert_eq!(
+                hint(
+                    &[(META_UPN, upn), (META_EMAIL, "guest@other.example")],
+                    &typed
+                )
+                .as_deref(),
+                Some("guest@other.example")
+            );
+            assert_eq!(hint(&[(META_UPN, upn)], &typed), None);
+            assert_eq!(hint(&[(META_UPN, upn), (META_EMAIL, upn)], &typed), None);
         }
     }
 

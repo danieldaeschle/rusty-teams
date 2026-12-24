@@ -9,7 +9,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
     button::ButtonVariants as _,
     input::{
-        InlineToken, InputContent, InputEvent, InputState, RangeDecorationCollection,
+        InlineToken, InputContent, InputEvent, InputState, Paste, RangeDecorationCollection,
         TextDecoration, TextDecorationCollection, TextareaMode, TextareaState,
     },
 };
@@ -27,6 +27,7 @@ mod code_language;
 mod custom_emoji;
 pub mod delivery;
 mod drafts;
+mod emoji_pictures;
 mod format_menus;
 pub mod plus_menu;
 mod post;
@@ -154,7 +155,7 @@ struct MentionPopup {
     candidates: Vec<MentionCandidate>,
     /// Offers "Add someone to the chat" as the row below the candidates.
     add_someone: bool,
-    /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
+    /// `None` while nobody matches: Enter then sends the message, unless a row was `displaced`.
     highlighted: Option<usize>,
     /// The user moved the highlight, so an answer for the same text keeps it.
     moved: bool,
@@ -266,7 +267,6 @@ pub struct Composer {
     paste_hint: Option<Task<()>>,
     /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
     paste: Option<Task<()>>,
-    copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
@@ -424,7 +424,6 @@ impl Composer {
             pasted_markdown: None,
             paste_hint: None,
             paste: None,
-            copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
             link_editor: None,
@@ -495,6 +494,7 @@ impl Composer {
         }
         if matches!(event, InputEvent::Change) {
             self.on_change(window, cx);
+            self.sync_text_pictures(window, cx);
             self.update_emoji(cx);
             self.update_mention(cx);
             self.update_slash(cx);
@@ -957,13 +957,18 @@ impl Composer {
     }
 
     fn paste_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cell = self.focused_cell_input(window, cx);
+        if cell.is_none() && !self.input.focus_handle(cx).is_focused(window) {
+            window.dispatch_action(Box::new(Paste), cx);
+            return;
+        }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         let text = text
             .replace("\r\n", "\n")
             .replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
-        if let Some(input) = self.focused_cell_input(window, cx) {
+        if let Some(input) = cell {
             input.update(cx, |state, cx| state.replace(text, window, cx));
             return;
         }
@@ -1000,30 +1005,15 @@ impl Composer {
         if text.is_empty() {
             return true;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
-            text.clone(),
-            lines.clone(),
-        ));
-        self.copied = Some((text, lines));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
         true
     }
 
-    fn copied_lines(&self, item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
-        item.entries()
-            .iter()
-            .find_map(|entry| match entry {
-                ClipboardEntry::String(string) if string.text() == text => {
-                    string.metadata_json::<Vec<DraftLine>>()
-                }
-                _ => None,
-            })
-            .or_else(|| {
-                let normalized = text.replace("\r\n", "\n");
-                self.copied
-                    .as_ref()
-                    .filter(|(copied, _)| *copied == normalized)
-                    .map(|(_, lines)| lines.clone())
-            })
+    fn copied_lines(item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
+        item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::String(string) if string.text() == text => string.metadata_json(),
+            _ => None,
+        })
     }
 
     fn remember_emoji(&mut self, glyph: &str, cx: &App) {
@@ -1083,6 +1073,17 @@ impl Composer {
             }),
             cx,
         );
+        let glyphs: Vec<String> = popup
+            .matches
+            .iter()
+            .filter_map(|found| match found {
+                emoji::Suggestion::BuiltIn(found) => {
+                    Some(crate::emoticons::with_tone(found.glyph, popup.skin_tone))
+                }
+                _ => None,
+            })
+            .collect();
+        self.request_pictures_of(glyphs.iter().map(String::as_str), cx);
         self.emoji_popup = Some(popup);
     }
 
@@ -1134,7 +1135,7 @@ impl Composer {
         })
     }
 
-    fn popup_takes_enter(&self) -> bool {
+    fn popup_row_is_highlighted(&self) -> bool {
         self.popup_is_open()
             && (self.slash_popup.is_some()
                 || self.emoji_popup.is_some()
@@ -1142,6 +1143,20 @@ impl Composer {
                     .popup
                     .as_ref()
                     .is_some_and(|popup| popup.highlighted.is_some()))
+    }
+
+    /// Whether Up moves in the open list. A mention list without a picked row closes: the key
+    /// belongs to the caret then, as in "@nobody".
+    fn popup_takes_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let displaced = self.popup.as_ref().is_some_and(|popup| popup.displaced);
+        if displaced || self.popup_row_is_highlighted() {
+            return true;
+        }
+        if self.popup.is_some() {
+            self.close_mention_popup();
+            cx.notify();
+        }
+        false
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message

@@ -1028,7 +1028,11 @@ async fn refresh_loop(
         let started = Instant::now();
         // Before the read: a live connect from here on may come after the chat list snapshot.
         first_read_started.store(true, Ordering::SeqCst);
-        match engine.refresh_sidebar().await {
+        let read = match resync {
+            Resync::Full => engine.refresh_sidebar().await,
+            Resync::Chats => engine.refresh_recent_sidebar().await,
+        };
+        match read {
             Ok(_) => {
                 // Only a live start waiting out its backoff hears this; nothing is kept for later.
                 if std::mem::take(&mut sync_failing) {
@@ -1297,6 +1301,7 @@ async fn realtime_loop(
                             let receipt_engine = engine.clone();
                             let receipt_event = message.clone();
                             engine.handle_pin_event(&message);
+                            engine.handle_draft_event(&message);
                             if message.conversation_id.as_deref() == Some(chatsvc::ACTIVITY_FEED_ID)
                             {
                                 let activity_engine = engine.clone();

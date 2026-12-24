@@ -10,6 +10,7 @@ use crate::outbox::{
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
 use crate::runtime;
+use crate::sidebar_model::ChannelKind;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
 
@@ -442,7 +443,8 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.notice = Some(message.to_owned());
-        if let (Some(root_id), true) = (reply_root, self.in_feed()) {
+        let inline = self.in_feed() && self.channel_kind(cx) == ChannelKind::Posts;
+        if let (Some(root_id), true) = (reply_root, inline) {
             self.open_reply_editor(root_id.to_owned(), outgoing.reply.clone(), window, cx);
             if let Some(composer) = self.reply_composer.clone() {
                 composer.update(cx, |composer, cx| composer.restore(outgoing, window, cx));
@@ -634,6 +636,8 @@ impl ConversationView {
         })
         .detach();
     }
+
+    /// Whether the first message of a new chat waits or failed: only this view has it.
     pub(super) fn has_draft_pending(&self) -> bool {
         self.draft_active
             && self

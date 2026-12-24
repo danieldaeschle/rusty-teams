@@ -26,6 +26,15 @@ use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_
 /// How long an opened conversation may take to build its rows before the skeleton shows.
 const SKELETON_AFTER: Duration = Duration::from_millis(150);
 
+/// Idle only when the last sample was idle too, so the next active sample retries the read.
+pub(super) fn user_active(cx: &App) -> bool {
+    cx.try_global::<UserInputHandle>()
+        .is_none_or(|input| input.0.active_now())
+        || cx
+            .try_global::<UserActive>()
+            .is_some_and(|active| *active.0.borrow())
+}
+
 impl ConversationView {
     pub(super) fn open(
         &mut self,
@@ -154,8 +163,10 @@ impl ConversationView {
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
-        // A meeting panel must not consume navigation meant for the main window.
-        if self.pinned_thread.is_none() {
+        if let Some((selection, message_id, root_id)) = self.saved_jump.take() {
+            self.jump_to_target(&selection, &message_id, root_id.as_deref(), cx);
+        } else if !self.pinned && self.pinned_thread.is_none() {
+            // A pinned or meeting panel must not consume navigation meant for the main window.
             self.apply_pending_jump(cx);
         }
     }
@@ -377,6 +388,36 @@ impl ConversationView {
         });
         cx.notify();
     }
+    /// Opens `selection` in a pinned conversation view and jumps to the saved message.
+    pub(crate) fn show_saved_message(
+        &mut self,
+        selection: Selection,
+        message_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = (!root_id.is_empty()).then_some(root_id);
+        let switching = self
+            .current
+            .as_ref()
+            .is_none_or(|current| current.selection != selection);
+        if switching || self.is_opening() {
+            self.saved_jump = Some((
+                selection.clone(),
+                message_id.to_owned(),
+                root.map(str::to_owned),
+            ));
+            if switching {
+                self.open(selection, window, cx);
+            }
+            return;
+        }
+        self.pane = ChannelPane::Posts;
+        self.channel_details_open = false;
+        self.jump_to_target(&selection, message_id, root, cx);
+    }
+
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
         // A jump needs the rows; `finish_open` applies it once they land.
         if self.is_opening() {
@@ -392,14 +433,35 @@ impl ConversationView {
         }) else {
             return;
         };
-        let conversation_id = jump.selection.conversation_id();
-        if let (Selection::Channel(_), Some(root_id)) = (&jump.selection, jump.root_message_id)
+        self.jump_to_target(
+            &jump.selection,
+            &jump.message_id,
+            jump.root_message_id.as_deref(),
+            cx,
+        );
+    }
+
+    fn jump_to_target(
+        &mut self,
+        selection: &Selection,
+        message_id: &str,
+        root_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation_id = selection.conversation_id();
+        if let (Selection::Channel(_), Some(root_id)) = (selection, root_id)
             && !root_id.is_empty()
-            && root_id != jump.message_id
+            && root_id != message_id
         {
-            self.jump_to_post(conversation_id, &root_id, Some(jump.message_id), true, cx);
+            self.jump_to_post(
+                conversation_id,
+                root_id,
+                Some(message_id.to_owned()),
+                true,
+                cx,
+            );
         } else {
-            self.jump_to_message(conversation_id, &jump.message_id, cx);
+            self.jump_to_message(conversation_id, message_id, cx);
         }
     }
     pub(super) fn jump_to_message(
@@ -917,6 +979,7 @@ impl ConversationView {
             missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
+            channel_kind: self.channel_kind(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -968,6 +1031,7 @@ impl ConversationView {
             current.loaded_count = records.len();
         }
         current.has_older = built.has_older;
+        self.last_feed_shape = (plan.channel_kind, plan.channel_post_order);
         current.more_cached = loaded.more_cached;
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
@@ -984,7 +1048,7 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local, plan.channel_post_order);
+            place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
             rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
         }
@@ -1592,17 +1656,10 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        // Refuse only when the last sample was idle too, so the next active sample retries the read.
-        let user_active = cx
-            .try_global::<UserInputHandle>()
-            .is_none_or(|input| input.0.active_now())
-            || cx
-                .try_global::<UserActive>()
-                .is_some_and(|active| *active.0.borrow());
         let Some(plan) = plan_read(
             self.window_active,
             self.covered,
-            user_active,
+            user_active(cx),
             unread,
             trigger,
         ) else {

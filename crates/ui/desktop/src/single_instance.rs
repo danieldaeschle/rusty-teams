@@ -108,7 +108,13 @@ fn received(message: &[u8]) {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(token.to_owned());
     }
-    queue_command(command.trim());
+    deliver(command.trim());
+}
+
+/// Runs `command` in this instance and raises its main window, as if a second process had
+/// forwarded it. macOS hands links opened with the app to the running process this way.
+pub fn deliver(command: &str) {
+    queue_command(command);
     ACTIVATION.store(true, Ordering::Release);
     WAKER.wake();
 }

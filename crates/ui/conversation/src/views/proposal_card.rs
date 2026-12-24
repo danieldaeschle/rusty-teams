@@ -127,7 +127,7 @@ fn free_writing_offer(
             .items_center()
             .rounded(px(BUTTON_RADIUS))
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .bg(theme::surface_raised())
             .text_color(theme::text())
             .hover(|chip| chip.opacity(0.85))
@@ -153,7 +153,7 @@ fn free_writing_offer(
         };
         div()
             .w_full()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .line_height(px(ASKED_LINE_HEIGHT))
             .text_color(theme::text_muted())
             .debug_selector(|| PROPOSAL_ASKED_TEXT.into())
@@ -168,7 +168,7 @@ fn free_writing_offer(
             .gap(px(6.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_soft())
                     .child(tr("proposal.send_and_allow")),
             )
@@ -194,7 +194,7 @@ fn slim_bar(selector: &'static str, text: String) -> Div {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(text),
         )
@@ -249,7 +249,7 @@ pub fn revision_bar(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr_with(
                             status_key,
@@ -272,7 +272,7 @@ pub fn revision_bar(
                 .w_full()
                 .max_h(px(REVISION_ORIGINAL_MAX_HEIGHT))
                 .overflow_hidden()
-                .text_size(px(14.))
+                .text_size(theme::text_body())
                 .text_color(theme::text())
                 .opacity(0.6)
                 .child(original),
@@ -421,6 +421,7 @@ fn thumbnails(pictures: &[ProposalPicture]) -> Div {
 fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Option<String>) {
     let agent = agent_label(entry.proposal.agent.as_deref());
     match &entry.status {
+        ProposalStatus::Uploading => (tr("common.sending"), theme::accent_text(), None),
         ProposalStatus::Pending => (
             match entry.proposal.subject {
                 Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
@@ -483,6 +484,7 @@ pub fn render(
     max_height: Pixels,
     cx: &App,
 ) -> Div {
+    let uploading = entry.status == ProposalStatus::Uploading;
     let stale = matches!(entry.status, ProposalStatus::Stale { .. });
     let failed = matches!(entry.status, ProposalStatus::Failed { .. });
     let (title, title_color, age) = header_text(entry, now);
@@ -497,7 +499,7 @@ pub fn render(
                 .min_w_0()
                 .items_baseline()
                 .overflow_hidden()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .child(
                     div()
                         .truncate()
@@ -530,28 +532,81 @@ pub fn render(
             .pl(px(8.))
             .border_l(px(QUOTE_BAR_WIDTH))
             .border_color(theme::border_strong())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
         div()
             .w_full()
-            .text_size(px(16.))
+            .text_size(theme::text_heading())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_strong())
             .child(subject)
     });
     let labels = entry.mention_labels.clone();
+    let documents = entry.proposal.files.iter().map(|file| {
+        let name = file.name.clone();
+        let size = crate::format::file_size_label(file.bytes.len() as u64);
+        let tooltip = file.path.as_ref().unwrap_or(&file.name).clone();
+        let folder = file
+            .path
+            .as_ref()
+            .and_then(|path| path.strip_suffix(name.as_str()))
+            .map(|folder| {
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_ellipsis_start()
+                    .text_size(theme::text_small())
+                    .line_height(px(16.))
+                    .text_color(theme::text_muted())
+                    .child(folder.to_owned())
+            });
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.))
+            .py(px(2.))
+            .child(super::file_badge::file_badge(
+                teams_core::FileKind::from_name(&name),
+                22.,
+            ))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("proposal-file-{name}").into()))
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_color(theme::text())
+                            .child(name),
+                    )
+                    .children(folder)
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted())
+                    .child(size),
+            )
+    });
     let draft = v_flex()
         .id("proposal-draft")
         .w_full()
         .gap(px(CARD_GAP))
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |draft| draft.opacity(0.6))
         .children(subject)
-        .child(render_blocks_in_full(&entry.body, "proposal-body", cx))
+        .children(documents)
+        .when(!entry.proposal.text.is_empty(), |draft| {
+            draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx))
+        })
         .when(!labels.is_empty(), |draft| {
             draft.tooltip(move |window, cx| {
                 Tooltip::new(tr_with(
@@ -569,7 +624,7 @@ pub fn render(
         Some(offer) => (offer.asked, Some(offer.chips)),
         None => (None, None),
     };
-    let asked = asked.filter(|_| feedback.is_none());
+    let asked = asked.filter(|_| feedback.is_none() && !uploading);
     let asked_room = asked.as_ref().map_or(0., |_| ASKED_MAX_HEIGHT + CARD_GAP);
     let view = view_height(f32::from(max_height) - asked_room);
     let least_height = px(FRAME_HEIGHT + view + asked_room + BUTTON_HEIGHT);
@@ -634,7 +689,7 @@ pub fn render(
                 .id("proposal-open-session")
                 .when(!chips_shown, |link| link.ml_auto())
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::accent_text())
                 .child(tr("agents.run.open_session"))
                 .on_click(move |_, window, cx| open_session(&session_id, window, cx))
@@ -694,7 +749,7 @@ pub fn render(
             )
             .debug_selector(|| PROPOSAL_ASKED.into())
         }))
-        .child(button_area)
+        .when(!uploading, |card| card.child(button_area))
 }
 
 #[cfg(test)]

@@ -45,18 +45,20 @@ impl<R: Remote> SyncEngine<R> {
             .remote
             .server_suggestions(&identity, search_session, text)
             .await?;
-        if resolve_email
-            && crate::native::is_email_address(text)
-            && !has_person_with_email(&suggestions, text)
-        {
-            let external = self.search_people(text).await.unwrap_or_default();
-            suggestions.people.extend(
-                external
-                    .into_iter()
-                    .filter_map(|user| search_person(user, text)),
-            );
+        if resolve_email && needs_email_lookup(&suggestions.people, text) {
+            let found = self.people_with_email(text).await;
+            suggestions.people.splice(0..0, found);
         }
         Ok(suggestions)
+    }
+
+    /// The directory's answer for a complete email, see [`needs_email_lookup`].
+    pub async fn people_with_email(&self, email: &str) -> Vec<SearchPerson> {
+        let external = self.search_people(email).await.unwrap_or_default();
+        external
+            .into_iter()
+            .filter_map(|user| search_person(user, email))
+            .collect()
     }
 
     pub async fn server_query(
@@ -78,9 +80,16 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
-fn has_person_with_email(suggestions: &Suggestions, email: &str) -> bool {
+/// Whether `text` is a complete email that none of `people` has, so the directory must be asked.
+pub fn needs_email_lookup(people: &[SearchPerson], text: &str) -> bool {
+    crate::native::is_email_address(text) && !has_person_with_email(people, text)
+}
+
+/// Contacts without a user id don't count: nothing can be opened for them, so no list shows them.
+fn has_person_with_email(people: &[SearchPerson], email: &str) -> bool {
     let email = email.trim();
-    suggestions.people.iter().any(|person| {
+    let mut users = people.iter().filter(|person| person.user_id.is_some());
+    users.any(|person| {
         person
             .email_addresses
             .iter()

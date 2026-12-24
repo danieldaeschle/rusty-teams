@@ -38,6 +38,9 @@ pub use forward_select::{
     FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG, FORWARD_FOOTER_TAG,
 };
 mod absence;
+mod activity_read;
+#[cfg(test)]
+mod agent_menu_tests;
 mod appear_tracker;
 mod header;
 mod header_fit;
@@ -56,6 +59,9 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod unsent;
+
+pub use unsent::any_unsent_message;
 
 use super::add_people_dialog::open_add_people;
 use super::attachments::FileActions;
@@ -80,7 +86,8 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
-use super::toolbar_placement::{TimelineBounds, record_bounds};
+use super::thread_post::render_thread_post;
+use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
@@ -97,13 +104,14 @@ use crate::image_view_gallery::{
 };
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
+use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, flat_rows,
-    message_text, placeholder_rows, thread_list_rows, thread_rows,
+    message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
-use crate::sidebar_model::Face;
+use crate::sidebar_model::{ChannelKind, Face};
 use crate::theme;
 use crate::translation::TranslationLine;
 use crate::typing::typing_tooltip;
@@ -332,7 +340,8 @@ pub struct ConversationView {
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
-    last_channel_post_order: ChannelPostOrder,
+    /// The layout and order the rows were last built for.
+    last_feed_shape: (ChannelKind, ChannelPostOrder),
     last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
@@ -340,6 +349,7 @@ pub struct ConversationView {
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     draft_error: Option<String>,
+    saved_jump: Option<(Selection, String, Option<String>)>,
     rows: Rc<RefCell<Vec<Row>>>,
     current: Option<Current>,
     pending: Vec<MessageRow>,
@@ -356,6 +366,7 @@ pub struct ConversationView {
     context_menu: Option<OpenContextMenu>,
     context_serial: u64,
     timeline_bounds: TimelineBounds,
+    post_message_bounds: PostMessageBounds,
     typing_offset: Cell<f32>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
@@ -428,6 +439,7 @@ struct RebuildPlan {
     missing_thread: bool,
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
+    channel_kind: ChannelKind,
 }
 
 struct LoadedRecords {
@@ -505,7 +517,12 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             }
         },
         ViewMode::ThreadList => (
-            thread_list_rows(records, context, has_older, plan.channel_post_order),
+            match plan.channel_kind {
+                ChannelKind::Threads => thread_channel_rows(records, context, has_older),
+                ChannelKind::Posts => {
+                    thread_list_rows(records, context, has_older, plan.channel_post_order)
+                }
+            },
             has_older,
         ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
@@ -922,6 +939,28 @@ impl ConversationView {
         view
     }
 
+    /// Creates a pinned conversation view for the Saved quick-view detail pane.
+    pub fn for_saved(
+        app: Entity<AppState>,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(app, Some(selection), None, window, cx)
+    }
+
+    fn jump_to_quoted(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        if let Some(conversation_id) = self.conversation_id() {
+            self.jump_to_message(&conversation_id, message_id, cx);
+        }
+    }
+
+    /// Flushes any pending composer draft immediately before this view is dropped.
+    pub(crate) fn save_draft_now(&mut self, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.save_draft_now(cx));
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
@@ -946,8 +985,10 @@ impl ConversationView {
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
             cx.on_app_quit(|this, cx| {
-                this.composer
-                    .update(cx, |composer, cx| composer.save_draft_now(cx));
+                if !this.covered || this.composer.read(cx).has_unsaved_draft() {
+                    this.composer
+                        .update(cx, |composer, cx| composer.save_draft_now(cx));
+                }
                 async {}
             }),
             cx.observe_keystrokes(|this, event, _, cx| {
@@ -970,7 +1011,10 @@ impl ConversationView {
                     let back = *active.borrow_and_update();
                     if back
                         && this
-                            .update(cx, |this, cx| this.mark_read(ReadTrigger::Activation, cx))
+                            .update(cx, |this, cx| {
+                                this.mark_read(ReadTrigger::Activation, cx);
+                                cx.notify();
+                            })
                             .is_err()
                     {
                         break;
@@ -986,7 +1030,7 @@ impl ConversationView {
                 measure: typing_measure,
             }
         });
-        let last_channel_post_order = app.read(cx).channel_post_order;
+        let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
             app,
@@ -1004,7 +1048,7 @@ impl ConversationView {
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
-            last_channel_post_order,
+            last_feed_shape,
             last_message_density,
             older_anchor: None,
             draft,
@@ -1012,6 +1056,7 @@ impl ConversationView {
             feedback: None,
             draft_created: None,
             draft_error: None,
+            saved_jump: None,
             rows: Rc::new(RefCell::new(Vec::new())),
             current: None,
             pending: Vec::new(),
@@ -1028,6 +1073,7 @@ impl ConversationView {
             context_menu: None,
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
+            post_message_bounds: PostMessageBounds::default(),
             typing_offset: Cell::new(TYPING_BOTTOM_GAP),
             typing_measure,
             typing_pulse,
@@ -1085,12 +1131,8 @@ impl ConversationView {
         if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
             view.open(selection, window, cx);
         }
+        unsent::remember_conversation(cx.weak_entity(), cx);
         view
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn composer_is_empty(&self, cx: &App) -> bool {
-        self.composer.read(cx).is_empty(cx)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -1106,7 +1148,7 @@ impl ConversationView {
             .map(|current| current.title.clone())
     }
 
-    pub fn send_in_flight(&self) -> bool {
+    fn send_in_flight(&self) -> bool {
         self.pending
             .iter()
             .any(|row| matches!(row.delivery, Delivery::Sending))
@@ -1122,12 +1164,17 @@ impl ConversationView {
             return;
         }
         self.covered = covered;
-        if !covered {
+        if covered {
+            self.save_draft_now(cx);
+        } else {
             // Called from AppShell::render: marking read updates the app state, so not inside it.
             let this = cx.weak_entity();
             cx.defer(move |cx| {
-                this.update(cx, |this, cx| this.mark_read(ReadTrigger::Open, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    this.mark_read(ReadTrigger::Open, cx);
+                    cx.notify();
+                })
+                .ok();
             });
         }
     }
@@ -1205,7 +1252,7 @@ impl ConversationView {
             }
             AppEvent::Images(keys) => self.remeasure_images(keys, cx),
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
-            AppEvent::Jump if self.pinned_thread.is_some() => {}
+            AppEvent::Jump if self.pinned || self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.load_after_connect(cx);
@@ -1222,6 +1269,16 @@ impl ConversationView {
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
+            AppEvent::StoredDrafts => {
+                self.composer
+                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
+            }
+            AppEvent::LocalPreviews if self.covered => {
+                self.composer
+                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
+            }
+            // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
+            AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward
@@ -1236,7 +1293,6 @@ impl ConversationView {
             | AppEvent::CallHistory
             | AppEvent::CustomEmoji
             | AppEvent::Ring
-            | AppEvent::Activity
             | AppEvent::MissedCall(_)
             | AppEvent::MeetingReminder
             | AppEvent::MeetingChime
@@ -1252,17 +1308,7 @@ impl ConversationView {
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
-                let order = self.channel_post_order(cx);
-                let order_changed = order != self.last_channel_post_order;
-                self.last_channel_post_order = order;
-                if order_changed {
-                    self.feed_stash = None;
-                }
-                if order_changed && self.in_feed() {
-                    self.rebuild(true, cx);
-                } else {
-                    self.rebuild_in_background(cx);
-                }
+                self.rebuild_for_feed_shape(cx);
                 let density = self.app.read(cx).account_chat_settings().message_density;
                 if density != self.last_message_density {
                     self.last_message_density = density;
@@ -1288,6 +1334,9 @@ impl ConversationView {
             }
             AppEvent::Sidebar => {
                 self.reload_channel_tabs(cx);
+                if self.current.is_some() && self.feed_shape(cx) != self.last_feed_shape {
+                    self.rebuild_for_feed_shape(cx);
+                }
                 self.mark_read(ReadTrigger::Incoming, cx);
                 self.refresh_reactor_names(cx);
                 if self.draft_active {
@@ -1629,29 +1678,23 @@ impl ConversationView {
             return (Vec::new(), None);
         }
         let settings = runs.read(cx).settings();
-        let entries: Vec<DelegateEntry> = settings
-            .actions
-            .iter()
-            .map(|action| {
+        let entries = settings
+            .actions_with_agent()
+            .map(|(action, agent)| {
                 let request = StartRequest {
                     action_id: action.id.clone(),
                     conversation_id: conversation_id.clone(),
                     message_id: key.to_owned(),
                 };
-                let agent_name = settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == action.agent_id)
-                    .map(|agent| agent.name.clone())
-                    .unwrap_or_default();
                 DelegateEntry {
                     label: crate::agents::display_action_label(&action.label),
-                    agent_name,
+                    agent_name: agent.name.clone(),
                     action: Rc::new(move |_, cx| crate::agents::delegate(request.clone(), cx)),
                 }
             })
             .collect();
-        let manage_agents = (!entries.is_empty()).then(|| {
+        // Stays when no action can run, so the user can pick another agent.
+        let manage_agents = (!settings.actions.is_empty()).then(|| {
             Rc::new(|_: &mut Window, cx: &mut App| crate::agents::open_settings(cx)) as Action
         });
         (entries, manage_agents)
@@ -1805,6 +1848,7 @@ impl ConversationView {
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
         MessageMenu {
+            app: self.app.clone(),
             key: key.to_owned(),
             react,
             reply: Some(action(|this, key, window, cx| {
@@ -1922,7 +1966,7 @@ impl ConversationView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             ),
@@ -1945,7 +1989,7 @@ impl ConversationView {
                 .py(px(4.))
                 .gap(px(8.))
                 .items_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::red_soft())
                 .child(message)
                 .child(
@@ -2030,6 +2074,7 @@ impl Render for ConversationView {
             drafting,
             reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
             timeline: self.timeline_bounds.clone(),
+            post_message_bounds: self.post_message_bounds.clone(),
             agent_runs: self.agent_runs.clone(),
             reaction_proposals: self.reaction_proposals.clone(),
             forward_selection: forward_selection.clone(),
@@ -2057,106 +2102,125 @@ impl Render for ConversationView {
             self.typing_offset.set(offset);
             offset
         };
+        // The main window opens the place of a quote itself, with its history.
+        let quote_jump = self.pinned.then(|| {
+            let view = cx.weak_entity();
+            Rc::new(move |message_id: String, cx: &mut App| {
+                view.update(cx, |this, cx| this.jump_to_quoted(&message_id, cx))
+                    .ok();
+            }) as QuoteJump
+        });
         let scroller = MessageScroller::new(
             "messages",
             self.scroller.clone(),
             move |index, window, cx| {
-                rows_seen.set(rows_seen.get().min(index));
-                let rows = rows.borrow();
-                let row = match rows.get(index) {
-                    Some(Row::Message(message)) => {
-                        let actions = env.message_actions(message, window, cx);
-                        if !message.series.has_prev
-                            && message.call.is_none()
-                            && actions.bot.is_none()
-                        {
-                            env.request_author_presence(message, cx);
+                with_quote_jump(quote_jump.clone(), || {
+                    rows_seen.set(rows_seen.get().min(index));
+                    let rows = rows.borrow();
+                    let row = match rows.get(index) {
+                        Some(Row::Message(message)) => {
+                            let actions = env.message_actions(message, window, cx);
+                            if !message.series.has_prev
+                                && message.call.is_none()
+                                && actions.bot.is_none()
+                            {
+                                env.request_author_presence(message, cx);
+                            }
+                            render_message_row(message, index, actions, &env.app, cx)
                         }
-                        render_message_row(message, index, actions, &env.app, cx)
-                    }
-                    Some(Row::Post(post)) => {
-                        let actions = env.post_actions(post, window, cx);
-                        let state = env.app.read(cx);
-                        render_post(post, index, actions, &state.directory, cx)
-                    }
-                    Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index, !comfy),
-                    Some(Row::LoadOlder) => {
-                        let view = env.view.clone();
-                        cx.defer(move |cx| {
-                            view.update(cx, |this, cx| this.request_older(cx)).ok();
-                        });
-                        h_flex()
-                            .w_full()
-                            .py_2()
-                            .gap(px(6.))
-                            .justify_center()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
-                            .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child(tr("conversation.loading_older"))
-                            .into_any_element()
-                    }
-                    Some(Row::LoadNewer) => {
-                        let view = env.view.clone();
-                        cx.defer(move |cx| {
-                            view.update(cx, |this, cx| {
-                                this.request_window_page(WindowDirection::Forward, cx)
-                            })
-                            .ok();
-                        });
-                        h_flex()
-                            .w_full()
-                            .py_2()
-                            .gap(px(6.))
-                            .justify_center()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
-                            .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child(tr("conversation.loading_newer"))
-                            .into_any_element()
-                    }
-                    Some(Row::Start(start)) => {
-                        let state = env.app.read(cx);
-                        v_flex()
-                            .w_full()
-                            .items_center()
-                            .gap(px(8.))
-                            .pt(px(32.))
-                            .pb(px(16.))
-                            .child(match start.user_id.as_deref() {
-                                Some(user_id) if is_bot_id(user_id) => bot_tile(
-                                    &state.directory,
-                                    &Face {
-                                        user_id: Some(user_id.to_owned()),
-                                        name: start.title.clone(),
-                                    },
-                                    56.,
-                                ),
-                                user_id => person_avatar(
-                                    &state.directory,
-                                    user_id,
-                                    &start.avatar_name,
-                                    56.,
-                                ),
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text())
-                                    .child(start.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child(tr("conversation.beginning")),
-                            )
-                            .into_any_element()
-                    }
-                    None => div().into_any_element(),
-                };
-                runway(row, comfy)
+                        Some(Row::Post(post)) => {
+                            let actions = env.post_actions(post, window, cx);
+                            match &post.summary {
+                                Some(summary) => {
+                                    render_thread_post(post, summary, index, actions, &env.app, cx)
+                                }
+                                None => {
+                                    let state = env.app.read(cx);
+                                    render_post(post, index, actions, &state.directory, cx)
+                                }
+                            }
+                        }
+                        Some(Row::Skeleton(skeleton)) => {
+                            render_skeleton_row(skeleton, index, !comfy)
+                        }
+                        Some(Row::LoadOlder) => {
+                            let view = env.view.clone();
+                            cx.defer(move |cx| {
+                                view.update(cx, |this, cx| this.request_older(cx)).ok();
+                            });
+                            h_flex()
+                                .w_full()
+                                .py_2()
+                                .gap(px(6.))
+                                .justify_center()
+                                .text_size(theme::text_small())
+                                .text_color(theme::text_muted())
+                                .child(icon(IconName::Loader, 12., theme::text_muted()))
+                                .child(tr("conversation.loading_older"))
+                                .into_any_element()
+                        }
+                        Some(Row::LoadNewer) => {
+                            let view = env.view.clone();
+                            cx.defer(move |cx| {
+                                view.update(cx, |this, cx| {
+                                    this.request_window_page(WindowDirection::Forward, cx)
+                                })
+                                .ok();
+                            });
+                            h_flex()
+                                .w_full()
+                                .py_2()
+                                .gap(px(6.))
+                                .justify_center()
+                                .text_size(theme::text_small())
+                                .text_color(theme::text_muted())
+                                .child(icon(IconName::Loader, 12., theme::text_muted()))
+                                .child(tr("conversation.loading_newer"))
+                                .into_any_element()
+                        }
+                        Some(Row::Start(start)) => {
+                            let state = env.app.read(cx);
+                            v_flex()
+                                .w_full()
+                                .items_center()
+                                .gap(px(8.))
+                                .pt(px(32.))
+                                .pb(px(16.))
+                                .child(match start.user_id.as_deref() {
+                                    Some(user_id) if is_bot_id(user_id) => bot_tile(
+                                        &state.directory,
+                                        &Face {
+                                            user_id: Some(user_id.to_owned()),
+                                            name: start.title.clone(),
+                                        },
+                                        56.,
+                                    ),
+                                    user_id => person_avatar(
+                                        &state.directory,
+                                        user_id,
+                                        &start.avatar_name,
+                                        56.,
+                                    ),
+                                })
+                                .child(
+                                    div()
+                                        .text_size(theme::text_heading())
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text())
+                                        .child(start.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme::text_small())
+                                        .text_color(theme::text_muted())
+                                        .child(tr("conversation.beginning")),
+                                )
+                                .into_any_element()
+                        }
+                        None => div().into_any_element(),
+                    };
+                    runway(row, comfy)
+                })
             },
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
@@ -2252,6 +2316,7 @@ impl Render for ConversationView {
             (None, new_post)
         };
         self.watch_feed_scroll(cx);
+        self.mark_activity_after_paint(cx);
         let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
         let body = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
@@ -2269,7 +2334,7 @@ impl Render for ConversationView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(tr("conversation.no_posts"))
                 .into_any_element()
@@ -3717,6 +3782,58 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_reply_in_a_threads_channel_never_overwrites_the_post_being_edited(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-2";
+        let posts: Vec<_> = store
+            .messages(channel, None, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|post| post.reply_to_id.is_none())
+            .collect();
+        let is_own = |post: &&store::MessageRecord| {
+            post.sender_id.as_deref() == Some(crate::demo::DEMO_USER_ID)
+        };
+        let own = posts.iter().find(is_own).unwrap().message_id.clone();
+        let other = posts.iter().find(|post| !is_own(post)).unwrap();
+        let other = other.message_id.clone();
+        cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap();
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.channel_kind(cx), super::ChannelKind::Threads);
+                    view.begin_edit(&own, window, cx);
+                    assert!(view.composer.read(cx).is_editing());
+                    view.open_reply_editor(other.clone(), None, window, cx);
+                    assert!(!view.composer.read(cx).is_editing());
+                    assert_eq!(view.open_thread_root(), Some(other));
+                });
+            })
+            .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
     fn editing_a_channel_post_keeps_its_mentions(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -3934,7 +4051,7 @@ mod tests {
 
             assert!(store.draft(channel).unwrap().is_none());
             let (_, other) = open("t1", cx);
-            assert!(other.read(cx).composer_is_empty(cx));
+            assert!(other.read(cx).composer.read(cx).is_empty(cx));
             let (_, reopened) = open("meet-1", cx);
             let composer = reopened.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");

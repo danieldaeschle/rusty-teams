@@ -29,6 +29,16 @@ common:
   settings: Configuración
   open: Abrir
   quit: Salir
+  upload: Cargar
+  copy: Copiar
+  open_link: Abrir enlace
+  copy_link: Copiar enlace
+  open_in: Abrir en
+  open_in_app: Abrir en la aplicación de escritorio
+  open_in_browser: Abrir en el navegador
+  preview: Vista previa
+  search: Buscar
+  unknown: Desconocido
 notice:
   generic_detail: "Algo ha ido mal: %{detail}"
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
@@ -504,6 +514,9 @@ calls:
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
     no_share_sources: No hay pantallas ni ventanas disponibles para compartir
+    present_instead_title: "¿Presentar en su lugar?"
+    present_instead_detail: "%{name} está presentando. Si compartes ahora, esa presentación terminará."
+    present_instead_confirm: "Presentar"
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo
@@ -577,7 +590,6 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
-    teams_link_added: Se añade el enlace de la reunión de Teams
 calendar:
   peek:
     all_day: Todo el día
@@ -895,3 +907,7 @@ shared_tab:
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
+proposal:
+  return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
+  composer_busy: Termina o borra el borrador actual antes de editar este.
+  needs_review: "ahora necesita tu revisión"

@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
 use super::shortcuts::{
-    Group, SHORTCUTS, Scope, Shortcut, display_keys, label_text, push_to_talk_modifier_held,
-    shortcuts_in,
+    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text,
+    push_to_talk_modifier_held, shortcuts_in,
 };
 use crate::views::shell::bind_keys;
 
@@ -115,6 +115,9 @@ fn global_shortcuts_survive_typing_in_the_composer(cx: &mut TestAppContext) {
     for shortcut in SHORTCUTS
         .iter()
         .filter(|shortcut| shortcut.scope == Scope::GlobalOverTextFields)
+        .filter(|shortcut| {
+            !(cfg!(target_os = "macos") && MAC_TEXT_FIELD_KEYS.contains(&shortcut.keys))
+        })
     {
         assert_eq!(
             bound_action(cx, shortcut.keys, &["AppShell", "Composer", "Input"]),

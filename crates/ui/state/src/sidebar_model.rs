@@ -243,6 +243,20 @@ pub fn group_picture(chat: &ChatRecord) -> Option<Face> {
     })
 }
 
+/// Returns the user ID whose presence should be shown on a 1:1 chat row.
+pub fn chat_presence_user(chat: &ChatRecord, me: Option<&Person>) -> Option<String> {
+    is_one_on_one(chat)
+        .then(|| first_other_user_id(chat, me))
+        .flatten()
+        .filter(|user_id| !is_bot_id(user_id))
+        .map(str::to_owned)
+}
+
+/// Returns whether a chat should be displayed as a group chat (not 1:1).
+pub fn chat_is_group(chat: &ChatRecord) -> bool {
+    !is_one_on_one(chat)
+}
+
 pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<&str>) -> ChatItem {
     let me = input.directory.me.as_ref();
     let unread = if chat.unread {
@@ -252,11 +266,11 @@ pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<
     } else {
         Unread::None
     };
-    let presence_user = (is_one_on_one(chat) && !chat.muted)
-        .then(|| first_other_user_id(chat, me))
-        .flatten()
-        .filter(|user_id| !is_bot_id(user_id))
-        .map(str::to_owned);
+    let presence_user = if chat.muted {
+        None
+    } else {
+        chat_presence_user(chat, me)
+    };
     let typing_names = input.typing.names(&chat.id);
     let preview = if typing_names.is_empty() {
         preview_for(chat, me)
@@ -388,6 +402,20 @@ pub enum MentionBadge {
     Team,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKind {
+    Threads,
+    Posts,
+}
+
+pub fn channel_kind(team: &SidebarTeam, channel_id: &str) -> ChannelKind {
+    if team.threaded_channel_ids.iter().any(|id| id == channel_id) {
+        ChannelKind::Threads
+    } else {
+        ChannelKind::Posts
+    }
+}
+
 /// Teams pulls a hidden channel into the list while it holds personal @mentions.
 pub fn channel_shown(team: &SidebarTeam, channel_id: &str) -> bool {
     !team.hidden_channel_ids.iter().any(|id| id == channel_id)
@@ -477,6 +505,14 @@ pub fn channel_unread(sidebar: &Sidebar, channel_id: &str) -> bool {
         .iter()
         .flat_map(|team| team.channels.iter())
         .any(|channel| channel.id == channel_id && channel.unread)
+}
+
+pub fn channel_kind_of(sidebar: &Sidebar, channel_id: &str) -> ChannelKind {
+    sidebar
+        .teams
+        .iter()
+        .find(|team| team.channels.iter().any(|channel| channel.id == channel_id))
+        .map_or(ChannelKind::Posts, |team| channel_kind(team, channel_id))
 }
 
 pub fn any_unread_channel(sidebar: &Sidebar) -> bool {
@@ -1121,6 +1157,28 @@ mod tests {
         assert_eq!(visible_chat_ids(&sections), vec!["fav", "other"]);
     }
 
+    #[test]
+    fn a_channel_is_threads_only_when_the_team_lists_it() {
+        let mut entry = team("t", false, &["a", "b"], &[]);
+        entry.threaded_channel_ids = vec!["a".to_owned()];
+        assert_eq!(channel_kind(&entry, "a"), ChannelKind::Threads);
+        assert_eq!(channel_kind(&entry, "b"), ChannelKind::Posts);
+        assert_eq!(channel_kind(&entry, "unknown"), ChannelKind::Posts);
+    }
+
+    #[test]
+    fn a_channel_is_found_in_whichever_team_holds_it() {
+        let mut threads = team("t1", false, &["a"], &[]);
+        threads.threaded_channel_ids = vec!["a".to_owned()];
+        let sidebar = Sidebar {
+            teams: vec![team("t2", false, &["b"], &[]), threads],
+            ..Default::default()
+        };
+        assert_eq!(channel_kind_of(&sidebar, "a"), ChannelKind::Threads);
+        assert_eq!(channel_kind_of(&sidebar, "b"), ChannelKind::Posts);
+        assert_eq!(channel_kind_of(&sidebar, "unknown"), ChannelKind::Posts);
+    }
+
     fn team(
         id: &str,
         hidden: bool,
@@ -1149,6 +1207,7 @@ mod tests {
                 .iter()
                 .map(|id| (*id).to_owned())
                 .collect(),
+            threaded_channel_ids: Vec::new(),
             notifications: HashMap::new(),
             mentions: Default::default(),
         }

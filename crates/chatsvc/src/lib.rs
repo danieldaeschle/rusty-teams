@@ -73,11 +73,13 @@ pub use caldav::{
 };
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
-    CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, OtherCalendar, PersonSchedule,
-    Reminder, Repeat, Reply, ResponseType, ScheduleItem, ShowAs, apply_event_details,
-    join_info_text, meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
-    new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
-    parse_graph_events, same_meeting, strip_html, truncate_preview,
+    CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
+    NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply, ResponseType,
+    ScheduleItem, ShowAs, all_day_zone, apply_event_details, apply_event_schedule,
+    event_update_body, join_info_text, meet_now_join_url, merge_calendar_events,
+    missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
+    parse_calendar_events, parse_created_event, parse_graph_events, reusable_event_text,
+    same_meeting, split_event_body, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
@@ -94,7 +96,7 @@ pub use chat_settings::{
     NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };
 pub use conversations::{ConversationState, Conversations};
-pub use drafts::{ScheduledDraft, ScheduledDrafts};
+pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
 pub use forward::{ForwardResult, MAX_FORWARD_MESSAGES};
@@ -123,7 +125,7 @@ pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
     TopicProblem, topic_problem,
 };
-pub use messages::{ConversationRef, Messages};
+pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
     ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
     PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
@@ -136,7 +138,7 @@ pub use presence::{
 };
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
-    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys,
+    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys, reaction_keys_to_send,
 };
 pub use read_horizon::ReadHorizon;
 pub use realtime::{
@@ -164,7 +166,7 @@ pub use team_admin::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
-pub use transcripts::{MeetingTranscript, TranscriptError, TranscriptTurn, Transcripts};
+pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,
     TranslationStatus, TranslationTrigger, Translator, language_code,

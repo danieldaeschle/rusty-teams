@@ -17,13 +17,22 @@ const CLOSED_CAPTIONS: &str = "closedCaptions";
 const RECOGNITION_RESULTS: &str = "recognitionResults";
 const TEXT_TRACKS: &str = "textTracks";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptionIdSource {
+    Utterance,
+    Result,
+    Speaker,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CaptionEntry {
     pub id: String,
+    pub id_source: CaptionIdSource,
     pub user_id: String,
     pub display_name: String,
     pub text: String,
-    pub is_final: bool,
+    /// Missing finality does not establish that this is a partial result.
+    pub is_final: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +55,7 @@ pub fn parse_caption_message(payload: &[u8]) -> Vec<CaptionEntry> {
         .filter_map(entry_from)
         // A speaker ID is only a fallback. Repeated words without an utterance
         // ID could be separate captions.
-        .filter(|entry| entry.id == entry.user_id || seen.insert(entry.clone()))
+        .filter(|entry| entry.id_source == CaptionIdSource::Speaker || seen.insert(entry.clone()))
         .collect()
 }
 
@@ -59,16 +68,25 @@ fn entry_from(item: &Value) -> Option<CaptionEntry> {
         return None;
     }
     let user_id = item["userId"].as_str().unwrap_or_default().to_owned();
-    let id = item["utteranceId"]
-        .as_str()
-        .or_else(|| item["id"].as_str())
-        .map_or_else(|| user_id.clone(), str::to_owned);
+    let identifier = |value: &Value| match value {
+        Value::String(id) if !id.trim().is_empty() => Some(id.clone()),
+        Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    };
+    let (id, id_source) = if let Some(id) = identifier(&item["utteranceId"]) {
+        (id, CaptionIdSource::Utterance)
+    } else if let Some(id) = identifier(&item["id"]) {
+        (id, CaptionIdSource::Result)
+    } else {
+        (user_id.clone(), CaptionIdSource::Speaker)
+    };
     Some(CaptionEntry {
         id,
+        id_source,
         user_id,
         display_name: item["displayName"].as_str().unwrap_or_default().to_owned(),
         text: text.to_owned(),
-        is_final: item["isFinal"].as_bool().unwrap_or(false),
+        is_final: item["isFinal"].as_bool(),
     })
 }
 
@@ -302,15 +320,32 @@ mod tests {
             entries[0],
             CaptionEntry {
                 id: "u1".into(),
+                id_source: CaptionIdSource::Result,
                 user_id: "8:orgid:ana".into(),
                 display_name: "Ana".into(),
                 text: "Hello there".into(),
-                is_final: false
+                is_final: Some(false)
             }
         );
         assert_eq!(entries[1].id, "u3");
-        assert!(entries[1].is_final);
+        assert_eq!(entries[1].is_final, Some(true));
         assert_eq!(entries[1].display_name, "");
+    }
+
+    #[test]
+    fn caption_updates_prefer_a_numeric_utterance_over_changing_result_ids() {
+        let entries = parse_caption_message(
+            br#"{"textTracks":[
+            {"id":"a","utteranceId":42,"text":"Hello"},
+            {"id":"b","utteranceId":42,"text":"Hello there"},
+            {"id":43,"utteranceId":"","text":"Next"}
+        ]}"#,
+        );
+        assert_eq!(entries[0].id_source, CaptionIdSource::Utterance);
+        assert_eq!(entries[0].id, "42");
+        assert_eq!(entries[1].id, entries[0].id);
+        assert_eq!(entries[2].id, "43");
+        assert_eq!(entries[2].id_source, CaptionIdSource::Result);
     }
 
     #[test]
@@ -330,7 +365,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["first", "second", "first"]
         );
-        assert!(entries[2].is_final);
+        assert_eq!(entries[2].is_final, Some(true));
     }
 
     #[test]
