@@ -8,8 +8,7 @@ pub const SIDE_MARGIN: f32 = 16.;
 pub const EDGE_MARGIN: f32 = 12.;
 pub const STACK_GAP: f32 = 8.;
 pub const ACTION_BUTTON: f32 = 28.;
-pub const SEND_BUTTON: f32 = 32.;
-const BASE_HEIGHT: f32 = 62.;
+const BASE_HEIGHT: f32 = 70.;
 const PREVIEW_LINE: f32 = 18.;
 pub const PREVIEW_SIZE: f32 = 13.;
 pub const PREVIEW_MAX_LINES: usize = 2;
@@ -18,9 +17,6 @@ pub const AVATAR_SIZE: f32 = 40.;
 pub const AVATAR_GAP: f32 = 12.;
 pub const PREVIEW_WIDTH: f32 = TOAST_WIDTH - 2. * TOAST_PADDING - AVATAR_SIZE - AVATAR_GAP;
 const ACTION_ROW_SPACING: f32 = 4.;
-const REPLY_FIELD_FRAME: f32 = 14.;
-const REPLY_HINT_ROW: f32 = 20.;
-const REPLY_SPACING: f32 = 8.;
 const CONFIRM_HEIGHT: f32 = 56.;
 const AGENT_CHROME_HEIGHT: f32 = 116.;
 pub const AGENT_BODY_WIDTH: f32 = TOAST_WIDTH - 2. * TOAST_PADDING;
@@ -36,6 +32,15 @@ pub struct Slot {
     pub height: i32,
 }
 
+pub fn show_reply_controls(model: &ToastModel) -> bool {
+    matches!(
+        model.reply,
+        ReplyState::Closed | ReplyState::Open | ReplyState::Sending
+    ) && model.agent.is_none()
+        && !model.status_change
+        && !model.watched()
+}
+
 pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     if model.agent.is_some() {
         return AGENT_CHROME_HEIGHT
@@ -44,8 +49,8 @@ pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     let base = BASE_HEIGHT + preview_lines.clamp(1, PREVIEW_MAX_LINES) as f32 * PREVIEW_LINE;
     match model.reply {
         ReplyState::Sent | ReplyState::Failed => CONFIRM_HEIGHT,
-        ReplyState::Open => base + REPLY_SPACING + SEND_BUTTON + REPLY_FIELD_FRAME + REPLY_HINT_ROW,
-        ReplyState::Closed => base + ACTION_ROW_SPACING + ACTION_BUTTON,
+        _ if show_reply_controls(model) => base + ACTION_ROW_SPACING + ACTION_BUTTON,
+        _ => base,
     }
 }
 
@@ -195,6 +200,7 @@ mod tests {
             timer: ToastTimer::new(std::time::Instant::now(), false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued: false,
@@ -206,10 +212,21 @@ mod tests {
             org: None,
             source: None,
         };
-        assert_eq!(toast_height(&model("Hi"), 1), 112.);
-        assert_eq!(toast_height(&model("Hi"), 2), 130.);
-        assert_eq!(toast_height(&model("Hi"), 5), 130.);
-        assert_eq!(toast_height(&model("Hi"), 0), 112.);
+        assert_eq!(toast_height(&model("Hi"), 1), 120.);
+        assert_eq!(toast_height(&model("Hi"), 2), 138.);
+        assert_eq!(toast_height(&model("Hi"), 5), 138.);
+        assert_eq!(toast_height(&model("Hi"), 0), 120.);
+        let mut expanded = model("Hi");
+        assert!(show_reply_controls(&expanded));
+        assert!(!expanded.holds_open());
+        expanded.reply = ReplyState::Open;
+        assert_eq!(toast_height(&expanded, 2), 138.);
+        assert!(expanded.holds_open());
+        expanded.reply = ReplyState::Closed;
+        expanded.reaction_active = true;
+        assert_eq!(toast_height(&expanded, 2), 138.);
+        assert!(expanded.holds_open());
+        assert!(!expanded.takes_new_messages());
         let mut agent = model("Hi");
         agent.agent = Some(super::super::stack::AgentToast {
             kind: super::super::stack::AgentToastKind::Proposal {

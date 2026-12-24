@@ -18,6 +18,7 @@ pub mod scroll_edge;
 pub mod search_filters;
 pub mod settings_controls;
 pub mod settings_rows;
+pub mod skin_tone_choices;
 pub mod spinner;
 pub mod submitted_text;
 pub mod system_font;

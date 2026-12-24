@@ -88,7 +88,7 @@ impl Recent {
     }
 
     pub fn most_used(&self, count: usize) -> Vec<String> {
-        let mut ranked: Vec<&Entry> = self.0.iter().collect();
+        let mut ranked: Vec<&Entry> = self.0.iter().filter(|entry| entry.uses > 0).collect();
         ranked.sort_by_key(|entry| std::cmp::Reverse(entry.uses));
         ranked
             .into_iter()
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn starts_with_the_teams_quick_reactions() {
         assert_eq!(Recent::default().glyphs()[..2], ["👍", "❤️"]);
-        assert_eq!(Recent::default().most_used(4), ["👍", "❤️", "😆", "😮"]);
+        assert!(Recent::default().most_used(4).is_empty());
     }
 
     #[test]
@@ -189,7 +189,7 @@ mod tests {
         let mut recent = Recent::default();
         recent.push("😮");
         assert_eq!(recent.glyphs()[0], "😮");
-        assert_eq!(recent.most_used(1), ["😮"]);
+        assert!(recent.most_used(1).is_empty());
         recent.record_use("👍");
         assert_eq!(recent.most_used(1), ["👍"]);
     }
@@ -198,7 +198,7 @@ mod tests {
     fn legacy_values_without_counts_still_load() {
         let recent = Recent::parse("🎉\n👍\n");
         assert_eq!(recent.glyphs(), ["🎉", "👍"]);
-        assert_eq!(recent.most_used(2), ["🎉", "👍"]);
+        assert!(recent.most_used(2).is_empty());
     }
 
     #[test]

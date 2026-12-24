@@ -1975,8 +1975,22 @@ impl Window {
             let mut cx = cx.to_async();
             move |active| {
                 handle
-                    .update(&mut cx, |_, window, _| {
+                    .update(&mut cx, |_, window, _cx| {
                         window.hovered.set(active);
+                        #[cfg(target_os = "windows")]
+                        if !active {
+                            let position = window.mouse_position;
+                            // The Windows backend reports hover loss without a mouse-exit event.
+                            window.mouse_position = point(px(-1.), px(-1.));
+                            window.dispatch_event(
+                                PlatformInput::MouseExited(crate::MouseExitEvent {
+                                    position,
+                                    pressed_button: None,
+                                    modifiers: window.modifiers,
+                                }),
+                                _cx,
+                            );
+                        }
                         window.refresh();
                     })
                     .log_err();

@@ -2481,6 +2481,7 @@ state:
     today_time: "اليوم %{time}"
   outbox:
     unreadable: "تعذر قراءة الرسالة المحفوظة"
+    check_cloud_send: "تحقق من إرسال الرسالة ومن إمكانية وصول المستلمين إلى الملف قبل إعادة المحاولة."
   org:
     not_saved: "لم يتم حفظ %{file}"
   share:

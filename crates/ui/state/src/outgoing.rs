@@ -33,6 +33,9 @@ pub struct OutgoingFile {
     pub kind: FileKind,
     pub reference: FileReference,
     pub uploaded: Option<UploadedFile>,
+    /// A deferred share saved by an earlier build. Retained to prevent automatic replay.
+    #[serde(default)]
+    pub share_on_send: Option<UploadedFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,13 +45,15 @@ pub struct ReplyPreview {
     pub excerpt: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EditPreview {
     pub message_id: String,
     pub excerpt: String,
     pub scheduled: Option<DateTime<Utc>>,
     /// The edit shows the subject field of a channel post and saves its value.
     pub post: bool,
+    pub has_preserved_attachments: bool,
+    pub importance_change: Option<MessageImportance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

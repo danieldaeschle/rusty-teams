@@ -40,12 +40,21 @@ impl Composer {
             .urgent_availability(conversation_id, self.editing.is_some())
     }
 
-    /// Teams sends edits and scheduled messages as Standard, and drops Urgent where it is no longer offered.
+    /// Urgent is unavailable for new drafts in some chats. A text edit keeps the sent priority.
     pub(super) fn sendable_importance(&self, cx: &App) -> MessageImportance {
         if self.editing.is_some() {
-            return MessageImportance::Normal;
+            return self.importance;
         }
         allowed_importance(self.importance, self.urgent_availability(cx))
+    }
+
+    pub(super) fn can_change_edit_delivery(&self, cx: &App) -> bool {
+        self.editing.as_ref().is_some_and(|edit| {
+            let app = self.app.read(cx);
+            edit.scheduled.is_none()
+                && !app.mode.read_only
+                && (app.mode.demo || app.engine.is_some())
+        })
     }
 
     pub(super) fn reset_importance(&mut self) {
@@ -60,6 +69,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.importance = importance;
+        if let Some(edit) = &mut self.editing {
+            edit.importance_change = Some(importance);
+        }
         self.delivery_menu = false;
         self.schedule_draft_save(cx);
         self.focus(window, cx);
@@ -67,7 +79,7 @@ impl Composer {
     }
 
     pub(super) fn render_delivery_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.delivery_menu || self.editing.is_some() {
+        if !self.delivery_menu || (self.editing.is_some() && !self.can_change_edit_delivery(cx)) {
             return None;
         }
         let selected = self.sendable_importance(cx);
@@ -185,7 +197,7 @@ impl Composer {
     }
 
     pub(super) fn render_urgent_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.sendable_importance(cx) != MessageImportance::Urgent {
+        if self.editing.is_some() || self.sendable_importance(cx) != MessageImportance::Urgent {
             return None;
         }
         let member_count = self

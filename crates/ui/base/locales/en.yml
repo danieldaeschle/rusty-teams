@@ -2481,6 +2481,7 @@ state:
     today_time: "Today %{time}"
   outbox:
     unreadable: "The saved message could not be read"
+    check_cloud_send: "Before retrying, check whether the message was sent and whether recipients can open the file."
   org:
     not_saved: "%{file} not saved"
   share:

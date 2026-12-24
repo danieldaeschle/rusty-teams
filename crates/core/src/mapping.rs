@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
-use graph::{Attachment, Chat, Mention, Message, Reaction};
+use graph::{Attachment, Chat, Mention, MentionTarget, Message, OutgoingMention, Reaction};
 use regex::Regex;
 use store::{
     ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
@@ -15,7 +15,7 @@ use crate::links::EMPTY_LINKS;
 use crate::markdown::plain_text_to_html;
 use crate::preview::OwnedPreview;
 use crate::roster_event::RosterEvent;
-use crate::stored::{AttachmentInfo, MentionInfo, QuoteInfo, ReactionInfo};
+use crate::stored::{AttachmentInfo, GroupMentionKind, MentionInfo, QuoteInfo, ReactionInfo};
 
 pub fn graph_hidden(chat: &Chat) -> bool {
     chat.viewpoint
@@ -199,10 +199,10 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
             .as_ref()
             .map(CallEvent::to_json)
             .or_else(|| roster_event.as_ref().map(RosterEvent::to_json)),
-        importance: message
-            .importance
-            .as_deref()
-            .map_or(MessageImportance::Normal, MessageImportance::from_graph),
+        importance: message.importance.as_deref().map_or(
+            MessageImportance::Unspecified,
+            MessageImportance::from_graph,
+        ),
     })
 }
 
@@ -347,6 +347,35 @@ fn mention_info(mention: &Mention) -> Option<MentionInfo> {
     })
 }
 
+pub(crate) fn outgoing_mentions_json(mentions: &[OutgoingMention]) -> String {
+    let infos: Vec<_> = mentions
+        .iter()
+        .map(|mention| {
+            let (target_id, user_id, group_kind) = match &mention.target {
+                MentionTarget::User { user_id } => (user_id, Some(user_id.clone()), None),
+                MentionTarget::Bot { bot_id, .. } => (bot_id, None, None),
+                MentionTarget::Channel { channel_id } => {
+                    (channel_id, None, Some(GroupMentionKind::Channel))
+                }
+                MentionTarget::Team { team_id } => (team_id, None, Some(GroupMentionKind::Team)),
+                MentionTarget::Everyone { chat_id } => {
+                    (chat_id, None, Some(GroupMentionKind::Chat))
+                }
+                MentionTarget::Tag { tag_id } => (tag_id, None, Some(GroupMentionKind::Tag)),
+            };
+            MentionInfo {
+                user_id,
+                name: mention.text.clone(),
+                id: Some(i64::from(mention.id)),
+                target_id: Some(target_id.clone()),
+                group: group_kind.is_some(),
+                group_kind,
+            }
+        })
+        .collect();
+    to_json(&infos)
+}
+
 fn to_json<T: serde::Serialize>(values: &[T]) -> String {
     serde_json::to_string(values).unwrap_or_else(|_| "[]".to_owned())
 }
@@ -358,6 +387,50 @@ mod tests {
     use super::*;
     use crate::call_event::{CallPhase, CallType};
     use crate::stored::GroupMentionKind;
+
+    #[test]
+    fn outgoing_mentions_match_graph_mapping() {
+        let targets = [
+            MentionTarget::User {
+                user_id: "user".into(),
+            },
+            MentionTarget::Bot {
+                bot_id: "bot".into(),
+                app_id: Some("app".into()),
+            },
+            MentionTarget::Channel {
+                channel_id: "channel".into(),
+            },
+            MentionTarget::Team {
+                team_id: "team".into(),
+            },
+            MentionTarget::Everyone {
+                chat_id: "chat".into(),
+            },
+            MentionTarget::Tag {
+                tag_id: "tag".into(),
+            },
+        ];
+        let outgoing: Vec<_> = targets
+            .into_iter()
+            .enumerate()
+            .map(|(id, target)| OutgoingMention {
+                id: id as u32,
+                text: format!("Name {id}"),
+                target,
+            })
+            .collect();
+        let expected: Vec<_> = outgoing
+            .iter()
+            .map(|mention| {
+                let graph_mention = serde_json::from_value(mention.to_json()).unwrap();
+                mention_info(&graph_mention).unwrap()
+            })
+            .collect();
+        let actual: Vec<MentionInfo> =
+            serde_json::from_str(&outgoing_mentions_json(&outgoing)).unwrap();
+        assert_eq!(actual, expected);
+    }
 
     fn chat_with_preview(preview: serde_json::Value) -> Chat {
         serde_json::from_value(json!({
@@ -497,7 +570,8 @@ mod tests {
         assert_eq!(importance(json!("high")), MessageImportance::High);
         assert_eq!(importance(json!("urgent")), MessageImportance::Urgent);
         assert_eq!(importance(json!("normal")), MessageImportance::Normal);
-        assert_eq!(importance(json!(null)), MessageImportance::Normal);
+        assert_eq!(importance(json!("")), MessageImportance::Normal);
+        assert_eq!(importance(json!(null)), MessageImportance::Unspecified);
     }
 
     #[test]

@@ -207,6 +207,7 @@ pub(crate) struct Fake {
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
     pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
     pub(crate) next_post_error: Mutex<Option<Error>>,
+    pub(crate) chat_message_error_after_edit: Mutex<Option<usize>>,
     pub(crate) created_one_on_one_id: Mutex<Option<String>>,
     /// Optional `(entered, release)` gates to pause specific async remote calls deterministically.
     pub(crate) pause_newest_chat_fetch:
@@ -577,6 +578,11 @@ impl Remote for Handle {
 
     async fn chat_message(&self, _chat_id: &str, message_id: &str) -> Result<Message> {
         self.record(format!("chat_message {message_id}"));
+        if *self.chat_message_error_after_edit.lock().unwrap()
+            == Some(self.extras_sent.lock().unwrap().len())
+        {
+            return Err(Error::Unsupported("message temporarily unavailable"));
+        }
         self.chat_messages
             .lock()
             .unwrap()
@@ -1016,6 +1022,18 @@ impl Remote for Handle {
             .push(subject.map(str::to_owned));
         self.mentions_sent.lock().unwrap().push(mentions.to_vec());
         self.extras_sent.lock().unwrap().push(extras.clone());
+        if matches!(target, MessageTarget::Channel { root_id: None, .. })
+            && let Some(subject) = subject
+            && let Some(message) = self
+                .channel_pages
+                .lock()
+                .unwrap()
+                .iter_mut()
+                .flatten()
+                .find(|message| message.id == target.message_id())
+        {
+            message.subject = (!subject.is_empty()).then(|| subject.to_owned());
+        }
         Ok(())
     }
 

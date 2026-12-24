@@ -169,17 +169,33 @@ impl<T: MessageTransport> Messages<T> {
         subject: Option<&str>,
         qtd_msgs: Option<&str>,
     ) -> Result<()> {
-        let url = self.message_url(conversation, message_id);
-        let mut body = edit_body(message_id, html);
+        let mut properties = serde_json::Map::new();
         if let Some(mentions) = mentions {
-            body["properties"]["mentions"] = json!(mentions);
+            properties.insert("mentions".into(), json!(mentions));
         }
         if let Some(subject) = subject {
-            body["properties"]["subject"] = json!(subject);
+            properties.insert("subject".into(), json!(subject));
         }
         if let Some(qtd_msgs) = qtd_msgs {
-            body["properties"]["qtdMsgs"] = json!(qtd_msgs);
+            properties.insert("qtdMsgs".into(), json!(qtd_msgs));
         }
+        self.edit_message_with_properties(conversation, message_id, html, properties)
+            .await
+    }
+
+    pub async fn edit_message_with_properties(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        html: &str,
+        mut properties: serde_json::Map<String, Value>,
+    ) -> Result<()> {
+        let url = self.message_url(conversation, message_id);
+        properties.insert(
+            "edittime".into(),
+            Utc::now().timestamp_millis().to_string().into(),
+        );
+        let body = edit_body(message_id, html, properties);
         let mut answer = self.put(&url, &body).await?;
         if answer.status == 404 {
             tokio::time::sleep(self.retry_delay).await;
@@ -373,13 +389,13 @@ impl<T: MessageTransport> Messages<T> {
     }
 }
 
-fn edit_body(message_id: &str, html: &str) -> Value {
+fn edit_body(message_id: &str, html: &str, properties: serde_json::Map<String, Value>) -> Value {
     json!({
         "id": message_id,
         "content": html,
         "messagetype": "RichText/Html",
         "contenttype": "text",
-        "properties": {"edittime": Utc::now().timestamp_millis().to_string()},
+        "properties": properties,
     })
 }
 

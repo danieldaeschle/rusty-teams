@@ -744,6 +744,9 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.saving_edits.contains(message_id) {
+            return;
+        }
         if self.composer.read(cx).is_editing_message(message_id) {
             self.show_main_composer(cx);
             let post = self
@@ -765,11 +768,16 @@ impl ConversationView {
             Some(Selection::Chat(_))
         );
         let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
+        let attachments = teams_core::edit_preserved(&record);
         let edit = EditPreview {
             message_id: record.message_id.clone(),
             excerpt: reply_excerpt(&record),
             scheduled: None,
             post,
+            has_preserved_attachments: !attachments.media.is_empty()
+                || !attachments.files.is_empty()
+                || !attachments.kept.is_empty(),
+            ..Default::default()
         };
         let (draft, mut mentions) = if in_chat {
             message_draft_with_mentions(&record)
@@ -807,7 +815,7 @@ impl ConversationView {
             images: Vec::new(),
             files: Vec::new(),
             link_preview: None,
-            importance: Default::default(),
+            importance: record.importance,
         };
         self.show_main_composer(cx);
         self.composer
@@ -841,6 +849,7 @@ impl ConversationView {
                 excerpt: reply_excerpt(&record),
                 scheduled: None,
                 post,
+                ..Default::default()
             }),
             images: Vec::new(),
             files: Vec::new(),
@@ -892,7 +901,7 @@ impl ConversationView {
             if proposal_id.is_none() {
                 self.show_main_composer(cx);
                 self.composer
-                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+                    .update(cx, |composer, cx| composer.begin_edit(outgoing, window, cx));
             }
             cx.notify();
             return;
@@ -906,15 +915,25 @@ impl ConversationView {
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         let text_html = outgoing.html();
-        if (proposal_id.is_none() || mode.demo)
+        let importance = (proposal_id.is_none() && (mode.demo || engine.is_some()))
+            .then_some(edit.importance_change)
+            .flatten();
+        let mut optimistic = None;
+        if (mode.demo
+            || (proposal_id.is_none() && !outgoing.has_attachments() && importance.is_none()))
             && let Some(mut record) = original.clone()
         {
             record.body_html = preserved.wrap_body_html(&text_html);
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
-            let _ = store.upsert_messages(std::slice::from_ref(&record));
-            if record.subject.is_none() {
-                let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+            if let Some(importance) = importance {
+                record.importance = importance;
+            }
+            if store.upsert_messages(std::slice::from_ref(&record)).is_ok() {
+                if record.subject.is_none() {
+                    let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+                }
+                optimistic = Some(record);
             }
         }
         if mode.demo {
@@ -941,28 +960,16 @@ impl ConversationView {
         self.rebuild(false, cx);
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
-        let agent_edit = proposal_id.is_some();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
-                if agent_edit {
-                    return engine
-                        .edit_post_confirmed(
-                            &conversation_id,
-                            &edit.message_id,
-                            &text_html,
-                            &mentions,
-                            subject.as_deref(),
-                        )
-                        .await
-                        .map_err(|error| short_error(&error));
-                }
                 engine
-                    .edit_post_html(
+                    .edit_post_with_importance(
                         &conversation_id,
                         &edit.message_id,
                         &text_html,
                         &mentions,
                         subject.as_deref(),
+                        importance,
                     )
                     .await
                     .map_err(|error| short_error(&error))
@@ -985,10 +992,19 @@ impl ConversationView {
         cx.spawn(async move |this, cx| {
             let failed = !matches!(receiver.await, Ok(Ok(())));
             if failed
-                && !agent_edit
-                && let Some(record) = &original
+                && let (Some(original), Some(optimistic)) = (original, optimistic)
+                && let Ok(mut cached) =
+                    store.messages_by_id(&edited_conversation, std::slice::from_ref(&message_id))
+                && let Some(mut record) = cached.remove(&message_id)
+                && !record.deleted
+                && record.edited_at.map(|time| time.timestamp_millis())
+                    == optimistic.edited_at.map(|time| time.timestamp_millis())
+                && record.body_html == optimistic.body_html
             {
-                let _ = store.upsert_messages(std::slice::from_ref(record));
+                record.body_html = original.body_html;
+                record.edited_at = original.edited_at;
+                record.subject = original.subject;
+                let _ = store.upsert_messages(std::slice::from_ref(&record));
                 if record.subject.is_none() {
                     let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
                 }

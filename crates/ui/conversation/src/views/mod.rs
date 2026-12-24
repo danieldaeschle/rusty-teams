@@ -20,7 +20,6 @@ pub mod pin_banner;
 pub mod post_card;
 pub mod proposal_card;
 pub mod quick_view_pane;
-pub mod reaction_picker;
 pub mod reaction_pills;
 pub mod recap_tab;
 pub mod scheduled_toolbar;
@@ -28,11 +27,11 @@ pub mod shared_tab;
 pub mod thread_post;
 pub mod toolbar_placement;
 pub mod translation_line;
+pub use app_widgets::views::reaction_picker;
 
 pub(crate) use app_cards::views::adaptive_card;
 pub(crate) use app_composer::views::{
     announcement_banner, attachment_tray, composer, drive_entry, emoji_popup, link_preview,
-    skin_tone_choices,
 };
 pub(crate) use app_people::views::{
     add_people_dialog, channel_menu, chat_menu, new_chat, new_meeting_dialog, profile_card,

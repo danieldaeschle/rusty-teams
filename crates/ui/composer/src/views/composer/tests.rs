@@ -144,6 +144,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             size: 9,
             kind: FileKind::Pdf,
             uploaded: None,
+            share_on_send: None,
             reference: teams_core::FileReference {
                 attachment_id: "guid".into(),
                 content_url: "https://files.example/plan.pdf".into(),
@@ -1873,6 +1874,7 @@ mod keys {
                     excerpt: edit.text(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(edit, window, cx);
                 composer.cancel_edit(window, cx);
@@ -2151,20 +2153,29 @@ mod keys {
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_text("previous draft", window, cx);
+                composer.tray.add_pending(&["draft.pdf".into()]);
                 let mut draft = composer.compose(cx);
                 draft.edit = Some(super::super::EditPreview {
                     message_id: "m-edit".into(),
                     excerpt: "edited message".into(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(draft, window, cx);
                 composer.set_text("edited message", window, cx);
+                composer.tray.add_pending(&["edit.pdf".into()]);
             });
         });
         load(&mut typist, &sample_entry("proposal text", &[], &[]));
         assert_eq!(typist.value(), "proposal text");
-        assert!(!typist.cx.update(|cx| composer.read(cx).is_editing()));
+        typist.cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert!(!composer.is_editing());
+            assert!(composer.tray_before_edit.is_none());
+            assert_eq!(composer.tray.items().len(), 1);
+            assert_eq!(composer.tray.items()[0].name, "draft.pdf");
+        });
     }
 
     #[gpui_kit::test]
@@ -3421,6 +3432,7 @@ two https://c.d"
                     excerpt: String::new(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 })
             })
         });
@@ -4159,6 +4171,7 @@ two https://c.d"
             excerpt: edit.text(),
             scheduled: None,
             post: false,
+            ..Default::default()
         });
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
@@ -4292,6 +4305,42 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn markdown_edit_preserves_edit_attachments(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let mut edit = super::outgoing_with("", vec![]);
+        edit.draft = teams_core::Draft::from_spans(&teams_core::html_to_spans("<b>bold</b> word"));
+        edit.edit = Some(super::super::EditPreview {
+            message_id: "own-message".into(),
+            excerpt: "bold word".into(),
+            scheduled: None,
+            post: false,
+            ..Default::default()
+        });
+        edit.files.push(crate::outgoing::OutgoingFile {
+            name: "plan.pdf".into(),
+            size: 9,
+            kind: teams_core::FileKind::Pdf,
+            uploaded: None,
+            share_on_send: None,
+            reference: teams_core::FileReference {
+                attachment_id: "guid".into(),
+                content_url: "https://files.example/plan.pdf".into(),
+                name: "plan.pdf".into(),
+            },
+        });
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.begin_edit(edit, window, cx))
+        });
+        typist.press("secondary-end");
+        typist.type_text(" _new_");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.html(), "<p><b>bold</b> word <i>new</i></p>");
+        assert_eq!(outgoing.files.len(), 1);
+        assert_eq!(outgoing.files[0].reference.attachment_id, "guid");
+    }
+
+    #[gpui_kit::test]
     fn markdown_typed_in_an_edit_is_formatted_beside_the_old_formatting(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<b>bold</b> word", " _new_ [l](https://example.com) x");
         assert_eq!(
@@ -4322,6 +4371,7 @@ two https://c.d"
                     excerpt: edit.text(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(edit, window, cx);
             });
@@ -4865,6 +4915,7 @@ two https://c.d"
                     excerpt: draft.text(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(draft, window, cx);
             });
@@ -4882,13 +4933,57 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn editing_keeps_the_attachments_and_hides_them_from_the_edit(cx: &mut TestAppContext) {
+    fn editing_chat_delivery_options_allows_saving_an_attachment_only_message(
+        cx: &mut TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        use super::super::{ComposerEvent, EditPreview};
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let submitted = Rc::new(Cell::new(false));
+        let seen = submitted.clone();
+        typist.act(|_, cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if matches!(event, ComposerEvent::Submit(_)) {
+                    seen.set(true);
+                }
+            })
+            .detach();
+        });
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let mut outgoing = composer.compose(cx);
+                outgoing.edit = Some(EditPreview {
+                    message_id: "attachment-only".into(),
+                    has_preserved_attachments: true,
+                    ..Default::default()
+                });
+                composer.begin_edit(outgoing, window, cx);
+                assert!(composer.outgoing(cx).is_none());
+
+                composer.editing.as_mut().unwrap().importance_change =
+                    Some(store::MessageImportance::High);
+                let outgoing = composer.outgoing(cx).expect("delivery-only edit can save");
+                assert!(outgoing.draft.is_blank());
+                assert!(outgoing.files.is_empty());
+            });
+        });
+        typist.press("enter");
+        assert!(submitted.get());
+    }
+
+    #[gpui_kit::test]
+    fn editing_keeps_draft_and_edit_attachments_separate(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
 
         let (handle, composer) = demo_composer(cx);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("plan.pdf");
         std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let edit_path = directory.path().join("agenda.pdf");
+        std::fs::write(&edit_path, b"%PDF-1.7").unwrap();
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_conversation("demo-chat", window, cx);
@@ -4914,6 +5009,7 @@ two https://c.d"
                         excerpt: "old".into(),
                         scheduled: None,
                         post: false,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -4926,11 +5022,30 @@ two https://c.d"
         .unwrap();
         cx.update(|cx| {
             let composer = composer.read(cx);
-            assert_eq!(composer.tray.items().len(), 1);
+            assert!(composer.tray.items().is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
         });
+        {
+            use super::super::{COMPOSER_FORMAT_BAR_TAG, COMPOSER_FORMAT_TAG};
+            let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+            visual.update(|window, cx| window.render_frame(cx));
+            let format = visual
+                .debug_bounds(COMPOSER_FORMAT_TAG)
+                .expect("edit formatting icon");
+            visual.simulate_click(format.center(), Default::default());
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds(COMPOSER_FORMAT_BAR_TAG).is_some());
+        }
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.add_paths(vec![edit_path], window, cx);
+                assert!(composer.can_send(cx));
+                assert!(composer.tray.items().is_empty());
+            });
+        })
+        .unwrap();
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
         })
@@ -4939,7 +5054,9 @@ two https://c.d"
             let composer = composer.read(cx);
             assert_eq!(composer.tray.items().len(), 1);
             assert!(composer.can_send(cx));
-            assert_eq!(composer.outgoing(cx).unwrap().text(), "half reply");
+            let draft = composer.outgoing(cx).unwrap();
+            assert_eq!(draft.text(), "half reply");
+            assert_eq!(draft.files[0].name, "plan.pdf");
         });
     }
 
@@ -4968,6 +5085,7 @@ two https://c.d"
                         excerpt: "old body".into(),
                         scheduled: None,
                         post: true,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -5019,6 +5137,7 @@ two https://c.d"
                         excerpt: "old body".into(),
                         scheduled: None,
                         post: false,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -5418,6 +5537,7 @@ two https://c.d"
                         excerpt: "keep this".into(),
                         scheduled: None,
                         post: false,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -5575,6 +5695,43 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_cloud_pick_blocks_the_draft_and_finishes_in_it_during_an_edit(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("Here is the plan", window, cx);
+                let mut edit = composer.compose(cx);
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "message".into(),
+                    ..Default::default()
+                });
+                let id = composer
+                    .tray
+                    .begin_cloud_file("plan.pdf".into(), 12)
+                    .unwrap();
+                assert!(composer.outgoing(cx).is_none(), "Send waits for the file");
+
+                composer.begin_edit(edit, window, cx);
+                let reference = teams_core::FileReference {
+                    attachment_id: "a1".into(),
+                    content_url: "https://example.test/plan.pdf".into(),
+                    name: "plan.pdf".into(),
+                };
+                composer
+                    .upload_tray(id)
+                    .finish_cloud_file(id, Ok(reference.clone()));
+                assert!(composer.compose(cx).files.is_empty());
+
+                composer.cancel_edit(window, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                assert_eq!(outgoing.text(), "Here is the plan");
+                assert_eq!(outgoing.files[0].reference, reference);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_cloud_file_that_arrives_after_the_chat_turns_external_is_refused(cx: &mut TestAppContext) {
         let (_, composer) = demo_composer(cx);
         cx.update(|cx| {
@@ -5689,6 +5846,59 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn external_chat_cancels_the_hidden_draft_upload_during_an_edit(cx: &mut TestAppContext) {
+        use crate::views::attachment_tray::{Destination, LoadedFile};
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".into());
+                let id = composer.tray.add_pending(&["plan.pdf".into()])[0];
+                assert!(
+                    composer
+                        .tray
+                        .finish_reading(
+                            id,
+                            LoadedFile::new(b"%PDF-1.7".to_vec()),
+                            Destination::Chat
+                        )
+                        .is_some()
+                );
+                let task = cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(60))
+                        .await;
+                });
+                composer
+                    .uploads
+                    .insert(id, super::super::UploadHandle::Demo(task));
+                let mut edit = composer.compose(cx);
+                edit.files.clear();
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "message".into(),
+                    ..Default::default()
+                });
+                composer.begin_edit(edit, window, cx);
+                assert!(composer.tray_before_edit.as_ref().unwrap().items().len() == 1);
+
+                assert!(composer.drop_refused_files(cx));
+                assert!(
+                    composer
+                        .tray_before_edit
+                        .as_ref()
+                        .unwrap()
+                        .items()
+                        .is_empty()
+                );
+                assert!(!composer.uploads.contains_key(&id));
+                composer.cancel_edit(window, cx);
+                assert!(composer.tray.outgoing_files().is_empty());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn retrying_a_failed_file_in_a_chat_with_outsiders_removes_it(cx: &mut TestAppContext) {
         use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
         use gpui_kit::VisualTestContext;
@@ -5782,6 +5992,7 @@ two https://c.d"
                 excerpt: "original message".into(),
                 scheduled: None,
                 post: false,
+                ..Default::default()
             }),
             images: Vec::new(),
             files: Vec::new(),

@@ -181,7 +181,7 @@ fn message(conversation_id: &str, message_id: &str, minute: u32) -> MessageRecor
 }
 
 #[test]
-fn importance_round_trips_and_survives_an_upsert_without_one() {
+fn importance_survives_an_omitted_value_and_clears_on_explicit_standard() {
     let store = Store::open_in_memory().unwrap();
     let urgent = MessageRecord {
         importance: MessageImportance::Urgent,
@@ -193,9 +193,17 @@ fn importance_round_trips_and_survives_an_upsert_without_one() {
     let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
     assert_eq!(found["m1"].importance, MessageImportance::Urgent);
 
-    store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
+    let omitted = MessageRecord {
+        importance: MessageImportance::Unspecified,
+        ..message("c1", "m1", 1)
+    };
+    store.upsert_messages(&[omitted]).unwrap();
     let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
     assert_eq!(found["m1"].importance, MessageImportance::Urgent);
+
+    store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
+    let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
+    assert_eq!(found["m1"].importance, MessageImportance::Normal);
 }
 
 #[test]
@@ -2192,16 +2200,87 @@ fn display_names_prefer_members_then_latest_sender_name() {
             sent_by("m3", 3, "user-sam", Some("Sam New")),
             sent_by("m4", 4, "user-sam", None),
             sent_by("m5", 5, "user-blank", Some("")),
+            sent_by("m6", 6, "user-sam", Some("\t?\t")),
+            sent_by("m7", 7, "user-sam", Some("\u{2003}Unknown User\u{2003}")),
         ])
         .unwrap();
-    let wanted: Vec<String> = ["user-ada", "user-sam", "user-blank", "user-none"]
-        .map(str::to_owned)
-        .to_vec();
+    let wanted: Vec<String> = [
+        "user-ada",
+        "user-sam",
+        "user-blank",
+        "user-none",
+        "user-sam",
+        "user-none",
+    ]
+    .map(str::to_owned)
+    .to_vec();
     let names = store.display_names(&wanted).unwrap();
     assert_eq!(names.len(), 2);
     assert_eq!(names["user-ada"], "Ada Example");
     assert_eq!(names["user-sam"], "Sam New");
     assert!(store.display_names(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn confirmed_edit_does_not_overwrite_a_newer_cached_message() {
+    let store = Store::open_in_memory().unwrap();
+    let previous = message("chat", "m1", 1);
+    store
+        .upsert_messages(std::slice::from_ref(&previous))
+        .unwrap();
+    let mut newer = previous.clone();
+    newer.body_html = "newer".into();
+    store.upsert_messages(std::slice::from_ref(&newer)).unwrap();
+    let mut confirmed = previous.clone();
+    confirmed.body_html = "confirmed".into();
+    assert!(!store.update_confirmed_edit(&previous, &confirmed).unwrap());
+    assert_eq!(
+        store.messages_by_id("chat", &["m1".into()]).unwrap()["m1"].body_html,
+        "newer"
+    );
+}
+
+#[test]
+fn confirmed_edit_does_not_overwrite_newer_mention_metadata() {
+    let store = Store::open_in_memory().unwrap();
+    let previous = message("chat", "m1", 1);
+    store
+        .upsert_messages(std::slice::from_ref(&previous))
+        .unwrap();
+    let mut newer = previous.clone();
+    newer.mentions_json = r#"[{"user_id":"newer","name":"Newer","id":0}]"#.into();
+    store.upsert_messages(std::slice::from_ref(&newer)).unwrap();
+    let mut confirmed = previous.clone();
+    confirmed.body_html = "confirmed".into();
+    confirmed.mentions_json = r#"[{"user_id":"confirmed","name":"Confirmed","id":0}]"#.into();
+    assert!(!store.update_confirmed_edit(&previous, &confirmed).unwrap());
+    assert_eq!(
+        store.messages_by_id("chat", &["m1".into()]).unwrap()["m1"].mentions_json,
+        newer.mentions_json
+    );
+}
+
+#[test]
+fn confirmed_edit_updates_search_index() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat", "Example", None)])
+        .unwrap();
+    let mut previous = message("chat", "m1", 1);
+    previous.body_html = "before".into();
+    store
+        .upsert_messages(std::slice::from_ref(&previous))
+        .unwrap();
+    let mut confirmed = previous.clone();
+    confirmed.body_html = "after".into();
+    assert!(store.update_confirmed_edit(&previous, &confirmed).unwrap());
+    assert!(
+        store
+            .search_messages("before", None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.search_messages("after", None, 10).unwrap().len(), 1);
 }
 
 #[test]

@@ -108,6 +108,7 @@ async fn prepare(
             kind: FileKind::from_name(&item.name),
             reference,
             uploaded: Some(item),
+            share_on_send: None,
         });
     }
     let record = delivery

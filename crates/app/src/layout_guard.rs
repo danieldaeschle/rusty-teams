@@ -1842,6 +1842,103 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn copilot_prompt_opens_inside_the_composer_and_enter_requests_a_rewrite(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::composer::{REWRITE_BUTTON_TAG, REWRITE_CLOSE_TAG, REWRITE_PANEL_TAG};
+
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(REWRITE_BUTTON_TAG));
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(input.center(), Default::default());
+        visual.simulate_input("   ");
+        collect(&mut visual, None);
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+        visual.simulate_click(input.center(), Default::default());
+        visual.simulate_keystrokes("h e l l o");
+        collect(&mut visual, None);
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(REWRITE_PANEL_TAG));
+        let card = visual.debug_bounds(COMPOSER_BOX_TAG).unwrap();
+        let panel = visual.debug_bounds(REWRITE_PANEL_TAG).unwrap();
+        let draft = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        assert!(contains(card, panel));
+        assert!(draft.bottom() <= panel.top());
+        assert!(visual.debug_bounds(REWRITE_BUTTON_TAG).is_none());
+        assert!(visual.debug_bounds(COMPOSER_PLUS_TAG).is_none());
+
+        visual.simulate_keystrokes("f o r m a l enter");
+        collect(&mut visual, Some("composer/copilot/replace"));
+        assert!(visual.debug_bounds("composer/copilot/replace").is_some());
+
+        let close = visual.debug_bounds(REWRITE_CLOSE_TAG).unwrap();
+        visual.simulate_click(close.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn copilot_prompt_submit_tracks_nonblank_input(cx: &mut TestAppContext) {
+        use crate::views::composer::{REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG};
+
+        const ENABLED: &str = "composer/copilot/submit";
+        const DISABLED: &str = "composer/copilot/submit-disabled";
+        const REPLACE: &str = "composer/copilot/replace";
+
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(REWRITE_BUTTON_TAG));
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(input.center(), Default::default());
+        visual.simulate_input("hello");
+        collect(&mut visual, None);
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(REWRITE_PANEL_TAG));
+
+        let submit = visual.debug_bounds(DISABLED).unwrap();
+        visual.simulate_keystrokes("enter");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REPLACE).is_none());
+        assert!(visual.debug_bounds(DISABLED).is_some());
+        visual.simulate_click(submit.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REPLACE).is_none());
+        let prompt = visual.debug_bounds("composer/copilot/prompt").unwrap();
+        visual.simulate_click(prompt.center(), Default::default());
+
+        visual.simulate_input("   ");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DISABLED).is_some());
+        assert!(visual.debug_bounds(ENABLED).is_none());
+
+        visual.simulate_input("formal");
+        collect(&mut visual, Some(ENABLED));
+        visual.simulate_keystrokes("secondary-a backspace");
+        collect(&mut visual, Some(DISABLED));
+        assert!(visual.debug_bounds(ENABLED).is_none());
+
+        visual.simulate_input("formal");
+        collect(&mut visual, Some(ENABLED));
+        let submit = visual.debug_bounds(ENABLED).unwrap();
+        visual.simulate_click(submit.center(), Default::default());
+        collect(&mut visual, Some(REPLACE));
+        assert!(visual.debug_bounds(REPLACE).is_some());
+    }
+
+    #[gpui_kit::test]
     fn wrapped_draft_uses_full_width_then_returns_to_inline(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -7985,6 +8082,50 @@ pub(crate) mod frames {
         });
         assert_eq!(open_view, Some(QuickView::Saved));
         assert!(still_collapsed, "the shortcut must not expand Quick views");
+    }
+
+    #[gpui_kit::test]
+    fn editing_chat_delivery_options_from_the_hover_toolbar(cx: &mut TestAppContext) {
+        use store::MessageImportance;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let chat_id = "demo-chat-priya";
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(chat_id.into()), cx);
+            });
+        });
+        let click = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            let element = visual.debug_bounds(tag).unwrap();
+            visual.simulate_click(element.center(), Default::default());
+        };
+
+        for (option, importance) in [
+            ("important-delivery-option", MessageImportance::High),
+            ("standard-delivery-option", MessageImportance::Normal),
+        ] {
+            collect(&mut visual, Some(TIMELINE_TAG));
+            let own = BUBBLE_TAGS
+                .iter()
+                .filter_map(|tag| visual.debug_bounds(tag))
+                .min_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())))
+                .expect("own demo message");
+            visual.simulate_mouse_move(own.center(), None, Default::default());
+            click(&mut visual, TOOLBAR_EDIT_TAG);
+            click(&mut visual, COMPOSER_PLUS_TAG);
+            click(&mut visual, PlusAction::DeliveryOptions.tag());
+            collect(&mut visual, Some(DELIVERY_MENU_TAG));
+            assert!(visual.debug_bounds("urgent-delivery-option").is_none());
+            click(&mut visual, option);
+            click(&mut visual, COMPOSER_SEND_TAG);
+
+            let saved =
+                visual.update(|_, cx| state.read(cx).message_record(chat_id, "p1").unwrap());
+            assert_eq!(saved.importance, importance);
+        }
     }
 
     #[gpui_kit::test]

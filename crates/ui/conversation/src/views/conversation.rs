@@ -997,7 +997,10 @@ impl ConversationView {
         let subject = subject_input(window, cx);
         let recap_search = recap::search_input(window, cx);
         let recent = cx.new(|cx| emoji::Recent::load(&app.read(cx).store));
-        let picker = cx.new(|cx| ReactionPicker::new(app.clone(), recent.clone(), window, cx));
+        let picker = cx.new(|cx| {
+            ReactionPicker::new(app.clone(), recent.clone(), window, cx)
+                .with_customize(super::customize_reactions::open_customize_reactions)
+        });
         let draft = cx.new(|cx| NewChatDraft::new(app.clone(), window, cx));
         let mut subscriptions = vec![
             cx.subscribe_in(&app, window, Self::on_app_event),

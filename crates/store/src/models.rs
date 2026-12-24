@@ -166,6 +166,8 @@ impl MessageRecord {
 /// Graph `chatMessage.importance`; chatsvc keeps the same value in the message property `importance`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum MessageImportance {
+    /// A remote update without an importance field. Keep the cached value when merging it.
+    Unspecified,
     #[default]
     Normal,
     High,
@@ -183,14 +185,18 @@ impl MessageImportance {
 
     pub fn graph_value(self) -> &'static str {
         match self {
-            MessageImportance::Normal => "normal",
+            MessageImportance::Unspecified | MessageImportance::Normal => "normal",
             MessageImportance::High => "high",
             MessageImportance::Urgent => "urgent",
         }
     }
 
     pub fn stored(self) -> Option<&'static str> {
-        (self != MessageImportance::Normal).then(|| self.graph_value())
+        self.is_marked().then(|| self.graph_value())
+    }
+
+    pub(crate) fn database_value(self) -> Option<&'static str> {
+        (self != MessageImportance::Unspecified).then(|| self.graph_value())
     }
 
     pub fn from_stored(value: Option<&str>) -> MessageImportance {
@@ -198,7 +204,7 @@ impl MessageImportance {
     }
 
     pub fn is_marked(self) -> bool {
-        self != MessageImportance::Normal
+        matches!(self, MessageImportance::High | MessageImportance::Urgent)
     }
 }
 

@@ -2615,7 +2615,7 @@ fn name_color(style: NameStyle) -> Hsla {
 /// Teams chat list: red Important / AlertUrgent glyph while the last unread message is marked.
 fn importance_marker(importance: MessageImportance) -> Option<Icon> {
     let name = match importance {
-        MessageImportance::Normal => return None,
+        MessageImportance::Unspecified | MessageImportance::Normal => return None,
         MessageImportance::High => "priority_high",
         MessageImportance::Urgent => "notification_important_fill",
     };

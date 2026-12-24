@@ -598,9 +598,9 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
         .iter()
         .copied()
         .filter(|id| {
-            !stored.iter().any(|attachment| {
-                !attachment.is_file() && attachment_id(attachment).as_deref() == Some(*id)
-            })
+            !stored
+                .iter()
+                .any(|attachment| attachment_id(attachment).as_deref() == Some(*id))
         })
         .collect();
     let mut quote_ids = HashSet::new();
@@ -608,12 +608,13 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
     for mut attachment in stored {
         if attachment.is_file() {
             let id = match attachment_id(&attachment) {
-                Some(id) if tag_ids.contains(&id.as_str()) => id,
-                Some(_) => continue,
+                Some(id) => id,
                 None if unclaimed.is_empty() => continue,
                 None => unclaimed.remove(0).to_owned(),
             };
-            if let Some(content_url) = attachment.url {
+            if let Some(content_url) = attachment.url
+                && !preserved.files.iter().any(|file| file.attachment_id == id)
+            {
                 preserved.files.push(graph::FileReference {
                     attachment_id: id,
                     content_url,

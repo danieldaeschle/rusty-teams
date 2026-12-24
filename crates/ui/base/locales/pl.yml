@@ -2481,6 +2481,7 @@ state:
     today_time: "Dzisiaj %{time}"
   outbox:
     unreadable: "Nie udało się odczytać zapisanej wiadomości"
+    check_cloud_send: "Przed ponowieniem sprawdź, czy wiadomość została wysłana i czy odbiorcy mają dostęp do pliku."
   org:
     not_saved: "Nie zapisano: %{file}"
   share:

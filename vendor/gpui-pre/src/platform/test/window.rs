@@ -167,6 +167,14 @@ impl TestWindow {
         }
     }
 
+    pub fn simulate_hover_status_change(&self, hovered: bool) {
+        let callback = self.0.lock().hover_status_change_callback.take();
+        if let Some(mut callback) = callback {
+            callback(hovered);
+            self.0.lock().hover_status_change_callback = Some(callback);
+        }
+    }
+
     pub fn simulate_visual_viewport_change(&self, bounds: Bounds<Pixels>) {
         let callback = {
             let mut state = self.0.lock();

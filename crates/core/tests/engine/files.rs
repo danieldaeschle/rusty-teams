@@ -120,6 +120,36 @@ async fn sharing_fails_loudly_when_the_chat_members_are_unknown() {
     engine.share_attachment(CHAT, &uploaded()).await.unwrap();
     assert!(fake.calls().contains(&"share item-1 user-ada".to_owned()));
 }
+
+#[tokio::test]
+async fn a_cloud_file_keeps_its_reference_when_chat_members_are_not_loaded() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let chat_id = "19:bare@thread.v2";
+    engine
+        .store()
+        .upsert_chats(&[store::ChatRecord {
+            id: chat_id.into(),
+            ..Default::default()
+        }])
+        .unwrap();
+    let file = uploaded();
+    let expected = file.reference().unwrap();
+    let picked = graph::CloudFile {
+        name: file.name.clone(),
+        web_url: file.web_url.clone(),
+        size: 10,
+        drive_id: None,
+        item_id: None,
+        last_opened: None,
+    };
+    *fake.cloud_file.lock().unwrap() = Some(file);
+
+    let reference = engine.attach_cloud_file(chat_id, &picked).await.unwrap();
+
+    assert_eq!(reference, expected);
+    assert!(fake.calls().iter().all(|call| !call.starts_with("share")));
+}
 #[tokio::test]
 async fn discarding_an_upload_deletes_the_drive_item() {
     let fake = Arc::new(Fake::default());
@@ -242,22 +272,25 @@ async fn discard_retries_stop_when_the_upload_is_gone_or_changed() {
 #[tokio::test]
 async fn an_edit_keeps_the_images_and_files_of_the_original() {
     let fake = Arc::new(Fake::default());
+    let mut original = message(
+        1,
+        1,
+        "<p>old</p><p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\"></p><attachment id=\"G1\"></attachment>",
+    );
+    original.id = "m-edit".into();
+    original.attachments.push(graph::Attachment {
+        id: None,
+        content_type: Some("reference".into()),
+        content_url: Some("https://x/a.pdf".into()),
+        name: Some("a.pdf".into()),
+        content: None,
+        teams_app_id: None,
+    });
+    fake.set_chat_messages(vec![original]);
     let engine = chat_engine(&fake, small_pages()).await;
-    engine
-        .store()
-        .upsert_messages(&[store::MessageRecord {
-            conversation_id: CHAT.into(),
-            message_id: "m-edit".into(),
-            created_at: base(),
-            body_html: "<p>old</p><p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\"></p><attachment id=\"G1\"></attachment>".into(),
-            attachments_json: r#"[{"content_type":"reference","name":"a.pdf","url":"https://x/a.pdf","text":null}]"#.into(),
-            reactions_json: "[]".into(),
-            mentions_json: "[]".into(),
-            ..Default::default()
-        }])
-        .unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
 
-    let _ = engine.edit_message(CHAT, "m-edit", "new").await;
+    engine.edit_message(CHAT, "m-edit", "new").await.unwrap();
 
     let call = fake
         .calls()

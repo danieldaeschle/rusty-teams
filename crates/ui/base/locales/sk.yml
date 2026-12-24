@@ -2481,6 +2481,7 @@ state:
     today_time: "Dnes %{time}"
   outbox:
     unreadable: "Uloženú správu sa nepodarilo prečítať"
+    check_cloud_send: "Pred opakovaním skontrolujte, či bola správa odoslaná a či majú príjemcovia prístup k súboru."
   org:
     not_saved: "%{file} nebol uložený"
   share:

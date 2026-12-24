@@ -2481,6 +2481,7 @@ state:
     today_time: "今天 %{time}"
   outbox:
     unreadable: "無法讀取已儲存的訊息"
+    check_cloud_send: "重試前，請確認訊息是否已送出，以及收件者能否開啟檔案。"
   org:
     not_saved: "未儲存 %{file}"
   share:

@@ -445,8 +445,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         .iter()
         .find(|call| call.starts_with("edit 1727203440000 "))
         .unwrap_or_else(|| panic!("edit call in {calls:?}"));
-    assert!(edit.contains("<blockquote"), "{edit}");
-    assert!(edit.ends_with("edited"), "{edit}");
+    assert_eq!(edit, "edit 1727203440000 edited");
     assert!(
         calls
             .iter()
@@ -784,6 +783,234 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
 }
 #[tokio::test]
+async fn editing_a_chat_message_preserves_current_server_files_after_a_failed_refresh() {
+    let fake = Arc::new(Fake::default());
+    let mut before = message(1, 1, "original");
+    before.importance = Some("high".to_owned());
+    before.attachments = serde_json::from_value(json!([{
+        "id": "old", "name": "old.pdf", "contentType": "reference",
+        "contentUrl": "https://example.test/old.pdf"
+    }]))
+    .unwrap();
+    fake.set_chat_messages(vec![before.clone()]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
+    engine
+        .edit_post_confirmed(CHAT, "m0001", "<p>edited</p>", &[], None)
+        .await
+        .unwrap();
+
+    let first = fake.extras_sent.lock().unwrap()[0].clone();
+    assert_eq!(first.files.len(), 1);
+    assert_eq!(first.files[0].attachment_id, "old");
+    assert_eq!(first.importance, Some("high"));
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| call.starts_with("edit ") && call.ends_with("<p>edited</p>"))
+    );
+    assert!(engine.edit_message(CHAT, "m0001", "retry").await.is_err());
+    assert_eq!(fake.extras_sent.lock().unwrap().len(), 1);
+
+    let mut saved = before;
+    saved.attachments.push(
+        serde_json::from_value(json!({
+            "id": "new", "name": "new.pdf", "contentType": "reference",
+            "contentUrl": "https://example.test/new.pdf"
+        }))
+        .unwrap(),
+    );
+    fake.set_chat_messages(vec![saved]);
+    *fake.chat_message_error_after_edit.lock().unwrap() = None;
+    engine.edit_message(CHAT, "m0001", "retry").await.unwrap();
+    let requests = fake.extras_sent.lock().unwrap();
+    assert_eq!(requests[1].files.len(), 2);
+    assert_eq!(requests[1].files[0], first.files[0]);
+    assert_eq!(requests[1].files[1].attachment_id, "new");
+}
+
+#[tokio::test]
+async fn editing_chat_delivery_options_saves_important_and_restores_standard() {
+    use store::MessageImportance;
+
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(vec![message(1, 1, "original")]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    for (attempt, importance) in [MessageImportance::High, MessageImportance::Normal]
+        .into_iter()
+        .enumerate()
+    {
+        *fake.chat_message_error_after_edit.lock().unwrap() = Some(attempt + 1);
+        engine
+            .edit_post_with_importance(CHAT, "m0001", "original", &[], None, Some(importance))
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.extras_sent.lock().unwrap().last().unwrap().importance,
+            Some(importance.graph_value())
+        );
+        let messages = engine
+            .store()
+            .messages_by_id(CHAT, &["m0001".into()])
+            .unwrap();
+        assert_eq!(messages["m0001"].importance, importance);
+    }
+}
+
+#[tokio::test]
+async fn editing_with_importance_retains_body_and_subject_when_refresh_fails() {
+    use store::MessageImportance;
+
+    let fake = Arc::new(Fake::default());
+    let mut original = message(1, 1, "<p>before</p>");
+    original.subject = Some("Old subject".into());
+    fake.set_chat_messages(vec![original]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
+
+    engine
+        .edit_post_with_importance(
+            CHAT,
+            "m0001",
+            "<p>after</p>",
+            &[],
+            Some("New subject"),
+            Some(MessageImportance::High),
+        )
+        .await
+        .unwrap();
+    let messages = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    let message = &messages["m0001"];
+    assert_eq!(message.body_html, "<p>after</p>");
+    assert_eq!(message.subject.as_deref(), Some("New subject"));
+    assert_eq!(message.importance, MessageImportance::High);
+
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(2);
+    engine
+        .edit_post_with_importance(
+            CHAT,
+            "m0001",
+            "<p>again</p>",
+            &[],
+            Some(""),
+            Some(MessageImportance::Normal),
+        )
+        .await
+        .unwrap();
+    let messages = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    let message = &messages["m0001"];
+    assert_eq!(message.body_html, "<p>again</p>");
+    assert_eq!(message.subject, None);
+    assert_eq!(message.importance, MessageImportance::Normal);
+}
+
+#[tokio::test]
+async fn editing_mentions_survive_a_failed_refresh() {
+    let fake = Arc::new(Fake::default());
+    let mut original = message(1, 1, "<p>Hello <at id=\"0\">Old</at></p>");
+    original.mentions = serde_json::from_value(json!([{
+        "id": 0, "mentionText": "Old",
+        "mentioned": {"user": {"id": "old-user", "displayName": "Old"}}
+    }]))
+    .unwrap();
+    fake.set_chat_messages(vec![original]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
+
+    let new_mention = MentionInput::user("new-user", "New");
+    engine
+        .edit_post_confirmed(
+            CHAT,
+            "m0001",
+            "<p>Hello @New</p>",
+            std::slice::from_ref(&new_mention),
+            None,
+        )
+        .await
+        .unwrap();
+    let records = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    let record = &records["m0001"];
+    assert_eq!(
+        teams_core::editable_mention_inputs(record),
+        vec![new_mention]
+    );
+    assert_eq!(
+        teams_core::mentions(record)[0].user_id.as_deref(),
+        Some("new-user")
+    );
+
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(2);
+    engine
+        .edit_post_confirmed(CHAT, "m0001", "<p>No mentions</p>", &[], None)
+        .await
+        .unwrap();
+    let records = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    assert!(teams_core::mentions(&records["m0001"]).is_empty());
+}
+
+#[tokio::test]
+async fn editing_chat_delivery_options_does_not_send_stale_importance() {
+    use store::MessageImportance;
+
+    let fake = Arc::new(Fake::default());
+    let mut important = message(1, 1, "unchanged body");
+    important.importance = Some("high".into());
+    fake.set_chat_messages(vec![important.clone()]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
+    assert_eq!(
+        fake.extras_sent.lock().unwrap().last().unwrap().importance,
+        Some("high")
+    );
+
+    important.importance = None;
+    fake.set_chat_messages(vec![important.clone()]);
+    engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
+    assert_eq!(
+        fake.extras_sent.lock().unwrap().last().unwrap().importance,
+        None
+    );
+    engine.fetch_newer(CHAT).await.unwrap();
+    let found = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    assert_eq!(found["m0001"].importance, MessageImportance::High);
+
+    important.importance = Some("".into());
+    fake.set_chat_messages(vec![important]);
+    engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
+    assert_eq!(
+        fake.extras_sent.lock().unwrap().last().unwrap().importance,
+        None
+    );
+    let found = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    assert_eq!(found["m0001"].importance, MessageImportance::Normal);
+}
+
+#[tokio::test]
 async fn editing_a_post_keeps_or_replaces_its_subject() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -795,6 +1022,14 @@ async fn editing_a_post_keeps_or_replaces_its_subject() {
         .find(|record| record.message_id == "m0030")
         .unwrap();
     root.subject = Some("Release plan".to_owned());
+    fake.channel_pages
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .find(|message| message.id == "m0030")
+        .unwrap()
+        .subject = root.subject.clone();
     engine.store().upsert_messages(&[root.clone()]).unwrap();
 
     engine.edit_message(CHANNEL, "m0030", "body").await.unwrap();
@@ -1354,6 +1589,37 @@ async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
         assert_eq!(found[0].is_not_in_chat(), marked);
     }
 }
+#[tokio::test]
+async fn people_candidates_recover_a_placeholder_member_name_from_messages() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, None, 5, 5, ME, false)];
+    *fake.chat_messages.lock().unwrap() = vec![message(1, 1, "<p>Hello</p>")];
+    let engine = engine_with(&fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    let member = chat
+        .members
+        .iter_mut()
+        .find(|member| member.user_id.as_deref() == Some("user-ada"))
+        .unwrap();
+    member.display_name = store::UNKNOWN_USER_NAME.to_owned();
+    engine.store().upsert_chats(&[chat]).unwrap();
+
+    for query in ["", "ada"] {
+        let candidates = engine.mention_candidates(CHAT, query, 10).await.unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("expected the other member: {candidates:?}");
+        };
+        assert_eq!(candidate.display_name(), "Ada Example");
+        assert_eq!(
+            candidate.to_mention(),
+            MentionInput::user("user-ada", "Ada Example")
+        );
+    }
+}
+
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {
     let fake = Arc::new(Fake::default());

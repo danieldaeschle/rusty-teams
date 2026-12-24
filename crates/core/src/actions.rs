@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
 use crate::hidden_chats::cleared_until_ms;
 use crate::links::LinkPreview;
-use crate::mapping::message_record;
+use crate::mapping::{message_record, outgoing_mentions_json};
 use crate::mentions::{MentionInput, apply_mentions, ensure_allowed_in_chat};
 use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
@@ -613,24 +613,28 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         message_id: &str,
     ) -> Result<Option<MessageRecord>> {
-        let fetched = match self.resolve(conversation_id).await? {
-            Conversation::Chat => self.remote.chat_message(conversation_id, message_id).await,
-            Conversation::Channel { team_id } => {
-                self.fetch_channel_message(&team_id, conversation_id, message_id)
-                    .await
-            }
-        };
-        let message = match fetched {
-            Ok(message) => message,
-            Err(error) => {
-                self.report(format!("cannot refresh a message: {error}"));
-                return Err(error);
-            }
-        };
-        let Some(record) = message_record(conversation_id, &message) else {
+        self.refresh_message_with_importance(conversation_id, message_id, None)
+            .await
+    }
+
+    async fn refresh_message_with_importance(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        confirmed_importance: Option<store::MessageImportance>,
+    ) -> Result<Option<MessageRecord>> {
+        let conversation = self.resolve(conversation_id).await?;
+        let message = self
+            .fetch_single_message(conversation, conversation_id, message_id)
+            .await?;
+        let Some(mut record) = message_record(conversation_id, &message) else {
             return Ok(None);
         };
-        let mut record = record;
+        if record.importance == store::MessageImportance::Unspecified
+            && let Some(importance) = confirmed_importance
+        {
+            record.importance = importance;
+        }
         self.apply_chat_emotions(conversation_id, std::slice::from_mut(&mut record))
             .await;
         let delta = self.ingest(conversation_id, vec![record.clone()])?;
@@ -638,6 +642,22 @@ impl<R: Remote> SyncEngine<R> {
         let links_changed = self.attach_links(conversation_id, &mut [&mut record]).await;
         self.announce(conversation_id, !delta.is_empty() || links_changed);
         Ok(Some(record))
+    }
+
+    async fn fetch_single_message(
+        &self,
+        conversation: Conversation,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<graph::Message> {
+        let fetched = match conversation {
+            Conversation::Chat => self.remote.chat_message(conversation_id, message_id).await,
+            Conversation::Channel { team_id } => {
+                self.fetch_channel_message(&team_id, conversation_id, message_id)
+                    .await
+            }
+        };
+        fetched.inspect_err(|error| self.report(format!("cannot refresh a message: {error}")))
     }
 
     pub async fn open_post(
@@ -1093,11 +1113,12 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
-        let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+        let (clear_subject, _) = self
+            .write_edited_post(conversation_id, message_id, html, mentions, subject, None)
             .await?;
-        self.refresh_edited_post(conversation_id, message_id, clear_subject)
+        self.refresh_edited_post(conversation_id, message_id, clear_subject, None)
             .await
+            .map(|_| ())
     }
 
     /// Reports whether Teams saved the edit. A later sync can repair a failed cache refresh.
@@ -1109,12 +1130,54 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
-        let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+        self.edit_post_with_importance(conversation_id, message_id, html, mentions, subject, None)
+            .await
+    }
+
+    /// Saves the edit and any explicit delivery option change, preserving existing attachments.
+    pub async fn edit_post_with_importance(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+        importance: Option<store::MessageImportance>,
+    ) -> Result<()> {
+        let previous = match self
+            .store
+            .messages_by_id(conversation_id, &[message_id.to_owned()])
+        {
+            Ok(mut messages) => messages.remove(message_id),
+            Err(error) => {
+                self.report(format!("cannot read message before editing: {error}"));
+                None
+            }
+        };
+        let (clear_subject, mut confirmed) = self
+            .write_edited_post(
+                conversation_id,
+                message_id,
+                html,
+                mentions,
+                subject,
+                importance,
+            )
             .await?;
-        let _ = self
-            .refresh_edited_post(conversation_id, message_id, clear_subject)
+        let refreshed = self
+            .refresh_edited_post(conversation_id, message_id, clear_subject, importance)
             .await;
+        if !matches!(refreshed, Ok(Some(_)))
+            && let Some(previous) = previous
+        {
+            if confirmed.importance == store::MessageImportance::Unspecified {
+                confirmed.importance = previous.importance;
+            }
+            match self.store.update_confirmed_edit(&previous, &confirmed) {
+                Ok(changed) => self.announce(conversation_id, changed),
+                Err(error) => self.report(format!("cannot cache confirmed edit: {error}")),
+            }
+        }
         Ok(())
     }
 
@@ -1125,7 +1188,8 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
         subject: Option<&str>,
-    ) -> Result<bool> {
+        importance: Option<store::MessageImportance>,
+    ) -> Result<(bool, MessageRecord)> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = match conversation {
             Conversation::Chat => {
@@ -1137,24 +1201,41 @@ impl<R: Remote> SyncEngine<R> {
             }
         };
         let target = self.message_target(conversation_id, message_id)?;
-        let mut extras = MessageExtras::default();
-        let mut stored_subject = None;
-        if let Some(record) = self
-            .store
-            .messages_by_id(conversation_id, &[message_id.to_owned()])?
-            .remove(message_id)
-        {
-            let preserved = crate::stored::edit_preserved(&record);
-            html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
-            extras.files = preserved.files;
-            extras.kept = preserved.kept;
-            stored_subject = record.subject;
+        // A ChatSvc edit replaces the body and properties. Read them from Teams even if the
+        // cache missed the previous edit (including a successful PUT followed by a failed GET).
+        let latest = self
+            .fetch_single_message(conversation, conversation_id, message_id)
+            .await?;
+        let mut record = message_record(conversation_id, &latest)
+            .filter(|record| !record.deleted)
+            .ok_or(Error::Unsupported(
+                "editing a deleted or unavailable message",
+            ))?;
+        let preserved = crate::stored::edit_preserved(&record);
+        record.body_html = preserved.wrap_body_html(&html);
+        record.mentions_json = outgoing_mentions_json(&mentions);
+        html = preserved.with_media(&html);
+        if !preserved.quote_html.is_empty() {
+            html = format!("{}{html}", preserved.quote_html);
         }
-        let subject = edited_subject(subject, stored_subject);
+        let importance = if let Some(importance) = importance {
+            record.importance = importance;
+            Some(importance.graph_value())
+        } else {
+            record.importance.stored()
+        };
+        let extras = MessageExtras {
+            files: preserved.files,
+            kept: preserved.kept,
+            importance,
+            ..Default::default()
+        };
+        let subject = edited_subject(subject, record.subject.take());
+        record.subject = subject.clone().filter(|subject| !subject.is_empty());
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
-        Ok(subject.as_deref() == Some(""))
+        Ok((subject.as_deref() == Some(""), record))
     }
 
     async fn refresh_edited_post(
@@ -1162,13 +1243,18 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         message_id: &str,
         clear_subject: bool,
-    ) -> Result<()> {
-        if clear_subject {
+        confirmed_importance: Option<store::MessageImportance>,
+    ) -> Result<Option<MessageRecord>> {
+        let mut refreshed = self
+            .refresh_message_with_importance(conversation_id, message_id, confirmed_importance)
+            .await?;
+        if clear_subject && let Some(record) = &mut refreshed {
             self.store
                 .clear_message_subject(conversation_id, message_id)?;
+            record.subject = None;
+            self.announce(conversation_id, true);
         }
-        self.refresh_message(conversation_id, message_id).await?;
-        Ok(())
+        Ok(refreshed)
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {

@@ -6,7 +6,7 @@ use tokio::time::Instant;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chatsvc::{ChannelKind, ChatApp, bot_guid};
 use graph::{MentionTarget, Tag, User};
-use store::is_bot_id;
+use store::{UNKNOWN_USER_NAME, is_bot_id};
 
 use crate::engine::{Conversation, MEETING_CHAT_KIND, META_USER_ID, SyncEngine};
 use crate::error::{Error, Result};
@@ -842,38 +842,40 @@ impl<R: Remote> SyncEngine<R> {
             source: PersonSource::Member,
         };
         if let Some(chat) = self.store.chat(conversation_id)? {
-            let mut people: Vec<PersonCandidate> = chat
-                .members
-                .iter()
-                .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
-                .collect();
-            let unnamed = |person: &PersonCandidate| {
-                let name = person.display_name.trim();
-                name.is_empty() || name == graph::UNKNOWN_USER_NAME
-            };
             // The chat list leaves out a member the directory has no profile for, such as a
             // person of another organization. The roster has them, their messages have the name.
             let unlisted = unlisted_ids(
                 crate::native::roster_user_ids(conversation_id),
                 &chat.members,
             );
-            let nameless = people.iter().filter(|person| unnamed(person));
-            let wanted: Vec<String> = nameless
-                .map(|person| person.user_id.clone())
-                .chain(unlisted.iter().cloned())
-                .collect();
-            let names = self.store.display_names(&wanted).unwrap_or_default();
-            for person in people.iter_mut().filter(|person| unnamed(person)) {
-                if let Some(name) = names.get(&person.user_id) {
-                    person.display_name = name.clone();
-                }
-            }
-            people.extend(
-                unlisted
-                    .iter()
-                    .filter_map(|user_id| Some(member(user_id, names.get(user_id)?))),
-            );
-            return Ok(people);
+            let needs_name = |name: &str| matches!(name.trim(), "" | "?" | UNKNOWN_USER_NAME);
+            let mut missing = unlisted.clone();
+            missing.extend(chat.members.iter().filter_map(|record| {
+                record
+                    .user_id
+                    .clone()
+                    .filter(|_| needs_name(&record.display_name))
+            }));
+            let names = self.store.display_names(&missing).unwrap_or_default();
+            return Ok(chat
+                .members
+                .iter()
+                .filter_map(|record| {
+                    let user_id = record.user_id.as_deref()?;
+                    let name = &record.display_name;
+                    let name = if needs_name(name) {
+                        names.get(user_id).unwrap_or(name)
+                    } else {
+                        name
+                    };
+                    Some(member(user_id, name))
+                })
+                .chain(
+                    unlisted
+                        .iter()
+                        .filter_map(|user_id| Some(member(user_id, names.get(user_id)?))),
+                )
+                .collect());
         }
         let mut recent = self
             .store

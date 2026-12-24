@@ -150,6 +150,42 @@ impl Store {
         Ok(())
     }
 
+    pub fn update_confirmed_edit(
+        &self,
+        previous: &MessageRecord,
+        confirmed: &MessageRecord,
+    ) -> Result<bool> {
+        let body = plain_text(&confirmed.body_html);
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = transaction.execute(
+            "UPDATE messages SET body_html = ?3, attachments_json = ?4, subject = ?5, importance = ?6, mentions_json = ?12
+             WHERE conversation_id = ?1 AND message_id = ?2 AND NOT deleted
+             AND edited_at IS ?7 AND body_html = ?8 AND attachments_json = ?9
+             AND subject IS ?10 AND coalesce(importance, 'normal') = ?11 AND mentions_json = ?13",
+            params![
+                previous.conversation_id,
+                previous.message_id,
+                confirmed.body_html,
+                confirmed.attachments_json,
+                confirmed.subject,
+                confirmed.importance.graph_value(),
+                previous.edited_at.map(|time| time.timestamp_millis()),
+                previous.body_html,
+                previous.attachments_json,
+                previous.subject,
+                previous.importance.graph_value(),
+                confirmed.mentions_json,
+                previous.mentions_json,
+            ],
+        )?;
+        if updated > 0 {
+            index_message(&transaction, previous, &body)?;
+        }
+        transaction.commit()?;
+        Ok(updated > 0)
+    }
+
     pub fn set_message_links(
         &self,
         conversation_id: &str,
@@ -655,23 +691,31 @@ impl Store {
             return Ok(HashMap::new());
         }
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(
-            "SELECT value, COALESCE(
-                 (SELECT display_name FROM chat_members
-                  WHERE user_id = value AND display_name NOT IN ('', '?', ?2) LIMIT 1),
-                 (SELECT sender_name FROM messages
-                  WHERE sender_id = value AND sender_name NOT IN ('', '?', ?2)
-                  ORDER BY created_at DESC LIMIT 1))
-             FROM json_each(?1)",
+        let mut members = connection.prepare_cached(
+            "SELECT display_name FROM chat_members WHERE user_id = ?1 AND display_name IS NOT NULL",
         )?;
-        let ids = serde_json::to_string(user_ids).unwrap_or_else(|_| "[]".to_owned());
-        let rows = statement.query_map(params![ids, UNKNOWN_USER_NAME], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-        })?;
+        let mut senders = connection.prepare_cached(
+            "SELECT sender_name FROM messages WHERE sender_id = ?1 AND sender_name IS NOT NULL
+             ORDER BY created_at DESC",
+        )?;
         let mut names = HashMap::new();
-        for row in rows {
-            if let (user_id, Some(name)) = row? {
-                names.insert(user_id, name);
+        let mut seen = HashSet::new();
+        for user_id in user_ids {
+            if !seen.insert(user_id) {
+                continue;
+            }
+            for statement in [&mut members, &mut senders] {
+                let rows = statement.query_map([user_id], |row| row.get::<_, String>(0))?;
+                for name in rows {
+                    let name = name?;
+                    if !matches!(name.trim(), "" | "?" | UNKNOWN_USER_NAME) {
+                        names.insert(user_id.clone(), name);
+                        break;
+                    }
+                }
+                if names.contains_key(user_id) {
+                    break;
+                }
             }
         }
         Ok(names)
@@ -796,7 +840,7 @@ fn upsert_messages_in_tx<'a>(
                     message.links_json,
                     message.subject,
                     message.call_event_json,
-                    message.importance.stored(),
+                    message.importance.database_value(),
                 ],
                 message_from_row,
             )

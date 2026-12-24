@@ -466,7 +466,7 @@ impl ConversationView {
             if !self.in_feed() {
                 self.composer.update(cx, |composer, cx| {
                     if composer.is_editing() {
-                        composer.abandon_edit(cx);
+                        composer.abandon_edit(window, cx);
                     }
                 });
             }

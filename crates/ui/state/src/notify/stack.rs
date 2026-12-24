@@ -139,6 +139,7 @@ fn base_duration(mention: bool) -> Duration {
 pub enum ReplyState {
     Closed,
     Open,
+    Sending,
     Sent,
     Failed,
 }
@@ -193,6 +194,7 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
+    pub reaction_active: bool,
     pub hovered: bool,
     pub time: String,
     pub queued: bool,
@@ -214,7 +216,7 @@ impl ToastModel {
     }
 
     pub fn holds_open(&self) -> bool {
-        self.reply != ReplyState::Closed
+        self.reply != ReplyState::Closed || self.reaction_active
     }
 
     pub fn opacity(&self, now: Instant) -> f32 {
@@ -228,6 +230,7 @@ impl ToastModel {
     pub fn takes_new_messages(&self) -> bool {
         self.agent.is_none()
             && !self.status_change
+            && !self.holds_open()
             && !self.watched()
             && !self.dismissed
             && !self.is_leaving()
@@ -315,6 +318,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, incoming.mentions_me),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -357,6 +361,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, true),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -396,6 +401,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -437,6 +443,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reaction_active: false,
             hovered: false,
             time: String::new(),
             queued,
@@ -538,6 +545,22 @@ impl ToastStack {
         self.toasts.iter().any(|toast| toast.hovered)
     }
 
+    pub fn set_hover(&mut self, id: u64, hovered: bool) -> bool {
+        let Some(toast) = self.get_mut(id).filter(|toast| !toast.dismissed) else {
+            return false;
+        };
+        if toast.hovered == hovered {
+            return false;
+        }
+        toast.hovered = hovered;
+        if hovered {
+            for other in self.toasts.iter_mut().filter(|toast| toast.id != id) {
+                other.hovered = false;
+            }
+        }
+        true
+    }
+
     pub fn ids(&self) -> Vec<u64> {
         self.toasts.iter().map(|toast| toast.id).collect()
     }
@@ -630,6 +653,22 @@ mod tests {
         assert!(!stack.get(own).unwrap().watched());
         assert!(stack.get(watched).unwrap().watched());
         assert!(!stack.get(watched).unwrap().takes_new_messages());
+    }
+
+    #[test]
+    fn moving_between_cards_keeps_only_the_new_card_hovered() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let first = stack.push(&incoming("a", false), now).id;
+        let second = stack.push(&incoming("b", false), now).id;
+
+        assert!(stack.set_hover(first, true));
+        assert!(stack.set_hover(second, true));
+        assert!(!stack.set_hover(first, false));
+        assert!(!stack.get(first).unwrap().hovered);
+        assert!(stack.get(second).unwrap().hovered);
+        assert!(stack.set_hover(second, false));
+        assert!(!stack.any_hovered());
     }
 
     #[test]

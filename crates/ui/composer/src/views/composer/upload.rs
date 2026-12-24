@@ -176,10 +176,44 @@ impl Composer {
             handle.cancel();
         }
     }
+    pub(super) fn can_add_attachments(&self) -> bool {
+        self.editing.is_none()
+    }
+
+    pub(super) fn clear_edit_attachments(&mut self, sent: bool, cx: &App) {
+        for item in self.tray.items() {
+            if let Some(handle) = self.uploads.remove(&item.id) {
+                handle.cancel();
+            }
+        }
+        self.pending_anchors.clear();
+        let dropped = self.tray.clear();
+        if !sent {
+            self.discard_uploaded(dropped, cx);
+        }
+    }
+
+    pub(super) fn finish_edit_attachments(&mut self, sent: bool, cx: &App) {
+        if let Some(mut before_edit) = self.tray_before_edit.take() {
+            self.attachment_scope += 1;
+            self.clear_edit_attachments(sent, cx);
+            before_edit.resume_after(&self.tray);
+            self.tray = before_edit;
+        }
+    }
+
+    pub(super) fn upload_tray(&mut self, id: u64) -> &mut AttachmentTray {
+        self.tray_before_edit
+            .as_mut()
+            .filter(|tray| tray.items().iter().any(|item| item.id == id))
+            .unwrap_or(&mut self.tray)
+    }
+
     pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if !self.can_add_attachments() {
             return;
         }
+        let scope = self.attachment_scope;
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -188,14 +222,18 @@ impl Composer {
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
-                this.update_in(cx, |this, window, cx| this.add_paths(paths, window, cx))
-                    .ok();
+                this.update_in(cx, |this, window, cx| {
+                    if this.attachment_scope == scope {
+                        this.add_paths(paths, window, cx);
+                    }
+                })
+                .ok();
             }
         })
         .detach();
     }
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() || paths.is_empty() {
+        if !self.can_add_attachments() || paths.is_empty() {
             return;
         }
         let ids = self.add_pending(&names_of(&paths), cx);
@@ -244,6 +282,9 @@ impl Composer {
         }
     }
     pub(super) fn add_pending(&mut self, names: &[String], cx: &App) -> Vec<u64> {
+        if !self.can_add_attachments() {
+            return Vec::new();
+        }
         self.make_room(names.len(), cx);
         let ids = self.tray.add_pending(names);
         let anchor = self.selection(cx).end;
@@ -522,11 +563,11 @@ impl Composer {
         match loaded {
             Ok(loaded) => {
                 let destination = self.destination(cx);
-                let job = self.tray.finish_reading(id, loaded, destination);
-                if self.tray.image(id).is_none() {
-                    self.pending_anchors.remove(&id);
-                } else if self.editing.is_none() {
+                let job = self.upload_tray(id).finish_reading(id, loaded, destination);
+                if self.tray.image(id).is_some() {
                     self.insert_image_token(id, window, cx);
+                } else {
+                    self.pending_anchors.remove(&id);
                 }
                 if let Some(job) = job {
                     self.start_upload(job, cx);
@@ -534,14 +575,15 @@ impl Composer {
             }
             Err(message) => {
                 self.pending_anchors.remove(&id);
-                self.tray.fail_reading(id, message);
+                self.upload_tray(id).fail_reading(id, message);
             }
         }
         cx.notify();
     }
     pub(super) fn start_upload(&mut self, job: UploadJob, cx: &mut Context<Self>) {
         let Some(conversation_id) = self.conversation_id.clone().filter(|id| !id.is_empty()) else {
-            self.tray.finish_upload(job.id, UploadResult::Failed);
+            self.upload_tray(job.id)
+                .finish_upload(job.id, UploadResult::Failed);
             return;
         };
         let state = self.app.read(cx);
@@ -551,7 +593,8 @@ impl Composer {
             return;
         }
         let Some(engine) = engine else {
-            self.tray.finish_upload(job.id, UploadResult::Failed);
+            self.upload_tray(job.id)
+                .finish_upload(job.id, UploadResult::Failed);
             return;
         };
         let id = job.id;
@@ -618,10 +661,12 @@ impl Composer {
                 let updated = this.update(cx, |this, cx| {
                     let orphan = match event {
                         UploadEvent::Progress(percent) => {
-                            this.tray.set_progress(id, percent);
+                            this.upload_tray(id).set_progress(id, percent);
                             None
                         }
-                        UploadEvent::Uploaded(uploaded) => this.tray.mark_uploaded(id, uploaded),
+                        UploadEvent::Uploaded(uploaded) => {
+                            this.upload_tray(id).mark_uploaded(id, uploaded)
+                        }
                         UploadEvent::Finished(result) => this.finish_upload(id, result),
                     };
                     this.discard_uploaded(orphan.into_iter().collect(), cx);
@@ -659,6 +704,7 @@ impl Composer {
             let done = DoneFile {
                 reference,
                 uploaded: None,
+                share_on_send: None,
             };
             this.update(cx, |this, cx| {
                 this.finish_upload_in_demo(id, UploadResult::Done(done), cx)
@@ -668,12 +714,12 @@ impl Composer {
         self.uploads.insert(id, UploadHandle::Demo(task));
     }
     pub(super) fn set_progress(&mut self, id: u64, percent: u8, cx: &mut Context<Self>) {
-        self.tray.set_progress(id, percent);
+        self.upload_tray(id).set_progress(id, percent);
         cx.notify();
     }
     pub(super) fn finish_upload(&mut self, id: u64, result: UploadResult) -> Option<UploadedFile> {
         self.uploads.remove(&id);
-        self.tray.finish_upload(id, result)
+        self.upload_tray(id).finish_upload(id, result)
     }
     pub(super) fn finish_upload_in_demo(
         &mut self,

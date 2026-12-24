@@ -114,6 +114,7 @@ pub struct FunPicker {
     app: Entity<AppState>,
     input: Entity<InputState>,
     tab: Tab,
+    emoji_only: bool,
     query: String,
     /// The Emoji tab shows the org emoji alone.
     custom_only: bool,
@@ -246,6 +247,7 @@ impl FunPicker {
             app,
             input,
             tab: Tab::Emoji,
+            emoji_only: false,
             query: String::new(),
             custom_only: false,
             emoji_rows: emoji_rows("", &recent.glyphs(), &[]),
@@ -268,18 +270,28 @@ impl FunPicker {
         self.popover = Some(popover);
     }
 
-    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reset_for_composer(
+        &mut self,
+        allow_media: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.app.read(cx).store.clone();
         self.recent.reload(&store);
         self.skin_tone = teams_core::skin_tone(&store);
         self.app.update(cx, AppState::load_custom_emoji);
         self.custom_only = false;
-        self.tab = store
-            .meta(TAB_KEY)
-            .ok()
-            .flatten()
-            .and_then(|key| Tab::from_key(&key))
-            .unwrap_or(Tab::Emoji);
+        self.emoji_only = !allow_media;
+        self.tab = if allow_media {
+            store
+                .meta(TAB_KEY)
+                .ok()
+                .flatten()
+                .and_then(|key| Tab::from_key(&key))
+                .unwrap_or(Tab::Emoji)
+        } else {
+            Tab::Emoji
+        };
         self.show_tab(window, cx);
     }
 
@@ -859,7 +871,11 @@ impl FunPicker {
 
 impl Render for FunPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = Tab::ALL.map(|tab| self.tab_button(tab, cx));
+        let tabs = Tab::ALL
+            .into_iter()
+            .filter(|tab| !self.emoji_only || *tab == Tab::Emoji)
+            .map(|tab| self.tab_button(tab, cx))
+            .collect::<Vec<_>>();
         let categories = (self.tab == Tab::Emoji && self.has_custom_emoji(cx))
             .then(|| [false, true].map(|custom_only| self.category(custom_only, cx)));
         let body = match self.tab {
@@ -983,7 +999,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             crate::active_locale::set_preference(LocalePreference::Fixed("de"), &store, cx);
-            picker.update(cx, |picker, cx| picker.reset(window, cx));
+            picker.update(cx, |picker, cx| picker.reset_for_composer(true, window, cx));
             window.input("daumen", cx);
         });
         cx.update(|_, cx| {

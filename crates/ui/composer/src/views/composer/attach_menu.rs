@@ -14,7 +14,7 @@ use teams_core::substrate_search::SearchSession;
 use teams_core::{CloudFile, FileKind, FileReference};
 
 use super::cloud_picker::{CloudPicker, CloudPickerEvent};
-use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
+use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer, UploadHandle};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -203,7 +203,12 @@ impl Composer {
 
     /// Removes file chips, which this chat cannot take, and says why.
     pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
-        let (ids, uploaded) = self.tray.take_files();
+        let (mut ids, mut uploaded) = self.tray.take_files();
+        if let Some(tray) = &mut self.tray_before_edit {
+            let (hidden_ids, hidden_uploaded) = tray.take_files();
+            ids.extend(hidden_ids);
+            uploaded.extend(hidden_uploaded);
+        }
         if ids.is_empty() {
             return false;
         }
@@ -323,6 +328,9 @@ impl Composer {
 
     fn attach_cloud_file(&mut self, file: CloudFile, window: &mut Window, cx: &mut Context<Self>) {
         self.close_attach_menu(window, cx);
+        if !self.can_add_attachments() || self.files_refused(cx) {
+            return;
+        }
         let state = self.app.read(cx);
         if state.mode.demo {
             let reference = FileReference {
@@ -340,22 +348,30 @@ impl Composer {
         else {
             return;
         };
-        let task_file = file.clone();
-        let chat = conversation_id.clone();
-        let receiver =
-            runtime::spawn(
-                async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
-            );
+        let pending = self.tray.begin_cloud_file(file.name.clone(), file.size);
+        cx.notify();
+        let Some(id) = pending else { return };
+        let name = file.name.clone();
+        let (receiver, handle) = runtime::spawn_abortable(async move {
+            engine.attach_cloud_file(&conversation_id, &file).await
+        });
+        self.uploads.insert(id, UploadHandle::Network(handle));
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
-                match attached {
-                    Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
-                    _ => this.tray.set_notice(tr_with(
-                        "composer.attach.attach_failed",
-                        &[("name", file.name.as_str())],
-                    )),
+                if this.uploads.remove(&id).is_none() {
+                    return;
                 }
+                let result = match attached {
+                    Ok(Ok(reference)) if !this.files_refused(cx) => Ok(reference),
+                    Ok(Ok(_)) => Err(tr(FILES_EXTERNAL)),
+                    _ => Err(tr_with(
+                        "composer.attach.attach_failed",
+                        &[("name", name.as_str())],
+                    )),
+                };
+                this.upload_tray(id).finish_cloud_file(id, result);
+                this.schedule_draft_save(cx);
                 cx.notify();
             })
             .ok();

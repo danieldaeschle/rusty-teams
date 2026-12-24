@@ -46,13 +46,23 @@ struct StoredPreview {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredFiles {
+    Legacy(Vec<OutgoingFile>),
+    Deferred {
+        version: u8,
+        items: Vec<OutgoingFile>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
 struct Payload {
     lines: Vec<DraftLine>,
     #[serde(default)]
     subject: Option<String>,
     mentions: Vec<MentionInput>,
     reply: Option<ReplyPreview>,
-    files: Vec<OutgoingFile>,
+    files: StoredFiles,
     objects: Vec<StoredObject>,
     preview: Option<StoredPreview>,
     #[serde(default)]
@@ -110,7 +120,18 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         subject: outgoing.subject.clone(),
         mentions: outgoing.mentions.clone(),
         reply: outgoing.reply.clone(),
-        files: outgoing.files.clone(),
+        files: if outgoing
+            .files
+            .iter()
+            .any(|file| file.share_on_send.is_some())
+        {
+            StoredFiles::Deferred {
+                version: 1,
+                items: outgoing.files.clone(),
+            }
+        } else {
+            StoredFiles::Legacy(outgoing.files.clone())
+        },
         objects: outgoing.images.iter().map(stored_object).collect(),
         preview: outgoing.link_preview.as_ref().map(|preview| StoredPreview {
             url: preview.url.clone(),
@@ -168,6 +189,14 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
             StoredObject::Sticker(stored) => Some(remote_image(RemoteKind::Sticker, stored)),
         })
         .collect();
+    let files = match files {
+        StoredFiles::Legacy(files)
+        | StoredFiles::Deferred {
+            version: 1,
+            items: files,
+        } => files,
+        StoredFiles::Deferred { .. } => return None,
+    };
     Some(Outgoing {
         draft: Draft::from_lines(&lines),
         subject,
@@ -233,6 +262,7 @@ mod tests {
                     name: "plan.pdf".to_owned(),
                 },
                 uploaded: None,
+                share_on_send: None,
             }],
             link_preview: Some(LinkPreview {
                 url: "https://a.example".to_owned(),
@@ -272,6 +302,45 @@ mod tests {
         assert_eq!(restored.files, original.files);
         assert_eq!(restored.link_preview, original.link_preview);
         assert_eq!(restored.edit, None);
+    }
+
+    #[test]
+    fn cloud_file_sharing_survives_outbox_retries() {
+        #[derive(Deserialize)]
+        struct LegacyPayload {
+            files: Vec<OutgoingFile>,
+        }
+
+        let mut original = outgoing();
+        original.files[0].share_on_send = Some(teams_core::UploadedFile {
+            drive_id: "drive".into(),
+            item_id: "item".into(),
+            name: "plan.pdf".into(),
+            web_url: "https://example.test/plan.pdf".into(),
+            web_dav_url: None,
+            etag: "\"{attachment-1},1\"".into(),
+            home_drive: false,
+        });
+        let stored = encode(&original).unwrap();
+        let restored = decode(&stored.payload, &stored.images).unwrap();
+        assert_eq!(restored.files, original.files);
+        assert!(restored.files[0].uploaded.is_none());
+        assert!(serde_json::from_str::<LegacyPayload>(&stored.payload).is_err());
+
+        let legacy = encode(&outgoing()).unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(&legacy.payload).unwrap();
+        old["files"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("share_on_send");
+        let legacy_payload: LegacyPayload = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(legacy_payload.files.len(), 1);
+        let restored = decode(&old.to_string(), &legacy.images).unwrap();
+        assert!(restored.files[0].share_on_send.is_none());
+
+        let mut future: serde_json::Value = serde_json::from_str(&stored.payload).unwrap();
+        future["files"]["version"] = 2.into();
+        assert!(decode(&future.to_string(), &stored.images).is_none());
     }
 
     #[test]
