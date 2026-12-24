@@ -25,6 +25,7 @@ use serde_json::json;
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 
 use crate::auth::Caller;
+use crate::history::{self, HistoryPage, HistoryReader, HistoryRequest};
 use crate::hub::{
     AgentHub, FreeWritingAsk, MessageAction, NewProposal, NewReactionProposal, ProposalFile,
     ProposalImage, ProposalMention,
@@ -127,7 +128,7 @@ pub struct ReadMessagesParams {
     pub conversation_id: String,
     /// Number of messages to return. Default 30, max 200.
     pub limit: Option<usize>,
-    /// Return only messages older than this message id, to page backwards.
+    /// Return only messages older than this message id, to page backwards: next_before_message_id of the previous answer.
     pub before_message_id: Option<String>,
     /// Return only this channel thread: the root message and its replies. Use the thread_root_id of a message.
     pub thread_root_id: Option<String>,
@@ -517,7 +518,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Read messages of one allowed chat or channel, oldest first. Returns message_id, sender, sender_id, time (RFC 3339), text (readable text with line breaks, without the quoted reply and without forwarded content), subject, reply_to and, when present: thread_root_id (channel messages: the id of their thread, pass it to read_messages), images (image_id, kind, alt; fetch pixels with get_image), reactions (emoji, count, mine), mentions, files (name, size, type, link), quote, forwarded (the forwarded original messages: message_id, conversation_id, sender, sender_id, time, text), cards (text of cards), links (url, title). Defaults to the 30 newest messages. Pass before_message_id to page backwards, thread_root_id to read one channel thread."
+        description = "Read messages of one allowed chat or channel, oldest first. Returns message_id, sender, sender_id, time (RFC 3339), text (readable text with line breaks, without the quoted reply and without forwarded content), subject, reply_to and, when present: thread_root_id (channel messages: the id of their thread, pass it to read_messages), images (image_id, kind, alt; fetch pixels with get_image), reactions (emoji, count, mine), mentions, files (name, size, type, link), quote, forwarded (the forwarded original messages: message_id, conversation_id, sender, sender_id, time, text), cards (text of cards), links (url, title). Defaults to the 30 newest messages. To page backwards, pass next_before_message_id of the answer as before_message_id until it is null; an answer can have no messages and still have a next page, also with the same id. In chats this goes back to the first message: older ones than the app has cached are loaded from Teams, which needs a connection. may_have_gaps is true when you start at an old message, for example from search_messages, and the app has not loaded everything after it: messages can be missing then. In channels paging ends with the cached messages. Pass thread_root_id to read one channel thread."
     )]
     async fn read_messages(
         &self,
@@ -551,7 +552,7 @@ impl TeamsTools {
             .limit
             .unwrap_or(DEFAULT_READ_LIMIT)
             .clamp(1, MAX_READ_LIMIT);
-        let before = match params.before_message_id {
+        let before = match params.before_message_id.clone() {
             Some(message_id) => {
                 let mut found = store
                     .messages_by_id(&params.conversation_id, std::slice::from_ref(&message_id))
@@ -563,7 +564,7 @@ impl TeamsTools {
             }
             None => None,
         };
-        let records = match &params.thread_root_id {
+        let page = match &params.thread_root_id {
             Some(root_id) => {
                 if kind != ConversationKind::Channel {
                     return Err("thread_root_id only works in channels".to_owned());
@@ -588,18 +589,39 @@ impl TeamsTools {
                         })
                     })
                     .collect();
-                older.drain(..older.len().saturating_sub(limit));
-                older
+                let older_remain = history::keep_newest(&mut older, limit);
+                HistoryPage {
+                    messages: older,
+                    older_remain,
+                    may_have_gaps: false,
+                }
             }
-            None => store
-                .messages(
-                    &params.conversation_id,
-                    before.as_ref().map(|(time, _)| *time),
+            None => {
+                let request = HistoryRequest {
+                    conversation_id: &params.conversation_id,
+                    kind,
+                    before: before.as_ref().map(|(time, _)| *time),
                     limit,
-                )
-                .map_err(failure)?,
+                };
+                let reader = HistoryReader {
+                    source: &self.source,
+                    store: &store,
+                    loads: self.hub.older_loads(),
+                    deadline: tokio::time::Instant::now() + REFRESH_TIMEOUT,
+                };
+                reader.page(&request).await?
+            }
         };
-        let messages: Vec<_> = records
+        // The user can take the permission back while older messages load.
+        self.readable_kind(&store, &params.conversation_id)?;
+        let next_before_message_id = page.older_remain.then(|| {
+            let oldest = page.messages.first();
+            oldest.map_or(params.before_message_id, |message| {
+                Some(message.message_id.clone())
+            })
+        });
+        let messages: Vec<_> = page
+            .messages
             .into_iter()
             .filter(|message| !message.deleted)
             .map(|message| message_view(self.source.as_ref(), my_user_id.as_deref(), message, kind))
@@ -607,6 +629,8 @@ impl TeamsTools {
         Ok(render(json!({
             "conversation_id": params.conversation_id,
             "messages": messages,
+            "next_before_message_id": next_before_message_id,
+            "may_have_gaps": page.may_have_gaps,
         })))
     }
 

@@ -231,6 +231,9 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// Loads the next older page of a conversation into the store, as scrolling up does.
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
+
     /// The meetings that overlap `start..end`, including one that began before `start` or ends
     /// after `end`, as the Teams calendar view returns them. `list_meetings` relies on this to see
     /// the neighbours of a listed meeting.
