@@ -807,7 +807,8 @@ pub(super) fn defer_to_new_peer(
     }
     match change {
         Change::Camera(true) => {
-            control.send(CallUpdate::Camera(true));
+            // A hold may have stopped the camera since the offer.
+            control.send(CallUpdate::Camera(local_video.camera_on()));
             deferred.push(change);
         }
         Change::Share(_) => deferred.push(change),

@@ -953,9 +953,13 @@ fn share_member(
 }
 
 fn conference_answer_sdp(offered: &OfferedMedia) -> String {
+    accepting_sdp(&offered.signaled.sdp)
+}
+
+fn accepting_sdp(offer: &str) -> String {
     let mut sdp = String::new();
     let mut in_share = false;
-    for line in offered.signaled.sdp.lines() {
+    for line in offer.lines() {
         if line.starts_with("a=msid:")
             || line.starts_with("a=ssrc")
             || line.starts_with("a=x-ssrc-range:")
@@ -970,6 +974,8 @@ fn conference_answer_sdp(offered: &OfferedMedia) -> String {
         }
         let rewritten = line
             .replace("setup:actpass", "setup:active")
+            // A later offer names our role, and the other side keeps its own.
+            .replace("setup:passive", "setup:active")
             .replace("a=recvonly", "a=sendonly");
         sdp.push_str(&rewritten);
         sdp.push_str("\r\n");
@@ -2437,6 +2443,241 @@ async fn our_hold_silences_the_computer_sound_until_it_fails() {
             }
             9 => {
                 assert!(sound_on(s), "resumed");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Ends the running offer as if nobody had answered it.
+fn let_the_offer_expire(s: &mut setup::DriveState) {
+    s.same_peer_deadline = None;
+    s.same_peer_grace_until = Some(Instant::now());
+}
+
+fn change_in_flight(s: &setup::DriveState) -> Option<&Change> {
+    s.same_peer.as_ref().map(|pending| &pending.change)
+}
+
+/// A click on Hold while our camera start is not answered yet. `resumed` takes it back.
+async fn hold_during_a_camera_start(resumed: bool) {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if change_in_flight(s) == Some(&Change::Camera(true)) => {
+                assert!(sends_the_screen(s) && s.local_video.camera_on());
+                commands.send(CallCommand::Hold(true)).unwrap();
+                // Wakes the loop once more after the hold.
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 2;
+            }
+            2 if updates.iter().any(|update| {
+                matches!(update, CallUpdate::Notice(text)
+                    if text == ON_HOLD_NOTICE || text == CHANGE_RUNNING_NOTICE)
+            }) =>
+            {
+                assert!(!sends_the_screen(s), "the hold waits");
+                assert!(!s.local_video.camera_on());
+                assert!(updates.contains(&CallUpdate::Notice(ON_HOLD_NOTICE.into())));
+                assert_eq!(change_in_flight(s), Some(&Change::Camera(true)));
+                if resumed {
+                    commands.send(CallCommand::Hold(false)).unwrap();
+                }
+                phase = 3;
+            }
+            3 if resumed != s.hold_asked() => {
+                let_the_offer_expire(s);
+                phase = 4;
+            }
+            4 if s.same_peer_grace_until.is_none() => {
+                assert!(!resumed || !s.hold_asked(), "the hold was taken back");
+                if resumed && change_in_flight(s) == Some(&Change::Camera(false)) {
+                    // The camera stays off, and the other side has to know.
+                    assert!(s.local_video.share_live() && sends_the_screen(s));
+                    return true;
+                }
+                if matches!(change_in_flight(s), Some(Change::Hold { .. })) {
+                    assert!(!sends_the_screen(s));
+                    return !resumed;
+                }
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hold_during_a_camera_start_waits_and_goes_out() {
+    hold_during_a_camera_start(false).await;
+}
+
+#[tokio::test]
+async fn a_resume_cancels_a_hold_that_still_waits() {
+    hold_during_a_camera_start(true).await;
+}
+
+fn make_direct(s: &mut setup::DriveState) {
+    s.layout = Layout::OneToOne;
+    s.is_meeting = false;
+    s.negotiator.answered_incoming(false);
+    s.media_links
+        .insert("mediaRenegotiation".into(), OFFER.into());
+}
+
+/// An unanswered hold would keep the ICE restart from running until the call ends.
+#[tokio::test]
+async fn a_hold_waits_for_the_reconnect() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                queue_connections(
+                    &mut s.current,
+                    &[
+                        PeerConnectionState::Connected,
+                        PeerConnectionState::Disconnected,
+                    ],
+                );
+                phase = 1;
+            }
+            1 if s.reconnect_deadline.is_some() => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                // Wakes the loop once more after the hold.
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 2;
+            }
+            2 if updates.contains(&CallUpdate::Notice(ON_HOLD_NOTICE.into())) => {
+                assert_eq!(change_in_flight(s), None);
+                assert_eq!(s.hold_requested, Some(true));
+                queue_connections(&mut s.current, &[PeerConnectionState::Connected]);
+                phase = 3;
+            }
+            3 => return matches!(change_in_flight(s), Some(Change::Hold { .. })),
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Hold and Resume while a new peer is set up, then the camera on again: it stays on.
+#[tokio::test]
+async fn a_cancelled_hold_keeps_a_camera_that_was_turned_on_again() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, _, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                s.hold_requested = Some(false);
+                s.camera_stop_untold = true;
+                assert!(s.local_video.preview_camera(&s.camera_choice).is_ok());
+                assert!(s.local_video.camera_previewing());
+                updates.clear();
+                phase = 1;
+            }
+            _ if s.hold_requested.is_some() => {}
+            // The camera would go off in the pass after the wish is used up.
+            1..=3 => phase += 1,
+            _ => {
+                assert!(s.local_video.camera_previewing());
+                assert!(!updates.contains(&CallUpdate::Camera(false)));
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+}
+
+/// The other side accepts the offer that runs.
+fn accept_the_offer(s: &setup::DriveState, callbacks: &mpsc::UnboundedSender<TrouterCallback>) {
+    let pending = s.same_peer.as_ref().expect("an offer runs");
+    let tag = pending.reply_tags.first().map_or("1", String::as_str);
+    callbacks
+        .send(TrouterCallback {
+            request_id: 0,
+            content_encoding: None,
+            path: format!("callAgent/{}/{tag}/call/mediaAnswer/", s.links.call_id()),
+            body: json!({"mediaAnswer": {
+                "mediaContent": {"blob": accepting_sdp(&pending.signaled.sdp)},
+                "links": {}
+            }})
+            .to_string(),
+        })
+        .unwrap();
+}
+
+/// Back to the first call of a consult before the other side has answered the hold.
+#[tokio::test]
+async fn a_resume_before_the_hold_is_answered_is_sent_afterwards() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 1;
+            }
+            1 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 2;
+            }
+            2 if s.hold_requested == Some(false) => {
+                accept_the_offer(s, callbacks);
+                phase = 3;
+            }
+            3 if updates.contains(&CallUpdate::Hold(HoldState::Local)) => phase = 4,
+            _ => {}
+        }
+        if phase == 4 && change_in_flight(s) == Some(&Change::Resume) {
+            assert!(s.local_hold, "until the other side answers");
+            s.local_hold = false;
+            return true;
+        }
+        false
+    })
+    .await;
+}
+
+/// Our camera start is accepted after the click on Hold: the camera stays off and shows as off.
+#[tokio::test]
+async fn an_accepted_camera_start_stays_off_while_a_hold_waits() {
+    let mut phase = 0u8;
+    let mut seen = 0;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if change_in_flight(s) == Some(&Change::Camera(true)) => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if s.hold_requested == Some(true) => {
+                assert!(!s.local_video.camera_on());
+                seen = updates.len();
+                accept_the_offer(s, callbacks);
+                phase = 3;
+            }
+            3 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert!(updates[seen..].contains(&CallUpdate::Camera(false)));
+                assert!(!updates[seen..].contains(&CallUpdate::Camera(true)));
+                assert!(!s.local_video.camera_on());
                 return true;
             }
             _ => {}

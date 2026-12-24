@@ -679,6 +679,13 @@ async fn drive(
         {
             break;
         }
+        if session.hold_requested.is_some()
+            && let setup::DriveStep::Stop =
+                on_heap(|| commands::sync_direct_hold(&mut session, live, control, timeline, state))
+                    .await
+        {
+            break;
+        }
         if session.share_takeover.needs_hold_recheck()
             && session.layout == Layout::Conference
             && !(session.local_hold || session.hold_asked())
