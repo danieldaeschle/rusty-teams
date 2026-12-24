@@ -399,6 +399,12 @@ mod tests {
         assert_eq!(restored.people.len(), 3);
         let queued = json!({"sequenceNumber":7, "participants":{"a":null,"d":{"state":"active"}}});
         assert!(roster.update(&queued, false, ME).is_none());
+        let mut next = full.clone();
+        next["sequenceNumber"] = json!(10);
+        next["participants"]["a"]["version"] = json!(6);
+        next["participants"]["a"]["details"]["displayName"] = json!("Ava");
+        let refreshed = roster.update(&next, false, ME).unwrap();
+        assert!(refreshed.people.iter().any(|person| person.name == "Ava"));
     }
 
     #[test]

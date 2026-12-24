@@ -297,7 +297,7 @@ impl Roster {
             if state.is_none() && !departed {
                 continue;
             }
-            let mut version = participant["version"]
+            let version = participant["version"]
                 .as_u64()
                 .or_else(|| {
                     body["sequenceNumber"]
@@ -305,14 +305,12 @@ impl Roster {
                         .filter(|_| departed || state == Some(ACTIVE))
                 })
                 .unwrap_or_default();
-            if let Some(&floor) = self.preview_cutoffs.get(mri) {
-                if let Some(sequence) = full_sequence.filter(|seq| *seq >= floor) {
-                    // The list confirms membership even when the individual
-                    // version has not changed since before the count dropped.
-                    version = version.max(sequence);
-                } else if version <= floor {
-                    continue;
-                }
+            // Confirmation supersedes the count, but never changes a member's
+            // own version. A later list may advance it by just one.
+            let cutoff = self.preview_cutoffs.get(mri).copied();
+            let confirmed = full_sequence.filter(|seq| cutoff.is_some_and(|floor| *seq >= floor));
+            if confirmed.is_none() && cutoff.is_some_and(|floor| version <= floor) {
+                continue;
             }
             if self
                 .departed_versions
@@ -324,7 +322,10 @@ impl Roster {
             let known = self.members.iter().position(|member| &member.mri == mri);
             // An omitted participant was absent at the full snapshot, even if a
             // queued delta naming them only arrives after the conversation answer.
-            if known.is_none() && self.absence_floor.is_some_and(|seq| version <= seq) {
+            if known.is_none()
+                && confirmed.is_none()
+                && self.absence_floor.is_some_and(|seq| version <= seq)
+            {
                 continue;
             }
             if known.is_none()
@@ -355,6 +356,9 @@ impl Roster {
             self.preview_cutoffs.remove(mri);
             self.departed_versions.remove(mri);
             self.listed_floors.remove(mri);
+            if let Some(sequence) = confirmed {
+                self.listed_floors.insert(mri.clone(), sequence);
+            }
             let member = member_from(
                 mri,
                 participant,
