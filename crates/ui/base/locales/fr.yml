@@ -135,6 +135,8 @@ settings:
     copy_button: Copier
     open_logs: Dossier des journaux
     open_logs_detail: "diagnostics.log et vidages d'appel"
+    third_party: "Avis de tiers"
+    third_party_detail: "Les licences du code, des polices et des images de cette application"
   caption:
     system: SYSTÈME
     browser: NAVIGATEUR

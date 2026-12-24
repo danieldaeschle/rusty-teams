@@ -135,6 +135,8 @@ settings:
     copy_button: Kopyala
     open_logs: Günlükler klasörü
     open_logs_detail: diagnostics.log ve arama dökümleri
+    third_party: "Üçüncü taraf bildirimi"
+    third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
     system: SİSTEM
     browser: TARAYICI

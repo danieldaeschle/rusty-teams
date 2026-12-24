@@ -130,6 +130,8 @@ settings:
     copy_button: コピー
     open_logs: ログ フォルダー
     open_logs_detail: diagnostics.log と通話ダンプ
+    third_party: "サードパーティに関する通知"
+    third_party_detail: "このアプリに含まれるコード、フォント、画像のライセンス"
   caption:
     system: システム
     browser: ブラウザー

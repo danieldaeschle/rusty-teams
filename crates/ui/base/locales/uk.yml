@@ -135,6 +135,8 @@ settings:
     copy_button: Копіювати
     open_logs: Папка журналів
     open_logs_detail: diagnostics.log і дампи викликів
+    third_party: "Повідомлення третіх осіб"
+    third_party_detail: "Ліцензії коду, шрифтів і зображень у цій програмі"
   caption:
     system: СИСТЕМА
     browser: БРАУЗЕР

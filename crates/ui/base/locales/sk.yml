@@ -135,6 +135,8 @@ settings:
     copy_button: Kopírovať
     open_logs: Priečinok so záznamami
     open_logs_detail: diagnostics.log a výpisy hovorov
+    third_party: "Upozornenie tretej strany"
+    third_party_detail: "Licencie kódu, písiem a obrázkov v tejto aplikácii"
   caption:
     system: SYSTÉM
     browser: PREHLIADAČ

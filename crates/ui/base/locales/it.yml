@@ -135,6 +135,8 @@ settings:
     copy_button: Copia
     open_logs: Cartella dei log
     open_logs_detail: diagnostics.log e dump delle chiamate
+    third_party: "Informativa di terze parti"
+    third_party_detail: "Le licenze di codice, caratteri e immagini di questa app"
   caption:
     system: SISTEMA
     browser: BROWSER

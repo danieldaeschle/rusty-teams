@@ -135,6 +135,8 @@ settings:
     copy_button: Copiar
     open_logs: Pasta de logs
     open_logs_detail: diagnostics.log e dumps de chamada
+    third_party: "Aviso de terceiros"
+    third_party_detail: "As licenças do código, das fontes e das imagens deste aplicativo"
   caption:
     system: SISTEMA
     browser: NAVEGADOR

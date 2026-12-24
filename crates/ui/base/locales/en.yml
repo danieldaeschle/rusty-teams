@@ -135,6 +135,8 @@ settings:
     copy_button: Copy
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
+    third_party: "Third party notice"
+    third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
     system: SYSTEM
     browser: BROWSER

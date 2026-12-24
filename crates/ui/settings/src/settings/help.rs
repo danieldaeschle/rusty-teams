@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
+use crate::external_browser;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::settings_rows::{ROW_INSET, caption, control_row, text_button, toggle_row};
@@ -421,6 +422,7 @@ impl HelpView {
         let create_app = self.app.clone();
         let issue_app = self.app.clone();
         let logs_app = self.app.clone();
+        let notice_app = self.app.clone();
         v_flex()
             .w_full()
             .gap(px(4.))
@@ -558,6 +560,17 @@ impl HelpView {
                 text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, cx| {
                     logs_app.update(cx, |state, cx| state.open_logs_folder(cx));
                 }),
+            ))
+            .child(control_row(
+                tr("settings.help.third_party"),
+                tr("settings.help.third_party_detail"),
+                text_button("settings-help-third-party", tr("common.open")).on_click(
+                    move |_, _, cx| {
+                        let browser = external_browser::load(&notice_app.read(cx).store);
+                        let url = app_base::version::third_party_notice_url();
+                        external_browser::open_url_for_browser(cx, &browser, &url);
+                    },
+                ),
             ))
     }
 }
