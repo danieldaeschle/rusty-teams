@@ -11,6 +11,7 @@ use libwebrtc::video_frame::I420Buffer;
 
 use crate::capture::Capture;
 use crate::error::{Error, Result};
+use crate::notices::STOP_REASON_NO_PICTURE;
 use crate::video_frame::VideoPicture;
 use crate::win_timer::HighResSleep;
 
@@ -119,6 +120,65 @@ pub fn list_share_sources() -> Vec<ShareSource> {
 
 const THUMBNAIL_ATTEMPTS: u32 = 5;
 const SOURCE_GONE_AFTER: Duration = Duration::from_secs(3);
+/// Without a first picture everybody, the user too, only sees "Loading".
+const FIRST_PICTURE_LIMIT: Duration = Duration::from_secs(10);
+
+/// How a capture gets to its first picture. Windows reports a dropped frame as a temporary error,
+/// so a capture that never works looks like one that is about to.
+struct CaptureStart {
+    started: Instant,
+    settled: bool,
+    temporary: u32,
+    failed: u32,
+    empty: u32,
+}
+
+impl CaptureStart {
+    fn new(started: Instant) -> Self {
+        CaptureStart {
+            started,
+            settled: false,
+            temporary: 0,
+            failed: 0,
+            empty: 0,
+        }
+    }
+
+    fn note_error(&mut self, error: CaptureError) {
+        match error {
+            CaptureError::Temporary => self.temporary += 1,
+            _ => self.failed += 1,
+        }
+    }
+
+    /// The line for the call report, once, with the first picture.
+    fn first_picture(&mut self, now: Instant) -> Option<String> {
+        (!self.settled).then(|| self.settle("first picture", now))
+    }
+
+    /// The line for the call report when no picture came in time.
+    fn gave_up(&mut self, now: Instant) -> Option<String> {
+        (now.duration_since(self.started) >= FIRST_PICTURE_LIMIT)
+            .then(|| self.ended(now))
+            .flatten()
+    }
+
+    /// The line for the call report when the capture ends without having shown anything.
+    fn ended(&mut self, now: Instant) -> Option<String> {
+        (!self.settled).then(|| self.settle("no picture", now))
+    }
+
+    fn settle(&mut self, outcome: &str, now: Instant) -> String {
+        self.settled = true;
+        format!(
+            "{outcome} after {} ms, captures before it: {} temporary, {} failed, {} empty",
+            now.duration_since(self.started).as_millis(),
+            self.temporary,
+            self.failed,
+            self.empty
+        )
+    }
+}
 const THUMBNAIL_RETRY: Duration = Duration::from_millis(40);
 
 pub fn share_thumbnail(
@@ -335,6 +395,7 @@ pub fn start_screen_capture(
                 }
             }
         },
+        |_| {},
         ended,
     )
 }
@@ -343,6 +404,7 @@ pub(crate) fn start_screen_capture_frames(
     wanted: ShareSource,
     fps: Arc<AtomicU32>,
     mut deliver: impl FnMut(ScreenFrame) + Send + 'static,
+    report: impl Fn(String) + Send + Sync + 'static,
     ended: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Capture> {
     if current_share_picker() == SharePicker::Portal {
@@ -379,10 +441,17 @@ pub(crate) fn start_screen_capture_frames(
         };
         let gone_since: Arc<Mutex<Option<Instant>>> = Arc::default();
         let gone_mark = gone_since.clone();
+        let start = Arc::new(Mutex::new(CaptureStart::new(Instant::now())));
+        let start_mark = start.clone();
+        let report = Arc::new(report);
+        let first_picture = report.clone();
         capturer.start_capture(Some(source), move |result| {
             let frame = match result {
                 Ok(frame) => frame,
                 Err(error) => {
+                    if let Ok(mut start) = start_mark.lock() {
+                        start.note_error(error);
+                    }
                     if matches!(error, CaptureError::Permanent | CaptureError::SourceGone)
                         && let Ok(mut since) = gone_mark.lock()
                     {
@@ -395,7 +464,15 @@ pub(crate) fn start_screen_capture_frames(
                 *since = None;
             }
             let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
-            if let Some(picture) = share_frame(frame.data(), width, height, frame.stride()) {
+            let picture = share_frame(frame.data(), width, height, frame.stride());
+            if let Ok(mut start) = start_mark.lock() {
+                if picture.is_none() {
+                    start.empty += 1;
+                } else if let Some(line) = start.first_picture(Instant::now()) {
+                    first_picture(line);
+                }
+            }
+            if let Some(picture) = picture {
                 deliver(ScreenFrame::I420(picture));
             }
         });
@@ -406,7 +483,22 @@ pub(crate) fn start_screen_capture_frames(
                 .lock()
                 .is_ok_and(|since| since.is_some_and(|since| since.elapsed() >= SOURCE_GONE_AFTER));
             if gone {
+                let line = start
+                    .lock()
+                    .ok()
+                    .and_then(|mut start| start.ended(Instant::now()));
+                if let Some(line) = line {
+                    report(line);
+                }
                 return ended(Some("the shared source is gone".to_owned()));
+            }
+            let gave_up = start
+                .lock()
+                .ok()
+                .and_then(|mut start| start.gave_up(Instant::now()));
+            if let Some(line) = gave_up {
+                report(line);
+                return ended(Some(STOP_REASON_NO_PICTURE.to_owned()));
             }
             pump_messages();
             capturer.capture_frame();
@@ -740,6 +832,82 @@ mod tests {
         let frame = share_frame(&bytes, 2560, 1440, 2560 * 4).expect("scaled");
         assert!(macroblocks(frame.width(), frame.height()) <= SHARE_SEND_MAX_FS);
         assert!(share_frame(&[0u8; 8], 4, 2, 16).is_none());
+    }
+
+    #[test]
+    fn a_capture_that_never_shows_anything_gives_up_once() {
+        let started = Instant::now();
+        let mut start = CaptureStart::new(started);
+        start.note_error(CaptureError::Temporary);
+        start.note_error(CaptureError::Temporary);
+        start.note_error(CaptureError::Permanent);
+        start.empty += 1;
+        let limit = started + FIRST_PICTURE_LIMIT;
+        assert_eq!(start.gave_up(limit - Duration::from_millis(1)), None);
+        assert_eq!(
+            start.gave_up(limit).as_deref(),
+            Some("no picture after 10000 ms, captures before it: 2 temporary, 1 failed, 1 empty")
+        );
+        assert_eq!(start.gave_up(limit), None);
+    }
+
+    #[test]
+    fn a_capture_that_showed_a_picture_never_gives_up() {
+        let started = Instant::now();
+        let mut start = CaptureStart::new(started);
+        start.note_error(CaptureError::Temporary);
+        let first = started + Duration::from_millis(80);
+        assert_eq!(
+            start.first_picture(first).as_deref(),
+            Some("first picture after 80 ms, captures before it: 1 temporary, 0 failed, 0 empty")
+        );
+        assert_eq!(start.first_picture(first), None, "reported once");
+        start.note_error(CaptureError::Temporary);
+        assert_eq!(start.gave_up(started + FIRST_PICTURE_LIMIT * 60), None);
+    }
+
+    #[test]
+    fn a_source_that_goes_before_its_first_picture_is_reported() {
+        let started = Instant::now();
+        let mut start = CaptureStart::new(started);
+        start.note_error(CaptureError::Permanent);
+        let line = start.ended(started + SOURCE_GONE_AFTER);
+        assert_eq!(
+            line.as_deref(),
+            Some("no picture after 3000 ms, captures before it: 0 temporary, 1 failed, 0 empty")
+        );
+    }
+
+    /// `env -u WAYLAND_DISPLAY xvfb-run cargo t a_real_capture_reports -- --ignored`
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an X display"]
+    fn a_real_capture_reports_its_first_picture() {
+        let source = list_share_sources()
+            .into_iter()
+            .find(|source| source.kind == ShareKind::Screen)
+            .expect("a screen");
+        let (lines, reported) = std::sync::mpsc::channel();
+        let (pictures, delivered) = std::sync::mpsc::channel();
+        let _capture = start_screen_capture_frames(
+            source,
+            Arc::new(AtomicU32::new(15)),
+            move |_| {
+                let _ = pictures.send(());
+            },
+            move |line| {
+                let _ = lines.send(line);
+            },
+            |reason| panic!("the capture ended: {reason:?}"),
+        )
+        .unwrap();
+        let wait = Duration::from_secs(5);
+        let line = reported.recv_timeout(wait).expect("no line in the report");
+        assert!(line.starts_with("first picture after"), "{line}");
+        for _ in 0..3 {
+            delivered.recv_timeout(wait).expect("no picture");
+        }
+        assert!(reported.try_recv().is_err(), "reported once");
     }
 
     #[test]

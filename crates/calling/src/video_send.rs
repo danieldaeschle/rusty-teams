@@ -1534,12 +1534,18 @@ impl LocalVideo {
             self.portal_generation = self.portal_generation.wrapping_add(1);
             self.screen.capture = None;
             let mut sink = self.screen_sink();
+            let timeline = self.timeline.clone();
             let capture = match self.mode {
                 VideoMode::Pattern => Capture::Task(spawn_pattern(sink, PatternKind::Screen, None)),
                 _ => start_screen_capture_frames(
                     source.clone(),
                     self.share_fps.clone(),
                     move |frame| sink.push_screen(frame),
+                    move |line| {
+                        if let Some(timeline) = &timeline {
+                            timeline.record("share capture", line);
+                        }
+                    },
                     self.report_end(
                         SCREEN_SHARE_STOPPED_NOTICE,
                         &self.share_generation,

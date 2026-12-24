@@ -727,6 +727,7 @@ calls:
     device_disconnected_using: "%{detail} 已中斷連線，改用 %{detail2}。"
     stop_reason_macos: "macOS 已停止擷取"
     stop_reason_system: "系統已停止擷取"
+    stop_reason_no_picture: "系統未提供畫面"
   page:
     title: 通話
     history: 通話紀錄
