@@ -161,10 +161,17 @@ impl TeamsSource for AppSource {
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
         Box::pin(async move {
             let engine = self.engine()?;
+            let mut result = Ok(());
             for conversation_id in conversation_ids {
-                let _ = engine.fetch_newer(&conversation_id).await;
+                match engine.fetch_newer(&conversation_id).await {
+                    // Teams creates a new chat with its first message.
+                    Err(error) if !error.is_missing_thread() => {
+                        result = Err(SourceError::Failed(error.to_string()));
+                    }
+                    _ => {}
+                }
             }
-            Ok(())
+            result
         })
     }
 

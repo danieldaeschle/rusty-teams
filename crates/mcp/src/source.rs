@@ -228,6 +228,7 @@ pub trait TeamsSource: Send + Sync + 'static {
         ignore_case: bool,
     ) -> Vec<Vec<std::ops::Range<usize>>>;
 
+    /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
     /// The meetings that overlap `start..end`, including one that began before `start` or ends
