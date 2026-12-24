@@ -456,8 +456,6 @@ impl CallEngine {
         mut control: CallControl,
     ) -> Result<CallReport> {
         let inner = self.inner.as_ref();
-        let starts_muted = matches!(&plan, Plan::Outgoing(spec) if spec.is_meeting());
-        control.watch_urgent(MuteEffect::initial(starts_muted).muted);
         let _one_call_at_a_time = if options.concurrent {
             None
         } else {
@@ -477,6 +475,10 @@ impl CallEngine {
                 }
             }
         };
+        // Not while waiting above: every call shares the microphone, so a mute there would silence
+        // the call that still runs.
+        let starts_muted = matches!(&plan, Plan::Outgoing(spec) if spec.is_meeting());
+        control.watch_urgent(MuteEffect::initial(starts_muted).muted);
         let timeline = Timeline::new(options.trace);
         let stay_awake = crate::awake::StayAwake::new();
         timeline.record(

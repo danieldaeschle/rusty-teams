@@ -1316,6 +1316,7 @@ impl LocalVideo {
         self.hub.reset_camera_key();
         self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
+        let sink_closed = sink.closed.clone();
         let failed = self.camera_failure();
         let Some(taken) = camera.take_over(move |buffer| sink.push(buffer), failed) else {
             self.blur = own_blur;
@@ -1331,6 +1332,7 @@ impl LocalVideo {
                 format!("from the preview, {}", taken.label),
             );
         }
+        self.camera_started(sink_closed, &taken.capture);
         self.camera.capture = Some(taken.capture);
         self.camera_preview = true;
         background
@@ -1522,12 +1524,7 @@ impl LocalVideo {
                 )?
             }
         };
-        if let Some(urgent) = &self.urgent {
-            urgent.camera_started(FrameStop {
-                sink_closed,
-                thread_stop: capture.stop_flag(),
-            });
-        }
+        self.camera_started(sink_closed, &capture);
         Ok(capture)
     }
 
@@ -1728,6 +1725,15 @@ impl LocalVideo {
         self.portal_keep = false;
         self.record_refreshed_send_limits();
         Ok(())
+    }
+
+    fn camera_started(&self, sink_closed: Arc<AtomicBool>, capture: &Capture) {
+        if let Some(urgent) = &self.urgent {
+            urgent.camera_started(FrameStop {
+                sink_closed,
+                thread_stop: capture.stop_flag(),
+            });
+        }
     }
 
     fn screen_started(&self, sink_closed: Arc<AtomicBool>, capture: &Capture) {
@@ -2116,6 +2122,9 @@ mod tests {
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = VideoHub::new(sender);
         let mut video = platform_video(&hub);
+        let (updates, _updates) = tokio::sync::mpsc::unbounded_channel();
+        let urgent = Urgent::new(updates);
+        video.attach_urgent(urgent.clone());
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let note = closed.clone();
         let previewed = Arc::new(AtomicU64::new(0));
@@ -2136,6 +2145,10 @@ mod tests {
         device.push();
         assert_eq!(previewed.load(Ordering::SeqCst), 1);
         assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
+        // Camera off acts on the taken over camera before the call loop reads the command.
+        let _queued = urgent.take(CallCommand::SetCamera(false));
+        device.push();
+        assert!(hub.drain().is_empty());
         video.stop_camera();
         assert!(closed.load(Ordering::SeqCst));
     }
