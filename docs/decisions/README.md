@@ -96,5 +96,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0085](0085-one-end-for-every-screen-share.md) | Every screen share ends the same way |
 | [0086](0086-call-video-is-requested-at-the-drawn-tile-size.md) | Call video is requested at the size of the drawn tile |
 | [0087](0087-mcp-get-file-saves-attached-files.md) | MCP `get_file` saves attached files in a folder of the app |
+| [0088](0088-a-guest-org-whose-cache-does-not-open.md) | A guest org whose cache does not open leaves the window as it is |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

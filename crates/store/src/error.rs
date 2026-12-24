@@ -22,6 +22,20 @@ pub enum Error {
 }
 
 impl Error {
+    /// For logs that people share: without the path, which names the computer's user.
+    pub fn without_path(&self) -> String {
+        match self {
+            Error::DataDirectory { source, .. } => {
+                format!("cannot use the data directory: {source}")
+            }
+            Error::Sqlite(error) => match error.sqlite_error() {
+                Some(code) => format!("database error: {code}"),
+                None => "database error".to_owned(),
+            },
+            other => other.to_string(),
+        }
+    }
+
     /// Opening the same file again gives the same error.
     pub fn is_permanent(&self) -> bool {
         use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
@@ -55,5 +69,8 @@ mod tests {
         // A file where the folder should be.
         let error = Store::open(&path.join("cache.sqlite3")).err().unwrap();
         assert!(!error.is_permanent());
+        let folder = folder.path().file_name().unwrap().to_str().unwrap();
+        assert!(error.to_string().contains(folder));
+        assert!(!error.without_path().contains(folder));
     }
 }

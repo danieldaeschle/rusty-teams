@@ -241,7 +241,8 @@ impl LoadedOrgs {
                 Ok(state) => state,
                 Err(error) => {
                     app_base::diagnostics::record(format!(
-                        "orgs: the cache of a guest org cannot be opened: {error}"
+                        "orgs: the cache of a guest org cannot be opened: {}",
+                        error.without_path()
                     ));
                     self.shown
                         .update(cx, |state, cx| state.announce_unopened_org(org, &error, cx));
