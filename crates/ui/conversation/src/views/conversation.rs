@@ -42,6 +42,8 @@ mod activity_read;
 #[cfg(test)]
 mod agent_menu_tests;
 mod appear_tracker;
+#[cfg(test)]
+mod copilot_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
@@ -375,6 +377,7 @@ pub struct ConversationView {
     header_fit: header_fit::HeaderFit,
     /// The header offers "Back to meeting" instead of Join.
     header_in_meeting: Cell<bool>,
+    header_has_copilot: Cell<bool>,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
@@ -1012,7 +1015,10 @@ impl ConversationView {
             }),
         ];
         if let Some(runs) = crate::agents::runs_handle(cx) {
-            subscriptions.push(cx.observe(&runs, |this, _, cx| this.sync_agent_chips(cx)));
+            subscriptions.push(cx.observe(&runs, |this, _, cx| {
+                this.sync_agent_chips(cx);
+                this.refresh_copilot_button(cx);
+            }));
         }
         if let Some(api) = crate::agent_api::handle(cx) {
             subscriptions.push(cx.observe(&api, |this, _, cx| this.sync_reaction_pills(cx)));
@@ -1093,6 +1099,7 @@ impl ConversationView {
             header_width: Rc::default(),
             header_fit: header_fit::HeaderFit::default(),
             header_in_meeting: Cell::default(),
+            header_has_copilot: Cell::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
             recent,

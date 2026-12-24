@@ -23,6 +23,7 @@ use crate::views::widgets::{icon, menu_icon, symbol};
 pub const CHAT_HEADER_MORE_TAG: &str = "chat-header-more";
 pub const CHAT_HEADER_TITLE_TAG: &str = "chat-header/title";
 pub const CHAT_HEADER_FIND_TAG: &str = "chat-header/find";
+pub const CHAT_HEADER_COPILOT_TAG: &str = "chat-header/copilot";
 pub const CHANNEL_HEADER_MORE_TAG: &str = "channel-header-more";
 const SCHEDULE_MEETING_LABEL: &str = "conversation.header.schedule_meeting";
 const BUTTON_SIZE: f32 = 32.;
@@ -96,14 +97,20 @@ impl ConversationView {
             .filter(|_| !self.popped_out && !self.pinned)
     }
 
-    /// Join and "Back to meeting" take different room, so the header is measured with each.
+    /// Join and "Back to meeting" take different room, and Copilot is not always there, so the
+    /// header is measured with each.
     pub(super) fn header_layout_id(&self, chat_id: &str) -> String {
         let meeting = if self.header_in_meeting.get() {
             "back"
         } else {
             "join"
         };
-        format!("{meeting}/{chat_id}")
+        let copilot = if self.header_has_copilot.get() {
+            "copilot"
+        } else {
+            "plain"
+        };
+        format!("{meeting}/{copilot}/{chat_id}")
     }
 
     pub(super) fn is_in_meeting(&self, state: &AppState) -> bool {
@@ -113,6 +120,13 @@ impl ConversationView {
 
     pub(super) fn refresh_join_button(&self, cx: &mut Context<Self>) {
         if self.is_in_meeting(self.app.read(cx)) != self.header_in_meeting.get() {
+            cx.notify();
+        }
+    }
+
+    /// The user's own agent for "Write with" was chosen or removed.
+    pub(super) fn refresh_copilot_button(&self, cx: &mut Context<Self>) {
+        if self.copilot_offered(cx) != self.header_has_copilot.get() {
             cx.notify();
         }
     }
@@ -158,7 +172,7 @@ impl ConversationView {
         } else {
             open_details
         };
-        let copilot_label = self.copilot_label(cx);
+        let copilot_label = self.copilot_offered(cx).then(|| self.copilot_label(cx));
         Some(
             Button::new(CHAT_HEADER_MORE_TAG)
                 .icon(IconName::Ellipsis)
@@ -193,7 +207,7 @@ impl ConversationView {
 fn overflow_items(
     popup: PopupMenu,
     view: WeakEntity<ConversationView>,
-    copilot_label: String,
+    copilot_label: Option<String>,
     details_label: String,
 ) -> PopupMenu {
     let (find_view, details_view) = (view.clone(), view.clone());
@@ -207,14 +221,16 @@ fn overflow_items(
                         .ok();
                 }),
         )
-        .item(
-            PopupMenuItem::new(copilot_label)
-                .icon(menu_icon(IconName::Bot))
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.toggle_copilot(window, cx))
-                        .ok();
-                }),
-        )
+        .when_some(copilot_label, |popup, label| {
+            popup.item(
+                PopupMenuItem::new(label)
+                    .icon(menu_icon(IconName::Bot))
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.toggle_copilot(window, cx))
+                            .ok();
+                    }),
+            )
+        })
         .item(
             PopupMenuItem::new(details_label)
                 .icon(menu_icon(IconName::PanelRight))
