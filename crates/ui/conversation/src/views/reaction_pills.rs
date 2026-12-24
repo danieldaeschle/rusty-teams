@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
 use crate::data::Directory;
-use crate::emoticons::emoji_presentation;
+use crate::emoticons::picture;
 use crate::reaction_model::{
     ReactionEntry, ReactionTab, Reactor, chip_tooltip, reaction_entries, reaction_tabs,
     reaction_time_label, shows_faces,
@@ -28,10 +28,6 @@ const PILL_GAP: f32 = 3.;
 const MINE_TINT: f32 = 0.35;
 const MINE_RING: f32 = 1.5;
 const MINE_RING_ALPHA: f32 = 0.7;
-// Emoji fonts draw their glyphs below the centre of the line box: measured 0.5-1 px (Noto Color
-// Emoji) and 1-2 px (Segoe UI Emoji) at 14 px. A line box shorter by twice the lift raises the
-// baseline by the lift.
-const EMOJI_LIFT: f32 = 0.07;
 const FACE_SIZE: f32 = 18.;
 const FACE_RING: f32 = 1.;
 const FACE_OVERLAP: f32 = 6.;
@@ -84,14 +80,7 @@ fn faces_width(count: usize) -> f32 {
 
 fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) -> AnyElement {
     let Some(image) = custom_emoji_image(glyph) else {
-        return div()
-            .flex_none()
-            .h(px(size))
-            .text_size(px(size))
-            .font_family(theme::EMOJI_FONT_FAMILY)
-            .line_height(px(size - 2. * (size * EMOJI_LIFT).round()))
-            .child(emoji_presentation(label))
-            .into_any_element();
+        return picture(label, size).into_any_element();
     };
     match directory.image(&image.url) {
         Some(entry) => img(bounded(entry.path.clone()))

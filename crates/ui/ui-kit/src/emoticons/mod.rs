@@ -1,12 +1,14 @@
+mod picture;
 mod presentation;
 mod strip;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use teams_core::EmoticonTag;
 
+pub use picture::{picture, thumbnail};
 pub use presentation::{emoji_presentation, jumbo_presentation, shows_as_emoji};
 pub use strip::{StripImages, StripLoader, StripSource, split_strip};
 
@@ -126,18 +128,8 @@ pub fn resolve(id: Option<&str>, glyph: &str) -> Option<ResolvedEmoticon> {
     let base = base_glyph(glyph);
     let id = id.map(|id| id.split_once(TONE_ID_MARKER).map_or(id, |(base, _)| base));
     let by_id = id.and_then(|id| catalog().iter().find(|emoticon| emoticon.id == id));
-    let by_unicode = || {
-        let mut matches = catalog().iter().filter(|emoticon| emoticon.unicode == base);
-        let first = matches.next()?;
-        Some(
-            std::iter::once(first)
-                .chain(matches)
-                .find(|emoticon| emoticon.diverse)
-                .unwrap_or(first),
-        )
-    };
     Some(ResolvedEmoticon {
-        emoticon: by_id.or_else(by_unicode)?,
+        emoticon: by_id.or_else(|| by_glyph().get(base.as_str()).copied())?,
         tone: skin_tone(glyph),
     })
 }
@@ -149,11 +141,7 @@ const STILL_SIZE: &str = "50";
 /// `None` for anything that is not an emoji Teams has an image for.
 pub fn still_image_url(glyph: &str) -> Option<String> {
     let first = glyph.chars().next()?;
-    if first.is_ascii()
-        || !first_characters().contains(&first)
-        || !shows_as_emoji(glyph)
-        || !known_glyphs().contains(base_glyph(glyph).as_str())
-    {
+    if first.is_ascii() || !first_characters().contains(&first) || !shows_as_emoji(glyph) {
         return None;
     }
     Some(send_tag(glyph)?.image_url.replace("{size}", STILL_SIZE))
@@ -170,9 +158,20 @@ fn first_characters() -> &'static HashSet<char> {
     })
 }
 
-fn known_glyphs() -> &'static HashSet<&'static str> {
-    static PARSED: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    PARSED.get_or_init(|| catalog().iter().map(|emoticon| emoticon.unicode).collect())
+// A frame can paint a whole picker. Index once, preserving the catalog's
+// first tone-capable variant (or first entry when none support tones).
+fn by_glyph() -> &'static HashMap<&'static str, &'static Emoticon> {
+    static INDEX: OnceLock<HashMap<&str, &Emoticon>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut index = HashMap::new();
+        for emoji in catalog() {
+            let entry = index.entry(emoji.unicode).or_insert(emoji);
+            if emoji.diverse && !entry.diverse {
+                *entry = emoji;
+            }
+        }
+        index
+    })
 }
 
 pub fn send_tag(glyph: &str) -> Option<EmoticonTag> {
