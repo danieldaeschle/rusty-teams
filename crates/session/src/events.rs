@@ -213,8 +213,8 @@ impl TabControl {
     }
 
     /// The script can go on in the page after its caller timed out or went away, so the lease
-    /// ends with the script's answer, or with the command when that never started or its connection
-    /// closed. No time limit here: the page script limits its own requests, so it always answers.
+    /// ends with the script's answer, or with the command when that never started or its tab or
+    /// connection closed. No time limit here: the page script limits its own requests, so it always answers.
     /// The clone keeps the connection open for that answer.
     fn hold_until_settled(
         &self,

@@ -457,6 +457,7 @@ impl CallEngine {
         mut control: CallControl,
     ) -> Result<CallReport> {
         let inner = self.inner.as_ref();
+        let _page_stays = inner.hold_page();
         let _one_call_at_a_time = if options.concurrent {
             None
         } else {

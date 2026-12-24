@@ -175,6 +175,7 @@ try {
           "X-Skypetoken": skypeToken,
           "x-ms-client-type": "web",
         },
+        signal,
       });
       if (!res.ok) {
         return { error: { status: res.status, body: "imageauth_http_" + res.status } };

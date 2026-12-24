@@ -261,7 +261,7 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
             tokio::time::sleep(POLL).await;
             if !keep_full {
                 page.poll(&mut watch).await;
-            } else if page.leave_light().await {
+            } else if page.leave_light(&mut watch).await {
                 return;
             }
         }
@@ -284,20 +284,25 @@ impl Page {
         self.browser.is_busy() || self.browser.is_visible_managed()
     }
 
-    /// For a tab that an earlier run of the app left light. True once the tab is on the full page.
-    async fn leave_light(&self) -> bool {
+    /// For a tab that an earlier run of the app left light. True once the full page can be read.
+    async fn leave_light(&self, watch: &mut Watch) -> bool {
         if self.browser_in_use() {
             return false;
         }
-        match self.tab().await {
-            Some(tab) if tab.parked => {
-                if self.online().await {
-                    self.full_page(&tab, "the light page is turned off").await;
-                }
-                false
-            }
-            tab => tab.is_some(),
+        let Some(tab) = self.tab().await else {
+            return false;
+        };
+        watch.moved |= tab.parked;
+        if !watch.moved {
+            return true;
         }
+        if !tab.parked && self.read::<Tokens>(TOKENS_EXPRESSION).await.is_some() {
+            return true;
+        }
+        if (tab.parked || watch.unreadable.reload_now()) && self.online().await {
+            self.full_page(&tab, "the light page is turned off").await;
+        }
+        false
     }
 
     async fn poll(&self, watch: &mut Watch) {

@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 10;
+  const VERSION = 11;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
