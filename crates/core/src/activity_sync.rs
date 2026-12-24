@@ -114,7 +114,8 @@ fn lists_mention(mentions: &[MentionActivity], conversation_id: &str, message_id
 impl<R: Remote> SyncEngine<R> {
     /// Whether a tag mentioned in a new channel message has me in it. The message does not say:
     /// Teams adds the mention to the activity feed of the tag's members only. Waits for that entry,
-    /// usually up to 20 seconds and never more than 40. `None` when the feed could not be read.
+    /// usually up to 20 seconds and never more than 40. `None` when the last fetch failed: an entry
+    /// that came after an earlier one may be missing.
     pub async fn tag_mention_reaches_me(
         &self,
         conversation_id: &str,
@@ -128,12 +129,15 @@ impl<R: Remote> SyncEngine<R> {
         }
         let listed =
             |mentions: Vec<MentionActivity>| lists_mention(&mentions, conversation_id, message_id);
-        let first = self.mentions_from_now().await.map(listed);
-        if first == Some(true) {
-            return first;
+        if self.mentions_from_now().await.is_some_and(listed) {
+            return Some(true);
         }
         tokio::time::sleep(TAG_MENTION_LAST_FETCH_AFTER).await;
-        self.mentions_from_now().await.map(listed).or(first)
+        match self.mentions_from_now().await {
+            Some(mentions) => Some(listed(mentions)),
+            // A push can have stored the entry since.
+            None => listed(self.stored_mentions()).then_some(true),
+        }
     }
 
     fn stored_mentions(&self) -> Vec<MentionActivity> {

@@ -384,6 +384,21 @@ fn channel_signals(
     }
 }
 
+/// A channel message that waited before its toast, with the channel's settings as they are now.
+/// `None` once the channel was read up to it.
+pub fn after_waiting(mut incoming: Incoming, store: &Store, sidebar: &Sidebar) -> Option<Incoming> {
+    let read_until = store
+        .channel_read_until(&incoming.conversation_id)
+        .ok()
+        .flatten();
+    if read_until.is_some_and(|read_until| read_until >= incoming.created_at) {
+        return None;
+    }
+    incoming.signals.hidden = channel_hidden(sidebar, &incoming.conversation_id);
+    incoming.signals.notifications = channel_notifications(sidebar, &incoming.conversation_id);
+    Some(incoming)
+}
+
 fn channel_notifications(sidebar: &Sidebar, conversation_id: &str) -> ChannelNotifications {
     sidebar
         .teams
@@ -1178,6 +1193,35 @@ mod tests {
         assert!(signals("channel-in-hidden-team").hidden);
         assert!(signals("channel-hidden").hidden);
         assert!(!signals("channel-shown").hidden);
+    }
+
+    #[test]
+    fn a_channel_message_that_waited_follows_a_read_mark_and_hiding_since() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_teams(&[TeamRecord {
+                id: "team-open".into(),
+                name: "Team".into(),
+            }])
+            .unwrap();
+        store.upsert_channels(&sidebar().teams[0].channels).unwrap();
+        let sent = Utc::now();
+        let waited = collect_one(record("channel-open", "u1", sent, "hi"), &store);
+        let after = |sidebar: &Sidebar| after_waiting(waited.clone(), &store, sidebar);
+        assert_eq!(after(&sidebar()), Some(waited.clone()));
+
+        let mut hidden = sidebar();
+        hidden.teams[0].hidden = true;
+        assert!(after(&hidden).unwrap().signals.hidden);
+
+        store
+            .mark_channels_read_through(sent.timestamp_millis() - 1)
+            .unwrap();
+        assert!(after(&sidebar()).is_some());
+        store
+            .mark_channels_read_through(sent.timestamp_millis() + 1)
+            .unwrap();
+        assert_eq!(after(&sidebar()), None);
     }
 
     #[test]

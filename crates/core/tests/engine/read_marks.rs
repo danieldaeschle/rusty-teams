@@ -387,10 +387,32 @@ async fn a_feed_that_does_not_answer_leaves_a_tag_mention_open_in_time() {
     assert_eq!(waiting.await.unwrap(), None);
     assert!(started.elapsed() <= std::time::Duration::from_secs(41));
 
-    // One answer is enough.
+    // The last fetch decides.
     stall();
     assert_eq!(
         engine.tag_mention_reaches_me(CHANNEL, "post").await,
         Some(false)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_last_fetch_does_not_rule_a_tag_mention_out() {
+    for listed_by_a_push in [false, true] {
+        let fake = Arc::new(Fake::default());
+        let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+        let waiting = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.tag_mention_reaches_me(CHANNEL, "post").await }
+        });
+        // The first fetch found nothing.
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 1);
+        if listed_by_a_push {
+            fake.activity_feed.lock().unwrap().items = vec![tag_mention("post")];
+            engine.refresh_activity().await;
+        }
+        let gate = || Arc::new(tokio::sync::Notify::new());
+        *fake.pause_activity_feed.lock().unwrap() = Some((gate(), gate()));
+        assert_eq!(waiting.await.unwrap(), listed_by_a_push.then_some(true));
+    }
 }
