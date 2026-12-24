@@ -348,6 +348,10 @@ settings:
     show_preview_detail: "Off: only \"New message\""
     team_mentions: "Team @mentions"
   appearance:
+    app_icon: App icon
+    app_icon_detail: Follow the color scheme or choose a fixed icon.
+    app_icon_auto: Match color scheme
+    app_icon_blue: Blue
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"

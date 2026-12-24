@@ -20,6 +20,8 @@ mod linux_tray;
 mod macos_audio_device;
 #[cfg(target_os = "macos")]
 mod macos_badge;
+#[cfg(any(target_os = "macos", test))]
+mod dock_art;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(target_os = "linux")]

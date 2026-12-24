@@ -348,6 +348,10 @@ settings:
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"
   appearance:
+    app_icon: Ikona aplikácie
+    app_icon_detail: Použite farebnú schému alebo vyberte pevnú ikonu.
+    app_icon_auto: Automaticky
+    app_icon_blue: Modrá
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"

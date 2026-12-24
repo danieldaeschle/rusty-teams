@@ -331,7 +331,7 @@ fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
 }
 
 fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &App) -> Dialog {
-    let app_icon = crate::active_appearance::current(cx).app_icon;
+    let app_icon = crate::active_appearance::current(cx).app_icon();
     let name = app_base::app_name();
     let app = [("app", name.as_ref())];
     let accepted = prompt.clone();

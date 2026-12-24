@@ -348,6 +348,10 @@ settings:
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
   appearance:
+    app_icon: Ikona aplikacji
+    app_icon_detail: Dopasuj do schematu kolorów lub wybierz stałą ikonę.
+    app_icon_auto: Automatycznie
+    app_icon_blue: Niebieska
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"

@@ -64,8 +64,8 @@ pub fn set_window_icon(window: &Window, png: &[u8]) {
 }
 
 #[cfg(target_os = "macos")]
-pub fn set_window_icon(_window: &Window, _png: &[u8]) {
-    super::macos_badge::set_unbundled_dock_icon();
+pub fn set_window_icon(_window: &Window, png: &[u8]) {
+    super::macos_badge::set_dock_icon(png);
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

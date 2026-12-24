@@ -191,7 +191,7 @@ impl Splash {
         }
         let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
         let still = cx.reduce_motion();
-        let app_icon = crate::active_appearance::current(cx).app_icon;
+        let app_icon = crate::active_appearance::current(cx).app_icon();
         let (status, running, hint) = match phase {
             Phase::Loading {
                 status,

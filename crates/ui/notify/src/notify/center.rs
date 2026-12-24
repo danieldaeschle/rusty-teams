@@ -220,7 +220,7 @@ impl NotificationCenter {
     ) -> Self {
         let mut settings = settings::load(&app.read(cx).store);
         settings.account = app.read(cx).account_chat_settings().notifications;
-        let app_icon = active_appearance::current(cx).app_icon;
+        let app_icon = active_appearance::current(cx).app_icon();
         let initial_presence = tray_presence_from(&app.read(cx), false);
         let (waker, mut wakes) = wake::channel();
         let tray = if app.read(cx).mode.demo || !settings.show_in_tray {
@@ -231,7 +231,7 @@ impl NotificationCenter {
         let last_tray_presence = tray.as_ref().map(|_| initial_presence);
         platform::set_window_icon(window, app_icon.png());
         let appearance_observation = cx.observe_global::<ActiveAppearance>(|this, cx| {
-            this.apply_app_icon(active_appearance::current(cx).app_icon, cx)
+            this.apply_app_icon(active_appearance::current(cx).app_icon(), cx)
         });
         let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
             // Locale changes the presence title; force a tray sync.
@@ -2371,6 +2371,10 @@ impl NotificationCenter {
             return;
         }
         self.app_icon = icon;
+        #[cfg(target_os = "linux")]
+        if !self.demo_mode {
+            active_appearance::show_app_icon_on_desktop(cx);
+        }
         let mention = !self.unread_mentions.is_empty();
         if let Some(tray) = &mut self.tray {
             tray.set_app_icon(icon.png(), mention);

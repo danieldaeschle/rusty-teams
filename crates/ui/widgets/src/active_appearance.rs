@@ -139,6 +139,18 @@ pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut Ap
     restyle(cx);
 }
 
+pub fn set_app_icon(icon: Option<appearance::AppIcon>, store: &Store, cx: &mut App) {
+    store_settings(
+        AppearanceSettings {
+            icon_override: icon,
+            ..current(cx)
+        },
+        store,
+        cx,
+    );
+    cx.refresh_windows();
+}
+
 pub fn set_font(choice: FontChoice, store: &Store, cx: &mut App) {
     let settings = AppearanceSettings {
         font: choice,
@@ -172,7 +184,7 @@ pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
 /// The dock and app grid show the `.desktop` icon; it follows the chosen app icon.
 #[cfg(target_os = "linux")]
 pub fn show_app_icon_on_desktop(cx: &App) {
-    let icon = current(cx).app_icon;
+    let icon = current(cx).app_icon();
     app_base::linux_desktop::show_app_icon(icon.png(), icon == appearance::AppIcon::default());
 }
 

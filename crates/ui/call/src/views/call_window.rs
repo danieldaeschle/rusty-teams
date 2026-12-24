@@ -257,7 +257,7 @@ fn title_bar(
     title: String,
     cx: &App,
 ) -> impl IntoElement {
-    let app_icon = crate::active_appearance::current(cx).app_icon;
+    let app_icon = crate::active_appearance::current(cx).app_icon();
     TitleBar::new()
         .h(px(TITLE_BAR_HEIGHT))
         .border_b_0()

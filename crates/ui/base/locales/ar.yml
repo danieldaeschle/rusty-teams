@@ -348,6 +348,10 @@ settings:
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"
   appearance:
+    app_icon: أيقونة التطبيق
+    app_icon_detail: اتبع نظام الألوان أو اختر أيقونة ثابتة.
+    app_icon_auto: تلقائي
+    app_icon_blue: أزرق
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"

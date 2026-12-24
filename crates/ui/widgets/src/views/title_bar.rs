@@ -66,6 +66,42 @@ pub fn app_icon_image(app_icon: AppIcon) -> Arc<Image> {
         .clone()
 }
 
+/// Only the automatic choice in Settings shows both colors. Desktop icons
+/// always use one of the original images.
+pub fn app_icon_preview(choice: Option<AppIcon>) -> Arc<Image> {
+    if let Some(icon) = choice {
+        return app_icon_image(icon);
+    }
+    static SPLIT: OnceLock<Arc<Image>> = OnceLock::new();
+    SPLIT
+        .get_or_init(|| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            split_icon_preview()
+                .write_to(&mut bytes, ::image::ImageFormat::Png)
+                .expect("encode app icon preview");
+            Arc::new(Image::from_bytes(ImageFormat::Png, bytes.into_inner()))
+        })
+        .clone()
+}
+
+fn split_icon_preview() -> ::image::RgbaImage {
+    let decode = |icon: AppIcon| {
+        ::image::load_from_memory(icon.png())
+            .expect("bundled app icon")
+            .into_rgba8()
+    };
+    let mut preview = decode(AppIcon::RustyTeams);
+    let blue = decode(AppIcon::Blue);
+    let (width, height) = preview.dimensions();
+    assert_eq!(blue.dimensions(), (width, height));
+    for (x, y, pixel) in preview.enumerate_pixels_mut() {
+        if x + y >= width {
+            *pixel = blue[(x, y)];
+        }
+    }
+    preview
+}
+
 fn mode_pill(label: String) -> Div {
     title_pill(label, theme::amber()).debug_selector(|| "shell/title-bar/mode-pill".into())
 }
@@ -473,6 +509,23 @@ impl RenderOnce for TitleBarRow {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_icon_preview_splits_the_originals_diagonally() {
+        use super::AppIcon;
+        let preview = super::split_icon_preview();
+        let size = preview.width();
+        assert_eq!(size, preview.height());
+        for (icon, offset) in [
+            (AppIcon::RustyTeams, size / 4),
+            (AppIcon::Blue, 3 * size / 4),
+        ] {
+            let source = ::image::load_from_memory(icon.png()).unwrap().into_rgba8();
+            for point in [(offset, size / 2), (size / 2, offset)] {
+                assert_eq!(preview[point], source[point]);
+            }
+        }
+    }
+
     use crate::i18n::tr;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;

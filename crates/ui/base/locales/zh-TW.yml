@@ -348,6 +348,10 @@ settings:
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
   appearance:
+    app_icon: 應用程式圖示
+    app_icon_detail: 跟隨配色方式或選擇固定圖示。
+    app_icon_auto: 跟隨配色方式
+    app_icon_blue: 藍色
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"

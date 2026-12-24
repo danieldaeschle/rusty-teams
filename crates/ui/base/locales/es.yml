@@ -241,6 +241,10 @@ settings:
     teams_channels: Teams y canales
     show_preview: Mostrar vista previa del mensaje
   appearance:
+    app_icon: Icono de la aplicación
+    app_icon_detail: Usa la combinación de colores o elige un icono fijo.
+    app_icon_auto: Automático
+    app_icon_blue: Azul
     color_scheme: Esquema de colores
     color_scheme_detail: Los colores de Rusty Teams
     theme: Tema

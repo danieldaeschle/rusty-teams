@@ -348,6 +348,10 @@ settings:
     show_preview_detail: "Désactivé : seulement « Nouveau message »"
     team_mentions: "@mentions d'équipe"
   appearance:
+    app_icon: Icône de l’application
+    app_icon_detail: Suivez les couleurs du thème ou choisissez une icône fixe.
+    app_icon_auto: Automatique
+    app_icon_blue: Bleu
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
