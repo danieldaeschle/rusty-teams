@@ -364,13 +364,22 @@ pub fn assign_series(rows: &mut [Row]) {
 
 /// A message being sent opens a new day itself. Otherwise the line would only come with the copy
 /// from the server and push the chat up a second time.
-pub fn open_day(rows: &[Row], sending: &mut MessageRow, context: &RowContext) {
-    let day_of = |row: &MessageRow| context.offset.at(row.created_at).date_naive();
-    let last_day = rows.iter().flat_map(Row::messages).map(day_of).max();
-    let day = day_of(sending);
+/// `last_day` is the latest day above it, from `latest_day`, and is moved on for the next one.
+pub fn open_day(last_day: &mut Option<NaiveDate>, sending: &mut MessageRow, context: &RowContext) {
+    let day = day_of(sending, context);
     if last_day.is_none_or(|last_day| last_day < day) {
         sending.day_header = Some(format::day_label(day, context.today));
+        *last_day = Some(day);
     }
+}
+
+pub fn latest_day(rows: &[Row], context: &RowContext) -> Option<NaiveDate> {
+    let messages = rows.iter().flat_map(Row::messages);
+    messages.map(|row| day_of(row, context)).max()
+}
+
+fn day_of(row: &MessageRow, context: &RowContext) -> NaiveDate {
+    context.offset.at(row.created_at).date_naive()
 }
 
 impl Row {
@@ -2076,7 +2085,7 @@ mod tests {
             let mut sending = message_row(&sent, &context());
             sending.day_header = None;
             let mut rows = flat_rows(&before, &context(), false);
-            open_day(&rows, &mut sending, &context());
+            open_day(&mut latest_day(&rows, &context()), &mut sending, &context());
             rows.push(Row::Message(Box::new(sending)));
             let delivered = [before, vec![sent]].concat();
             let delivered = flat_rows(&delivered, &context(), false);
@@ -2089,7 +2098,7 @@ mod tests {
         let rows = flat_rows(&[record("a", None, 9, 7)], &context(), false);
         let mut failed = message_row(&record("b", None, 9, 6), &context());
         failed.day_header = None;
-        open_day(&rows, &mut failed, &context());
+        open_day(&mut latest_day(&rows, &context()), &mut failed, &context());
         assert_eq!(failed.day_header, None);
     }
 
@@ -2100,7 +2109,7 @@ mod tests {
         rows.push(Row::Message(Box::new(message_row(&failed, &context()))));
         let mut sending = message_row(&record("c", None, 10, 7), &context());
         sending.day_header = None;
-        open_day(&rows, &mut sending, &context());
+        open_day(&mut latest_day(&rows, &context()), &mut sending, &context());
         assert_eq!(sending.day_header, None);
     }
 
