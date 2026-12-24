@@ -5881,6 +5881,40 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_progress_of_a_sync_moves_nothing_in_the_chat_list(cx: &mut TestAppContext) {
+        use crate::views::sidebar::sync_line::{SYNC_LINE_TAG, SYNC_NOTE_TAG};
+        const ROW: &str = "demo-chat-mara";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        collect(&mut visual, None);
+        let row = |visual: &mut VisualTestContext| {
+            let selector: &'static str =
+                Box::leak(crate::views::sidebar::chat_row_selector(ROW).into_boxed_str());
+            visual.debug_bounds(selector).expect("row")
+        };
+        let before = row(&mut visual);
+        let mut report = |visual: &mut VisualTestContext, progress| {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.apply(crate::backend::BackendEvent::SyncProgress(progress), cx)
+                })
+            });
+        };
+        let progress = crate::backend::SyncProgress { done: 3, total: 8 };
+        report(&mut visual, Some(progress));
+        collect(&mut visual, Some(SYNC_LINE_TAG));
+        assert!(visual.debug_bounds(SYNC_NOTE_TAG).is_some());
+        assert_eq!(row(&mut visual), before);
+
+        report(&mut visual, None);
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_secs(1));
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(SYNC_LINE_TAG).is_none());
+        assert_eq!(row(&mut visual), before);
+    }
+
+    #[gpui_kit::test]
     fn a_running_group_call_puts_join_in_place_of_meet_now(cx: &mut TestAppContext) {
         use crate::views::call_controls::{HEADER_CALL_TAG, HEADER_JOIN_CALL_TAG};
         const CHAT: &str = "demo-chat-muted-lunch";

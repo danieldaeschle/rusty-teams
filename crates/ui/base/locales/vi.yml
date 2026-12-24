@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: "Xóa địa điểm làm việc"
   build: "Bản dựng %{build_id}"
 sidebar:
+  syncing: "Đang đồng bộ %{done}/%{total}"
   pinned: "Đã ghim"
   quick_views: "Xem nhanh"
   teams: "Nhóm"

@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: Cancella sede di lavoro
   build: "Build %{build_id}"
 sidebar:
+  syncing: "Sincronizzazione %{done} di %{total}"
   pinned: Fissati
   quick_views: Visualizzazioni rapide
   teams: Team

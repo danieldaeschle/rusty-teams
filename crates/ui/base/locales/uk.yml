@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: Очистити робоче місце
   build: "Збірка %{build_id}"
 sidebar:
+  syncing: "Синхронізація %{done} з %{total}"
   pinned: Закріплені
   quick_views: Швидкий перегляд
   teams: Команди

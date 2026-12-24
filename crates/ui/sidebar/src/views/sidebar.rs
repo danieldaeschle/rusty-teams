@@ -28,7 +28,8 @@ use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::section_icon::section_icon_picture;
 use super::shortcuts::{COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label};
 use super::widgets::{
-    count_badge, icon, menu_hint_row, menu_icon, page_header, symbol, unread_marker,
+    count_badge, icon, menu_hint_row, menu_icon, page_header, page_header_with_note, symbol,
+    unread_marker,
 };
 use crate::agents::AgentsPanel;
 use crate::app_state::{AppEvent, AppState, QuickView, Selection};
@@ -57,6 +58,9 @@ use gpui_kit::component::input::InputState;
 pub(crate) mod channel_filter_bar;
 mod chat_drop;
 pub mod chat_filter_bar;
+pub mod sync_line;
+
+use sync_line::SyncDisplay;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
@@ -586,6 +590,7 @@ pub struct SidebarView {
     filter_subscription: Option<Subscription>,
     last_views: LastViews,
     chat_drop: Option<chat_drop::ChatDropSpot>,
+    sync: SyncDisplay,
     _activity_observation: Subscription,
     _subscription: Subscription,
     _agent_observation: Option<Subscription>,
@@ -657,6 +662,9 @@ impl SidebarView {
             {
                 this.open_tab(SidebarTab::Chats, cx);
             }
+            if matches!(event, AppEvent::SyncProgress) {
+                this.follow_sync(cx);
+            }
             if matches!(event, AppEvent::Selection) {
                 if let Some(selection) = &state.read(cx).selection {
                     this.last_views.remember(selection);
@@ -725,6 +733,7 @@ impl SidebarView {
                 cx.notify();
             }
         });
+        let sync_progress = state.read(cx).sync_progress;
         SidebarView {
             state,
             tab,
@@ -749,6 +758,10 @@ impl SidebarView {
             filter_subscription: None,
             last_views: LastViews::default(),
             chat_drop: None,
+            sync: SyncDisplay {
+                shown: sync_progress,
+                fading: None,
+            },
             _activity_observation: activity_observation,
             _subscription: subscription,
             _agent_observation: agent_observation,
@@ -2811,12 +2824,14 @@ impl Render for SidebarView {
             },
             SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
         };
+        let (sync_note, sync_line) = self.sync_parts(cx).unzip();
         let header = match self.tab {
             SidebarTab::Chats => Some(
                 v_flex()
+                    .relative()
                     .flex_none()
                     .child(
-                        page_header(&self.tab.title())
+                        page_header_with_note(&self.tab.title(), sync_note)
                             .child(self.chat_list_menu_button(cx))
                             .child(self.filter_toggle_button(cx))
                             .child(
@@ -2826,7 +2841,8 @@ impl Render for SidebarView {
                                     .child(self.new_items_button(cx)),
                             ),
                     )
-                    .child(self.filter_bar(cx)),
+                    .child(self.filter_bar(cx))
+                    .children(sync_line),
             ),
             SidebarTab::Channels => Some(
                 v_flex()

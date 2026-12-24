@@ -104,6 +104,19 @@ enum Resync {
     Full,
 }
 
+/// How many chats a sync has read of those it reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+impl SyncProgress {
+    pub fn share(self) -> f32 {
+        self.done.min(self.total) as f32 / self.total.max(1) as f32
+    }
+}
+
 pub enum BackendEvent {
     Connection(ConnectionState),
     BrowserSignIn(BrowserSignInState),
@@ -125,6 +138,8 @@ pub enum BackendEvent {
         at: DateTime<Utc>,
         full: bool,
     },
+    /// `None` when the sync is over, also after an error or a stop.
+    SyncProgress(Option<SyncProgress>),
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
     /// Opens the account's guest orgs on the home org's session.
@@ -180,6 +195,7 @@ impl BackendEvent {
             BackendEvent::Live(_) => "Live".into(),
             BackendEvent::Typing(_) => "Typing".into(),
             BackendEvent::Synced { .. } => "Synced".into(),
+            BackendEvent::SyncProgress(_) => "SyncProgress".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::Opener(_) => "Opener".into(),

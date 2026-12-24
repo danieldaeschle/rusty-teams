@@ -24,7 +24,7 @@ use teams_core::native::{
 use teams_core::{CoreEvent, chat_record, message_record};
 
 use crate::account_context::{AccountContext, TeamsContext};
-use crate::backend::{BackendEvent, ConnectionState, EventSender};
+use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
@@ -1343,6 +1343,47 @@ fn set_chats_to_read(store: &Store, chat_ids: &HashSet<String>) {
     }
 }
 
+/// Shorter syncs say nothing.
+const PROGRESS_AFTER: Duration = Duration::from_secs(1);
+
+/// Tells the chat list how far a longer sync is. Dropping it ends the display, so a sync that
+/// fails or is stopped leaves nothing behind.
+struct ProgressReport {
+    events: EventSender,
+    started: Instant,
+    progress: SyncProgress,
+    shown: bool,
+}
+
+impl ProgressReport {
+    fn new(events: EventSender, total: usize) -> Self {
+        ProgressReport {
+            events,
+            started: Instant::now(),
+            progress: SyncProgress { done: 0, total },
+            shown: false,
+        }
+    }
+
+    fn read_one(&mut self) {
+        self.progress.done += 1;
+        if self.progress.total > 1 && self.started.elapsed() >= PROGRESS_AFTER {
+            self.shown = true;
+            let _ = self
+                .events
+                .send(BackendEvent::SyncProgress(Some(self.progress)));
+        }
+    }
+}
+
+impl Drop for ProgressReport {
+    fn drop(&mut self) {
+        if self.shown {
+            let _ = self.events.send(BackendEvent::SyncProgress(None));
+        }
+    }
+}
+
 /// Fetches and stores messages for the chats named by `refresh`. Returns the chats that were read,
 /// and those the server refuses for good.
 async fn fetch_changed_messages(
@@ -1359,12 +1400,14 @@ async fn fetch_changed_messages(
         .filter(|chat| refresh.contains(&chat.id))
         .collect();
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
-    let wanted = wanted.into_iter().map(|chat| chat.id.clone()).collect();
+    let wanted: Vec<String> = wanted.into_iter().map(|chat| chat.id.clone()).collect();
+    let mut progress = ProgressReport::new(events.clone(), wanted.len());
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
         let page = fetch_messages_page(lane, &chat_id, None).await;
         (chat_id, page)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
+        progress.read_one();
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
@@ -2492,6 +2535,28 @@ mod tests {
             chatsvc::personal::mri_for_user_id("listed.skype.name"),
             "8:listed.skype.name"
         );
+    }
+
+    #[test]
+    fn only_a_longer_sync_shows_its_progress_and_it_always_ends() {
+        let shown = |started: Duration, total: usize| {
+            let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            let mut report = ProgressReport::new(events, total);
+            report.started = Instant::now() - started;
+            report.read_one();
+            drop(report);
+            std::iter::from_fn(|| receiver.try_recv().ok())
+                .map(|event| match event {
+                    BackendEvent::SyncProgress(progress) => {
+                        progress.map(|progress| (progress.done, progress.total))
+                    }
+                    _ => panic!("another event"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(Duration::ZERO, 8), []);
+        assert_eq!(shown(PROGRESS_AFTER, 1), []);
+        assert_eq!(shown(PROGRESS_AFTER, 8), [Some((1, 8)), None]);
     }
 
     #[tokio::test]

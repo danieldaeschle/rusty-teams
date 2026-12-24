@@ -1502,6 +1502,7 @@ status_menu:
   clear_work_location: Çalışma konumunu temizle
   build: Derleme %{build_id}
 sidebar:
+  syncing: "Eşitleniyor: %{done} / %{total}"
   pinned: Sabitlenmiş
   quick_views: Hızlı görünümler
   teams: Ekipler
