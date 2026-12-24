@@ -2347,6 +2347,7 @@ state:
     title_missed: "부재 중 통화"
     title_call_started: "통화 시작됨"
     title_call_ended: "통화 종료"
+    recap_call_with: "%{name}님과의 통화"
     title_meeting_started: "모임 시작됨"
     title_meeting_ended: "모임 종료됨"
     title_recording_started: "녹화 시작됨"

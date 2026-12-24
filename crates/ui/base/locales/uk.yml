@@ -2347,6 +2347,7 @@ state:
     title_missed: "Пропущений виклик"
     title_call_started: "Виклик розпочато"
     title_call_ended: "Виклик завершено"
+    recap_call_with: "Виклик: %{name}"
     title_meeting_started: "Нараду розпочато"
     title_meeting_ended: "Нараду завершено"
     title_recording_started: "Запис розпочато"

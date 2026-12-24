@@ -2347,6 +2347,7 @@ state:
     title_missed: "未接來電"
     title_call_started: "通話已開始"
     title_call_ended: "通話已結束"
+    recap_call_with: "與 %{name} 的通話"
     title_meeting_started: "會議已開始"
     title_meeting_ended: "會議已結束"
     title_recording_started: "已開始錄製"

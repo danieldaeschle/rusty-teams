@@ -2347,6 +2347,7 @@ state:
     title_missed: "Zmeškaný hovor"
     title_call_started: "Hovor sa začal"
     title_call_ended: "Hovor sa skončil"
+    recap_call_with: "Hovor: %{name}"
     title_meeting_started: "Schôdza sa začala"
     title_meeting_ended: "Schôdza sa skončila"
     title_recording_started: "Nahrávanie sa začalo"

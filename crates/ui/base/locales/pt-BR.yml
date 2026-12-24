@@ -2347,6 +2347,7 @@ state:
     title_missed: "Chamada perdida"
     title_call_started: "Chamada iniciada"
     title_call_ended: "Chamada encerrada"
+    recap_call_with: "Chamada com %{name}"
     title_meeting_started: "Reunião iniciada"
     title_meeting_ended: "Reunião encerrada"
     title_recording_started: "A gravação foi iniciada"

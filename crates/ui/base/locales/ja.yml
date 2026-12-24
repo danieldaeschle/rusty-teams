@@ -2120,6 +2120,7 @@ state:
     title_missed: "不在着信"
     title_call_started: "通話が開始されました"
     title_call_ended: "通話が終了しました"
+    recap_call_with: "%{name} との通話"
     title_meeting_started: "会議が開始されました"
     title_meeting_ended: "会議が終了しました"
     title_recording_started: "レコーディングを開始しました"

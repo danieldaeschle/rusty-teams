@@ -2347,6 +2347,7 @@ state:
     title_missed: "Cuộc gọi nhỡ"
     title_call_started: "Cuộc gọi đã bắt đầu"
     title_call_ended: "Cuộc gọi đã kết thúc"
+    recap_call_with: "Cuộc gọi với %{name}"
     title_meeting_started: "Cuộc họp đã bắt đầu"
     title_meeting_ended: "Cuộc họp đã kết thúc"
     title_recording_started: "Đã bắt đầu ghi"

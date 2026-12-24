@@ -2347,6 +2347,7 @@ state:
     title_missed: Cevapsız arama
     title_call_started: Arama başladı
     title_call_ended: Arama sona erdi
+    recap_call_with: "%{name} ile arama"
     title_meeting_started: Toplantı başladı
     title_meeting_ended: Toplantı sona erdi
     title_recording_started: Kayıt başladı

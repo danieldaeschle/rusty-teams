@@ -2347,6 +2347,7 @@ state:
     title_missed: "مكالمة فائتة"
     title_call_started: "بدأت المكالمة"
     title_call_ended: "انتهت المكالمة"
+    recap_call_with: "مكالمة مع %{name}"
     title_meeting_started: "بدأ الاجتماع"
     title_meeting_ended: "انتهى الاجتماع"
     title_recording_started: "بدأ التسجيل"

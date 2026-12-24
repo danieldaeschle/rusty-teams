@@ -2347,6 +2347,7 @@ state:
     title_missed: "Verpasster Anruf"
     title_call_started: "Anruf gestartet"
     title_call_ended: "Anruf beendet"
+    recap_call_with: "Anruf mit %{name}"
     title_meeting_started: "Besprechung gestartet"
     title_meeting_ended: "Besprechung beendet"
     title_recording_started: "Die Aufzeichnung wurde gestartet"

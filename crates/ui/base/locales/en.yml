@@ -2347,6 +2347,7 @@ state:
     title_missed: "Missed call"
     title_call_started: "Call started"
     title_call_ended: "Call ended"
+    recap_call_with: "Call with %{name}"
     title_meeting_started: "Meeting started"
     title_meeting_ended: "Meeting ended"
     title_recording_started: "Recording has started"

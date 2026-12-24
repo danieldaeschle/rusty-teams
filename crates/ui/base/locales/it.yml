@@ -2347,6 +2347,7 @@ state:
     title_missed: Chiamata persa
     title_call_started: Chiamata avviata
     title_call_ended: Chiamata terminata
+    recap_call_with: "Chiamata con %{name}"
     title_meeting_started: Riunione iniziata
     title_meeting_ended: Riunione terminata
     title_recording_started: La registrazione è iniziata

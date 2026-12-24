@@ -2347,6 +2347,7 @@ state:
     title_missed: "Nieodebrane połączenie"
     title_call_started: "Połączenie rozpoczęte"
     title_call_ended: "Połączenie zakończone"
+    recap_call_with: "Połączenie: %{name}"
     title_meeting_started: "Spotkanie rozpoczęte"
     title_meeting_ended: "Spotkanie zakończone"
     title_recording_started: "Nagrywanie zostało rozpoczęte"
