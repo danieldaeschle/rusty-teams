@@ -974,8 +974,10 @@ impl LocalVideo {
             Err(error) if error.error_type == RtcErrorType::InvalidState => false,
             Err(error) => return Err(Error::Webrtc(error.to_string())),
         };
+        // A paused share whose pause was refused gets its track with the parameters.
+        let track = (configured || active).then(|| MediaStreamTrack::Video(track.clone()));
         sender
-            .set_track(Some(MediaStreamTrack::Video(track.clone())))
+            .set_track(track)
             .map_err(|error| Error::Webrtc(error.to_string()))?;
         if let Err(error) = Self::ensure_send_direction(transceiver) {
             let _ = sender.set_track(None);
@@ -1004,11 +1006,18 @@ impl LocalVideo {
             Some(!paused),
         );
         if let Err(error) = set {
-            // Applied after the next offer, like the other parameters of the share.
             self.share_parameters_pending = true;
+            // Applied after the next offer, like the other parameters of the share. Until then
+            // only a line without the track sends nothing.
+            if paused {
+                let _ = share.sender().set_track(None);
+            } else {
+                self.attach_screen(&share.sender())?;
+            }
             return Err(error);
         }
         if !paused {
+            self.attach_screen(&share.sender())?;
             // Every layer is on now, so the limits have to go on again.
             if let Some(requested) = self.screen.requested.as_mut() {
                 requested.applied_for = None;
@@ -1035,16 +1044,28 @@ impl LocalVideo {
             return Ok(());
         };
         if self.share_live() {
-            Self::apply_share_parameters(
+            let set = Self::apply_share_parameters(
                 &share.sender(),
                 self.effective_share_fps_limit(),
                 Some(!self.share_paused),
-            )?;
+            );
+            if set.is_err() && self.share_paused {
+                let _ = share.sender().set_track(None);
+            }
+            set?;
+            self.attach_screen(&share.sender())?;
         } else {
             Self::set_active(&share.sender(), false)?;
         }
         self.share_parameters_pending = false;
         Ok(())
+    }
+
+    /// Puts the screen back on a line that a refused pause took it from.
+    fn attach_screen(&self, sender: &RtpSender) -> Result<()> {
+        sender
+            .set_track(Some(MediaStreamTrack::Video(self.screen.track.clone())))
+            .map_err(|error| Error::Webrtc(error.to_string()))
     }
 
     fn begin_sending(

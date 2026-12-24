@@ -29,6 +29,8 @@ struct MeetingTab {
     lost_md_from: Option<u64>,
     /// The new description link in the response to a media answer.
     answer_md_link: Option<&'static str>,
+    /// Our offers for the running peer never get a response. The final hangup waits for one.
+    stuck_offers: bool,
 }
 
 impl Transport for MeetingTab {
@@ -42,6 +44,7 @@ impl Transport for MeetingTab {
         let gated_md = self.gated_md.clone();
         let lost_md_from = self.lost_md_from;
         let answer_md_link = self.answer_md_link;
+        let stuck_offers = self.stuck_offers;
         Box::pin(async move {
             let TabChannel {
                 control,
@@ -50,12 +53,17 @@ impl Transport for MeetingTab {
             } = TabChannel::new(false);
             tokio::spawn(async move {
                 let mut snapshots = 0;
+                let mut stuck = Vec::new();
                 while let Some(command) = commands.recv().await {
                     let script = command.params["expression"]
                         .as_str()
                         .unwrap_or_default()
                         .to_owned();
                     requests.lock().unwrap().push(script.clone());
+                    if stuck_offers && script.contains(OFFER) {
+                        stuck.push(command);
+                        continue;
+                    }
                     let request_id = update_md_bodies(std::slice::from_ref(&script))
                         .first()
                         .and_then(|body| {
@@ -1107,11 +1115,21 @@ async fn run_meeting_share_scenario_with_tab(
             &requests,
         ) {
             finished = true;
-            let _ = commands.send(CallCommand::Hangup);
+            if tab.stuck_offers {
+                let (commands, requests) = (commands.clone(), requests.clone());
+                tokio::spawn(async move {
+                    while !requests.lock().unwrap().iter().any(|r| r.contains(OFFER)) {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    let _ = commands.send(CallCommand::Hangup);
+                });
+            } else {
+                let _ = commands.send(CallCommand::Hangup);
+            }
         }
     };
     let result = timeout(
-        Duration::from_secs(60),
+        Duration::from_secs(if tab.stuck_offers { 20 } else { 60 }),
         drive(
             &engine.inner,
             &options,
@@ -2534,6 +2552,22 @@ fn make_direct(s: &mut setup::DriveState) {
     s.negotiator.answered_incoming(false);
     s.media_links
         .insert("mediaRenegotiation".into(), OFFER.into());
+}
+
+/// The hangup comes while the request of the hold runs, which never finishes.
+#[tokio::test]
+async fn a_hangup_does_not_wait_for_the_hold_request() {
+    let tab = MeetingTab {
+        stuck_offers: true,
+        ..Default::default()
+    };
+    run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, _, _| {
+        make_direct(s);
+        commands.send(CallCommand::Hold(true)).unwrap();
+        // The scenario hangs up once the request is out.
+        true
+    })
+    .await;
 }
 
 /// An unanswered hold would keep the ICE restart from running until the call ends.

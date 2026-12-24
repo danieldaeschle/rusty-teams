@@ -673,8 +673,8 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
-            (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
-                .then_some(CancellableOffer::MeetingHold(control)),
+            matches!(resend.change, Change::Hold { .. } | Change::Resume)
+                .then(|| hold_offer(s.is_meeting, control)),
         )
         .await
         {

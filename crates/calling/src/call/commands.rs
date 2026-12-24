@@ -247,8 +247,7 @@ async fn offer_hold(
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        s.is_meeting
-            .then_some(CancellableOffer::MeetingHold(control)),
+        Some(hold_offer(s.is_meeting, control)),
     )
     .await
     {
@@ -329,7 +328,7 @@ pub(super) async fn try_offer_share_stop(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
-            recovery_control.map(CancellableOffer::ShareStopRecovery),
+            recovery_control.map(CancellableOffer::UntilHangup),
         )
     })
     .await?;

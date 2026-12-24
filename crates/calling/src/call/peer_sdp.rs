@@ -829,8 +829,9 @@ pub(super) fn peer_transceiver(peer: &PeerConnection, mid: &str) -> Option<RtpTr
 }
 
 pub(super) enum CancellableOffer<'a> {
+    /// Also sent with the retries of a meeting offer.
     MeetingHold(&'a mut CallControl),
-    ShareStopRecovery(&'a mut CallControl),
+    UntilHangup(&'a mut CallControl),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -909,6 +910,15 @@ pub(super) async fn offer_same_peer(
     Ok((text, signaled, reply_tags))
 }
 
+/// A hangup does not wait for the request of a hold or resume.
+pub(super) fn hold_offer(is_meeting: bool, control: &mut CallControl) -> CancellableOffer<'_> {
+    if is_meeting {
+        CancellableOffer::MeetingHold(control)
+    } else {
+        CancellableOffer::UntilHangup(control)
+    }
+}
+
 async fn dispatch_offer(
     peer: &PeerConnection,
     negotiator: &mut MediaNegotiator,
@@ -918,12 +928,12 @@ async fn dispatch_offer(
     // The answer deadline starts after the POST. Both terminal commands
     // must interrupt it and roll back just like a failed dispatch.
     let posted = match control {
-        Some(
-            CancellableOffer::MeetingHold(control) | CancellableOffer::ShareStopRecovery(control),
-        ) => control
-            .until_meeting_terminal(post)
-            .await
-            .and_then(|result| result),
+        Some(CancellableOffer::MeetingHold(control) | CancellableOffer::UntilHangup(control)) => {
+            control
+                .until_meeting_terminal(post)
+                .await
+                .and_then(|result| result)
+        }
         None => post.await,
     };
     if posted.is_err() {
@@ -2407,7 +2417,7 @@ mod re_offer_tests {
                 dispatch_offer(
                     &call.peer,
                     &mut negotiator,
-                    Some(CancellableOffer::ShareStopRecovery(&mut control)),
+                    Some(CancellableOffer::UntilHangup(&mut control)),
                     stalled,
                 ),
             )
@@ -2431,6 +2441,28 @@ mod re_offer_tests {
         assert!(!sender.parameters().encodings[0].active);
         assert!(call.local_video.apply_pending_share_parameters().is_err());
         call
+    }
+
+    #[tokio::test]
+    async fn a_refused_pause_takes_the_screen_off_until_the_share_continues() {
+        let mut call = restarted_share_with_locked_sender().await;
+        let sender = call.local_video.share_line().unwrap().sender();
+        assert!(sender.track().is_some());
+        assert!(call.local_video.set_share_paused(true).is_err());
+        assert!(sender.track().is_none(), "nothing to send");
+
+        assert!(call.local_video.set_share_paused(false).is_err());
+        assert!(sender.track().is_some());
+
+        // Accepted with the next offer, still paused: the line is off, the screen back on it.
+        assert!(call.local_video.set_share_paused(true).is_err());
+        let (browser, signaled) = call.share().await;
+        assert!(sender.track().is_some());
+        assert!(!sender.parameters().encodings[0].active);
+        call.accept(&browser, &signaled).await;
+        assert!(call.local_video.set_share_paused(false).unwrap());
+        call.assert_sharing("continued");
+        call.peer.close();
     }
 
     #[tokio::test]
