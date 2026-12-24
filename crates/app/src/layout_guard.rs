@@ -5813,6 +5813,38 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_running_group_call_puts_join_in_place_of_meet_now(cx: &mut TestAppContext) {
+        use crate::views::call_controls::{HEADER_CALL_TAG, HEADER_JOIN_CALL_TAG};
+        const CHAT: &str = "demo-chat-muted-lunch";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for width in [1280., 760.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            let live = visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.select(Selection::Chat(CHAT.to_owned()), cx);
+                    state.live_meetings[CHAT].clone()
+                })
+            });
+            for (call, shown, hidden) in [
+                (Some(live.clone()), HEADER_JOIN_CALL_TAG, HEADER_CALL_TAG),
+                (None, HEADER_CALL_TAG, HEADER_JOIN_CALL_TAG),
+                (Some(live), HEADER_JOIN_CALL_TAG, HEADER_CALL_TAG),
+            ] {
+                visual.update(|_, cx| {
+                    app.update(cx, |state, cx| {
+                        state.apply_live_meeting(CHAT.to_owned(), call, cx)
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                let button = visual.debug_bounds(shown).unwrap();
+                assert!(button.right() <= px(width), "at {width}");
+                assert!(visual.debug_bounds(hidden).is_none(), "at {width}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
     fn the_join_button_becomes_back_to_meeting_after_joining(cx: &mut TestAppContext) {
         use crate::views::call_controls::{HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG};
         const JOINED: &str = "demo-chat-meeting-standup";

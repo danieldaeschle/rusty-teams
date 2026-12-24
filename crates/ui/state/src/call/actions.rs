@@ -46,6 +46,7 @@ const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega
 const MEETING_KIND: &str = "meeting";
 const GROUP_CHAT_KIND: &str = "group";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
+const DEMO_GROUP_CALL: &str = "demo-chat-muted-lunch";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
 const DEMO_LIVE_MINUTES: i64 = 60;
@@ -2202,7 +2203,12 @@ impl AppState {
 
     pub fn demo_live_meetings(&mut self) {
         const CHANNEL: &str = "demo-channel-1-1";
-        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING, CHANNEL] {
+        for conversation_id in [
+            "demo-chat-meeting-standup",
+            DEMO_LOBBY_MEETING,
+            DEMO_GROUP_CALL,
+            CHANNEL,
+        ] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
@@ -2348,6 +2354,9 @@ impl AppState {
                         .and_then(|old| old.started_at)
                         .or_else(|| Some(now_unix()));
                 }
+                let people = meeting.attendance.people.iter();
+                let user_ids = people.filter_map(|person| person.user_id.clone()).collect();
+                self.request_avatars(user_ids, cx);
                 self.live_meetings
                     .insert(conversation_id.clone(), meeting.clone())
                     != Some(meeting)

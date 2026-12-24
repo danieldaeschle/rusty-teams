@@ -8,6 +8,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::avatar::person_avatar;
 use super::shortcuts::{StartAudioCall, StartVideoCall};
 use super::widgets::{icon, menu_icon};
 use crate::app_state::{AppState, Selection};
@@ -18,10 +19,14 @@ use crate::theme;
 const BUTTON_SIZE: f32 = 30.;
 const GLYPH_SIZE: f32 = 16.;
 const JOIN_HEIGHT: f32 = 30.;
+const OUTLINE: f32 = 1.5;
+const JOIN_AVATAR: f32 = 20.;
+const JOIN_AVATARS: usize = 2;
 const CHEVRON_WIDTH: f32 = 18.;
 const CHEVRON_GLYPH: f32 = 12.;
 pub const HEADER_CALL_TAG: &str = "header-call";
 pub const HEADER_CALL_OPTIONS_TAG: &str = "header-call-options";
+pub const HEADER_JOIN_CALL_TAG: &str = "header-join-call";
 pub const HEADER_JOIN_TAG: &str = "header-join";
 pub const HEADER_BACK_TO_MEETING_TAG: &str = "header-back-to-meeting";
 pub const HEADER_CHANNEL_MEET_TAG: &str = "header-channel-meet";
@@ -45,6 +50,14 @@ pub fn header_call_controls(
     let in_meeting = state.is_in_meeting_of(&conversation_id);
     if in_meeting {
         controls.push(back_to_meeting_button(app, &conversation_id, compact));
+    } else if running && chat.is_some_and(has_group_room) {
+        controls.push(join_group_call_button(
+            app,
+            state,
+            &conversation_id,
+            compact,
+        ));
+        return controls;
     } else if running || meeting_chat {
         controls.push(join_button(app, &conversation_id, running));
     }
@@ -80,6 +93,62 @@ fn join_button(app: &Entity<AppState>, conversation_id: &str, running: bool) -> 
             button.child(icon(IconName::Phone, 14., foreground))
         })
         .child(tr("common.join"))
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.join_chat_meeting(&conversation_id, cx)
+            });
+        })
+        .into_any_element()
+}
+
+/// Takes the place of "Meet now" while a call runs in a group chat.
+fn join_group_call_button(
+    app: &Entity<AppState>,
+    state: &AppState,
+    conversation_id: &str,
+    compact: bool,
+) -> AnyElement {
+    let app = app.clone();
+    let conversation_id = conversation_id.to_owned();
+    let people = state
+        .running_meeting(&conversation_id)
+        .filter(|_| !compact)
+        .map_or(&[][..], |call| &call.attendance.people);
+    div()
+        .id(HEADER_JOIN_CALL_TAG)
+        .role(Role::Button)
+        .aria_label(tr("common.join"))
+        .tab_index(0)
+        .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
+        .flex_none()
+        .h(px(JOIN_HEIGHT))
+        .p(px(OUTLINE))
+        .rounded(px(6.))
+        .bg(theme::running_call_outline())
+        .cursor_pointer()
+        .hover(|button| button.opacity(0.85))
+        .child(
+            h_flex()
+                .h_full()
+                .px(px(10.))
+                .gap(px(6.))
+                .items_center()
+                .rounded(px(6. - OUTLINE))
+                .bg(theme::surface())
+                .text_color(theme::text())
+                .text_size(theme::text_label())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon(IconName::AudioLines, GLYPH_SIZE, theme::accent()))
+                .children(people.iter().take(JOIN_AVATARS).map(|person| {
+                    person_avatar(
+                        &state.directory,
+                        person.user_id.as_deref(),
+                        &person.name,
+                        JOIN_AVATAR,
+                    )
+                }))
+                .child(tr("common.join")),
+        )
         .on_click(move |_, _, cx| {
             app.update(cx, |state, cx| {
                 state.join_chat_meeting(&conversation_id, cx)
