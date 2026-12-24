@@ -20,6 +20,7 @@ pub mod call_window;
 pub mod calls_page;
 pub mod prejoin_view;
 pub mod share_bar;
+pub mod share_panel;
 pub mod transfer_picker;
 
 pub(crate) use app_conversation::views::conversation;

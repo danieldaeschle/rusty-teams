@@ -298,10 +298,8 @@ settings:
 rail:
   activity: Activiteit
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Agenda
-  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -514,9 +512,7 @@ calls:
     open_chat: Chat openen
     close_chat: Chat sluiten
     share_entire_screen: Heel scherm delen
-    share_screen_n: "Scherm %{n} delen"
     share_window: Een venster delen
-    share_window_ellipsis: Een venster delen...
     computer_sound_on: Computergeluid aan
     computer_sound_off: Computergeluid uit
     sharing_label: "Je deelt: %{label}"

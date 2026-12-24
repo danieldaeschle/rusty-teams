@@ -60,6 +60,7 @@ search_page:
   more_channels: "Więcej kanałów"
   more_files: "Więcej plików"
   more_group_chats: "Więcej czatów grupowych"
+  more_meetings: "Więcej spotkań"
   more_messages: "Więcej wiadomości"
   more_people: "Więcej osób"
   no_results: "Nie można odnaleźć żadnych wyników dla zapytania „%{term}”."
@@ -512,10 +513,8 @@ settings:
 rail:
   activity: Aktywność
   chat: Czat
-  chat_short: Czat
   teams: Zespoły
   calendar: Kalendarz
-  calendar_short: Kalendarz
   calls: Połączenia
   agents: Agenci
   shortcut_activity: Otwórz Aktywność
@@ -764,6 +763,16 @@ calls:
     call_back: "Oddzwoń"
     open_chat: "Otwórz czat"
     remove_speed_dial: "Usuń z szybkiego wybierania"
+  share:
+    entire_screen: "Cały ekran"
+    windows: "Okna"
+    screen_n: "Ekran %{n}"
+    preview: "Podgląd"
+    options: "Opcje udostępniania"
+    grid_view: "Widok siatki"
+    list_view: "Widok listy"
+    minimize_preview: "Zmniejsz podgląd"
+    expand_preview: "Powiększ podgląd"
   chrome:
     video_call: Połączenie wideo
     audio_call: Połączenie audio
@@ -777,9 +786,7 @@ calls:
     open_chat: Otwórz czat
     close_chat: Zamknij czat
     share_entire_screen: Udostępnij cały ekran
-    share_screen_n: "Udostępnij ekran %{n}"
     share_window: Udostępnij okno
-    share_window_ellipsis: Udostępnij okno...
     computer_sound_on: Dźwięk komputera włączony
     computer_sound_off: Dźwięk komputera wyłączony
     sharing_label: "Udostępniasz: %{label}"
@@ -794,7 +801,7 @@ calls:
     no_windows: Nie znaleziono okien
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: Uwzględnij dźwięk komputera
-    optimize_motion: Optymalizuj pod kątem ruchu
+    optimize_motion: "Optymalizuj pod kątem odtwarzania wideo"
     show_me_over_content: Pokaż mnie na mojej zawartości
     camera_on_first: Najpierw włącz kamerę
     noise_suppression: Tłumienie szumów
@@ -873,6 +880,7 @@ calls:
     rooms_none: "Nie znaleziono sal. Nadal możesz wpisać lokalizację."
     room_available: "Dostępna"
     room_unavailable: "Niedostępna"
+    you_unavailable: "Jesteś niedostępny(-a)"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
     optional_people: "Uczestnicy opcjonalni"
@@ -920,6 +928,7 @@ calls:
     repeat_no_end: "Bez daty końcowej"
     err_repeat_until: "Seria nie może się skończyć przed pierwszym spotkaniem."
     scheduler: "Planowanie"
+    time_zone: "Strefa czasowa"
     back_to_form: "Wstecz"
     required_people: "Wymagani uczestnicy"
     availability: "Dostępność"
@@ -1867,6 +1876,7 @@ conversation:
     load_post_failed: "Nie udało się wczytać wpisu: %{error}"
     load_replies_failed: "Nie udało się wczytać wszystkich odpowiedzi: %{error}"
     message_not_found: "Nie znaleziono wiadomości"
+    chat_or_channel_not_found: "Nie znaleziono czatu ani kanału"
     link_unreadable: "Ten link nie otwiera wiadomości Teams"
     link_other_org: "Ta wiadomość jest w %{name}. Przełącz na %{name} i otwórz link ponownie"
     no_access: "Brak dostępu do tego czatu"
@@ -2826,6 +2836,7 @@ switcher:
   group_chat_with_member: "Czat grupowy, w którym jest %{name}, uczestnicy: %{count}"
   group_files: "Pliki"
   group_group_chats: "Czaty grupowe"
+  group_meetings: "Spotkania"
   group_people: "Osoby"
   group_recent_messages: "Ostatnie wiadomości"
   group_suggestions: "Sugestie"

@@ -91,7 +91,7 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 <summary><b>Agents (MCP)</b></summary>
 
 - Local MCP server, off by default (Settings > MCP)
-- Choose which chats and channels agents can read. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
+- Choose which chats and channels agents can read, with their pictures and attached files. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
 - You review each change by default. You can [skip review temporarily in one chat](docs/agent-actions.md#message-permissions).
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar

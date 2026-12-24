@@ -2047,14 +2047,30 @@ impl NotificationCenter {
             cx.notify();
         }
         self.poll_tray(cx);
+        // Before the activation, so a command never runs without the window it came with.
+        let commands = single_instance::take_commands();
         if single_instance::take_activation() {
             let token = single_instance::take_activation_token();
             self.raise_main_window_for_launch(token, cx);
         }
-        for command in single_instance::take_commands() {
-            self.calls
-                .update(cx, |state, cx| state.run_remote_command(&command, cx));
+        self.run_commands(commands, cx);
+    }
+
+    /// One after the other: what a command asks other views for happens before the next one runs.
+    pub fn run_commands(&mut self, commands: Vec<String>, cx: &mut Context<Self>) {
+        if commands.is_empty() {
+            return;
         }
+        cx.spawn(async move |this, cx| {
+            for command in commands {
+                this.update(cx, |this, cx| {
+                    this.calls
+                        .update(cx, |state, cx| state.run_remote_command(&command, cx))
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Anything on screen, opening, ringing or repeating needs the fast tick.

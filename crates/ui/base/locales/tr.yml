@@ -60,6 +60,7 @@ search_page:
   more_channels: "Diğer kanallar"
   more_files: "Diğer dosyalar"
   more_group_chats: "Diğer grup sohbetleri"
+  more_meetings: "Daha fazla toplantı"
   more_messages: "Diğer iletiler"
   more_people: "Diğer kişiler"
   no_results: "'%{term}' için hiçbir sonuç bulunamadı"
@@ -512,10 +513,8 @@ settings:
 rail:
   activity: Etkinlik
   chat: Sohbet
-  chat_short: "Sohbet"
   teams: Ekipler
   calendar: Takvim
-  calendar_short: "Takvim"
   calls: Aramalar
   agents: Agent'lar
   shortcut_activity: Etkinlik'i aç
@@ -764,6 +763,16 @@ calls:
     call_back: Geri ara
     open_chat: Sohbeti aç
     remove_speed_dial: Hızlı aramadan kaldır
+  share:
+    entire_screen: "Tüm ekran"
+    windows: "Pencereler"
+    screen_n: "Ekran %{n}"
+    preview: "Önizleme"
+    options: "Paylaşım seçenekleri"
+    grid_view: "Kılavuz görünümü"
+    list_view: "Liste görünümü"
+    minimize_preview: "Önizlemeyi küçült"
+    expand_preview: "Önizlemeyi genişlet"
   chrome:
     video_call: Görüntülü arama
     audio_call: Sesli arama
@@ -777,9 +786,7 @@ calls:
     open_chat: Sohbeti aç
     close_chat: Sohbeti kapat
     share_entire_screen: Tüm ekranı paylaş
-    share_screen_n: "%{n}. ekranı paylaş"
     share_window: Bir pencere paylaş
-    share_window_ellipsis: Bir pencere paylaş...
     computer_sound_on: Bilgisayar sesi açık
     computer_sound_off: Bilgisayar sesi kapalı
     sharing_label: "Paylaştığınız: %{label}"
@@ -794,7 +801,7 @@ calls:
     no_windows: Pencere bulunamadı
     lobby_waiting: Lobide bekleniyor...
     include_computer_sound: Bilgisayar sesini dahil et
-    optimize_motion: Hareket için iyileştir
+    optimize_motion: "Video oynatma için iyileştir"
     show_me_over_content: Beni içeriğimin üzerinde göster
     camera_on_first: Önce kameranızı açın
     noise_suppression: Gürültü engelleme
@@ -873,6 +880,7 @@ calls:
     rooms_none: "Oda bulunamadı. Yine de bir konum yazabilirsiniz."
     room_available: "Uygun"
     room_unavailable: "Uygun değil"
+    you_unavailable: "Uygun değilsiniz"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
     optional_people: "İsteğe bağlı katılımcılar"
@@ -920,6 +928,7 @@ calls:
     repeat_no_end: "Bitiş tarihi yok"
     err_repeat_until: "Seri, ilk toplantıdan önce bitemez."
     scheduler: "Zamanlayıcı"
+    time_zone: "Saat dilimi"
     back_to_form: "Geri"
     required_people: "Gerekli katılımcılar"
     availability: "Uygunluk"
@@ -1867,6 +1876,7 @@ conversation:
     load_post_failed: "Gönderi yüklenemedi: %{error}"
     load_replies_failed: "Tüm yanıtlar yüklenemedi: %{error}"
     message_not_found: İleti bulunamadı
+    chat_or_channel_not_found: "Sohbet veya kanal bulunamadı"
     link_unreadable: Bu bağlantı bir Teams iletisi açmaz
     link_other_org: "Bu ileti %{name} içinde. %{name} kuruluşuna geçin ve bağlantıyı yeniden açın"
     no_access: Bu sohbete erişim yok
@@ -2826,6 +2836,7 @@ switcher:
   group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_files: "Dosyalar"
   group_group_chats: "Grup sohbetleri"
+  group_meetings: "Toplantılar"
   group_people: Kişiler
   group_recent_messages: "Son mesajlar"
   group_suggestions: "Öneriler"

@@ -60,6 +60,7 @@ search_page:
   more_channels: "Ďalšie kanály"
   more_files: "Ďalšie súbory"
   more_group_chats: "Ďalšie skupinové konverzácie"
+  more_meetings: "Ďalšie schôdze"
   more_messages: "Ďalšie správy"
   more_people: "Ďalší ľudia"
   no_results: "Nenašli sme žiadne výsledky pre výraz %{term}"
@@ -512,10 +513,8 @@ settings:
 rail:
   activity: Aktivita
   chat: Chat
-  chat_short: Chat
   teams: Tímy
   calendar: Kalendár
-  calendar_short: Kalendár
   calls: Hovory
   agents: Agenti
   shortcut_activity: Otvoriť Aktivitu
@@ -764,6 +763,16 @@ calls:
     call_back: "Zavolať späť"
     open_chat: "Otvoriť chat"
     remove_speed_dial: "Odstrániť z rýchlej voľby"
+  share:
+    entire_screen: "Celá obrazovka"
+    windows: "Okná"
+    screen_n: "Obrazovka %{n}"
+    preview: "Ukážka"
+    options: "Možnosti zdieľania"
+    grid_view: "Zobrazenie mriežky"
+    list_view: "Zobrazenie zoznamu"
+    minimize_preview: "Zmenšiť ukážku"
+    expand_preview: "Zväčšiť ukážku"
   chrome:
     video_call: Videohovor
     audio_call: Zvukový hovor
@@ -777,9 +786,7 @@ calls:
     open_chat: Otvoriť chat
     close_chat: Zavrieť chat
     share_entire_screen: Zdieľať celú obrazovku
-    share_screen_n: "Zdieľať obrazovku %{n}"
     share_window: Zdieľať okno
-    share_window_ellipsis: Zdieľať okno...
     computer_sound_on: Zvuk počítača zapnutý
     computer_sound_off: Zvuk počítača vypnutý
     sharing_label: "Zdieľate: %{label}"
@@ -794,7 +801,7 @@ calls:
     no_windows: Nenašli sa žiadne okná
     lobby_waiting: Čaká sa v čakárni...
     include_computer_sound: Zahrnúť zvuk počítača
-    optimize_motion: Optimalizovať pre pohyb
+    optimize_motion: "Optimalizovať na prehrávanie videa"
     show_me_over_content: Zobraziť ma nad zdieľaným obsahom
     camera_on_first: Najprv zapnite kameru
     noise_suppression: Potlačenie šumu
@@ -873,6 +880,7 @@ calls:
     rooms_none: "Nenašli sa žiadne miestnosti. Miesto môžete stále zadať."
     room_available: "Dostupná"
     room_unavailable: "Nedostupná"
+    you_unavailable: "Nie ste k dispozícii"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
     rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
     optional_people: "Voliteľní účastníci"
@@ -920,6 +928,7 @@ calls:
     repeat_no_end: "Bez dátumu ukončenia"
     err_repeat_until: "Séria sa nemôže skončiť pred prvou schôdzou."
     scheduler: "Plánovač"
+    time_zone: "Časové pásmo"
     back_to_form: "Späť"
     required_people: "Povinní účastníci"
     availability: "Dostupnosť"
@@ -1867,6 +1876,7 @@ conversation:
     load_post_failed: "Príspevok sa nepodarilo načítať: %{error}"
     load_replies_failed: "Nepodarilo sa načítať všetky odpovede: %{error}"
     message_not_found: "Správu sa nepodarilo nájsť"
+    chat_or_channel_not_found: "Chat alebo kanál sa nepodarilo nájsť"
     link_unreadable: "Tento odkaz neotvorí správu v Teamse"
     link_other_org: "Táto správa je v %{name}. Prepnite na %{name} a otvorte odkaz znova"
     no_access: "Nemáte prístup k tomuto chatu"
@@ -2826,6 +2836,7 @@ switcher:
   group_chat_with_member: "Skupinový chat, v ktorom je %{name}, %{count} účastníkov"
   group_files: "Súbory"
   group_group_chats: "Skupinové konverzácie"
+  group_meetings: "Schôdze"
   group_people: "Ľudia"
   group_recent_messages: "Nedávne správy"
   group_suggestions: "Návrhy"

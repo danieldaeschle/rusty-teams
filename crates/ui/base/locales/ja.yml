@@ -712,9 +712,7 @@ calls:
     open_chat: チャットを開く
     close_chat: チャットを閉じる
     share_entire_screen: 画面全体を共有
-    share_screen_n: "画面 %{n} を共有"
     share_window: ウィンドウを共有
-    share_window_ellipsis: ウィンドウを共有...
     computer_sound_on: コンピューター サウンド オン
     computer_sound_off: コンピューター サウンド オフ
     sharing_label: "共有中: %{label}"

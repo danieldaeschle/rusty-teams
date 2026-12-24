@@ -7,8 +7,9 @@ use serde_json::json;
 use teams_core::{MessageLinkTarget, PlaceLink};
 
 use super::join::JoinMode;
-use crate::app_state::{AppState, Selection};
+use crate::app_state::{AppEvent, AppState, Selection};
 use crate::data::existing_one_on_one;
+use crate::org_actions::{OpenTarget, OrgRequest};
 
 pub use app_base::start_flags::{ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, UNMUTE_FLAG};
 const JOIN_COMMAND: &str = "join ";
@@ -27,8 +28,11 @@ const ECHO_COMMAND: &str = "echo";
 const HOLD_COMMAND: &str = "hold";
 const RESUME_COMMAND: &str = "resume";
 const OPEN_LINK_COMMAND: &str = "open-link ";
-/// How long a message link waits for its conversation to sync before it is dropped.
-const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const OPEN_CONVERSATION_COMMAND: &str = "open-conversation ";
+const OPEN_CHAT_COMMAND: &str = "open-chat ";
+const OPEN_CHANNEL_COMMAND: &str = "open-channel ";
+/// How long a message link or a forwarded chat waits to sync before it is dropped.
+pub const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,8 @@ pub enum RemoteCommand {
     /// A Teams link another app or a second process (`--open-link`) opens with this one: a message
     /// link opens at that message, a meeting link shows its pre-join screen.
     OpenLink(String),
+    /// The chat or channel a second process was started with (`--open-conversation`).
+    Open(OpenTarget),
 }
 
 impl RemoteCommand {
@@ -70,6 +76,13 @@ impl RemoteCommand {
             RemoteCommand::Hold(true) => HOLD_COMMAND.to_owned(),
             RemoteCommand::Hold(false) => RESUME_COMMAND.to_owned(),
             RemoteCommand::OpenLink(link) => format!("{OPEN_LINK_COMMAND}{link}"),
+            RemoteCommand::Open(OpenTarget::Conversation(id)) => {
+                format!("{OPEN_CONVERSATION_COMMAND}{id}")
+            }
+            RemoteCommand::Open(OpenTarget::Chat(index)) => format!("{OPEN_CHAT_COMMAND}{index}"),
+            RemoteCommand::Open(OpenTarget::Channel(index)) => {
+                format!("{OPEN_CHANNEL_COMMAND}{index}")
+            }
         }
     }
 
@@ -95,12 +108,26 @@ impl RemoteCommand {
         if let Some(link) = text.strip_prefix(OPEN_LINK_COMMAND).map(str::trim) {
             return (!link.is_empty()).then(|| RemoteCommand::OpenLink(link.to_owned()));
         }
+        if let Some(target) = decode_open_target(text) {
+            return Some(RemoteCommand::Open(target));
+        }
         if let Some(path) = text.strip_prefix(STATS_COMMAND).map(str::trim) {
             return (!path.is_empty()).then(|| RemoteCommand::Stats(path.to_owned()));
         }
         let link = text.strip_prefix(JOIN_COMMAND)?.trim();
         (!link.is_empty()).then(|| RemoteCommand::Join(link.to_owned()))
     }
+}
+
+fn decode_open_target(text: &str) -> Option<OpenTarget> {
+    if let Some(id) = text.strip_prefix(OPEN_CONVERSATION_COMMAND).map(str::trim) {
+        return (!id.is_empty()).then(|| OpenTarget::Conversation(id.to_owned()));
+    }
+    if let Some(index) = text.strip_prefix(OPEN_CHAT_COMMAND) {
+        return index.trim().parse().ok().map(OpenTarget::Chat);
+    }
+    let index = text.strip_prefix(OPEN_CHANNEL_COMMAND)?;
+    index.trim().parse().ok().map(OpenTarget::Channel)
 }
 
 /// A message link waiting for its conversation to sync. `link` is kept as given, so a restart passes
@@ -134,7 +161,8 @@ fn link_failure_notice(target: Option<&MessageLinkTarget>, orgs: &Orgs) -> Strin
 }
 
 impl AppState {
-    /// Commands a second `teams` process forwards: a message link to open, and the call end-to-end test.
+    /// Commands a second `teams` process forwards: a message link or a chat to open, and the call
+    /// end-to-end test.
     pub fn run_remote_command(&mut self, text: &str, cx: &mut Context<Self>) {
         match RemoteCommand::decode(text) {
             Some(RemoteCommand::Join(link)) => {
@@ -163,6 +191,9 @@ impl AppState {
                 } else {
                     self.open_message_link(&link, cx);
                 }
+            }
+            Some(RemoteCommand::Open(target)) => {
+                cx.emit(AppEvent::Org(OrgRequest::Open(target)));
             }
             Some(RemoteCommand::Stats(path)) => {
                 write_stats(std::path::Path::new(&path), &self.call_stats().to_string());
@@ -298,6 +329,11 @@ impl AppState {
     }
 
     /// The conversation never showed up: the window stays where it is and says so.
+    /// Something newer was asked for: the link that waits opens nothing any more.
+    pub fn forget_pending_link(&mut self) {
+        self.pending_link = None;
+    }
+
     fn drop_pending_link(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.pending_link.take() {
             let text = link_failure_notice(Some(&pending.target), &self.orgs);
@@ -412,6 +448,7 @@ mod tests {
     use teams_core::MessageLinkTarget;
 
     use super::{RemoteCommand, link_failure_notice};
+    use crate::org_actions::OpenTarget;
 
     #[gpui_kit::test]
     fn a_clicked_teams_link_opens_what_the_app_has(cx: &mut gpui_kit::TestAppContext) {
@@ -477,12 +514,38 @@ mod tests {
             RemoteCommand::OpenLink(
                 "msteams:/l/message/19%3Aa%40thread.v2/1?context=%7B%7D".to_owned(),
             ),
+            RemoteCommand::Open(OpenTarget::Chat(0)),
+            RemoteCommand::Open(OpenTarget::Channel(12)),
         ] {
             assert_eq!(RemoteCommand::decode(&command.encode()), Some(command));
         }
         assert_eq!(RemoteCommand::decode("join  "), None);
         assert_eq!(RemoteCommand::decode("reboot"), None);
         assert_eq!(RemoteCommand::decode("open-link  "), None);
+        for text in [
+            "open-conversation  ",
+            "open-chat ",
+            "open-chat -1",
+            "open-channel two",
+        ] {
+            assert_eq!(RemoteCommand::decode(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_id_never_becomes_another_command() {
+        for id in [
+            "19:abc@thread.v2",
+            "19:a_b@unq.gbl.spaces",
+            "48:notes",
+            "hang-up",
+            "join https://teams.microsoft.com/l/meetup-join/x",
+            "19:a b\nhang-up",
+            "activation-token x\nhang-up",
+        ] {
+            let command = RemoteCommand::Open(OpenTarget::Conversation(id.to_owned()));
+            assert_eq!(RemoteCommand::decode(&command.encode()), Some(command));
+        }
     }
 
     const HOME: &str = "aaaa-01";

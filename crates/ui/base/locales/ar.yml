@@ -60,6 +60,7 @@ search_page:
   more_channels: "مزيد من القنوات"
   more_files: "الملفات الإضافية"
   more_group_chats: "المزيد من الدردشات الجماعية"
+  more_meetings: "المزيد من الاجتماعات"
   more_messages: "الرسائل الإضافية"
   more_people: "مزيد من الأشخاص"
   no_results: "تعذر العثور على أي نتائج لـ '%{term}'"
@@ -512,10 +513,8 @@ settings:
 rail:
   activity: النشاط
   chat: المحادثات
-  chat_short: محادثات
   teams: الفرق
   calendar: التقويم
-  calendar_short: تقويم
   calls: المكالمات
   agents: الوكلاء
   shortcut_activity: فتح النشاط
@@ -764,6 +763,16 @@ calls:
     call_back: "إعادة الاتصال"
     open_chat: "فتح المحادثة"
     remove_speed_dial: "إزالة من الاتصال السريع"
+  share:
+    entire_screen: "الشاشة بأكملها"
+    windows: "النوافذ"
+    screen_n: "الشاشة %{n}"
+    preview: "معاينة"
+    options: "خيارات المشاركة"
+    grid_view: "عرض الشبكة"
+    list_view: "عرض القائمة"
+    minimize_preview: "تصغير المعاينة"
+    expand_preview: "توسيع المعاينة"
   chrome:
     video_call: مكالمة فيديو
     audio_call: مكالمة صوتية
@@ -777,9 +786,7 @@ calls:
     open_chat: فتح المحادثة
     close_chat: إغلاق المحادثة
     share_entire_screen: مشاركة الشاشة بالكامل
-    share_screen_n: "مشاركة الشاشة %{n}"
     share_window: مشاركة نافذة
-    share_window_ellipsis: مشاركة نافذة...
     computer_sound_on: صوت الحاسوب مفعّل
     computer_sound_off: صوت الحاسوب معطّل
     sharing_label: "أنت تشارك: %{label}"
@@ -794,7 +801,7 @@ calls:
     no_windows: لم يتم العثور على نوافذ
     lobby_waiting: "في ساحة الانتظار..."
     include_computer_sound: تضمين صوت الحاسوب
-    optimize_motion: تحسين للحركة
+    optimize_motion: "تحسين لتشغيل الفيديو"
     show_me_over_content: إظهاري فوق المحتوى الخاص بي
     camera_on_first: شغّل كاميرتك أولاً
     noise_suppression: كبت الضوضاء
@@ -873,6 +880,7 @@ calls:
     rooms_none: "لم يتم العثور على غرف. لا يزال بإمكانك كتابة موقع."
     room_available: "متاحة"
     room_unavailable: "غير متاحة"
+    you_unavailable: "أنت غير متاح"
     rooms_series_hint: "يُعرض التوفر للاجتماع الأول فقط. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
     rooms_not_booked: "تم إنشاء الاجتماع، لكن لم يحفظه أي تقويم Outlook، لذا قد لا تكون الغرف محجوزة. %{url}"
     optional_people: "الحضور الاختياريون"
@@ -920,6 +928,7 @@ calls:
     repeat_no_end: "بلا نهاية"
     err_repeat_until: "يجب ألا ينتهي التكرار قبل الاجتماع الأول."
     scheduler: "المجدول"
+    time_zone: "المنطقة الزمنية"
     back_to_form: "رجوع"
     required_people: "الحضور المطلوبون"
     availability: "التوفر"
@@ -1867,6 +1876,7 @@ conversation:
     load_post_failed: "تعذّر تحميل المنشور: %{error}"
     load_replies_failed: "تعذّر تحميل جميع الردود: %{error}"
     message_not_found: "تعذّر العثور على الرسالة"
+    chat_or_channel_not_found: "تعذّر العثور على هذه الدردشة أو القناة"
     link_unreadable: "هذا الرابط لا يفتح رسالة Teams"
     link_other_org: "تلك الرسالة موجودة في %{name}. انتقل إلى %{name} وافتح الرابط مرة أخرى"
     no_access: "لا يوجد وصول إلى هذه المحادثة"
@@ -2826,6 +2836,7 @@ switcher:
   group_chat_with_member: "دردشة جماعية مع %{name}، %{count} مشاركين"
   group_files: "الملفات"
   group_group_chats: "دردشات جماعية"
+  group_meetings: "الاجتماعات"
   group_people: "أشخاص"
   group_recent_messages: "الرسائل الأخيرة"
   group_suggestions: "الاقتراحات"

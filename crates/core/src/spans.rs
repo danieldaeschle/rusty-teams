@@ -377,18 +377,18 @@ fn pixel_attribute(value: Option<&str>) -> Option<u32> {
 
 /// `None` for a table that pastes better as the clipboard's plain text.
 pub(crate) fn pasted_html_to_spans(html: &str) -> Option<Vec<Span>> {
-    let only_cells = starts_inside_table(html);
-    let spans = if only_cells {
-        pasted_fragment_to_spans(&format!("<table>{html}"))
-    } else {
-        pasted_fragment_to_spans(html)
-    };
-    match cell_count(&spans) {
+    Some(pasted_spans(html)).filter(|spans| cell_count(spans) <= MAX_PASTED_CELLS)
+}
+
+pub(crate) fn pasted_spans(html: &str) -> Vec<Span> {
+    if starts_inside_table(html) {
+        let table = pasted_fragment_to_spans(&format!("<table>{html}"));
         // One cell stays part of the sentence it is pasted into.
-        0 | 1 if only_cells => Some(pasted_fragment_to_spans(html)),
-        0..=MAX_PASTED_CELLS => Some(spans),
-        _ => None,
+        if cell_count(&table) > 1 {
+            return table;
+        }
     }
+    pasted_fragment_to_spans(html)
 }
 
 /// Each cell gets its own input, so typing next to a larger table lags.

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -129,8 +130,9 @@ fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, D
     ))
 }
 
+/// The people of an existing meeting come with an address and an empty user id.
 fn same_person(one: &Invitee, other: &Invitee) -> bool {
-    one.user_id == other.user_id
+    (!one.user_id.is_empty() && one.user_id == other.user_id)
         || one
             .mail
             .as_ref()
@@ -272,15 +274,13 @@ pub fn attendee_for(invitee: &Invitee, looked_up: Option<String>) -> Result<Atte
     })
 }
 
-/// The optional people who are not required too. Only the looked-up addresses tell that a
-/// person picked by name and one typed as an address are the same.
-pub fn without_required(mut optional: Vec<Attendee>, required: &[Attendee]) -> Vec<Attendee> {
-    optional.retain(|person| {
-        !required
-            .iter()
-            .any(|other| other.address.eq_ignore_ascii_case(&person.address))
-    });
-    optional
+/// Keeps every address once, and nobody as optional who is required too. Only the looked-up
+/// addresses tell that a person picked by name and one typed as an address are the same.
+pub fn invite_once(required: &mut Vec<Attendee>, optional: &mut Vec<Attendee>) {
+    let mut seen = HashSet::new();
+    for people in [required, optional] {
+        people.retain(|person| seen.insert(person.address.to_ascii_lowercase()));
+    }
 }
 
 pub fn response_for(reply: Reply) -> ResponseType {
@@ -902,17 +902,23 @@ mod tests {
     }
 
     #[test]
-    fn an_optional_person_with_a_required_address_is_dropped() {
-        let person = |address: &str| Attendee {
-            name: address.into(),
-            address: address.into(),
+    fn everybody_is_invited_once_and_required_wins() {
+        let people = |addresses: &[&str]| -> Vec<Attendee> {
+            let person = |address: &&str| Attendee {
+                name: address.to_string(),
+                address: address.to_string(),
+            };
+            addresses.iter().map(person).collect()
         };
-        let optional = vec![
-            person("Mara@example.invalid"),
-            person("jonas@example.invalid"),
-        ];
-        let left = without_required(optional, &[person("mara@example.invalid")]);
-        assert_eq!(left, [person("jonas@example.invalid")]);
+        let mut required = people(&["mara@example.invalid", "MARA@example.invalid"]);
+        let mut optional = people(&[
+            "Mara@example.invalid",
+            "jonas@example.invalid",
+            "Jonas@example.invalid",
+        ]);
+        invite_once(&mut required, &mut optional);
+        assert_eq!(required, people(&["mara@example.invalid"]));
+        assert_eq!(optional, people(&["jonas@example.invalid"]));
     }
 
     #[test]

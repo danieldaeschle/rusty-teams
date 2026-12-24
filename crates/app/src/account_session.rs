@@ -451,14 +451,20 @@ pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-pub(crate) fn open_store(path: &Path) -> Store {
+fn open_store(path: &Path) -> Store {
+    open_store_after_restart(path).expect("cache database")
+}
+
+/// The process before a restart may still hold the cache a moment longer, hence the retries. They
+/// do not help when the file itself is broken or from a newer version.
+pub(crate) fn open_store_after_restart(path: &Path) -> store::Result<Store> {
     for _ in 1..STORE_OPEN_ATTEMPTS {
         match Store::open(path) {
-            Ok(store) => return store,
-            Err(_) => std::thread::sleep(STORE_OPEN_INTERVAL),
+            Err(error) if !error.is_permanent() => std::thread::sleep(STORE_OPEN_INTERVAL),
+            opened => return opened,
         }
     }
-    Store::open(path).expect("cache database")
+    Store::open(path)
 }
 
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
