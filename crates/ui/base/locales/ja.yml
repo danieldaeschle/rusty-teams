@@ -46,7 +46,9 @@ notice:
 search_page:
   all: "すべて"
   channel: "チャネル"
+  clear: "クリア"
   clear_all: "すべてクリア"
+  from_day: "開始日"
   hide_apps: "アプリとボットを非表示にする"
   in: "範囲"
   messages: "メッセージ"
@@ -57,6 +59,8 @@ search_page:
   more_people: "その他のユーザー"
   no_results: "「%{term}」に該当する結果は見つかりませんでした"
   person: "ユーザー"
+  select_date: "日付を選択"
+  to_day: "終了日"
   type: "種類"
 settings:
   search:

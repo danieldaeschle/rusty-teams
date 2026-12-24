@@ -718,13 +718,14 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
-    pub fn forget_org(&mut self, state: &Entity<AppState>, cx: &App) {
+    pub fn forget_org(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         for id in self.desktop_targets.forget(state) {
             if !cfg!(target_os = "linux") {
                 cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
             }
         }
         self.sources.retain(|source| source.state != *state);
+        self.refresh_badge(cx);
     }
 
     /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.
@@ -752,16 +753,13 @@ impl NotificationCenter {
                 // The quiet call banner warns while a call is in progress.
                 cx.notify();
             }
-            AppEvent::Sidebar if *source != self.app => {
-                self.on_listed_chats(source, cx);
-                self.reconcile_native(cx);
-            }
-            _ if *source != self.app => {}
-            AppEvent::Selection => self.on_selection(cx),
+            // The dot of the tray also counts the mentions of the other orgs.
             AppEvent::Sidebar => {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
+            _ if *source != self.app => {}
+            AppEvent::Selection => self.on_selection(cx),
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
@@ -882,13 +880,9 @@ impl NotificationCenter {
             my_user_id.as_deref(),
             &state.late_arrivals,
         );
-        if found.is_empty() {
-            return;
-        }
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
-        self.refresh_badge(cx);
     }
 
     fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
@@ -987,8 +981,15 @@ impl NotificationCenter {
             model.source = Some(source.clone());
         }
         let throttle_allows = self.throttle.allow(&incoming.conversation_id, now);
-        let audible =
-            outcome.plays_sound(throttle_allows) || (decision.urgent_sound && throttle_allows);
+        // A system alert leaves the stack at once, so the next message there is always a new toast.
+        let first_mention = !cfg!(target_os = "linux")
+            && incoming.mentions_me
+            && self
+                .desktop_targets
+                .has_plain_message(&incoming.conversation_id, &source);
+        let audible = outcome.plays_sound(throttle_allows)
+            || first_mention
+            || (decision.urgent_sound && throttle_allows);
         if decision.sound && audible && !self.app.read(cx).mode.demo {
             if decision.urgent_sound {
                 self.play_urgent_sound(cx);
@@ -1012,10 +1013,12 @@ impl NotificationCenter {
         {
             self.withdraw_native(Some((&model.conversation_id, &source)), cx);
             let text = describe(&model, shows_preview(&self.settings));
+            let model_kind = model.kind.clone();
             if let Some(evicted) = self.desktop_targets.remember(
                 model.id,
                 super::desktop_targets::DesktopTarget {
                     pending: cfg!(target_os = "macos").then(|| Box::new(incoming.clone())),
+                    mention: model.mentions_me,
                     seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
                         == Some(true),
                     conversation_id: model.conversation_id,
@@ -1030,7 +1033,11 @@ impl NotificationCenter {
             }
             cx.show_system_notification(SystemNotification {
                 tag: format!("{}{}", native_prefix(), model.id).into(),
-                title: text.title.into(),
+                title: match &model_kind {
+                    ChatKind::Channel { .. } => format!("{} - {}", text.title, text.subtitle),
+                    _ => text.title,
+                }
+                .into(),
                 body: text.preview.into(),
                 actions: if test {
                     Vec::new()
@@ -2264,6 +2271,7 @@ impl NotificationCenter {
                     toast.id,
                     super::desktop_targets::DesktopTarget {
                         pending: None,
+                        mention: false,
                         seen_unread: false,
                         conversation_id: toast.conversation_id.clone(),
                         message_id: toast.message_id.clone(),
@@ -3401,10 +3409,16 @@ mod tests {
 
     use std::collections::HashSet;
 
-    use gpui_kit::{WindowBackgroundAppearance, WindowKind};
+    use std::sync::Arc;
 
-    use super::{Slot, WorkArea, popup_options, preview_lines, unread_conversation_ids};
-    use store::Sidebar;
+    use gpui_kit::{App, AppContext as _, TestAppContext, WindowBackgroundAppearance, WindowKind};
+
+    use super::{
+        ActivityCenter, AppEvent, AppState, NotificationCenter, Slot, WorkArea, popup_options,
+        preview_lines, unread_conversation_ids,
+    };
+    use crate::app_state::Mode;
+    use store::{Sidebar, Store};
 
     #[test]
     fn toast_windows_ask_for_a_transparent_background() {
@@ -3598,6 +3612,46 @@ mod tests {
             unread_conversation_ids(&sidebar),
             HashSet::from(["a", "ch"])
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_tray_dot_goes_away_with_the_mentions_of_every_org(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let org = |cx: &mut App| {
+                let store = Arc::new(Store::open_in_memory().unwrap());
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                cx.new(|_| AppState::new(store, mode))
+            };
+            let (shown, other) = (org(cx), org(cx));
+            other.update(cx, |state, _| state.sidebar = sidebar());
+            let activity = cx.new(|cx| ActivityCenter::new(shown.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(shown, activity, window, cx));
+            center.update(cx, |center, cx| {
+                center.watch_org(&other, cx);
+                center.unread_mentions.insert("a".into());
+                center.refresh_badge(cx);
+                assert!(center.shown_mention_dot, "not read yet");
+            });
+            other.update(cx, |state, _| state.sidebar.chats[0].unread = false);
+            center.update(cx, |center, cx| {
+                center.on_app_event(&other, &AppEvent::Sidebar, cx);
+                assert!(!center.shown_mention_dot);
+            });
+
+            other.update(cx, |state, _| state.sidebar = sidebar());
+            center.update(cx, |center, cx| {
+                center.unread_mentions.insert("a".into());
+                center.refresh_badge(cx);
+                assert!(center.shown_mention_dot);
+                center.forget_org(&other, cx);
+                assert!(!center.shown_mention_dot, "the org is closed");
+            });
+        });
     }
 
     #[gpui_kit::test]

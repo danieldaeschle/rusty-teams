@@ -744,6 +744,8 @@ dependencies = [
  "anyhow",
  "app-base",
  "chatsvc",
+ "chrono",
+ "chrono-tz",
  "directories",
  "futures-channel",
  "futures-util",

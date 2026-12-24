@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::{SearchHit, Store};
+use store::{MessageScope, SearchHit, Store};
 use teams_core::substrate_search::{
     QueryRequest, QueryResults, QueryScope, SearchSession, Suggestions,
 };
@@ -31,8 +31,9 @@ use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme;
 use app_ui_kit::channel_tabs::tab_label;
+use app_ui_kit::date_filter::DateFilter;
 use app_ui_kit::scroll_edge::with_top_edge;
-use app_widgets::search_filters::{DateRange, Sender, bare_user_id};
+use app_ui_kit::search_filters::{DateRange, Sender, bare_user_id};
 use state::search_page::{SearchPage, SearchTab};
 
 pub const SEARCH_PAGE_TAG: &str = "shell/islands/main/search-page";
@@ -530,12 +531,7 @@ impl SearchPageView {
         let place_label = place.map_or_else(|| tr("search_page.in"), |place| place.title.clone());
         let from = self.filters.from.as_ref();
         let from_label = from.map_or_else(|| tr("search_page.person"), |from| from.name.clone());
-        let date_label = self
-            .filters
-            .date
-            .map_or_else(|| tr("state.find.date"), DateRange::label);
         let kinds = [Kind::Chat, Kind::Channel].map(|kind| (kind_name(kind), kind));
-        let dates = DateRange::ALL.map(|range| (range.label(), range));
         let places = self
             .place_choices()
             .into_iter()
@@ -545,10 +541,12 @@ impl SearchPageView {
             .into_iter()
             .map(|sender| (sender.name.clone(), sender));
         h_flex()
-            .h(px(FILTERS_HEIGHT))
+            .min_h(px(FILTERS_HEIGHT))
             .w_full()
             .flex_none()
+            .flex_wrap()
             .px(px(PAGE_PADDING))
+            .py(px(6.))
             .gap(px(6.))
             .items_center()
             .child(self.choice(
@@ -575,14 +573,7 @@ impl SearchPageView {
                 |filters| &mut filters.from,
                 cx,
             ))
-            .child(self.choice(
-                "search-date",
-                date_label,
-                self.filters.date,
-                dates.into(),
-                |filters| &mut filters.date,
-                cx,
-            ))
+            .child(self.date_chip(cx))
             .child(self.toggle(
                 "search-mentions",
                 tr("state.find.mentions"),
@@ -619,6 +610,19 @@ impl SearchPageView {
             })
     }
 
+    fn date_chip(&self, cx: &Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        let chosen = self.filters.date;
+        let label = chosen.map_or_else(|| tr("state.find.date"), DateRange::label);
+        let chip = chip_button("search-date", label, chosen.is_some());
+        DateFilter::new(chip, chosen, move |range, _, cx| {
+            view.update(cx, |view, cx| {
+                view.change_filters(|filters| filters.date = range, cx)
+            })
+            .ok();
+        })
+    }
+
     /// A chip with a menu. A second click on the chosen entry takes the filter away.
     fn choice<T: Clone + PartialEq + 'static>(
         &self,
@@ -631,37 +635,21 @@ impl SearchPageView {
     ) -> impl IntoElement {
         let view = cx.weak_entity();
         let selected = chosen.is_some();
-        Button::new(id)
-            .ghost()
-            .compact()
-            .label(label)
-            .dropdown_caret(true)
-            .rounded(px(CHIP_HEIGHT / 2.))
-            .h(px(CHIP_HEIGHT))
-            .max_w(px(200.))
-            .text_size(theme::text_small())
-            .when(selected, |chip| {
-                chip.bg(theme::accent()).text_color(theme::on_accent())
+        chip_button(id, label, selected).dropdown_menu(move |menu: PopupMenu, _, _| {
+            choices.iter().fold(menu, |menu, (label, value)| {
+                let checked = chosen.as_ref() == Some(value);
+                let (view, value) = (view.clone(), value.clone());
+                menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
+                    move |_, _, cx| {
+                        let value = (!checked).then(|| value.clone());
+                        view.update(cx, |view, cx| {
+                            view.change_filters(|filters| *field(filters) = value, cx)
+                        })
+                        .ok();
+                    },
+                ))
             })
-            .when(!selected, |chip| {
-                chip.bg(theme::surface_raised())
-                    .text_color(theme::text_soft())
-            })
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
-                choices.iter().fold(menu, |menu, (label, value)| {
-                    let checked = chosen.as_ref() == Some(value);
-                    let (view, value) = (view.clone(), value.clone());
-                    menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
-                        move |_, _, cx| {
-                            let value = (!checked).then(|| value.clone());
-                            view.update(cx, |view, cx| {
-                                view.change_filters(|filters| *field(filters) = value, cx)
-                            })
-                            .ok();
-                        },
-                    ))
-                })
-            })
+        })
     }
 
     fn toggle(
@@ -738,7 +726,7 @@ impl SearchPageView {
                 break;
             }
             let known = |other: &Sender| {
-                app_widgets::search_filters::same_user(&other.user_id, &sender.user_id)
+                app_ui_kit::search_filters::same_user(&other.user_id, &sender.user_id)
             };
             if !people.iter().any(known) {
                 people.push(sender);
@@ -900,6 +888,25 @@ impl SearchPageView {
     }
 }
 
+fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
+    Button::new(id)
+        .ghost()
+        .compact()
+        .label(label)
+        .dropdown_caret(true)
+        .rounded(px(CHIP_HEIGHT / 2.))
+        .h(px(CHIP_HEIGHT))
+        .max_w(px(200.))
+        .text_size(theme::text_small())
+        .when(selected, |chip| {
+            chip.bg(theme::accent()).text_color(theme::on_accent())
+        })
+        .when(!selected, |chip| {
+            chip.bg(theme::surface_raised())
+                .text_color(theme::text_soft())
+        })
+}
+
 fn kind_name(kind: Kind) -> String {
     tr(match kind {
         Kind::Chat => "common.chat",
@@ -922,10 +929,14 @@ fn cached_messages(
         .from
         .as_ref()
         .map(|from| bare_user_id(&from.user_id));
-    let found = match sender {
-        Some(sender) if query.is_empty() => store.messages_from(&sender, CACHED_MESSAGES),
-        Some(sender) => store.best_messages_from(&sender, query, CACHED_MESSAGES),
-        None => store.best_messages(query, CACHED_MESSAGES),
+    let today = today();
+    let sent = filters.date.map(|range| range.times(today));
+    let found = match &sender {
+        Some(sender) if query.is_empty() => store.messages_from(sender, sent, CACHED_MESSAGES),
+        _ => {
+            let user_id = sender.as_deref();
+            store.best_messages_within(query, MessageScope { user_id, sent }, CACHED_MESSAGES)
+        }
     };
     let mut hits = found.unwrap_or_default();
     if filters.is_active() {
@@ -938,7 +949,7 @@ fn cached_messages(
             let record = records
                 .ok()
                 .and_then(|mut found| found.remove(&hit.message_id));
-            filters.admits(hit, record.as_ref(), selection, my_id, today())
+            filters.admits(hit, record.as_ref(), selection, my_id, today)
         });
     }
     if let Some(from) = &filters.from {
@@ -983,7 +994,11 @@ impl Render for SearchPageView {
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use chrono::Datelike as _;
+    use gpui_kit::{
+        AppContext as _, Bounds, Entity, KeyUpEvent, Keystroke, Pixels, TestAppContext,
+        VisualTestContext, WindowOptions,
+    };
     use store::{ChatRecord, MemberRecord, MessageRecord, Store};
     use teams_core::substrate_search::{QueryResults, SearchMessage, SearchPerson};
 
@@ -992,7 +1007,7 @@ mod tests {
     use crate::data::Person;
     use crate::views::search_page_filters::Kind;
     use crate::views::switcher_rows::Row;
-    use app_widgets::search_filters::Sender;
+    use app_ui_kit::search_filters::{DateRange, Sender};
     use state::search_page::SearchTab;
 
     fn chat(id: &str, kind: &str, title: &str, others: &[&str]) -> ChatRecord {
@@ -1276,5 +1291,79 @@ mod tests {
         });
         assert_eq!(listed(&view, cx).len(), 2);
         view.read_with(cx, |view, _| assert!(!view.filters.is_active()));
+    }
+
+    #[gpui_kit::test]
+    fn own_dates_find_the_messages_of_those_days(cx: &mut TestAppContext) {
+        let (app, view) = open_page(cx);
+        let today = super::today();
+        let last_month = today.with_day(1).unwrap() - chrono::Duration::days(1);
+        let sent_on = |id: &str, day: chrono::NaiveDate| MessageRecord {
+            created_at: DateRange::Between(day, day).times(today).start,
+            ..message(id, "Ann")
+        };
+        let store = app.read_with(cx, |state, _| state.store.clone());
+        store
+            .upsert_messages(&[sent_on("old", last_month)])
+            .unwrap();
+        // More newer matches than one search of the cache takes.
+        let newer: Vec<_> = (0..=super::CACHED_MESSAGES)
+            .map(|index| message(&format!("new-{index}"), "Ben"))
+            .collect();
+        store.upsert_messages(&newer).unwrap();
+        app.update(cx, |state, cx| {
+            state.open_search_page("budget", SearchTab::Messages, cx)
+        });
+        let hosted = view.clone();
+        let window = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, _| hosted)
+                .unwrap()
+                .0
+        });
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.update(|window, _| window.activate_window());
+
+        let back = "date-picker-back";
+        let day = format!("date-filter-day-{last_month}");
+        click("date-filter/chip", &mut cx);
+        for tag in ["date-filter/from", back, &day, "date-filter/to", back, &day] {
+            click(tag, &mut cx);
+        }
+        click("date-filter/apply", &mut cx);
+        cx.run_until_parked();
+        view.update(&mut cx, |view, cx| {
+            let range = DateRange::Between(last_month, last_month);
+            assert_eq!(view.filters.date, Some(range));
+            assert_eq!(names(view, SearchTab::Messages, cx), ["old"]);
+        });
+
+        press_enter(&mut cx);
+        assert!(
+            bounds_of("date-filter/clear", &mut cx).is_some(),
+            "the chip has the keyboard"
+        );
+        click("date-filter/clear", &mut cx);
+        view.read_with(&cx, |view, _| assert_eq!(view.filters.date, None));
+    }
+
+    fn press_enter(cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("enter");
+        let keystroke = Keystroke::parse("enter").unwrap();
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+
+    fn click(tag: &str, cx: &mut VisualTestContext) {
+        let bounds = bounds_of(tag, cx).expect(tag);
+        cx.simulate_click(bounds.center(), Default::default());
+    }
+
+    /// Two frames: a popover shows up one after its chip.
+    fn bounds_of(tag: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+        }
+        cx.run_until_parked();
+        cx.debug_bounds(tag.to_owned().leak())
     }
 }

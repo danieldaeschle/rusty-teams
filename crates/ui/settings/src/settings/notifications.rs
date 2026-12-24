@@ -139,17 +139,12 @@ pub fn render(
             page.child(toggle(&SYSTEM_NOTIFICATIONS))
         })
         .children(if offer_system {
-            Some(h_flex().justify_end().px_4().child(
-                text_button("system-notification-settings", tr("common.settings")).on_click(
-                    |_, _, cx| {
-                        cx.open_url(if cfg!(target_os = "macos") {
-                            "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
-                        } else {
-                            "ms-settings:notifications"
-                        });
-                    },
+            Some(
+                h_flex().justify_end().px_4().child(
+                    text_button("system-notification-settings", tr("common.settings"))
+                        .on_click(|_, _, cx| app_base::open_link::open_notification_settings(cx)),
                 ),
-            ))
+            )
         } else {
             None
         })

@@ -625,7 +625,8 @@ impl PlatformWindow for ZoomWindow {
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
-        self.inner.set_input_handler(input_handler)
+        self.inner
+            .set_input_handler(input_handler.with_zoom(self.state.zoom()))
     }
 
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {

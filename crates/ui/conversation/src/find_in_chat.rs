@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 use teams_core::search_message_preview;
 
-pub use app_widgets::search_filters::{DateRange, Sender, same_user, user_mri};
+pub use app_ui_kit::search_filters::{DateRange, Sender, same_user, user_mri};
 
 use crate::app_state::Selection;
 
@@ -96,7 +96,7 @@ impl FindFilters {
             && (!self.mentions_me || hit.mentions_me)
     }
 
-    pub fn server_filters(&self, selection: &Selection) -> Vec<MessageFilter> {
+    pub fn server_filters(&self, selection: &Selection, today: NaiveDate) -> Vec<MessageFilter> {
         let mut filters = vec![match selection {
             Selection::Chat(thread_id) => MessageFilter::InChat {
                 thread_id: thread_id.clone(),
@@ -109,6 +109,9 @@ impl FindFilters {
             filters.push(MessageFilter::FromSender {
                 mri: user_mri(&sender.user_id),
             });
+        }
+        if let Some(range) = self.date {
+            filters.push(range.server_filter(today));
         }
         if self.has_attachment {
             filters.push(MessageFilter::HasAttachment);
@@ -385,7 +388,7 @@ mod tests {
             mentions_me: true,
         };
         assert_eq!(
-            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into())),
+            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into()), today()),
             [
                 MessageFilter::InChat {
                     thread_id: "19:chat@thread.v2".into()
@@ -393,6 +396,7 @@ mod tests {
                 MessageFilter::FromSender {
                     mri: "8:orgid:abc".into()
                 },
+                DateRange::Today.server_filter(today()),
                 MessageFilter::HasAttachment,
                 MessageFilter::MentionsMe,
             ]
@@ -407,7 +411,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            filters.server_filters(&selection),
+            filters.server_filters(&selection, today()),
             [
                 MessageFilter::InChannel {
                     thread_id: "19:reviews@thread.tacv2".into()

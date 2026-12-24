@@ -45,6 +45,9 @@ const PIXEL_PNG: [u8; 67] = [
     0x42, 0x60, 0x82,
 ];
 
+/// A chat whose messages can't be fetched.
+const UNREACHABLE_CHAT: &str = "19:user_offline@unq.gbl.spaces";
+
 struct FakeSource {
     store: Arc<Store>,
     /// The longest calendar interval the fake serves; longer reads fail.
@@ -182,6 +185,9 @@ impl TeamsSource for FakeSource {
         let store = self.store.clone();
         Box::pin(async move {
             for id in conversation_ids {
+                if id == UNREACHABLE_CHAT {
+                    return Err(SourceError::Failed("no network".to_owned()));
+                }
                 if id == "19:user_other@unq.gbl.spaces"
                     || id == "19:selected_uncached@unq.gbl.spaces"
                 {
@@ -1161,6 +1167,39 @@ async fn lists_only_allowed_conversations() {
     let channels: Value = serde_json::from_str(&channels).unwrap();
     assert_eq!(channels["channels"][0]["team"], "Platform");
     assert_eq!(channels["channels"][0]["channel"], "General");
+}
+
+#[tokio::test]
+async fn read_messages_loads_a_known_chat_without_messages() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let chat = |id: &str| ChatRecord {
+        id: id.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        ..ChatRecord::default()
+    };
+    let loaded = "19:user_other@unq.gbl.spaces";
+    let chats = [chat(loaded), chat(UNREACHABLE_CHAT)];
+    harness.store.upsert_chats(&chats).unwrap();
+    let read =
+        async |id: &str| call(&client, "read_messages", json!({"conversation_id": id})).await;
+
+    let (is_error, text) = read(loaded).await;
+    assert!(is_error && text.contains("not allowed"), "{text}");
+    assert!(harness.store.messages(loaded, None, 1).unwrap().is_empty());
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    });
+    let (is_error, text) = read(loaded).await;
+    assert!(!is_error && text.contains("older dm message"), "{text}");
+
+    // Also the second time, an empty list would look like a chat without messages.
+    for _ in 0..2 {
+        let (is_error, text) = read(UNREACHABLE_CHAT).await;
+        assert!(is_error && text.contains("no network"), "{text}");
+    }
 }
 
 #[tokio::test]

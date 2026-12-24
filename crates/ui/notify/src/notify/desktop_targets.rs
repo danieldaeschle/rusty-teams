@@ -15,6 +15,7 @@ pub struct DesktopTarget {
     pub org: Option<Org>,
     pub source: Option<Entity<AppState>>,
     pub is_channel: bool,
+    pub mention: bool,
     pub seen_unread: bool,
     pub proposal_id: Option<String>,
 }
@@ -33,6 +34,15 @@ impl DesktopTargets {
         let evicted = (self.entries.len() == CAPACITY).then(|| self.entries.pop_front().unwrap().0);
         self.entries.push_back((id, target));
         evicted
+    }
+
+    /// Whether an alert without a mention still stands for this conversation.
+    pub fn has_plain_message(&self, conversation_id: &str, source: &Entity<AppState>) -> bool {
+        self.entries.iter().any(|(_, target)| {
+            !target.mention
+                && target.conversation_id == conversation_id
+                && target.source.as_ref() == Some(source)
+        })
     }
 
     pub fn take_pending(&mut self, id: u64) -> Option<Box<super::rules::Incoming>> {
@@ -106,6 +116,7 @@ mod tests {
     fn target(conversation_id: &str) -> DesktopTarget {
         DesktopTarget {
             pending: None,
+            mention: false,
             conversation_id: conversation_id.to_owned(),
             message_id: "m".to_owned(),
             org: None,
@@ -132,7 +143,15 @@ mod tests {
         };
         let mut targets = DesktopTargets::default();
         targets.remember(1, target("a"));
-        targets.remember(2, target("b"));
+        targets.remember(
+            2,
+            DesktopTarget {
+                mention: true,
+                ..target("b")
+            },
+        );
+        assert!(targets.has_plain_message("a", &source));
+        assert!(!targets.has_plain_message("b", &source));
         targets.remember(3, target("a"));
         targets.remember(4, super::tests::target("a"));
         assert_eq!(targets.withdraw(Some(("a", &source))), [1, 3]);

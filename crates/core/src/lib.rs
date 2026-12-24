@@ -98,8 +98,8 @@ pub use announcement::{
     TeamsBannerImage, teams_theme,
 };
 pub use avatars::{
-    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, chat_picture_key, prepare_group_picture,
-    team_avatar_key,
+    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
+    prepare_group_picture, team_avatar_key,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
