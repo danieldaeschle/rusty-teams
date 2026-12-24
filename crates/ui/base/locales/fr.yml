@@ -3009,6 +3009,7 @@ errors:
     no_models: "le point de terminaison n'a listé aucun modèle"
     key_empty: "la clé Anthropic est vide"
     not_anthropic: "pas un profil Anthropic"
+    address_incomplete: "l'adresse de cet agent est incomplète : il faut https:// (ou http://) et un serveur"
     choose_model: "choisissez d'abord un modèle"
     empty_answer: "le modèle a renvoyé une réponse vide"
     session_no_messages: "la session n'accepte pas de messages"

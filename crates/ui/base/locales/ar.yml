@@ -3009,6 +3009,7 @@ errors:
     no_models: "لم تُدرج نقطة النهاية أي نماذج"
     key_empty: "مفتاح Anthropic فارغ"
     not_anthropic: "ليس ملفًا شخصيًا لـ Anthropic"
+    address_incomplete: "عنوان هذا الوكيل غير مكتمل: يجب أن يحتوي على https:// (أو http://) واسم خادم"
     choose_model: "اختر نموذجًا أولاً"
     empty_answer: "أعاد النموذج إجابة فارغة"
     session_no_messages: "الجلسة لا تقبل الرسائل"

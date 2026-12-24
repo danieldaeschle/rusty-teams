@@ -3009,6 +3009,7 @@ errors:
     no_models: "端點未列出任何模型"
     key_empty: "Anthropic 金鑰為空"
     not_anthropic: "不是 Anthropic 設定檔"
+    address_incomplete: "此代理程式的位址不完整：需要 https://（或 http://）和主機名稱"
     choose_model: "請先選擇模型"
     empty_answer: "模型回傳了空白回答"
     session_no_messages: "此工作階段不接受訊息"

@@ -2728,6 +2728,7 @@ errors:
     no_models: "エンドポイントにモデルがありませんでした"
     key_empty: "Anthropic のキーが空です"
     not_anthropic: "Anthropic のプロファイルではありません"
+    address_incomplete: "このエージェントのアドレスは不完全です。https:// (または http://) とホスト名が必要です"
     choose_model: "先にモデルを選んでください"
     empty_answer: "モデルから空の回答が返されました"
     session_no_messages: "このセッションはメッセージを受け付けません"

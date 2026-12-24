@@ -3009,6 +3009,7 @@ errors:
     no_models: "punkt końcowy nie zwrócił żadnych modeli"
     key_empty: "klucz Anthropic jest pusty"
     not_anthropic: "to nie jest profil Anthropic"
+    address_incomplete: "adres tego agenta jest niekompletny: potrzebne jest https:// (lub http://) i nazwa serwera"
     choose_model: "najpierw wybierz model"
     empty_answer: "model zwrócił pustą odpowiedź"
     session_no_messages: "sesja nie przyjmuje wiadomości"

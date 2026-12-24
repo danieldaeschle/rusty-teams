@@ -3009,6 +3009,7 @@ errors:
     no_models: uç nokta hiç model listelemedi
     key_empty: Anthropic anahtarı boş
     not_anthropic: Anthropic profili değil
+    address_incomplete: "bu agent için adres eksik: https:// (veya http://) ve bir sunucu adı gerekli"
     choose_model: önce bir model seçin
     empty_answer: model boş bir yanıt döndürdü
     session_no_messages: oturum ileti kabul etmiyor

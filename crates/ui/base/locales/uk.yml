@@ -3009,6 +3009,7 @@ errors:
     no_models: "кінцева точка не повернула жодної моделі"
     key_empty: "ключ Anthropic порожній"
     not_anthropic: "це не профіль Anthropic"
+    address_incomplete: "адреса цього агента неповна: потрібні https:// (або http://) та ім’я сервера"
     choose_model: "спершу виберіть модель"
     empty_answer: "модель повернула порожню відповідь"
     session_no_messages: "сеанс не приймає повідомлень"

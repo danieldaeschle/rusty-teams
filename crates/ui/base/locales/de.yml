@@ -3009,6 +3009,7 @@ errors:
     no_models: "der Endpunkt hat keine Modelle aufgelistet"
     key_empty: "der Anthropic-Schlüssel ist leer"
     not_anthropic: "kein Anthropic-Profil"
+    address_incomplete: "die Adresse dieses Agenten ist unvollständig: sie braucht https:// (oder http://) und einen Servernamen"
     choose_model: "wählen Sie zuerst ein Modell"
     empty_answer: "das Modell hat eine leere Antwort geliefert"
     session_no_messages: "die Sitzung akzeptiert keine Nachrichten"

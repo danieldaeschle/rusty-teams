@@ -3009,6 +3009,7 @@ errors:
     no_models: "l'endpoint non ha restituito alcun modello"
     key_empty: la chiave Anthropic è vuota
     not_anthropic: non è un profilo Anthropic
+    address_incomplete: "l'indirizzo di questo agente è incompleto: servono https:// (o http://) e un server"
     choose_model: scegli prima un modello
     empty_answer: il modello ha restituito una risposta vuota
     session_no_messages: la sessione non accetta messaggi

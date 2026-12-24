@@ -3009,6 +3009,7 @@ errors:
     no_models: "koncový bod neuvádza žiadne modely"
     key_empty: "kľúč Anthropic je prázdny"
     not_anthropic: "nejde o profil Anthropic"
+    address_incomplete: "adresa tohto agenta nie je úplná: musí obsahovať https:// (alebo http://) a názov servera"
     choose_model: "najprv vyberte model"
     empty_answer: "model vrátil prázdnu odpoveď"
     session_no_messages: "relácia neprijíma správy"

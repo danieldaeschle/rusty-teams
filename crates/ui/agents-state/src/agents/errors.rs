@@ -39,6 +39,10 @@ pub fn localize_agent_message(message: &str) -> String {
         ("not an Anthropic profile", "errors.agent.not_anthropic"),
         ("choose a model first", "errors.agent.choose_model"),
         (
+            "the address of this agent is not complete: it needs https:// (or http://) and a host",
+            "errors.agent.address_incomplete",
+        ),
+        (
             "the model returned an empty answer",
             "errors.agent.empty_answer",
         ),
@@ -112,5 +116,28 @@ mod tests {
         ] {
             assert_eq!(localize_agent_message(message), message);
         }
+    }
+
+    #[test]
+    fn an_address_without_a_host_is_refused_with_a_translated_message() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        let profile = agents::AgentProfile {
+            backend: agents::AgentBackend::OpenAi {
+                base_url: "https://".to_owned(),
+                model: "m".to_owned(),
+                api_key: String::new(),
+            },
+            ..agents::AgentProfile::default()
+        };
+        let models = agents::list_models(&profile);
+        let refused = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(models)
+            .unwrap_err();
+        assert_eq!(refused, tr("errors.agent.address_incomplete"));
+        app_base::ui_locale::apply_locale("de");
+        assert!(localize_agent_message(&refused).contains("unvollständig"));
     }
 }

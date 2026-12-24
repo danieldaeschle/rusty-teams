@@ -3009,6 +3009,7 @@ errors:
     no_models: "endpoint không liệt kê mô hình nào"
     key_empty: "khóa Anthropic đang trống"
     not_anthropic: "không phải hồ sơ Anthropic"
+    address_incomplete: "địa chỉ của trợ lý AI này chưa đầy đủ: cần có https:// (hoặc http://) và tên máy chủ"
     choose_model: "hãy chọn mô hình trước"
     empty_answer: "mô hình trả về câu trả lời trống"
     session_no_messages: "phiên không nhận tin nhắn"
