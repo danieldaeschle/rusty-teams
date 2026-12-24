@@ -301,6 +301,16 @@ impl CallControl {
         self.deferred.push(command);
     }
 
+    /// Drops a share the call loop queued for itself. What the user asked for since stays.
+    pub(crate) fn forget_deferred_share(&mut self) {
+        self.deferred.retain(|command| {
+            !matches!(
+                command,
+                CallCommand::StartShare(_) | CallCommand::StartPortalShare(_)
+            )
+        });
+    }
+
     /// Looks at the commands still in the channel without losing their order.
     fn take_waiting(&mut self) {
         while let Ok(command) = self.commands.try_recv() {
@@ -476,6 +486,32 @@ impl CallControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_dropped_share_leaves_what_the_user_asks_for_next() {
+        let source = |id| ShareSource {
+            id,
+            kind: crate::screen::ShareKind::Screen,
+            title: String::new(),
+        };
+        let (handle, mut control) = call_channel();
+        control.defer(CallCommand::StartShare(source(1)));
+        control.defer(CallCommand::SetCamera(true));
+        handle
+            .commands
+            .send(CallCommand::StartShare(source(2)))
+            .unwrap();
+        control.forget_deferred_share();
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::SetCamera(true)),
+            "only the share goes"
+        );
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::StartShare(source(2)))
+        );
+    }
 
     #[test]
     fn setup_takes_the_latest_background_without_reordering_other_commands() {

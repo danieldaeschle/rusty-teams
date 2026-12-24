@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
   personal_library_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Downloads aus der Dateibibliothek werden nicht unterstützt"
   personal_link_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Dieser Dateilink kann nicht heruntergeladen werden"
+search_page:
+  all: "Alle"
+  channel: "Kanal"
+  clear_all: "Alle löschen"
+  in: "In"
+  messages: "Nachrichten"
+  more_channels: "Weitere Kanäle"
+  more_files: "Weitere Dateien"
+  more_group_chats: "Weitere Gruppenchats"
+  more_messages: "Weitere Nachrichten"
+  more_people: "Weitere Personen"
+  no_results: "Es wurden keine Ergebnisse für „%{term}“ gefunden."
+  person: "Person"
+  type: "Typ"
 settings:
   search:
     no_results: Keine Einstellungen gefunden
@@ -121,6 +135,8 @@ settings:
     copy_button: Kopieren
     open_logs: Log-Ordner
     open_logs_detail: diagnostics.log und Anruf-Dumps
+    third_party: "Hinweis zu Drittanbietern"
+    third_party_detail: "Die Lizenzen von Code, Schriften und Bildern in dieser App"
   caption:
     system: SYSTEM
     browser: BROWSER
@@ -745,6 +761,9 @@ calls:
     no_camera: Keine Kamera gefunden
     sharing_when_connected: "Freigabe startet, sobald der Anruf verbunden ist"
     no_share_sources: Keine Bildschirme oder Fenster zum Teilen verfügbar
+    present_instead_title: "Stattdessen präsentieren?"
+    present_instead_detail: "%{name} präsentiert gerade. Wenn Sie jetzt teilen, endet diese Präsentation."
+    present_instead_confirm: "Präsentieren"
     no_windows: Keine Fenster gefunden
     lobby_waiting: Warten in der Lobby...
     include_computer_sound: Computerton einbeziehen
@@ -1596,6 +1615,7 @@ shortcuts:
     go_to_compose_box: "Zum Eingabefeld wechseln"
     go_to_next_unread_conversation: "Zum nächsten ungelesenen Chat wechseln"
     go_to_previous_unread_conversation: "Zum vorherigen ungelesenen Chat wechseln"
+    go_to_search: "Zur Suche wechseln"
     hang_up_or_leave: "Auflegen oder verlassen"
     heading_1: "Überschrift 1"
     heading_2: "Überschrift 2"
@@ -2790,17 +2810,23 @@ shared_tab:
   saved: "Gespeichert"
   size: "Grösse"
 switcher:
-  message_in_conversation: "in %{conversation}"
+  created_by: "Erstellt von %{author}"
+  find_in_this_channel: "In diesem Kanal suchen"
+  find_in_this_chat: "In diesem Chat suchen"
   group_channels: "Kanäle"
   group_chat_subtitle: "Gruppenchat, %{count} Teilnehmende"
   group_chat_with_member: "Gruppenchat mit %{name}, %{count} Teilnehmende"
-  group_chats: "Chats"
-  group_messages: "Nachrichten"
+  group_files: "Dateien"
+  group_group_chats: "Gruppenchats"
   group_people: "Personen"
+  group_recent_messages: "Nachrichtenverlauf"
+  group_suggestions: "Vorschläge"
+  hint_all_results: "Drücken Sie {key}, um alle Ergebnisse anzuzeigen"
   hint_close: "Esc zum Schliessen"
   hint_open: "Eingabe zum Öffnen"
   hint_select: "Pfeiltasten zum Auswählen"
-  placeholder: "Zu einem Chat, Kanal, einer Person oder Nachricht springen"
+  more_messages_for: "Weitere Nachrichten anzeigen für"
+  placeholder: "Suchen nach Personen, Nachrichten, Dateien und mehr"
   unknown_sender: "Unbekannt"
 team_page:
   loading: "Mitglieder werden geladen..."

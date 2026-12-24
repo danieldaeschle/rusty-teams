@@ -35,7 +35,7 @@ pub(super) struct DriveState {
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
     pub(super) media_description_request: DescriptionRequests,
-    pub(super) description_refusals: mpsc::UnboundedReceiver<Refusal>,
+    pub(super) description_outcomes: mpsc::UnboundedReceiver<DescriptionOutcome>,
     pub(super) description_resend: DescriptionResend,
     pub(super) current: PeerSession,
     pub(super) signaling: Arc<Signaling>,
@@ -122,6 +122,7 @@ pub(super) struct DriveState {
     pub(super) glare_resend: Option<GlareResend>,
     pub(super) share_stop_dispatch_retry: Option<Instant>,
     pub(super) share_carry: ShareCarry,
+    pub(super) share_takeover: ShareTakeover,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) content_share: Option<whiteboard::ContentShare>,
@@ -323,7 +324,7 @@ pub(super) async fn prepare(
     plan: Plan,
     live: &mut Live,
     control: &mut CallControl,
-) -> Result<DriveState> {
+) -> Result<Box<DriveState>> {
     let own_mri = inner.own_mri();
     control.send(CallUpdate::OwnIdentity {
         mri: own_mri.clone(),
@@ -492,7 +493,7 @@ pub(super) async fn prepare(
             timeline,
         )?;
     }
-    let (mut media_description_request, description_refusals) = DescriptionRequests::new(1);
+    let (mut media_description_request, description_outcomes) = DescriptionRequests::new(1);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -914,7 +915,10 @@ pub(super) async fn prepare(
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
-    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default());
+    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default()).with_own_endpoint(
+        participant.endpoint_id.clone(),
+        participant.participant_id.clone(),
+    );
     if let (Some(mid), Some(mri)) = (&direct_video_mid, &peer_mri) {
         video.router().set(mid, Some(VideoKey::Person(mri.clone())));
     }
@@ -1007,7 +1011,12 @@ pub(super) async fn prepare(
     let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
     let mut echo_add_pending = false;
 
-    let mut drive_state = DriveState {
+    let share_takeover = ShareTakeover::new(roster.other_screen_sharers(
+        &own_mri,
+        &participant.endpoint_id,
+        &participant.participant_id,
+    ));
+    let mut drive_state = Box::new(DriveState {
         _device_watcher,
         own_mri,
         links,
@@ -1029,7 +1038,7 @@ pub(super) async fn prepare(
         local_video,
         camera_choice,
         media_description_request,
-        description_refusals,
+        description_outcomes,
         description_resend: DescriptionResend::default(),
         current,
         signaling,
@@ -1115,6 +1124,7 @@ pub(super) async fn prepare(
         glare_resend,
         share_stop_dispatch_retry: None,
         share_carry: ShareCarry::Idle,
+        share_takeover,
         deferred_changes,
         remote_direct_share,
         content_share: None,
@@ -1122,7 +1132,7 @@ pub(super) async fn prepare(
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
-    };
+    });
     if let Some(meeting_state) = conversation.meeting_state.as_ref() {
         super::signaling_loop::apply_conversation_update(
             &mut drive_state,

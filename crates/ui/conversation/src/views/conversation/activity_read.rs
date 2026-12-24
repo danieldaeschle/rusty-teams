@@ -14,6 +14,7 @@ impl ConversationView {
     /// Runs once this frame has placed the rows, so a new row, a scroll, an activated window and
     /// a changed feed need no check of their own: each of them paints.
     pub(super) fn mark_activity_after_paint(&self, cx: &mut Context<Self>) {
+        self.post_message_bounds.borrow_mut().clear();
         let this = cx.weak_entity();
         cx.defer(move |cx| {
             this.update(cx, |this, cx| this.mark_activity_on_screen(cx))
@@ -48,30 +49,27 @@ impl ConversationView {
     }
 
     fn is_on_screen(&self, message_id: &str, cx: &App) -> bool {
+        self.message_bounds(message_id, cx)
+            .zip(self.timeline_bounds.get())
+            .is_some_and(|(message, timeline)| end_shows(message, timeline))
+    }
+
+    /// A post is one row with its replies, so its messages record their own place.
+    fn message_bounds(&self, message_id: &str, cx: &App) -> Option<Bounds<Pixels>> {
         let rows = self.rows.borrow();
-        let Some(index) = rows
+        let index = rows
             .iter()
-            .position(|row| row.messages().any(|message| message.key == message_id))
-        else {
-            return false;
-        };
-        let scroller = self.scroller.read(cx);
-        let (Some(row), Some(timeline)) = (scroller.item_bounds(index), self.timeline_bounds.get())
-        else {
-            return false;
-        };
-        // A post is one row with its replies, and which of them shows is not known.
-        let whole = matches!(rows[index], Row::Post(_)) && scroller.is_scrolled_from_top();
-        row_shows(row, timeline, whole)
+            .position(|row| row.messages().any(|message| message.key == message_id))?;
+        match rows[index] {
+            Row::Post(_) => self.post_message_bounds.borrow().get(message_id).copied(),
+            _ => self.scroller.read(cx).item_bounds(index),
+        }
     }
 }
 
-/// The end of a row has to be in view, because the reactions sit there; with `whole` also its
-/// top, if it fits.
-fn row_shows(row: Bounds<Pixels>, timeline: Bounds<Pixels>, whole: bool) -> bool {
-    let end_shows = row.bottom() > timeline.top() && row.bottom() <= timeline.bottom() + ROUNDING;
-    let too_tall = row.size.height > timeline.size.height;
-    end_shows && (!whole || too_tall || row.top() >= timeline.top() - ROUNDING)
+/// The reactions sit at the end of a message, so that part has to be in view.
+fn end_shows(message: Bounds<Pixels>, timeline: Bounds<Pixels>) -> bool {
+    message.bottom() > timeline.top() && message.bottom() <= timeline.bottom() + ROUNDING
 }
 
 #[cfg(test)]
@@ -87,7 +85,7 @@ mod tests {
     use store::{MessageRecord, Store};
     use teams_core::{ActivityItem, ActivitySnapshot};
 
-    use super::{ConversationView, row_shows};
+    use super::{ConversationView, end_shows};
     use crate::activity_center::ActivityCenter;
     use crate::app_state::{AppEvent, AppState, CalendarRequest, Mode, Selection, test_engine};
     use crate::views::app_hooks::AppHooks;
@@ -96,6 +94,7 @@ mod tests {
     const OTHER_CHAT: &str = "19:other@thread.v2";
     const OLDEST: &str = "m-00";
     const NEWEST: &str = "m-49";
+    const CHANNEL: &str = "19:general@thread.tacv2";
 
     struct TestActivity(Entity<AppState>, Entity<ActivityCenter>);
 
@@ -111,31 +110,61 @@ mod tests {
         marks: Rc<Cell<usize>>,
     }
 
+    fn message(conversation_id: &str, message_id: String, minute: i64) -> MessageRecord {
+        MessageRecord {
+            conversation_id: conversation_id.into(),
+            message_id,
+            sender_id: Some("user-anna".into()),
+            sender_name: Some("Anna Example".into()),
+            created_at: chrono::Utc::now() + chrono::Duration::minutes(minute - 120),
+            body_html: "<p>one</p><p>two</p><p>three</p>".into(),
+            links_json: "[]".into(),
+            attachments_json: "[]".into(),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            ..Default::default()
+        }
+    }
+
     /// An inactive window with a chat too long for it, scrolled to the newest message.
     fn open_chat(popped_out: bool, cx: &mut TestAppContext) -> Fixture {
+        let messages = (0..50)
+            .map(|minute| message(CHAT, format!("m-{minute:02}"), minute))
+            .collect();
+        open(Selection::Chat(CHAT.into()), messages, popped_out, cx)
+    }
+
+    /// An inactive window with a channel of one post, whose two replies alone are too long for it.
+    fn open_channel_with_long_post(cx: &mut TestAppContext) -> Fixture {
+        let long_reply = |message_id: &str, minute| MessageRecord {
+            reply_to_id: Some("root".into()),
+            body_html: "<p>line</p>".repeat(60),
+            ..message(CHANNEL, message_id.into(), minute)
+        };
+        let messages = vec![
+            message(CHANNEL, "root".into(), 0),
+            long_reply("first-reply", 1),
+            long_reply("last-reply", 2),
+        ];
+        open(Selection::Channel(CHANNEL.into()), messages, false, cx)
+    }
+
+    fn open(
+        conversation: Selection,
+        messages: Vec<MessageRecord>,
+        popped_out: bool,
+        cx: &mut TestAppContext,
+    ) -> Fixture {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let start = chrono::Utc::now() - chrono::Duration::hours(2);
-        let messages: Vec<_> = (0..50)
-            .map(|minute| MessageRecord {
-                conversation_id: CHAT.into(),
-                message_id: format!("m-{minute:02}"),
-                sender_id: Some("user-anna".into()),
-                sender_name: Some("Anna Example".into()),
-                created_at: start + chrono::Duration::minutes(minute),
-                body_html: "<p>one</p><p>two</p><p>three</p>".into(),
-                links_json: "[]".into(),
-                attachments_json: "[]".into(),
-                reactions_json: "[]".into(),
-                mentions_json: "[]".into(),
-                ..Default::default()
-            })
-            .collect();
         store.upsert_messages(&messages).unwrap();
         let app = cx.new(|_| {
             let mut state = AppState::new(store.clone(), Mode::default());
-            let selected = if popped_out { OTHER_CHAT } else { CHAT };
-            state.selection = Some(Selection::Chat(selected.into()));
+            state.selection = Some(if popped_out {
+                Selection::Chat(OTHER_CHAT.into())
+            } else {
+                conversation.clone()
+            });
             state
         });
         let (window, view, activity) = cx.update(|cx| {
@@ -145,8 +174,7 @@ mod tests {
                     activity = Some(cx.new(|cx| ActivityCenter::new(app.clone(), window, cx)));
                     cx.new(|cx| {
                         if popped_out {
-                            let chat = Selection::Chat(CHAT.into());
-                            ConversationView::popped_out(app.clone(), chat, window, cx)
+                            ConversationView::popped_out(app.clone(), conversation, window, cx)
                         } else {
                             ConversationView::new(app.clone(), window, cx)
                         }
@@ -271,6 +299,24 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_long_post_shows_only_the_messages_whose_end_is_in_view(cx: &mut TestAppContext) {
+        let channel = open_channel_with_long_post(cx);
+        channel.activate_window(cx);
+        channel.view.update(cx, |view, cx| {
+            view.scroller
+                .update(cx, |scroller, cx| scroller.scroll_to_end(cx))
+        });
+        cx.run_until_parked();
+        for (version, above) in [(1, "root"), (2, "first-reply")] {
+            channel.react(CHANNEL, above, version, cx);
+            cx.run_until_parked();
+            assert_eq!((channel.marks.get(), channel.unread(cx)), (0, 1), "{above}");
+        }
+        channel.react(CHANNEL, "last-reply", 3, cx);
+        assert_eq!((channel.marks.get(), channel.unread(cx)), (1, 0));
+    }
+
+    #[gpui_kit::test]
     fn a_reaction_in_another_chat_stays_unread(cx: &mut TestAppContext) {
         let chat = open_chat(false, cx);
         chat.activate_window(cx);
@@ -323,6 +369,7 @@ mod tests {
         assert_eq!(chat.marks.get(), 1);
         // What a refused mark does: the stored feed still has the entry unread.
         for _ in 0..3 {
+            chat.emit(AppEvent::Messages(CHAT.into()), cx);
             chat.emit(AppEvent::Activity, cx);
             cx.run_until_parked();
         }
@@ -338,28 +385,29 @@ mod tests {
     }
 
     #[test]
-    fn a_message_needs_its_end_in_view_and_a_post_all_of_it() {
+    fn the_end_of_a_message_has_to_be_in_view() {
         let area = |top: f32, bottom: f32| {
             Bounds::new(point(px(0.), px(top)), size(px(400.), px(bottom - top)))
         };
         let timeline = area(100., 500.);
-        // Row top and bottom, then whether a message and a post show.
         let cases = [
-            (200., 300., true, true),
-            (100., 500., true, true),
-            (460., 500.3, true, true),
-            (460., 540., false, false),
-            (0., 300., true, false),
-            // Too tall to ever show as a whole.
-            (-100., 500., true, true),
-            (0., 600., false, false),
-            (20., 100., false, false),
-            (500., 560., false, false),
+            (200., 300., true),
+            (100., 500., true),
+            (460., 500.3, true),
+            (460., 540., false),
+            (0., 300., true),
+            // Taller than the timeline.
+            (-100., 500., true),
+            (0., 600., false),
+            (20., 100., false),
+            (500., 560., false),
         ];
-        for (top, bottom, message, post) in cases {
-            let row = area(top, bottom);
-            assert_eq!(row_shows(row, timeline, false), message, "{top}..{bottom}");
-            assert_eq!(row_shows(row, timeline, true), post, "{top}..{bottom}");
+        for (top, bottom, shows) in cases {
+            assert_eq!(
+                end_shows(area(top, bottom), timeline),
+                shows,
+                "{top}..{bottom}"
+            );
         }
     }
 }

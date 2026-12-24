@@ -7,13 +7,14 @@ use chrono::NaiveDate;
 use store::folded_name;
 use teams_core::search_message_preview;
 use teams_core::substrate_search::{
-    BestMatch, CHANNEL_GROUP, CHAT_GROUP, PEOPLE_GROUP, SearchChat, SearchMessage, SearchPerson,
-    Suggestions,
+    BestMatch, CHANNEL_GROUP, CHAT_GROUP, PEOPLE_GROUP, SearchChat, SearchFile, SearchMessage,
+    SearchPerson, Suggestions,
 };
 
 use super::switcher::{Candidate, MessageResult};
 use super::switcher_people::{PeopleIndex, member_subtitle};
-use crate::app_state::{MessageJump, Selection};
+use super::switcher_rows::FileResult;
+use crate::app_state::{AppState, MessageJump, Selection};
 use crate::format;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,35 @@ pub fn server_person_results(
             })
         })
         .filter(|person| Some(person.user_id.as_str()) != my_user_id)
+        .collect()
+}
+
+/// The user of this account, also before their profile has loaded.
+pub fn my_user_id(state: &AppState) -> Option<String> {
+    let me = state.directory.me.as_ref().map(|me| me.user_id.clone());
+    me.or_else(|| state.store.meta("me_user_id").ok().flatten())
+}
+
+pub fn personal_person_results(
+    people: Vec<chatsvc::personal::PersonalPerson>,
+    my_user_id: Option<&str>,
+) -> Vec<PersonResult> {
+    people
+        .into_iter()
+        .filter(|person| Some(person.user_id.as_str()) != my_user_id)
+        .map(|person| {
+            let subtitle = [person.email.as_deref(), person.organization.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            PersonResult {
+                user_id: person.user_id,
+                name: person.display_name,
+                subtitle,
+            }
+        })
         .collect()
 }
 
@@ -264,6 +294,7 @@ pub fn server_message_results(
                     message_id: message.message_id.clone(),
                     root_message_id: message.root_message_id.clone(),
                 },
+                author_id: message.sender_mri.as_deref().map(user_id_of),
                 author: message
                     .sender_name
                     .clone()
@@ -275,6 +306,24 @@ pub fn server_message_results(
                     .unwrap_or_default(),
                 snippet: highlighted.text.replace(['\n', '\r'], " "),
                 matches: highlighted.hits,
+            })
+        })
+        .collect()
+}
+
+fn user_id_of(mri: &str) -> String {
+    mri.strip_prefix("8:orgid:").unwrap_or(mri).to_owned()
+}
+
+/// Files without an address cannot be opened, so they are left out.
+pub fn file_results(files: &[SearchFile]) -> Vec<FileResult> {
+    files
+        .iter()
+        .filter_map(|file| {
+            Some(FileResult {
+                name: file.name.clone(),
+                author: file.author.clone(),
+                url: file.url.clone()?,
             })
         })
         .collect()
@@ -354,6 +403,7 @@ mod tests {
                 message_id: id.to_owned(),
                 root_message_id: None,
             },
+            author_id: None,
             author: "Ada".to_owned(),
             conversation: "Chat".to_owned(),
             date: String::new(),

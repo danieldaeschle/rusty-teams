@@ -19,7 +19,9 @@ use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
 use super::reaction_proposal_pill::reaction_pill;
 use super::scheduled_toolbar::scheduled_toolbar;
-use super::toolbar_placement::{ToolbarOverflow, placed_toolbar};
+use super::toolbar_placement::{
+    PostMessageBounds, ToolbarOverflow, placed_toolbar, record_message_bounds,
+};
 use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
@@ -58,6 +60,7 @@ pub struct PostActions {
     pub open_thread: Option<PostAction>,
     pub open_reply: Option<PostAction>,
     pub reply_editor: Option<AnyElement>,
+    pub message_bounds: PostMessageBounds,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -593,6 +596,7 @@ pub fn render_post(
         open_thread,
         open_reply,
         reply_editor,
+        message_bounds,
     } = actions;
     let mut card = v_flex()
         .debug_selector(|| POST_CARD_TAG.into())
@@ -600,14 +604,17 @@ pub fn render_post(
         .w_full()
         .rounded(px(CARD_RADIUS))
         .bg(theme::row_hover())
-        .child(message_block(
-            &post.root,
-            message_index(index, 0),
-            Role::Root,
-            root,
-            directory,
-            cx,
-        ));
+        .child(
+            message_block(
+                &post.root,
+                message_index(index, 0),
+                Role::Root,
+                root,
+                directory,
+                cx,
+            )
+            .child(record_message_bounds(&message_bounds, &post.root.key)),
+        );
     if let Some(label) = post.hidden_replies_label() {
         card = card.child(replies_link(label, index, open_thread));
     }
@@ -624,6 +631,8 @@ pub fn render_post(
                 directory,
                 cx,
             )
+            .relative()
+            .child(record_message_bounds(&message_bounds, &reply.key))
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }

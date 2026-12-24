@@ -6,13 +6,35 @@ use super::setup::{DriveState, DriveStep};
 use super::*;
 
 pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
-    tell_share_update(
+    let replace_existing = s.share_takeover.should_replace(
+        &s.roster,
+        &s.own_mri,
+        &s.participant.endpoint_id,
+        &s.participant.participant_id,
+        s.content_share.as_ref(),
+    );
+    let request_id = tell_share_update(
         &s.remote,
         &s.media_links,
         &s.local_video,
+        replace_existing,
         &mut s.media_description_request,
         timeline,
     );
+    if s.local_video.share_live() {
+        if let Some(request_id) = request_id {
+            s.share_takeover.note_share_request(request_id);
+        }
+    } else {
+        s.share_takeover.on_local_share_stopped();
+    }
+}
+
+pub(super) fn tell_bound_mixer_share(s: &mut DriveState, timeline: &Timeline) {
+    if !s.local_video.share_live() {
+        return;
+    }
+    tell_mixer_share(s, timeline);
 }
 
 fn stop_mixer_camera(s: &mut DriveState, control: &CallControl, timeline: &Timeline) {
@@ -32,45 +54,30 @@ fn stop_mixer_camera(s: &mut DriveState, control: &CallControl, timeline: &Timel
     );
 }
 
-fn stop_mixer_share(
+pub(super) fn stop_mixer_share(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
+    end: ShareEnd,
 ) {
+    let share_mid = s.local_video.share_mid();
     s.local_video.stop_share();
-    if s.local_hold {
-        park_share_audio(
-            &mut s.software_audio,
-            &s.current.peer,
-            &s.track,
-            control,
-            timeline,
-        );
-    } else {
-        sync_software_audio(
-            &s.factory,
-            options,
-            &s.input,
-            s.muted,
-            s.remote_audio.clone(),
-            &s.current.peer,
-            &s.track,
-            software_wanted(
-                s.mic_settings,
-                s.share_sound_wanted,
-                &s.local_video,
-                live.audio.as_ref(),
-            ),
-            false,
-            &mut s.software_audio,
-            control,
-            timeline,
-        );
+    end_share(s, options, live, control, timeline, end);
+    let request_id = tell_share_update(
+        &s.remote,
+        &s.media_links,
+        &s.local_video,
+        false,
+        &mut s.media_description_request,
+        timeline,
+    );
+    if request_id.is_none()
+        && let Some(mid) = share_mid
+    {
+        s.media_description_request.cancel_mid(&mid);
     }
-    clear_share(control);
-    tell_mixer_share(s, timeline);
 }
 
 pub(super) fn set_meeting_media_hold(
@@ -107,7 +114,7 @@ pub(super) fn set_meeting_media_hold(
         s.meeting_hold
             .park_camera(s.local_video.camera_on(), &mut s.start_camera_pending);
         if s.local_video.sharing() || s.local_video.portal_awaiting_start() {
-            stop_mixer_share(s, options, live, control, timeline);
+            stop_mixer_share(s, options, live, control, timeline, ShareEnd::Held);
         }
         if s.local_video.camera_on() {
             stop_mixer_camera(s, control, timeline);
@@ -194,7 +201,7 @@ async fn offer_hold(
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
-    if let Err(error) = try_offer_share_stop(s, timeline, None).await {
+    if let Err(error) = on_heap(|| try_offer_share_stop(s, timeline, None)).await {
         timeline.record("share offer failed", error.to_string());
         if s.negotiator.path() == MediaPath::Direct {
             s.share_stop_dispatch_retry = Some(Instant::now() + SHARE_STOP_RETRY_DELAY);
@@ -208,8 +215,8 @@ pub(super) async fn try_offer_share_stop(
     recovery_control: Option<&mut CallControl>,
 ) -> Result<()> {
     let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
-    let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
     let share_mid = if direct {
+        let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
         stop_direct_share_line(
             &s.current.peer,
             camera_mid,
@@ -220,22 +227,27 @@ pub(super) async fn try_offer_share_stop(
     } else {
         s.local_video.share_mid()
     };
-    let (browser_offer, signaled, reply_tags) = offer_same_peer(
-        &s.current,
-        share_mid,
-        &s.layout_plan,
-        s.layout,
-        camera_mid,
-        s.signaling_hold(),
-        s.local_video.camera_on(),
-        false,
-        &s.remote,
-        &s.links,
-        &s.media_leg_id,
-        &s.media_links,
-        &mut s.negotiator,
-        recovery_control.map(CancellableOffer::ShareStopRecovery),
-    )
+    let hold = s.signaling_hold();
+    let camera_on = s.local_video.camera_on();
+    let (browser_offer, signaled, reply_tags) = on_heap(|| {
+        let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
+        offer_same_peer(
+            &s.current,
+            share_mid,
+            &s.layout_plan,
+            s.layout,
+            camera_mid,
+            hold,
+            camera_on,
+            false,
+            &s.remote,
+            &s.links,
+            &s.media_leg_id,
+            &s.media_links,
+            &mut s.negotiator,
+            recovery_control.map(CancellableOffer::ShareStopRecovery),
+        )
+    })
     .await?;
     timeline.record_sdp("local offer", &signaled.sdp);
     s.same_peer = Some(SamePeerOffer {
@@ -721,25 +733,7 @@ pub(super) async fn on_command(
         Some(CallCommand::AbandonPortalShare { generation }) => {
             if s.local_video.portal_is_open_for(generation) {
                 s.local_video.stop_share();
-                sync_software_audio(
-                    &s.factory,
-                    options,
-                    &s.input,
-                    s.muted || s.local_hold,
-                    s.remote_audio.clone(),
-                    &s.current.peer,
-                    &s.track,
-                    software_wanted(
-                        s.mic_settings,
-                        s.share_sound_wanted,
-                        &s.local_video,
-                        live.audio.as_ref(),
-                    ),
-                    false,
-                    &mut s.software_audio,
-                    control,
-                    timeline,
-                );
+                sync_share_software_audio(s, options, live, control, timeline);
             }
         }
         Some(CallCommand::StartShare(source)) => {
@@ -751,25 +745,7 @@ pub(super) async fn on_command(
                 // capturing through the hold.
                 if s.local_video.drop_unstarted_portal() {
                     s.share_pending = None;
-                    sync_software_audio(
-                        &s.factory,
-                        options,
-                        &s.input,
-                        s.muted || s.local_hold,
-                        s.remote_audio.clone(),
-                        &s.current.peer,
-                        &s.track,
-                        software_wanted(
-                            s.mic_settings,
-                            s.share_sound_wanted,
-                            &s.local_video,
-                            live.audio.as_ref(),
-                        ),
-                        false,
-                        &mut s.software_audio,
-                        control,
-                        timeline,
-                    );
+                    sync_share_software_audio(s, options, live, control, timeline);
                 }
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
             } else if s.next.is_some() {
@@ -810,25 +786,7 @@ pub(super) async fn on_command(
                 match s.local_video.start_share(&source) {
                     Ok(()) => {
                         announce_share(control, &source);
-                        sync_software_audio(
-                            &s.factory,
-                            options,
-                            &s.input,
-                            s.muted || s.local_hold,
-                            s.remote_audio.clone(),
-                            &s.current.peer,
-                            &s.track,
-                            software_wanted(
-                                s.mic_settings,
-                                s.share_sound_wanted,
-                                &s.local_video,
-                                live.audio.as_ref(),
-                            ),
-                            false,
-                            &mut s.software_audio,
-                            control,
-                            timeline,
-                        );
+                        sync_share_software_audio(s, options, live, control, timeline);
                         match offer_same_peer(
                             &s.current,
                             s.local_video.share_mid(),
@@ -864,7 +822,14 @@ pub(super) async fn on_command(
                             }
                             Err(error) => {
                                 timeline.record("share offer failed", error.to_string());
-                                undo_change(Change::Share(true), &mut s.local_video, control);
+                                super::signaling_loop::undo_drive_change(
+                                    s,
+                                    options,
+                                    live,
+                                    control,
+                                    timeline,
+                                    Change::Share(true),
+                                );
                             }
                         }
                     }
@@ -900,29 +865,23 @@ pub(super) async fn on_command(
                     control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
                 }
             } else {
+                let was_sharing = s.local_video.share_live();
                 match s.local_video.start_share(&source) {
                     Ok(()) => {
+                        if !was_sharing {
+                            s.share_takeover.on_local_share_started(
+                                s.roster.other_screen_sharers(
+                                    &s.own_mri,
+                                    &s.participant.endpoint_id,
+                                    &s.participant.participant_id,
+                                ),
+                                s.content_share.as_ref(),
+                                &s.own_mri,
+                            );
+                        }
                         announce_share(control, &source);
                         tell_mixer_share(s, timeline);
-                        sync_software_audio(
-                            &s.factory,
-                            options,
-                            &s.input,
-                            s.muted || s.local_hold,
-                            s.remote_audio.clone(),
-                            &s.current.peer,
-                            &s.track,
-                            software_wanted(
-                                s.mic_settings,
-                                s.share_sound_wanted,
-                                &s.local_video,
-                                live.audio.as_ref(),
-                            ),
-                            false,
-                            &mut s.software_audio,
-                            control,
-                            timeline,
-                        );
+                        sync_share_software_audio(s, options, live, control, timeline);
                     }
                     Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
                         SHARING_START_NOTICE,
@@ -934,25 +893,7 @@ pub(super) async fn on_command(
             // Stop button: stop its capture so share works again.
             if s.share_pending.is_none() && s.local_video.pick_waiting_for_line() {
                 s.local_video.stop_share();
-                sync_software_audio(
-                    &s.factory,
-                    options,
-                    &s.input,
-                    s.muted || s.local_hold,
-                    s.remote_audio.clone(),
-                    &s.current.peer,
-                    &s.track,
-                    software_wanted(
-                        s.mic_settings,
-                        s.share_sound_wanted,
-                        &s.local_video,
-                        live.audio.as_ref(),
-                    ),
-                    false,
-                    &mut s.software_audio,
-                    control,
-                    timeline,
-                );
+                sync_share_software_audio(s, options, live, control, timeline);
             }
         }
         Some(CallCommand::StopShare) => {
@@ -960,25 +901,18 @@ pub(super) async fn on_command(
             s.share_pending = None;
             s.portal_pending = None;
             if s.local_video.drop_unstarted_portal() {
-                sync_software_audio(
-                    &s.factory,
-                    options,
-                    &s.input,
-                    s.muted || s.local_hold,
-                    s.remote_audio.clone(),
-                    &s.current.peer,
-                    &s.track,
-                    software_wanted(
-                        s.mic_settings,
-                        s.share_sound_wanted,
-                        &s.local_video,
-                        live.audio.as_ref(),
-                    ),
-                    false,
-                    &mut s.software_audio,
-                    control,
-                    timeline,
-                );
+                sync_share_software_audio(s, options, live, control, timeline);
+            } else if direct
+                && s.same_peer.is_none()
+                && s.local_video.share_live()
+                && !s.local_video.share_sending()
+                && s.glare_resend
+                    .take_if(|retry| retry.change == Change::Share(true))
+                    .is_some()
+            {
+                // The other side never took this start, so there is nothing to withdraw.
+                stop_unanswered_share(&mut s.local_video);
+                end_share(s, options, live, control, timeline, ShareEnd::Stop);
             } else if direct
                 && s.local_video.sharing()
                 && (s.same_peer.is_some() || s.glare_resend.is_some())
@@ -986,52 +920,15 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
             } else if direct && s.local_video.sharing() {
                 s.local_video.stop_share();
-                clear_share(control);
-                sync_software_audio(
-                    &s.factory,
-                    options,
-                    &s.input,
-                    s.muted || s.local_hold,
-                    s.remote_audio.clone(),
-                    &s.current.peer,
-                    &s.track,
-                    software_wanted(
-                        s.mic_settings,
-                        s.share_sound_wanted,
-                        &s.local_video,
-                        live.audio.as_ref(),
-                    ),
-                    false,
-                    &mut s.software_audio,
-                    control,
-                    timeline,
-                );
-                offer_share_stop(s, timeline).await;
+                end_share(s, options, live, control, timeline, ShareEnd::Stop);
+                on_heap(|| offer_share_stop(s, timeline)).await;
             } else if s.local_video.sharing() {
-                stop_mixer_share(s, options, live, control, timeline);
+                stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
             }
         }
         Some(CallCommand::SetShareSound(on)) => {
             s.share_sound_wanted = on;
-            sync_software_audio(
-                &s.factory,
-                options,
-                &s.input,
-                s.muted || s.local_hold,
-                s.remote_audio.clone(),
-                &s.current.peer,
-                &s.track,
-                software_wanted(
-                    s.mic_settings,
-                    s.share_sound_wanted,
-                    &s.local_video,
-                    live.audio.as_ref(),
-                ),
-                false,
-                &mut s.software_audio,
-                control,
-                timeline,
-            );
+            sync_share_software_audio(s, options, live, control, timeline);
         }
         Some(CallCommand::RefreshShareSources) => {
             refresh_share_sources(control.updates(), options.video, true)

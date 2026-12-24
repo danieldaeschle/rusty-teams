@@ -2,7 +2,7 @@
 
 Feature parity with the Microsoft Teams desktop client.
 
-**Parity: 87 %** (103 done, 23 partial, 6 missing of 132). Partial counts half.
+**Parity: 87 %** (104 done, 24 partial, 6 missing of 134). Partial counts half.
 
 ## By area
 
@@ -15,7 +15,7 @@ Feature parity with the Microsoft Teams desktop client.
 | [Message actions](#message-actions) | 100 % | 5 | 0 | 0 |
 | [Channels](#channels) | 100 % | 7 | 0 | 0 |
 | [Notifications](#notifications) | 100 % | 9 | 0 | 0 |
-| [Search and navigation](#search-and-navigation) | 100 % | 7 | 0 | 0 |
+| [Search and navigation](#search-and-navigation) | 94 % | 8 | 1 | 0 |
 | [Presence and people](#presence-and-people) | 100 % | 4 | 0 | 0 |
 | [Look and settings](#look-and-settings) | 100 % | 5 | 0 | 0 |
 | [Calls and meetings](#calls-and-meetings) | 63 % | 17 | 20 | 6 |
@@ -145,6 +145,8 @@ Feature parity with the Microsoft Teams desktop client.
 | Feature | State | Note |
 |---|---|---|
 | Ctrl+K switcher over chats, channels, people | Done |  |
+| Search dropdown with people, suggestions and the sections of Teams | Done | Recent searches come from Teams; meetings are missing |
+| Search results page with tabs and filters | Partial | All, Messages, Files, People, Channels, Group chats. Messages by type, place, person, date, mentions, attachments. Missing: Meetings and Images tabs, own dates, "Hide apps & bots", the `from:` chip (#1294) |
 | Full-text search over cached messages | Done |  |
 | Jump to a message from search | Done |  |
 | Server search over the full history like Teams | Done | Ctrl+K palette and the title bar search dropdown merge Substrate hits (typeahead, people, messages) with the local index; Find in chat and channel query the server |

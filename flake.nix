@@ -140,7 +140,8 @@
           # See: https://github.com/NixOS/nixpkgs/issues/395191
           NIX_CC_WRAPPER_SUPPRESS_TARGET_WARNING = "1";
           LK_CUSTOM_WEBRTC = inputs."libwebrtc-${pkgs.stdenv.hostPlatform.system}";
-          MACOSX_DEPLOYMENT_TARGET = lib.optionalString isDarwin "14.0";
+          # rustc refuses an empty value, null leaves the variable unset.
+          MACOSX_DEPLOYMENT_TARGET = if isDarwin then "14.0" else null;
 
           postInstall =
             lib.optionalString isLinux ''

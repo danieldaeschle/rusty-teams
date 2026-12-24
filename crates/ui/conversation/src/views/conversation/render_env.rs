@@ -29,7 +29,7 @@ use crate::views::message_row::{
 };
 use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
-use crate::views::toolbar_placement::TimelineBounds;
+use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
 
 pub(super) struct RenderEnv {
@@ -39,6 +39,7 @@ pub(super) struct RenderEnv {
     pub drafting: bool,
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
+    pub post_message_bounds: PostMessageBounds,
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
@@ -629,6 +630,7 @@ impl RenderEnv {
             open_thread,
             open_reply,
             reply_editor,
+            message_bounds: self.post_message_bounds.clone(),
         }
     }
 

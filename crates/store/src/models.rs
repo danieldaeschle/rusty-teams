@@ -242,6 +242,7 @@ pub struct SidebarTeam {
     pub hidden: bool,
     pub rights: TeamRights,
     pub hidden_channel_ids: Vec<String>,
+    pub threaded_channel_ids: Vec<String>,
     pub notifications: HashMap<String, ChannelNotifications>,
     pub mentions: HashMap<String, ChannelMentions>,
 }
@@ -321,6 +322,7 @@ pub struct ChannelLayoutRecord {
     pub tabs: Vec<ChannelTabRecord>,
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
+    pub threaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -367,6 +369,7 @@ pub struct ImageRecord {
 pub struct SearchHit {
     pub conversation_id: String,
     pub message_id: String,
+    pub sender_id: Option<String>,
     pub sender_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub snippet: String,

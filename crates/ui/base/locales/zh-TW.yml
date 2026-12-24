@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
   personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
   personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
+search_page:
+  all: "全部"
+  channel: "頻道"
+  clear_all: "全部清除"
+  in: "於"
+  messages: "訊息"
+  more_channels: "更多頻道"
+  more_files: "更多檔案"
+  more_group_chats: "更多群組聊天"
+  more_messages: "更多訊息"
+  more_people: "更多人員"
+  no_results: "找不到搜尋「%{term}」的任何結果"
+  person: "人員"
+  type: "類型"
 settings:
   search:
     no_results: 找不到設定
@@ -121,6 +135,8 @@ settings:
     copy_button: 複製
     open_logs: 記錄資料夾
     open_logs_detail: diagnostics.log 與通話傾印檔
+    third_party: "第三方通知"
+    third_party_detail: "此應用程式中程式碼、字型和圖片的授權"
   caption:
     system: 系統
     browser: 瀏覽器
@@ -745,6 +761,9 @@ calls:
     audio_off_meeting: 此會議已關閉音訊
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
+    present_instead_title: "改由您簡報？"
+    present_instead_detail: "%{name} 正在簡報。如果您現在分享，該簡報將結束。"
+    present_instead_confirm: "簡報"
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
@@ -1596,6 +1615,7 @@ shortcuts:
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
     go_to_previous_unread_conversation: "前往上一個未讀對話"
+    go_to_search: "移至搜尋"
     hang_up_or_leave: "掛斷或離開"
     heading_1: "標題 1"
     heading_2: "標題 2"
@@ -2790,17 +2810,23 @@ shared_tab:
   saved: "已儲存"
   size: "大小"
 switcher:
-  message_in_conversation: "於 %{conversation}"
+  created_by: "由 %{author} 建立"
+  find_in_this_channel: "在此頻道中尋找"
+  find_in_this_chat: "在此聊天中尋找"
   group_channels: "頻道"
   group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
   group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
-  group_chats: "聊天"
-  group_messages: "訊息"
+  group_files: "檔案"
+  group_group_chats: "群組聊天"
   group_people: "人員"
+  group_recent_messages: "最近的訊息"
+  group_suggestions: "建議"
+  hint_all_results: "按 {key} 以檢視所有結果"
   hint_close: "Esc 關閉"
   hint_open: "Enter 開啟"
   hint_select: "方向鍵選取"
-  placeholder: "跳至聊天、頻道、人員或訊息"
+  more_messages_for: "查看關於下列內容的其他訊息"
+  placeholder: "尋找人員、訊息、檔案等等"
   unknown_sender: "未知"
 team_page:
   loading: "正在載入成員..."

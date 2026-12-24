@@ -504,6 +504,9 @@ calls:
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
     no_share_sources: No hay pantallas ni ventanas disponibles para compartir
+    present_instead_title: "¿Presentar en su lugar?"
+    present_instead_detail: "%{name} está presentando. Si compartes ahora, esa presentación terminará."
+    present_instead_confirm: "Presentar"
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo

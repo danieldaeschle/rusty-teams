@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "غير متاح على Teams Free الشخصي بعد: يمكن إرسال رسائل المحادثة العادية فقط"
   personal_library_download_unavailable: "غير متاح على Teams Free الشخصي بعد: تنزيل ملفات المكتبة غير مدعوم"
   personal_link_download_unavailable: "غير متاح على Teams Free الشخصي بعد: لا يمكن تنزيل رابط هذا الملف"
+search_page:
+  all: "الكل"
+  channel: "قناة"
+  clear_all: "إلغاء تحديد الكل"
+  in: "في"
+  messages: "الرسائل"
+  more_channels: "مزيد من القنوات"
+  more_files: "الملفات الإضافية"
+  more_group_chats: "المزيد من الدردشات الجماعية"
+  more_messages: "الرسائل الإضافية"
+  more_people: "مزيد من الأشخاص"
+  no_results: "تعذر العثور على أي نتائج لـ '%{term}'"
+  person: "شخص"
+  type: "النوع"
 settings:
   search:
     no_results: لم يتم العثور على أي إعدادات
@@ -121,6 +135,8 @@ settings:
     copy_button: نسخ
     open_logs: مجلد السجلات
     open_logs_detail: "diagnostics.log وملفات تفريغ المكالمات"
+    third_party: "إشعار الجهة الخارجية"
+    third_party_detail: "تراخيص الشيفرة والخطوط والصور في هذا التطبيق"
   caption:
     system: النظام
     browser: المتصفح
@@ -745,6 +761,9 @@ calls:
     no_camera: لم يتم العثور على كاميرا
     sharing_when_connected: تبدأ المشاركة بمجرد الاتصال بالمكالمة
     no_share_sources: لا توجد شاشات أو نوافذ متاحة للمشاركة
+    present_instead_title: "هل تريد التقديم بدلاً من ذلك؟"
+    present_instead_detail: "%{name} يقدّم الآن. إذا بدأت المشاركة، فستتوقف مشاركته."
+    present_instead_confirm: "التقديم"
     no_windows: لم يتم العثور على نوافذ
     lobby_waiting: "في ساحة الانتظار..."
     include_computer_sound: تضمين صوت الحاسوب
@@ -1596,6 +1615,7 @@ shortcuts:
     go_to_compose_box: "الانتقال إلى مربع التحرير"
     go_to_next_unread_conversation: "الانتقال إلى المحادثة غير المقروءة التالية"
     go_to_previous_unread_conversation: "الانتقال إلى المحادثة غير المقروءة السابقة"
+    go_to_search: "الانتقال إلى البحث"
     hang_up_or_leave: "إنهاء المكالمة أو المغادرة"
     heading_1: "عنوان 1"
     heading_2: "عنوان 2"
@@ -2790,17 +2810,23 @@ shared_tab:
   saved: "تم الحفظ"
   size: "الحجم"
 switcher:
-  message_in_conversation: "في %{conversation}"
+  created_by: "تم الإنشاء بواسطة %{author}"
+  find_in_this_channel: "البحث في هذه القناة"
+  find_in_this_chat: "بحث في هذه الدردشة"
   group_channels: "قنوات"
   group_chat_subtitle: "محادثة مجموعة، %{count} مشارك"
   group_chat_with_member: "دردشة جماعية مع %{name}، %{count} مشاركين"
-  group_chats: "محادثات"
-  group_messages: "رسائل"
+  group_files: "الملفات"
+  group_group_chats: "دردشات جماعية"
   group_people: "أشخاص"
+  group_recent_messages: "الرسائل الأخيرة"
+  group_suggestions: "الاقتراحات"
+  hint_all_results: "اضغط على {key} لعرض كل النتائج"
   hint_close: "Esc للإغلاق"
   hint_open: "Enter للفتح"
   hint_select: "الأسهم للاختيار"
-  placeholder: "انتقل إلى محادثة، قناة، شخص أو رسالة"
+  more_messages_for: "عرض المزيد من الرسائل لـ"
+  placeholder: "البحث عن الأشخاص والرسائل والملفات والمزيد"
   unknown_sender: "غير معروف"
 team_page:
   loading: "جارٍ تحميل الأعضاء..."

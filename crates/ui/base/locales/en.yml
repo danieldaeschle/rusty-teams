@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
   personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
   personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
+search_page:
+  all: "All"
+  channel: "Channel"
+  clear_all: "Clear all"
+  in: "In"
+  messages: "Messages"
+  more_channels: "More channels"
+  more_files: "More files"
+  more_group_chats: "More group chats"
+  more_messages: "More messages"
+  more_people: "More people"
+  no_results: "We couldn't find any results for '%{term}'"
+  person: "Person"
+  type: "Type"
 settings:
   search:
     no_results: No settings found
@@ -121,6 +135,8 @@ settings:
     copy_button: Copy
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
+    third_party: "Third party notice"
+    third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
     system: SYSTEM
     browser: BROWSER
@@ -745,6 +761,9 @@ calls:
     no_camera: No camera found
     sharing_when_connected: Sharing starts once the call is connected
     no_share_sources: No screens or windows available to share
+    present_instead_title: "Present instead?"
+    present_instead_detail: "%{name} is presenting. If you share now, that presentation ends."
+    present_instead_confirm: "Present"
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
@@ -1596,6 +1615,7 @@ shortcuts:
     go_to_compose_box: "Go to compose box"
     go_to_next_unread_conversation: "Go to next unread conversation"
     go_to_previous_unread_conversation: "Go to previous unread conversation"
+    go_to_search: "Go to search"
     hang_up_or_leave: "Hang up or leave"
     heading_1: "Heading 1"
     heading_2: "Heading 2"
@@ -2790,17 +2810,23 @@ shared_tab:
   saved: "Saved"
   size: "Size"
 switcher:
-  message_in_conversation: "in %{conversation}"
+  created_by: "Created by %{author}"
+  find_in_this_channel: "Find in this channel"
+  find_in_this_chat: "Find in this chat"
   group_channels: "Channels"
   group_chat_subtitle: "Group chat, %{count} participants"
   group_chat_with_member: "Group chat with %{name}, %{count} participants"
-  group_chats: "Chats"
-  group_messages: "Messages"
+  group_files: "Files"
+  group_group_chats: "Group chats"
   group_people: "People"
+  group_recent_messages: "Recent messages"
+  group_suggestions: "Suggestions"
+  hint_all_results: "Press {key} to view all results"
   hint_close: "Esc to close"
   hint_open: "Enter to open"
   hint_select: "Arrows to select"
-  placeholder: "Jump to a chat, channel, person or message"
+  more_messages_for: "See more messages for"
+  placeholder: "Look for people, messages, files and more"
   unknown_sender: "Unknown"
 team_page:
   loading: "Loading members..."

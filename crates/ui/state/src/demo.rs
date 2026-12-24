@@ -10,6 +10,7 @@ use store::{
     ChannelRecord, ChannelTabRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord,
     Store, TeamLayoutRecord, TeamRecord,
 };
+use teams_core::substrate_search::{SearchFile, SearchText, Suggestions};
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
@@ -704,6 +705,42 @@ fn image_directory() -> PathBuf {
     std::env::temp_dir().join("rusty-teams-demo")
 }
 
+fn searchable_file(name: &str, author: &str) -> SearchFile {
+    SearchFile {
+        name: name.to_owned(),
+        author: Some(author.to_owned()),
+        url: Some(format!("https://example.com/{}", name.replace(' ', "%20"))),
+        ..SearchFile::default()
+    }
+}
+
+/// The files a search for `query` finds.
+pub fn found_files(query: &str) -> Vec<SearchFile> {
+    let query = query.to_lowercase();
+    [
+        ("Release plan.docx", "Mara Lindqvist"),
+        ("Release checklist.xlsx", "Jonas Ortega"),
+        ("Budget 2027.xlsx", "Priya Nair"),
+    ]
+    .into_iter()
+    .filter(|(name, _)| !query.is_empty() && name.to_lowercase().contains(&query))
+    .map(|(name, author)| searchable_file(name, author))
+    .collect()
+}
+
+/// What Teams' search offers for an empty field: earlier searches and files.
+pub fn search_suggestions() -> Suggestions {
+    let searched = |text: &str| SearchText {
+        text: text.to_owned(),
+        ..SearchText::default()
+    };
+    Suggestions {
+        texts: vec![searched("release checklist"), searched("budget")],
+        files: vec![searchable_file("Release plan.docx", "Mara Lindqvist")],
+        ..Suggestions::default()
+    }
+}
+
 pub fn search_gifs(query: &str) -> Vec<Gif> {
     let query = query.trim().to_lowercase();
     SEARCHABLE_GIFS
@@ -1134,7 +1171,16 @@ fn seed_chats(store: &Store) {
             } else {
                 demo.title.to_owned()
             },
-            member_summary: demo.title.to_owned(),
+            member_summary: if demo.kind == "group" {
+                let others = demo.members.iter();
+                let names: Vec<&str> = others
+                    .filter(|member| member.user_id.as_deref() != Some(DEMO_USER_ID))
+                    .map(|member| member.display_name.as_str())
+                    .collect();
+                names.join(", ")
+            } else {
+                demo.title.to_owned()
+            },
             last_message_at: Some(demo.time),
             unread: demo.unread,
             members: demo.members,
@@ -2669,6 +2715,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                 .filter(|channel| channel.team_id == *team_id)
                 .map(|channel| ChannelLayoutRecord {
                     substrate_group_id: None,
+                    threaded: false,
                     channel_id: channel.id.clone(),
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,

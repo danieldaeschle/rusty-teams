@@ -1494,6 +1494,7 @@ fn confirm_team_thread(engine: &SyncEngine<Handle>) {
                 tabs: vec![],
                 notifications: Default::default(),
                 substrate_group_id: None,
+                threaded: false,
             }],
         }])
         .unwrap();

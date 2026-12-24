@@ -48,6 +48,20 @@ notice:
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
   personal_library_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: dosya kitaplığı indirmeleri desteklenmiyor"
   personal_link_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: bu dosya bağlantısı indirilemiyor"
+search_page:
+  all: "Tümü"
+  channel: "Kanal"
+  clear_all: "Tümünü temizle"
+  in: "Konumu"
+  messages: "Mesajlar"
+  more_channels: "Diğer kanallar"
+  more_files: "Diğer dosyalar"
+  more_group_chats: "Diğer grup sohbetleri"
+  more_messages: "Diğer iletiler"
+  more_people: "Diğer kişiler"
+  no_results: "'%{term}' için hiçbir sonuç bulunamadı"
+  person: "Kişi"
+  type: "Tür"
 settings:
   search:
     no_results: Ayar bulunamadı
@@ -121,6 +135,8 @@ settings:
     copy_button: Kopyala
     open_logs: Günlükler klasörü
     open_logs_detail: diagnostics.log ve arama dökümleri
+    third_party: "Üçüncü taraf bildirimi"
+    third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
     system: SİSTEM
     browser: TARAYICI
@@ -745,6 +761,9 @@ calls:
     no_camera: Kamera bulunamadı
     sharing_when_connected: Paylaşım, arama bağlandığında başlar
     no_share_sources: Paylaşılabilecek ekran veya pencere yok
+    present_instead_title: "Bunun yerine siz sunmak ister misiniz?"
+    present_instead_detail: "%{name} şu anda sunum yapıyor. Şimdi paylaşırsanız bu sunum sona erer."
+    present_instead_confirm: "Sun"
     no_windows: Pencere bulunamadı
     lobby_waiting: Lobide bekleniyor...
     include_computer_sound: Bilgisayar sesini dahil et
@@ -1596,6 +1615,7 @@ shortcuts:
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git
     go_to_previous_unread_conversation: Önceki okunmamış konuşmaya git
+    go_to_search: "Aramaya git"
     hang_up_or_leave: Aramayı kapat veya ayrıl
     heading_1: Başlık 1
     heading_2: Başlık 2
@@ -2790,17 +2810,23 @@ shared_tab:
   saved: Kaydedildi
   size: Boyut
 switcher:
-  message_in_conversation: "%{conversation} içinde"
+  created_by: "Oluşturan %{author}"
+  find_in_this_channel: "Bu kanalda bulun"
+  find_in_this_chat: "Bu sohbette bulun"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
   group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
-  group_chats: Sohbetler
-  group_messages: İletiler
+  group_files: "Dosyalar"
+  group_group_chats: "Grup sohbetleri"
   group_people: Kişiler
+  group_recent_messages: "Son mesajlar"
+  group_suggestions: "Öneriler"
+  hint_all_results: "Tüm sonuçları görüntülemek için {key} tuşuna basın"
   hint_close: Kapatmak için Esc
   hint_open: Açmak için Enter
   hint_select: Seçmek için ok tuşları
-  placeholder: Bir sohbete, kanala, kişiye veya iletiye git
+  more_messages_for: "Şunun için daha fazla ileti göster"
+  placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
 team_page:
   loading: Üyeler yükleniyor...
