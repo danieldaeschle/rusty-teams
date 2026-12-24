@@ -141,6 +141,7 @@ async fn execute_turn(
             session_id: session_id.clone(),
             first_resume,
             partial_text: String::new(),
+            has_text: false,
             shown: 0,
             used_tools: false,
         };
@@ -273,6 +274,8 @@ struct ObservedRun {
     /// The run may be asked again in a fresh session, if its saved one is refused.
     first_resume: bool,
     partial_text: String,
+    /// `partial_text` is not only white space.
+    has_text: bool,
     /// How much of `partial_text` the panel shows.
     shown: usize,
     used_tools: bool,
@@ -283,8 +286,8 @@ impl ObservedRun {
     /// it does not have the session.
     fn had_output(&self) -> bool {
         self.used_tools
-            || !(self.partial_text.trim().is_empty()
-                || self.first_resume && refuses_session(&self.partial_text, &self.session_id))
+            || self.has_text
+                && !(self.first_resume && refuses_session(&self.partial_text, &self.session_id))
     }
 
     /// Passes one run update on to the panel and keeps what the turn's outcome needs.
@@ -302,6 +305,7 @@ impl ObservedRun {
                 let _ = events.send(PanelSessionEvent::Step(step));
             }
             RunEvent::Text(text) => {
+                self.has_text |= !text.trim().is_empty();
                 self.partial_text.push_str(&text);
                 // A refusal is not shown: the answer of the fresh session would follow it.
                 if self.had_output() {
@@ -321,6 +325,10 @@ impl ObservedRun {
 fn refuses_session(output: &str, session_id: &str) -> bool {
     const NOUNS: [&str; 4] = ["session", "conversation", "thread", "chat"];
     const LONGEST: usize = 500;
+    // Asked for each piece of an answer: a long one is not searched for where its text starts.
+    if output.len() > 4 * LONGEST {
+        return false;
+    }
     let output = output.trim();
     if output.len() > LONGEST {
         return false;
@@ -406,6 +414,7 @@ mod tests {
             session_id: "sid-1".to_owned(),
             first_resume: false,
             partial_text: String::new(),
+            has_text: false,
             shown: 0,
             used_tools: false,
         };

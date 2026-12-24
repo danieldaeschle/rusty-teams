@@ -7,10 +7,9 @@ use crate::agents::errors::localize_agent_message;
 use crate::agents::store::{
     HandoffWrite, PanelCutShort, PanelProcesses, PanelSessionWrite, PanelTurnWrite,
     SavedPanelSession, SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session,
-    forget_deleted_panel_agents, load_panel_processes, load_unconfirmed_panel_sessions,
-    reset_panel_session, rollback_panel_handoff, save_panel_processes,
-    save_unconfirmed_panel_sessions, take_back_panel_session, try_find_panel_session,
-    upsert_panel_session,
+    forget_deleted_panel_agents, load_panel_recovery, reset_panel_session, rollback_panel_handoff,
+    save_panel_processes, save_unconfirmed_panel_sessions, take_back_panel_session,
+    try_find_panel_session, upsert_panel_session,
 };
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -130,6 +129,9 @@ struct PanelSessionRegistry {
     /// Every store a pane of this run used. Each org keeps its own, and `unconfirmed` is saved
     /// to all of them.
     stores: Vec<Arc<store::Store>>,
+    /// Stores a pane of this run uses that could not tell yet what an earlier start of the app
+    /// left ([`Self::follow_store`]). Nothing is saved over that.
+    unread_stores: Vec<Arc<store::Store>>,
     /// The store of the org each actor of `actors`, `recovering` and `left_unmarked` runs for:
     /// its processes are kept there, where the next start of that org looks.
     homes: HashMap<String, Arc<store::Store>>,
@@ -271,15 +273,34 @@ impl PanelSessionRegistry {
 
     /// Keeps the lasting part of the actors of `store`'s org there from now on, together with what
     /// an earlier start of the app left there. Returns the processes of that one, which must be
-    /// stopped.
+    /// stopped. A store that cannot tell what was left is asked again the next time.
     fn follow_store(&mut self, store: &Arc<store::Store>) -> HashMap<String, PanelProcesses> {
         if self.stores.iter().any(|known| Arc::ptr_eq(known, store)) {
             return HashMap::new();
         }
-        self.unconfirmed
-            .extend(load_unconfirmed_panel_sessions(store));
+        let unread = self
+            .unread_stores
+            .iter()
+            .position(|known| Arc::ptr_eq(known, store));
+        let recovery = match load_panel_recovery(store) {
+            Ok(recovery) => recovery,
+            Err(error) => {
+                if unread.is_none() {
+                    log::warn!("agents: what the panel left running could not be read: {error}");
+                    self.unread_stores.push(Arc::clone(store));
+                }
+                return HashMap::new();
+            }
+        };
         self.stores.push(Arc::clone(store));
-        let mut left = load_panel_processes(store);
+        if let Some(index) = unread {
+            self.unread_stores.remove(index);
+            // What this run has to remember there was not saved yet.
+            self.processes_unsaved = true;
+            self.unconfirmed_unsaved = true;
+        }
+        self.record_unconfirmed(recovery.unconfirmed);
+        let mut left = recovery.processes;
         left.retain(|actor, _| !self.actors.contains_key(actor));
         for actor in left.keys() {
             self.homes.insert(actor.clone(), Arc::clone(store));
@@ -326,9 +347,12 @@ impl PanelSessionRegistry {
     }
 
     fn is_recovering(&self, agent_id: &str, session_id: &str) -> bool {
-        self.recovering.values().any(|left| {
-            left.agent_id == agent_id && left.session_ids.iter().any(|known| known == session_id)
-        })
+        let names = |known: &PanelProcesses| {
+            known.agent_id == agent_id && known.session_ids.iter().any(|known| known == session_id)
+        };
+        self.recovering.values().any(names)
+            // One of this run is not what a store cannot tell of.
+            || !self.unread_stores.is_empty() && !self.actors.values().any(names)
     }
 
     /// Changes what is known of a live actor, and saves it when that matters after a crash: while a
@@ -1416,7 +1440,14 @@ impl ConversationView {
             Err(error) => return self.say_take_back_failed(&error, cx),
         };
         let saved = current
-            .filter(|current| current.generation == generation && current.is_handed_off(session_id))
+            .filter(|current| {
+                // Another pane may also have replaced it with a session of the panel.
+                let replaced = current
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|current| current != session_id);
+                current.generation == generation && (replaced || current.is_handed_off(session_id))
+            })
             .or(saved);
         let still_fenced = saved
             .as_ref()
@@ -6246,6 +6277,45 @@ mod tests {
     }
 
     #[test]
+    fn a_store_that_can_not_tell_what_was_left_is_asked_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let of = |session_id: &str| crate::agents::store::PanelProcesses {
+            agent_id: "mine".to_owned(),
+            session_ids: vec![session_id.to_owned()],
+            processes: vec![agents::PanelProcess::default()],
+        };
+        let mut earlier = PanelSessionRegistry::default();
+        earlier.follow_store(&store);
+        earlier.note_actor("earlier", |known| *known = of("sid-earlier"));
+
+        let database = rusqlite::Connection::open(&path).unwrap();
+        let rename = |from: &str, to: &str| {
+            let rename = format!("ALTER TABLE {from} RENAME TO {to};");
+            database.execute_batch(&rename).unwrap();
+        };
+        rename("meta", "unreadable");
+        let mut registry = PanelSessionRegistry::default();
+        assert!(registry.follow_store(&store).is_empty());
+        assert!(registry.is_recovering("mine", "sid-earlier"));
+        // A session this run starts meanwhile goes on.
+        registry.set_home("actor", &store);
+        registry.note_actor("actor", |known| *known = of("sid-new"));
+        assert!(!registry.is_recovering("mine", "sid-new"));
+        rename("unreadable", "meta");
+        // Nothing was saved over what the store could not tell.
+        registry.save_processes();
+        let left = registry.follow_store(&store);
+        assert_eq!(left.keys().collect::<Vec<_>>(), ["earlier"]);
+        assert!(registry.is_recovering("mine", "sid-earlier"));
+        assert!(!registry.is_recovering("mine", "sid-other"));
+        registry.recovered("earlier", true);
+        let saved = crate::agents::store::load_panel_processes(&store);
+        assert_eq!(saved.keys().collect::<Vec<_>>(), ["actor"]);
+    }
+
+    #[test]
     fn processes_that_could_not_be_saved_are_saved_at_the_next_harvest() {
         use crate::agents::store::load_panel_processes;
         let directory = tempfile::tempdir().unwrap();
@@ -7848,9 +7918,21 @@ mod tests {
         let taken = take_back();
         cx.update(|cx| {
             view.update(cx, |this, cx| {
-                this.apply_take_back(&key, 4, "sid-1", taken, cx);
+                this.apply_take_back(&key, 4, "sid-1", taken.clone(), cx);
                 assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-1"));
                 assert_eq!(this.handed_off_session(cx), None);
+            });
+        });
+
+        // An answer that comes once another pane went on with another session.
+        let next = SessionIdWrite::Set("sid-2".to_owned());
+        upsert_panel_session(&store, write(next, HandoffWrite::Keep)).unwrap();
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.session_id = None;
+                this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                this.apply_take_back(&key, 4, "sid-1", taken, cx);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-2"));
             });
         });
     }

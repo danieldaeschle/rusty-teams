@@ -262,9 +262,19 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
-pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
+/// The endpoint of an app session, with a token of its own. `asks_for_files`: its agent asks the
+/// app before it reads a file (ACP), so the Teams tools read none for it either.
+pub fn session_mcp_endpoint(
+    session_id: &str,
+    asks_for_files: bool,
+    cx: &App,
+) -> Option<McpEndpoint> {
     let mut endpoint = mcp_endpoint(cx)?;
-    endpoint.token = handle(cx)?.read(cx).hub.session_token(session_id);
+    let hub = &handle(cx)?.read(cx).hub;
+    endpoint.token = hub.session_token(session_id);
+    if asks_for_files {
+        hub.forbid_local_files(&endpoint.token);
+    }
     Some(endpoint)
 }
 

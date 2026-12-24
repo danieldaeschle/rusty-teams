@@ -915,6 +915,7 @@ impl TeamsTools {
         Parameters(params): Parameters<WriteMessageParams>,
         client: Peer<RoleServer>,
         Extension(counted): Extension<CountedWrite>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
         ensure_short(&[
             ("conversation_id", &params.conversation_id),
@@ -949,6 +950,13 @@ impl TeamsTools {
         }
         let text = params.text.trim();
         let raw_files = params.files.unwrap_or_default();
+        if raw_files.iter().any(|file| file.path.is_some())
+            && !self
+                .hub
+                .may_attach_local_files(authenticated_caller(&context).credential())
+        {
+            return Err(NO_LOCAL_FILES.to_owned());
+        }
         if (text.is_empty() && raw_files.is_empty())
             || text.chars().count() > MAX_PROPOSAL_CHARACTERS
         {
@@ -2610,6 +2618,7 @@ fn is_hidden(ch: char) -> bool {
 
 const NOT_LOCAL: &str =
     "needs an absolute path to a file on a local drive of the computer that runs rusty-teams";
+const NO_LOCAL_FILES: &str = "this run cannot attach a file by its path, because rusty-teams would read it with more rights than your permissions give you: send name and data_base64 of a file you may read";
 const UNREADABLE: &str =
     "cannot be read: check that the file exists on the computer that runs rusty-teams";
 

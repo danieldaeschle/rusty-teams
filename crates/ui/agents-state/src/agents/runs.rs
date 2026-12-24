@@ -979,7 +979,7 @@ impl AgentRuns {
             working_dir: run.working_dir.clone(),
             ..action
         };
-        let endpoint = mcp_bridge::session_endpoint(&run.session_id, cx);
+        let endpoint = mcp_bridge::session_endpoint(&run.session_id, profile, cx);
         let plan = agents::resume_invocation(
             profile,
             &action,
@@ -1853,7 +1853,7 @@ impl AgentRuns {
                 self.finish(run_id, Some(outcome), cx);
                 return;
             }
-            let endpoint = mcp_bridge::session_endpoint(&run.session_id, cx);
+            let endpoint = mcp_bridge::session_endpoint(&run.session_id, &profile, cx);
             self.spawn_chat(run_id, profile, prompt, endpoint, cx);
             // An API agent keeps no session: the request is the prompt.
             self.accept(run_id, cx);
@@ -1990,7 +1990,7 @@ impl AgentRuns {
             working_dir: run.working_dir.clone(),
             ..action
         };
-        let endpoint = mcp_bridge::session_endpoint(&run.session_id, cx);
+        let endpoint = mcp_bridge::session_endpoint(&run.session_id, profile, cx);
         plan_for(profile, &action, prompt, run, endpoint.as_ref())
             .map(|plan| Launch::new(plan, profile, endpoint))
             .map_err(|error| describe_invocation(&error))
@@ -6621,7 +6621,7 @@ pub(super) mod tests {
                     let session_id = runs.get(first).unwrap().session_id.clone();
                     // The session's token, as the command was started with it.
                     let token = runs.run_tokens.get(&first).cloned().unwrap();
-                    let endpoint = crate::agent_api::session_mcp_endpoint(&session_id, cx);
+                    let endpoint = crate::agent_api::session_mcp_endpoint(&session_id, false, cx);
                     assert_eq!(endpoint.unwrap().token, token);
                     // A write the agent sent with it, which the server still makes.
                     let write = crate::agent_api::begin_write(&session_id, cx);

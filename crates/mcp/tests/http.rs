@@ -3400,6 +3400,36 @@ async fn the_draft_names_the_real_file_behind_a_path() {
 }
 
 #[tokio::test]
+async fn a_run_whose_agent_asks_for_files_attaches_none_by_its_path() {
+    let harness = Harness::start(true).await;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), "private").unwrap();
+    let by_path = json!({"conversation_id": ALLOWED_CHAT, "files": [{"path": file.path()}]});
+    let contents = json!({"name": "notes.md", "data_base64": "YQ=="});
+    let by_contents = json!({"conversation_id": ALLOWED_CHAT, "files": [contents]});
+    let token = harness.hub.session_token("acp-run");
+    harness.hub.forbid_local_files(&token);
+    let client = harness.client_with_token(&token).await;
+    let (error, body) = call(&client, "write_message", by_path.clone()).await;
+    assert!(error, "{body}");
+    assert!(body.contains("data_base64"), "{body}");
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+    // Its session goes on under another id with the same token.
+    harness.hub.rename_session("acp-run", "named", true);
+    let (error, body) = call(&client, "write_message", by_path.clone()).await;
+    assert!(error, "{body}");
+    let (error, body) = call(&client, "write_message", by_contents).await;
+    assert!(!error, "{body}");
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    harness.hub.resolve(&draft.id, Outcome::Discarded);
+
+    let other = harness.hub.session_token("cli-run");
+    let client = harness.client_with_token(&other).await;
+    let (error, body) = call(&client, "write_message", by_path).await;
+    assert!(!error, "{body}");
+}
+
+#[tokio::test]
 async fn a_file_read_from_this_computer_always_waits_for_the_user() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;

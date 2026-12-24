@@ -631,6 +631,9 @@ struct HubState {
     meeting_writers: HashMap<String, String>,
     app_sessions: HashMap<String, Option<String>>,
     session_tokens: HashMap<String, String>,
+    /// The `session_tokens` that attach no file by its path ([`AgentHub::forbid_local_files`]).
+    /// Also once they were taken back: a call of theirs may still be handled.
+    without_local_files: HashSet<String>,
     /// The id a session goes on under, by the one it had ([`AgentHub::rename_session`]): a call
     /// that was being handled meanwhile still writes as the old one.
     renamed_sessions: HashMap<String, String>,
@@ -823,6 +826,19 @@ impl AgentHub {
             .session_tokens
             .insert(token.clone(), session_id.to_owned());
         token
+    }
+
+    /// A run with the token `credential` attaches no file of this computer by its path: this app
+    /// would read it with rights the run's agent does not have. It can still send the contents.
+    pub fn forbid_local_files(&self, credential: &str) {
+        self.lock()
+            .without_local_files
+            .insert(credential.to_owned());
+    }
+
+    pub(crate) fn may_attach_local_files(&self, credential: Option<&str>) -> bool {
+        let state = self.lock();
+        credential.is_none_or(|credential| !state.without_local_files.contains(credential))
     }
 
     /// A CLI can name its session itself, also one it resumed. The session keeps its credential

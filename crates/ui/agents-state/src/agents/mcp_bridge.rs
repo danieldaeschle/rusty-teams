@@ -11,10 +11,18 @@ pub fn endpoint(cx: &App) -> Option<agents::McpEndpoint> {
     })
 }
 
-pub fn session_endpoint(session_id: &str, cx: &App) -> Option<agents::McpEndpoint> {
-    crate::agent_api::session_mcp_endpoint(session_id, cx).map(|endpoint| agents::McpEndpoint {
-        url: endpoint.url,
-        token: endpoint.token,
+/// For a run of `profile` in the session.
+pub fn session_endpoint(
+    session_id: &str,
+    profile: &agents::AgentProfile,
+    cx: &App,
+) -> Option<agents::McpEndpoint> {
+    let asks_for_files = profile.output == agents::OutputFormat::Acp;
+    crate::agent_api::session_mcp_endpoint(session_id, asks_for_files, cx).map(|endpoint| {
+        agents::McpEndpoint {
+            url: endpoint.url,
+            token: endpoint.token,
+        }
     })
 }
 

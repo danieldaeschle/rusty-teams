@@ -116,8 +116,8 @@ pub enum HandoffWrite {
     /// Record that `session_id` was handed off to a terminal.
     Set(String),
     /// An ordinary save reports the marker its view last saw. It never replaces a stored fence (a
-    /// later handoff or rollback may have changed it since); it is kept only when no record is
-    /// stored, so an evicted record does not lose its fence.
+    /// later handoff or rollback may have changed it since); it is kept only when neither a
+    /// record nor a fence is stored, so a session in a terminal stays there.
     Observed(String),
     /// Roll back an expected handoff fence when spawning the terminal failed immediately.
     Clear { expected: String },
@@ -410,7 +410,7 @@ fn save_panel_sessions_with_fence(
 
 /// Every record a pane can be given: the transcripts, then what the fences know of their keys. This
 /// is every place in the store that can name a session, so [`find_panel_session`] and
-/// [`load_unconfirmed_panel_sessions`] both read it. The fences are read only when asked for; a
+/// [`load_panel_recovery`] both read it. The fences are read only when asked for; a
 /// list that cannot be read is an error in its place.
 fn panel_records(store: &Store) -> impl Iterator<Item = Result<SavedPanelSession, String>> {
     let lists: [fn(&Store) -> Result<Vec<SavedPanelSession>, String>; 2] =
@@ -837,6 +837,7 @@ fn merge_panel_write(
         // ran since this view loaded (its generation differs from the fence), only the turns that
         // outlived it are kept, without the old native session. Otherwise the view's whole
         // transcript and session are its own and are stored again.
+        let fenced = fence.is_some();
         let fence = fence.unwrap_or_else(|| PanelFence {
             generation: write.generation,
             handoff_session_id: None,
@@ -879,7 +880,8 @@ fn merge_panel_write(
         } else {
             match write.handoff {
                 HandoffWrite::Set(id) => Some(id),
-                HandoffWrite::Observed(id) => fenced_handoff.or(Some(id)),
+                // A fence without a marker says that the handoff was taken back since.
+                HandoffWrite::Observed(id) => fenced_handoff.or((!fenced).then_some(id)),
                 HandoffWrite::Keep => fenced_handoff,
                 HandoffWrite::Clear { expected } => {
                     fenced_handoff.filter(|fenced| *fenced != expected)
@@ -1241,15 +1243,11 @@ fn agent_deleted(store: &Store, agent_id: &str) -> bool {
 /// The `(agent id, session id)` of the panel sessions whose process could not be confirmed stopped,
 /// as [`save_unconfirmed_panel_sessions`] left them. Those neither a saved transcript nor a handoff
 /// names any more are left out: nothing would reopen them.
-pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String)> {
-    let mut sessions: HashSet<(String, String)> = store
-        .meta(UNCONFIRMED_PANEL_SESSIONS_KEY)
-        .ok()
-        .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default();
+fn load_unconfirmed_panel_sessions(store: &Store) -> Result<HashSet<(String, String)>, Unread> {
+    let mut sessions: HashSet<(String, String)> =
+        read_recovery(store, UNCONFIRMED_PANEL_SESSIONS_KEY)?;
     if sessions.is_empty() {
-        return sessions;
+        return Ok(sessions);
     }
     // Continue here moves a session from its fence to a transcript: not between the two reads.
     let _guard = PANEL_SESSIONS_LOCK
@@ -1264,7 +1262,73 @@ pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String
             })
         });
     }
-    sessions
+    Ok(sessions)
+}
+
+/// Why [`load_panel_recovery`] has no value.
+enum Unread {
+    /// The store could not be asked. It may answer later.
+    Store(String),
+    /// What is saved is damaged, and stays so.
+    Damaged(String),
+}
+
+fn read_recovery<T: serde::de::DeserializeOwned + Default>(
+    store: &Store,
+    key: &str,
+) -> Result<T, Unread> {
+    let json = store
+        .meta(key)
+        .map_err(|error| Unread::Store(error.to_string()))?;
+    json.map_or_else(
+        || Ok(T::default()),
+        |json| serde_json::from_str(&json).map_err(|error| Unread::Damaged(error.to_string())),
+    )
+}
+
+/// What an earlier start of the app left about its panel sessions.
+#[derive(Debug, Default)]
+pub struct PanelRecovery {
+    /// The `(agent id, session id)` that may still run: nobody reopens them.
+    pub unconfirmed: HashSet<(String, String)>,
+    /// By the id of each panel session in that run of the app.
+    pub processes: HashMap<String, PanelProcesses>,
+}
+
+/// An error when the store could not be asked: nothing may be saved over what it holds then, and
+/// none of its sessions resumed. Damaged records tell nobody any more which sessions still run:
+/// every saved one counts as unconfirmed then.
+pub fn load_panel_recovery(store: &Store) -> Result<PanelRecovery, String> {
+    let mut damaged = false;
+    let unconfirmed = known_or_damaged(load_unconfirmed_panel_sessions(store), &mut damaged)?;
+    let processes = known_or_damaged(read_recovery(store, PANEL_PROCESSES_KEY), &mut damaged)?;
+    let mut recovery = PanelRecovery {
+        unconfirmed,
+        processes,
+    };
+    if damaged {
+        for record in panel_records(store).filter_map(Result::ok) {
+            let named = [record.session_id, record.handoff_session_id];
+            let named = named.into_iter().flatten();
+            let agent_id = &record.agent_id;
+            recovery
+                .unconfirmed
+                .extend(named.map(|session_id| (agent_id.clone(), session_id)));
+        }
+    }
+    Ok(recovery)
+}
+
+fn known_or_damaged<T: Default>(read: Result<T, Unread>, damaged: &mut bool) -> Result<T, String> {
+    match read {
+        Ok(known) => Ok(known),
+        Err(Unread::Store(error)) => Err(error),
+        Err(Unread::Damaged(error)) => {
+            log::warn!("agents: what the panel left running could not be read: {error}");
+            *damaged = true;
+            Ok(T::default())
+        }
+    }
 }
 
 /// A panel session whose agent processes run, and what stops them. Left in the store when the app
@@ -1277,6 +1341,7 @@ pub struct PanelProcesses {
 }
 
 /// What [`save_panel_processes`] left, by the id of each panel session in that run of the app.
+#[cfg(any(test, feature = "test-support"))]
 pub fn load_panel_processes(store: &Store) -> HashMap<String, PanelProcesses> {
     store
         .meta(PANEL_PROCESSES_KEY)
@@ -2291,8 +2356,14 @@ mod tests {
         assert_eq!(saved.handoff_session_id, None);
         assert_eq!(saved.session_id.as_deref(), Some("sid-2"));
 
-        // With no record stored (evicted), the save keeps the fence it saw.
-        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        // Nor once the record is evicted: its fence still says that none is left.
+        evict_all(&store);
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.handoff_session_id, None);
+
+        // With neither stored, the save keeps the fence it saw.
+        evict_all(&store);
+        store.set_meta(PANEL_GENERATIONS_KEY, "[]").unwrap();
         let saved = upsert_panel_session(&store, late).unwrap();
         assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-1"));
     }
@@ -2821,6 +2892,7 @@ mod tests {
     #[test]
     fn a_session_not_confirmed_stopped_stays_marked_while_only_its_handoff_names_it() {
         let store = Store::open_in_memory().unwrap();
+        let load = || load_panel_recovery(&store).unwrap().unconfirmed;
         let key = |session_id: &str| ("claude".to_owned(), session_id.to_owned());
         let hand_off = || {
             let started = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
@@ -2836,7 +2908,7 @@ mod tests {
         assert!(save_unconfirmed_panel_sessions(&store, &marked));
         // Continue here can still restore it after a restart, so it is still marked.
         let named = HashSet::from([key("sid-1")]);
-        assert_eq!(load_unconfirmed_panel_sessions(&store), named);
+        assert_eq!(load(), named);
 
         // Taken back, the transcript names it. Once New chat clears that, nothing does.
         take_back_panel_session(
@@ -2846,24 +2918,57 @@ mod tests {
             handoff,
         )
         .unwrap();
-        assert_eq!(load_unconfirmed_panel_sessions(&store), named);
+        assert_eq!(load(), named);
         reset_panel_session(&store, "chat-1", "claude", 0, None, 0).unwrap();
-        assert!(load_unconfirmed_panel_sessions(&store).is_empty());
+        assert!(load().is_empty());
 
         // Nor does anything once its agent is deleted.
         hand_off();
-        assert_eq!(load_unconfirmed_panel_sessions(&store), named);
+        assert_eq!(load(), named);
         let settings = AgentSettings {
             agents: Vec::new(),
             retired_agent_ids: vec!["claude".to_owned()],
             ..AgentSettings::default()
         };
         forget_deleted_panel_agents(&store, &settings).unwrap();
-        assert!(load_unconfirmed_panel_sessions(&store).is_empty());
+        assert!(load().is_empty());
 
         // A list that cannot be read may name them: every marker is kept.
         store.set_meta(PANEL_GENERATIONS_KEY, "{not json").unwrap();
-        assert_eq!(load_unconfirmed_panel_sessions(&store), marked);
+        assert_eq!(load(), marked);
+    }
+
+    #[test]
+    fn damaged_recovery_records_leave_every_saved_session_unconfirmed() {
+        let sessions = || HashSet::from([("claude".to_owned(), "sid-1".to_owned())]);
+        for key in [PANEL_PROCESSES_KEY, UNCONFIRMED_PANEL_SESSIONS_KEY] {
+            let store = Store::open_in_memory().unwrap();
+            let started = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
+            upsert_panel_session(&store, started).unwrap();
+            let recovery = load_panel_recovery(&store).unwrap();
+            assert!(recovery.unconfirmed.is_empty());
+            store.set_meta(key, "{not json").unwrap();
+            let recovery = load_panel_recovery(&store).unwrap();
+            assert_eq!(recovery.unconfirmed, sessions());
+            assert!(recovery.processes.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_late_save_does_not_bring_back_a_handoff_that_was_taken_back() {
+        let store = Store::open_in_memory().unwrap();
+        let started = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
+        upsert_panel_session(&store, started).unwrap();
+        let handoff = commit_panel_handoff(&store, detach("sid-1"), "sid-1").unwrap();
+        let taken = write(0, SessionIdWrite::Keep, &[], &[]);
+        let number = handoff.saved.handoff_number;
+        take_back_panel_session(&store, taken, "sid-1", number).unwrap();
+        evict_all(&store);
+        // A view that still shows the handoff saves its transcript again.
+        let mut late = write(0, SessionIdWrite::Keep, &[], &[]);
+        late.handoff = HandoffWrite::Observed("sid-1".to_owned());
+        let saved = upsert_panel_session(&store, late).unwrap();
+        assert_eq!(saved.handoff_session_id, None);
     }
 
     #[test]
