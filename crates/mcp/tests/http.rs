@@ -178,8 +178,34 @@ impl TeamsSource for FakeSource {
         markdown.to_owned()
     }
 
-    fn refresh_recent(&self, _conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
+        let store = self.store.clone();
+        Box::pin(async move {
+            for id in conversation_ids {
+                if id == "19:user_other@unq.gbl.spaces"
+                    || id == "19:selected_uncached@unq.gbl.spaces"
+                {
+                    let chat = ChatRecord {
+                        id: id.clone(),
+                        title: "Refreshed DM".to_owned(),
+                        kind: "oneOnOne".to_owned(),
+                        ..ChatRecord::default()
+                    };
+                    let msg = MessageRecord {
+                        conversation_id: id,
+                        message_id: "m-refreshed".to_owned(),
+                        sender_id: Some("user-other".to_owned()),
+                        sender_name: Some("Other".to_owned()),
+                        body_html: "older dm message".to_owned(),
+                        created_at: Utc::now(),
+                        ..MessageRecord::default()
+                    };
+                    store.upsert_chats(&[chat]).unwrap();
+                    store.upsert_messages(&[msg]).unwrap();
+                }
+            }
+            Ok(())
+        })
     }
 
     fn reaction_supported(&self, emoji: &str) -> bool {
@@ -1160,6 +1186,65 @@ async fn read_messages_respects_scope_and_paging() {
     .await;
     assert!(is_error);
     assert_eq!(unknown, text);
+
+    let (is_error, selected_dm) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_other@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(selected_dm, text);
+
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::Selected(BTreeSet::from([
+            "19:selected_uncached@unq.gbl.spaces".to_owned()
+        ])),
+        ..AgentPolicy::default()
+    });
+    let (is_error, selected_uncached) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:selected_uncached@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(!is_error, "{selected_uncached}");
+    let selected_uncached: Value = serde_json::from_str(&selected_uncached).unwrap();
+    assert_eq!(selected_uncached["messages"][0]["text"], "older dm message");
+
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    });
+    let (is_error, uncached_dm) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_other@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(!is_error, "{uncached_dm}");
+    let uncached_dm: Value = serde_json::from_str(&uncached_dm).unwrap();
+    assert_eq!(uncached_dm["messages"][0]["text"], "older dm message");
+
+    let (is_error, not_loaded) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_gone@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(not_loaded.contains("could not be loaded"), "{not_loaded}");
+
+    let (is_error, uncached_group) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:nope@thread.v2"}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(uncached_group, text);
 
     let (is_error, body) = call(
         &client,
