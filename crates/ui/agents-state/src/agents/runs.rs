@@ -25,7 +25,7 @@ use crate::runtime;
 mod wakeups;
 
 use wakeups::Resend;
-pub use wakeups::{EndedWakeup, HeldRevision, PendingWakeup};
+pub use wakeups::{EndedWakeup, HeldRevision, PendingWakeup, WhileUnread};
 
 const STEP_LIMIT: usize = 50;
 const VISIBLE_STEPS: usize = 6;
@@ -193,6 +193,9 @@ pub struct AgentRun {
     /// not wake the agent again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_wakeup: Option<EndedWakeup>,
+    /// What the app did while it could not read the saved wakeups (`AgentRuns::wakeups_unread`).
+    #[serde(default, skip_serializing_if = "WhileUnread::is_nothing")]
+    pub while_unread: WhileUnread,
     /// The prompt its agent was started with, until the agent has it (`accept`): a command when
     /// it starts, an ACP agent once it takes the prompt up. An app that ends before sends it
     /// again at its next start (`send_again`), with the changes in `pending_revisions`.
@@ -639,9 +642,10 @@ pub struct AgentRuns {
     /// (`delete_wakeup`).
     held_outdated: bool,
     /// The store did not give all saved wakeups at the start of the app. Saving any would replace
-    /// them, so none is until the next start: no wakeup is scheduled and no agent is woken. One
-    /// that is cancelled meanwhile is told by a run of its session (`delete_wakeup`).
-    wakeups_unread: bool,
+    /// them, so none is until the next start: no wakeup is scheduled and no agent is woken. What
+    /// the app does meanwhile is told by the runs (`WhileUnread`). These are the runs as they
+    /// were at the start.
+    wakeups_unread: Option<run_store::SavedRuns>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token the agent of each run in progress was given, taken back when the
     /// agent ends, or before when the agent is deleted: an ACP run's own, or the session's token
@@ -663,8 +667,11 @@ impl AgentRuns {
         let store = app.read(cx).store.clone();
         let settings = run_store::load_settings(&store);
         let mut runs = run_store::load_runs(&store);
-        let (mut wakeups, mut outdated, wakeups_unread) = wakeups::load(&store, &runs);
-        let held_outdated = !wakeups_unread && !wakeups::drop_outdated(&store, &runs);
+        let (mut wakeups, mut outdated, unread) = wakeups::load(&store, &runs);
+        let wakeups_unread = unread.then(|| run_store::SavedRuns::of(&runs));
+        let held_outdated = !unread && !wakeups::drop_outdated(&store, &runs);
+        // The wakeups are read now, and those that no longer count are gone.
+        let told = !unread && wakeups::forget_unread(&mut runs);
         // The app ended before all of a renamed session was stored under its new id.
         let renamed: Vec<(String, String)> = runs
             .iter()
@@ -745,9 +752,9 @@ impl AgentRuns {
         // Also what an earlier version saved: from here on its runs are known.
         let unknown = !runs.is_empty()
             && !held_outdated
-            && !wakeups_unread
+            && !unread
             && run_store::SavedRuns::load(&store) != Ok(Some(run_store::SavedRuns::of(&runs)));
-        let changed = interrupted || ended || unknown;
+        let changed = interrupted || ended || unknown || told;
         if runs.is_empty() && app.read(cx).mode.demo {
             runs = demo::runs(app.read(cx));
         }
@@ -1328,8 +1335,8 @@ impl AgentRuns {
             let stored = mcp_bridge::store_session(&session_id, cx);
             if !stored || !wakeups {
                 // Unread wakeups wait for the next start of the app.
-                self.rename_unstored |=
-                    mcp_bridge::can_store_sessions(cx) && !(stored && self.wakeups_unread);
+                self.rename_unstored |= mcp_bridge::can_store_sessions(cx)
+                    && !(stored && self.wakeups_unread.is_some());
                 continue;
             }
             for run in &mut self.runs {
@@ -1346,7 +1353,7 @@ impl AgentRuns {
         }
         if !self.rename_unsaved {
             self.store_renames(cx);
-            if self.held_outdated && !self.wakeups_unread {
+            if self.held_outdated && self.wakeups_unread.is_none() {
                 self.held_outdated = !self.save_wakeups_with_runs(cx);
             }
             self.save_runs(cx);
@@ -1478,6 +1485,7 @@ impl AgentRuns {
             ended_with: None,
             renamed_from: Vec::new(),
             ended_wakeup: None,
+            while_unread: Default::default(),
             unaccepted_prompt: None,
             pending_revisions: Vec::new(),
         });
@@ -2411,7 +2419,7 @@ impl AgentRuns {
         self.in_terminal_unsaved
             || self.rename_unsaved
             || self.rename_unstored
-            || (self.held_outdated && !self.wakeups_unread)
+            || (self.held_outdated && self.wakeups_unread.is_none())
     }
 
     fn ensure_ticking(&mut self, cx: &mut Context<Self>) {
@@ -5267,7 +5275,8 @@ pub(super) mod tests {
         let start =
             |cx: &mut TestAppContext| cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
         // One in a terminal, one ahead and due.
-        let wakeups = ["session-1", "session-2"].map(wakeup_of);
+        let mut wakeups = ["session-1", "session-2"].map(wakeup_of);
+        wakeups[0].due_at += chrono::Duration::days(1);
         let runs = start(cx);
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
@@ -5311,23 +5320,61 @@ pub(super) mod tests {
         }
         let known = super::wakeups::load(&store, &run_store::load_runs(&store)).0;
         assert_eq!(known, [wakeups[1].clone(), wakeups[0].clone()]);
-        // One the user cancels while the other list is unread stays cancelled.
-        let key = "agents.wakeups_in_terminal";
-        sql(format!(
-            "UPDATE meta SET value = CAST(value AS BLOB) WHERE key = '{key}'"
-        ));
-        let runs = start(cx);
-        cx.update(|cx| runs.update(cx, |runs, cx| runs.cancel_wakeup("session-2", cx)));
-        sql(format!(
-            "UPDATE meta SET value = CAST(value AS TEXT) WHERE key = '{key}'"
-        ));
-        let runs = start(cx);
-        cx.run_until_parked();
-        cx.update(|cx| {
-            let runs = runs.read(cx);
-            assert_eq!(runs.wakeups, [wakeups[0].clone()]);
-            assert!(runs.get(3).is_none());
-        });
+        // Whichever list is unread meanwhile, the app goes on with the sessions: that takes no
+        // wakeup away, and one the user cancels stays cancelled.
+        let limit = run_store::RUNS_HISTORY_LIMIT as u64;
+        for key in ["agents.wakeups_in_terminal", "agents.wakeups"] {
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.wakeups_unread = None;
+                    runs.runs = vec![finished_run(1), finished_run(2)];
+                    runs.next_id = 3;
+                    runs.wakeups = wakeups.to_vec();
+                    assert!(runs.save_wakeups_with_runs(cx));
+                })
+            });
+            sql(format!(
+                "UPDATE meta SET value = CAST(value AS BLOB) WHERE key = '{key}'"
+            ));
+            let unread = start(cx);
+            cx.update(|cx| {
+                unread.update(cx, |runs, cx| {
+                    // Continued in the app, and the run and many others have ended.
+                    runs.runs.push(AgentRun {
+                        session_id: "session-1".to_owned(),
+                        ..finished_run(3)
+                    });
+                    runs.runs.extend((4..=limit + 5).map(finished_run));
+                    runs.next_id = limit + 6;
+                    runs.prune_finished();
+                    runs.persist(cx);
+                    runs.cancel_wakeup("session-2", cx);
+                    // An agent that had its wakeup before the start is resumed.
+                    let run = runs.run_mut(2).unwrap();
+                    run.state = RunState::Running;
+                    runs.woke_for.insert(2, wakeups[1].clone());
+                    assert!(runs.persist_carried(2, cx).is_err());
+                    runs.spend_wakeup(2);
+                    assert!(runs.persist_carried(2, cx).is_ok());
+                    runs.woke_for.clear();
+                    let run = runs.run_mut(2).unwrap();
+                    (run.state, run.ended_wakeup) = (RunState::Done, None);
+                    runs.persist(cx);
+                })
+            });
+            sql(format!(
+                "UPDATE meta SET value = CAST(value AS TEXT) WHERE key = '{key}'"
+            ));
+            for _ in 0..2 {
+                let runs = start(cx);
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    let runs = runs.read(cx);
+                    assert_eq!(runs.wakeups, [wakeups[0].clone()], "{key}");
+                    assert!(runs.runs.iter().all(|run| run.while_unread.is_nothing()));
+                });
+            }
+        }
         // A damaged list never can be read: a copy stays, and wakeups are saved again.
         store.set_meta("agents.wakeups_in_terminal", "[{").unwrap();
         let runs = start(cx);

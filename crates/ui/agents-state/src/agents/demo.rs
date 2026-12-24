@@ -66,6 +66,7 @@ fn run_for(
         ended_with: None,
         renamed_from: Vec::new(),
         ended_wakeup: None,
+        while_unread: Default::default(),
         unaccepted_prompt: None,
         pending_revisions: Vec::new(),
     }

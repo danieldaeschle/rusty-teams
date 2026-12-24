@@ -41,6 +41,34 @@ pub struct EndedWakeup {
     cancelled: bool,
 }
 
+/// What the app did with a run, or with its session, while it could not read the saved wakeups:
+/// the first start that reads them tells by it which still count, and forgets it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhileUnread {
+    /// This version of the app started or changed the run. An earlier version that goes on with
+    /// the runs drops this, as it does not know it.
+    #[serde(default)]
+    ours: bool,
+    /// The user cancelled whatever wakeup its session has.
+    #[serde(default)]
+    cancelled: bool,
+}
+
+impl WhileUnread {
+    pub(super) fn is_nothing(&self) -> bool {
+        *self == WhileUnread::default()
+    }
+}
+
+/// False when there was nothing.
+pub(super) fn forget_unread(runs: &mut [AgentRun]) -> bool {
+    let mut told = false;
+    for run in runs {
+        told |= !std::mem::take(&mut run.while_unread).is_nothing();
+    }
+    told
+}
+
 /// Feedback on a draft that waits for the session's running turn to end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldRevision {
@@ -95,9 +123,8 @@ impl PendingWakeup {
             .find(|run| run.renamed_from.contains(session_id))
             .map_or(session_id, |run| &run.session_id);
         runs.iter().any(|run| {
-            run.ended_wakeup
-                .as_ref()
-                .is_some_and(|ended| ended.due_at == self.due_at)
+            let ended = run.ended_wakeup.as_ref();
+            (run.while_unread.cancelled || ended.is_some_and(|ended| ended.due_at == self.due_at))
                 && (run.session_id == *session_id
                     || run.session_id == *now
                     || run.launch_session_id.as_ref() == Some(session_id))
@@ -313,7 +340,8 @@ pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
 /// held for it: the session may also have asked for another one since, which is spent. The runs
 /// after those `known` are its own. It numbers them without gaps, so a missing one has left its
 /// history: nobody knows its session. Nor does anybody know what became of a `known` run of the
-/// session that has left it. A known one that waited can have started there, or been stopped.
+/// session that has left it. A known one that waited can have started there, or been stopped. What
+/// this version did while it could not save that the runs are known (`WhileUnread`) does not count.
 fn settled_by_earlier_version(
     runs: &[AgentRun],
     session_id: &str,
@@ -329,10 +357,12 @@ fn settled_by_earlier_version(
     };
     since()
         .filter(of_session)
+        .filter(|run| !run.while_unread.ours)
         .any(|run| run.launched || run.dismissed || matches!(run.state, RunState::Stopped))
         || known.runs.iter().any(|before| {
             let now = runs.iter().find(|run| run.id == before.id);
             match now {
+                Some(now) if now.while_unread.ours => false,
                 Some(now) if before.is_of(session_id) || of_session(&now) => {
                     now.dismissed && !before.dismissed
                         || now.launched && !before.launched
@@ -342,6 +372,15 @@ fn settled_by_earlier_version(
                 None => before.is_of(session_id),
             }
         })
+}
+
+/// The `runs`, with those that differ from what they were `at_start` marked (`WhileUnread::ours`).
+fn marked_ours(runs: &[AgentRun], at_start: &run_store::SavedRuns) -> Vec<AgentRun> {
+    let mut runs = runs.to_vec();
+    for run in &mut runs {
+        run.while_unread.ours |= !at_start.runs.contains(&run_store::SavedRun::of(run));
+    }
+    runs
 }
 
 /// The values of `WAKEUPS_KEY` and `HELD_WAKEUPS_KEY`. Both are always saved together: a wakeup is
@@ -768,7 +807,11 @@ impl AgentRuns {
     /// The runs that keep a wakeup still saved for Retry: they failed before their agent had it.
     /// And those that something still to be sent needs to continue its session (`continued_from`):
     /// a saved wakeup, or a run that waits or keeps it for Retry.
+    /// All runs while the saved wakeups are not known.
     pub(super) fn wakeup_carriers(&self) -> HashSet<u64> {
+        if self.wakeups_unread.is_some() {
+            return self.runs.iter().map(|run| run.id).collect();
+        }
         let carriers = self.woke_for.iter();
         let carriers = carriers.filter(|(_, wakeup)| self.wakeups.contains(wakeup));
         let keeps = |run: &&AgentRun| {
@@ -866,6 +909,14 @@ impl AgentRuns {
 
     pub(super) fn cancel_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.held_wakeups.remove(session_id);
+        // The one that could not be read too.
+        if self.wakeups_unread.is_some()
+            && let Some(run_id) = self.latest_run_of(session_id)
+            && let Some(run) = self.run_mut(run_id)
+            && !std::mem::replace(&mut run.while_unread.cancelled, true)
+        {
+            self.persist(cx);
+        }
         if let Some(wakeup) = self.wakeup_of(session_id).cloned() {
             self.wakeups.retain(|kept| *kept != wakeup);
             // Saved before it is deleted: a run that waits with it would still bring it otherwise.
@@ -880,19 +931,8 @@ impl AgentRuns {
         if self.save_wakeups(cx) {
             return;
         }
-        // A restart would wake the agent: tried again with the runs. A run of the session says
-        // that it must not, for when the lists cannot be saved (`wakeups_unread`).
+        // A restart would wake the agent: tried again with the runs.
         self.held_outdated = true;
-        if !wakeup.has_ended(&self.runs) {
-            let mut runs = self.runs.iter_mut().rev();
-            let mut runs = runs
-                .by_ref()
-                .filter(|run| run.session_id == wakeup.session_id);
-            if let Some(run) = runs.find(|run| run.ended_wakeup.is_none()) {
-                run.end_wakeup(wakeup, false);
-            }
-            self.save_runs(cx);
-        }
         self.ensure_ticking(cx);
     }
 
@@ -943,7 +983,7 @@ impl AgentRuns {
     pub(super) fn fire(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
         // The run could not be saved with it, and its agent would not start (`persist_carried`).
         // The next start of the app arms it again.
-        if self.wakeups_unread {
+        if self.wakeups_unread.is_some() {
             return;
         }
         // Nor one a run already brings its agent, or kept for Retry by one that failed.
@@ -1236,6 +1276,7 @@ impl AgentRuns {
             ended_with: None,
             renamed_from: Vec::new(),
             ended_wakeup: None,
+            while_unread: Default::default(),
             unaccepted_prompt: None,
             pending_revisions: revisions.clone(),
             ..origin
@@ -1309,7 +1350,7 @@ impl AgentRuns {
 
     /// As [`wakeup_records`], but nothing replaces those that could not be read.
     fn records_of(&self, wakeups: &[PendingWakeup]) -> Result<(String, String), String> {
-        if self.wakeups_unread {
+        if self.wakeups_unread.is_some() {
             return Err(WAKEUPS_UNREAD.to_owned());
         }
         wakeup_records(wakeups, |wakeup| self.is_saved_apart(wakeup))
@@ -1337,12 +1378,20 @@ impl AgentRuns {
         records: &[(&str, &str)],
         store: &store::Store,
     ) -> Result<(), String> {
+        let changed;
+        let runs = match &self.wakeups_unread {
+            Some(at_start) => {
+                changed = marked_ours(runs, at_start);
+                &changed
+            }
+            None => runs,
+        };
         let carried = carried_record(runs, &self.woke_for)?;
         let mut records = records.to_vec();
         records.push((WOKE_FOR_KEY, carried.as_str()));
         let kept_apart = self.wakeup_carriers();
         // What an earlier version did is still to be told for the unread ones (`still_held`).
-        let known = !self.held_outdated && !self.wakeups_unread;
+        let known = !self.held_outdated && self.wakeups_unread.is_none();
         run_store::save_runs_with(store, runs, &kept_apart, known, &records)
     }
 
@@ -1354,7 +1403,11 @@ impl AgentRuns {
         run_id: u64,
         cx: &mut Context<Self>,
     ) -> Result<(), RunOutcome> {
-        let carries = self.woke_for.contains_key(&run_id);
+        // Not one its agent had before the app started again: the saved run tells that.
+        let ended = self.get(run_id).and_then(|run| run.ended_wakeup.as_ref());
+        let carries = self.woke_for.get(&run_id).is_some_and(|wakeup| {
+            self.wakeups_unread.is_none() || ended.is_none_or(|ended| ended.due_at != wakeup.due_at)
+        });
         self.held_outdated |= carries;
         self.persist(cx);
         if !carries || !self.held_outdated {
@@ -1398,7 +1451,10 @@ impl AgentRuns {
             (IN_TERMINAL_KEY, json.as_str()),
             (OPENING_KEY, opening.as_str()),
         ];
-        let lists = (!self.wakeups_unread).then(|| self.records_of(&self.wakeups));
+        let lists = self
+            .wakeups_unread
+            .is_none()
+            .then(|| self.records_of(&self.wakeups));
         let lists = lists.transpose()?;
         if let Some((ahead, held)) = &lists {
             records.push((WAKEUPS_KEY, ahead.as_str()));

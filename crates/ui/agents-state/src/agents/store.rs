@@ -1359,7 +1359,7 @@ pub struct SavedRun {
 }
 
 impl SavedRun {
-    fn of(run: &AgentRun) -> Self {
+    pub fn of(run: &AgentRun) -> Self {
         SavedRun {
             id: run.id,
             session_id: run.session_id.clone(),
