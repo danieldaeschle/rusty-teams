@@ -1176,8 +1176,19 @@ impl ConversationView {
                     cx.notify();
                 })
                 .ok();
+                // Later than the render, which covers the other view and so saves its draft.
+                cx.with_window(this.entity_id(), |window, cx| {
+                    this.update(cx, |this, cx| this.take_over_draft(window, cx))
+                        .ok();
+                });
             });
         }
+    }
+
+    /// Another view of the same chat may have changed the draft while this one was covered.
+    fn take_over_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
     }
 
     fn on_app_event(
@@ -1270,14 +1281,8 @@ impl ConversationView {
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
-            AppEvent::StoredDrafts => {
-                self.composer
-                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
-            }
-            AppEvent::LocalPreviews if self.covered => {
-                self.composer
-                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
-            }
+            AppEvent::StoredDrafts => self.take_over_draft(window, cx),
+            AppEvent::LocalPreviews if self.covered => self.take_over_draft(window, cx),
             // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
             AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
             AppEvent::TaskDialog
@@ -3919,6 +3924,96 @@ mod tests {
             graph::MentionTarget::Channel {
                 channel_id: "19:channel".into()
             }
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_changed_in_saved_shows_when_its_chat_comes_back(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = Selection::Chat("demo-chat-1".into());
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.selection = Some(chat.clone());
+                state
+            })
+        });
+        let (main_window, main) = cx.update(|cx| {
+            let app = app.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let (saved_window, saved) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::for_saved(app, chat, window, cx))
+            })
+            .unwrap()
+        });
+        // The chat list shows the same line for all these texts.
+        let write_and_leave = |cx: &mut TestAppContext, in_saved: bool, text: &str| {
+            let (window, view) = if in_saved {
+                (saved_window, &saved)
+            } else {
+                (main_window, &main)
+            };
+            cx.update_window(window, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.set_composer_text(text, window, cx);
+                    view.set_covered(true, cx);
+                });
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        let open_another_chat = |cx: &mut TestAppContext, in_saved: bool| {
+            let (window, view) = if in_saved {
+                (saved_window, &saved)
+            } else {
+                (main_window, &main)
+            };
+            let other = Selection::Chat("demo-chat-2".into());
+            cx.update_window(window, |_, window, cx| {
+                view.update(cx, |view, cx| view.open(other, window, cx));
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        let stored = || {
+            let record = store.draft("demo-chat-1").unwrap().unwrap();
+            let draft = state::stored_outgoing::decode(&record.payload, &record.images);
+            draft.unwrap().text().to_owned()
+        };
+        write_and_leave(cx, false, "Ship it on Friday");
+        write_and_leave(cx, true, "Ship it\non Friday");
+
+        main.update(cx, |main, cx| main.set_covered(false, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let composer = main.read(cx).composer.read(cx);
+            assert_eq!(composer.unsent(cx).unwrap().text(), "Ship it\non Friday");
+        });
+
+        write_and_leave(cx, false, "Ship\nit on Friday");
+        open_another_chat(cx, true);
+        assert_eq!(stored(), "Ship\nit on Friday", "Saved had an older draft");
+        let back = Selection::Chat("demo-chat-1".into());
+        cx.update_window(saved_window, |_, window, cx| {
+            saved.update(cx, |saved, cx| {
+                saved.set_covered(false, cx);
+                saved.open(back, window, cx);
+            });
+        })
+        .unwrap();
+        write_and_leave(cx, true, "Ship it on\nFriday");
+        open_another_chat(cx, false);
+        assert_eq!(
+            stored(),
+            "Ship it on\nFriday",
+            "the chat had an older draft"
         );
     }
 

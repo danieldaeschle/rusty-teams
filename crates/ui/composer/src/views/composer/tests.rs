@@ -1590,6 +1590,164 @@ mod keys {
         assert_eq!(again.html(), "x<img src=\"../hostedContents/1/$value\">y");
     }
 
+    fn come_back(typist: &mut Typist<'_>) {
+        typist
+            .cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        typist.cx.run_until_parked();
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(!composer.has_unsaved_draft());
+                composer.reload_stored_draft(window, cx);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_link_card_stays_as_it_is_when_the_text_is_the_same(cx: &mut TestAppContext) {
+        const LINK: &str = "https://example.com/plan";
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text(LINK, window, cx);
+                composer.link.reset();
+                composer.link.observe(Some(LINK.into()), false);
+                composer.schedule_draft_save(cx);
+            });
+        });
+        let has_card_later = |typist: &mut Typist<'_>| {
+            come_back(typist);
+            assert_eq!(typist.value(), LINK);
+            let composer = typist.composer.clone();
+            typist
+                .cx
+                .update(|cx| composer.read(cx).link.shown().is_some())
+        };
+        assert!(!has_card_later(&mut typist));
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.finish_link_preview(LINK, crate::demo::link_preview(LINK), cx);
+            });
+        });
+        assert!(
+            has_card_later(&mut typist),
+            "it arrived after the text was stored"
+        );
+        typist.act(|_, cx| composer.update(cx, |composer, _| composer.link.dismiss()));
+        assert!(!has_card_later(&mut typist));
+
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.link.observe(None, true);
+                composer.link.observe(Some(LINK.into()), false);
+                composer.finish_link_preview(LINK, crate::demo::link_preview(LINK), cx);
+            });
+        });
+        assert!(has_card_later(&mut typist));
+        store.delete_draft("chat").unwrap();
+        come_back(&mut typist);
+        assert_eq!(typist.value(), "");
+        cx.update(|cx| assert!(composer.read(cx).link.shown().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn an_important_draft_stays_important(cx: &mut TestAppContext) {
+        use store::MessageImportance::{High, Normal};
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let open = |typist: &mut Typist<'_>, chat: &str| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.leave_conversation(chat, cx);
+                    composer.set_conversation(chat, window, cx);
+                });
+            });
+        };
+        open(&mut typist, "chat");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("plan", window, cx);
+                composer.choose_importance(High, window, cx);
+            });
+        });
+        open(&mut typist, "other");
+        typist.type_text("lunch");
+        assert_eq!(typist.outgoing().importance, Normal);
+        open(&mut typist, "chat");
+        assert_eq!(typist.outgoing().importance, High);
+        come_back(&mut typist);
+        assert_eq!(typist.outgoing().importance, High);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_changed_draft_replaces_a_newer_one(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("old plan", window, cx);
+                composer.save_draft_now(cx);
+            });
+        });
+        let mut newer = typist.outgoing();
+        newer.draft = teams_core::Draft::from_markdown("new plan");
+        let stored = crate::stored_outgoing::encode(&newer).unwrap();
+        let mut record = store.draft("chat").unwrap().unwrap();
+        record.payload = stored.payload;
+        store.save_draft(&record).unwrap();
+        let text_after_save = |typist: &mut Typist<'_>| {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| composer.save_draft_now(cx));
+            });
+            let record = store.draft("chat").unwrap().unwrap();
+            let draft = crate::stored_outgoing::decode(&record.payload, &record.images);
+            draft.unwrap().text().to_owned()
+        };
+        assert_eq!(text_after_save(&mut typist), "new plan");
+        typist.type_text("!");
+        assert_eq!(text_after_save(&mut typist), "old plan!");
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_removed_here_leaves_the_stored_draft(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("plan", window, cx);
+                composer.schedule_draft_save(cx);
+            });
+        });
+        come_back(&mut typist);
+        let with_picture = super::outgoing_with("plan\u{FFFC}", vec![super::placed_image(3)]);
+        let stored = crate::stored_outgoing::encode(&with_picture).unwrap();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        let mut record = store.draft("chat").unwrap().unwrap();
+        (record.payload, record.images) = (stored.payload, stored.images);
+        store.save_draft(&record).unwrap();
+        come_back(&mut typist);
+        assert_eq!(typist.outgoing().images.len(), 1);
+
+        typist.press("ctrl-end backspace");
+        come_back(&mut typist);
+        assert!(store.draft("chat").unwrap().unwrap().images.is_empty());
+    }
+
     fn load(
         typist: &mut Typist<'_>,
         entry: &crate::agent_api::ProposalEntry,
