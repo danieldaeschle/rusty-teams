@@ -59,6 +59,9 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod unsent;
+
+pub use unsent::any_unsent_message;
 
 use super::add_people_dialog::open_add_people;
 use super::attachments::FileActions;
@@ -1128,12 +1131,8 @@ impl ConversationView {
         if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
             view.open(selection, window, cx);
         }
+        unsent::remember_conversation(cx.weak_entity(), cx);
         view
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn composer_is_empty(&self, cx: &App) -> bool {
-        self.composer.read(cx).is_empty(cx)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -1149,7 +1148,7 @@ impl ConversationView {
             .map(|current| current.title.clone())
     }
 
-    pub fn send_in_flight(&self) -> bool {
+    fn send_in_flight(&self) -> bool {
         self.pending
             .iter()
             .any(|row| matches!(row.delivery, Delivery::Sending))
@@ -4051,7 +4050,7 @@ mod tests {
 
             assert!(store.draft(channel).unwrap().is_none());
             let (_, other) = open("t1", cx);
-            assert!(other.read(cx).composer_is_empty(cx));
+            assert!(other.read(cx).composer.read(cx).is_empty(cx));
             let (_, reopened) = open("meet-1", cx);
             let composer = reopened.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
