@@ -24,16 +24,52 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-display_number=$((100 + RANDOM % 800))
-Xvfb ":$display_number" -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 &
-xvfb_pid=$!
+work_dir=
+xvfb_pid=
 app_pid=
 cleanup() {
-  [[ -n $app_pid ]] && kill "$app_pid" 2>/dev/null || true
-  kill "$xvfb_pid" 2>/dev/null || true
+  if [[ -n $app_pid ]]; then
+    kill "$app_pid" 2>/dev/null || true
+  fi
+  if [[ -n $xvfb_pid ]]; then
+    kill "$xvfb_pid" 2>/dev/null || true
+  fi
+  if [[ -n $work_dir ]]; then
+    rm -rf "$work_dir" || true
+  fi
 }
 trap cleanup EXIT
-sleep 1
+work_dir=$(mktemp -d)
+xvfb_errors=$work_dir/xvfb-errors
+display_file=$work_dir/display
+
+# Let Xvfb pick a free display itself and write it to the fd. A random number can
+# collide with a running server or a stale lock; Xvfb then exits at once and the old
+# script started the app on that dead display anyway, failing confusingly later or
+# attaching the app to the other process's server. Keep the server's errors (they
+# are noisy xkbcomp warnings on success) instead of discarding them.
+Xvfb -displayfd 3 -screen 0 "${size}x24" -nolisten tcp 3>"$display_file" 2>>"$xvfb_errors" &
+xvfb_pid=$!
+display_number=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if [[ -s $display_file ]]; then
+    IFS= read -r display_number <"$display_file" || display_number=
+    [[ $display_number =~ ^[0-9]+$ ]] && break
+    display_number=
+  fi
+  kill -0 "$xvfb_pid" 2>/dev/null || break
+  sleep 0.5
+done
+if [[ ! $display_number =~ ^[0-9]+$ ]]; then
+  cat "$xvfb_errors" >&2
+  echo "headless-shot.sh: Xvfb did not start" >&2
+  exit 1
+fi
+if ! kill -0 "$xvfb_pid" 2>/dev/null || [[ ! -S /tmp/.X11-unix/X$display_number ]]; then
+  cat "$xvfb_errors" >&2
+  echo "headless-shot.sh: no X server on display $display_number" >&2
+  exit 1
+fi
 
 export DISPLAY=":$display_number"
 unset WAYLAND_DISPLAY
