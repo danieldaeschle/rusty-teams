@@ -330,7 +330,19 @@ async fn sync_one(
         }
         (Step::DeleteRemote, _) if write => {
             if let Some(mut sync) = sync {
-                server.delete(&sync.draft_id).await?;
+                if let Some(draft) = found {
+                    sync.draft_id = draft.id.clone();
+                }
+                if sync.draft_id.is_empty() {
+                    return Ok(false);
+                }
+                if let Err(error) = server.delete(&sync.draft_id).await {
+                    if found.is_none() {
+                        // Too old for the list, and gone on the server as well.
+                        store.delete_draft_sync(conversation_id)?;
+                    }
+                    return Err(error);
+                }
                 // Kept until the list shows the deletion: an older list must not bring it back.
                 sync.payload = None;
                 sync.version = None;
@@ -760,6 +772,27 @@ mod tests {
         sync_drafts(&teams, &store, true).await.unwrap();
         assert_eq!(here(&store).as_deref(), Some("typed there"));
         assert_eq!(teams.writes(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_draft_whose_id_was_not_known_yet_is_removed_by_its_id() {
+        let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
+        type_here(&store, "typed here");
+        sync_drafts(&teams, &store, true).await.unwrap();
+        let mut sync = store.draft_syncs().unwrap().remove(CHAT).unwrap();
+        sync.draft_id.clear();
+        store.save_draft_sync(&sync).unwrap();
+        store.delete_draft(CHAT).unwrap();
+        sync_drafts(&teams, &store, true).await.unwrap();
+        assert!(teams.texts().is_empty());
+        assert!(
+            !teams
+                .drafts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|draft| draft.id.is_empty())
+        );
     }
 
     #[tokio::test]
