@@ -1,4 +1,4 @@
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{tr, tr_shortcut, tr_with};
 use crate::views::image_memory::{bounded, cached_image, preview};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -907,7 +907,7 @@ impl ImageViewer {
                     .child(control_button(
                         "viewer-zoom-out",
                         "zoom_out",
-                        tr("image_viewer.zoom_out"),
+                        tr_shortcut("image_viewer.zoom_out"),
                         can_zoom_out,
                         cx.listener(|this, _, window, cx| this.zoom_step(-1, window, cx)),
                     ))
@@ -923,7 +923,7 @@ impl ImageViewer {
                     .child(control_button(
                         "viewer-zoom-in",
                         "zoom_in",
-                        tr("image_viewer.zoom_in"),
+                        tr_shortcut("image_viewer.zoom_in"),
                         can_zoom_in,
                         cx.listener(|this, _, window, cx| this.zoom_step(1, window, cx)),
                     ))
@@ -937,14 +937,14 @@ impl ImageViewer {
                     .child(control_button(
                         "viewer-copy",
                         "content_copy",
-                        tr("image_viewer.copy_image"),
+                        tr_shortcut("image_viewer.copy_image"),
                         complete,
                         cx.listener(|this, _, _, cx| this.copy_image(cx)),
                     ))
                     .child(control_button(
                         "viewer-save",
                         "download",
-                        tr("image_viewer.save_as"),
+                        tr_shortcut("image_viewer.save_as"),
                         complete,
                         cx.listener(|this, _, _, cx| this.save_as(cx)),
                     ))

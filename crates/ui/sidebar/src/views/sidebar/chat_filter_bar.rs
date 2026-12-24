@@ -12,7 +12,7 @@ use crate::chat_filter::{
     ChatFilterPill, filter_clear_all, filter_clear_text, filter_close_box, filter_no_matches,
     filter_placeholder, filter_show_box, mentioned_conversations,
 };
-use crate::i18n::tr_args;
+use crate::i18n::{platform_keys, tr_args};
 use crate::theme;
 use crate::views::widgets::icon;
 
@@ -118,7 +118,8 @@ impl SidebarView {
             .tooltip(move |window, cx| {
                 let mut args = std::collections::HashMap::new();
                 args.insert("label".to_owned(), label.clone());
-                Tooltip::new(tr_args("sidebar.filter.show_shortcut", &args)).build(window, cx)
+                let text = tr_args("sidebar.filter.show_shortcut", &args);
+                Tooltip::new(platform_keys(&text)).build(window, cx)
             })
             .child(icon(
                 IconName::Funnel,
