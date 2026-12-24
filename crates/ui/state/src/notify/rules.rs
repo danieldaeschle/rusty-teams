@@ -172,7 +172,10 @@ impl Preview {
 pub struct ChannelSignals {
     pub mentions_channel: bool,
     pub mentions_team: bool,
+    /// A mention of a tag I am in, or of a chat.
     pub mentions_other_group: bool,
+    /// A mention of a tag. The message does not say whether I am in it.
+    pub mentions_tag: bool,
     pub in_my_thread: bool,
     pub hidden: bool,
     pub is_reply: bool,
@@ -263,6 +266,19 @@ pub fn unread_mention(account: &NotificationAccountSettings, incoming: &Incoming
 
 pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     channel_alerts(account, incoming) && (!incoming.muted || incoming.mentions_me)
+}
+
+/// The same message once it is known that I am in the tag it mentions.
+pub fn with_my_tag(mut incoming: Incoming) -> Incoming {
+    incoming.signals.mentions_other_group = true;
+    incoming
+}
+
+/// Whether the message shows a toast only if I am in the tag it mentions.
+pub fn waits_for_tag(settings: &Settings, incoming: &Incoming, environment: Environment) -> bool {
+    incoming.signals.mentions_tag
+        && !decide(settings, incoming, environment).toast
+        && decide(settings, &with_my_tag(incoming.clone()), environment).toast
 }
 
 /// @channel and @team follow the account's "Channel mentions" and "Team mentions", not the
@@ -1089,6 +1105,31 @@ mod tests {
             assert!(channel_alerts(&defaults(), &mention));
             assert!(toast_of(&mention));
         }
+    }
+
+    #[test]
+    fn a_tag_mention_toasts_only_once_i_am_known_to_be_in_the_tag() {
+        let waits = |incoming: &Incoming| {
+            waits_for_tag(&Settings::default(), incoming, Environment::default())
+        };
+        for level in [
+            ChannelNotificationLevel::Off,
+            ChannelNotificationLevel::Feed,
+        ] {
+            let mut post = channel_with(level, false);
+            assert!(!waits(&post));
+            post.signals.mentions_tag = true;
+            assert!(!toast_of(&post));
+            assert!(waits(&post));
+            assert!(toast_of(&with_my_tag(post)));
+        }
+        let mut shown_anyway = channel_with(ChannelNotificationLevel::BannerAndFeed, false);
+        shown_anyway.signals.mentions_tag = true;
+        assert!(toast_of(&shown_anyway) && !waits(&shown_anyway));
+        let mut hidden = channel();
+        hidden.signals.mentions_tag = true;
+        hidden.signals.hidden = true;
+        assert!(!waits(&hidden));
     }
 
     #[test]
