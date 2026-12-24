@@ -25,6 +25,7 @@ use super::last_views::LastViews;
 use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
+use super::section_icon::section_icon_picture;
 use super::shortcuts::{COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label};
 use super::widgets::{
     count_badge, icon, menu_hint_row, menu_icon, page_header, symbol, unread_marker,
@@ -35,10 +36,7 @@ use crate::channel_filter::ChannelFilter;
 use crate::channel_menu::{MenuEntry, TeamMenuItem, TeamMenuState, team_menu_entries};
 use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_filter::{ChatFilter, ChatFilterPill, filtered_sections, has_no_matches};
-use crate::data::{
-    AvatarState, Directory, FAVORITES_PLACEHOLDER_ID, is_pending_folder, section_icon,
-};
-use crate::emoticons;
+use crate::data::{AvatarState, Directory, FAVORITES_PLACEHOLDER_ID, is_pending_folder};
 use crate::format;
 use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::local_previews::LocalPreview;
@@ -69,6 +67,8 @@ const PROPOSAL_DOT_SIZE: f32 = 8.;
 const PINNED_CHANNEL_HEIGHT: f32 = 48.;
 const SECTION_HEIGHT: f32 = 30.;
 const SECTION_GAP: f32 = 4.;
+/// Teams draws it a little over half as tall as the avatars of the rows.
+const SECTION_ICON_SIZE: f32 = 20.;
 const QUICK_VIEWS_SECTION_ID: &str = "quick-views";
 const QUICK_ROW_HEIGHT: f32 = 32.;
 const QUICK_ICON_SIZE: f32 = 18.;
@@ -171,6 +171,20 @@ pub fn chat_row_selector(chat_id: &str) -> String {
 
 pub fn channel_row_selector(channel_id: &str) -> String {
     format!("channel-row/{channel_id}")
+}
+
+/// Whether the event changes the picture of a section's org emoji: it came in, or it can be fetched
+/// now that the engine is there.
+fn updates_section_icons(event: &AppEvent, directory: &Directory) -> bool {
+    let mut icons = directory
+        .folders
+        .iter()
+        .filter_map(|folder| chatsvc::custom_emoji(folder.emoji.as_deref()?));
+    match event {
+        AppEvent::EngineReady => icons.next().is_some(),
+        AppEvent::Images(urls) => icons.any(|emoji| urls.contains(&emoji.image_url())),
+        _ => false,
+    }
 }
 
 pub fn section_header_selector(section_id: &str) -> String {
@@ -679,7 +693,8 @@ impl SidebarView {
                     | AppEvent::Saved
                     | AppEvent::Pins(_)
                     | AppEvent::Refresh
-            ) {
+            ) || updates_section_icons(event, &state.read(cx).directory)
+            {
                 cx.notify();
             }
         });
@@ -1190,15 +1205,11 @@ impl SidebarView {
                 12.,
                 theme::text_muted(),
             ))
-            .when_some(section_icon(section.emoji.as_deref()), |header, glyph| {
-                header.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(14.))
-                        .font_family(theme::EMOJI_FONT_FAMILY)
-                        .child(emoticons::picture(glyph, 14.)),
-                )
-            })
+            .children(section_icon_picture(
+                section.emoji.as_deref(),
+                SECTION_ICON_SIZE,
+                &self.state.read(cx).directory,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -1726,6 +1737,19 @@ impl SidebarView {
             let (quick_views, quick_height) = self.quick_views_section(cx);
             list = list.child(quick_views);
             y += quick_height;
+        }
+        let org_icons: Vec<String> = sections
+            .iter()
+            .filter_map(|section| section.emoji.clone())
+            .filter(|key| chatsvc::custom_emoji(key).is_some())
+            .collect();
+        if !org_icons.is_empty() {
+            let app = self.state.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.request_custom_emoji_images(&org_icons, cx)
+                })
+            });
         }
         let presence_now = std::time::Instant::now();
         let header_height = SECTION_GAP + SECTION_HEIGHT;
@@ -2840,7 +2864,9 @@ mod tests {
     use super::{
         QUICK_VIEWS, QuickView, drop_target, parse_collapsed_teams, quick_view_button_id,
         quick_view_selector, section_menu_targets, serialize_collapsed_teams, team_expanded,
+        updates_section_icons,
     };
+    use crate::app_state::AppEvent;
     use crate::data::{
         Directory, FAVORITES_PLACEHOLDER_ID, FolderInfo, FolderKind, PENDING_FOLDER_PREFIX,
     };
@@ -2861,6 +2887,35 @@ mod tests {
             unread_only: false,
             show_empty_hint: false,
         }
+    }
+
+    #[test]
+    fn a_section_icon_redraws_the_list_for_its_own_picture_and_the_engine() {
+        let org_emoji = "party;0-demo-abc";
+        let url = chatsvc::custom_emoji(org_emoji).unwrap().image_url();
+        let with_icon = |emoji: &str| {
+            let mut directory = Directory::default();
+            directory.folders = vec![FolderInfo {
+                id: "work".into(),
+                name: "Work".into(),
+                kind: FolderKind::UserCreated,
+                expanded: None,
+                sort: FolderSort::Custom,
+                conversation_ids: Vec::new(),
+                emoji: Some(emoji.into()),
+            }];
+            directory
+        };
+        let (org, standard) = (with_icon(org_emoji), with_icon("launch"));
+        let arrived = AppEvent::Images(vec!["other".into(), url]);
+        assert!(updates_section_icons(&arrived, &org));
+        assert!(!updates_section_icons(&arrived, &standard));
+        assert!(!updates_section_icons(
+            &AppEvent::Images(vec!["other".into()]),
+            &org
+        ));
+        assert!(updates_section_icons(&AppEvent::EngineReady, &org));
+        assert!(!updates_section_icons(&AppEvent::EngineReady, &standard));
     }
 
     #[test]

@@ -1386,7 +1386,7 @@ pub fn seed_directory(state: &mut AppState) {
             sort: FolderSort::MostRecent,
             unread_only: false,
             conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
-            emoji: Some("launch".to_owned()),
+            emoji: Some(CUSTOM_REACTIONS[1].to_owned()),
         },
         FolderInfo {
             id: TODO_FOLDER.to_owned(),

@@ -4,6 +4,7 @@ pub mod downloads_dialog;
 pub mod last_views;
 pub mod rail;
 pub mod section_dialog;
+mod section_icon;
 pub mod sidebar;
 pub mod status_menu;
 pub mod status_message_dialog;
