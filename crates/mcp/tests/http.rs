@@ -1228,6 +1228,15 @@ async fn read_messages_respects_scope_and_paging() {
     let uncached_dm: Value = serde_json::from_str(&uncached_dm).unwrap();
     assert_eq!(uncached_dm["messages"][0]["text"], "older dm message");
 
+    let (is_error, not_loaded) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": "19:user_gone@unq.gbl.spaces"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(not_loaded.contains("could not be loaded"), "{not_loaded}");
+
     let (is_error, uncached_group) = call(
         &client,
         "read_messages",
