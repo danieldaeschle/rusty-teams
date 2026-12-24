@@ -268,8 +268,11 @@ pub struct AppState {
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
     pub mode: Mode,
-    /// Copilot answered that this account may not write with it.
+    /// Copilot answered that this account may not write with it. Counts only while
+    /// `copilot_licence` is unknown.
     pub copilot_refused: bool,
+    /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
+    pub copilot_licence: Option<bool>,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -574,6 +577,7 @@ impl AppState {
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
+        let copilot_licence = crate::copilot_licence::load(&store);
         let mut state = AppState {
             account: Account::default(),
             database: None,
@@ -621,6 +625,7 @@ impl AppState {
             last_sync: None,
             mode,
             copilot_refused: false,
+            copilot_licence,
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -2902,6 +2907,8 @@ impl AppState {
                     // open conversation again on a sidebar event.
                     self.work_read_marks.connection_back();
                     cx.emit(AppEvent::Sidebar);
+                    // Teams may not have answered at the start; an answer it gave is reused.
+                    self.refresh_copilot_licence(cx);
                 }
             }
             BackendEvent::BrowserSignIn(sign_in) => {
@@ -2963,6 +2970,7 @@ impl AppState {
                 self.refresh_translation_settings(cx);
                 self.refresh_recording_policy(cx);
                 self.refresh_messaging_policy(cx);
+                self.refresh_copilot_licence(cx);
                 self.refresh_sound_settings(cx);
                 self.refresh_chat_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
@@ -3751,11 +3759,57 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
         }
     }
 
+    test_engine_in(Arc::new(NoBrowser), store)
+}
+
+/// Whose AppState a test looks at.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TestAccount {
+    Work,
+    MemberOrg,
+    Guest,
+    Personal,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl AppState {
+    pub fn set_test_account(&mut self, account: TestAccount) {
+        use app_base::orgs::{Org, Orgs};
+
+        self.mode.context = match account {
+            TestAccount::Personal => crate::account_context::TeamsContext::Personal,
+            _ => crate::account_context::TeamsContext::Work,
+        };
+        self.orgs = match account {
+            TestAccount::MemberOrg | TestAccount::Guest => {
+                let org = Org {
+                    id: "00000000-0000-0000-0000-000000000002".into(),
+                    name: "Fabrikam".into(),
+                    guest: true,
+                    member: account == TestAccount::MemberOrg,
+                };
+                Orgs {
+                    active: Some(org.id.clone()),
+                    list: vec![org],
+                }
+            }
+            _ => Orgs::default(),
+        };
+    }
+}
+
+/// An engine whose Teams page is `browser`.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn test_engine_in(
+    browser: Arc<dyn session::Transport>,
+    store: Arc<Store>,
+) -> Arc<Engine> {
     let session = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
         .block_on(session::Session::with_transport(
-            Arc::new(NoBrowser),
+            browser,
             session::SessionConfig::default(),
         ))
         .unwrap();

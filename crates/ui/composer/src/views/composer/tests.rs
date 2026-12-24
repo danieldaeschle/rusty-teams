@@ -377,29 +377,55 @@ mod keys {
     }
 
     #[gpui_kit::test]
-    fn copilot_leaves_the_composer_once_it_refused_the_account(cx: &mut TestAppContext) {
+    fn write_with_is_in_the_composer_only_when_somebody_can_answer(cx: &mut TestAppContext) {
+        use crate::agents::fixtures::write_with_test_agent;
+        use crate::app_state::TestAccount;
+
         let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| crate::agents::install(composer.read(cx).app.clone(), cx));
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let mut offered = |refused: bool, demo: bool| {
+        let mut offered = |own_agent: bool, change: &dyn Fn(&mut AppState)| {
             visual.update(|window, cx| {
+                write_with_test_agent(own_agent, cx);
                 composer.update(cx, |composer, cx| {
                     composer.app.update(cx, |state, _| {
-                        state.mode.demo = demo;
+                        state.mode.demo = false;
                         state.engine = Some(crate::app_state::test_engine(state.store.clone()));
-                        state.copilot_refused = refused;
                         state.sidebar.chats = vec![store::ChatRecord {
                             id: "chat".into(),
                             ..Default::default()
                         }];
+                        change(state);
                     });
                     composer.set_conversation("chat", window, cx);
                     composer.rewrite_available(cx)
                 })
             })
         };
-        assert!(offered(false, false));
-        assert!(!offered(true, false));
-        assert!(offered(true, true));
+        for account in [TestAccount::Work, TestAccount::Guest, TestAccount::Personal] {
+            for licence in [None, Some(true), Some(false)] {
+                for refused in [false, true] {
+                    let at = format!("{account:?}, licence {licence:?}, refused {refused}");
+                    let set = |state: &mut AppState| {
+                        state.set_test_account(account);
+                        // A personal account never gets an engine.
+                        if account == TestAccount::Personal {
+                            state.engine = None;
+                        }
+                        state.copilot_licence = licence;
+                        state.copilot_refused = refused;
+                    };
+                    let copilot = account == TestAccount::Work && licence.unwrap_or(!refused);
+                    assert_eq!(offered(false, &set), copilot, "{at}");
+                    assert!(offered(true, &set), "own agent, {at}");
+                    let demo = |state: &mut AppState| {
+                        set(state);
+                        state.mode.demo = true;
+                    };
+                    assert!(offered(false, &demo), "demo, {at}");
+                }
+            }
+        }
     }
 
     #[gpui_kit::test]

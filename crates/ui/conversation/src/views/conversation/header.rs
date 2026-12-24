@@ -312,6 +312,7 @@ impl ConversationView {
             subline_device_icon = None;
         }
         self.header_in_meeting.set(self.is_in_meeting(app));
+        self.header_has_copilot.set(self.copilot_offered(cx));
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
         } else {

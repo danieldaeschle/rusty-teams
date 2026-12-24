@@ -1731,6 +1731,64 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_chat_header_without_copilot_gives_its_room_back(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_COPILOT_TAG, CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG,
+            CHAT_HEADER_TITLE_TAG,
+        };
+        const HEADER_PADDING: f32 = 20.;
+        const WIDE: f32 = 1600.;
+        const STEP: f32 = 20.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = false;
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        let mut draw = |licensed: bool, width: f32| {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.copilot_licence = Some(licensed);
+                    state.changed(cx);
+                })
+            });
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+            let main = visual.debug_bounds("shell/islands/main").expect("main");
+            let more = visual.debug_bounds(CHAT_HEADER_MORE_TAG).expect("More");
+            assert!(
+                (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                "licensed {licensed} at {width} px: More {} in {}",
+                describe(more),
+                describe(main)
+            );
+            let copilot = visual.debug_bounds(CHAT_HEADER_COPILOT_TAG);
+            let find = visual.debug_bounds(CHAT_HEADER_FIND_TAG);
+            assert_eq!(
+                copilot.is_some(),
+                licensed && find.is_some(),
+                "licensed {licensed} at {width} px"
+            );
+            find.is_some()
+        };
+
+        // The narrowest window that still shows every button of a licensed account.
+        let mut fits = WIDE;
+        while draw(true, fits - STEP) {
+            fits -= STEP;
+        }
+        assert!(!draw(true, fits - STEP));
+        assert!(
+            draw(false, fits - STEP),
+            "the header stays folded at {} px although the button is gone",
+            fits - STEP
+        );
+        assert!(!draw(true, fits - STEP));
+    }
+
+    #[gpui_kit::test]
     fn a_narrow_composer_puts_its_actions_below_a_full_width_input(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

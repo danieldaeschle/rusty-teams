@@ -22,6 +22,7 @@ pub mod chat_list_width;
 pub mod chat_members;
 pub mod chat_settings_actions;
 pub mod connection_banner;
+mod copilot_licence;
 pub mod data;
 pub mod default_reactions;
 pub mod delivery_options;

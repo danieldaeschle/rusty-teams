@@ -557,6 +557,11 @@ pub trait Remote {
         Err(Error::Unsupported("message languages"))
     }
 
+    /// Whether the licence includes Copilot; `None` when Teams did not say.
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Err(Error::Unsupported("Copilot"))
+    }
+
     async fn ask_copilot(&self, _ask: &CopilotAsk) -> Result<String> {
         Err(Error::Unsupported("Copilot"))
     }
@@ -1630,6 +1635,10 @@ impl Remote for Graph {
         Ok(Messages::new(self.session())
             .list_language_stamps(conversation, page_size)
             .await?)
+    }
+
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Ok(chatsvc::endpoints::copilot_licence(self.session()).await)
     }
 
     async fn ask_copilot(&self, ask: &CopilotAsk) -> Result<String> {
