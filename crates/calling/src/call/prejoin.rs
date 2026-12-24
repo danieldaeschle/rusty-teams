@@ -9,7 +9,7 @@ use super::recovery::Recovery;
 use super::teardown::{RemoteCall, poll_broker};
 use crate::CallEngine;
 use crate::roster::{Member, Roster, snapshot_is_partial};
-use crate::signaling::{LeaveReason, MeetingTarget, Signaling};
+use crate::signaling::{LeaveReason, MeetingTarget, Signaling, routed_url};
 use crate::timeline::Timeline;
 use crate::trouter_events::{CallEvent, classify, decode_body};
 
@@ -170,7 +170,7 @@ impl PreviewRoster {
         callbacks: &mut mpsc::UnboundedReceiver<TrouterCallback>,
         own_mri: &str,
         updates: &watch::Sender<Arc<Attendance>>,
-    ) -> String {
+    ) -> PreviewEnd {
         while let Some(callback) = callbacks.recv().await {
             let Ok((_, event)) =
                 decode_body(&callback).and_then(|body| classify(&callback.path, body))
@@ -184,14 +184,17 @@ impl PreviewRoster {
                     }
                 }
                 CallEvent::ConversationEnd(body) => {
-                    return format!("conversation ended {}", end_codes(&body));
+                    return PreviewEnd::of("conversation ended", &body);
                 }
-                CallEvent::End(body) => return format!("call ended {}", end_codes(&body)),
-                CallEvent::Rejection(body) => return format!("rejected {}", end_codes(&body)),
+                CallEvent::End(body) => return PreviewEnd::of("call ended", &body),
+                CallEvent::Rejection(body) => return PreviewEnd::of("rejected", &body),
                 _ => {}
             }
         }
-        "no more callbacks".to_owned()
+        PreviewEnd {
+            text: "no more callbacks".to_owned(),
+            moved_to: None,
+        }
     }
 }
 
@@ -227,86 +230,97 @@ impl CallEngine {
         let mut callbacks = inner.register_route(&links);
         // Teams subscribes to the conversation that already owns the meeting.
         // The cached address can expire between opening the chat and clicking Join.
-        let subscription = match live_url {
-            Some(url) => match signaling
-                .subscribe_meeting_at(url, &from, &links, target)
-                .await
-            {
-                Err(_) if !updates.is_closed() => {
-                    report("live subscription failed, trying meeting service");
-                    signaling.subscribe_meeting(&from, &links, target).await
-                }
-                result => result,
-            },
-            None => signaling.subscribe_meeting(&from, &links, target).await,
-        };
-        let Ok(conversation) = subscription else {
-            inner.unregister_route(links.call_id());
-            report("subscription failed");
-            return;
-        };
-        let mut roster = PreviewRoster::default();
-        if let Some(snapshot) = &conversation.roster
-            && let Some(attendance) = roster.update(snapshot, true, &from.mri)
-        {
-            report(if attendance.count == 0 {
-                "empty roster"
-            } else {
-                "attendance ready"
-            });
-            updates.send_replace(Arc::new(attendance));
-        } else {
-            report("subscribed, waiting for roster");
-        }
-        // Release in-flight refresh and broker requests before sending Cancel.
-        {
-            let broker = poll_broker(
-                signaling.clone(),
-                conversation.clone(),
-                Arc::new(AtomicBool::new(true)),
-            );
-            tokio::pin!(broker);
-            let remote = RemoteCall {
-                signaling: signaling.clone(),
-                conversation: conversation.clone(),
-                participant: from.clone(),
-                threadless: false,
+        let mut owner = live_url.map(str::to_owned);
+        let mut moves = 0;
+        let conversation = loop {
+            let subscription = match owner.as_deref() {
+                Some(url) => match signaling
+                    .subscribe_meeting_at(url, &from, &links, target)
+                    .await
+                {
+                    Err(_) if !updates.is_closed() => {
+                        report("live subscription failed, trying meeting service");
+                        signaling.subscribe_meeting(&from, &links, target).await
+                    }
+                    result => result,
+                },
+                None => signaling.subscribe_meeting(&from, &links, target).await,
             };
-            let mut recovery = Recovery::default();
-            loop {
-                tokio::select! {
-                    _ = updates.closed() => break,
-                    ended = roster.follow(&mut callbacks, &from.mri, &updates) => {
-                        report(&ended);
-                        break;
-                    }
-                    _ = &mut broker, if conversation.links.contains_key("subscribe") => {
-                        report("broker ended");
-                        break;
-                    }
-                    Ok(()) = endpoints.changed() => recovery.reconnect(true),
-                    result = recovery.next() => {
-                        if endpoints.has_changed().unwrap_or(false) {
-                            recovery.reconnect(true);
-                            continue;
+            let Ok(conversation) = subscription else {
+                inner.unregister_route(links.call_id());
+                report("subscription failed");
+                return;
+            };
+            let mut roster = PreviewRoster::default();
+            if let Some(snapshot) = &conversation.roster
+                && let Some(attendance) = roster.update(snapshot, true, &from.mri)
+            {
+                report(if attendance.count == 0 {
+                    "empty roster"
+                } else {
+                    "attendance ready"
+                });
+                updates.send_replace(Arc::new(attendance));
+            } else {
+                report("subscribed, waiting for roster");
+            }
+            let mut moved_to = None;
+            // Release in-flight refresh and broker requests before sending Cancel.
+            {
+                let broker = poll_broker(
+                    signaling.clone(),
+                    conversation.clone(),
+                    Arc::new(AtomicBool::new(true)),
+                );
+                tokio::pin!(broker);
+                let remote = RemoteCall {
+                    signaling: signaling.clone(),
+                    conversation: conversation.clone(),
+                    participant: from.clone(),
+                    threadless: false,
+                };
+                let mut recovery = Recovery::default();
+                loop {
+                    tokio::select! {
+                        _ = updates.closed() => break,
+                        ended = roster.follow(&mut callbacks, &from.mri, &updates) => {
+                            report(&ended.text);
+                            moved_to = ended.moved_to;
+                            break;
                         }
-                        let Some(mut result) = result else {
-                            // Keep the participant and route. A preview has no media leg.
-                            recovery.start(&remote, &inner.refresh_route(links.call_id()), None);
-                            continue;
-                        };
-                        if result.snapshot.as_ref().is_some_and(|body| roster.roster.stale_snapshot(body)) {
-                            result.snapshot = None;
+                        _ = &mut broker, if conversation.links.contains_key("subscribe") => {
+                            report("broker ended");
+                            break;
                         }
-                        if let Some(snapshot) = recovery.finish(result, &report)
-                            && let Some(attendance) = roster.update(&snapshot, true, &from.mri)
-                        {
-                            updates.send_replace(Arc::new(attendance));
+                        Ok(()) = endpoints.changed() => recovery.reconnect(true),
+                        result = recovery.next() => {
+                            if endpoints.has_changed().unwrap_or(false) {
+                                recovery.reconnect(true);
+                                continue;
+                            }
+                            let Some(mut result) = result else {
+                                // Keep the participant and route. A preview has no media leg.
+                                recovery.start(&remote, &inner.refresh_route(links.call_id()), None);
+                                continue;
+                            };
+                            if result.snapshot.as_ref().is_some_and(|body| roster.roster.stale_snapshot(body)) {
+                                result.snapshot = None;
+                            }
+                            if let Some(snapshot) = recovery.finish(result, &report)
+                                && let Some(attendance) = roster.update(&snapshot, true, &from.mri)
+                            {
+                                updates.send_replace(Arc::new(attendance));
+                            }
                         }
                     }
                 }
             }
-        }
+            if moved_to.is_none() || moves == MOST_MOVES {
+                break conversation;
+            }
+            moves += 1;
+            owner = moved_to;
+        };
         inner.unregister_route(links.call_id());
         updates.send_replace(Arc::default());
         if cancel_preview(|| signaling.leave(&conversation, &from, LeaveReason::Cancel))
@@ -318,17 +332,37 @@ impl CallEngine {
     }
 }
 
-/// The codes of an end, without the people and addresses in its body.
-fn end_codes(body: &Value) -> String {
-    let end = ["callEnd", "conversationEnd", "end"]
-        .iter()
-        .find_map(|key| body.get(key))
-        .unwrap_or(body);
-    ["code", "subCode", "reason", "phrase"]
-        .iter()
-        .filter_map(|key| Some(format!("{key}={}", end.get(key)?)))
-        .collect::<Vec<_>>()
-        .join(" ")
+/// Why the service ended the preview's subscription.
+#[derive(Debug, PartialEq)]
+struct PreviewEnd {
+    /// The codes for the log, without the people and addresses in the body.
+    text: String,
+    /// The conversation that owns a running meeting. The first subscription makes one of its own,
+    /// which the service then ends with a conflict; Teams subscribes again at this address.
+    moved_to: Option<String>,
+}
+
+const CONVERSATION_CONFLICT: u64 = 409;
+const MOST_MOVES: usize = 2;
+
+impl PreviewEnd {
+    fn of(kind: &str, body: &Value) -> Self {
+        let end = ["conversationEnd", "callEnd", "end"]
+            .iter()
+            .find_map(|key| body.get(key))
+            .unwrap_or(body);
+        let codes = ["code", "subCode", "phrase"]
+            .iter()
+            .filter_map(|key| Some(format!(" {key}={}", end.get(key)?)))
+            .collect::<String>();
+        let address = end["conversationUrl"]["Location"].as_str();
+        PreviewEnd {
+            text: format!("{kind}{codes}"),
+            moved_to: address
+                .filter(|_| end["code"].as_u64() == Some(CONVERSATION_CONFLICT))
+                .and_then(|url| routed_url(url).ok()),
+        }
+    }
 }
 
 async fn cancel_preview<F: Future<Output = crate::Result<()>>>(
@@ -348,6 +382,22 @@ mod tests {
     use super::*;
 
     const ME: &str = "8:orgid:me";
+
+    #[test]
+    fn a_running_meeting_names_the_conversation_to_subscribe_to() {
+        let end = |code: u64, url: &str| {
+            let body = json!({"conversationEnd": {
+                "code": code, "subCode": 5704, "conversationUrl": {"Location": url},
+            }});
+            PreviewEnd::of("conversation ended", &body)
+        };
+        const OWNER: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep/owner/conv/1";
+        let moved = end(409, OWNER);
+        assert_eq!(moved.text, "conversation ended code=409 subCode=5704");
+        assert_eq!(moved.moved_to.as_deref(), Some(OWNER));
+        assert_eq!(end(0, OWNER).moved_to, None);
+        assert_eq!(end(409, "https://evil.example/conv").moved_to, None);
+    }
 
     #[tokio::test]
     async fn preview_cancel_retries_once_and_returns_the_final_result() {
