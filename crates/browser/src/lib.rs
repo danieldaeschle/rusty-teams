@@ -5,6 +5,7 @@ mod broker;
 #[cfg(target_os = "linux")]
 mod broker_sso;
 mod browser;
+mod chromium_exceptions;
 mod config;
 mod devtools;
 mod error;
