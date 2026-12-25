@@ -314,11 +314,8 @@ fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut Ap
         }
         if state.call.is_some() {
             state.leave_call(cx);
-            // Keep the stage for the remaining meeting's Resume screen.
-            return !state
-                .held_call
-                .as_ref()
-                .is_some_and(|held| held.model.kind == crate::call::CallKind::Meeting);
+            // Keep the stage for the remaining held call's Resume screen.
+            return state.held_call.is_none();
         }
         state.dismiss_call_end(cx);
         true
