@@ -101,5 +101,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0090](0090-mcp-wait-quiet-seconds.md) | Quiet waiting in `wait_for_event` |
 | [0091](0091-mcp-read-receipts.md) | Read receipts in `read_messages` |
 | [0092](0092-dragging-a-meeting.md) | Dragging a meeting saves it like an edit |
+| [0093](0093-mcp-image-path.md) | MCP `write_message.images` accepts a local file path |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

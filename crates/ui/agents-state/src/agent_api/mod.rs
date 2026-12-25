@@ -44,6 +44,8 @@ pub struct Thumbnail {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProposalPicture {
     pub name: String,
+    /// Where the app read it. None when the agent sent the bytes itself.
+    pub path: Option<String>,
     pub bytes: Arc<Vec<u8>>,
     pub thumbnail: Option<Thumbnail>,
 }
