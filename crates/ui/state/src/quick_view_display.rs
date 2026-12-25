@@ -40,17 +40,23 @@ impl QuickViewDisplay {
 }
 
 impl QuickView {
-    pub const ALL: [QuickView; 3] = [QuickView::Mentions, QuickView::Drafts, QuickView::Saved];
+    pub const ALL: [QuickView; 4] = [
+        QuickView::Mentions,
+        QuickView::Drafts,
+        QuickView::Saved,
+        QuickView::Reminders,
+    ];
 
     fn display_key(self) -> &'static str {
         match self {
             QuickView::Mentions => "sidebar.quick_view.mentions",
             QuickView::Drafts => "sidebar.quick_view.drafts",
             QuickView::Saved => "sidebar.quick_view.saved",
+            QuickView::Reminders => "sidebar.quick_view.reminders",
         }
     }
 
-    /// Drafts and saved messages are never unread.
+    /// Only mentions can be unread.
     pub fn displays(self) -> &'static [QuickViewDisplay] {
         match self {
             QuickView::Mentions => &[
@@ -58,7 +64,7 @@ impl QuickView {
                 QuickViewDisplay::WhenUnread,
                 QuickViewDisplay::Hidden,
             ],
-            QuickView::Drafts | QuickView::Saved => {
+            QuickView::Drafts | QuickView::Saved | QuickView::Reminders => {
                 &[QuickViewDisplay::Always, QuickViewDisplay::Hidden]
             }
         }
@@ -70,6 +76,7 @@ pub struct QuickViewDisplays {
     mentions: QuickViewDisplay,
     drafts: QuickViewDisplay,
     saved: QuickViewDisplay,
+    reminders: QuickViewDisplay,
 }
 
 impl QuickViewDisplays {
@@ -87,6 +94,7 @@ impl QuickViewDisplays {
             QuickView::Mentions => &mut self.mentions,
             QuickView::Drafts => &mut self.drafts,
             QuickView::Saved => &mut self.saved,
+            QuickView::Reminders => &mut self.reminders,
         }
     }
 
@@ -162,6 +170,7 @@ mod tests {
             mentions: QuickViewDisplay::WhenUnread,
             drafts: QuickViewDisplay::Hidden,
             saved: QuickViewDisplay::Always,
+            reminders: QuickViewDisplay::Always,
         };
         assert!(!displays.shows(QuickView::Mentions, false, false));
         assert!(displays.shows(QuickView::Mentions, true, false));

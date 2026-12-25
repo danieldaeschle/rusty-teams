@@ -65,6 +65,7 @@ pub mod quick_view_display;
 pub mod reaction_model;
 mod read_receipt;
 pub mod regional_format;
+pub mod reminders;
 pub mod remote_image;
 pub mod renewal_wait;
 pub mod restorable_deletes;

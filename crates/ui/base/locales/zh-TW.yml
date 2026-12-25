@@ -425,6 +425,7 @@ settings:
     quick_mentions: "有人提及您的訊息"
     quick_drafts: "已開始但未傳送的訊息"
     quick_saved: "您儲存供稍後查看的訊息"
+    quick_reminders: "您設定提醒的訊息"
     enter_to: "撰寫訊息時，按下 Enter 鍵"
     markdown: 使用 Markdown 格式化訊息
     markdown_detail: "使用 Markdown 語法定義訊息結構與樣式，傳送後即會套用格式。開啟時不會顯示格式設定選項選單。"
@@ -1642,6 +1643,8 @@ sidebar:
     meetings: 會議聊天
     muted: 已靜音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "沒有提醒。請在訊息的 ... 功能表中使用「提醒我」。"
     mentions: 提及
     drafts: 草稿
     saved: 已儲存
@@ -2288,6 +2291,13 @@ base:
   taskbar:
     unread_chats: "未讀聊天"
 state:
+  reminder:
+    now: "現在"
+    later_today: "今天稍後"
+    tomorrow: "明天"
+    next_week: "下週"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一則訊息提醒"
   activity:
     filter:
       all: "全部"
@@ -2773,6 +2783,9 @@ members:
   view_and_add: "檢視與新增參與者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已讀"
+  edit_reminder: "編輯提醒"
+  remind_me: "提醒我"
+  remove_reminder: "移除提醒"
   agents: "代理程式"
   copy_text: "複製文字"
   copy_blocked: "您的組織或會議召集人不允許在此複製"
@@ -2787,6 +2800,7 @@ message_menu:
   unpin: "取消釘選"
   unsave: "取消儲存此訊息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已編輯"
   forwarded: "已轉寄"
   new: "新訊息"
@@ -2829,6 +2843,8 @@ profile_card:
   unknown_person: "未知人員"
   video_call_with: "與 %{name} 進行視訊通話"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
   unknown_author: "未知"
   unsave: "取消儲存"
   saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"

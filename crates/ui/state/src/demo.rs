@@ -205,6 +205,8 @@ const RELEASE_POST: &str = "demo-release-post";
 const FRENCH_MESSAGE: &str = "m10-fr";
 const SPANISH_MESSAGE: &str = "m11-es";
 const SAVED_MESSAGES: [&str; 2] = ["m4", "m5c"];
+/// A demo message with a "Remind me" set for tomorrow morning.
+const REMINDER_MESSAGE: &str = "m4";
 const FORWARD_ITEMTYPE: &str = "http://schema.skype.com/Forward";
 const FAVORITES_ID: &str = "demo-folder-favorites";
 const CUSTOMERS_FOLDER: &str = "demo-folder-customers";
@@ -1638,6 +1640,20 @@ fn seed_message_actions(state: &mut AppState) {
         })
         .collect();
     state.saved.replace(saved);
+    if let Some(record) = records.get(REMINDER_MESSAGE) {
+        let reminder = store::ReminderRecord {
+            conversation_id: record.conversation_id.clone(),
+            message_id: record.message_id.clone(),
+            root_id: None,
+            author_id: record.sender_id.clone(),
+            author_name: record.sender_name.clone(),
+            preview: crate::rows::reply_excerpt(record),
+            remind_at: crate::reminders::ReminderChoice::Tomorrow.at(chrono::Local::now()),
+            created_at: at(0, 15, 25),
+            notified: false,
+        };
+        state.reminders.replace(vec![reminder]);
+    }
 }
 
 /// Two people have read the own messages of a demo group.

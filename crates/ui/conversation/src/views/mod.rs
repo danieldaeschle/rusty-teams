@@ -23,6 +23,7 @@ pub mod quick_view_pane;
 pub mod reaction_picker;
 pub mod reaction_pills;
 pub mod recap_tab;
+mod reminder_time_dialog;
 pub mod scheduled_toolbar;
 pub mod shared_tab;
 pub mod thread_post;

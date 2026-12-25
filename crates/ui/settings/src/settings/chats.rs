@@ -55,6 +55,7 @@ fn quick_view_row(app: &Entity<AppState>, view: QuickView, current: QuickViewDis
         QuickView::Mentions => ("settings-quick-mentions", "settings.chats.quick_mentions"),
         QuickView::Drafts => ("settings-quick-drafts", "settings.chats.quick_drafts"),
         QuickView::Saved => ("settings-quick-saved", "settings.chats.quick_saved"),
+        QuickView::Reminders => ("settings-quick-reminders", "settings.chats.quick_reminders"),
     };
     let choices = view
         .displays()

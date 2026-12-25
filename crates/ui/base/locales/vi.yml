@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Tin nhắn có người nhắc đến bạn"
     quick_drafts: "Tin nhắn bạn đã bắt đầu soạn nhưng chưa gửi"
     quick_saved: "Tin nhắn bạn đã lưu để xem sau"
+    quick_reminders: "Tin nhắn bạn đã yêu cầu nhắc"
     enter_to: "Khi soạn tin nhắn, nhấn Enter để"
     markdown: "Định dạng tin nhắn bằng markdown"
     markdown_detail: "Dùng ngôn ngữ markdown để xác định cấu trúc và hình thức của tin nhắn. Định dạng sẽ có hiệu lực khi bạn gửi tin nhắn. Khi bật mục này, menu tùy chọn định dạng sẽ không hiển thị."
@@ -1642,6 +1643,8 @@ sidebar:
     meetings: "Trò chuyện cuộc họp"
     muted: "Đã tắt tiếng"
   quick_view:
+    reminders: "Lời nhắc"
+    reminders_empty: "Không có lời nhắc. Dùng Nhắc tôi trong menu ... của tin nhắn."
     mentions: "Đề cập"
     drafts: "Bản nháp"
     saved: "Đã lưu"
@@ -2288,6 +2291,13 @@ base:
   taskbar:
     unread_chats: "Cuộc trò chuyện chưa đọc"
 state:
+  reminder:
+    now: "Bây giờ"
+    later_today: "Lát nữa hôm nay"
+    tomorrow: "Ngày mai"
+    next_week: "Tuần sau"
+    toast_subtitle: "Lời nhắc"
+    toast_hidden: "Bạn có lời nhắc về một tin nhắn"
   activity:
     filter:
       all: "Tất cả"
@@ -2772,6 +2782,9 @@ members:
   remove_title: "Xóa %{name} khỏi cuộc hội thoại?"
   view_and_add: "Xem và thêm người tham gia"
 message_menu:
+  edit_reminder: "Sửa lời nhắc"
+  remind_me: "Nhắc tôi"
+  remove_reminder: "Xóa lời nhắc"
   read_by: "%{count} trên %{total} người đã đọc"
   agents: "Trợ lý AI"
   copy_text: "Sao chép văn bản"
@@ -2787,6 +2800,7 @@ message_menu:
   unpin: "Bỏ ghim"
   unsave: "Bỏ lưu tin nhắn này"
 message_row:
+  reminder_due: "Lời nhắc: %{time}"
   edited: "Đã chỉnh sửa"
   forwarded: "Đã chuyển tiếp"
   new: "Mới"
@@ -2829,6 +2843,8 @@ profile_card:
   unknown_person: "Người không xác định"
   video_call_with: "Bắt đầu cuộc gọi video với %{name}"
 quick_view:
+  complete: "Hoàn thành"
+  reminder_due: "Đến hạn"
   unknown_author: "Không xác định"
   unsave: "Bỏ lưu"
   saved_detail_empty: "Khi bạn chọn một tin nhắn trò chuyện đã lưu, tin nhắn sẽ hiển thị ở đây."

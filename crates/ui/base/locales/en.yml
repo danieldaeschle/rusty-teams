@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Messages where somebody mentions you"
     quick_drafts: "Messages you started and did not send"
     quick_saved: "Messages you saved for later"
+    quick_reminders: "Messages you asked to be reminded about"
     enter_to: "When writing a message, press Enter to"
     markdown: Format messages using mark-down
     markdown_detail: "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible."
@@ -1642,6 +1643,8 @@ sidebar:
     meetings: Meeting chats
     muted: Muted
   quick_view:
+    reminders: "Reminders"
+    reminders_empty: "No reminders. Use Remind me in the ... menu of a message."
     mentions: Mentions
     drafts: Drafts
     saved: Saved
@@ -2288,6 +2291,13 @@ base:
   taskbar:
     unread_chats: "Unread chats"
 state:
+  reminder:
+    now: "Now"
+    later_today: "Later today"
+    tomorrow: "Tomorrow"
+    next_week: "Next week"
+    toast_subtitle: "Reminder"
+    toast_hidden: "You have a reminder for a message"
   activity:
     filter:
       all: "All"
@@ -2773,6 +2783,9 @@ members:
   view_and_add: "View and add participants"
 message_menu:
   read_by: "Read by %{count} of %{total}"
+  edit_reminder: "Edit reminder"
+  remind_me: "Remind me"
+  remove_reminder: "Remove reminder"
   agents: "Agents"
   copy_text: "Copy text"
   copy_blocked: "Your organization or the organizer does not allow copying here"
@@ -2787,6 +2800,7 @@ message_menu:
   unpin: "Unpin"
   unsave: "Unsave this message"
 message_row:
+  reminder_due: "Reminder: %{time}"
   edited: "Edited"
   forwarded: "Forwarded"
   new: "New"
@@ -2829,6 +2843,8 @@ profile_card:
   unknown_person: "Unknown person"
   video_call_with: "Start a video call with %{name}"
 quick_view:
+  complete: "Complete"
+  reminder_due: "Due"
   unknown_author: "Unknown"
   unsave: "Unsave"
   saved_detail_empty: "When you select a saved chat message, it'll show up here."

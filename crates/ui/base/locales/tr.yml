@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Birinin sizden bahsettiği iletiler"
     quick_drafts: "Başlayıp göndermediğiniz iletiler"
     quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
+    quick_reminders: "Anımsatılmasını istediğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -1642,6 +1643,8 @@ sidebar:
     meetings: Toplantı sohbetleri
     muted: Sessize alınanlar
   quick_view:
+    reminders: "Anımsatıcılar"
+    reminders_empty: "Anımsatıcı yok. Bir iletinin ... menüsünde Bana hatırlat'ı kullanın."
     mentions: Bahsetmeler
     drafts: Taslaklar
     saved: Kaydedilenler
@@ -2288,6 +2291,13 @@ base:
   taskbar:
     unread_chats: Okunmamış sohbetler
 state:
+  reminder:
+    now: "Şimdi"
+    later_today: "Bugün daha sonra"
+    tomorrow: "Yarın"
+    next_week: "Gelecek hafta"
+    toast_subtitle: "Anımsatıcı"
+    toast_hidden: "Bir ileti için anımsatıcınız var"
   activity:
     filter:
       all: Tümü
@@ -2773,6 +2783,9 @@ members:
   view_and_add: Katılımcıları görüntüle ve ekle
 message_menu:
   read_by: "%{total} kişiden %{count} kişi okudu"
+  edit_reminder: "Anımsatıcıyı düzenle"
+  remind_me: "Bana hatırlat"
+  remove_reminder: "Anımsatıcıyı kaldır"
   agents: Agent'lar
   copy_text: Metni kopyala
   copy_blocked: "Kuruluşunuz veya toplantıyı düzenleyen burada kopyalamaya izin vermiyor"
@@ -2787,6 +2800,7 @@ message_menu:
   unpin: Sabitlemeyi kaldır
   unsave: Bu iletiyi kaydetmeyi kaldır
 message_row:
+  reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
   forwarded: İletildi
   new: Yeni
@@ -2829,6 +2843,8 @@ profile_card:
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} ile görüntülü arama başlat"
 quick_view:
+  complete: "Tamamla"
+  reminder_due: "Zamanı geldi"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
   saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."
