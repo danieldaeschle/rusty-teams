@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "Désactivé : seulement « Nouveau message »"
     team_mentions: "@mentions d'équipe"
   appearance:
+    app_bar: "Barre d'applications"
+    app_bar_auto_collapse: "Réduire automatiquement la barre d'applications"
+    app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"

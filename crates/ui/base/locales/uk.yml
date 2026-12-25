@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "Вимкнено: лише «Нове повідомлення»"
     team_mentions: "@Згадки команди"
   appearance:
+    app_bar: "Панель програм"
+    app_bar_auto_collapse: "Автоматично згортати панель програм"
+    app_bar_auto_collapse_detail: "Панель програм згортається після вибору програми. Її відкриває кнопка меню вгорі ліворуч."
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"

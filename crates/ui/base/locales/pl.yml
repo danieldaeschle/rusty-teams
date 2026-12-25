@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
   appearance:
+    app_bar: "Pasek aplikacji"
+    app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
+    app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"

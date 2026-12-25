@@ -439,6 +439,8 @@ pub struct AppState {
     marking_channels_read: bool,
     pub status_icons: crate::chat_settings_actions::StatusIcons,
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
+    /// The app bar is folded into the menu button at every window width.
+    pub app_bar_auto_collapse: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -618,6 +620,12 @@ impl AppState {
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
         let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
         let quick_view_displays = crate::quick_view_display::QuickViewDisplays::stored(&store);
+        let app_bar_auto_collapse =
+            crate::chat_settings_actions::stored_app_bar_auto_collapse(&store);
+        // The cache of a guest org does not know the setting yet, so it must not unfold the bar.
+        if app_bar_auto_collapse {
+            app_ui_kit::layout::set_rail_auto_collapse(true);
+        }
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
@@ -791,6 +799,7 @@ impl AppState {
             marking_channels_read: false,
             status_icons,
             quick_view_displays,
+            app_bar_auto_collapse,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,

@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"
   appearance:
+    app_bar: "Panel aplikácií"
+    app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
+    app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"

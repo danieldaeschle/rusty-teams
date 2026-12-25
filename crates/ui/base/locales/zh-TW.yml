@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
   appearance:
+    app_bar: "應用程式列"
+    app_bar_auto_collapse: "自動摺疊應用程式列"
+    app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"

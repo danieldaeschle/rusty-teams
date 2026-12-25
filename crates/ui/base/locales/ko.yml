@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "꺼짐: \"새 메시지\"만 표시"
     team_mentions: "팀 멘션"
   appearance:
+    app_bar: "앱 바"
+    app_bar_auto_collapse: "앱 바 자동 접기"
+    app_bar_auto_collapse_detail: "앱을 선택하면 앱 바가 접힙니다. 왼쪽 위의 메뉴 단추로 앱 바를 엽니다."
     color_scheme: "색 구성표"
     color_scheme_detail: "Rusty Teams에 사용할 색"
     color_scheme_detail_custom: "Rusty Teams에 사용할 색. %{path}에 .toml 파일로 직접 추가할 수 있습니다"

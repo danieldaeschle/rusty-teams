@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri
   appearance:
+    app_bar: "Uygulama çubuğu"
+    app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
+    app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"

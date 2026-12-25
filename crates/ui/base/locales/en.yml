@@ -364,6 +364,9 @@ settings:
     show_preview_detail: "Off: only \"New message\""
     team_mentions: "Team @mentions"
   appearance:
+    app_bar: "App bar"
+    app_bar_auto_collapse: "Auto collapse app bar"
+    app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"

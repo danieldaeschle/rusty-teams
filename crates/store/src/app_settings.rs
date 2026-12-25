@@ -42,6 +42,7 @@ const KEYS: &[&str] = &[
     "translation_languages",
     "translation_languages_at",
     "translation_settings",
+    "ui.app_bar_auto_collapse",
     "ui.locale",
     "ui.reopen_last_view",
     "updates.enabled",
