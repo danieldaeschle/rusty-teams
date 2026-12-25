@@ -296,11 +296,9 @@ mod tests {
         // Inside a letter is no trace of its outline.
         let stem = with_caption(&template, Caption::TopAndBottom, &["H".into()]);
         let dark = |y: u32| (0..250).filter(|x| stem.get_pixel(*x, y).0[0] < 20).count();
-        assert!((25..60).any(|y| dark(y) > 0));
-        assert!(
-            (40..50).all(|y| dark(y) <= 12),
-            "only the two edges of each stem"
-        );
+        // Above the bar: the two edges of each of the two stems.
+        let above_bar = (34..46).map(dark).filter(|dark| *dark > 0);
+        assert!(above_bar.clone().count() > 5 && above_bar.max() <= Some(12));
         assert!(rows(["one", ""]).iter().all(|y| *y < 100));
         assert!(rows(["", "two"]).iter().all(|y| *y > 150));
     }
