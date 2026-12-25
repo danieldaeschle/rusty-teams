@@ -7,7 +7,7 @@ use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::rtp_parameters::DegradationPreference;
 use libwebrtc::rtp_sender::RtpSender;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use libwebrtc::rtp_sender::VideoEncoderBackend;
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRotation};
@@ -244,28 +244,28 @@ impl Outgoing {
     }
 }
 
-/// On Linux, screen share defaults to the software encoder (OpenH264 in screen-content mode) so
-/// shared text stays sharp instead of turning into 8x8 and 16x16 blocks under VA-API or NVENC at
-/// screen-share bitrates (#919). Setting `LK_ENABLE_VAAPI_DMABUF=1` on Wayland when VA-API and
-/// PipeWire are available keeps the automatic hardware encoder so PipeWire DMA-BUF frames stay
-/// zero-copy through VA-API VPP and H.264 encode (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+/// On Linux and Windows, screen share defaults to the software encoder (OpenH264 in screen-content
+/// mode): VA-API, NVENC and Media Foundation have no such mode, and shared text turns into 8x8 and
+/// 16x16 blocks (#919, #1708). Measured on Windows with fast scrolling code, 2124x888 at
+/// 1.8 Mbit/s: 27 dB and 11 fps with Media Foundation, 42 dB and 15 fps with OpenH264.
 /// libwebrtc still creates the first encoder automatically and switches to the software one at the
 /// first bitrate or resolution update, so the first frames of a default share may come from the
 /// hardware.
 ///
-/// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
-/// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
-/// platforms keep the automatic choice.
-#[cfg(target_os = "linux")]
+/// On Wayland, `LK_ENABLE_VAAPI_DMABUF=1` with VA-API and PipeWire available keeps the automatic
+/// hardware encoder so PipeWire DMA-BUF frames stay zero-copy through VA-API VPP and H.264 encode
+/// (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    #[cfg(target_os = "linux")]
     if crate::wayland_dmabuf::should_use_vaapi_share_encoder() {
         return;
     }
     sender.set_video_encoder_backend(VideoEncoderBackend::Software);
 }
 
-/// Outside Linux the encoder stays the automatic choice; see the Linux version for why.
-#[cfg(not(target_os = "linux"))]
+/// macOS keeps the automatic choice: nobody has seen blocks from VideoToolbox.
+#[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn prefer_share_encoder(_sender: &RtpSender) {}
 
 /// Camera and screen share of the local user; frames come from devices or a generated pattern.
