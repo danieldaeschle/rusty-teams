@@ -1432,6 +1432,7 @@ impl ConversationView {
     fn bulk_delete_context_matches(&self, plan: &BulkDeletePlan, cx: &App) -> bool {
         let state = self.app.read(cx);
         !self.covered
+            && state.shown
             && self.conversation_id().as_deref() == Some(plan.conversation.as_str())
             && self.shared_active()
             && self.shared.scope == SharedScope::Library
