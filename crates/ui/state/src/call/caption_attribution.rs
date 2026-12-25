@@ -9,8 +9,10 @@ use crate::runtime;
 /// `meetingPolicy.speakerAttributionMode`.
 ///
 /// Never defaults to a guessed boolean when either the tenant policy or the account value could
-/// not be read, and keeps the last confirmed server value while a write is in flight, so a user
-/// never sees their name shown as hidden when it is not.
+/// not be read, keeps the last confirmed server value while a write is in flight, and marks the
+/// setting unavailable and re-reads from Teams if a write fails (since the server may have accepted
+/// the update before the reply was lost), so a user never sees their name shown as hidden when it
+/// is not.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CaptionAttribution {
     #[default]
@@ -116,13 +118,7 @@ impl AppState {
                     Ok(result) => result,
                     Err(error) => Err(error.to_string()),
                 };
-                state.finish_caption_attribution_write(
-                    generation,
-                    previous,
-                    identify_me,
-                    result,
-                    cx,
-                );
+                state.finish_caption_attribution_write(generation, identify_me, result, cx);
             })
             .ok();
         })
@@ -165,7 +161,6 @@ impl AppState {
     fn finish_caption_attribution_write(
         &mut self,
         generation: u64,
-        previous: bool,
         identify_me: bool,
         result: Result<(), String>,
         cx: &mut Context<Self>,
@@ -179,23 +174,24 @@ impl AppState {
                     identify_me,
                     saving: false,
                 };
+                cx.notify();
             }
             Err(error) => {
                 crate::diagnostics::record(format!(
                     "calls: caption attribution save failed: {error}"
                 ));
-                self.caption_attribution = CaptionAttribution::Known {
-                    identify_me: previous,
-                    saving: false,
-                };
+                // The server may have accepted the save even though the reply timed out or was
+                // lost; never restore the previous value as confirmed (especially if it was
+                // hidden). Mark unavailable and re-read the true account + policy state.
+                self.caption_attribution = CaptionAttribution::Unavailable;
                 self.raise_notice(
                     app_base::ui_locale::tr("calls.notice.caption_attribution_save_failed"),
                     None,
                     cx,
                 );
+                self.refresh_caption_attribution(cx);
             }
         }
-        cx.notify();
     }
 }
 
@@ -324,7 +320,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn write_failure_keeps_confirmed_value_and_ignores_stale_generations(cx: &mut TestAppContext) {
+    fn write_failure_marks_unavailable_instead_of_restoring_previous_value(
+        cx: &mut TestAppContext,
+    ) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.new(|_| AppState::new(store, Mode::default()));
@@ -332,17 +330,46 @@ mod tests {
         app.update(cx, |state, cx| {
             state.caption_attribution_generation = 4;
             state.caption_attribution = CaptionAttribution::Known {
-                identify_me: true,
+                identify_me: false,
                 saving: true,
             };
 
-            // Stale reply from an earlier generation is ignored.
+            // Stale read and stale write replies from earlier generations are ignored.
             state.finish_caption_attribution_read(
                 3,
                 Ok((
                     RecordingPolicy::default(),
                     TranscriptMeetingSettings {
-                        enable_speaker_attribution: Some(false),
+                        enable_speaker_attribution: Some(true),
+                    },
+                )),
+                cx,
+            );
+            state.finish_caption_attribution_write(3, true, Ok(()), cx);
+            state.finish_caption_attribution_write(3, true, Err("stale".into()), cx);
+            assert_eq!(
+                state.caption_attribution,
+                CaptionAttribution::Known {
+                    identify_me: false,
+                    saving: true,
+                }
+            );
+            assert!(state.notice.is_none());
+
+            // Failed save (e.g. reply lost after Teams accepted identify_me=true) must not restore
+            // the previous hidden value as confirmed; it marks Unavailable and surfaces a notice.
+            state.finish_caption_attribution_write(4, true, Err("timeout".into()), cx);
+            assert_eq!(state.caption_attribution, CaptionAttribution::Unavailable);
+            assert!(state.notice.is_some());
+
+            // A subsequent confirmed read restores the authoritative server value.
+            let generation = state.caption_attribution_generation;
+            state.finish_caption_attribution_read(
+                generation,
+                Ok((
+                    RecordingPolicy::default(),
+                    TranscriptMeetingSettings {
+                        enable_speaker_attribution: Some(true),
                     },
                 )),
                 cx,
@@ -351,23 +378,17 @@ mod tests {
                 state.caption_attribution,
                 CaptionAttribution::Known {
                     identify_me: true,
-                    saving: true,
-                }
-            );
-
-            // Failed save restores saving=false on the confirmed value and surfaces a notice.
-            state.finish_caption_attribution_write(4, true, false, Err("save failed".into()), cx);
-            assert_eq!(
-                state.caption_attribution,
-                CaptionAttribution::Known {
-                    identify_me: true,
                     saving: false,
                 }
             );
-            assert!(state.notice.is_some());
 
-            // Confirmed save updates to the new value.
-            state.finish_caption_attribution_write(4, true, false, Ok(()), cx);
+            // Confirmed save updates directly to the new value.
+            state.caption_attribution_generation = 9;
+            state.caption_attribution = CaptionAttribution::Known {
+                identify_me: true,
+                saving: true,
+            };
+            state.finish_caption_attribution_write(9, false, Ok(()), cx);
             assert_eq!(
                 state.caption_attribution,
                 CaptionAttribution::Known {
