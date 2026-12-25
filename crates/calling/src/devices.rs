@@ -403,6 +403,10 @@ fn pause_for_endpoint_retry() {
 pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
     factory.stop_recording();
     let selected = factory.set_recording_device(index);
+    if !factory.adm_recording_enabled() {
+        // The call records later or through its own capture, so nothing starts here.
+        return selected;
+    }
     let started = factory.init_recording() && factory.start_recording();
     #[cfg(windows)]
     let started = if selected && !started {
@@ -414,13 +418,7 @@ pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
     } else {
         started
     };
-    #[cfg(windows)]
-    return device_switch_applied(selected, started);
-    #[cfg(not(windows))]
-    {
-        let _ = started;
-        selected
-    }
+    device_switch_applied(selected, started)
 }
 
 pub fn select_output(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> bool {
