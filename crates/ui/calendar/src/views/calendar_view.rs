@@ -2279,7 +2279,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn dragging_my_meeting_moves_it_and_escape_does_not(cx: &mut TestAppContext) {
+    fn dragging_my_meeting_asks_for_the_new_time_and_escape_does_not(cx: &mut TestAppContext) {
         let (window, view) = open_calendar(cx);
         let calendar = view.read_with(cx, |view, _| view.calendar.clone());
         calendar.update(cx, |state, cx| state.open_calendar(cx));
@@ -2316,14 +2316,15 @@ mod tests {
         });
         let to = point(grab.x, grab.y + hour);
         let above = view.read_with(&visual, |view, _| view.scroll.bounds().top() - px(10.));
-        // Where it is let go, whether Escape was pressed first, and the hours it moves.
+        // Where it is let go, whether Escape was pressed first, and whether it asks to send the
+        // new time to the people invited.
         let cases = [
-            (to, true, 0),
-            (point(px(2.), to.y), false, 0),
-            (point(to.x, above), false, 0),
-            (to, false, 1),
+            (to, true, false),
+            (point(px(2.), to.y), false, false),
+            (point(to.x, above), false, false),
+            (to, false, true),
         ];
-        for (release, escape, hours) in cases {
+        for (release, escape, asks) in cases {
             visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
             visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
             assert!(view.read_with(&visual, |view, _| {
@@ -2334,9 +2335,11 @@ mod tests {
             }
             visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
-            let moved = chrono::Duration::hours(hours);
-            assert_eq!(release_review(&mut visual).start, before.start + moved);
-            assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
+            assert_eq!(release_review(&mut visual).start, before.start);
+            assert_eq!(
+                visual.update(|window, cx| window.has_active_dialog(cx)),
+                asks
+            );
         }
     }
 
