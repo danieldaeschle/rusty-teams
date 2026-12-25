@@ -589,6 +589,8 @@ quit:
   always_ask: اسأل دائمًا قبل الإنهاء
   hang_up_and_quit: إنهاء المكالمة وإنهاء التطبيق
 tray:
+  up_next: "التالي"
+  now: "الآن"
   back_to_meeting: العودة إلى الاجتماع
   open: فتح
   quit: إنهاء

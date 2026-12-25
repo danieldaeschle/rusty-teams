@@ -19,6 +19,7 @@ pub struct PopOutTarget {
 /// Installed by the shell. Without it, as in a test of one feature, the actions do nothing.
 #[derive(Clone, Copy)]
 pub struct AppHooks {
+    pub raise_meeting: fn(&Entity<AppState>, &mut App),
     pub pop_out: fn(&Entity<AppState>, &PopOutTarget, &mut App),
     pub main_window: fn(&App) -> Option<AnyWindowHandle>,
     /// The loaded orgs, the home org first.
@@ -32,6 +33,12 @@ pub struct AppHooks {
 }
 
 impl Global for AppHooks {}
+
+pub fn raise_meeting(state: &Entity<AppState>, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.raise_meeting)(state, cx);
+    }
+}
 
 /// Opens a chat or a channel in a window of its own.
 pub fn pop_out_conversation(state: &Entity<AppState>, conversation_id: &str, cx: &mut App) {
