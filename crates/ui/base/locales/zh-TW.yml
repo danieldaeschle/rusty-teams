@@ -1476,6 +1476,7 @@ agents:
     new_action: 新增動作
     custom_agent: 自訂代理程式
     unknown_agent: 未知的代理程式
+    actions_moved: "已刪除代理程式的動作現在使用 %{name}。"
     add_action: "+ 新增動作"
     add_agent: "+ 新增代理程式"
     agent: "代理程式"
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  bulk_delete_body: "選取的檔案將移至資源回收筒。遇到第一個錯誤時停止批次作業。"
+  bulk_delete_result: "已刪除 %{total} 個選取檔案中的 %{count} 個。"
+  bulk_delete_cancelled: "已在送出下一項刪除要求之前停止。"
   bulk_retry_session: "下載工作階段或目的地資料夾已變更。請在文件庫中重新選取檔案。"
   bulk_download: "下載 (%{count})"
   bulk_limit: "每批最多選取 %{count} 個檔案。"

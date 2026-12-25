@@ -1476,6 +1476,7 @@ agents:
     new_action: إجراء جديد
     custom_agent: وكيل مخصص
     unknown_agent: وكيل غير معروف
+    actions_moved: "إجراءات الوكيل المحذوف تستخدم الآن %{name}."
     add_action: "+ إضافة إجراء"
     add_agent: "+ إضافة وكيل"
     agent: "وكيل"
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  bulk_delete_body: "سيتم نقل الملفات المحددة إلى سلة المحذوفات. تتوقف العملية عند أول خطأ."
+  bulk_delete_result: "تم حذف %{count} من أصل %{total} ملفًا محددًا."
+  bulk_delete_cancelled: "تم الإيقاف قبل إرسال طلب حذف آخر."
   bulk_retry_session: "تغيرت جلسة التنزيل أو مجلد الوجهة. حدد الملف في المكتبة مرة أخرى."
   bulk_download: "تنزيل (%{count})"
   bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."

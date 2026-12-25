@@ -1,3 +1,5 @@
+use std::sync::atomic::AtomicBool;
+
 use graph::{DriveEntry, DriveFolder, UploadDestination, UploadedFile};
 
 use crate::engine::{Conversation, SyncEngine};
@@ -101,6 +103,17 @@ impl<R: Remote> SyncEngine<R> {
         name: Option<&str>,
     ) -> Result<()> {
         self.remote.change_library_item(parent, entry, name).await
+    }
+
+    pub async fn delete_library_file_guarded(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        self.remote
+            .delete_library_file_guarded(parent, entry, cancelled)
+            .await
     }
 
     pub async fn create_library_folder(

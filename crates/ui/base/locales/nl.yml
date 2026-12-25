@@ -807,6 +807,7 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+    actions_moved: "De acties van de verwijderde agent gebruiken nu %{name}."
   toast:
     open_chat: Chat openen
     review: Bekijken
@@ -975,6 +976,9 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  bulk_delete_body: "De geselecteerde bestanden worden naar de prullenbak verplaatst. De bewerking stopt bij de eerste fout."
+  bulk_delete_result: "%{count} van %{total} geselecteerde bestanden verwijderd."
+  bulk_delete_cancelled: "Gestopt voordat een volgende verwijderaanvraag is verzonden."
   bulk_retry_session: "De downloadsessie of de doelmap is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
   bulk_download: "Downloaden (%{count})"
   bulk_limit: "Selecteer maximaal %{count} bestanden per batch."

@@ -1476,6 +1476,7 @@ agents:
     new_action: Nová akcia
     custom_agent: Vlastný agent
     unknown_agent: Neznámy agent
+    actions_moved: "Akcie odstráneného agenta teraz používajú %{name}."
     add_action: "+ Pridať akciu"
     add_agent: "+ Pridať agenta"
     agent: "Agent"
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  bulk_delete_body: "Vybrané súbory sa presunú do koša. Operácia sa zastaví pri prvej chybe."
+  bulk_delete_result: "Odstránených %{count} z %{total} vybraných súborov."
+  bulk_delete_cancelled: "Zastavené pred odoslaním ďalšej požiadavky na odstránenie."
   bulk_retry_session: "Relácia sťahovania alebo cieľový priečinok sa zmenili. Vyberte súbor v knižnici znova."
   bulk_download: "Stiahnuť (%{count})"
   bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."

@@ -1476,6 +1476,7 @@ agents:
     new_action: 新操作
     custom_agent: 自定义智能体
     unknown_agent: 未知智能体
+    actions_moved: "已删除智能体的操作现在使用 %{name}。"
     add_action: "+ 添加操作"
     add_agent: "+ 添加智能体"
     agent: "智能体"
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  bulk_delete_body: "所选文件将移至回收站。遇到第一个错误时停止批量操作。"
+  bulk_delete_result: "已删除 %{total} 个所选文件中的 %{count} 个。"
+  bulk_delete_cancelled: "已在提交下一项删除请求之前停止。"
   bulk_retry_session: "下载会话或目标文件夹已更改。请在库中重新选择文件。"
   bulk_download: "下载 (%{count})"
   bulk_limit: "每批最多选择 %{count} 个文件。"

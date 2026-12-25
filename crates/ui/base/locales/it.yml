@@ -1476,6 +1476,7 @@ agents:
     new_action: Nuova azione
     custom_agent: Agente personalizzato
     unknown_agent: Agente sconosciuto
+    actions_moved: "Le azioni dell'agente eliminato ora usano %{name}."
     add_action: + Aggiungi azione
     add_agent: + Aggiungi agente
     agent: Agente
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  bulk_delete_body: "I file selezionati verranno spostati nel cestino. L'operazione si interrompe al primo errore."
+  bulk_delete_result: "Eliminati %{count} di %{total} file selezionati."
+  bulk_delete_cancelled: "Interrotto prima di inviare un’altra richiesta di eliminazione."
   bulk_retry_session: "La sessione di download o la cartella di destinazione è cambiata. Seleziona nuovamente il file nella raccolta."
   bulk_download: "Scarica (%{count})"
   bulk_limit: "Seleziona al massimo %{count} file per gruppo."
