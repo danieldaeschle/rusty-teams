@@ -192,8 +192,8 @@ pub use graph::{
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use links::{
-    LinkPreview, first_public_link, is_public_link, link_preview, link_preview_with_attachments,
-    public_links,
+    LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
+    link_preview_with_attachments, public_links,
 };
 pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};

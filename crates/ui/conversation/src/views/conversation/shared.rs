@@ -30,8 +30,8 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    LibraryView, Listing, MessagesView, SharedCommand, SharedRun, SharedScope, render_library,
-    render_messages,
+    LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand, SharedRun, SharedScope,
+    render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
@@ -54,6 +54,7 @@ pub(super) struct SharedState {
     uploads_running: usize,
     creations_running: usize,
     pub(super) items: Vec<SharedItem>,
+    message_generation: u64,
     listed_at: Option<Instant>,
 }
 
@@ -75,6 +76,7 @@ impl Default for SharedState {
             uploads_running: 0,
             creations_running: 0,
             items: Vec::new(),
+            message_generation: 0,
             listed_at: None,
         }
     }
@@ -142,6 +144,7 @@ impl SharedState {
             return;
         }
         self.query = query;
+        self.message_generation += 1;
         self.selected.clear();
         self.clear_edit();
         // Never invalidate a pending listing just for a local presentation change.
@@ -156,6 +159,7 @@ impl SharedState {
         // in the separate name input; navigation and scope changes clear it.
         if !self.query.is_empty() {
             self.query.clear();
+            self.message_generation += 1;
             self.selected.clear();
             if matches!(&self.listing, Listing::Ready(_)) {
                 self.generation += 1;
@@ -172,6 +176,29 @@ impl SharedState {
         if matches!(&self.listing, Listing::Ready(_)) {
             self.generation += 1;
         }
+    }
+
+    fn set_items(&mut self, items: Vec<SharedItem>) {
+        if self.items != items {
+            self.items = items;
+            self.message_generation += 1;
+        }
+    }
+
+    fn set_filter(&mut self, filter: MessageFilter) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.message_generation += 1;
+        }
+    }
+
+    fn message_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
+        if self.scope != SharedScope::Messages || generation != self.message_generation {
+            return None;
+        }
+        self.items
+            .get(index)
+            .filter(|item| item.matches_query(self.filter, &self.query))
     }
 
     fn listed_entry(&self, index: usize, generation: u64) -> Option<&DriveEntry> {
@@ -318,6 +345,7 @@ impl ConversationView {
         self.tab_links.clear();
         self.shared = SharedState {
             generation: self.shared.generation + 1,
+            message_generation: self.shared.message_generation + 1,
             mutation_running: self.shared.mutation_running,
             uploads_running: self.shared.uploads_running,
             creations_running: self.shared.creations_running,
@@ -457,6 +485,7 @@ impl ConversationView {
             return;
         }
         self.pane = pane;
+        self.shared.message_generation += 1;
         self.shared.close_search();
         self.shared.selected.clear();
         self.shared.clear_edit();
@@ -485,7 +514,7 @@ impl ConversationView {
         let records = store
             .messages(&conversation_id, None, ITEM_SCAN_LIMIT)
             .unwrap_or_default();
-        self.shared.items = shared_items(&records);
+        self.shared.set_items(shared_items(&records));
     }
 
     fn download_library_entry(
@@ -592,6 +621,7 @@ impl ConversationView {
             SharedScope::Messages => render_messages(
                 MessagesView {
                     items: &self.shared.items,
+                    generation: self.shared.message_generation,
                     filter: self.shared.filter,
                     query: &self.shared.query,
                     search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -613,6 +643,7 @@ impl ConversationView {
         match command {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
+                    self.shared.message_generation += 1;
                     self.shared.close_search();
                     self.shared.selected.clear();
                     self.shared.clear_edit();
@@ -627,7 +658,7 @@ impl ConversationView {
                 cx.notify();
             }
             SharedCommand::Filter(filter) => {
-                self.shared.filter = filter;
+                self.shared.set_filter(filter);
                 cx.notify();
             }
             SharedCommand::ToggleSearch => self.toggle_shared_search(window, cx),
@@ -744,6 +775,34 @@ impl ConversationView {
             SharedCommand::OpenSharePoint => {
                 if let Some(path) = &self.shared.path {
                     app_base::open_link::open_url(cx, path.current_web_url());
+                }
+            }
+            SharedCommand::MessageItem(index, generation, action) => {
+                if !self.shared_active() {
+                    return;
+                }
+                let Some(item) = self.shared.message_item(index, generation) else {
+                    return;
+                };
+                match action {
+                    MessageItemAction::CopyLink => {
+                        if let Some(url) = item.copy_url()
+                            && !app_ui_kit::copy_guard::refused(cx)
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+                            self.app.update(cx, |state, cx| {
+                                state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
+                            });
+                        }
+                    }
+                    // Use the existing open/jump behavior, after validating
+                    // the exact visible message row, as opposed to a stale index.
+                    MessageItemAction::Open => {
+                        self.run_shared(SharedCommand::OpenItem(index), window, cx);
+                    }
+                    MessageItemAction::JumpToPost => {
+                        self.run_shared(SharedCommand::JumpToPost(index), window, cx);
+                    }
                 }
             }
             SharedCommand::OpenItem(index) => {
@@ -1515,6 +1574,48 @@ mod tests {
 
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
+
+    #[test]
+    fn shared_message_actions_reject_stale_hidden_and_replaced_rows() {
+        use super::{MessageFilter, SharedContent, SharedItem, SharedScope};
+        let item = |id: &str, url: &str| SharedItem {
+            message_id: id.into(),
+            author: "Test".into(),
+            post_label: String::new(),
+            created_at: chrono::Utc::now(),
+            content: SharedContent::Link(url.into()),
+        };
+        let mut state = SharedState {
+            scope: SharedScope::Messages,
+            ..Default::default()
+        };
+        let first = item("one", "https://example.com/first");
+        let second = item("two", "https://example.com/second");
+        state.set_items(vec![first.clone(), second.clone()]);
+        let initial = state.message_generation;
+        assert_eq!(state.message_item(0, initial), Some(&first));
+        state.set_items(vec![first.clone(), second.clone()]);
+        assert_eq!(state.message_generation, initial);
+        state.set_query("second".into());
+        assert!(state.message_item(0, initial).is_none());
+        let filtered = state.message_generation;
+        assert!(state.message_item(0, filtered).is_none());
+        assert_eq!(state.message_item(1, filtered), Some(&second));
+        state.set_filter(MessageFilter::Files);
+        assert!(state.message_item(1, filtered).is_none());
+        assert!(state.message_item(1, state.message_generation).is_none());
+        state.set_filter(MessageFilter::All);
+        state.close_search();
+        let before_refresh = state.message_generation;
+        state.set_items(vec![second.clone(), first.clone()]);
+        assert!(state.message_item(0, before_refresh).is_none());
+        assert_eq!(
+            state.message_item(0, state.message_generation),
+            Some(&second)
+        );
+        state.scope = SharedScope::Library;
+        assert!(state.message_item(0, state.message_generation).is_none());
+    }
 
     fn library() -> SharedState {
         let mut demo = DemoLibrary::default();
