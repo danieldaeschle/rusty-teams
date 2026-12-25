@@ -1,3 +1,7 @@
+use std::cmp::Reverse;
+use std::collections::VecDeque;
+use std::ops::Range;
+
 use gpui_kit::component::fluent::{
     MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X, MENU_LIST_PADDING,
 };
@@ -6,7 +10,9 @@ use gpui_kit::component::tooltip::PopupTriggerTooltip as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{ComposeAction, ComposeAdjustment, Draft, OBJECT_MARK, TABLE_MARK, html_to_spans};
+use teams_core::{
+    ComposeAction, ComposeAdjustment, Draft, MentionInput, OBJECT_MARK, TABLE_MARK, html_to_spans,
+};
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::active_locale::localized_input;
@@ -272,14 +278,15 @@ impl Composer {
             return;
         };
         let draft = draft.clone();
+        let mentions = mentions_in(&draft, self.compose(cx).mentions);
         self.close_rewrite();
-        self.load_draft(
-            draft.clone(),
-            InputContent::new(draft.text().to_owned()),
-            window,
-            cx,
-        );
         self.mention_inputs.clear();
+        let content = self.with_mention_tokens(
+            InputContent::new(draft.text().to_owned()),
+            &draft,
+            &mentions,
+        );
+        self.load_draft(draft, content, window, cx);
         self.schedule_draft_save(cx);
         self.focus(window, cx);
         cx.notify();
@@ -582,6 +589,38 @@ fn above_the_chip(menu: Stateful<Div>) -> AnyElement {
         .into_any_element()
 }
 
+/// A mention for each "@Name" of `mentions` in a rewritten text, in the order of that text.
+fn mentions_in(rewritten: &Draft, mentions: Vec<MentionInput>) -> Vec<MentionInput> {
+    let mut known: VecDeque<_> = mentions
+        .into_iter()
+        .map(MentionInput::without_occurrence)
+        .collect();
+    let mut found = Vec::new();
+    let mut cursor = 0;
+    while let Some((index, range)) = next_mention(rewritten, &known, cursor) {
+        cursor = range.end;
+        // Two people with the same name take turns.
+        if let Some(mention) = known.remove(index) {
+            known.push_back(mention.clone());
+            found.push(mention);
+        }
+    }
+    found
+}
+
+/// Of "@Ann" and "@Ann Lee" at the same place, the longer one is meant.
+fn next_mention(
+    draft: &Draft,
+    mentions: &VecDeque<MentionInput>,
+    cursor: usize,
+) -> Option<(usize, Range<usize>)> {
+    mentions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, mention)| Some((index, mention.draft_range(draft, cursor)?)))
+        .min_by_key(|(_, range)| (range.start, Reverse(range.end)))
+}
+
 fn local_writer(cx: &App) -> Option<agents::AgentProfile> {
     crate::agents::local_writer(cx)
 }
@@ -653,6 +692,22 @@ fn demo_rewrite(text: &str) -> String {
         .map(|first| first.to_uppercase().chain(characters).collect())
         .unwrap_or_default();
     format!("{capitalized}.")
+}
+
+#[cfg(test)]
+impl Composer {
+    pub(super) fn replace_with_answer(
+        &mut self,
+        answer: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rewrite.result = Some(RewriteResult {
+            action: ComposeAction::Rewrite,
+            answer: RewriteAnswer::Ready(Draft::from_markdown(answer)),
+        });
+        self.replace_with_rewrite(window, cx);
+    }
 }
 
 #[cfg(test)]
