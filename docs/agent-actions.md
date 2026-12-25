@@ -60,7 +60,7 @@ the `Authorization: Bearer <token>` header in the DeepSeek Harness profile the c
 
 In **Settings > MCP**, choose which chats and channels agents can read. This includes attached files: `get_file` saves one in the app's data folder (`agent-files`) and removes it after a week. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
 
-**Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access.
+**Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access, except that a message attaching an image or file by local path always waits for your review.
 
 You can also skip review for a limited time in one chat. The control you use determines who gets access.
 
@@ -69,4 +69,4 @@ You can also skip review for a limited time in one chat. The control you use det
 | **Send and allow for** on a draft | Only the session or MCP connection that proposed the draft can skip review. The timer starts immediately, even if the draft fails to send. |
 | **Let an agent write here** in the chat menu | All connected agents can read and write in this chat, even if you left it out of your selection in Settings. This starts the MCP server if it was off. |
 
-Both options let agents send messages, edit or delete your messages, and add or remove your reactions without review. Your usual settings apply again when time runs out or you select **Stop** in the chat.
+Both options let agents send messages, edit or delete your messages, and add or remove your reactions without review, except messages that attach an image or file by local path. Your usual settings apply again when time runs out or you select **Stop** in the chat.
