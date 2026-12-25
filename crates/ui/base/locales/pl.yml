@@ -1744,9 +1744,22 @@ shortcuts:
   group:
     general: Ogólne
     navigation: Nawigacja
+    calendar: Kalendarz
     composer: Wiadomości i pole tworzenia
     calls: Połączenia
   label:
+    create_a_new_event: "Utwórz nowe wydarzenie"
+    go_to_next_time_period: "Przejdź do następnego okresu"
+    go_to_previous_time_period: "Przejdź do poprzedniego okresu"
+    go_to_the_next_month: "Przejdź do następnego miesiąca"
+    go_to_the_next_week: "Przejdź do następnego tygodnia"
+    go_to_the_previous_month: "Przejdź do poprzedniego miesiąca"
+    go_to_the_previous_week: "Przejdź do poprzedniego tygodnia"
+    go_to_today: "Przejdź do dzisiaj"
+    open_day_view: "Otwórz widok dnia"
+    open_month_view: "Otwórz widok miesiąca"
+    open_week_view: "Otwórz widok tygodnia"
+    open_work_week_view: "Otwórz widok tygodnia roboczego"
     accept_audio_call: "Odbierz połączenie audio"
     accept_video_call: "Odbierz połączenie wideo"
     bold: "Pogrubienie"

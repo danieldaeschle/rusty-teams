@@ -1744,9 +1744,22 @@ shortcuts:
   group:
     general: Generale
     navigation: Navigazione
+    calendar: Calendario
     composer: Messaggi e casella di composizione
     calls: Chiamate
   label:
+    create_a_new_event: "Crea un nuovo evento"
+    go_to_next_time_period: "Vai al periodo successivo"
+    go_to_previous_time_period: "Vai al periodo precedente"
+    go_to_the_next_month: "Vai al mese successivo"
+    go_to_the_next_week: "Vai alla settimana successiva"
+    go_to_the_previous_month: "Vai al mese precedente"
+    go_to_the_previous_week: "Vai alla settimana precedente"
+    go_to_today: "Vai a oggi"
+    open_day_view: "Apri visualizzazione Giorno"
+    open_month_view: "Apri visualizzazione Mese"
+    open_week_view: "Apri visualizzazione Settimana"
+    open_work_week_view: "Apri visualizzazione Settimana lavorativa"
     accept_audio_call: Accetta chiamata audio
     accept_video_call: Accetta videochiamata
     bold: Grassetto

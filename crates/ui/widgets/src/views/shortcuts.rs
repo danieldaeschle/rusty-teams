@@ -21,6 +21,7 @@ const TEXT_FIELD_CONTEXT: &str = "Input";
 const COMPOSER_TEXT_FIELD_CONTEXT: &str = "Composer > Input";
 const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
+const CALENDAR_CONTEXT: &str = "Calendar && !Input";
 /// Keys a text field keeps for itself on macOS: Alt+Left and Alt+Right move by word,
 /// Cmd+[ and Cmd+] outdent and indent.
 pub const MAC_TEXT_FIELD_KEYS: &[&str] = &["alt-left", "alt-right", "cmd-[", "cmd-]"];
@@ -41,6 +42,10 @@ const LINUX_SHIFTED_KEYS: &[(&str, &str)] = &[
     ("Zoom in on shared content", "alt-+"),
     ("Zoom out on shared content", "alt-_"),
     ("Reset zoom on shared content", "alt-)"),
+    ("Open Day view", "alt-!"),
+    ("Open Work week view", "alt-@"),
+    ("Open Week view", "alt-#"),
+    ("Open Month view", "alt-$"),
 ];
 
 actions!(
@@ -107,7 +112,19 @@ actions!(
         OpenSettings,
         ZoomIn,
         ZoomOut,
-        ZoomReset
+        ZoomReset,
+        CalendarToToday,
+        CalendarPreviousPeriod,
+        CalendarNextPeriod,
+        CalendarPreviousWeek,
+        CalendarNextWeek,
+        CalendarPreviousMonth,
+        CalendarNextMonth,
+        CalendarDayView,
+        CalendarWorkWeekView,
+        CalendarWeekView,
+        CalendarMonthView,
+        CalendarNewEvent
     ]
 );
 
@@ -115,14 +132,16 @@ actions!(
 pub enum Group {
     General,
     Navigation,
+    Calendar,
     Composer,
     Calls,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [
+    pub const ALL: [Group; 5] = [
         Group::General,
         Group::Navigation,
+        Group::Calendar,
         Group::Composer,
         Group::Calls,
     ];
@@ -131,6 +150,7 @@ impl Group {
         match self {
             Group::General => tr("shortcuts.group.general"),
             Group::Navigation => tr("shortcuts.group.navigation"),
+            Group::Calendar => tr("shortcuts.group.calendar"),
             Group::Composer => tr("shortcuts.group.composer"),
             Group::Calls => tr("shortcuts.group.calls"),
         }
@@ -145,6 +165,7 @@ pub enum Scope {
     OutsideTextFields,
     /// On a Mac, Option with a letter types a character, so text fields keep it there.
     OutsideMacTextFields,
+    Calendar,
     Composer,
 }
 
@@ -213,6 +234,18 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
     shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
     shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
+    shortcut!(Calendar, Calendar, "Go to today", "alt-shift-y", None, CalendarToToday),
+    shortcut!(Calendar, Calendar, "Go to previous time period", "ctrl-alt-left", None, CalendarPreviousPeriod),
+    shortcut!(Calendar, Calendar, "Go to next time period", "ctrl-alt-right", None, CalendarNextPeriod),
+    shortcut!(Calendar, Calendar, "Go to the previous week", "alt-up", None, CalendarPreviousWeek),
+    shortcut!(Calendar, Calendar, "Go to the next week", "alt-down", None, CalendarNextWeek),
+    shortcut!(Calendar, Calendar, "Go to the previous month", "alt-pageup", None, CalendarPreviousMonth),
+    shortcut!(Calendar, Calendar, "Go to the next month", "alt-pagedown", None, CalendarNextMonth),
+    shortcut!(Calendar, Calendar, "Open Day view", "alt-shift-1", None, CalendarDayView),
+    shortcut!(Calendar, Calendar, "Open Work week view", "alt-shift-2", None, CalendarWorkWeekView),
+    shortcut!(Calendar, Calendar, "Open Week view", "alt-shift-3", None, CalendarWeekView),
+    shortcut!(Calendar, Calendar, "Open Month view", "alt-shift-4", None, CalendarMonthView),
+    shortcut!(Calendar, Calendar, "Create a new event", "alt-n", None, CalendarNewEvent),
     shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", None, ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
@@ -329,6 +362,7 @@ impl Shortcut {
                 &[Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
             }
             Scope::OutsideMacTextFields => &[None],
+            Scope::Calendar => &[Some(CALENDAR_CONTEXT)],
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
         };
         self.bound_keys()
