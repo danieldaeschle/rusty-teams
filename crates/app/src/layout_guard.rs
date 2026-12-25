@@ -7551,6 +7551,64 @@ pub(crate) mod frames {
         }
     }
 
+    fn control_bounds(window: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn leave_stays_clear_of_the_controls_in_the_narrowest_call_window(cx: &mut TestAppContext) {
+        use crate::views::call_window::CALL_WINDOW_MIN_SIZE;
+        // The narrowest window has room for these at 200 % and 150 %.
+        const ZOOMED: [f32; 2] = [280., 374.];
+        // In wide fonts "More" can lose its end at 560 px while somebody shares.
+        const CLICKABLE: f32 = 24.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            // Somebody who shares adds "Pop out" to the controls.
+            for sharer in [None, Some("8:orgid:guard-1".to_owned())] {
+                let mut call = gallery_call();
+                call.model.can_end_meeting = true;
+                call.model.screen_sharer = sharer.clone();
+                call.model
+                    .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
+                        key: "0".into(),
+                        name: "Guard Camera".into(),
+                        dshow_alias: None,
+                    }]));
+                visual.update(|_, cx| app.update(cx, |state, _| state.call = Some(call)));
+                let mut call_window = call_window_context(&mut visual);
+                let narrow = [CALL_WINDOW_MIN_SIZE.0, 600., 640., 700., 760.];
+                for width in ZOOMED.into_iter().chain(narrow) {
+                    call_window.simulate_resize(size(px(width), px(CALL_WINDOW_MIN_SIZE.1)));
+                    collect(&mut call_window, Some(CALL_LEAVE));
+                    let at = format!("{locale} at {width} px, sharer {}", sharer.is_some());
+                    found.extend(call_layout_overlaps(&mut call_window, &at));
+                    let header = row(&mut call_window, CALL_HEADER);
+                    let leave_menu = control_bounds(&mut call_window, "call-leave-menu");
+                    if !contains(header, leave_menu) {
+                        found.push(format!("{at}: Leave menu {}", describe(leave_menu)));
+                    }
+                    let controls = row(&mut call_window, CALL_CONTROLS);
+                    let more = control_bounds(&mut call_window, "call-more");
+                    let more_shown = f32::from(controls.right() - more.left());
+                    if width >= CALL_WINDOW_MIN_SIZE.0 && more_shown < CLICKABLE {
+                        found.push(format!("{at}: More {}", describe(more)));
+                    }
+                }
+                end_guard_call(&mut visual, &app);
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
     /// The chat can take four fifths of the call, which leaves the banners a narrow column.
     #[gpui_kit::test]
     fn call_banners_beside_a_wide_chat_keep_their_buttons_and_the_stage(cx: &mut TestAppContext) {
