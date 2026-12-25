@@ -213,6 +213,15 @@ settings:
     sign_in_browser: Navegador de la sesión de Teams
     sign_in_browser_detail: Teams se ejecuta en un perfil propio de este navegador, oculto tras el inicio de sesión. Automático usa tu navegador predeterminado si está basado en Chromium o en Firefox. Cambiarlo reinicia la aplicación.
     sign_in_browser_automatic: Automático
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizado opcional para el navegador de sesión. Déjalo vacío para usar el predeterminado. Cambiarlo reinicia la aplicación."
+    sign_in_user_agent_placeholder: "Predeterminado (automático)"
+    sign_in_user_agent_save: "Guardar"
+    sign_in_user_agent_reset: "Restablecer"
+    sign_in_user_agent_invalid: "El User-Agent solo puede contener caracteres ASCII imprimibles."
+    sign_in_user_agent_too_long: "El User-Agent debe tener 512 caracteres o menos."
+    sign_in_user_agent_save_failed: "No se pudo guardar el User-Agent."
+    sign_in_user_agent_restart_failed: "No se pudo reiniciar la aplicación para usar el nuevo User-Agent."
     external_browser: Abrir enlaces y el inicio de sesión de Google con
     external_browser_detail: No cambia el navegador de la sesión de Teams.
     external_browser_system: Predeterminado del sistema
@@ -354,7 +363,7 @@ sign_out:
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
   other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."
-  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database o --endpoint."
+  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database, --endpoint o --chrome-approval."
   incomplete: "No se pudo cerrar sesión. Reinicia la aplicación para volver a intentarlo."
   given_up: "No se pudo cerrar sesión. Vuelve a cerrar sesión para eliminar lo que queda."
 quit:
@@ -363,6 +372,8 @@ quit:
   always_ask: Preguntar siempre antes de salir
   hang_up_and_quit: Colgar y salir
 tray:
+  up_next: "A continuación"
+  now: "Ahora"
   back_to_meeting: Volver a la reunión
   open: Abrir
   quit: Salir
@@ -961,6 +972,24 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  sort: "Ordenar"
+  sort_type: "Tipo"
+  filter_folder: "Filtrar esta carpeta"
+  filter_loaded: "Filtrar elementos compartidos cargados"
+  refresh: "Actualizar carpeta"
+  sort_ascending: "Ascendente"
+  sort_descending: "Descendente"
+  change_running: "Otro cambio sigue en curso, inténtalo dentro de un momento"
+  rename: "Cambiar nombre"
+  delete_title: "¿Eliminar «%{name}»?"
+  delete_body: "El elemento y el contenido de la carpeta irán a la papelera."
+  change_failed: "No se pudo completar el cambio en la biblioteca."
+  change_unconfirmed: "No se pudo confirmar el cambio en la biblioteca. Comprueba la carpeta original y, si eliminaste algo, la papelera de reciclaje antes de volver a intentarlo."
+  rename_hint: "Intro para cambiar el nombre, Esc para cancelar"
+  item_changed: "El elemento ha cambiado o no se puede modificar de forma segura. Actualiza la carpeta."
+  item_locked: "El elemento está bloqueado. Ciérralo o inténtalo más tarde."
+  permission_denied: "No tienes permiso para modificar este elemento."
+  name_conflict: "El nombre ya está en uso o el cambio entra en conflicto con otra operación."
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.

@@ -499,7 +499,7 @@ impl ConversationView {
             }
             return;
         }
-        self.pane = ChannelPane::Posts;
+        self.select_pane(ChannelPane::Posts, cx);
         self.channel_details_open = false;
         self.jump_to_target(&selection, message_id, root, cx);
     }
@@ -634,7 +634,7 @@ impl ConversationView {
         if in_channel {
             // A superseded post load must not move us back to the root on completion.
             self.loading_post = None;
-            self.pane = ChannelPane::Posts;
+            self.select_pane(ChannelPane::Posts, cx);
             self.enter_feed_mode();
             self.stop_typing(cx);
             self.enter_thread_mode(row_key.clone(), cx);
@@ -692,7 +692,7 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn show_loading_post(&mut self, message_id: String, cx: &mut Context<Self>) {
-        self.pane = ChannelPane::Posts;
+        self.select_pane(ChannelPane::Posts, cx);
         self.enter_feed_mode();
         self.stop_typing(cx);
         self.enter_thread_mode(message_id.clone(), cx);

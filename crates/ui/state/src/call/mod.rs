@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod calendar;
+pub mod caption_attribution;
 pub mod consult;
 pub mod device_name;
 pub mod end_actions;
@@ -44,6 +45,7 @@ pub use background::{
     load_custom_backgrounds,
 };
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
+pub use caption_attribution::CaptionAttribution;
 pub use caption_style::{CaptionPosition, CaptionSize};
 pub use demo::DemoScene;
 pub use features::TransferCandidate;

@@ -124,6 +124,7 @@ impl Session {
             "maxBytes": 1,
             "forceRefresh": force_refresh,
             "tenant": self.tenant(),
+            "expectedUser": self.transport.expected_user(),
         });
         let script = format!(
             "{head}{TOKEN_MARKER}\nconst args = {args};\n{body}\n}})",

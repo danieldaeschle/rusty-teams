@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
@@ -65,6 +65,7 @@ use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
 use app_desktop::{notify::wake, notify::wake::Waker};
+use chatsvc::sounds::RingtoneCallType;
 
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
@@ -165,7 +166,7 @@ pub struct NotificationCenter {
     opening: HashSet<u64>,
     call_windows: HashMap<CallToast, OpenWindow>,
     call_opening: HashSet<CallToast>,
-    ring_tone: Option<SoundHandle>,
+    ring_tone: Option<(RingtoneCallType, SoundHandle)>,
     ringback: Option<SoundHandle>,
     reconnecting: Option<SoundHandle>,
     preview: Option<SoundHandle>,
@@ -195,6 +196,11 @@ pub struct NotificationCenter {
     #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
     last_tray_presence: Option<TrayPresence>,
+    meeting_menu: Option<(String, Vec<platform::MeetingShortcut>)>,
+    meeting_check: Instant,
+    active_meeting: Option<u64>,
+    #[cfg(windows)]
+    jump_list: Option<platform::JumpList>,
     app_icon: AppIcon,
     badge_test: Option<Instant>,
     native_status: Option<&'static str>,
@@ -249,6 +255,7 @@ impl NotificationCenter {
         let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
             // Locale changes the presence title; force a tray sync.
             this.last_tray_presence = None;
+            this.meeting_check = Instant::now();
             this.relocalize_tray();
             this.sync_tray(cx);
         });
@@ -386,6 +393,11 @@ impl NotificationCenter {
             #[cfg(target_os = "linux")]
             desktop_avatar_cache: HashMap::new(),
             last_tray_presence,
+            meeting_menu: None,
+            meeting_check: Instant::now(),
+            active_meeting: None,
+            #[cfg(windows)]
+            jump_list: None,
             app_icon,
             badge_test: None,
             native_status: None,
@@ -403,6 +415,12 @@ impl NotificationCenter {
         };
         center.refresh_badge(cx);
         single_instance::wake_on_command(&center.waker);
+        #[cfg(windows)]
+        cx.on_app_quit(|this, _| {
+            this.jump_list.take();
+            async {}
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let mut delay = TICK;
             loop {
@@ -667,11 +685,16 @@ impl NotificationCenter {
         let chosen = [
             sounds.notification_sound_type.file_name(),
             sounds.urgent_sound_type.file_name(),
-            sounds.ringtones.regular.file_name(),
             Ringtone::Beep.file_name(),
         ];
+        let ringtones: BTreeSet<&'static str> = RingtoneCallType::ALL
+            .into_iter()
+            .map(|call_type| sounds.ringtones.get(call_type).file_name())
+            .collect();
+        let ringtones: Vec<&'static str> = ringtones.into_iter().collect();
         let call_tones = CallTone::ALL.map(CallTone::file_name);
         sound_cache::prefetch(&chosen, cx);
+        sound_cache::prefetch(&ringtones, cx);
         sound_cache::prefetch(&call_tones, cx);
     }
 
@@ -704,6 +727,7 @@ impl NotificationCenter {
     pub fn follow_call(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         if self.calls != *state {
             self.calls = state.clone();
+            self.meeting_check = Instant::now();
             self.sync_call_sounds(cx);
             // The quiet call banner warns while a call is in progress.
             cx.notify();
@@ -741,13 +765,25 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         match event {
+            AppEvent::CallHistory | AppEvent::Calendar(_) if *source == self.home => {
+                self.meeting_check = Instant::now();
+            }
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
             AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
             AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
+            // Every loaded org keeps its own reminders; a due one is shown once, from any org.
+            AppEvent::ReminderDue(reminder) => self.present_reminder(source, reminder, cx),
             AppEvent::Call if *source == self.calls => {
+                // Media updates are frequent. Rebuild immediately only when
+                // the active meeting changes, including entry from the lobby.
+                let key = super::up_next::current_key(self.calls.read(cx), self.calls.entity_id());
+                if key != self.active_meeting {
+                    self.active_meeting = key;
+                    self.meeting_check = Instant::now();
+                }
                 self.sync_call_sounds(cx);
                 // The quiet call banner warns while a call is in progress.
                 cx.notify();
@@ -1183,6 +1219,43 @@ impl NotificationCenter {
         let user_id = user_id.to_owned();
         self.app
             .update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
+        self.sync_windows(cx);
+    }
+
+    /// A message reminder came due: a toast like the message's own, with Teams' sound
+    /// and quiet rules for own features. Clicking it opens the message.
+    fn present_reminder(
+        &mut self,
+        source: &Entity<AppState>,
+        reminder: &store::ReminderRecord,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = self.own_feature_decision(cx);
+        if !decision.toast {
+            return;
+        }
+        let incoming = {
+            let state = source.read(cx);
+            let me = state.directory.me.as_ref().map(|me| me.user_id.as_str());
+            state
+                .message_record(&reminder.conversation_id, &reminder.message_id)
+                .and_then(|record| {
+                    super::incoming::build_incoming(&record, &state.store, &state.sidebar, me)
+                })
+                .unwrap_or_else(|| reminder_incoming(reminder))
+        };
+        let org = (*source != self.app)
+            .then(|| source.read(cx).orgs.current().cloned())
+            .flatten();
+        let id = self.stack.push_reminder(&incoming, Instant::now());
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+            model.org = org;
+            model.source = Some(source.clone());
+        }
+        if decision.sound {
+            self.play_notification_sound(cx);
+        }
         self.sync_windows(cx);
     }
 
@@ -1788,18 +1861,20 @@ impl NotificationCenter {
             self.ring_tone = None;
             return;
         }
-        if self.ring_tone.is_some() {
+        let call_type = (self.home.read(cx).rings.ringing().next())
+            .map(|entry| entry.ring.call_type)
+            .unwrap_or_default();
+        if (self.ring_tone.as_ref()).is_some_and(|(playing, _)| *playing == call_type) {
             return;
         }
+        self.ring_tone = None;
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
-        if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
+        let ringtone = ringtone_for(&self.settings, call_type, native_call, environment.busy());
+        if let Some(ringtone) = ringtone {
             let second_ringer = load_second_ringer(&self.home.read(cx).store);
-            self.ring_tone = Some(sound_cache::start_ring(
-                ringtone.file_name(),
-                second_ringer,
-                cx,
-            ));
+            let sound = sound_cache::start_ring(ringtone.file_name(), second_ringer, cx);
+            self.ring_tone = Some((call_type, sound));
         }
     }
 
@@ -1966,6 +2041,14 @@ impl NotificationCenter {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        if cfg!(any(windows, target_os = "linux"))
+            && now >= self.meeting_check
+            && !self.demo_mode
+            && self.home.read(cx).database.is_none()
+        {
+            self.meeting_check = now + Duration::from_secs(10);
+            self.sync_meetings(cx);
+        }
         let (fade_in, slow) = (self.animated(FADE_IN), self.animated(SLOW_FADE));
         for id in self.stack.expired(now) {
             self.stack.fade_out(id, now, slow);
@@ -2058,6 +2141,13 @@ impl NotificationCenter {
         cx.spawn(async move |this, cx| {
             for command in commands {
                 this.update(cx, |this, cx| {
+                    if let Some(key) = command
+                        .strip_prefix("meeting-shortcut ")
+                        .and_then(|s| s.parse().ok())
+                    {
+                        this.open_meeting(key, cx);
+                        return;
+                    }
                     this.calls
                         .update(cx, |state, cx| state.run_remote_command(&command, cx))
                 })
@@ -2335,7 +2425,10 @@ impl NotificationCenter {
                 .flat_map(|source| unread_conversation_ids(&source.state.read(cx).sidebar))
                 .collect();
             let chat_messages = message_toasts.iter().filter(|toast| {
-                toast.agent.is_none() && !toast.status_change && !toast.conversation_id.is_empty()
+                toast.agent.is_none()
+                    && !toast.status_change
+                    && !toast.reminder
+                    && !toast.conversation_id.is_empty()
             });
             for toast in chat_messages {
                 self.desktop_history.published(
@@ -2496,6 +2589,56 @@ impl NotificationCenter {
                     .update(cx, |state, cx| state.snooze_meeting_toast(toast_id, cx));
             }
             _ => {}
+        }
+    }
+
+    fn meeting_choices(&self, cx: &App) -> Vec<super::up_next::Choice> {
+        super::up_next::choices(
+            self.home.read(cx),
+            self.calls.read(cx),
+            self.calls.entity_id(),
+        )
+    }
+
+    fn sync_meetings(&mut self, cx: &App) {
+        self.active_meeting =
+            super::up_next::current_key(self.calls.read(cx), self.calls.entity_id());
+        let choices = self.meeting_choices(cx);
+        let menu = (
+            tr("tray.up_next"),
+            choices.into_iter().map(|c| c.shortcut).collect::<Vec<_>>(),
+        );
+        if self.meeting_menu.as_ref() == Some(&menu) {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(launcher) = &self.launcher_badge {
+            launcher.set_meetings(menu.clone());
+        }
+        #[cfg(windows)]
+        self.jump_list
+            .get_or_insert_with(platform::JumpList::new)
+            .update(menu.clone());
+        self.meeting_menu = Some(menu);
+    }
+
+    fn open_meeting(&mut self, key: u64, cx: &mut Context<Self>) {
+        // A menu can stay open while the call ends or an event changes.
+        let Some(choice) = self
+            .meeting_choices(cx)
+            .into_iter()
+            .find(|c| c.shortcut.key == key)
+        else {
+            return;
+        };
+        match choice.action {
+            super::up_next::Action::Return => app_hooks::raise_meeting(&self.calls, cx),
+            super::up_next::Action::Join(url, subject) => {
+                self.raise_main_window(cx);
+                self.home.update(cx, |state, cx| {
+                    state.join_calendar_meeting(Some(&url), &subject, cx)
+                });
+            }
         }
     }
 
@@ -3473,6 +3616,27 @@ fn demo_incoming() -> Vec<Incoming> {
             false,
         ),
     ]
+}
+
+/// The toast of a reminder whose message has left the cache: what the reminder kept of it.
+fn reminder_incoming(reminder: &store::ReminderRecord) -> Incoming {
+    Incoming {
+        conversation_id: reminder.conversation_id.clone(),
+        message_id: reminder.message_id.clone(),
+        kind: ChatKind::Direct,
+        chat_title: String::new(),
+        sender_id: reminder.author_id.clone(),
+        sender_name: reminder.author_name.clone().unwrap_or_default(),
+        preview: Preview::Text(reminder.preview.clone()),
+        mentions_me: false,
+        mentions_everyone: false,
+        everyone_only: false,
+        muted: false,
+        signals: Default::default(),
+        chat: Default::default(),
+        created_at: reminder.created_at,
+        importance: Default::default(),
+    }
 }
 
 #[cfg(test)]

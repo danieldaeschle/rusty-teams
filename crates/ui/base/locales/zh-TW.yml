@@ -176,6 +176,7 @@ settings:
     out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
+    captions: "字幕與逐字稿"
     server: "伺服器"
     teams_and_channels: "團隊與頻道"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: 這不是支援的 Chromium 或 Firefox 瀏覽器。
     sign_in_browser_path_save_failed: 無法儲存瀏覽器選擇。
     sign_in_browser_restart_failed: 無法重新啟動應用程式以使用新瀏覽器。
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "工作階段瀏覽器的自訂 User-Agent（選填）。留空則使用預設值。變更後會重新啟動應用程式。"
+    sign_in_user_agent_placeholder: "預設（自動）"
+    sign_in_user_agent_save: "儲存"
+    sign_in_user_agent_reset: "重設"
+    sign_in_user_agent_invalid: "User-Agent 只能包含可列印的 ASCII 字元。"
+    sign_in_user_agent_too_long: "User-Agent 長度不能超過 512 個字元。"
+    sign_in_user_agent_save_failed: "無法儲存 User-Agent。"
+    sign_in_user_agent_restart_failed: "無法重新啟動應用程式以套用新的 User-Agent。"
     external_browser: 開啟連結與 Google 登入的瀏覽器
     external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
     external_browser_system: 系統預設
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "有人提及您的訊息"
     quick_drafts: "已開始但未傳送的訊息"
     quick_saved: "您儲存供稍後查看的訊息"
+    quick_reminders: "您設定提醒的訊息"
     enter_to: "撰寫訊息時，按下 Enter 鍵"
     markdown: 使用 Markdown 格式化訊息
     markdown_detail: "使用 Markdown 語法定義訊息結構與樣式，傳送後即會套用格式。開啟時不會顯示格式設定選項選單。"
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "讓對方知道您已查看他們的訊息，也讓您知道對方何時已讀。請關閉並重新開啟聊天視窗以套用設定。"
   calls:
     ringtones: 鈴聲
+    identify_me_in_captions: "在即時字幕與逐字稿中自動識別我的身分"
+    identify_me_in_captions_detail: "您的姓名會顯示在即時字幕與逐字稿中您所說內容的旁邊。關閉後將在整個 Teams 中隱藏您的姓名。"
+    identify_me_loading: "正在從您的 Teams 帳戶載入..."
+    identify_me_unavailable: "無法從您的 Teams 帳戶讀取此設定。"
   about:
     build: "建置版本"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "您仍在通話中，登出將會掛斷通話。"
   other_account: "以 %{typed} 登入時，會先將 %{signed_in} 從這台裝置登出。"
   demo: "示範模式下無法登出。"
-  custom_session: "使用 --database 或 --endpoint 參數啟動時無法登出。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 參數啟動時無法登出。"
   incomplete: "登出未完成。請重新啟動應用程式後再試一次。"
   given_up: "登出未完成。請再次登出以清除殘留資料。"
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: 結束前一律詢問
   hang_up_and_quit: 掛斷並結束
 tray:
+  up_next: "接下來"
+  now: "現在"
   back_to_meeting: 返回會議
   open: 開啟
   quit: 結束
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: 無法啟動測試通話
     captions_join_failed: 字幕服務無法加入
     caption_language_failed: 無法變更口說語言
+    caption_attribution_save_failed: "無法更新字幕中的發言者識別設定"
     camera_start: "攝影機無法啟動：%{detail}"
     camera_restart: "攝影機無法重新啟動：%{detail}"
     sharing_start: "無法開始分享：%{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "顯示逐字稿"
     size: "大小"
     spoken_language: "口說語言"
+    speaker_name: "發言者姓名"
     stop_detail: "檔案已儲存至主辦人的 OneDrive，連結會張貼在會議聊天中。"
   stage:
     bring_back: "移回視窗"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "無法連線至 Teams，正在重試"
     personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
   banner:
+    other_account: "瀏覽器登入的帳戶與此應用程式不同。切換回原帳戶之前不會同步任何內容。"
     connecting: 連線中...
     reconnecting: 重新連線中...
     offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: 會議聊天
     muted: 已靜音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "沒有提醒。請在訊息的 ... 功能表中使用「提醒我」。"
     mentions: 提及
     drafts: 草稿
     saved: 已儲存
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "未讀聊天"
 state:
+  reminder:
+    now: "現在"
+    later_today: "今天稍後"
+    tomorrow: "明天"
+    next_week: "下週"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一則訊息提醒"
   activity:
     filter:
       all: "全部"
@@ -2783,6 +2812,9 @@ members:
   view_and_add: "檢視與新增參與者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已讀"
+  edit_reminder: "編輯提醒"
+  remind_me: "提醒我"
+  remove_reminder: "移除提醒"
   agents: "代理程式"
   copy_text: "複製文字"
   copy_blocked: "您的組織或會議召集人不允許在此複製"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "取消釘選"
   unsave: "取消儲存此訊息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已編輯"
   forwarded: "已轉寄"
   new: "新訊息"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "未知人員"
   video_call_with: "與 %{name} 進行視訊通話"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
   unknown_author: "未知"
   unsave: "取消儲存"
   saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  sort: "排序"
+  sort_type: "類型"
+  filter_folder: "篩選此資料夾"
+  filter_loaded: "篩選已載入的共享項目"
+  refresh: "重新整理資料夾"
+  sort_ascending: "遞增"
+  sort_descending: "遞減"
+  change_running: "仍有另一項變更進行中，請稍後再試"
+  rename: "重新命名"
+  delete_title: "刪除「%{name}」？"
+  delete_body: "此項目與資料夾內容將移至資源回收筒。"
+  change_failed: "無法完成文件庫變更。"
+  change_unconfirmed: "無法確認文件庫變更。重試前請檢查原始資料夾，若執行了刪除，也請檢查資源回收筒。"
+  rename_hint: "按 Enter 重新命名，按 Esc 取消"
+  item_changed: "項目已變更或無法安全修改。請重新整理資料夾。"
+  item_locked: "項目已鎖定。請關閉後再試，或稍後重試。"
+  permission_denied: "你沒有變更此項目的權限。"
+  name_conflict: "名稱已在使用中，或變更與其他操作衝突。"
   copy_links: "複製連結 (%{count})"
   create_hint: "按 Enter 建立，按 Esc 取消"
   empty_library: "尚無檔案。請上傳或將檔案拖放到這裡。"

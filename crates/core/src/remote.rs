@@ -16,10 +16,11 @@ use chatsvc::{
     ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
     HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState, PresenceLookup,
-    PresenceService, PresenceStatus, Receipts, RecordingPolicy, SavedMessage, ScheduledDraft,
-    ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
-    TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
+    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
+    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
+    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
+    WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -261,8 +262,21 @@ pub trait Remote {
         Err(Error::Unsupported("a folder listing"))
     }
 
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        self.list_children(folder).await
+    }
+
     async fn drive_entry_by_url(&self, _web_url: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("a folder by its address"))
+    }
+
+    async fn change_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _name: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing a library item"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -418,6 +432,20 @@ pub trait Remote {
 
     async fn list_saved(&self) -> Result<Vec<SavedMessage>> {
         Err(Error::Unsupported("saved messages"))
+    }
+
+    async fn write_message_reminder(
+        &self,
+        _conversation_id: &str,
+        _root_id: &str,
+        _message_id: &str,
+        _change: ReminderChange,
+    ) -> Result<()> {
+        Err(Error::Unsupported("message reminders"))
+    }
+
+    async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        Err(Error::Unsupported("message reminders"))
     }
 
     async fn set_post_followed(
@@ -1276,8 +1304,21 @@ impl Remote for Graph {
         Ok(Graph::list_children(self, folder).await?)
     }
 
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        Ok(Graph::list_library_children(self, folder).await?)
+    }
+
     async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
         Ok(Graph::drive_entry_by_url(self, web_url).await?)
+    }
+
+    async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<()> {
+        Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
@@ -1484,6 +1525,24 @@ impl Remote for Graph {
 
     async fn list_saved(&self) -> Result<Vec<SavedMessage>> {
         Ok(Messages::new(self.session()).list_saved().await?)
+    }
+
+    async fn write_message_reminder(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        message_id: &str,
+        change: ReminderChange,
+    ) -> Result<()> {
+        Ok(Messages::new(self.session())
+            .write_message_reminder(conversation_id, root_id, message_id, change)
+            .await?)
+    }
+
+    async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        Ok(Messages::new(self.session())
+            .list_message_reminders()
+            .await?)
     }
 
     async fn set_post_followed(

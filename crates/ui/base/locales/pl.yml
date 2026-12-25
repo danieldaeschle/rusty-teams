@@ -176,6 +176,7 @@ settings:
     out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
+    captions: "NAPISY I TRANSKRYPCJE"
     server: "SERWER"
     teams_and_channels: "ZESPOŁY I KANAŁY"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: To nie jest obsługiwana przeglądarka oparta na Chromium lub Firefoksie.
     sign_in_browser_path_save_failed: Nie udało się zapisać wyboru przeglądarki.
     sign_in_browser_restart_failed: Nie udało się ponownie uruchomić aplikacji, aby użyć nowej przeglądarki.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Opcjonalny własny User-Agent dla przeglądarki sesji. Pozostaw puste, aby użyć domyślnego. Zmiana uruchomi aplikację ponownie."
+    sign_in_user_agent_placeholder: "Domyślny (automatycznie)"
+    sign_in_user_agent_save: "Zapisz"
+    sign_in_user_agent_reset: "Resetuj"
+    sign_in_user_agent_invalid: "User-Agent może zawierać wyłącznie drukowalne znaki ASCII."
+    sign_in_user_agent_too_long: "User-Agent może mieć maksymalnie 512 znaków."
+    sign_in_user_agent_save_failed: "Nie udało się zapisać User-Agent."
+    sign_in_user_agent_restart_failed: "Nie udało się ponownie uruchomić aplikacji, aby użyć nowego User-Agent."
     external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "Wiadomości, w których ktoś o Tobie wspomina"
     quick_drafts: "Wiadomości rozpoczęte i niewysłane"
     quick_saved: "Wiadomości zapisane na później"
+    quick_reminders: "Wiadomości, o których chcesz pamiętać"
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
     markdown_detail: "Używaj języka Markdown do określania struktury i wyglądu wiadomości. Formatowanie zostanie zastosowane po wysłaniu wiadomości. Gdy ta opcja jest włączona, menu opcji formatowania nie jest widoczne."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Informuj innych, kiedy widzisz ich wiadomości, i sprawdzaj, kiedy oni zobaczą Twoje. Zamknij i otwórz ponownie okna czatów, aby ustawienie zaczęło w nich działać."
   calls:
     ringtones: Dzwonki
+    identify_me_in_captions: "Automatycznie identyfikuj mnie w napisach na żywo i transkrypcjach"
+    identify_me_in_captions_detail: "Twoje imię i nazwisko pojawia się obok Twoich wypowiedzi w napisach na żywo i transkrypcjach. Wyłącz, aby ukryć swoje imię i nazwisko w Teams."
+    identify_me_loading: "Ładowanie z Twojego konta Teams..."
+    identify_me_unavailable: "Nie udało się odczytać tego ustawienia z Twojego konta Teams."
   about:
     build: "Kompilacja"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
   other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
-  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
+  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database, --endpoint lub --chrome-approval."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."
   given_up: "Wylogowanie nie zostało dokończone. Wyloguj się ponownie, aby usunąć to, co zostało."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  up_next: "Następne"
+  now: "Teraz"
   back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: Nie udało się rozpocząć połączenia testowego
     captions_join_failed: Usługa napisów nie mogła dołączyć
     caption_language_failed: Nie udało się zmienić języka mówionego
+    caption_attribution_save_failed: "Nie udało się zaktualizować identyfikacji mówcy w napisach"
     camera_start: "Nie udało się uruchomić kamery: %{detail}"
     camera_restart: "Nie udało się ponownie uruchomić kamery: %{detail}"
     sharing_start: "Nie udało się rozpocząć udostępniania: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "Pokaż transkrypcję"
     size: "Rozmiar"
     spoken_language: "Język mówiony"
+    speaker_name: "Nazwa mówcy"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
   stage:
     bring_back: "Przywróć"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Nie można połączyć się z Teams, ponawianie"
     personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
   banner:
+    other_account: "Przeglądarka jest zalogowana na inne konto niż ta aplikacja. Nic nie zostanie zsynchronizowane, dopóki nie wrócisz do właściwego konta."
     connecting: Łączenie...
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: Czaty spotkań
     muted: Wyciszone
   quick_view:
+    reminders: "Przypomnienia"
+    reminders_empty: "Brak przypomnień. Użyj Przypomnij mi w menu ... wiadomości."
     mentions: Wzmianki
     drafts: Wersje robocze
     saved: Zapisane
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "Nieprzeczytane czaty"
 state:
+  reminder:
+    now: "Teraz"
+    later_today: "Później dzisiaj"
+    tomorrow: "Jutro"
+    next_week: "W przyszłym tygodniu"
+    toast_subtitle: "Przypomnienie"
+    toast_hidden: "Masz przypomnienie o wiadomości"
   activity:
     filter:
       all: "Wszystko"
@@ -2783,6 +2812,9 @@ members:
   view_and_add: "Wyświetl i dodaj uczestników"
 message_menu:
   read_by: "Przeczytane przez %{count} z %{total}"
+  edit_reminder: "Edytuj przypomnienie"
+  remind_me: "Przypomnij mi"
+  remove_reminder: "Usuń przypomnienie"
   agents: "Agenci"
   copy_text: "Kopiuj tekst"
   copy_blocked: "Twoja organizacja lub organizator nie zezwala tutaj na kopiowanie"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "Odepnij"
   unsave: "Usuń tę wiadomość z zapisanych"
 message_row:
+  reminder_due: "Przypomnienie: %{time}"
   edited: "Edytowano"
   forwarded: "Przesłano dalej"
   new: "Nowe"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "Nieznana osoba"
   video_call_with: "Rozpocznij połączenie wideo z: %{name}"
 quick_view:
+  complete: "Zakończ"
+  reminder_due: "Termin"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  sort: "Sortuj"
+  sort_type: "Typ"
+  filter_folder: "Filtruj ten folder"
+  filter_loaded: "Filtruj załadowane udostępnione elementy"
+  refresh: "Odśwież folder"
+  sort_ascending: "Rosnąco"
+  sort_descending: "Malejąco"
+  change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
+  rename: "Zmień nazwę"
+  delete_title: "Usunąć „%{name}”?"
+  delete_body: "Element i zawartość folderu trafią do kosza."
+  change_failed: "Nie udało się zmienić biblioteki."
+  change_unconfirmed: "Nie udało się potwierdzić zmiany w bibliotece. Przed ponowną próbą sprawdź oryginalny folder, a w przypadku usunięcia także kosz."
+  rename_hint: "Enter, aby zmienić nazwę, Esc, aby anulować"
+  item_changed: "Element uległ zmianie lub nie można go bezpiecznie zmodyfikować. Odśwież folder."
+  item_locked: "Element jest zablokowany. Zamknij go lub spróbuj ponownie później."
+  permission_denied: "Nie masz uprawnień do zmiany tego elementu."
+  name_conflict: "Nazwa jest już w użyciu lub zmiana koliduje z inną operacją."
   copy_links: "Kopiuj linki (%{count})"
   create_hint: "Enter, aby utworzyć, Esc, aby anulować"
   empty_library: "Brak plików. Przekaż albo upuść pliki tutaj."

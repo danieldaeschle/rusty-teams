@@ -176,6 +176,7 @@ settings:
     out_of_office: "MIMO KANCELÁRIE"
     people: "ĽUDIA"
     ringtones: "VYZVÁŇACIE TÓNY"
+    captions: "TITULKY A PREPISY"
     server: "SERVER"
     teams_and_channels: "TÍMY A KANÁLY"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: "Toto nie je podporovaný prehliadač založený na Chromium alebo Firefox."
     sign_in_browser_path_save_failed: "Výber prehliadača sa nepodarilo uložiť."
     sign_in_browser_restart_failed: "Aplikáciu sa nepodarilo reštartovať, aby použila nový prehliadač."
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Voliteľný vlastný User-Agent pre prehliadač relácie. Ponechajte prázdne pre predvolenú hodnotu. Zmena reštartuje aplikáciu."
+    sign_in_user_agent_placeholder: "Predvolený (automaticky)"
+    sign_in_user_agent_save: "Uložiť"
+    sign_in_user_agent_reset: "Obnoviť"
+    sign_in_user_agent_invalid: "User-Agent môže obsahovať iba tlačiteľné znaky ASCII."
+    sign_in_user_agent_too_long: "User-Agent môže mať najviac 512 znakov."
+    sign_in_user_agent_save_failed: "User-Agent sa nepodarilo uložiť."
+    sign_in_user_agent_restart_failed: "Aplikáciu sa nepodarilo reštartovať na použitie nového User-Agent."
     external_browser: Otvárať odkazy a prihlasovanie cez Google pomocou
     external_browser_detail: Nemení prehliadač relácie Teams.
     external_browser_system: Predvolené nastavenie systému
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "Správy, v ktorých vás niekto spomína"
     quick_drafts: "Správy, ktoré ste začali a neodoslali"
     quick_saved: "Správy, ktoré ste si uložili na neskôr"
+    quick_reminders: "Správy, na ktoré chcete byť upozornení"
     enter_to: "Pri písaní správy stlačením klávesu Enter"
     markdown: Formátovať správy pomocou Markdownu
     markdown_detail: "Pomocou jazyka Markdown môžete určiť štruktúru a vzhľad správ. Formátovanie sa použije po odoslaní správy. Keď je táto možnosť zapnutá, ponuka možností formátovania nebude viditeľná."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Umožnite ostatným zistiť, kedy ste si prečítali ich správy, a zistite, kedy si prečítali vaše. Aby sa nastavenie v chatoch prejavilo, zatvorte a znova otvorte ich okná."
   calls:
     ringtones: Vyzváňacie tóny
+    identify_me_in_captions: "Automaticky ma identifikovať v živých titulkoch a prepisoch"
+    identify_me_in_captions_detail: "Vaše meno sa zobrazuje vedľa toho, čo hovoríte v živých titulkoch a prepisoch. Vypnutím skryjete svoje meno v Teams."
+    identify_me_loading: "Načítava sa z vášho účtu Teams..."
+    identify_me_unavailable: "Nepodarilo sa načítať toto nastavenie z vášho účtu Teams."
   about:
     build: "Zostavenie"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "Stále ste v hovore. Odhlásením sa hovor ukončí."
   other_account: "Ak sa prihlásite ako %{typed}, %{signed_in} sa najprv odhlási z tohto zariadenia."
   demo: "V demo režime sa nemožno odhlásiť."
-  custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database alebo --endpoint."
+  custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database, --endpoint alebo --chrome-approval."
   incomplete: "Odhlásenie sa nedokončilo. Reštartujte aplikáciu a skúste to znova."
   given_up: "Odhlásenie sa nedokončilo. Znova sa odhláste, aby sa odstránil zvyšok údajov."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Pred ukončením sa vždy opýtať
   hang_up_and_quit: Ukončiť hovor a aplikáciu
 tray:
+  up_next: "Nasleduje"
+  now: "Teraz"
   back_to_meeting: Späť na schôdzu
   open: Otvoriť
   quit: Ukončiť
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: Testovací hovor sa nepodarilo spustiť
     captions_join_failed: Služba titulkov sa nemohla pripojiť
     caption_language_failed: Nepodarilo sa zmeniť hovorený jazyk
+    caption_attribution_save_failed: "Nepodarilo sa aktualizovať identifikáciu rečníka v titulkoch"
     camera_start: "Kameru sa nepodarilo spustiť: %{detail}"
     camera_restart: "Kameru sa nepodarilo reštartovať: %{detail}"
     sharing_start: "Zdieľanie sa nepodarilo spustiť: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "Zobraziť prepis"
     size: "Veľkosť"
     spoken_language: "Hovorený jazyk"
+    speaker_name: "Meno rečníka"
     stop_detail: "Súbor sa uloží do OneDrivu organizátora a odkaz sa zobrazí v chate schôdze."
   stage:
     bring_back: "Obnoviť"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Nedá sa spojiť s Teams, skúša sa znova"
     personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
   banner:
+    other_account: "Prehliadač je prihlásený iným účtom ako táto aplikácia. Nič sa nesynchronizuje, kým sa naň nevrátite."
     connecting: Pripája sa...
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: Chaty schôdzí
     muted: Stlmené
   quick_view:
+    reminders: "Pripomienky"
+    reminders_empty: "Žiadne pripomienky. Použite Pripomenúť v ponuke ... správy."
     mentions: Zmienenia
     drafts: Koncepty
     saved: Uložené
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "Neprečítané chaty"
 state:
+  reminder:
+    now: "Teraz"
+    later_today: "Neskôr dnes"
+    tomorrow: "Zajtra"
+    next_week: "Budúci týždeň"
+    toast_subtitle: "Pripomienka"
+    toast_hidden: "Máte pripomienku na správu"
   activity:
     filter:
       all: "Všetky"
@@ -2783,6 +2812,9 @@ members:
   view_and_add: "Zobraziť a pridať účastníkov"
 message_menu:
   read_by: "Prečítalo %{count} z %{total}"
+  edit_reminder: "Upraviť pripomienku"
+  remind_me: "Pripomenúť"
+  remove_reminder: "Odstrániť pripomienku"
   agents: "Agenti"
   copy_text: "Kopírovať text"
   copy_blocked: "Vaša organizácia alebo organizátor tu nepovoľuje kopírovanie"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "Odopnúť"
   unsave: "Odstrániť túto správu z uložených"
 message_row:
+  reminder_due: "Pripomienka: %{time}"
   edited: "Upravené"
   forwarded: "Preposlané"
   new: "Nové"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "Neznáma osoba"
   video_call_with: "Začať videohovor s používateľom %{name}"
 quick_view:
+  complete: "Dokončiť"
+  reminder_due: "Splatné"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
   saved_detail_empty: "Keď vyberiete uloženú správu z chatu, zobrazí sa tu."
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  sort: "Zoradiť"
+  sort_type: "Typ"
+  filter_folder: "Filtrovať tento priečinok"
+  filter_loaded: "Filtrovať načítané zdieľané položky"
+  refresh: "Obnoviť priečinok"
+  sort_ascending: "Vzostupne"
+  sort_descending: "Zostupne"
+  change_running: "Stále prebieha iná zmena. Skúste to znova o chvíľu."
+  rename: "Premenovať"
+  delete_title: "Odstrániť „%{name}“?"
+  delete_body: "Položka a obsah priečinka sa presunú do koša."
+  change_failed: "Zmenu knižnice sa nepodarilo dokončiť."
+  change_unconfirmed: "Zmenu knižnice sa nepodarilo potvrdiť. Pred opakovaním skontrolujte pôvodný priečinok a pri odstránení aj kôš."
+  rename_hint: "Enter na premenovanie, Esc na zrušenie"
+  item_changed: "Položka sa zmenila alebo ju nemožno bezpečne upraviť. Obnovte priečinok."
+  item_locked: "Položka je zamknutá. Zatvorte ju alebo skúste neskôr."
+  permission_denied: "Nemáte povolenie na úpravu tejto položky."
+  name_conflict: "Názov sa už používa alebo je zmena v konflikte s inou operáciou."
   copy_links: "Kopírovať odkazy (%{count})"
   create_hint: "Enter na vytvorenie, Esc na zrušenie"
   empty_library: "Zatiaľ žiadne súbory. Nahrajte alebo sem presuňte súbory."

@@ -176,6 +176,7 @@ settings:
     out_of_office: "부재 중"
     people: "사용자"
     ringtones: "벨소리"
+    captions: "캡션 및 대화 내용 기록"
     server: "서버"
     teams_and_channels: "Teams 및 채널"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: 지원되는 Chromium 또는 Firefox 기반 브라우저가 아닙니다.
     sign_in_browser_path_save_failed: 브라우저 선택을 저장하지 못했습니다.
     sign_in_browser_restart_failed: 새 브라우저를 사용하려고 앱을 다시 시작하지 못했습니다.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "세션 브라우저용 선택적 사용자 지정 User-Agent입니다. 비워 두면 기본값을 사용합니다. 변경하면 앱이 다시 시작됩니다."
+    sign_in_user_agent_placeholder: "기본값(자동)"
+    sign_in_user_agent_save: "저장"
+    sign_in_user_agent_reset: "재설정"
+    sign_in_user_agent_invalid: "User-Agent에는 인쇄 가능한 ASCII 문자만 포함할 수 있습니다."
+    sign_in_user_agent_too_long: "User-Agent는 512자 이하여야 합니다."
+    sign_in_user_agent_save_failed: "User-Agent를 저장할 수 없습니다."
+    sign_in_user_agent_restart_failed: "새 User-Agent를 적용하기 위해 앱을 다시 시작할 수 없습니다."
     external_browser: "링크 및 Google 로그인을 열 브라우저"
     external_browser_detail: "Teams 세션 브라우저는 바뀌지 않습니다."
     external_browser_system: "시스템 기본값"
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "누군가 나를 멘션한 메시지"
     quick_drafts: "작성을 시작하고 보내지 않은 메시지"
     quick_saved: "나중에 보려고 저장한 메시지"
+    quick_reminders: "알림을 요청한 메시지"
     enter_to: "메시지를 작성할 때 Enter 키를 눌러"
     markdown: "Markdown을 사용하여 메시지 서식 지정"
     markdown_detail: "Markdown 언어를 사용하여 메시지의 구조와 모양을 정의합니다. 메시지를 보내면 서식이 적용됩니다. 이 기능을 켜면 서식 옵션 메뉴가 표시되지 않습니다."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "사람들에게 그들의 메시지를 언제 보았는지, 그리고 그들이 사용자의 메시지를 언제 보았는지 알립니다. 설정이 해당 채팅에 적용되도록 채팅 창을 닫았다가 다시 엽니다."
   calls:
     ringtones: "벨소리"
+    identify_me_in_captions: "라이브 캡션 및 대화 내용 기록에서 내 이름 자동 표시"
+    identify_me_in_captions_detail: "라이브 캡션 및 대화 내용 기록에서 내가 말한 내용 옆에 이름이 표시됩니다. Teams 전체에서 이름을 숨기려면 끄세요."
+    identify_me_loading: "Teams 계정에서 불러오는 중..."
+    identify_me_unavailable: "Teams 계정에서 이 설정을 읽을 수 없습니다."
   about:
     build: "빌드"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "아직 통화 중입니다. 로그아웃하면 통화가 끊깁니다."
   other_account: "%{typed}(으)로 로그인하면 먼저 이 장치에서 %{signed_in} 계정이 로그아웃됩니다."
   demo: "데모 모드에서는 로그아웃할 수 없습니다."
-  custom_session: "앱을 --database 또는 --endpoint 옵션으로 실행한 경우에는 로그아웃할 수 없습니다."
+  custom_session: "앱을 --database, --endpoint 또는 --chrome-approval 옵션으로 실행한 경우에는 로그아웃할 수 없습니다."
   incomplete: "로그아웃을 완료하지 못했습니다. 앱을 다시 시작하여 다시 시도하세요."
   given_up: "로그아웃을 완료하지 못했습니다. 남은 항목을 제거하려면 다시 로그아웃하세요."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: "종료하기 전에 항상 확인"
   hang_up_and_quit: "전화 끊고 종료"
 tray:
+  up_next: "다음 일정"
+  now: "지금"
   back_to_meeting: 모임으로 돌아가기
   open: "열기"
   quit: "끝내기"
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: "테스트 통화를 시작하지 못했습니다"
     captions_join_failed: "캡션 서비스가 참가하지 못했습니다"
     caption_language_failed: "음성 언어를 변경하지 못했습니다"
+    caption_attribution_save_failed: "캡션의 화자 표시 설정을 업데이트할 수 없습니다"
     camera_start: "카메라를 시작하지 못했습니다: %{detail}"
     camera_restart: "카메라를 다시 시작하지 못했습니다: %{detail}"
     sharing_start: "공유를 시작하지 못했습니다: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "대화 기록 표시"
     size: "크기"
     spoken_language: "음성 언어"
+    speaker_name: "화자 이름"
     stop_detail: "파일은 이끌이의 OneDrive에 저장되며 링크는 모임 채팅에 게시됩니다."
   stage:
     bring_back: "다시 가져오기"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Teams에 연결할 수 없습니다. 다시 시도 중"
     personal_account_unsupported: "개인 Microsoft 계정으로 로그인했습니다. 앱이 Teams Free 세션을 찾고 있습니다. 회사 또는 학교 계정으로 로그인할 수도 있습니다."
   banner:
+    other_account: "브라우저가 이 앱과 다른 계정으로 로그인되어 있습니다. 원래 계정으로 돌아갈 때까지 아무것도 동기화되지 않습니다."
     connecting: "연결 중..."
     reconnecting: "다시 연결 중..."
     offline: "Teams에 연결하는 동안 문제가 발생했습니다. 대화를 계속하려면 다시 연결하세요."
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: "모임 채팅"
     muted: "음소거됨"
   quick_view:
+    reminders: "미리 알림"
+    reminders_empty: "미리 알림이 없습니다. 메시지의 ... 메뉴에서 알림 설정을 사용하세요."
     mentions: "멘션"
     drafts: "초안"
     saved: "저장됨"
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "읽지 않은 채팅"
 state:
+  reminder:
+    now: "지금"
+    later_today: "오늘 나중에"
+    tomorrow: "내일"
+    next_week: "다음 주"
+    toast_subtitle: "미리 알림"
+    toast_hidden: "메시지에 대한 미리 알림이 있습니다"
   activity:
     filter:
       all: "모두"
@@ -2783,6 +2812,9 @@ members:
   view_and_add: "참가자 보기 및 추가"
 message_menu:
   read_by: "%{total}명 중 %{count}명 읽음"
+  edit_reminder: "미리 알림 편집"
+  remind_me: "알림 설정"
+  remove_reminder: "미리 알림 제거"
   agents: "에이전트"
   copy_text: "텍스트 복사"
   copy_blocked: "조직 또는 이끌이가 여기에서 복사를 허용하지 않습니다"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "고정 해제"
   unsave: "이 메시지 저장 안 함"
 message_row:
+  reminder_due: "미리 알림: %{time}"
   edited: "편집됨"
   forwarded: "전달됨"
   new: "신규"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "알 수 없는 사용자"
   video_call_with: "%{name}에서 영상 통화 시작"
 quick_view:
+  complete: "완료"
+  reminder_due: "기한"
   unknown_author: "알 수 없음"
   unsave: "저장 취소"
   saved_detail_empty: "저장된 채팅 메시지를 선택하면 여기에 표시됩니다."
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
+  sort: "정렬"
+  sort_type: "유형"
+  filter_folder: "이 폴더 필터링"
+  filter_loaded: "로드된 공유 항목 필터링"
+  refresh: "폴더 새로 고침"
+  sort_ascending: "오름차순"
+  sort_descending: "내림차순"
+  change_running: "다른 변경 작업이 아직 진행 중입니다. 잠시 후 다시 시도하세요"
+  rename: "이름 바꾸기"
+  delete_title: "\"%{name}\"을(를) 삭제할까요?"
+  delete_body: "항목과 폴더의 내용이 휴지통으로 이동합니다."
+  change_failed: "라이브러리 변경을 완료할 수 없습니다."
+  change_unconfirmed: "라이브러리 변경을 확인할 수 없습니다. 다시 시도하기 전에 원래 폴더와 삭제한 경우 휴지통을 확인하세요."
+  rename_hint: "Enter로 이름 변경, Esc로 취소"
+  item_changed: "항목이 변경되었거나 안전하게 수정할 수 없습니다. 폴더를 새로 고치세요."
+  item_locked: "항목이 잠겨 있습니다. 닫거나 나중에 다시 시도하세요."
+  permission_denied: "이 항목을 변경할 권한이 없습니다."
+  name_conflict: "이름이 이미 사용 중이거나 변경 사항이 다른 작업과 충돌합니다."
   copy_links: "링크 복사(%{count})"
   create_hint: "Enter 키로 만들기, Esc 키로 취소"
   empty_library: "아직 파일이 없습니다. 여기에 파일을 업로드하거나 끌어서 놓으세요."

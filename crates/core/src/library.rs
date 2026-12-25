@@ -43,7 +43,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
-        self.remote.list_children(folder).await
+        self.remote.list_library_children(folder).await
     }
 
     /// The files of the channel's own folder, with the SharePoint folders that are linked to it.
@@ -81,6 +81,7 @@ impl<R: Remote> SyncEngine<R> {
         for link in linked {
             match self.remote.drive_entry_by_url(&link.web_url).await {
                 Ok(mut entry) if entry.is_folder() => {
+                    entry.e_tag = None;
                     if !link.title.is_empty() {
                         entry.name = link.title;
                     }
@@ -91,6 +92,15 @@ impl<R: Remote> SyncEngine<R> {
             }
         }
         folders
+    }
+
+    pub async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<()> {
+        self.remote.change_library_item(parent, entry, name).await
     }
 
     pub async fn create_library_folder(

@@ -176,6 +176,7 @@ settings:
     out_of_office: "ПОЗА ОФІСОМ"
     people: "ЛЮДИ"
     ringtones: "МЕЛОДІЇ ДЗВІНКА"
+    captions: "СУБТИТРИ ТА СТЕНОГРАМИ"
     server: "СЕРВЕР"
     teams_and_channels: "КОМАНДИ Й КАНАЛИ"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Це не підтримуваний браузер на основі Chromium або Firefox.
     sign_in_browser_path_save_failed: Не вдалося зберегти вибір браузера.
     sign_in_browser_restart_failed: Не вдалося перезапустити застосунок для використання нового браузера.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Необов’язковий власний User-Agent для браузера сеансу. Залиште порожнім для типового значення. Зміна перезапустить застосунок."
+    sign_in_user_agent_placeholder: "Типовий (автоматично)"
+    sign_in_user_agent_save: "Зберегти"
+    sign_in_user_agent_reset: "Скинути"
+    sign_in_user_agent_invalid: "User-Agent може містити лише друковані символи ASCII."
+    sign_in_user_agent_too_long: "User-Agent має містити не більше 512 символів."
+    sign_in_user_agent_save_failed: "Не вдалося зберегти User-Agent."
+    sign_in_user_agent_restart_failed: "Не вдалося перезапустити застосунок для використання нового User-Agent."
     external_browser: Відкривати посилання та вхід у Google за допомогою
     external_browser_detail: Не змінює браузер для сеансу Teams.
     external_browser_system: Типовий системний
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "Повідомлення, у яких вас згадують"
     quick_drafts: "Повідомлення, які ви почали й не надіслали"
     quick_saved: "Повідомлення, збережені на потім"
+    quick_reminders: "Повідомлення, про які ви просили нагадати"
     enter_to: "Клавіша Enter під час написання повідомлення:"
     markdown: Форматувати повідомлення за допомогою Markdown
     markdown_detail: "Використовуйте мову розмітки Markdown, щоб задати структуру й вигляд повідомлень. Форматування застосується, щойно ви надішлете повідомлення. Коли це ввімкнено, меню параметрів форматування не показується."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Повідомляйте людям, що ви бачили їхні повідомлення, і знайте, коли вони побачили ваші. Закрийте й знову відкрийте вікна чатів, щоб налаштування набуло чинності в них."
   calls:
     ringtones: Мелодії дзвінка
+    identify_me_in_captions: "Автоматично визначати моє ім'я в субтитрах у реальному часі та стенограмах"
+    identify_me_in_captions_detail: "Ваше ім'я відображається поруч із вашими словами в субтитрах у реальному часі та стенограмах. Вимкніть, щоб приховати своє ім'я в Teams."
+    identify_me_loading: "Завантаження з вашого облікового запису Teams..."
+    identify_me_unavailable: "Не вдалося прочитати це налаштування з вашого облікового запису Teams."
   about:
     build: "Збірка"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "Ви ще у виклику. Вихід завершить виклик."
   other_account: "Якщо ви ввійдете як %{typed}, %{signed_in} спершу вийде з цього пристрою."
   demo: "Вихід недоступний у демо-режимі."
-  custom_session: "Вихід недоступний, коли застосунок запущено з --database або --endpoint."
+  custom_session: "Вихід недоступний, коли застосунок запущено з --database, --endpoint або --chrome-approval."
   incomplete: "Вихід не завершено. Перезапустіть застосунок, щоб спробувати ще раз."
   given_up: "Вихід не завершено. Вийдіть ще раз, щоб видалити решту."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Завжди питати перед виходом
   hang_up_and_quit: Завершити виклик і вийти
 tray:
+  up_next: "Далі"
+  now: "Зараз"
   back_to_meeting: Повернутися до наради
   open: Відкрити
   quit: Вийти
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: Не вдалося розпочати тестовий виклик
     captions_join_failed: Служба субтитрів не змогла приєднатися
     caption_language_failed: Не вдалося змінити мову мовлення
+    caption_attribution_save_failed: "Не вдалося оновити визначення імені в субтитрах"
     camera_start: "Не вдалося увімкнути камеру: %{detail}"
     camera_restart: "Не вдалося перезапустити камеру: %{detail}"
     sharing_start: "Не вдалося розпочати демонстрацію: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "Показати стенограму"
     size: "Розмір"
     spoken_language: "Мова мовлення"
+    speaker_name: "Ім'я промовця"
     stop_detail: "Файл буде збережено в OneDrive організатора, а посилання надійде в чат наради."
   stage:
     bring_back: "Повернути"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Немає зв’язку з Teams, повторна спроба"
     personal_account_unsupported: "Ви ввійшли з особистим обліковим записом Microsoft. Застосунок шукає його сеанс Teams Free. Ви також можете ввійти з робочим або навчальним обліковим записом."
   banner:
+    other_account: "У браузері виконано вхід в інший обліковий запис, ніж у цьому застосунку. Нічого не синхронізується, доки ви не повернетеся до нього."
     connecting: Підключення...
     reconnecting: Повторне підключення...
     offline: Під час підключення до Teams сталася помилка. Підключіться знову, щоб продовжити розмову.
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: Чати нарад
     muted: Без звуку
   quick_view:
+    reminders: "Нагадування"
+    reminders_empty: "Немає нагадувань. Скористайтеся пунктом Нагадати в меню ... повідомлення."
     mentions: Згадки
     drafts: Чернетки
     saved: Збережені
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "Непрочитані чати"
 state:
+  reminder:
+    now: "Зараз"
+    later_today: "Пізніше сьогодні"
+    tomorrow: "Завтра"
+    next_week: "Наступного тижня"
+    toast_subtitle: "Нагадування"
+    toast_hidden: "У вас є нагадування про повідомлення"
   activity:
     filter:
       all: "Усі"
@@ -2783,6 +2812,9 @@ members:
   view_and_add: "Переглянути й додати учасників"
 message_menu:
   read_by: "Прочитали %{count} з %{total}"
+  edit_reminder: "Редагувати нагадування"
+  remind_me: "Нагадати"
+  remove_reminder: "Видалити нагадування"
   agents: "Агенти"
   copy_text: "Копіювати текст"
   copy_blocked: "Ваша організація або організатор не дозволяє тут копіювати"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "Відкріпити"
   unsave: "Прибрати зі збережених"
 message_row:
+  reminder_due: "Нагадування: %{time}"
   edited: "Змінено"
   forwarded: "Переслано"
   new: "Нове"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "Невідома особа"
   video_call_with: "Почати відеовиклик із %{name}"
 quick_view:
+  complete: "Завершити"
+  reminder_due: "Час настав"
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
   saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  sort: "Сортувати"
+  sort_type: "Тип"
+  filter_folder: "Фільтрувати цю папку"
+  filter_loaded: "Фільтрувати завантажені спільні елементи"
+  refresh: "Оновити папку"
+  sort_ascending: "За зростанням"
+  sort_descending: "За спаданням"
+  change_running: "Інша зміна ще триває, спробуйте за мить"
+  rename: "Перейменувати"
+  delete_title: "Видалити «%{name}»?"
+  delete_body: "Елемент і вміст папки буде переміщено до кошика."
+  change_failed: "Не вдалося змінити бібліотеку."
+  change_unconfirmed: "Не вдалося підтвердити зміну в бібліотеці. Перш ніж повторити спробу, перевірте початкову папку, а в разі видалення — кошик."
+  rename_hint: "Enter для перейменування, Esc для скасування"
+  item_changed: "Елемент змінено або його неможливо безпечно змінити. Оновіть папку."
+  item_locked: "Елемент заблоковано. Закрийте його або спробуйте пізніше."
+  permission_denied: "У вас немає дозволу змінювати цей елемент."
+  name_conflict: "Ім’я вже використовується або зміна конфліктує з іншою операцією."
   copy_links: "Копіювати посилання (%{count})"
   create_hint: "Enter — створити, Esc — скасувати"
   empty_library: "Файлів ще немає. Вивантажте або перетягніть файли сюди."

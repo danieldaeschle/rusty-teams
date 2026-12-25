@@ -66,6 +66,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            tr("settings.general.sign_in_user_agent"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
@@ -128,7 +130,11 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.chats.enter_to"),
             tr("settings.chats.markdown"),
         ],
-        SettingsSection::Calls => vec![tr("settings.calls.ringtones")],
+        SettingsSection::Calls => vec![
+            tr("settings.calls.ringtones"),
+            tr("settings.calls.identify_me_in_captions"),
+            tr("settings.calls.identify_me_in_captions_detail"),
+        ],
         SettingsSection::Calendar => CALENDAR_VIEW_TERMS.iter().map(|key| tr(key)).collect(),
         SettingsSection::CalendarAccounts => {
             CALENDAR_ACCOUNTS_TERMS.iter().map(|key| tr(key)).collect()
@@ -453,6 +459,8 @@ mod tests {
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
+        assert!(matches(SettingsSection::Calls, "captions"));
+        assert!(matches(SettingsSection::Calls, "hide your name"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
         for query in [
             "Team @mentions",
@@ -497,6 +505,7 @@ mod tests {
                 "settings.general.confirm_quit_in_call",
                 "settings.general.away_after",
                 "settings.general.sign_in_browser",
+                "settings.general.sign_in_user_agent",
                 "settings.general.up_arrow",
                 "settings.general.translation_title",
                 "settings.general.translate_into",

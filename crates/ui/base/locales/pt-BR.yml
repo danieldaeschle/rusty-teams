@@ -176,6 +176,7 @@ settings:
     out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
+    captions: "LEGENDAS E TRANSCRIÇÕES"
     server: "SERVIDOR"
     teams_and_channels: "EQUIPES E CANAIS"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Este não é um navegador compatível baseado em Chromium ou Firefox.
     sign_in_browser_path_save_failed: Não foi possível salvar a escolha do navegador.
     sign_in_browser_restart_failed: Não foi possível reiniciar o app para usar o novo navegador.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizado opcional para o navegador da sessão. Deixe em branco para usar o padrão. Alterar reinicia o aplicativo."
+    sign_in_user_agent_placeholder: "Padrão (automático)"
+    sign_in_user_agent_save: "Salvar"
+    sign_in_user_agent_reset: "Redefinir"
+    sign_in_user_agent_invalid: "O User-Agent pode conter apenas caracteres ASCII imprimíveis."
+    sign_in_user_agent_too_long: "O User-Agent deve ter no máximo 512 caracteres."
+    sign_in_user_agent_save_failed: "Não foi possível salvar o User-Agent."
+    sign_in_user_agent_restart_failed: "Não foi possível reiniciar o aplicativo para usar o novo User-Agent."
     external_browser: Abrir links e login do Google com
     external_browser_detail: Não altera o navegador da sessão do Teams.
     external_browser_system: Padrão do sistema
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "Mensagens em que alguém menciona você"
     quick_drafts: "Mensagens iniciadas e não enviadas"
     quick_saved: "Mensagens salvas para depois"
+    quick_reminders: "Mensagens sobre as quais você pediu um lembrete"
     enter_to: "Ao escrever uma mensagem, pressionar Enter para"
     markdown: Formatar mensagens usando Markdown
     markdown_detail: "Use a linguagem Markdown para definir a estrutura e a aparência das mensagens. Sua formatação será aplicada quando você enviar a mensagem. Quando isso estiver ativado, o menu de opções de formatação não ficará visível."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Informe às pessoas quando você viu as mensagens delas e saiba quando elas viram as suas. Feche e reabra as janelas de chat para que a configuração entre em vigor nesses chats."
   calls:
     ringtones: Toques
+    identify_me_in_captions: "Identificar-me automaticamente em legendas ao vivo e transcrições"
+    identify_me_in_captions_detail: "Seu nome aparece ao lado do que você diz nas legendas ao vivo e transcrições. Desative para ocultar seu nome no Teams."
+    identify_me_loading: "Carregando da sua conta do Teams..."
+    identify_me_unavailable: "Não foi possível ler esta configuração da sua conta do Teams."
   about:
     build: "Compilação"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "Você ainda está em uma chamada. Sair encerrará a chamada."
   other_account: "Ao entrar como %{typed}, %{signed_in} será desconectado deste dispositivo primeiro."
   demo: "Sair não está disponível no modo de demonstração."
-  custom_session: "Sair não está disponível quando o app é executado com --database ou --endpoint."
+  custom_session: "Sair não está disponível quando o app é executado com --database, --endpoint ou --chrome-approval."
   incomplete: "A saída não foi concluída. Reinicie o app para tentar novamente."
   given_up: "A saída não foi concluída. Saia novamente para remover o que restou."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Sempre perguntar antes de sair
   hang_up_and_quit: Desligar e sair
 tray:
+  up_next: "A seguir"
+  now: "Agora"
   back_to_meeting: Voltar à reunião
   open: Abrir
   quit: Sair
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: A chamada de teste não pôde ser iniciada
     captions_join_failed: O serviço de legendas não conseguiu entrar
     caption_language_failed: Não foi possível alterar o idioma falado
+    caption_attribution_save_failed: "Não foi possível atualizar a identificação nas legendas"
     camera_start: "Não foi possível iniciar a câmera: %{detail}"
     camera_restart: "Não foi possível reiniciar a câmera: %{detail}"
     sharing_start: "Não foi possível iniciar o compartilhamento: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "Mostrar transcrição"
     size: "Tamanho"
     spoken_language: "Idioma falado"
+    speaker_name: "Nome do locutor"
     stop_detail: "O arquivo é salvo no OneDrive do organizador e o link chega no chat da reunião."
   stage:
     bring_back: "Trazer de volta"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Não foi possível conectar ao Teams, tentando novamente"
     personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
   banner:
+    other_account: "O navegador está conectado com uma conta diferente da deste app. Nada é sincronizado até você voltar para ela."
     connecting: Conectando...
     reconnecting: Reconectando...
     offline: Algo deu errado ao conectar ao Teams. Reconecte para continuar a conversa.
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: Chats de reunião
     muted: Silenciado
   quick_view:
+    reminders: "Lembretes"
+    reminders_empty: "Nenhum lembrete. Use Lembrar-me no menu ... de uma mensagem."
     mentions: Menções
     drafts: Rascunhos
     saved: Salvos
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "Chats não lidos"
 state:
+  reminder:
+    now: "Agora"
+    later_today: "Mais tarde hoje"
+    tomorrow: "Amanhã"
+    next_week: "Próxima semana"
+    toast_subtitle: "Lembrete"
+    toast_hidden: "Você tem um lembrete de uma mensagem"
   activity:
     filter:
       all: "Tudo"
@@ -2782,6 +2811,9 @@ members:
   remove_title: "Remover %{name} da conversa?"
   view_and_add: "Exibir e adicionar participantes"
 message_menu:
+  edit_reminder: "Editar lembrete"
+  remind_me: "Lembrar-me"
+  remove_reminder: "Remover lembrete"
   read_by: "Lido por %{count} de %{total}"
   agents: "Agentes"
   copy_text: "Copiar texto"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "Desafixar"
   unsave: "Remover esta mensagem dos salvos"
 message_row:
+  reminder_due: "Lembrete: %{time}"
   edited: "Editada"
   forwarded: "Encaminhada"
   new: "Novo"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "Pessoa desconhecida"
   video_call_with: "Iniciar uma chamada de vídeo com %{name}"
 quick_view:
+  complete: "Concluir"
+  reminder_due: "Vencido"
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  sort: "Ordenar"
+  sort_type: "Tipo"
+  filter_folder: "Filtrar esta pasta"
+  filter_loaded: "Filtrar itens compartilhados carregados"
+  refresh: "Atualizar pasta"
+  sort_ascending: "Crescente"
+  sort_descending: "Decrescente"
+  change_running: "Outra alteração ainda está em andamento, tente novamente em instantes"
+  rename: "Renomear"
+  delete_title: "Excluir “%{name}”?"
+  delete_body: "O item e o conteúdo da pasta serão movidos para a lixeira."
+  change_failed: "Não foi possível concluir a alteração na biblioteca."
+  change_unconfirmed: "Não foi possível confirmar a alteração na biblioteca. Antes de tentar novamente, verifique a pasta original e, em caso de exclusão, a lixeira."
+  rename_hint: "Enter para renomear, Esc para cancelar"
+  item_changed: "O item foi alterado ou não pode ser modificado com segurança. Atualize a pasta."
+  item_locked: "O item está bloqueado. Feche-o ou tente novamente mais tarde."
+  permission_denied: "Você não tem permissão para alterar este item."
+  name_conflict: "O nome já está em uso ou a alteração está em conflito com outra operação."
   copy_links: "Copiar links (%{count})"
   create_hint: "Enter para criar, Esc para cancelar"
   empty_library: "Nenhum arquivo ainda. Carregue ou solte arquivos aqui."

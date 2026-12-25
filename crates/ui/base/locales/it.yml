@@ -176,6 +176,7 @@ settings:
     out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
+    captions: "SOTTOTITOLI E TRASCRIZIONI"
     server: SERVER
     teams_and_channels: TEAM E CANALI
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Questo non è un browser basato su Chromium o Firefox supportato.
     sign_in_browser_path_save_failed: Impossibile salvare la scelta del browser.
     sign_in_browser_restart_failed: Impossibile riavviare l'app per usare il nuovo browser.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizzato facoltativo per il browser di sessione. Lascia vuoto per usare il valore predefinito. La modifica riavvia l’app."
+    sign_in_user_agent_placeholder: "Predefinito (automatico)"
+    sign_in_user_agent_save: "Salva"
+    sign_in_user_agent_reset: "Ripristina"
+    sign_in_user_agent_invalid: "Lo User-Agent può contenere solo caratteri ASCII stampabili."
+    sign_in_user_agent_too_long: "Lo User-Agent deve contenere al massimo 512 caratteri."
+    sign_in_user_agent_save_failed: "Impossibile salvare lo User-Agent."
+    sign_in_user_agent_restart_failed: "Impossibile riavviare l’app per usare il nuovo User-Agent."
     external_browser: Apri collegamenti e accesso a Google con
     external_browser_detail: Non modifica il browser della sessione di Teams.
     external_browser_system: Predefinito di sistema
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "Messaggi in cui qualcuno ti menziona"
     quick_drafts: "Messaggi iniziati e non inviati"
     quick_saved: "Messaggi salvati per dopo"
+    quick_reminders: "Messaggi per cui hai chiesto un promemoria"
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
     markdown: Formatta i messaggi con Markdown
     markdown_detail: "Usa il linguaggio Markdown per definire la struttura e l'aspetto dei messaggi. La formattazione verrà applicata dopo l'invio del messaggio. Quando questa opzione è attiva, il menu delle opzioni di formattazione non è visibile."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Consenti agli altri di sapere quando hai visualizzato i loro messaggi e scopri quando hanno visualizzato i tuoi. Chiudi e riapri le finestre di chat affinché l'impostazione abbia effetto in tali chat."
   calls:
     ringtones: Suonerie
+    identify_me_in_captions: "Identificami automaticamente nei sottotitoli in tempo reale e nelle trascrizioni"
+    identify_me_in_captions_detail: "Il tuo nome appare accanto a ciò che dici nei sottotitoli in tempo reale e nelle trascrizioni. Disattiva per nascondere il tuo nome in Teams."
+    identify_me_loading: "Caricamento dal tuo account Teams..."
+    identify_me_unavailable: "Impossibile leggere questa impostazione dal tuo account Teams."
   about:
     build: Build
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
   other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
-  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
+  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database, --endpoint o --chrome-approval."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."
   given_up: La disconnessione non è stata completata. Disconnettiti di nuovo per rimuovere ciò che resta.
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Chiedi sempre prima di uscire
   hang_up_and_quit: Termina la chiamata ed esci
 tray:
+  up_next: "A seguire"
+  now: "Ora"
   back_to_meeting: Torna alla riunione
   open: Apri
   quit: Esci
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: Impossibile avviare la chiamata di prova
     captions_join_failed: Il servizio dei sottotitoli non è riuscito a partecipare
     caption_language_failed: Impossibile modificare la lingua parlata
+    caption_attribution_save_failed: "Impossibile aggiornare l'identificazione nei sottotitoli"
     camera_start: "Impossibile avviare la fotocamera: %{detail}"
     camera_restart: "Impossibile riavviare la fotocamera: %{detail}"
     sharing_start: "Impossibile avviare la condivisione: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: Mostra trascrizione
     size: Dimensione
     spoken_language: Lingua parlata
+    speaker_name: "Nome del relatore"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
   stage:
     bring_back: Ripristina
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Impossibile raggiungere Teams, nuovo tentativo in corso"
     personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
   banner:
+    other_account: "Il browser ha eseguito l'accesso con un account diverso da quello di questa app. Non viene sincronizzato nulla finché non torni a quello."
     connecting: Connessione in corso...
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: Chat delle riunioni
     muted: Disattivate
   quick_view:
+    reminders: "Promemoria"
+    reminders_empty: "Nessun promemoria. Usa Ricordamelo nel menu ... di un messaggio."
     mentions: Menzioni
     drafts: Bozze
     saved: Salvati
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: Chat non lette
 state:
+  reminder:
+    now: "Ora"
+    later_today: "Più tardi oggi"
+    tomorrow: "Domani"
+    next_week: "Settimana prossima"
+    toast_subtitle: "Promemoria"
+    toast_hidden: "Hai un promemoria per un messaggio"
   activity:
     filter:
       all: Tutto
@@ -2783,6 +2812,9 @@ members:
   view_and_add: Visualizza e aggiungi partecipanti
 message_menu:
   read_by: "Letto da %{count} su %{total}"
+  edit_reminder: "Modifica promemoria"
+  remind_me: "Ricordamelo"
+  remove_reminder: "Rimuovi promemoria"
   agents: Agenti
   copy_text: Copia testo
   copy_blocked: "La copia non è consentita qui dall'organizzazione o dall'organizzatore"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: Non fissare più
   unsave: Rimuovi dai salvati
 message_row:
+  reminder_due: "Promemoria: %{time}"
   edited: Modificato
   forwarded: Inoltrato
   new: Nuovo
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: Persona sconosciuta
   video_call_with: "Avvia una videochiamata con %{name}"
 quick_view:
+  complete: "Completa"
+  reminder_due: "Scaduto"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  sort: "Ordina"
+  sort_type: "Tipo"
+  filter_folder: "Filtra questa cartella"
+  filter_loaded: "Filtra gli elementi condivisi caricati"
+  refresh: "Aggiorna cartella"
+  sort_ascending: "Crescente"
+  sort_descending: "Decrescente"
+  change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
+  rename: "Rinomina"
+  delete_title: "Eliminare «%{name}»?"
+  delete_body: "L’elemento e il contenuto della cartella verranno spostati nel cestino."
+  change_failed: "Impossibile completare la modifica della raccolta."
+  change_unconfirmed: "Impossibile confermare la modifica della raccolta. Prima di riprovare, controlla la cartella originale e, in caso di eliminazione, il cestino."
+  rename_hint: "Invio per rinominare, Esc per annullare"
+  item_changed: "L’elemento è cambiato o non può essere modificato in sicurezza. Aggiorna la cartella."
+  item_locked: "L’elemento è bloccato. Chiudilo o riprova più tardi."
+  permission_denied: "Non hai l’autorizzazione per modificare questo elemento."
+  name_conflict: "Il nome è già in uso o la modifica è in conflitto con un’altra operazione."
   copy_links: "Copia collegamenti (%{count})"
   create_hint: "Invio per creare, Esc per annullare"
   empty_library: Ancora nessun file. Carica o trascina i file qui.

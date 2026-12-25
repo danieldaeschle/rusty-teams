@@ -39,6 +39,11 @@ const META_DISPLAY_NAME: &str = "me_display_name";
 const META_EMAIL: &str = "me_email";
 const META_UPN: &str = "me_upn";
 
+/// The user whose chats `store` holds; `None` before the first sync.
+pub fn cached_user_id(store: &Store) -> Option<String> {
+    store.meta(META_USER_ID).ok().flatten()
+}
+
 #[derive(Debug, Clone)]
 pub struct SyncConfig {
     pub chat_limit: usize,

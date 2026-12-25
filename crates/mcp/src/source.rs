@@ -247,6 +247,12 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     /// Best-effort refresh of read receipts for a chat before `read_messages` inspects them.
     /// Channels, disabled receipts, and offline builds keep cached state.
+    /// Whether the account shows read receipts at all. Off means that others see none of the user
+    /// and the user none of them.
+    fn receipts_shown(&self) -> bool {
+        true
+    }
+
     fn refresh_receipts<'a>(&'a self, _conversation_id: &'a str) -> SourceFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }

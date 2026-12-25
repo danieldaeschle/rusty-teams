@@ -176,6 +176,7 @@ settings:
     out_of_office: "VẮNG MẶT TẠI VĂN PHÒNG"
     people: "MỌI NGƯỜI"
     ringtones: "NHẠC CHUÔNG"
+    captions: "PHỤ ĐỀ VÀ BẢN CHÉP LỜI"
     server: "MÁY CHỦ"
     teams_and_channels: "TEAMS VÀ KÊNH"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: "Đây không phải là trình duyệt dựa trên Chromium hoặc Firefox được hỗ trợ."
     sign_in_browser_path_save_failed: "Không lưu được lựa chọn trình duyệt."
     sign_in_browser_restart_failed: "Không khởi động lại được ứng dụng để dùng trình duyệt mới."
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent tùy chỉnh không bắt buộc cho trình duyệt phiên. Để trống để dùng mặc định. Thay đổi sẽ khởi động lại ứng dụng."
+    sign_in_user_agent_placeholder: "Mặc định (tự động)"
+    sign_in_user_agent_save: "Lưu"
+    sign_in_user_agent_reset: "Đặt lại"
+    sign_in_user_agent_invalid: "User-Agent chỉ được chứa các ký tự ASCII có thể in."
+    sign_in_user_agent_too_long: "User-Agent phải có tối đa 512 ký tự."
+    sign_in_user_agent_save_failed: "Không thể lưu User-Agent."
+    sign_in_user_agent_restart_failed: "Không thể khởi động lại ứng dụng để sử dụng User-Agent mới."
     external_browser: "Mở liên kết và đăng nhập Google bằng"
     external_browser_detail: "Không thay đổi trình duyệt cho phiên Teams."
     external_browser_system: "Mặc định của hệ thống"
@@ -425,6 +435,7 @@ settings:
     quick_mentions: "Tin nhắn có người nhắc đến bạn"
     quick_drafts: "Tin nhắn bạn đã bắt đầu soạn nhưng chưa gửi"
     quick_saved: "Tin nhắn bạn đã lưu để xem sau"
+    quick_reminders: "Tin nhắn bạn đã yêu cầu nhắc"
     enter_to: "Khi soạn tin nhắn, nhấn Enter để"
     markdown: "Định dạng tin nhắn bằng markdown"
     markdown_detail: "Dùng ngôn ngữ markdown để xác định cấu trúc và hình thức của tin nhắn. Định dạng sẽ có hiệu lực khi bạn gửi tin nhắn. Khi bật mục này, menu tùy chọn định dạng sẽ không hiển thị."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Cho mọi người biết khi bạn đã xem tin nhắn của họ và biết khi họ đã xem tin nhắn của bạn. Đóng rồi mở lại các cửa sổ trò chuyện để cài đặt có hiệu lực trong những cuộc trò chuyện đó."
   calls:
     ringtones: "Nhạc chuông"
+    identify_me_in_captions: "Tự động nhận dạng tôi trong phụ đề trực tiếp và bản chép lời"
+    identify_me_in_captions_detail: "Tên của bạn sẽ hiển thị bên cạnh những gì bạn nói trong phụ đề trực tiếp và bản chép lời. Tắt để ẩn tên của bạn trên Teams."
+    identify_me_loading: "Đang tải từ tài khoản Teams của bạn..."
+    identify_me_unavailable: "Không thể đọc cài đặt này từ tài khoản Teams của bạn."
   about:
     build: "Bản dựng"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "Bạn vẫn đang trong cuộc gọi. Đăng xuất sẽ gác máy."
   other_account: "Đăng nhập bằng %{typed} sẽ đăng xuất %{signed_in} khỏi thiết bị này trước."
   demo: "Không đăng xuất được trong chế độ demo."
-  custom_session: "Không đăng xuất được khi ứng dụng chạy với --database hoặc --endpoint."
+  custom_session: "Không đăng xuất được khi ứng dụng chạy với --database, --endpoint hoặc --chrome-approval."
   incomplete: "Chưa hoàn tất đăng xuất. Khởi động lại ứng dụng để thử lại."
   given_up: "Chưa hoàn tất đăng xuất. Đăng xuất lại để xóa phần còn sót."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: "Luôn hỏi trước khi thoát"
   hang_up_and_quit: "Gác máy và thoát"
 tray:
+  up_next: "Tiếp theo"
+  now: "Bây giờ"
   back_to_meeting: "Quay lại cuộc họp"
   open: "Mở"
   quit: "Thoát"
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: "Không bắt đầu được cuộc gọi thử"
     captions_join_failed: "Dịch vụ phụ đề không tham gia được"
     caption_language_failed: "Không thay đổi được ngôn ngữ nói"
+    caption_attribution_save_failed: "Không thể cập nhật nhận dạng người nói trong phụ đề"
     camera_start: "Không khởi động được camera: %{detail}"
     camera_restart: "Không khởi động lại được camera: %{detail}"
     sharing_start: "Không bắt đầu chia sẻ được: %{detail}"
@@ -1220,6 +1238,7 @@ calls:
     show_transcript: "Hiển thị bản chép lời"
     size: "Kích cỡ"
     spoken_language: "Ngôn ngữ nói"
+    speaker_name: "Tên người nói"
     stop_detail: "Tệp được lưu vào OneDrive của người tổ chức và liên kết sẽ được gửi trong trò chuyện cuộc họp."
   stage:
     bring_back: "Đưa trở lại"
@@ -1514,6 +1533,7 @@ auth:
     cannot_reach: "Không kết nối được với Teams, đang thử lại"
     personal_account_unsupported: "Bạn đã đăng nhập bằng tài khoản Microsoft cá nhân. Ứng dụng đang tìm phiên Teams Free của tài khoản đó. Bạn cũng có thể đăng nhập bằng tài khoản cơ quan hoặc trường học."
   banner:
+    other_account: "Trình duyệt đang đăng nhập bằng tài khoản khác với ứng dụng này. Không có gì được đồng bộ cho đến khi bạn chuyển lại."
     connecting: "Đang kết nối..."
     reconnecting: "Đang kết nối lại..."
     offline: "Đã xảy ra lỗi khi kết nối với Teams. Hãy kết nối lại để tiếp tục trò chuyện."
@@ -1652,6 +1672,8 @@ sidebar:
     meetings: "Trò chuyện cuộc họp"
     muted: "Đã tắt tiếng"
   quick_view:
+    reminders: "Lời nhắc"
+    reminders_empty: "Không có lời nhắc. Dùng Nhắc tôi trong menu ... của tin nhắn."
     mentions: "Đề cập"
     drafts: "Bản nháp"
     saved: "Đã lưu"
@@ -2298,6 +2320,13 @@ base:
   taskbar:
     unread_chats: "Cuộc trò chuyện chưa đọc"
 state:
+  reminder:
+    now: "Bây giờ"
+    later_today: "Lát nữa hôm nay"
+    tomorrow: "Ngày mai"
+    next_week: "Tuần sau"
+    toast_subtitle: "Lời nhắc"
+    toast_hidden: "Bạn có lời nhắc về một tin nhắn"
   activity:
     filter:
       all: "Tất cả"
@@ -2782,6 +2811,9 @@ members:
   remove_title: "Xóa %{name} khỏi cuộc hội thoại?"
   view_and_add: "Xem và thêm người tham gia"
 message_menu:
+  edit_reminder: "Sửa lời nhắc"
+  remind_me: "Nhắc tôi"
+  remove_reminder: "Xóa lời nhắc"
   read_by: "%{count} trên %{total} người đã đọc"
   agents: "Trợ lý AI"
   copy_text: "Sao chép văn bản"
@@ -2797,6 +2829,7 @@ message_menu:
   unpin: "Bỏ ghim"
   unsave: "Bỏ lưu tin nhắn này"
 message_row:
+  reminder_due: "Lời nhắc: %{time}"
   edited: "Đã chỉnh sửa"
   forwarded: "Đã chuyển tiếp"
   new: "Mới"
@@ -2839,6 +2872,8 @@ profile_card:
   unknown_person: "Người không xác định"
   video_call_with: "Bắt đầu cuộc gọi video với %{name}"
 quick_view:
+  complete: "Hoàn thành"
+  reminder_due: "Đến hạn"
   unknown_author: "Không xác định"
   unsave: "Bỏ lưu"
   saved_detail_empty: "Khi bạn chọn một tin nhắn trò chuyện đã lưu, tin nhắn sẽ hiển thị ở đây."
@@ -2888,6 +2923,24 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  sort: "Sắp xếp"
+  sort_type: "Loại"
+  filter_folder: "Lọc thư mục này"
+  filter_loaded: "Lọc mục chia sẻ đã tải"
+  refresh: "Làm mới thư mục"
+  sort_ascending: "Tăng dần"
+  sort_descending: "Giảm dần"
+  change_running: "Một thay đổi khác vẫn đang được thực hiện, hãy thử lại sau giây lát"
+  rename: "Đổi tên"
+  delete_title: "Xóa “%{name}”?"
+  delete_body: "Mục này và nội dung thư mục sẽ được chuyển vào thùng rác."
+  change_failed: "Không thể hoàn tất thay đổi trong thư viện."
+  change_unconfirmed: "Không thể xác nhận thay đổi trong thư viện. Hãy kiểm tra thư mục ban đầu và thùng rác nếu đã xóa trước khi thử lại."
+  rename_hint: "Enter để đổi tên, Esc để hủy"
+  item_changed: "Mục đã thay đổi hoặc không thể sửa đổi an toàn. Hãy làm mới thư mục."
+  item_locked: "Mục đang bị khóa. Hãy đóng mục hoặc thử lại sau."
+  permission_denied: "Bạn không có quyền sửa đổi mục này."
+  name_conflict: "Tên đã được sử dụng hoặc thay đổi xung đột với một thao tác khác."
   copy_links: "Sao chép liên kết (%{count})"
   create_hint: "Enter để tạo, Esc để hủy"
   empty_library: "Chưa có tệp nào. Tải lên hoặc thả tệp vào đây."

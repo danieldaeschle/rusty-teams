@@ -263,6 +263,7 @@ pub fn demo_ring() -> IncomingRing {
         video: false,
         is_group: false,
         subject: None,
+        call_type: Default::default(),
     }
 }
 
