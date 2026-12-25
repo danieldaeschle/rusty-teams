@@ -2095,6 +2095,38 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_folded_chat_header_opens_again_in_a_shorter_language(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        const WIDE: f32 = 1600.;
+        const STEP: f32 = 20.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        let mut shows_every_button = |locale: &str, width: f32| {
+            app_base::ui_locale::apply_locale(locale);
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+            visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some()
+        };
+        // The narrowest window that still shows every button in English.
+        let mut fits = WIDE;
+        while shows_every_button("en", fits - STEP) {
+            fits -= STEP;
+        }
+        assert!(shows_every_button("de", WIDE));
+        assert!(!shows_every_button("de", fits));
+        assert!(shows_every_button("en", fits));
+    }
+
+    #[gpui_kit::test]
     fn a_chat_header_without_copilot_gives_its_room_back(cx: &mut TestAppContext) {
         use crate::views::conversation::chat_header_actions::{
             CHAT_HEADER_COPILOT_TAG, CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG,
