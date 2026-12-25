@@ -99,6 +99,8 @@ pub fn describe_graph(error: &graph::Error) -> String {
             }
         }
         Error::SharingDenied(detail) => with_error("errors.graph.sharing_denied", detail),
+        Error::LibraryItemChanged => tr("shared_tab.item_changed"),
+        Error::LibraryMutationUnconfirmed => tr("shared_tab.change_unconfirmed"),
         Error::Download(detail) => with_error("errors.graph.download", detail),
     }
 }

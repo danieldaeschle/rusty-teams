@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::HashSet;
 
 use graph::{KeptAttachment, MentionTarget, OutgoingMention};
@@ -10,6 +11,8 @@ use crate::stored::attachments;
 
 const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
 const MENTION_ITEMTYPE: &str = "http://schema.skype.com/Mention";
+/// The `mentionType` of a person whose contact info was shared.
+pub(crate) const SHARED_CONTACT: &str = "share-contact";
 pub(crate) const ORGID_PREFIX: &str = "8:orgid:";
 const LIVE_PREFIX: &str = "8:live:";
 const BOT_PREFIX: &str = "28:";
@@ -166,15 +169,15 @@ pub fn chatsvc_kept_html(
 
 /// The `properties` Teams' `sendMessageInConv` writes; `None` when a mention has no chatsvc shape here.
 pub(crate) fn message_properties(
-    quote: Option<&TeamsQuote>,
+    quotes: &[TeamsQuote],
     mentions: &[OutgoingMention],
     importance: Option<&str>,
     files: &Value,
 ) -> Option<Value> {
     let mention_entries = mention_entries(mentions)?;
-    let quoted: Vec<Value> = quote
+    let quoted: Vec<Value> = quotes
+        .iter()
         .map(|quote| quote.quoted_message.clone())
-        .into_iter()
         .collect();
     Some(json!({
         "importance": importance.unwrap_or_default(),
@@ -187,7 +190,7 @@ pub(crate) fn message_properties(
     }))
 }
 
-/// The chatsvc `mentions` entries; `None` for a team or tag mention (their chatsvc ids are not at hand).
+/// The chatsvc `mentions` entries; `None` for a team or tag mention that has only its Graph id.
 pub(crate) fn mention_entries(mentions: &[OutgoingMention]) -> Option<Vec<Value>> {
     mentions.iter().map(mention_entry).collect()
 }
@@ -195,9 +198,14 @@ pub(crate) fn mention_entries(mentions: &[OutgoingMention]) -> Option<Vec<Value>
 fn mention_entry(mention: &OutgoingMention) -> Option<Value> {
     let (mri, mention_type) = match &mention.target {
         MentionTarget::User { user_id } => (prefixed_mri(user_id, ORGID_PREFIX), "person"),
+        MentionTarget::Contact { user_id } => (prefixed_mri(user_id, ORGID_PREFIX), SHARED_CONTACT),
         MentionTarget::Everyone { chat_id } => (chat_id.clone(), "everyone"),
         MentionTarget::Channel { channel_id } => (channel_id.clone(), "channel"),
         MentionTarget::Bot { bot_id, .. } => (chatsvc::bot_mri(bot_id), "bot"),
+        MentionTarget::Team { team_id } if team_id.starts_with("19:") => (team_id.clone(), "team"),
+        MentionTarget::Tag { tag_id } if chatsvc_tag_id(tag_id).is_none() => {
+            (tag_id.clone(), "tag")
+        }
         MentionTarget::Team { .. } | MentionTarget::Tag { .. } => return None,
     };
     let mut entry = json!({
@@ -215,6 +223,14 @@ fn mention_entry(mention: &OutgoingMention) -> Option<Value> {
         entry["appId"] = json!(app_id);
     }
     Some(entry)
+}
+
+/// The tag's id in the chat service, out of Graph's composite one (`{tenant}##{team}##{tag}` in
+/// base64); `None` when `tag_id` is no composite one.
+pub(crate) fn chatsvc_tag_id(tag_id: &str) -> Option<String> {
+    let composite = String::from_utf8(STANDARD.decode(tag_id).ok()?).ok()?;
+    let (_, tag) = composite.rsplit_once("##")?;
+    Some(tag.to_owned())
 }
 
 pub(crate) fn chatsvc_mention_html(html: &str, mentions: &[OutgoingMention]) -> String {
@@ -390,7 +406,7 @@ mod tests {
 
     #[test]
     fn a_quote_reply_gets_the_teams_property_set() {
-        let properties = message_properties(Some(&quote()), &[], None, &json!([])).unwrap();
+        let properties = message_properties(&[quote()], &[], None, &json!([])).unwrap();
         assert_eq!(
             properties,
             json!({
@@ -419,7 +435,7 @@ mod tests {
             "hi <span itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">Ada</span>"
         );
         let properties =
-            message_properties(Some(&quote()), &mentions, Some("high"), &json!([])).unwrap();
+            message_properties(&[quote()], &mentions, Some("high"), &json!([])).unwrap();
         assert_eq!(properties["importance"], "high");
         assert_eq!(properties["qtdMsgs"], "[{\"messageId\":\"1\"}]");
         let entries: Value =
@@ -486,17 +502,31 @@ mod tests {
     }
 
     #[test]
-    fn team_and_tag_mentions_have_no_chatsvc_shape() {
-        for target in [
-            MentionTarget::Team {
-                team_id: "team-1".into(),
-            },
-            MentionTarget::Tag {
-                tag_id: "tag-1".into(),
-            },
-        ] {
+    fn team_and_tag_mentions_need_their_chatsvc_ids() {
+        let composite = STANDARD.encode("tenant##team-1##tag-1");
+        assert_eq!(chatsvc_tag_id(&composite).as_deref(), Some("tag-1"));
+        assert_eq!(chatsvc_tag_id("tag-1"), None);
+        let team = |team_id: &str| MentionTarget::Team {
+            team_id: team_id.into(),
+        };
+        let tag = |tag_id: &str| MentionTarget::Tag {
+            tag_id: tag_id.into(),
+        };
+        for target in [team("team-1"), tag(&composite)] {
             let mentions = [mention(0, target)];
-            assert!(message_properties(Some(&quote()), &mentions, None, &json!([])).is_none());
+            assert!(message_properties(&[quote()], &mentions, None, &json!([])).is_none());
+        }
+        for (target, mri, kind) in [
+            (
+                team("19:squad@thread.tacv2"),
+                "19:squad@thread.tacv2",
+                "team",
+            ),
+            (tag("tag-1"), "tag-1", "tag"),
+        ] {
+            let entries = mention_entries(&[mention(0, target)]).unwrap();
+            assert_eq!(entries[0]["mri"], mri);
+            assert_eq!(entries[0]["mentionType"], kind);
         }
     }
 

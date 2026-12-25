@@ -6,6 +6,8 @@ use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split
 
 const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
+/// macOS has no `/proc`. The agent leads its own process group, so its children go too.
+const KILL_SCRIPT: &str = r#"if [ -d /proc/self ]; then tr '\0' ' ' <"/proc/$1/cmdline"; else ps -ww -o args= -p "$1"; fi 2>/dev/null | grep -qaF -- "$2" && [ "$1" -gt 1 ] && { kill -9 -- "-$1" 2>/dev/null || kill -9 "$1"; }"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
 const WSL_SCRIPT: &str = r#"case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#;
@@ -311,15 +313,9 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
     }
     Some(Invocation {
         program: "sh".to_string(),
-        args: [
-            "-c",
-            r#"grep -qaF -- "$2" "/proc/$1/cmdline" && kill -9 "$1""#,
-            "sh",
-            &process_id.to_string(),
-            session_id,
-        ]
-        .map(String::from)
-        .to_vec(),
+        args: ["-c", KILL_SCRIPT, "sh", &process_id.to_string(), session_id]
+            .map(String::from)
+            .to_vec(),
         cwd: None,
         stdin: None,
         env: Vec::new(),
@@ -328,6 +324,12 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
 
 pub fn supports_resume(profile: &AgentProfile) -> bool {
     profile.is_command() && profile.command.contains(SESSION_FLAG)
+}
+
+/// Whether a run of this agent can ask for a wake-up, which takes its own MCP token, and be
+/// continued by it. A chat API gets a new request with the wake-up's own text instead.
+pub fn can_be_woken(profile: &AgentProfile) -> bool {
+    profile.is_chat() || (supports_resume(profile) && !profile.mcp_config_flag.is_empty())
 }
 
 pub fn resume_invocation(
@@ -1160,13 +1162,45 @@ mod tests {
                 .unwrap();
         }
 
-        #[cfg_attr(target_os = "macos", ignore = "the stop script reads /proc cmdline")]
         #[test]
         fn kills_a_process_whose_command_line_has_the_session_id() {
             let mut child = spawn_sleeper("fake-session-1");
             run_kill(child.id(), "fake-session-1");
             let status = child.wait().unwrap();
             assert!(!status.success());
+        }
+
+        #[test]
+        fn kills_what_the_agent_started_too() {
+            use std::os::unix::process::CommandExt;
+            let folder = tempfile::tempdir().unwrap();
+            let mark = folder.path().join("child");
+            let mut agent = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    r#"sleep 30 </dev/null >/dev/null 2>&1 & echo $! >"$1.new"; mv "$1.new" "$1"; wait"#,
+                    "fake-session-3",
+                ])
+                .arg(&mark)
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            while !mark.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let child = std::fs::read_to_string(&mark).unwrap().trim().to_owned();
+            run_kill(agent.id(), "fake-session-3");
+            agent.wait().unwrap();
+            let gone = (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let state = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &child])
+                    .output()
+                    .unwrap();
+                let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+                state.is_empty() || state.starts_with('Z')
+            });
+            assert!(gone);
         }
 
         #[test]
@@ -1177,6 +1211,32 @@ mod tests {
             child.kill().unwrap();
             child.wait().unwrap();
         }
+    }
+
+    #[test]
+    fn commands_without_a_resume_or_an_own_token_cannot_be_woken() {
+        for profile in [
+            AgentProfile::claude_wsl(),
+            AgentProfile::claude_host(),
+            AgentProfile::copilot_wsl(),
+            AgentProfile::copilot_host(),
+            AgentProfile::ollama(),
+            AgentProfile::anthropic(),
+        ] {
+            assert!(can_be_woken(&profile), "{}", profile.id);
+        }
+        for profile in [
+            AgentProfile::codex_host(),
+            AgentProfile::cursor_host(),
+            AgentProfile::agy_host(),
+            AgentProfile::dsh_host(),
+            AgentProfile::hermes_host(),
+        ] {
+            assert!(!can_be_woken(&profile), "{}", profile.id);
+        }
+        let mut without_own_token = AgentProfile::claude_host();
+        without_own_token.mcp_config_flag.clear();
+        assert!(!can_be_woken(&without_own_token));
     }
 
     #[test]

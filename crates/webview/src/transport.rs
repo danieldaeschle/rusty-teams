@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -42,6 +42,12 @@ pub(crate) enum UiRequest {
     ShowLogin {
         force: bool,
     },
+    /// Shows the sign-in window navigated to a specific guest tenant (`?tenantId=...`).
+    ShowLoginForTenant {
+        tenant_id: String,
+    },
+    /// Hides the sign-in window (for example when guest sign-in retries are exhausted).
+    HideLogin,
     /// The session is online again: the next automatic `ShowLogin` may show the window.
     LoginSettled,
     OpenDialog {
@@ -60,8 +66,28 @@ pub struct HostState {
     pub ready: bool,
     pub failure: Option<String>,
     pub urls: HashMap<App, String>,
+    /// Apps whose current URL is a sign-in page according to `SignInGate` provenance.
+    pub(crate) sign_in_pending: HashSet<App>,
+    /// True while any WebView2 host window is visible on screen.
+    pub login_visible: bool,
     /// Counts finished view loads and wakes, so a waiter tells an outcome from a url change.
     pub settled: u64,
+}
+
+/// Follows the sign-in window: see [`WebViewTransport::sign_in_watch`].
+pub struct SignInWatch(watch::Receiver<HostState>);
+
+impl SignInWatch {
+    /// Waits until the user went through a sign-in page in the visible window and Teams is open
+    /// again. `false` when the host is gone.
+    pub async fn signed_in(&mut self) -> bool {
+        let asked = |state: &HostState| state.login_visible && !state.sign_in_pending.is_empty();
+        let done = |state: &HostState| {
+            state.sign_in_pending.is_empty()
+                && state.urls.iter().any(|(app, url)| app.is_app_url(url))
+        };
+        self.0.wait_for(asked).await.is_ok() && self.0.wait_for(done).await.is_ok()
+    }
 }
 
 pub struct WebViewTransport {
@@ -108,9 +134,30 @@ impl WebViewTransport {
         (handle, receiver)
     }
 
+    pub fn sign_in_watch(&self) -> SignInWatch {
+        SignInWatch(self.state.clone())
+    }
+
     /// Shows the WebView2 sign-in window. See [`UiRequest::ShowLogin`].
     pub fn show_login(&self, force: bool) {
         let _ = self.send(UiRequest::ShowLogin { force });
+    }
+
+    /// Shows the WebView2 sign-in window navigated to a guest tenant.
+    pub fn show_login_for_tenant(&self, tenant_id: &str) {
+        let _ = self.send(UiRequest::ShowLoginForTenant {
+            tenant_id: tenant_id.to_owned(),
+        });
+    }
+
+    /// Hides the WebView2 sign-in window.
+    pub fn hide_login(&self) {
+        let _ = self.send(UiRequest::HideLogin);
+    }
+
+    /// Whether any WebView2 sign-in window is currently visible.
+    pub fn login_visible(&self) -> bool {
+        self.state.borrow().login_visible
     }
 
     /// Lets the next automatic sign-in prompt show the window again.
@@ -233,7 +280,8 @@ impl Transport for WebViewTransport {
         Box::pin(async move {
             let state = self.state.borrow();
             Ok(Diagnosis {
-                login_pending: state.urls.values().any(|url| is_login_url(url)),
+                login_pending: state.urls.values().any(|url| is_login_url(url))
+                    || apps.iter().any(|app| state.sign_in_pending.contains(app)),
                 app_tab_open: state.ready && apps.iter().any(|app| state.urls.contains_key(app)),
             })
         })
@@ -319,6 +367,40 @@ mod tests {
                 .collect(),
             ..HostState::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_counts_once_the_visible_page_is_back_on_teams() {
+        let (sender, receiver) = watch::channel(HostState::default());
+        let mut watched = SignInWatch(receiver);
+        let signed_in = tokio::spawn(async move { watched.signed_in().await });
+        let show = |url: &str, pending: bool, visible: bool| {
+            sender.send_modify(|state| {
+                state.urls.insert(App::Teams, url.to_owned());
+                state.login_visible = visible;
+                state.sign_in_pending.clear();
+                if pending {
+                    state.sign_in_pending.insert(App::Teams);
+                }
+            });
+        };
+        let (teams, login) = (
+            "https://teams.cloud.microsoft/v2/",
+            "https://login.microsoftonline.com/",
+        );
+        for (url, pending, visible) in [
+            (teams, false, false),
+            // A silent redirect through the sign-in page is no sign-in.
+            (login, true, false),
+            (teams, false, false),
+            (login, true, true),
+        ] {
+            show(url, pending, visible);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert!(!signed_in.is_finished(), "{url} {pending} {visible}");
+        }
+        show(teams, false, true);
+        assert!(signed_in.await.unwrap());
     }
 
     #[tokio::test]
@@ -478,6 +560,11 @@ mod tests {
             ui.requests.try_recv(),
             Ok(UiRequest::LoginSettled)
         ));
+        ui.transport.show_login_for_tenant("guest-tenant-1");
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::ShowLoginForTenant { tenant_id }) if tenant_id == "guest-tenant-1"
+        ));
     }
 
     #[tokio::test]
@@ -528,6 +615,38 @@ mod tests {
         let diagnosis = ui.transport.diagnose(&App::ALL).await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
+    }
+
+    #[tokio::test]
+    async fn diagnose_sees_a_federated_idp_only_with_provenance() {
+        let ui = fake_ui();
+        ui.state
+            .send_replace(ready(&[(App::Teams, "https://idp.example.org/adfs/ls/")]));
+        let without_provenance = ui.transport.diagnose(&App::ALL).await.unwrap();
+        assert!(!without_provenance.login_pending);
+        assert!(without_provenance.app_tab_open);
+
+        let mut with_pending = ready(&[(App::Teams, "https://idp.example.org/adfs/ls/")]);
+        with_pending.sign_in_pending.insert(App::Teams);
+        ui.state.send_replace(with_pending);
+        let with_provenance = ui.transport.diagnose(&App::ALL).await.unwrap();
+        assert!(with_provenance.login_pending);
+        assert!(with_provenance.app_tab_open);
+
+        let personal = ui.transport.diagnose(&App::PERSONAL).await.unwrap();
+        assert!(!personal.login_pending);
+    }
+
+    #[tokio::test]
+    async fn diagnose_keeps_work_login_pending_for_personal_handoff() {
+        let ui = fake_ui();
+        ui.state.send_replace(ready(&[(
+            App::Teams,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        )]));
+        let personal = ui.transport.diagnose(&App::PERSONAL).await.unwrap();
+        assert!(personal.login_pending);
+        assert!(!personal.app_tab_open);
     }
 
     #[tokio::test]

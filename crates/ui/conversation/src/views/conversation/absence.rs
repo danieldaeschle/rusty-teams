@@ -12,7 +12,7 @@ const NOTICE_MARGIN_BOTTOM: f32 = 8.;
 const NOTICE_PADDING: f32 = 12.;
 const NOTICE_HEIGHT: f32 = 36.;
 const NOTICE_RADIUS: f32 = 10.;
-const CLOSE_SIZE: f32 = 24.;
+const CLOSE_SIZE: f32 = 28.;
 const NOTICE_TINT: f32 = 0.18;
 
 impl ConversationView {
@@ -41,7 +41,7 @@ impl ConversationView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text())
                         .child(notice.text()),
                 )

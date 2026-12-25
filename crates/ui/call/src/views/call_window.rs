@@ -13,7 +13,7 @@ use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, push_to_talk_modifier_held,
+    ToggleCallShare, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
@@ -232,7 +232,7 @@ impl Render for MeetingPreviewWindow {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .child(title_bar(
                 self.app.clone(),
                 Some(id),
@@ -284,7 +284,7 @@ fn title_bar(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(title),
@@ -303,7 +303,7 @@ fn call_action<A: Action>(
 fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut App) -> bool {
     app.update(cx, |state, cx| {
         if let Some(id) = pending_id {
-            return state.cancel_pending_join(id, cx);
+            return state.cancel_prejoin(id, cx);
         }
         if state
             .prejoin
@@ -344,6 +344,7 @@ impl Render for CallWindowView {
                 .call
                 .as_ref()
                 .is_some_and(|call| call.options_dialog.is_some()),
+            state.call.as_ref().is_some_and(super::share_panel::is_open),
             state
                 .call
                 .as_ref()
@@ -397,7 +398,7 @@ impl Render for CallWindowView {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.));
+            .text_size(theme::text_body());
         on_share_view_keys(root, &self.app)
             .on_action(call_action::<ToggleCallMute>(
                 &self.app,
@@ -434,7 +435,7 @@ impl Render for CallWindowView {
                 }
             })
             .on_key_up(move |event: &KeyUpEvent, _, cx| {
-                if event.keystroke.key == "space" {
+                if ends_push_to_talk(&event.keystroke.key) {
                     release_app.update(cx, |state, cx| state.release_push_to_talk(cx));
                 }
             })

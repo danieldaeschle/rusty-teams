@@ -33,6 +33,9 @@ common:
   copied: Kopyalandı
   open_link: Bağlantıyı aç
   copy_link: Bağlantıyı kopyala
+  open_in: "Şurada aç"
+  open_in_app: "Masaüstü uygulamasında aç"
+  open_in_browser: "Tarayıcıda aç"
   preview: Önizleme
   search: "Ara..."
   unknown: Bilinmiyor
@@ -45,10 +48,38 @@ notice:
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
   personal_library_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: dosya kitaplığı indirmeleri desteklenmiyor"
   personal_link_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: bu dosya bağlantısı indirilemiyor"
+search_page:
+  all: "Tümü"
+  channel: "Kanal"
+  clear: "Temizle"
+  clear_all: "Tümünü temizle"
+  from_day: "Başlangıç"
+  hide_apps: "Uygulamaları ve robotları gizle"
+  in: "Konumu"
+  messages: "Mesajlar"
+  more_channels: "Diğer kanallar"
+  more_files: "Diğer dosyalar"
+  more_group_chats: "Diğer grup sohbetleri"
+  more_meetings: "Daha fazla toplantı"
+  images: "Görseller"
+  go_to_message: "İletiye git"
+  more_messages: "Diğer iletiler"
+  more_people: "Diğer kişiler"
+  no_results: "'%{term}' için hiçbir sonuç bulunamadı"
+  person: "Kişi"
+  select_date: "Tarih seçin"
+  to_day: "Bitiş"
+  type: "Tür"
 settings:
+  files:
+    office: "Word, PowerPoint ve Excel dosyalarını her zaman şurada aç"
+    office_detail: "Bu cihaz için geçerlidir. Dosyanın menüsünden başka yerde de açılabilir."
+    desktop_app: "Masaüstü uygulaması"
+    browser: "Tarayıcı"
   search:
     no_results: Ayar bulunamadı
   nav:
+    files: "Dosyalar ve bağlantılar"
     general: Genel
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik
@@ -72,6 +103,10 @@ settings:
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
     report_detail: Takma adlandırılmış, bu bilgisayarda kalır
+    no_second_ringer: "Yok"
+    second_ringer: "İkincil zil"
+    second_ringer_detail: "Biri sizi aradığında burada da çalar"
+    second_ringer_missing: "%{device} (bağlı değil)"
     soft_focus_high: Yüksek
     soft_focus_low: Düşük
     soft_focus_medium: Orta
@@ -114,7 +149,11 @@ settings:
     copy_button: Kopyala
     open_logs: Günlükler klasörü
     open_logs_detail: diagnostics.log ve arama dökümleri
+    third_party: "Üçüncü taraf bildirimi"
+    third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
+    app_bar: "UYGULAMA ÇUBUĞU"
+    quick_views: "HIZLI GÖRÜNÜMLER"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU
@@ -134,8 +173,10 @@ settings:
     diagnostics: TANILAMA
     install: YÜKLEME
     meetings_and_calls: TOPLANTILAR VE ARAMALAR
+    out_of_office: "OFİS DIŞINDA"
     people: KİŞİLER
     ringtones: ZİL SESLERİ
+    captions: "ALTYAZILAR VE DÖKÜMLER"
     server: SUNUCU
     teams_and_channels: EKİPLER VE KANALLAR
   calendar:
@@ -229,6 +270,8 @@ settings:
     ics_name_placeholder: Tatiller
   general:
     auto_start: Teams'i otomatik başlat
+    os_sso: "Windows hesabıyla oturum aç"
+    os_sso_detail: "Kapalı: Microsoft hangi hesabın kullanılacağını sorar. Bir sonraki oturum açmada geçerlidir"
     open_in_background: Uygulamayı arka planda aç
     reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
@@ -241,10 +284,33 @@ settings:
     confirm_quit_in_call_detail_macos: ⌘Q, menü çubuğundaki Çık veya pencereyi kapatma devam eden bir aramayı sonlandırmadan önce sorar
     ask_where_to_save: Dosyaların nereye kaydedileceğini her zaman sor
     ask_where_to_save_detail: İndirdiğiniz her dosya için bir kaydetme penceresi gösterir. Kapalıyken İndirilenler klasörünüze kaydeder
+    away_after: "Beni Uzakta göstermeden önceki süre"
+    away_after_detail: "Durumunuz Uzakta olarak değişmeden önce klavye veya fare kullanılmadan geçen süre. Hiçbir zaman seçeneği, ekran kilitliyken bile uygulama çalıştığı sürece sizi Uygun tutar"
+    away_after_never: "Hiçbir zaman"
     sign_in_browser: Teams oturum tarayıcısı
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
     sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
     sign_in_browser_automatic: Otomatik
+    sign_in_browser_other: Diğer tarayıcı…
+    sign_in_browser_path: Tarayıcı yolu
+    sign_in_browser_path_detail: "Firefox veya Chromium tabanlı tarayıcı çalıştırılabilir dosyası ya da macOS .app paketi yolu. Başka bir sürücüdeki veya taranan klasörler dışındaki bir tarayıcı için bunu kullanın."
+    sign_in_browser_path_placeholder: Tarayıcı çalıştırılabilir dosyası veya .app paketi yolu
+    sign_in_browser_path_use: Bu tarayıcıyı kullan
+    sign_in_browser_path_empty: Bir tarayıcı yolu girin.
+    sign_in_browser_path_not_found: Bu yolda tarayıcı bulunamadı.
+    sign_in_browser_path_not_executable: Bu yoldaki dosya çalıştırılamıyor.
+    sign_in_browser_path_unsupported: Bu desteklenen bir Chromium veya Firefox tabanlı tarayıcı değil.
+    sign_in_browser_path_save_failed: Tarayıcı seçimi kaydedilemedi.
+    sign_in_browser_restart_failed: Yeni tarayıcıyı kullanmak için uygulama yeniden başlatılamadı.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Oturum tarayıcısı için isteğe bağlı özel User-Agent. Varsayılanı kullanmak için boş bırakın. Değiştirmek uygulamayı yeniden başlatır."
+    sign_in_user_agent_placeholder: "Varsayılan (otomatik)"
+    sign_in_user_agent_save: "Kaydet"
+    sign_in_user_agent_reset: "Sıfırla"
+    sign_in_user_agent_invalid: "User-Agent yalnızca yazdırılabilir ASCII karakterleri içerebilir."
+    sign_in_user_agent_too_long: "User-Agent en fazla 512 karakter olmalıdır."
+    sign_in_user_agent_save_failed: "User-Agent kaydedilemedi."
+    sign_in_user_agent_restart_failed: "Yeni User-Agent değerini kullanmak için uygulama yeniden başlatılamadı."
     external_browser: Bağlantıları ve Google oturum açmayı şununla aç
     external_browser_detail: Teams oturum tarayıcısını değiştirmez.
     external_browser_system: Sistem varsayılanı
@@ -258,6 +324,11 @@ settings:
     behavior_auto: Tüm iletileri otomatik çevir
     behavior_never: Hiçbir zaman çevirme
     never_translate: Bu dillerdeki iletileri hiçbir zaman çevirme
+    out_of_office: "Ofis dışında"
+    out_of_office_detail: "Otomatik yanıtları ve ofis dışında iletisini ayarla"
+    out_of_office_on: "Otomatik yanıtlar açık"
+    out_of_office_scheduled: "Planlandı: %{start} – %{end}"
+    schedule: "Planla"
     spellcheck: "Yazım denetimi"
     spellcheck_detail: "Yazma kutusunda yanlış yazılan sözcüklerin altını çiz"
     spellcheck_languages: "Diller"
@@ -274,6 +345,8 @@ settings:
     scheduled_now: "Zamanlamaya göre duraklatıldı"
     end_manual: "Elle başlatılan duraklatmayı bitir"
     schedule_error: "Haftalık duraklatma kaydedilemedi."
+    turn_off_all: Tüm bildirimleri kapat
+    turn_off_all_detail: "Açılır bildirim, masaüstü bildirimi, ses, zil, toplantı hatırlatıcısı ve görev çubuğu yanıp sönmesi olmaz. Okunmamış rozetleri kalır"
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
@@ -286,6 +359,9 @@ settings:
     position_detail: Ana ekranın köşesi
     test: Test bildirimi
     test_detail: Yukarıdaki ayarlarla bir bildirim gösterir
+    system_notifications: Mesajlar için sistem bildirimlerini kullan
+    system_notifications_detail: Sistem ayarlarında bildirimlere izin verin ve aşağıdan bir test gönderin.
+    unread_badge: Uygulama simgesinde okunmamış mesaj sayısını göster
     send_test: Test bildirimi gönder
     notification_sound: Bildirim sesi
     urgent_sound: Acil ses
@@ -296,10 +372,14 @@ settings:
     show_preview: İleti önizlemesini göster
     channel_mentions: Kanal @bahsetmeleri
     everyone_mentions: Sohbetteki herkese yönelik @bahsetmeler
+    in_app_only: "Bildirimleri yalnızca Rusty Teams içinde göster"
+    in_app_only_detail: "Kartlar ana pencerenin köşesinde görünür; ayrı pencere veya masaüstü bildirimi açılmaz. Yalnızca pencere ekrandayken görülür"
     personal_mentions: Kişisel @bahsetmeler
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri
   appearance:
+    app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
+    app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
@@ -345,8 +425,17 @@ settings:
     channel_posts_detail: Bir kanalın Gönderiler akışındaki gönderilerin sırası
     density: İleti yoğunluğu
     read_receipts: Okundu bilgileri
+    status_icons: "İleti durumu simgeleri"
+    status_icons_detail: "Kendi iletilerinizin gönderildiğini ve görüldüğünü nasıl gösterdiği"
+    status_icons_teams: "Teams (daire ve göz)"
+    status_icons_ticks: "Onay işaretleri"
     message_actions: İleti eylemlerini sağ tıklamada göster
+    meeting_section: "Toplantı sohbetlerini kendi bölümlerinde göster"
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster
+    quick_mentions: "Birinin sizden bahsettiği iletiler"
+    quick_drafts: "Başlayıp göndermediğiniz iletiler"
+    quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
+    quick_reminders: "Anımsatılmasını istediğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -357,6 +446,10 @@ settings:
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
   calls:
     ringtones: Zil sesleri
+    identify_me_in_captions: "Canlı altyazılarda ve dökümlerde beni otomatik olarak tanımla"
+    identify_me_in_captions_detail: "Canlı altyazılarda ve dökümlerde söylediklerinizin yanında adınız görünür. Teams genelinde adınızı gizlemek için kapatın."
+    identify_me_loading: "Teams hesabınızdan yükleniyor..."
+    identify_me_unavailable: "Bu ayar Teams hesabınızdan okunamadı."
   about:
     build: Derleme
   account:
@@ -391,6 +484,9 @@ settings:
     all_chats: Tüm sohbetler
     calendar: Takvim ve toplantılar
     calendar_detail: Saatler, başlıklar, düzenleyenler, katılma bağlantıları
+    calendar_details: "Takvim ayrıntıları"
+    calendar_details_detail: "Açıklamalar, katılımcılar, konumlar ve iCal UID'leri; başkalarının yazdığı metin güvenilmezdir"
+    calendar_details_needs_calendar: "Önce Takvim ve toplantıları açın"
     channels: Kanallar
     channels_selected: "%{count} seçili"
     chats: Sohbetler
@@ -444,10 +540,8 @@ settings:
 rail:
   activity: Etkinlik
   chat: Sohbet
-  chat_short: "Sohbet"
   teams: Ekipler
   calendar: Takvim
-  calendar_short: "Takvim"
   calls: Aramalar
   agents: Agent'lar
   shortcut_activity: Etkinlik'i aç
@@ -479,6 +573,7 @@ app_menu:
   zoom_in: Yakınlaştır
   zoom_out: Uzaklaştır
   full_screen: Tam ekrana geç
+  exit_full_screen: Tam ekrandan çık
   close: Kapat
   bring_all_to_front: Tümünü öne getir
   help: "%{app} Yardım"
@@ -492,8 +587,9 @@ sign_out:
   title: Oturum kapatılsın mı?
   body: "%{app} yeniden başlar ve bu hesabı bu cihazdan kaldırır: oturum, önbelleğe alınmış sohbetler, taslaklar ve uygulama ayarları. Sohbetleriniz Teams'te kalır."
   in_call: Hâlâ bir aramadasınız. Oturumu kapatmak aramayı sonlandırır.
+  other_account: "%{typed} olarak oturum açınca önce %{signed_in} hesabının bu cihazdaki oturumu kapatılır."
   demo: Demo modunda oturum kapatılamaz.
-  custom_session: Uygulama --database veya --endpoint ile çalışırken oturum kapatılamaz.
+  custom_session: Uygulama --database, --endpoint veya --chrome-approval ile çalışırken oturum kapatılamaz.
   incomplete: Oturum kapatma tamamlanmadı. Yeniden denemek için uygulamayı yeniden başlatın.
   given_up: Oturum kapatma tamamlanmadı. Kalanları kaldırmak için yeniden oturumu kapatın.
 quit:
@@ -502,6 +598,8 @@ quit:
   always_ask: Çıkmadan önce her zaman sor
   hang_up_and_quit: Aramayı bitir ve çık
 tray:
+  up_next: "Sıradaki"
+  now: "Şimdi"
   back_to_meeting: Toplantıya geri dön
   open: Aç
   quit: Çık
@@ -509,6 +607,17 @@ tray:
   notifications: Bildirimler
   mute_sound: Sesi kapat
 notify:
+  delivery_app: "Uygulama içi bildirimler."
+  delivery_system: "Sistem bildirimleri seçildi. Test gönderin."
+  delivery_off: "Bildirimler kapalı. Test, ileti kurallarını atlar."
+  delivery_bundle: "Sistem bildirimleri için yüklü Rusty Teams.app uygulamasını açın."
+  delivery_denied: "Bildirimler engellendi. Sistem Ayarları → Bildirimler bölümünde Rusty Teams’e izin verin."
+  delivery_accepted: "macOS bildirimi kabul etti. Odak, bildirimleri gizleyebilir."
+  delivery_error: "macOS bildirimi kabul etmedi. Sistem Ayarları → Bildirimler bölümünü kontrol edin."
+  badge_test: "Uygulama simgesi rozeti"
+  badge_button: "Rozeti dene"
+  badge_running: "Dört saniyelik test…"
+  badge_detail: "Desteklenen sistemlerde okunmamış iletileri değiştirmeden dört saniye boyunca 1 gösterir."
   mark_read: Okundu olarak işaretle
   reply: Yanıtla
   decline: Reddet
@@ -558,6 +667,9 @@ install:
   update_checking: Güncellemeler denetleniyor...
   auto_updates: Güncellemeler
   auto_updates_detail: Yeni sürümleri ara. Yüklü bir kopya kendini günceller; diğer kopyalar sürüm sayfasını açar
+  nightly_updates: "Nightly derlemelerini al"
+  nightly_updates_detail: "Nightly ve ön sürümleri de öner"
+  nightly_updates_stay_detail: "Daha yeni bir kararlı sürüm çıkana kadar bu sürümde kalır"
   update_available_title: Güncelleme mevcut
   update_available_body: Rusty Teams %{version} kullanılabilir. Sizdeki sürüm %{current}.
   update_now: Güncelle
@@ -570,9 +682,11 @@ install:
   open_release: Sürümü aç
   up_to_date: Rusty Teams güncel
   update_failed: "Güncelleme denetimi başarısız oldu: %{detail}"
+  download_failed: "Güncelleme indirilemedi: %{detail}"
 calls:
   notice:
     not_connected: Henüz Teams'e bağlanılmadı
+    already_in_call: "Zaten bir aramadasınız"
     call_elsewhere: Başka bir kuruluşta zaten bir aramadasınız
     read_only: Salt okunur modda aramalar kapalı
     not_callable: Bu sohbet aranamaz
@@ -609,6 +723,7 @@ calls:
     echo_test_failed: Test araması başlatılamadı
     captions_join_failed: Altyazı hizmeti katılamadı
     caption_language_failed: Konuşma dili değiştirilemedi
+    caption_attribution_save_failed: "Altyazılarda konuşmacı kimliği güncellenemedi"
     camera_start: "Kamera başlatılamadı: %{detail}"
     camera_restart: "Kamera yeniden başlatılamadı: %{detail}"
     sharing_start: "Paylaşım başlatılamadı: %{detail}"
@@ -647,8 +762,10 @@ calls:
     camera_setting_failed: Bu kamera ayarı değiştirilemedi
     attendee_settings_failed: Katılımcı ayarları değiştirilemedi
     invite_person_failed: Bu kişi davet edilemedi
+    room_invite_failed: "%{room} toplantıya eklenemedi"
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
+    meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
     no_chat: Bu kişiyle henüz sohbet yok
     bad_meeting_id: Davetteki toplantı kimliğini girin.
     consult_hung_up: "%{name} aramayı kapattı"
@@ -667,6 +784,7 @@ calls:
     device_disconnected_using: "%{detail} bağlantısı kesildi. %{detail2} kullanılıyor."
     stop_reason_macos: macOS yakalamayı durdurdu
     stop_reason_system: sistem yakalamayı durdurdu
+    stop_reason_no_picture: "sistem görüntü sağlamadı"
   page:
     title: Aramalar
     history: Geçmiş
@@ -677,6 +795,16 @@ calls:
     call_back: Geri ara
     open_chat: Sohbeti aç
     remove_speed_dial: Hızlı aramadan kaldır
+  share:
+    entire_screen: "Tüm ekran"
+    windows: "Pencereler"
+    screen_n: "Ekran %{n}"
+    preview: "Önizleme"
+    options: "Paylaşım seçenekleri"
+    grid_view: "Kılavuz görünümü"
+    list_view: "Liste görünümü"
+    minimize_preview: "Önizlemeyi küçült"
+    expand_preview: "Önizlemeyi genişlet"
   chrome:
     video_call: Görüntülü arama
     audio_call: Sesli arama
@@ -690,9 +818,7 @@ calls:
     open_chat: Sohbeti aç
     close_chat: Sohbeti kapat
     share_entire_screen: Tüm ekranı paylaş
-    share_screen_n: "%{n}. ekranı paylaş"
     share_window: Bir pencere paylaş
-    share_window_ellipsis: Bir pencere paylaş...
     computer_sound_on: Bilgisayar sesi açık
     computer_sound_off: Bilgisayar sesi kapalı
     sharing_label: "Paylaştığınız: %{label}"
@@ -701,10 +827,13 @@ calls:
     no_camera: Kamera bulunamadı
     sharing_when_connected: Paylaşım, arama bağlandığında başlar
     no_share_sources: Paylaşılabilecek ekran veya pencere yok
+    present_instead_title: "Bunun yerine siz sunmak ister misiniz?"
+    present_instead_detail: "%{name} şu anda sunum yapıyor. Şimdi paylaşırsanız bu sunum sona erer."
+    present_instead_confirm: "Sun"
     no_windows: Pencere bulunamadı
     lobby_waiting: Lobide bekleniyor...
     include_computer_sound: Bilgisayar sesini dahil et
-    optimize_motion: Hareket için iyileştir
+    optimize_motion: "Video oynatma için iyileştir"
     show_me_over_content: Beni içeriğimin üzerinde göster
     camera_on_first: Önce kameranızı açın
     noise_suppression: Gürültü engelleme
@@ -744,6 +873,7 @@ calls:
     view: Görünüm
   prejoin:
     camera_off: Kameranız kapalı
+    default_camera: "Varsayılan kamera"
     default_device: Varsayılan cihaz
     starting_camera: Kamera başlatılıyor...
     camera_failed: "Kamera başlatılamadı: %{detail}"
@@ -753,6 +883,14 @@ calls:
     speaker: Hoparlör
     join_now: Şimdi katıl
     choose_av: Görüntü ve ses ayarlarınızı seçin, ardından katılın
+    joined_one: "1 kişi daha katıldı"
+    joined_many: "%{count} kişi daha katıldı"
+    joined_over_99: "99’dan fazla kişi daha katıldı"
+    in_meeting: "Bu toplantıda"
+    search_room: "Oda ara"
+    rooms_failed: "Odalar yüklenemedi"
+    rooms_none: "Oda bulunamadı"
+    room_audio_hint: "Mikrofon ve hoparlörleri odanın yönetmesi için cihazınız ses olmadan katılacak."
   join_dialog:
     title: Toplantı kimliğiyle katıl
     meeting_id: Toplantı kimliği
@@ -766,17 +904,42 @@ calls:
     date: Tarih
     start: Başlangıç
     end: Bitiş
-    repeat: "Yinelenme"
     details: Ayrıntılar
     details_placeholder: Ayrıntı ekleyin
-    teams_link_added: Teams toplantı bağlantısı eklendi
+    location: "Konum"
+    location_placeholder: "Oda veya konum ekleyin"
+    rooms: "Odalar"
+    rooms_suggested: "Öneriler"
+    rooms_browse: "Tüm odalara göz at"
+    rooms_loading: "Odalar yükleniyor…"
+    rooms_failed: "Odalar yüklenemedi. Yine de bir konum yazabilirsiniz."
+    rooms_none: "Oda bulunamadı. Yine de bir konum yazabilirsiniz."
+    room_available: "Uygun"
+    room_unavailable: "Uygun değil"
+    you_unavailable: "Uygun değilsiniz"
+    rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
+    rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
+    optional_people: "İsteğe bağlı katılımcılar"
+    add_optional: "İsteğe bağlı katılımcı ekle"
+    reminder: "Anımsatıcı"
+    reminder_off: "Bana anımsatma"
+    reminder_at_start: "Etkinlik zamanında"
+    week_before: "%{count} hafta önce"
+    category: "Kategori"
+    category_none: "Kategori yok"
+    private: "Özel"
+    err_calendars: "Toplantı şuraya kaydedilemedi: %{calendars}."
     show_as: Şöyle göster
     show_as_free: Boş
     show_as_working_elsewhere: Başka yerde çalışıyor
     show_as_tentative: Belirsiz
     show_as_busy: Meşgul
     show_as_out_of_office: Ofis dışında
+    edit_title: "Toplantıyı düzenle"
+    send_update: "Güncelleştirmeyi gönder"
     err_read_only: Salt okunur modda toplantı planlanamaz.
+    err_edit_read_only: "Salt okunur modda toplantı düzenlenemez."
+    err_edit_outdated: "Bu toplantı başka bir yerde değiştirildi veya tamamı okunamadı. Toplantıyı yeniden açın ya da ayrıntıları ve kişileri Outlook'ta değiştirin."
     err_title: Bir başlık ekleyin.
     err_date: Bir tarih seçin.
     err_start: Bu başlangıç saati mevcut değil.
@@ -791,10 +954,68 @@ calls:
     partial_create: "Toplantı bağlantısı hazır, ancak %{calendars} takvimine yazılamadı: %{url}"
     caldav_save_only: "Toplantı kaydedildi, ancak bu CalDAV takvimi davet gönderemiyor: %{url}"
     invites_unsent: "Toplantı kaydedildi, ancak davetler gönderilmedi: %{url}"
-    repeat_never: Yinelenmez
-    repeat_daily: Her gün
-    repeat_weekdays: Hafta içi her gün
-    repeat_weekly: Her hafta
+    err_repeat_until: "Seri, ilk toplantıdan önce bitemez."
+    scheduler: "Zamanlayıcı"
+    time_zone: "Saat dilimi"
+    back_to_form: "Geri"
+    required_people: "Gerekli katılımcılar"
+    availability: "Uygunluk"
+    suggestions: "Saat önerileri"
+    suggestions_none: "Herkese uyan bir saat yok"
+    suggestion_previous: "Önceki öneri"
+    suggestion_next: "Sonraki öneri"
+    show_as_unknown: "Bilinmiyor"
+    recurring: "Yinelenen"
+    repeat_every: "Yineleme aralığı"
+    unit_day: "gün"
+    unit_week: "hafta"
+    unit_month: "ay"
+    unit_year: "yıl"
+    repeat_until: "Bitiş"
+    repeat_no_end: "Bitiş tarihi seçin"
+    week_first: "birinci"
+    week_second: "ikinci"
+    week_third: "üçüncü"
+    week_fourth: "dördüncü"
+    week_last: "son"
+    two_days: "%{first} ve %{last}"
+    many_days: "%{days} ve %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "her gün"
+    every_days: "%{count} günde bir"
+    every_week: "her hafta %{days}"
+    every_weeks: "%{count} haftada bir %{days}"
+    every_month_date: "her ayın %{day}. günü"
+    every_months_date: "%{count} ayda bir, ayın %{day}. günü"
+    every_month_weekday: "her ayın %{week} %{weekday} günü"
+    every_months_weekday: "%{count} ayda bir, ayın %{week} %{weekday} günü"
+    every_year_date: "her yıl %{date}"
+    every_year_weekday: "her yıl %{month} ayının %{week} %{weekday} günü"
+    on_day: "Ayın %{day}. günü"
+    on_weekday: "Ayın %{week} %{weekday} günü"
+    on_date: "%{date} tarihinde"
+    on_weekday_of: "%{month} ayının %{week} %{weekday} günü"
+    series_until: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}, bitiş %{until}"
+    series_no_end: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}"
+    series_all_day_until: "Yineleme: %{pattern}, başlangıç %{date}, bitiş %{until}"
+    series_all_day_no_end: "Yineleme: %{pattern}, başlangıç %{date}"
+    print: "Yazdır"
+    print_all_people: "Tüm katılımcıları göster"
+    print_more: "+%{count} kişi daha"
+    print_failed: "Yazdırma sayfası açılamadı."
+  meeting_info:
+    menu: "Toplantı bilgileri"
+    title: "Toplantı bilgileri"
+    close: "Toplantı bilgilerini kapat"
+    copied: "Panoya kopyalandı"
+    organizer: "Düzenleyen: %{name}"
+    join_by_id: "Toplantı kimliğiyle katıl"
+    dial_in: "Telefonla katıl"
+    toll_number: "Ücretli numara"
+    toll_free_number: "Ücretsiz numara"
+    conference_id: "Telefon konferans kimliği"
+    find_local_number: "Yerel numara bul"
+    no_details: "Bu toplantıya katılım bağlantısı veya telefonla arama bilgisi eklenmemiş."
   model:
     respond: Yanıtla
     size_small: Küçük
@@ -806,12 +1027,11 @@ calls:
     layout_speaker: Konuşmacı
     layout_content: İçeriğe odaklan
     in_this_call: Bu aramada
+    in_this_meeting: Bu toplantıda
     group_organizers: Düzenleyenler
     group_presenters: Sunucular
     group_attendees: Katılımcılar
     role_organizer: Düzenleyen
-    role_presenter: Sunucu
-    role_attendee: Katılımcı
     level_good: İyi
     level_poor: Zayıf
     level_bad: Kötü
@@ -891,6 +1111,7 @@ calls:
     no_incoming: Gelen arama yok
     no_outgoing: Giden arama yok
     audio_computer: Bilgisayar sesi
+    audio_room: "Oda sesi"
     audio_none: Ses kullanma
     reminder_started: "%{clock} - başladı"
     reminder_live: "%{clock} - şu anda canlı"
@@ -901,16 +1122,23 @@ calls:
     show_more_people: Daha fazla kişi göster
     show_speaker_only: Yalnızca etkin konuşmacıyı göster
   health:
+    bitrate: "Gönderilen bit hızı"
     cpu_banner: Bilgisayarınız aşırı yüklü. Görüntü efektlerini kapatmak yardımcı olabilir.
     encryption: Şifreleme
+    frame_rate: "Gönderilen kare hızı"
+    limited_bandwidth: "Bant genişliği"
+    limited_by: "Sınırlayan"
     measuring: Ölçülüyor...
     network: Ağ
     network_banner: Ağınız kararsız. Gelen görüntüyü kapatmak yardımcı olabilir.
     quality: Kalite
+    resolution: "Gönderilen çözünürlük"
+    screen_sharing: "Ekran paylaşımı"
     secured: Teams şifrelemesiyle korunuyor
     title: Arama durumu
     turn_off_effects: Efektleri kapat
     turn_off_incoming: Gelen görüntüyü kapat
+    video: "Video"
   hold:
     local_detail: "%{name} sizi duyamıyor, siz de onu duyamıyorsunuz."
     remote_detail: "%{name} aramayı beklemeye aldı."
@@ -923,6 +1151,7 @@ calls:
     without_video: Görüntüsüz %{count} kişi
   mini:
     back_to_call: Aramaya dön
+    hide: Gizle
   options:
     attendee_camera: Katılımcılar için kameraya izin ver
     attendee_mic: Katılımcılar için mikrofona izin ver
@@ -944,6 +1173,16 @@ calls:
     record: Otomatik kaydet
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
+  timer:
+    menu_item: "Zamanlayıcı"
+    start: "Başlat"
+    pause: "Duraklat"
+    resume: "Devam et"
+    reset: "Sıfırla"
+    cancel: "Zamanlayıcıyı iptal et"
+    add_1_min: "+1 dk"
+    add_5_min: "+5 dk"
+    add_10_min: "+10 dk"
   organizer:
     admit_all: Tümünü kabul et
     allow_camera: Kameraya izin ver
@@ -958,6 +1197,7 @@ calls:
     fit_frame: Çerçeveye sığdır
     hide_for_me: Benim için gizle
     hold: Beklet
+    lobby_view: "Göster"
     lobby_many: Lobide %{count} kişi bekliyor
     lobby_one: Lobide 1 kişi bekliyor
     make_attendee: Katılımcı yap
@@ -1015,6 +1255,7 @@ calls:
     show_transcript: Dökümü göster
     size: Boyut
     spoken_language: Konuşma dili
+    speaker_name: "Konuşmacı adı"
     stop_detail: Dosya düzenleyenin OneDrive'ına kaydedilir ve bağlantı toplantı sohbetine gelir.
   stage:
     bring_back: Geri getir
@@ -1040,6 +1281,7 @@ calls:
     only_while_sharing: Yalnızca biri paylaşırken
 calendar:
   peek:
+    edit: "Düzenle"
     all_day: Tüm gün
     teams_meeting: Microsoft Teams toplantısı
     google_meet: Google Meet
@@ -1108,6 +1350,32 @@ calendar:
     add_calendar: Takvim ekle
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
+    people_calendars: "Kişilerin takvimleri"
+    show_this_only: "Yalnızca bunu göster"
+    hide_calendar: "Bu takvimi gizle"
+    people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
+    person_not_loaded: "Bu takvim yüklenemedi."
+    color: "Renk"
+    color_automatic: "Otomatik"
+    color_custom: "Özel"
+    color_hue: "Ton"
+    color_saturation: "Doygunluk"
+    color_brightness: "Parlaklık"
+    move_up: "Yukarı taşı"
+    move_down: "Aşağı taşı"
+    move_to: "Şuraya taşı"
+    rename_group: "Yeniden adlandır"
+    delete_group: "Sil"
+    delete_group_text: "%{name} grubu silinecek."
+    new_group: "Yeni takvim grubu"
+    group_name: "Grup adı"
+    arrange_by_name: "Ada göre düzenle"
+    add_from_directory: "Dizinden ekle"
+    add_from_directory_hint: "Takvimlerini görmek için kuruluşunuzdan kişileri seçin."
+    add_other_calendar: "Diğer takvimler"
+    merge: "Birleştir"
+    merge_tip: "Seçili tüm takvimleri tek görünümde göster"
+    split_tip: "Takvimleri yan yana göster"
     outlook_no_access: Erişim yok
     show_all: Tümünü göster
     show_fewer: Daha az göster
@@ -1143,6 +1411,21 @@ calendar:
     m12: Aralık
   dialog:
     request_cancelled: İstek iptal edildi.
+  actions:
+    save_file: ".ics olarak kaydet"
+    reminder: "Anımsatıcı"
+    reminder_off: "Bana anımsatma"
+    propose_time: "Yeni zaman öner"
+    categorize: "Kategorilere ayır"
+    clear_categories: "Tüm kategorileri temizle"
+    tentative_and_propose: "Belirsiz olarak yanıtla ve yeni zaman öner"
+    decline_and_propose: "Reddet ve yeni zaman öner"
+    delete_title: "\"%{title}\" silinsin mi?"
+    duplicate: "Çoğalt"
+    err_read_only: "Salt okunur mod: toplantı değiştirilmedi"
+    err_failed: "Toplantı değiştirilemedi"
+    note: "Notla yanıtla"
+    week_before: "1 hafta önce"
   forward:
     title: "Toplantıyı ilet"
     series_title: "Seriyi ilet"
@@ -1178,15 +1461,21 @@ agents:
     note: Agent'lar iletiyi, göndereni ve en fazla 20 önceki iletiyi alır. Siz olmadan Teams'e hiçbir şey gönderilmez.
     on_this_computer: BU BİLGİSAYARDA
     scan_again: Yeniden tara
-    no_cli_found: Eklenmeyi bekleyen Claude, Copilot, Codex, Cursor veya Antigravity CLI yok.
+    no_cli_found: Eklenmeyi bekleyen Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness veya Hermes Agent CLI yok.
     agents_header: AGENT'LAR
     actions_header: EYLEMLER - MENÜDE BU SIRAYLA
+    session_folders_header: "OTURUM KLASÖRLERİ"
+    add_folder: "+ Klasör ekle"
+    session_folders_hint: "Çalışan agent oturumları ~/.claude ve bu klasörlerden okunur. Şimdilik oturumlarını bu şekilde yalnızca Claude Code kaydeder: CLAUDE_CONFIG_DIR ile başlattığınız her Claude profilinin yapılandırma klasörünü ekleyin."
+    session_folder: "Oturum klasörü"
+    session_folder_hint: "Agent'ın yapılandırma klasörü, örneğin CLAUDE_CONFIG_DIR ile başlatılan bir Claude profili için ~/.claude-work. ~ ve göreli yollar agent'ın ev klasöründen başlar."
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
     answer_with: "%{name} ile yanıtla"
     new_action: Yeni eylem
     custom_agent: Özel agent
     unknown_agent: Bilinmeyen agent
+    actions_moved: "Silinen agentın eylemleri artık %{name} kullanıyor."
     add_action: + Eylem ekle
     add_agent: + Agent ekle
     agent: Agent
@@ -1260,14 +1549,15 @@ auth:
     syncing: Yeni iletiler eşitleniyor
     opening: "%{title} açılıyor"
     cannot_reach: Teams'e ulaşılamıyor, yeniden deneniyor
-    personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
+    personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
   banner:
+    other_account: "Tarayıcıda bu uygulamadakinden farklı bir hesapla oturum açılmış. O hesaba dönene kadar hiçbir şey eşitlenmez."
     connecting: Bağlanılıyor...
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
     sign_in: Oturum açmanız gerekiyor. Açılan tarayıcı penceresinde Teams'te oturum açın.
     back_to_org: "%{name} kuruluşuna dön"
-    personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
+    personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
     live_unavailable: Canlı güncellemeler kullanılamıyor
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
@@ -1308,6 +1598,7 @@ status:
   clear_after: Durum iletisini şu süreden sonra temizle
   show_when_messaged: Kişiler bana ileti gönderdiğinde göster
   clear_message: İletiyi temizle
+  schedule_out_of_office: "Ofis dışında olmayı planla"
 downloads:
   title: "İndirilenler"
   empty: "Sohbetlerden ve kanallardan indirdiğiniz dosyalar burada görünür."
@@ -1335,8 +1626,13 @@ status_menu:
   clear_work_location: Çalışma konumunu temizle
   build: Derleme %{build_id}
 sidebar:
+  syncing: "Eşitleniyor: %{done} / %{total}"
   pinned: Sabitlenmiş
   quick_views: Hızlı görünümler
+  show_quick_view: "Göster"
+  quick_view_always: "Her zaman göster"
+  quick_view_unread: "Okunmamış olduğunda"
+  quick_view_hide: "Gizle"
   teams: Ekipler
   proposal_from: "%{agent} önerisi"
   show_message_previews: İleti önizlemelerini göster
@@ -1358,10 +1654,18 @@ sidebar:
   rename_section: Bölümü yeniden adlandır
   move_up: Yukarı taşı
   move_down: Aşağı taşı
+  sort: "Sırala"
+  sort_custom: "Özel"
+  sort_most_recent: "En yeni"
+  view: "Görünüm"
+  view_all: "Tümü"
+  view_unread_only: "Yalnızca okunmamış"
+  see_read: "Okunanları gör"
   delete_section: Bölümü sil
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
   notifications: Bildirimler
@@ -1386,6 +1690,8 @@ sidebar:
     meetings: Toplantı sohbetleri
     muted: Sessize alınanlar
   quick_view:
+    reminders: "Anımsatıcılar"
+    reminders_empty: "Anımsatıcı yok. Bir iletinin ... menüsünde Bana hatırlat'ı kullanın."
     mentions: Bahsetmeler
     drafts: Taslaklar
     saved: Kaydedilenler
@@ -1411,8 +1717,17 @@ sidebar:
     recording_ready: Kayıt hazır
     transcript: Döküm kullanılabilir
     user_added: Kullanıcı eklendi
+    bot_added: "Bot eklendi"
     user_joined: Kullanıcı katıldı
 shortcuts:
+  edit: "Kısayolu düzenle"
+  press_keys: "Özel bir kısayol yazın"
+  not_set: "Ayarlanmadı"
+  reserved: "Bu kısayol ayrılmış. Başka bir tane seçin."
+  needs_modifier: "Ctrl veya Alt gibi bir tuş ekleyin."
+  in_use: "Zaten şunun için kullanılıyor: %{name}. Kaydederseniz oradan kaldırılır."
+  reset: "Varsayılana sıfırla"
+  reset_all: "Tümünü varsayılana sıfırla"
   search: Eylem veya tuşlarla ara
   empty: Eşleşen kısayol yok
   title: Klavye kısayolları
@@ -1434,9 +1749,22 @@ shortcuts:
   group:
     general: Genel
     navigation: Gezinme
+    calendar: Takvim
     composer: İletiler ve yazma kutusu
     calls: Aramalar
   label:
+    create_a_new_event: "Yeni etkinlik oluştur"
+    go_to_next_time_period: "Sonraki zaman dilimine git"
+    go_to_previous_time_period: "Önceki zaman dilimine git"
+    go_to_the_next_month: "Sonraki aya git"
+    go_to_the_next_week: "Sonraki haftaya git"
+    go_to_the_previous_month: "Önceki aya git"
+    go_to_the_previous_week: "Önceki haftaya git"
+    go_to_today: "Bugüne git"
+    open_day_view: "Gün görünümünü aç"
+    open_month_view: "Ay görünümünü aç"
+    open_week_view: "Hafta görünümünü aç"
+    open_work_week_view: "Çalışma haftası görünümünü aç"
     accept_audio_call: Sesli aramayı kabul et
     accept_video_call: Görüntülü aramayı kabul et
     bold: Kalın
@@ -1449,13 +1777,18 @@ shortcuts:
     filter_chat_list_by_chats_only: Sohbet listesini yalnızca sohbetlere göre filtrele
     filter_chat_list_by_meeting_chats_only: Sohbet listesini yalnızca toplantı sohbetlerine göre filtrele
     filter_chat_list_by_muted_chats_only: Sohbet listesini yalnızca sessize alınan sohbetlere göre filtrele
+    mark_all_as_read: Tümünü okundu olarak işaretle
+    collapse_all_sections: Tüm bölümleri daralt
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
+    go_back: "Geri git"
+    go_forward: "İleri git"
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git
     go_to_previous_unread_conversation: Önceki okunmamış konuşmaya git
+    go_to_search: "Aramaya git"
     hang_up_or_leave: Aramayı kapat veya ayrıl
     heading_1: Başlık 1
     heading_2: Başlık 2
@@ -1666,6 +1999,7 @@ conversation:
     load_post_failed: "Gönderi yüklenemedi: %{error}"
     load_replies_failed: "Tüm yanıtlar yüklenemedi: %{error}"
     message_not_found: İleti bulunamadı
+    chat_or_channel_not_found: "Sohbet veya kanal bulunamadı"
     link_unreadable: Bu bağlantı bir Teams iletisi açmaz
     link_other_org: "Bu ileti %{name} içinde. %{name} kuruluşuna geçin ve bağlantıyı yeniden açın"
     no_access: Bu sohbete erişim yok
@@ -1680,6 +2014,7 @@ conversation:
     read_only_nothing_sent: "Salt okunur mod: hiçbir şey gönderilmedi"
     read_only_reaction: "Salt okunur mod: tepki gönderilmedi"
     recording_not_deleted: "Kayıt silinmedi: %{reason}"
+    expiration_not_removed: "Süre sonu kaldırılamadı: %{reason}"
     refresh_failed: "Yenilenemedi: %{error}"
     schedule_failed: "Zamanlanamadı: %{error}"
     schedule_post_subject: Konusu olan bir gönderi henüz zamanlanamıyor
@@ -1694,6 +2029,7 @@ conversation:
   shared:
     folder_name: Klasör adı
     not_uploaded: "Yüklenemedi: %{name}"
+  too_many_quotes: "Aynı anda en fazla %{count} alıntılı yanıt eklenebilir."
   jump_to_newest: En yeniye git
   select_chat: Bir sohbet veya kanal seçin
   loading_older: Eski iletiler yükleniyor
@@ -1715,12 +2051,15 @@ proposal:
   minutes_ago: "%{count} dk önce"
   hours_ago: "%{count} sa önce"
   days_ago: "%{count} gün önce"
+  return_to_posts: "Bu taslağı düzenlemek için kanal gönderilerine dönün."
+  composer_busy: "Bu taslağı düzenlemeden önce geçerli taslağı tamamlayın veya temizleyin."
   proposes_post: "%{agent} bir gönderi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"
   not_connected: "henüz bağlı değil"
+  needs_review: "artık incelemeniz gerekiyor"
   mentions: "Bahsetmeler: %{names}"
   edit: Düzenle
   discard: At
@@ -1844,6 +2183,7 @@ composer:
     add_someone: "Sohbete birini ekle"
     channel: Kanal
     everyone: "Sohbetteki herkese bildir"
+    not_in_chat: "Bu sohbette değil"
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
@@ -1892,7 +2232,6 @@ composer:
     blocked_blank: Henüz zamanlanacak bir şey yok
     blocked_editing: Düzenlerken zamanlanamaz
     blocked_files: Resim veya dosya içeren iletiler henüz zamanlanamıyor
-    blocked_mentions: Bahsetme içeren iletiler henüz zamanlanamıyor
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
@@ -1960,6 +2299,11 @@ fun_picker:
   search_emoji: Emoji ara
   search_gifs: GIF ara
   search_stickers: Çıkartma ara
+  edit_sticker: "Çıkartmayı düzenle"
+  sticker_failed: "Resim yüklenemedi"
+  caption: "Açıklama"
+  caption_top: "Üst açıklama"
+  caption_bottom: "Alt açıklama"
   results: Sonuçlar
   no_emoji_found: Emoji bulunamadı
   no_emoji_results: "\"%{query}\" için emoji yok"
@@ -2016,6 +2360,13 @@ base:
   taskbar:
     unread_chats: Okunmamış sohbetler
 state:
+  reminder:
+    now: "Şimdi"
+    later_today: "Bugün daha sonra"
+    tomorrow: "Yarın"
+    next_week: "Gelecek hafta"
+    toast_subtitle: "Anımsatıcı"
+    toast_hidden: "Bir ileti için anımsatıcınız var"
   activity:
     filter:
       all: Tümü
@@ -2105,6 +2456,7 @@ state:
   replies:
     count_one: "%{count} yanıt"
     count_other: "%{count} yanıt"
+    last_reply: "Son yanıt %{time}"
     from_one: "%{people} kişisinden %{count} yanıt"
     from_other: "%{people} kişilerinden %{count} yanıt"
     two: "%{first} ve %{second}"
@@ -2130,6 +2482,7 @@ state:
     title_missed: Cevapsız arama
     title_call_started: Arama başladı
     title_call_ended: Arama sona erdi
+    recap_call_with: "%{name} ile arama"
     title_meeting_started: Toplantı başladı
     title_meeting_ended: Toplantı sona erdi
     title_recording_started: Kayıt başladı
@@ -2168,6 +2521,7 @@ state:
     turn_on_failed: Bildirimler açılamadı
     turn_off_failed: Bildirimler kapatılamadı
   presence:
+    last_seen: "Son görülme %{time}"
     notify_when_available: Uygun olduğunda bildir
     manage_notifications: Durum bildirimlerini yönet
     notifications_description: Birinin durumunu takip edin ve uygun veya çevrimdışı göründüğünde bildirim alın.
@@ -2211,6 +2565,7 @@ state:
     delete: Kanalı sil
     add: Kanal ekle
     manage_team: Ekibi yönet
+    leave_team: "Ekipten ayrıl"
     copy_failed: "Bağlantı kopyalanamadı: %{reason}"
     open_web_failed: "Teams web'de açılamadı: %{reason}"
     copied_to_clipboard: Panoya kopyalandı
@@ -2238,6 +2593,8 @@ state:
     name_length: Kanal adları en fazla 50 karakter olabilir.
     delete_failed: "%{name} kanalını silemedik. Yeniden silmeyi deneyin."
     deleted: "%{name} silindi"
+    leave_failed: "Ekipten ayrılamadınız."
+    leave_last_owner: "%{team} ekibinin son sahibisiniz. Ekipten ayrılabilmeniz için en az bir sahip daha olmalı."
   filters:
     more: Daha fazla filtre
     fewer: Daha az filtre
@@ -2285,6 +2642,9 @@ state:
   team:
     not_connected: Henüz bağlı değil
     members_failed: Üyeler yüklenemedi. Daha sonra yeniden deneyin.
+    not_added: "Eklenemeyen kişi sayısı: %{count}"
+    last_owner: "Bir ekibin en az bir sahibi olmalı. Önce başka birini sahip yapın."
+    change_failed: "Bir sorun oluştu. Yeniden deneyin."
   card:
     not_connected: Bağlı değil
     read_only: Salt okunur mod
@@ -2396,6 +2756,9 @@ channel_dialog:
   delete_private: "%{channel} kanalını silmek istediğinizden emin misiniz? Tüm dosyalar ve konuşmalar silinecek."
   delete_standard: "%{channel} kanalını silmek istediğinizden emin misiniz? Tüm konuşmalar silinecek."
   delete_title: Kanalı sil
+  leave_title: "%{team} ekibinden ayrılmak istediğinizden emin misiniz?"
+  leave_no: "Hayır"
+  leave_yes: "Evet"
   description: Açıklama
   description_optional: Açıklama (isteğe bağlı)
   description_placeholder: Bir açıklama ekleyerek başkalarının doğru kanalı bulmasına yardımcı olun
@@ -2404,6 +2767,7 @@ channel_dialog:
   private: "Özel: Belirli ekip arkadaşlarının erişimi var"
   standard: "Standart: Ekipteki herkesin erişimi var"
 chat_menu:
+  move_failed: "Bölüm değiştirilemedi."
   all_new_messages: Tüm yeni iletiler
   desktop_match: Tüm sohbetler için kullanılan ayarlarla eşleştir
   desktop_off: Masaüstü bildirimleri alma
@@ -2421,7 +2785,6 @@ chat_menu:
   manage_notifications: Bildirimleri yönet
   mark_read: Okundu olarak işaretle
   mark_unread: Okunmadı olarak işaretle
-  move_failed: "Bölüm değiştirilemedi."
   move_to_section: Bölüme taşı
   mute: Sessize al
   notification_mode: Sohbet bildirim modu
@@ -2431,6 +2794,8 @@ chat_menu:
   remove_history_title: Sohbet geçmişi kaldırılsın mı?
   unmute: Sesi aç
 chat_pop_out:
+  new_window: "Yeni pencerede aç"
+  new_window_thread: "Konuşmayı yeni pencerede aç"
   pop_in: Ana pencereye geri al
   pop_out: Sohbeti ayrı pencerede aç
 emoji_popup:
@@ -2486,8 +2851,13 @@ members:
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
   view_and_add: Katılımcıları görüntüle ve ekle
 message_menu:
+  read_by: "%{total} kişiden %{count} kişi okudu"
+  edit_reminder: "Anımsatıcıyı düzenle"
+  remind_me: "Bana hatırlat"
+  remove_reminder: "Anımsatıcıyı kaldır"
   agents: Agent'lar
   copy_text: Metni kopyala
+  copy_blocked: "Kuruluşunuz veya toplantıyı düzenleyen burada kopyalamaya izin vermiyor"
   edit: Düzenle
   manage_actions: Eylemleri yönet...
   mark_unread: Okunmadı olarak işaretle
@@ -2499,6 +2869,7 @@ message_menu:
   unpin: Sabitlemeyi kaldır
   unsave: Bu iletiyi kaydetmeyi kaldır
 message_row:
+  reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
   forwarded: İletildi
   new: Yeni
@@ -2541,8 +2912,13 @@ profile_card:
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} ile görüntülü arama başlat"
 quick_view:
+  complete: "Tamamla"
+  reminder_due: "Zamanı geldi"
+  reminder_upcoming: "Yaklaşan"
+  reminder_completed: "Tamamlandı"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
+  saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."
 reactions:
   choose_emoji: Bir emoji seçin
   customize_description: Aşağıdaki bir tepkiye tıklayın, ardından yerine geçecek bir emoji seçin.
@@ -2554,6 +2930,7 @@ reactions:
   search_emoji: Emoji ara
   skin_tone_text: Bir ten rengi seçin. Seçimden sonra tepkiler ve emojiler bu ten rengiyle görünür.
 recap:
+  remove_expiration: "Süre sonunu kaldır"
   attendance: Katılım
   audio_only: Yalnızca ses
   download_docx: .docx indir
@@ -2580,10 +2957,42 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: Bölüm adı
   rename: Yeniden adlandır
+  icon_add_tooltip: "Bölüm simgesi ekle"
+  icon_menu_header: "Bölüm simgesi"
+  icon_change: "Simgeyi değiştir"
+  icon_remove: "Simgeyi kaldır"
 share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  bulk_delete_body: "Seçili dosyalar geri dönüşüm kutusuna taşınacak. İşlem ilk hatada durur."
+  bulk_delete_result: "Seçilen %{total} dosyanın %{count} kadarı silindi."
+  bulk_delete_cancelled: "Sonraki silme isteği gönderilmeden durduruldu."
+  bulk_retry_session: "İndirme oturumu veya hedef klasör değişti. Dosyayı kitaplıktan yeniden seçin."
+  bulk_download: "İndir (%{count})"
+  bulk_limit: "Bir seferde en fazla %{count} dosya seçin."
+  bulk_unavailable: "Seçilen dosyalar güvenli bir şekilde indirilemiyor."
+  bulk_download_hint: "Mevcut dosyaları değiştirmeden seçilen dosyaları kaydedin. Kaydedilmiş veya devam eden indirmeler atlanır."
+  bulk_destination: "Hedef klasör seçin"
+  bulk_queued: "Seçilen %{total} dosyanın %{count} tanesi kuyruğa alındı."
+  sort: "Sırala"
+  sort_type: "Tür"
+  filter_folder: "Bu klasörü filtrele"
+  filter_loaded: "Yüklenen paylaşılan öğeleri filtrele"
+  refresh: "Klasörü yenile"
+  sort_ascending: "Artan"
+  sort_descending: "Azalan"
+  change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
+  rename: "Yeniden adlandır"
+  delete_title: "“%{name}” silinsin mi?"
+  delete_body: "Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
+  change_failed: "Kitaplık değişikliği tamamlanamadı."
+  change_unconfirmed: "Kitaplık değişikliği doğrulanamadı. Yeniden denemeden önce özgün klasörü, silme işlemi yaptıysanız geri dönüşüm kutusunu kontrol edin."
+  rename_hint: "Yeniden adlandırmak için Enter, iptal için Esc"
+  item_changed: "Öğe değişti veya güvenli şekilde değiştirilemiyor. Klasörü yenileyin."
+  item_locked: "Öğe kilitli. Kapatın veya daha sonra yeniden deneyin."
+  permission_denied: "Bu öğeyi değiştirme izniniz yok."
+  name_conflict: "Ad zaten kullanılıyor veya değişiklik başka bir işlemle çakışıyor."
   copy_links: "Bağlantıları kopyala (%{count})"
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.
@@ -2603,18 +3012,45 @@ shared_tab:
   saved: Kaydedildi
   size: Boyut
 switcher:
-  message_in_conversation: "%{conversation} içinde"
+  created_by: "Oluşturan %{author}"
+  find_in_this_channel: "Bu kanalda bulun"
+  find_in_this_chat: "Bu sohbette bulun"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
-  group_chats: Sohbetler
-  group_messages: İletiler
+  group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
+  group_files: "Dosyalar"
+  group_group_chats: "Grup sohbetleri"
+  group_meetings: "Toplantılar"
   group_people: Kişiler
+  group_recent_messages: "Son mesajlar"
+  group_suggestions: "Öneriler"
+  hint_all_results: "Tüm sonuçları görüntülemek için {key} tuşuna basın"
   hint_close: Kapatmak için Esc
   hint_open: Açmak için Enter
   hint_select: Seçmek için ok tuşları
-  placeholder: Bir sohbete, kanala, kişiye veya iletiye git
+  more_messages_for: "Şunun için daha fazla ileti göster"
+  placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
+join_team:
+  loading: "Ekipler yükleniyor..."
+  discover: "Keşfet"
+  search: "Ekip ara"
+  search_results: "Arama sonuçları"
+  teams_for_you: "Sizin için ekipler"
+  with_code: "Bir ekibe kodla katıl"
+  enter_code: "Kodu girin"
+  code_failed: "Bu kodla ekibe katılamadınız. Kodu kontrol edin veya başka bir kod deneyin."
+  join: "Ekibe katıl"
+  joining: "Katılınıyor..."
+  joined: "Katıldınız"
+  failed: "Bir sorun oluştu. Ekibe daha sonra katılmayı deneyin."
+  public: "Genel"
+  load_failed: "Ekipler yüklenemedi. Daha sonra yeniden deneyin."
+  none_suggested: "Şu anda önerilecek genel ekip yok."
+  no_match: "Eşleşme bulunamadı."
 team_page:
+  add_member: "Üye ekle"
+  add_to_team: "%{team} ekibine üye ekle"
   loading: Üyeler yükleniyor...
   member: Üye
   members: Üyeler
@@ -2624,8 +3060,12 @@ team_page:
   owner: Sahip
   owners: Sahipler
   search_placeholder: Üye ara
+  guest: "Konuk"
+  remove: "Kaldır: %{name}"
 title_bar:
+  back: "Geri"
   demo: Demo
+  forward: "İleri"
   read_only: Salt okunur
 transfer:
   consult_first: Önce danış
@@ -2799,3 +3239,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "beklenmeyen yanıt: %{error}"
     launch: "başlatma başarısız oldu: %{error}"
+out_of_office:
+  title: "Ofis dışında"
+  turn_on: "Otomatik yanıtları aç"
+  intro: "Başkalarına tatilde olduğunuzu veya yanıt veremeyeceğinizi bildirmek için bir ileti ayarlayın. Ofis dışında durumunuz Outlook takviminizle de eşitlenir."
+  message_label: "Ofis dışında iletisi"
+  message_info: "İletiniz, kişiler Teams'te size ulaştığında veya profilinizi açtığında görünür. Ayrıca Outlook'ta otomatik yanıt olarak da gönderilir."
+  message_placeholder: "Ofis dışında iletini buraya yaz"
+  outside_org: "Kuruluşumun dışına yanıt gönder"
+  contacts_only: "Yalnızca kişilerime"
+  all_outside: "Tüm harici gönderenler"
+  external_placeholder: "Kuruluşunun dışındaki kişiler için ofis dışında iletini yaz"
+  time_period: "Yanıtları yalnızca belirli bir süre boyunca gönder"
+  start: "Başlangıç"
+  end: "Bitiş"
+  err_empty_message: "Otomatik yanıt iletisi gir"
+  err_order: "Bitiş saati başlangıç saatinden sonra olmalı"
+  err_date: "Başlangıç ve bitiş tarihi seç"
+  err_time: "Geçerli bir başlangıç ve bitiş saati gir"
+  loading: "Ofis dışında ayarları yükleniyor..."
+  load_failed: "Ofis dışında ayarları yüklenemedi"
+  saving: "Kaydediliyor..."
+  save_failed: "Ofis dışında ayarları kaydedilemedi"
+  conflict: "Ofis dışında ayarları Outlook'ta değişti. En son ayarlar yeniden yüklendi."

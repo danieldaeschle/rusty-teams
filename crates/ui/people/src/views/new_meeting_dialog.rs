@@ -1,46 +1,96 @@
-use chatsvc::{Repeat, ShowAs};
-use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
+use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike as _, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::date_picker::DatePicker;
-use gpui_kit::component::date_picker::DatePickerState;
+use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::time_field::{TimeField, TimeFieldState};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::time_field::{TimeField, TimeFieldEvent, TimeFieldState};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_chat::{NewChatDraft, Pick};
-use super::widgets::icon;
+use super::meeting_print::MeetingPrint;
+use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
+use super::room_field::RoomField;
+use super::scheduler::{DAY_VIEW_WIDTH, Scheduler, TimeChanged};
+use super::series_field::SeriesField;
+use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
-use crate::call::{FormValues, Invitee, default_window, draft_from_form};
-use crate::i18n::tr;
+use crate::call::scheduler::{LaneKind, LaneOwner};
+use crate::call::{
+    FormValues, Invitee, MeetingEdit, all_day_window, default_window, draft_from_form, edit_for,
+    form_window, only_optional,
+};
+use crate::external_browser;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 
+pub const NEW_MEETING_SEND_TAG: &str = "new-meeting/send";
 const DIALOG_WIDTH: f32 = 520.;
+const SCHEDULER_WIDTH: f32 = 980.;
+const DAY_GAP: f32 = 24.;
+/// What stays free beside a dialog.
+const DIALOG_MARGIN: f32 = 32.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
-const DATE_FORMAT: &str = "%a, %b %-d, %Y";
 const DETAILS_MIN_ROWS: usize = 3;
 const DETAILS_MAX_ROWS: usize = 6;
-const TIME_FIELD_WIDTH: f32 = 96.;
-const DATE_FIELD_WIDTH: f32 = 176.;
-const OPTION_WIDTH: f32 = 180.;
+pub const TIME_FIELD_WIDTH: f32 = 96.;
+pub const DATE_FIELD_WIDTH: f32 = 176.;
+const OPTION_WIDTH: f32 = 240.;
+const CATEGORY_DOT: f32 = 10.;
+const CATEGORY_MENU_HEIGHT: f32 = 320.;
+const HOUR: u32 = 60;
+const DAY: u32 = 24 * HOUR;
+/// The Teams form starts with this one checked.
+const DEFAULT_REMINDER: EventReminder = EventReminder::MinutesBefore(15);
+/// The choices of the Reminder menu in Teams, in minutes before the start.
+const REMINDER_MINUTES: [u32; 9] = [0, 5, 15, 30, HOUR, 2 * HOUR, 12 * HOUR, DAY, 7 * DAY];
+pub const ALL_DAY_TAG: &str = "new-meeting/all-day";
+pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
+pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
+pub const RECURRING_TAG: &str = "new-meeting/recurring";
+pub const CATEGORY_TAG: &str = "new-meeting/category";
+pub const PRINT_TAG: &str = "new-meeting/print";
+pub const PRINT_ALL_TAG: &str = "new-meeting/print-all";
+pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
 
 struct MeetingForm {
     state: Entity<AppState>,
     title: Entity<InputState>,
     people: Entity<NewChatDraft>,
+    optional: Entity<NewChatDraft>,
+    optional_shown: bool,
     date: Entity<DatePickerState>,
     start: Entity<TimeFieldState>,
     end: Entity<TimeFieldState>,
+    room: Entity<RoomField>,
     details: Entity<TextareaState>,
-    repeat: Repeat,
-    show_as: ShowAs,
+    /// The zone the times are in, `None` for the one of the computer.
+    zone: Option<TimeZoneChoice>,
+    series: Entity<SeriesField>,
+    /// `None` until the user picks one.
+    show_as: Option<ShowAs>,
+    edit: Option<MeetingEdit>,
+    options: EventOptions,
+    /// Only Outlook has categories.
+    saves_to_outlook: bool,
+    /// The own day beside the form, or in place of it everybody's.
+    scheduler: Entity<Scheduler>,
+    scheduler_open: bool,
+    /// The print preview is in place of the form.
+    print_open: bool,
+    print_focus: FocusHandle,
+    print_all_people: bool,
     error: Option<String>,
     sending: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl MeetingForm {
@@ -54,84 +104,391 @@ impl MeetingForm {
         let title = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("calls.meeting.title_placeholder"))
         });
-        let people_state = state.clone();
-        let people = cx.new(|cx| {
-            NewChatDraft::new(people_state, window, cx)
-                .compact()
-                .invite_by_email()
-        });
-        let date = cx.new(|cx| {
-            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
-            picker.set_date(start_moment.date(), window, cx);
-            picker
-        });
-        let start = cx.new(|cx| {
-            let mut field = TimeFieldState::new(window, cx);
-            field.set_time(start_moment.time(), window, cx);
-            field
-        });
-        let end = cx.new(|cx| {
-            let mut field = TimeFieldState::new(window, cx);
-            field.set_time(end_moment.time(), window, cx);
-            field
-        });
+        let mut people_field = || {
+            let state = state.clone();
+            cx.new(|cx| {
+                NewChatDraft::new(state, window, cx)
+                    .compact()
+                    .floating()
+                    .invite_by_email()
+            })
+        };
+        let (people, optional) = (people_field(), people_field());
+        let date = date_field(Some(start_moment.date()), window, cx);
+        let start = time_field(start_moment.time(), window, cx);
+        let end = time_field(end_moment.time(), window, cx);
+        let series = {
+            let (date, start, end) = (date.clone(), start.clone(), end.clone());
+            cx.new(|cx| SeriesField::new(date, start, end, window, cx))
+        };
         let details = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(DETAILS_MIN_ROWS, DETAILS_MAX_ROWS)
                 .placeholder(tr("calls.meeting.details_placeholder"))
         });
-        MeetingForm {
+        let accounts = store::load_calendar_accounts(&state.read(cx).store);
+        let saves_to_outlook = accounts
+            .resolved_write_targets()
+            .iter()
+            .any(|target| target.provider == store::CalendarProvider::Outlook);
+        let room_state = state.clone();
+        let room = cx.new(|cx| RoomField::new(room_state, window, cx));
+        let mut subscriptions = vec![
+            cx.subscribe(&date, |form: &mut Self, _, _: &DatePickerEvent, cx| {
+                form.check_rooms(cx)
+            }),
+            cx.subscribe(&start, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
+                form.check_rooms(cx)
+            }),
+            cx.subscribe(&end, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
+                form.check_rooms(cx)
+            }),
+            cx.subscribe(&people, |form: &mut Self, _, _: &NewChatEvent, cx| {
+                form.check_rooms(cx);
+                cx.notify();
+            }),
+            cx.subscribe(&optional, |form: &mut Self, _, _: &NewChatEvent, cx| {
+                form.check_rooms(cx);
+                cx.notify();
+            }),
+            cx.observe(&series, |form: &mut Self, series, cx| {
+                let repeats = series.read(cx).repeat() != Repeat::Never;
+                form.room
+                    .update(cx, |room, cx| room.set_repeats(repeats, cx));
+                // Taking the first weekday off a series moves the date.
+                form.check_rooms(cx);
+                cx.notify();
+            }),
+            // A picked room turns Save into Send.
+            cx.observe(&room, |_, _, cx| cx.notify()),
+            // The categories and the mailbox time zone may load after the form opened.
+            cx.observe(&state, |form: &mut Self, _, cx| {
+                form.check_rooms(cx);
+                cx.notify();
+            }),
+        ];
+        let scheduler = {
+            let (state, date) = (state.clone(), date.clone());
+            let (start, end) = (start.clone(), end.clone());
+            cx.new(|cx| Scheduler::new(state, date, start, end, Vec::new(), None, cx))
+        };
+        subscriptions.push(
+            cx.subscribe(&scheduler, |form: &mut Self, _, _: &TimeChanged, cx| {
+                form.check_rooms(cx)
+            }),
+        );
+        let form = MeetingForm {
             state,
             title,
             people,
+            optional,
+            optional_shown: false,
             date,
             start,
             end,
+            room,
             details,
-            repeat: Repeat::Never,
-            show_as: ShowAs::Busy,
+            zone: None,
+            series,
+            show_as: None,
+            edit: None,
+            options: EventOptions {
+                reminder: Some(DEFAULT_REMINDER),
+                ..EventOptions::default()
+            },
+            saves_to_outlook,
+            scheduler,
+            scheduler_open: false,
+            print_open: false,
+            print_focus: cx.focus_handle(),
+            print_all_people: false,
             error: None,
             sending: false,
+            _subscriptions: subscriptions,
+        };
+        form.check_rooms(cx);
+        form
+    }
+
+    /// The time the rooms would be booked for.
+    fn room_window(&self, cx: &App) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+        let date = self.date.read(cx).date().start()?;
+        if self.options.all_day {
+            let mailbox_zone = self.state.read(cx).own_time_zone.as_deref();
+            return all_day_window(date, mailbox_zone, &Local);
+        }
+        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+        match self.zone {
+            Some(picked) => form_window(date, start, end, &picked.zone),
+            None => form_window(date, start, end, &Local),
         }
     }
 
-    fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
-        self.repeat = repeat;
+    /// The typed times stay and mean another moment, as in Teams.
+    fn set_zone(&mut self, zone: Option<TimeZoneChoice>, cx: &mut Context<Self>) {
+        self.zone = zone;
+        self.scheduler
+            .update(cx, |scheduler, cx| scheduler.set_zone(zone, cx));
+        self.check_rooms(cx);
         cx.notify();
     }
 
-    fn set_show_as(&mut self, show_as: ShowAs, cx: &mut Context<Self>) {
-        self.show_as = show_as;
+    /// Tells the room field the time and the number of people the form has now.
+    fn check_rooms(&self, cx: &mut Context<Self>) {
+        let window = self.room_window(cx);
+        let required = invitees(self.people.read(cx));
+        let optional = only_optional(invitees(self.optional.read(cx)), &required);
+        let people = required.len() + optional.len() + 1;
+        self.room.update(cx, |room, cx| {
+            room.set_people(people, cx);
+            room.set_window(window, cx);
+        });
+        let owners = self.lane_owners(cx);
+        self.scheduler
+            .update(cx, |scheduler, cx| scheduler.set_owners(owners, cx));
+    }
+
+    /// Everybody whose day the Scheduler shows, the user first.
+    fn lane_owners(&self, cx: &App) -> Vec<LaneOwner> {
+        let required = invitees(self.people.read(cx));
+        let optional = only_optional(invitees(self.optional.read(cx)), &required);
+        let me = Invitee {
+            user_id: String::new(),
+            name: tr("common.you"),
+            mail: Some(self.state.read(cx).own_email.clone()),
+        };
+        let rooms = self.room.read(cx).picked().iter().map(|room| Invitee {
+            user_id: String::new(),
+            name: room.name.clone(),
+            mail: Some(room.address.clone()),
+        });
+        let lane = |kind| move |invitee| LaneOwner { kind, invitee };
+        std::iter::once(me)
+            .chain(required)
+            .map(lane(LaneKind::Required))
+            .chain(optional.into_iter().map(lane(LaneKind::Optional)))
+            .chain(rooms.map(lane(LaneKind::Room)))
+            .collect()
+    }
+
+    fn set_scheduler_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.scheduler_open = open;
+        self.scheduler
+            .update(cx, |scheduler, cx| scheduler.set_as_day(!open, cx));
         cx.notify();
+    }
+
+    fn set_print_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = open.then(|| self.print_error(cx)).flatten();
+        self.print_open = open && self.error.is_none();
+        // The focused field is not on the screen any more, and keys would go nowhere.
+        if self.print_open {
+            self.print_focus.focus(window, cx);
+        } else if !open {
+            self.title.update(cx, |title, cx| title.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Why the form cannot be printed, for the same reasons it could not be saved.
+    fn print_error(&self, cx: &App) -> Option<String> {
+        let date = self.date.read(cx).date().start();
+        if date.is_none() {
+            return Some(tr("calls.meeting.err_date"));
+        }
+        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+        // In the night the clocks go back a meeting may end at an earlier time than it starts.
+        let untouched = self.edit.as_ref().is_some_and(|edit| {
+            let minutes = |time: NaiveTime| (time.hour(), time.minute());
+            date == edit.original.date
+                && minutes(start) == minutes(edit.original.start)
+                && minutes(end) == minutes(edit.original.end)
+        });
+        let backwards = !self.options.all_day && !untouched && end <= start;
+        backwards.then(|| tr("calls.meeting.err_order"))
+    }
+
+    /// What the form has now, `None` without a date.
+    fn printed(&self, cx: &App) -> Option<MeetingPrint> {
+        let date = self.date.read(cx).date().start()?;
+        let title = self.title.read(cx).value().trim().to_owned();
+        let room = self.room.read(cx);
+        let names = |people: Vec<Invitee>| people.into_iter().map(|person| person.name).collect();
+        let required = invitees(self.people.read(cx));
+        let optional = only_optional(invitees(self.optional.read(cx)), &required);
+        Some(MeetingPrint {
+            title: match title.is_empty() {
+                true => tr("calendar.peek.no_title"),
+                false => title,
+            },
+            places: (room.picked().iter().map(|room| room.name.clone()))
+                .chain(room.typed_location(cx))
+                .collect(),
+            start: date.and_time(self.start.read(cx).time()),
+            end: date.and_time(self.end.read(cx).time()),
+            all_day: self.options.all_day,
+            zone: self.zone,
+            show_as: self.show_as(),
+            required: names(required),
+            optional: names(optional),
+        })
+    }
+
+    fn print(&mut self, cx: &mut Context<Self>) {
+        let Some(printed) = self.printed(cx) else {
+            return;
+        };
+        self.error = None;
+        let rows = printed.rows(self.print_all_people);
+        let served = app_base::print_page::serve(&printed.title, &rows);
+        cx.spawn(async move |this, cx| {
+            let served = served.await;
+            this.update(cx, |form, cx| match served {
+                Ok(Ok(url)) => {
+                    let store = form.state.read(cx).store.clone();
+                    external_browser::open_url(cx, &store, &url);
+                }
+                _ => {
+                    form.error = Some(tr("calls.meeting.print_failed"));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn print_view(&self, printed: &MeetingPrint, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .track_focus(&self.print_focus)
+            .gap(px(FIELD_GAP))
+            .child(printed.preview(self.print_all_people))
+            .when(printed.has_more_people(), |view| {
+                view.child(
+                    div().debug_selector(|| PRINT_ALL_TAG.into()).child(
+                        Checkbox::new("meeting-print-all")
+                            .label(tr("calls.meeting.print_all_people"))
+                            .checked(self.print_all_people)
+                            .on_click(cx.listener(|form, checked: &bool, _, cx| {
+                                form.print_all_people = *checked;
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+            .children(self.error_line())
+    }
+
+    fn error_line(&self) -> Option<Div> {
+        self.error.clone().map(|error| {
+            div()
+                .text_size(px(LABEL_SIZE))
+                .text_color(theme::red_soft())
+                .child(error)
+        })
+    }
+
+    /// Whether the own day has room beside the form. A whole day has no time to show there.
+    fn shows_day(&self, window: &Window) -> bool {
+        let wanted = DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH + 2. * DIALOG_MARGIN;
+        !self.options.all_day && f32::from(window.viewport_size().width) >= wanted
+    }
+
+    fn edits_an_occurrence(&self) -> bool {
+        self.edit.as_ref().is_some_and(|edit| edit.occurrence)
+    }
+
+    fn set_show_as(&mut self, show_as: ShowAs, cx: &mut Context<Self>) {
+        self.show_as = Some(show_as);
+        cx.notify();
+    }
+
+    /// An all-day event shows the time as free unless the user picks something else, like Teams.
+    fn show_as(&self) -> ShowAs {
+        self.show_as.unwrap_or(match self.options.all_day {
+            true => ShowAs::Free,
+            false => ShowAs::Busy,
+        })
+    }
+
+    fn set_all_day(&mut self, all_day: bool, cx: &mut Context<Self>) {
+        self.options.all_day = all_day;
+        self.series
+            .update(cx, |series, cx| series.set_all_day(all_day, cx));
+        self.check_rooms(cx);
+        cx.notify();
+    }
+
+    fn set_reminder(&mut self, reminder: EventReminder, cx: &mut Context<Self>) {
+        self.options.reminder = Some(reminder);
+        cx.notify();
+    }
+
+    fn toggle_category(&mut self, name: &str, cx: &mut Context<Self>) {
+        let categories = &mut self.options.categories;
+        match categories.iter().position(|picked| picked == name) {
+            Some(index) => {
+                categories.remove(index);
+            }
+            None => categories.push(name.to_owned()),
+        }
+        cx.notify();
+    }
+
+    fn show_optional(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.optional_shown = true;
+        self.optional
+            .update(cx, |people, cx| people.focus_query(window, cx));
+        cx.notify();
+    }
+
+    /// The categories to choose from, none when no calendar would keep them.
+    fn categories(&self, cx: &App) -> Vec<graph::OutlookCategory> {
+        match self.saves_to_outlook {
+            true => self.state.read(cx).outlook_categories.clone(),
+            false => Vec::new(),
+        }
+    }
+
+    /// Whether saving sends an invitation to anybody. Teams then says Send, otherwise Save.
+    fn invites(&self, cx: &App) -> bool {
+        !(self.people.read(cx).chips().is_empty()
+            && self.optional.read(cx).chips().is_empty()
+            && self.room.read(cx).picked().is_empty())
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sending {
             return;
         }
-        let people = self
-            .people
-            .read(cx)
-            .chips()
-            .iter()
-            .map(|pick| Invitee {
-                user_id: pick.user_id.clone(),
-                name: pick.name.clone(),
-                mail: pick.mail.clone(),
-            })
-            .collect();
         let values = FormValues {
             subject: self.title.read(cx).value().to_string(),
             date: self.date.read(cx).date().start(),
             start: self.start.read(cx).time(),
             end: self.end.read(cx).time(),
-            repeat: self.repeat,
+            repeat: self.series.read(cx).repeat(),
             details: self.details.read(cx).value().to_string(),
-            show_as: self.show_as,
-            people,
+            show_as: self.show_as(),
+            people: invitees(self.people.read(cx)),
+            optional_people: invitees(self.optional.read(cx)),
+            rooms: self.room.read(cx).picked().to_vec(),
+            location: self.room.read(cx).typed_location(cx),
+            options: EventOptions {
+                repeat_until: self.series.read(cx).until(cx),
+                picked_zone: self.zone.map(|picked| picked.zone.name().to_owned()),
+                ..self.options.clone()
+            },
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
-        let draft = match draft_from_form(values, &Local, time_zone_name) {
+        let draft = match &self.edit {
+            Some(edit) => edit.draft_from_form(values, &Local, time_zone_name),
+            // A day has no zone.
+            None => match self.zone.filter(|_| !self.options.all_day) {
+                Some(picked) => draft_from_form(values, &picked.zone, Some(picked.name.to_owned())),
+                None => draft_from_form(values, &Local, time_zone_name),
+            },
+        };
+        let draft = match draft {
             Ok(draft) => draft,
             Err(message) => {
                 self.error = Some(message);
@@ -141,9 +498,11 @@ impl MeetingForm {
         };
         self.error = None;
         self.sending = true;
-        let created = self
-            .state
-            .update(cx, |state, cx| state.create_meeting(draft, cx));
+        let edit = self.edit.clone();
+        let created = self.state.update(cx, |state, cx| match edit {
+            Some(edit) => state.update_meeting(edit, draft, cx),
+            None => state.create_meeting(draft, cx),
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let outcome = created
@@ -163,7 +522,50 @@ impl MeetingForm {
     }
 }
 
-fn show_as_label(show_as: ShowAs) -> String {
+fn invitees(field: &NewChatDraft) -> Vec<Invitee> {
+    field
+        .chips()
+        .iter()
+        .map(|pick| Invitee {
+            user_id: pick.user_id.clone(),
+            name: pick.name.clone(),
+            mail: pick.mail.clone(),
+        })
+        .collect()
+}
+
+fn reminder_label(reminder: EventReminder) -> String {
+    let minutes = match reminder {
+        EventReminder::Off => return tr("calls.meeting.reminder_off"),
+        EventReminder::MinutesBefore(0) => return tr("calls.meeting.reminder_at_start"),
+        EventReminder::MinutesBefore(minutes) => minutes,
+    };
+    let (key, count) = if minutes % (7 * DAY) == 0 {
+        ("calls.meeting.week_before", minutes / (7 * DAY))
+    } else if minutes % DAY == 0 {
+        ("calendar.peek.day_before", minutes / DAY)
+    } else if minutes == HOUR {
+        ("calendar.peek.hour_before", 1)
+    } else if minutes % HOUR == 0 {
+        ("calendar.peek.hours_before", minutes / HOUR)
+    } else {
+        ("calendar.peek.minutes_before", minutes)
+    };
+    tr_with(key, &[("count", count.to_string().as_str())])
+}
+
+fn category_row(name: &str, preset: Option<u8>) -> Div {
+    let color = preset
+        .and_then(theme::category_color)
+        .unwrap_or_else(theme::text_muted);
+    h_flex()
+        .gap(px(8.))
+        .items_center()
+        .child(div().size(px(CATEGORY_DOT)).rounded_full().bg(color))
+        .child(name.to_owned())
+}
+
+pub fn show_as_label(show_as: ShowAs) -> String {
     tr(match show_as {
         ShowAs::Free => "calls.meeting.show_as_free",
         ShowAs::WorkingElsewhere => "calls.meeting.show_as_working_elsewhere",
@@ -185,39 +587,27 @@ pub fn labeled(label: &str, field: impl IntoElement) -> Div {
         .child(field)
 }
 
-fn repeat_label(repeat: Repeat) -> String {
-    tr(match repeat {
-        Repeat::Never => "calls.meeting.repeat_never",
-        Repeat::Daily => "calls.meeting.repeat_daily",
-        Repeat::Weekdays => "calls.meeting.repeat_weekdays",
-        Repeat::Weekly => "calls.meeting.repeat_weekly",
-    })
-}
-
 impl Render for MeetingForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let repeat_form = cx.entity();
-        let show_as_form = repeat_form.clone();
-        let current_repeat = self.repeat;
-        let repeat_button = Button::new("meeting-repeat")
-            .outline()
-            .w(px(OPTION_WIDTH))
-            .label(repeat_label(current_repeat))
-            .icon(IconName::ChevronDown)
-            .dropdown_menu(move |menu, _, _| {
-                Repeat::ALL.into_iter().fold(menu, |menu, repeat| {
-                    let form = repeat_form.clone();
-                    menu.item(
-                        PopupMenuItem::new(repeat_label(repeat))
-                            .checked(repeat == current_repeat)
-                            .on_click(move |_, _, cx| {
-                                form.update(cx, |form, cx| form.set_repeat(repeat, cx))
-                            }),
-                    )
-                })
-            })
-            .listbox();
-        let current_show_as = self.show_as;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.print_open
+            && let Some(printed) = self.printed(cx)
+        {
+            return self.print_view(&printed, cx);
+        }
+        if self.scheduler_open {
+            let scheduler = self.scheduler.clone();
+            return v_flex().gap(px(FIELD_GAP)).child(scheduler).child(
+                h_flex().child(
+                    Button::new("meeting-scheduler-back")
+                        .debug_selector(|| SCHEDULER_TAG.into())
+                        .icon(IconName::ArrowLeft)
+                        .label(tr("calls.meeting.back_to_form"))
+                        .on_click(cx.listener(|form, _, _, cx| form.set_scheduler_open(false, cx))),
+                ),
+            );
+        }
+        let show_as_form = cx.entity();
+        let current_show_as = self.show_as();
         let show_as_button = Button::new("meeting-show-as")
             .outline()
             .w(px(OPTION_WIDTH))
@@ -236,7 +626,152 @@ impl Render for MeetingForm {
                 })
             })
             .listbox();
-        v_flex()
+        let form = cx.entity();
+        let reminder_form = form.clone();
+        let current_reminder = self.options.reminder.unwrap_or(DEFAULT_REMINDER);
+        let reminder_button = Button::new("meeting-reminder")
+            .outline()
+            .w(px(OPTION_WIDTH))
+            .label(reminder_label(current_reminder))
+            .icon(IconName::ChevronDown)
+            .dropdown_menu(move |menu, _, _| {
+                std::iter::once(EventReminder::Off)
+                    .chain(REMINDER_MINUTES.map(EventReminder::MinutesBefore))
+                    .fold(menu, |menu, reminder| {
+                        let form = reminder_form.clone();
+                        menu.item(
+                            PopupMenuItem::new(reminder_label(reminder))
+                                .checked(current_reminder == reminder)
+                                .on_click(move |_, _, cx| {
+                                    form.update(cx, |form, cx| form.set_reminder(reminder, cx))
+                                }),
+                        )
+                    })
+            })
+            .listbox();
+        let categories = self.categories(cx);
+        let picked = self.options.categories.clone();
+        let category_button = (!categories.is_empty()).then(|| {
+            let category_form = form.clone();
+            Button::new("meeting-category")
+                .outline()
+                .w(px(OPTION_WIDTH))
+                .label(if picked.is_empty() {
+                    tr("calls.meeting.category_none")
+                } else {
+                    picked.join(", ")
+                })
+                .icon(IconName::ChevronDown)
+                .dropdown_menu(move |menu, _, _| {
+                    let menu = menu.max_h(px(CATEGORY_MENU_HEIGHT)).scrollable(true);
+                    categories.iter().fold(menu, |menu, category| {
+                        let form = category_form.clone();
+                        let (name, preset) = (category.name.clone(), category.preset);
+                        let row_name = name.clone();
+                        menu.item(
+                            PopupMenuItem::element(move |_, _| category_row(&row_name, preset))
+                                .checked(picked.contains(&name))
+                                .on_click(move |_, _, cx| {
+                                    form.update(cx, |form, cx| form.toggle_category(&name, cx))
+                                }),
+                        )
+                    })
+                })
+                .listbox()
+        });
+        let picked_zone = self.zone;
+        let computer_label = computer_zone_label();
+        let zone_form = form.clone();
+        let zone_button = Button::new("meeting-time-zone")
+            .debug_selector(|| TIME_ZONE_TAG.into())
+            .ghost()
+            .small()
+            .icon(IconName::Globe)
+            .label(
+                picked_zone
+                    .map(|picked| picked.label())
+                    .or_else(|| computer_label.clone())
+                    .unwrap_or_else(|| tr("calls.meeting.time_zone")),
+            )
+            .tooltip(tr("calls.meeting.time_zone"))
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu.max_h(px(CATEGORY_MENU_HEIGHT)).scrollable(true);
+                let choices = time_zone_choices();
+                let listed = |label: &String| choices.iter().any(|choice| choice.label() == *label);
+                let own = computer_label.clone().filter(|label| !listed(label));
+                let menu = own.into_iter().fold(menu, |menu, label| {
+                    let form = zone_form.clone();
+                    let item = PopupMenuItem::new(label).checked(picked_zone.is_none());
+                    menu.item(item.on_click(move |_, _, cx| {
+                        form.update(cx, |form, cx| form.set_zone(None, cx))
+                    }))
+                });
+                choices.into_iter().fold(menu, |menu, choice| {
+                    let form = zone_form.clone();
+                    let label = choice.label();
+                    let is_computer = computer_label.as_ref() == Some(&label);
+                    let shown = picked_zone.map_or(is_computer, |picked| picked == choice);
+                    menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(shown)
+                            .on_click(move |_, _, cx| {
+                                let zone = (!is_computer).then_some(choice);
+                                form.update(cx, |form, cx| form.set_zone(zone, cx))
+                            }),
+                    )
+                })
+            });
+        let editing = self.edit.is_some();
+        let all_day = self.options.all_day;
+        let all_day_form = form.clone();
+        let all_day_switch = Switch::new("meeting-all-day")
+            .checked(all_day)
+            .label(tr("calendar.peek.all_day"))
+            .on_click(move |checked, _, cx| {
+                let checked = *checked;
+                all_day_form.update(cx, |form, cx| form.set_all_day(checked, cx))
+            });
+        let recurring = self.series.read(cx).repeat() != Repeat::Never;
+        let recurring_series = self.series.clone();
+        let recurring_switch = Switch::new("meeting-recurring")
+            .checked(recurring)
+            .label(tr("calls.meeting.recurring"))
+            .on_click(move |checked, window, cx| {
+                let checked = *checked;
+                recurring_series.update(cx, |series, cx| series.set_recurring(checked, window, cx))
+            });
+        let private_form = form.clone();
+        let private_switch = Switch::new("meeting-private")
+            .checked(self.options.private)
+            .label(tr("calls.meeting.private"))
+            .on_click(move |checked, _, cx| {
+                let checked = *checked;
+                private_form.update(cx, |form, cx| {
+                    form.options.private = checked;
+                    cx.notify();
+                })
+            });
+        let teams_switch = Switch::new("meeting-teams")
+            .checked(self.options.teams_meeting)
+            .label(tr("calendar.peek.teams_meeting"))
+            .on_click(move |checked, _, cx| {
+                let checked = *checked;
+                form.update(cx, |form, cx| {
+                    form.options.teams_meeting = checked;
+                    cx.notify();
+                })
+            });
+        let people_field = |people: &Entity<NewChatDraft>| {
+            div()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme::border())
+                .child(people.clone())
+        };
+        let day = self.shows_day(window).then(|| self.scheduler.clone());
+        let fields = v_flex()
+            .flex_1()
+            .min_w_0()
             .debug_selector(|| "new-meeting".into())
             .gap(px(FIELD_GAP))
             .child(labeled(
@@ -245,13 +780,28 @@ impl Render for MeetingForm {
             ))
             .child(labeled(
                 &tr("calls.meeting.people"),
-                div()
-                    .debug_selector(|| "new-meeting/people".into())
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(theme::border())
-                    .child(self.people.clone()),
+                people_field(&self.people).debug_selector(|| "new-meeting/people".into()),
             ))
+            .child(if self.optional_shown {
+                labeled(
+                    &tr("calls.meeting.optional_people"),
+                    people_field(&self.optional)
+                        .debug_selector(|| "new-meeting/optional-people".into()),
+                )
+            } else {
+                h_flex().child(
+                    div().debug_selector(|| ADD_OPTIONAL_TAG.into()).child(
+                        Button::new("meeting-add-optional")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Plus)
+                            .label(tr("calls.meeting.add_optional"))
+                            .on_click(
+                                cx.listener(|form, _, window, cx| form.show_optional(window, cx)),
+                            ),
+                    ),
+                )
+            })
             .child(
                 h_flex()
                     .debug_selector(|| "new-meeting/when".into())
@@ -261,44 +811,96 @@ impl Render for MeetingForm {
                         &tr("calls.meeting.date"),
                         DatePicker::new(&self.date).cleanable(false),
                     )))
-                    .child(div().w(px(TIME_FIELD_WIDTH)).child(labeled(
-                        &tr("calls.meeting.start"),
-                        TimeField::new(&self.start),
-                    )))
-                    .child(
-                        div()
-                            .w(px(TIME_FIELD_WIDTH))
-                            .child(labeled(&tr("calls.meeting.end"), TimeField::new(&self.end))),
-                    ),
+                    .when(!all_day, |row| {
+                        row.child(div().w(px(TIME_FIELD_WIDTH)).child(labeled(
+                            &tr("calls.meeting.start"),
+                            TimeField::new(&self.start),
+                        )))
+                        .child(
+                            div().w(px(TIME_FIELD_WIDTH)).child(labeled(
+                                &tr("calls.meeting.end"),
+                                TimeField::new(&self.end),
+                            )),
+                        )
+                    })
+                    // An edit keeps the kind of meeting: with times, online or not, private or not.
+                    .when(!editing, |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| ALL_DAY_TAG.into())
+                                .pb(px(6.))
+                                .child(all_day_switch),
+                        )
+                    }),
             )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .items_center()
+                    .when(!self.edits_an_occurrence(), |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| RECURRING_TAG.into())
+                                .child(recurring_switch),
+                        )
+                    })
+                    .when(!all_day, |row| {
+                        row.child(
+                            Button::new("meeting-scheduler")
+                                .debug_selector(|| SCHEDULER_TAG.into())
+                                .ghost()
+                                .small()
+                                .icon(IconName::CalendarClock)
+                                .label(tr("calls.meeting.scheduler"))
+                                .on_click(
+                                    cx.listener(|form, _, _, cx| form.set_scheduler_open(true, cx)),
+                                ),
+                        )
+                        // An edit keeps the zone of the meeting.
+                        .when(!editing, |row| row.child(zone_button))
+                    }),
+            )
+            .when(recurring, |form| form.child(self.series.clone()))
+            .child(labeled(
+                &tr("calls.meeting.location"),
+                div()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme::border())
+                    .child(self.room.clone()),
+            ))
             .child(
                 h_flex()
                     .debug_selector(|| "new-meeting/options".into())
                     .gap(px(8.))
-                    .child(labeled(&tr("calls.meeting.repeat"), repeat_button))
-                    .child(labeled(&tr("calls.meeting.show_as"), show_as_button)),
+                    .child(labeled(&tr("calls.meeting.show_as"), show_as_button))
+                    .child(labeled(&tr("calls.meeting.reminder"), reminder_button)),
             )
+            .children(category_button.map(|button| {
+                labeled(&tr("calls.meeting.category"), button)
+                    .debug_selector(|| CATEGORY_TAG.into())
+            }))
             .child(labeled(
                 &tr("calls.meeting.details"),
                 Textarea::new(&self.details),
             ))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .items_center()
-                    .text_size(px(LABEL_SIZE))
-                    .text_color(theme::text_muted())
-                    .child(icon(IconName::Video, 14., theme::text_muted()))
-                    .child(tr("calls.meeting.teams_link_added")),
-            )
-            .when_some(self.error.clone(), |form, error| {
+            .when(!editing, |form| {
                 form.child(
-                    div()
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(error),
+                    h_flex()
+                        .debug_selector(|| "new-meeting/switches".into())
+                        .gap(px(24.))
+                        .items_center()
+                        .child(teams_switch)
+                        .child(private_switch),
                 )
             })
+            .children(self.error_line());
+        h_flex()
+            .items_start()
+            .gap(px(DAY_GAP))
+            .child(fields)
+            .children(day)
     }
 }
 
@@ -316,7 +918,85 @@ pub fn open_new_meeting_at(
     cx: &mut App,
 ) {
     let when = (date.and_time(start), date.and_time(end));
-    open_meeting_form(state, Vec::new(), Some(when), window, cx);
+    open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
+}
+
+/// The people of an existing meeting are known by address only. As typed addresses they keep it
+/// when a search in the field does not find them.
+fn picks(invitees: &[Invitee]) -> Vec<Pick> {
+    invitees
+        .iter()
+        .map(|invitee| Pick {
+            user_id: invitee
+                .mail
+                .as_deref()
+                .and_then(email_pick)
+                .map_or_else(|| invitee.user_id.clone(), |typed| typed.user_id),
+            name: invitee.name.clone(),
+            mail: invitee.mail.clone(),
+            aliases: Vec::new(),
+            organization: None,
+        })
+        .collect()
+}
+
+pub fn open_edit_meeting(
+    state: Entity<AppState>,
+    event: &CalendarEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let edit = edit_for(event, &Local);
+    let values = edit.original.clone();
+    let date = values
+        .date
+        .unwrap_or_else(|| edit.original_start.with_timezone(&Local).date_naive());
+    let when = (date.and_time(values.start), date.and_time(values.end));
+    let people = picks(&values.people);
+    open_meeting_form(state, people, Some(when), Some(edit), window, cx);
+}
+
+/// What Duplicate takes over from a meeting into the form.
+pub struct MeetingCopy {
+    pub title: String,
+    pub people: Vec<Pick>,
+    pub optional_people: Vec<Pick>,
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+    pub all_day: bool,
+    pub show_as: ShowAs,
+    pub details: String,
+}
+
+/// New meeting filled in like `copy`. Nothing is saved before Send.
+pub fn open_meeting_copy(
+    state: Entity<AppState>,
+    copy: MeetingCopy,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = open_meeting_form(
+        state,
+        copy.people,
+        Some((copy.start, copy.end)),
+        None,
+        window,
+        cx,
+    );
+    form.update(cx, |form, cx| {
+        form.title
+            .update(cx, |title, cx| title.set_value(copy.title, window, cx));
+        form.details.update(cx, |details, cx| {
+            details.set_value(copy.details, window, cx)
+        });
+        form.set_show_as(copy.show_as, cx);
+        form.set_all_day(copy.all_day, cx);
+        if !copy.optional_people.is_empty() {
+            form.optional_shown = true;
+            form.optional
+                .update(cx, |people, cx| people.set_chips(copy.optional_people, cx));
+        }
+    });
 }
 
 pub fn open_new_meeting_with(
@@ -325,52 +1005,534 @@ pub fn open_new_meeting_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    open_meeting_form(state, people, None, window, cx);
+    open_meeting_form(state, people, None, None, window, cx);
 }
 
 fn open_meeting_form(
     state: Entity<AppState>,
     people: Vec<Pick>,
     when: Option<(NaiveDateTime, NaiveDateTime)>,
+    edit: Option<MeetingEdit>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<MeetingForm> {
     // A card still waiting from Activity must not pop up over the new meeting.
     state.update(cx, |state, cx| state.drop_calendar_event_peek_target(cx));
-    let form = cx.new(|cx| MeetingForm::new(state, when, window, cx));
+    let editing = edit.is_some();
+    let form = cx.new(|cx| {
+        let mut form = MeetingForm::new(state, when, window, cx);
+        if let Some(edit) = edit {
+            let values = &edit.original;
+            form.title.update(cx, |input, cx| {
+                input.set_value(values.subject.clone(), window, cx)
+            });
+            form.details.update(cx, |input, cx| {
+                input.set_value(values.details.clone(), window, cx)
+            });
+            form.show_as = Some(values.show_as);
+            form.options = values.options.clone();
+            let place = values.location.clone().unwrap_or_default();
+            form.room
+                .update(cx, |room, cx| room.set_location(place, window, cx));
+            let optional = picks(&values.optional_people);
+            if !optional.is_empty() {
+                form.optional_shown = true;
+                form.optional
+                    .update(cx, |people, cx| people.set_chips(optional, cx));
+            }
+            let (start, end) = (edit.original_start, edit.original_end);
+            form.scheduler
+                .update(cx, |scheduler, _| scheduler.set_edited(start, end));
+            form.edit = Some(edit);
+        }
+        form
+    });
     if !people.is_empty() {
         let draft = form.read(cx).people.clone();
         draft.update(cx, |draft, cx| draft.set_chips(people, cx));
     }
     let first_field = form.read(cx).title.clone();
-    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+    let opened = form.clone();
+    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
+        // Closing would not stop the update, and its error would have no place to show.
+        let updating = sending && editing;
+        let had_people = form.read(cx).edit.as_ref().is_some_and(|edit| {
+            !(edit.original.people.is_empty() && edit.original.optional_people.is_empty())
+        });
+        let has_people = had_people || form.read(cx).invites(cx);
+        let send_label = match (sending, editing, has_people) {
+            (true, _, _) => tr("common.sending"),
+            (false, true, true) => tr("calls.meeting.send_update"),
+            (false, _, false) => tr("common.save"),
+            (false, false, true) => tr("common.send"),
+        };
+        let print_open = form.read(cx).print_open;
+        let open_print = {
+            let form = form.clone();
+            move |open| {
+                let form = form.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    form.update(cx, |form, cx| form.set_print_open(open, window, cx))
+                }
+            }
+        };
+        let print_form = form.clone();
+        let print_footer = DialogFooter::new()
+            .child(
+                Button::new("meeting-print-back")
+                    .label(tr("calls.meeting.back_to_form"))
+                    .on_click(open_print(false)),
+            )
+            .child(
+                Button::new("meeting-print-now")
+                    .primary()
+                    .icon(IconName::Printer)
+                    .label(tr("calls.meeting.print"))
+                    .on_click(move |_, _, cx| print_form.update(cx, |form, cx| form.print(cx))),
+            );
         let footer = DialogFooter::new()
+            .when(!form.read(cx).scheduler_open, |footer| {
+                footer.child(
+                    Button::new("meeting-print")
+                        .debug_selector(|| PRINT_TAG.into())
+                        .ghost()
+                        .icon(IconName::Printer)
+                        .label(tr("calls.meeting.print"))
+                        .disabled(sending)
+                        .on_click(open_print(true)),
+                )
+            })
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(updating)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 Button::new("meeting-send")
+                    .debug_selector(|| NEW_MEETING_SEND_TAG.into())
                     .primary()
-                    .label(if sending {
-                        tr("common.sending")
-                    } else {
-                        tr("common.send")
-                    })
+                    .label(send_label)
                     .on_click(move |_, window, cx| {
                         submit_form.update(cx, |form, cx| form.submit(window, cx));
                     }),
             );
         dialog
-            .title(tr("calls.meeting.new_title"))
-            .w(px(DIALOG_WIDTH))
+            .title(if print_open {
+                tr("calls.meeting.print")
+            } else if editing {
+                tr("calls.meeting.edit_title")
+            } else {
+                tr("calls.meeting.new_title")
+            })
+            .w(px(if form.read(cx).scheduler_open {
+                SCHEDULER_WIDTH
+            } else if !print_open && form.read(cx).shows_day(window) {
+                DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH
+            } else {
+                DIALOG_WIDTH
+            }))
+            .keyboard(!updating)
+            .overlay_closable(!updating)
+            .close_button(!updating)
+            .when(print_open, |dialog| {
+                // The preview is a step of the form: leaving it must not drop what was typed.
+                let form = form.clone();
+                let print_form = form.clone();
+                let dialog = dialog.on_ok(move |_, _, cx| {
+                    print_form.update(cx, |form, cx| form.print(cx));
+                    false
+                });
+                dialog.on_cancel(move |_, window, cx| {
+                    form.update(cx, |form, cx| form.set_print_open(false, window, cx));
+                    false
+                })
+            })
             .child(form.clone())
-            .footer(footer)
+            .footer(if print_open { print_footer } else { footer })
     });
     window.defer(cx, move |window, cx| {
         first_field.update(cx, |input, cx| input.focus(window, cx));
     });
+    opened
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chatsvc::{EventReminder, Repeat, ShowAs};
+    use gpui_kit::{
+        AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions,
+    };
+    use store::Store;
+
+    use super::{
+        ADD_OPTIONAL_TAG, ALL_DAY_TAG, CATEGORY_TAG, MeetingForm, Pick, RECURRING_TAG,
+        REMINDER_MINUTES, SCHEDULER_TAG, reminder_label,
+    };
+    use crate::app_state::{AppState, Mode};
+    use crate::views::series_field::{SERIES_SUMMARY_TAG, series_day_selector};
+
+    fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<MeetingForm>) {
+        open_at((12, 0), (12, 30), cx)
+    }
+
+    fn open_at(
+        start: (u32, u32),
+        end: (u32, u32),
+        cx: &mut TestAppContext,
+    ) -> (VisualTestContext, Entity<MeetingForm>) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let when = (
+            date.and_hms_opt(start.0, start.1, 0).unwrap(),
+            date.and_hms_opt(end.0, end.1, 0).unwrap(),
+        );
+        let (handle, form) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| MeetingForm::new(app, Some(when), window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        (VisualTestContext::from_window(handle, cx), form)
+    }
+
+    fn click(visual: &mut VisualTestContext, tag: &'static str) {
+        let bounds = visual.debug_bounds(tag).expect(tag);
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+    }
+
+    #[test]
+    fn the_reminder_menu_reads_like_teams() {
+        let labels: Vec<String> = REMINDER_MINUTES
+            .map(|minutes| reminder_label(EventReminder::MinutesBefore(minutes)))
+            .into();
+        assert_eq!(
+            labels,
+            [
+                "At time of event",
+                "5 minutes before",
+                "15 minutes before",
+                "30 minutes before",
+                "1 hour before",
+                "2 hours before",
+                "12 hours before",
+                "1 day before",
+                "1 week before",
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_scheduler_moves_the_time_of_the_form(cx: &mut TestAppContext) {
+        use crate::views::scheduler::{SCHEDULER_BLOCK_TAG, SCHEDULER_NEXT_TAG};
+        let (mut visual, form) = open(cx);
+        let times = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let time = |field: &Entity<_>| {
+                    let field: &super::TimeFieldState = field.read(cx);
+                    field.time().format("%H:%M").to_string()
+                };
+                (time(&form.start), time(&form.end))
+            })
+        };
+        click(&mut visual, SCHEDULER_TAG);
+        let block = visual.debug_bounds(SCHEDULER_BLOCK_TAG).expect("block");
+        visual.simulate_mouse_down(
+            block.center(),
+            gpui_kit::MouseButton::Left,
+            Modifiers::default(),
+        );
+        let later = block.center() + gpui_kit::point(gpui_kit::px(56.), gpui_kit::px(0.));
+        visual.simulate_mouse_move(later, gpui_kit::MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(later, gpui_kit::MouseButton::Left, Modifiers::default());
+        assert_eq!(times(&visual), ("13:00".to_owned(), "13:30".to_owned()));
+
+        assert!(visual.debug_bounds(SCHEDULER_NEXT_TAG).is_some());
+        click(&mut visual, SCHEDULER_TAG);
+        assert!(visual.debug_bounds(SCHEDULER_BLOCK_TAG).is_none(), "back");
+    }
+
+    #[gpui_kit::test]
+    fn the_day_beside_the_form_moves_the_meeting(cx: &mut TestAppContext) {
+        use crate::views::scheduler::{DAY_BLOCK_TAG, DAY_VIEW_TAG};
+        use gpui_kit::{MouseButton, point, px, size};
+        let (mut visual, form) = open(cx);
+        visual.simulate_resize(size(px(1200.), px(900.)));
+        let block = visual.debug_bounds(DAY_BLOCK_TAG).expect("block");
+        let later = block.center() + point(px(0.), px(44.));
+        visual.simulate_mouse_down(block.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(later, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(later, MouseButton::Left, Modifiers::default());
+        let start = form.read_with(&visual, |form, cx| form.start.read(cx).time());
+        assert_eq!(start.format("%H:%M").to_string(), "13:00");
+
+        visual.simulate_resize(size(px(700.), px(900.)));
+        assert!(visual.debug_bounds(DAY_VIEW_TAG).is_none(), "no room");
+        visual.simulate_resize(size(px(1200.), px(900.)));
+        assert!(visual.debug_bounds(DAY_VIEW_TAG).is_some());
+        click(&mut visual, ALL_DAY_TAG);
+        assert!(visual.debug_bounds(DAY_VIEW_TAG).is_none(), "all day");
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_a_block_to_midnight_keeps_its_times(cx: &mut TestAppContext) {
+        use crate::views::scheduler::DAY_BLOCK_TAG;
+        use gpui_kit::{point, px, size};
+        for minute in [30, 45, 50] {
+            let (mut visual, form) = open_at((23, minute), (23, 59), cx);
+            visual.simulate_resize(size(px(1200.), px(900.)));
+            let block = visual.debug_bounds(DAY_BLOCK_TAG).expect("block");
+            let bottom = point(block.center().x, block.bottom() - px(1.));
+            for place in [bottom, block.center()] {
+                visual.simulate_click(place, Modifiers::default());
+                let times = form.read_with(&visual, |form, cx| {
+                    [&form.start, &form.end].map(|field| field.read(cx).time().to_string())
+                });
+                assert_eq!(times, [format!("23:{minute}:00"), "23:59:00".to_owned()]);
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn taking_the_first_weekday_off_checks_the_rooms_for_the_new_date(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        click(&mut visual, RECURRING_TAG);
+        let day = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let (start, _) = form.room.read(cx).checked_window().expect("a time");
+                start.with_timezone(&chrono::Local).date_naive()
+            })
+        };
+        assert_eq!(day(&visual).to_string(), "2026-12-23");
+        for weekday in [chrono::Weekday::Fri, chrono::Weekday::Wed] {
+            let tag: &'static str = Box::leak(series_day_selector(weekday).into_boxed_str());
+            click(&mut visual, tag);
+        }
+        assert_eq!(day(&visual).to_string(), "2026-12-25");
+    }
+
+    #[gpui_kit::test]
+    fn recurring_switches_the_series_on_and_off(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let series = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let series = form.series.read(cx);
+                (series.repeat(), series.until(cx).map(|day| day.to_string()))
+            })
+        };
+        assert!(visual.debug_bounds(SERIES_SUMMARY_TAG).is_none());
+        click(&mut visual, RECURRING_TAG);
+        assert!(visual.debug_bounds(SERIES_SUMMARY_TAG).is_some());
+        assert!(matches!(series(&visual).0, Repeat::Weekly { every: 1, .. }));
+        assert_eq!(series(&visual).1.as_deref(), Some("2027-06-23"));
+        click(&mut visual, RECURRING_TAG);
+        assert_eq!(series(&visual), (Repeat::Never, None));
+        assert!(visual.debug_bounds(SERIES_SUMMARY_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn all_day_is_switched_by_a_click(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        click(&mut visual, ALL_DAY_TAG);
+        assert!(form.read_with(&visual, |form, _| form.options.all_day));
+        click(&mut visual, ALL_DAY_TAG);
+        assert!(!form.read_with(&visual, |form, _| form.options.all_day));
+    }
+
+    #[gpui_kit::test]
+    fn all_day_shows_the_time_as_free_until_the_user_picks(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let show_as = |visual: &VisualTestContext| form.read_with(visual, |form, _| form.show_as());
+        assert_eq!(show_as(&visual), ShowAs::Busy);
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(show_as(&visual), ShowAs::Free);
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(show_as(&visual), ShowAs::Busy);
+        form.update(&mut visual, |form, cx| {
+            form.set_show_as(ShowAs::OutOfOffice, cx)
+        });
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(show_as(&visual), ShowAs::OutOfOffice);
+    }
+
+    #[gpui_kit::test]
+    fn all_day_checks_the_rooms_for_the_day_of_the_mailbox(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let app = form.read_with(&visual, |form, _| form.state.clone());
+        app.update(&mut visual, |state, _| {
+            state.own_time_zone = Some("Tokyo Standard Time".into())
+        });
+        let window = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let (start, end) = form.room_window(cx).unwrap();
+                (
+                    start.format("%H:%M").to_string(),
+                    (end - start).num_minutes(),
+                )
+            })
+        };
+        assert_eq!(window(&visual).1, 30);
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(window(&visual), ("15:00".to_owned(), 24 * 60));
+    }
+
+    #[test]
+    fn the_people_of_an_existing_meeting_have_ids_of_their_own() {
+        let guest = |name: &str| crate::call::Invitee {
+            user_id: String::new(),
+            name: name.into(),
+            mail: Some(format!("{name}@example.invalid")),
+        };
+        let picks = super::picks(&[guest("mara"), guest("jonas")]);
+        assert_eq!(picks[0].name, "mara");
+        assert_eq!(picks[0].mail.as_deref(), Some("mara@example.invalid"));
+        assert_eq!(picks[0].user_id, "email:mara@example.invalid");
+        assert_eq!(picks[1].user_id, "email:jonas@example.invalid");
+    }
+
+    #[gpui_kit::test]
+    fn the_typed_time_counts_in_the_picked_zone(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        assert!(visual.debug_bounds(super::TIME_ZONE_TAG).is_some());
+        let tokyo = super::time_zone_choices()
+            .into_iter()
+            .find(|choice| choice.name == "Tokyo Standard Time");
+        form.update(&mut visual, |form, cx| form.set_zone(tokyo, cx));
+        let start = form.read_with(&visual, |form, cx| form.room_window(cx).unwrap().0);
+        assert_eq!(start.format("%H:%M").to_string(), "03:00");
+        click(&mut visual, ALL_DAY_TAG);
+        assert!(visual.debug_bounds(super::TIME_ZONE_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn the_print_preview_has_what_the_form_has(cx: &mut TestAppContext) {
+        use crate::views::meeting_print::PRINT_PREVIEW_TAG;
+        let (mut visual, form) = open(cx);
+        let guest = |index: usize| Pick {
+            user_id: format!("guest-{index}"),
+            name: format!("Guest {index}"),
+            mail: None,
+            aliases: Vec::new(),
+            organization: None,
+        };
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.title
+                    .update(cx, |title, cx| title.set_value("Sync", window, cx));
+                let place = "Library".to_owned();
+                form.room
+                    .update(cx, |room, cx| room.set_location(place, window, cx));
+                form.people.update(cx, |people, cx| {
+                    people.set_chips((0..7).map(guest).collect(), cx)
+                });
+                form.set_print_open(true, window, cx);
+            })
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(PRINT_PREVIEW_TAG).is_some());
+        let printed = form.read_with(&visual, |form, cx| form.printed(cx).unwrap());
+        assert_eq!(
+            (printed.title.as_str(), printed.required.len()),
+            ("Sync", 7)
+        );
+        assert_eq!(printed.places, ["Library"]);
+        assert_eq!(printed.start.format("%H:%M").to_string(), "12:00");
+        click(&mut visual, super::PRINT_ALL_TAG);
+        assert!(form.read_with(&visual, |form, _| form.print_all_people));
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| form.set_print_open(false, window, cx))
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(PRINT_PREVIEW_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn times_that_cannot_be_saved_are_not_printed(cx: &mut TestAppContext) {
+        let (mut visual, form) = open_at((15, 0), (14, 0), cx);
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.set_print_open(true, window, cx);
+                assert!(!form.print_open && form.error.is_some());
+                form.set_all_day(true, cx);
+                form.set_print_open(true, window, cx);
+                assert!(form.print_open && form.error.is_none());
+                assert!(form.print_focus.is_focused(window));
+                form.set_print_open(false, window, cx);
+                form.date.update(cx, |date, cx| {
+                    date.set_date(
+                        gpui_kit::component::calendar::Date::Single(None),
+                        window,
+                        cx,
+                    )
+                });
+                form.set_print_open(true, window, cx);
+                assert!(!form.print_open && form.error.is_some(), "no date");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_optional_person_alone_makes_it_an_invitation(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        assert!(!form.read_with(&visual, |form, cx| form.invites(cx)));
+        click(&mut visual, ADD_OPTIONAL_TAG);
+        assert!(visual.debug_bounds("new-meeting/optional-people").is_some());
+        let optional = form.read_with(&visual, |form, _| form.optional.clone());
+        optional.update(&mut visual, |people, cx| {
+            people.set_chips(
+                vec![Pick {
+                    user_id: "jonas".into(),
+                    name: "Jonas".into(),
+                    mail: None,
+                    aliases: Vec::new(),
+                    organization: None,
+                }],
+                cx,
+            )
+        });
+        assert!(form.read_with(&visual, |form, cx| form.invites(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn categories_that_arrive_late_show_up_only_with_an_outlook_calendar(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        assert!(visual.debug_bounds(CATEGORY_TAG).is_none());
+        let app = form.read_with(&visual, |form, _| form.state.clone());
+        app.update(&mut visual, |state, cx| {
+            state.outlook_categories = vec![graph::OutlookCategory {
+                name: "Blue category".into(),
+                preset: Some(7),
+            }];
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(CATEGORY_TAG).is_some());
+        form.update(&mut visual, |form, cx| {
+            form.saves_to_outlook = false;
+            assert!(form.categories(cx).is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_category_again_takes_it_off(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        form.update(&mut visual, |form, cx| {
+            form.toggle_category("Blue category", cx);
+            form.toggle_category("Green category", cx);
+            form.toggle_category("Blue category", cx);
+            assert_eq!(form.options.categories, ["Green category"]);
+        });
+    }
 }

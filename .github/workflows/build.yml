@@ -28,11 +28,23 @@ env:
 
 jobs:
   linux:
-    name: Linux
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            machine: x86_64
+            runs-on: ubuntu-22.04
+            nfpm-sha256: 787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd
+          - arch: arm64
+            machine: aarch64
+            runs-on: ubuntu-22.04-arm
+            nfpm-sha256: 8e9cd8b4ed372a5e8af555a997dfe5e111cb6c7d4d757fd0a0368a35ad84a9b0
     # The oldest supported Ubuntu LTS: the binary needs the glibc it was built
     # against, so building here lets it, the AppImage and the deb/rpm run on
     # glibc 2.35 and newer.
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 90
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
     # artifact, which needs a clang as new as that libc++ (clang 21 today, see
@@ -43,6 +55,7 @@ jobs:
       CC: clang-21
       CXX: clang++-21
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang-21
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: clang-21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -59,13 +72,18 @@ jobs:
           key: build-ubuntu-22.04
           save-if: false
 
+      - name: Fetch the embedded libonnxruntime.so
+        run: |
+          so="$(scripts/fetch-onnxruntime.sh)"
+          echo "CALLING_ONNXRUNTIME_SO=$so" >> "$GITHUB_ENV"
+
       - name: Build
         run: cargo build -p app --release --locked
 
       # Before packaging. A later Flatpak or package failure must not drop the binary.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: teams-linux-amd64
+          name: teams-linux-${{ matrix.arch }}
           path: target/release/teams
           if-no-files-found: error
 
@@ -75,11 +93,11 @@ jobs:
       - name: Install packaging tools
         env:
           NFPM_VERSION: 2.48.0
-          NFPM_SHA256: 787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd
+          NFPM_SHA256: ${{ matrix.nfpm-sha256 }}
         run: |
           sudo apt-get install --no-install-recommends -y zsync desktop-file-utils appstream
           curl -fsSL -o "$RUNNER_TEMP/nfpm.deb" \
-            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_amd64.deb"
+            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_${{ matrix.arch }}.deb"
           echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
           sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
 
@@ -93,7 +111,7 @@ jobs:
       # later failure leaves these artifacts in the run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: teams-linux-packages
+          name: teams-linux-packages-${{ matrix.arch }}
           path: dist/release/*
           if-no-files-found: error
 
@@ -109,7 +127,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.arch.outcome == 'success'
         with:
-          name: teams-linux-arch
+          name: teams-linux-arch-${{ matrix.arch }}
           path: dist/release/*.pkg.tar.zst
           if-no-files-found: error
 
@@ -124,12 +142,12 @@ jobs:
           sudo add-apt-repository -y ppa:flatpak/stable
           sudo apt-get install --no-install-recommends -y flatpak flatpak-builder
           DIST="$RUNNER_TEMP/flatpak" packaging/linux/package.sh --skip-build --formats tar
-          packaging/linux/flatpak-bundle.sh --no-test "$RUNNER_TEMP"/flatpak/rusty-teams-*-linux-x86_64.tar.gz
+          packaging/linux/flatpak-bundle.sh --no-test "$RUNNER_TEMP"/flatpak/rusty-teams-*-linux-${{ matrix.machine }}.tar.gz
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.flatpak.outcome == 'success'
         with:
-          name: teams-linux-flatpak
+          name: teams-linux-flatpak-${{ matrix.arch }}
           path: dist/release/*.flatpak
           if-no-files-found: error
 
@@ -270,6 +288,11 @@ jobs:
           fi
           cat "$RUNNER_TEMP/notes.md"
 
+      - name: Third-party licenses
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" python3 .github/scripts/third_party_licenses.py "$RUNNER_TEMP/THIRD_PARTY_LICENSES"
+
       # Artifacts drop the executable bit, the tarball restores it.
       # Asset names use the version without the leading v (rusty-teams-0.5.0-…).
       - name: Package
@@ -290,36 +313,40 @@ jobs:
               missing+=("$label")
             fi
           }
-          if [[ -f dist/teams-linux-amd64/teams ]]; then
-            chmod +x dist/teams-linux-amd64/teams
-            tar -czf "release/rusty-teams-$ver-linux-amd64.tar.gz" -C dist/teams-linux-amd64 teams
-            # The bare binary is what the Linux self-update downloads (release_feed.rs).
-            cp dist/teams-linux-amd64/teams "release/rusty-teams-$ver-linux-amd64"
-          else
-            missing+=("linux-amd64")
-          fi
+          take_all() {
+            local label="$1"
+            shift
+            if (( $# )); then
+              cp "$@" release/
+            else
+              echo "missing $label" >&2
+              missing+=("$label")
+            fi
+          }
+          shopt -s nullglob
+          for arch in amd64 arm64; do
+            built="dist/teams-linux-$arch"
+            if [[ -f "$built/teams" ]]; then
+              chmod +x "$built/teams"
+              tar -czf "release/rusty-teams-$ver-linux-$arch.tar.gz" \
+                -C "$built" teams -C "$PWD" LICENSE -C "$RUNNER_TEMP" THIRD_PARTY_LICENSES
+              # The bare binary is what the Linux self-update downloads (release_feed.rs).
+              cp "$built/teams" "release/rusty-teams-$ver-linux-$arch"
+            else
+              missing+=("linux-$arch")
+            fi
+            # deb, rpm, AppImage and its .zsync. The AppImage update information looks for that .zsync name.
+            take_all "linux-packages-$arch" "dist/teams-linux-packages-$arch"/*
+            take_all "flatpak-$arch" "dist/teams-linux-flatpak-$arch"/*.flatpak
+            take_all "arch-$arch" "dist/teams-linux-arch-$arch"/*.pkg.tar.zst
+          done
           take dist/teams-windows-amd64/teams.exe "release/rusty-teams-$ver-windows-amd64.exe" "windows-amd64"
           take dist/teams-windows-arm64/teams.exe "release/rusty-teams-$ver-windows-arm64.exe" "windows-arm64"
           take dist/teams-macos/teams-macos.zip "release/rusty-teams-$ver-macos-arm64.zip" "macos"
-          shopt -s nullglob
-          packages=(dist/teams-linux-packages/*)
-          if (( ${#packages[@]} )); then
-            # deb, rpm, AppImage and its .zsync. The AppImage update information looks for that .zsync name.
-            cp "${packages[@]}" release/
-          else
-            missing+=("linux-packages")
-          fi
-          flatpaks=(dist/teams-linux-flatpak/*.flatpak)
-          if (( ${#flatpaks[@]} )); then
-            cp "${flatpaks[@]}" release/
-          else
-            missing+=("flatpak")
-          fi
-          archpkgs=(dist/teams-linux-arch/*.pkg.tar.zst)
-          if (( ${#archpkgs[@]} )); then
-            cp "${archpkgs[@]}" release/
-          else
-            missing+=("arch")
+          # The Windows .exe and the bare Linux binaries come alone: their notices are an asset.
+          bare=(release/*-windows-*.exe release/*-linux-amd64 release/*-linux-arm64)
+          if (( ${#bare[@]} )); then
+            cp "$RUNNER_TEMP/THIRD_PARTY_LICENSES" "release/rusty-teams-$ver-THIRD_PARTY_LICENSES.txt"
           fi
           assets=(release/*)
           if (( ${#assets[@]} )); then
@@ -352,7 +379,7 @@ jobs:
           # The public key comes from the variable the app is built with, so a mismatched secret fails here.
           { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "${TEAMS_RELEASE_PUBLIC_KEY%%,*}" | base64 -d; } \
             | openssl pkey -pubin -inform DER -out "$public"
-          for binary in release/rusty-teams-*-windows-*.exe release/rusty-teams-*-linux-amd64; do
+          for binary in release/rusty-teams-*-windows-*.exe release/rusty-teams-*-linux-amd64 release/rusty-teams-*-linux-arm64; do
             [ -f "$binary" ] || continue
             openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
             base64 -d "$binary.sig" > "$signature"

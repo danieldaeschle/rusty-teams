@@ -2,16 +2,19 @@ use gpui_kit::Context;
 use store::Store;
 use teams_core::{
     ChatAccountSettings, ChatNotificationMode, ChatSettingChange, ChatSettingsDocument,
-    DesktopNotifications,
+    DesktopNotifications, ReceiptState,
 };
 
 use crate::app_state::{AppEvent, AppState};
+use crate::quick_view_display::QuickViewDisplays;
 use crate::rows::Receipt;
 use crate::runtime;
 
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
+const META_APP_BAR_AUTO_COLLAPSE: &str = "ui.app_bar_auto_collapse";
+const META_STATUS_ICONS: &str = "chat.message_status_icons";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelPostOrder {
@@ -36,6 +39,58 @@ impl ChannelPostOrder {
     }
 }
 
+/// How an own message shows that it was sent and seen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StatusIcons {
+    /// A check in a circle, then an eye.
+    #[default]
+    Teams,
+    /// One tick, then two.
+    Ticks,
+}
+
+impl StatusIcons {
+    fn as_meta(self) -> &'static str {
+        match self {
+            Self::Teams => "teams",
+            Self::Ticks => "ticks",
+        }
+    }
+
+    fn from_meta(value: Option<&str>) -> Self {
+        match value {
+            Some("ticks") => Self::Ticks,
+            _ => Self::Teams,
+        }
+    }
+
+    /// Teams shows the eye once everyone has read the message, the second tick needs one reader.
+    pub fn receipt(self, state: &ReceiptState) -> Receipt {
+        match state {
+            ReceiptState::Unknown => Receipt::Hidden,
+            ReceiptState::Sent => Receipt::Sent,
+            ReceiptState::Read { .. } if self == Self::Teams && !state.read_by_everyone() => {
+                Receipt::Sent
+            }
+            ReceiptState::Read { .. } => Receipt::Read,
+        }
+    }
+
+    pub fn sent_symbol(self) -> &'static str {
+        match self {
+            Self::Teams => "check_circle",
+            Self::Ticks => "done",
+        }
+    }
+
+    pub fn seen_symbol(self) -> &'static str {
+        match self {
+            Self::Teams => "visibility",
+            Self::Ticks => "done_all",
+        }
+    }
+}
+
 pub fn stored_markdown_mode(store: &Store) -> bool {
     store.meta(META_MARKDOWN_MODE).ok().flatten().as_deref() == Some("true")
 }
@@ -49,9 +104,19 @@ pub fn stored_actions_on_right_click(store: &Store) -> bool {
         == Some("true")
 }
 
+pub fn stored_app_bar_auto_collapse(store: &Store) -> bool {
+    let stored = store.meta(META_APP_BAR_AUTO_COLLAPSE).ok().flatten();
+    stored.as_deref() == Some("true")
+}
+
 pub fn stored_channel_post_order(store: &Store) -> ChannelPostOrder {
     let stored = store.meta(META_CHANNEL_POST_ORDER).ok().flatten();
     ChannelPostOrder::from_meta(stored.as_deref())
+}
+
+pub fn stored_status_icons(store: &Store) -> StatusIcons {
+    let stored = store.meta(META_STATUS_ICONS).ok().flatten();
+    StatusIcons::from_meta(stored.as_deref())
 }
 
 /// Teams shows no read state at all while the own read receipts setting is off.
@@ -78,6 +143,8 @@ impl AppState {
                 Ok(Ok(document)) => document,
                 Ok(Err(error)) => {
                     log::warn!("chat settings not read: {error}");
+                    this.update(cx, |state, _| state.account_settings_failed = true)
+                        .ok();
                     return;
                 }
                 Err(_) => return,
@@ -145,6 +212,60 @@ impl AppState {
         let _ = self
             .store
             .set_meta(META_CHANNEL_POST_ORDER, order.as_meta());
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
+    /// Only what is kept in this app, see [`Store::take_app_settings_from`].
+    pub(crate) fn reload_chat_settings(&mut self, cx: &mut Context<Self>) {
+        self.app_bar_auto_collapse = stored_app_bar_auto_collapse(&self.store);
+        app_ui_kit::layout::set_rail_auto_collapse(self.app_bar_auto_collapse);
+        let current = (
+            self.markdown_mode,
+            self.actions_on_right_click,
+            self.channel_post_order,
+            self.status_icons,
+            self.quick_view_displays,
+        );
+        let stored = (
+            stored_markdown_mode(&self.store),
+            stored_actions_on_right_click(&self.store),
+            stored_channel_post_order(&self.store),
+            stored_status_icons(&self.store),
+            QuickViewDisplays::stored(&self.store),
+        );
+        if current != stored {
+            (
+                self.markdown_mode,
+                self.actions_on_right_click,
+                self.channel_post_order,
+                self.status_icons,
+                self.quick_view_displays,
+            ) = stored;
+            // An open chat has to work out its receipts again.
+            cx.emit(AppEvent::ChatSettings);
+        }
+    }
+
+    pub fn set_app_bar_auto_collapse(&mut self, collapse: bool, cx: &mut Context<Self>) {
+        if self.app_bar_auto_collapse == collapse {
+            return;
+        }
+        self.app_bar_auto_collapse = collapse;
+        app_ui_kit::layout::set_rail_auto_collapse(collapse);
+        let _ = self
+            .store
+            .set_meta(META_APP_BAR_AUTO_COLLAPSE, &collapse.to_string());
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
+    pub fn set_status_icons(&mut self, icons: StatusIcons, cx: &mut Context<Self>) {
+        if self.status_icons == icons {
+            return;
+        }
+        self.status_icons = icons;
+        let _ = self.store.set_meta(META_STATUS_ICONS, icons.as_meta());
         cx.emit(AppEvent::ChatSettings);
         cx.notify();
     }
@@ -227,6 +348,99 @@ mod tests {
         assert!(!stored_markdown_mode(&store));
         store.set_meta(META_MARKDOWN_MODE, "true").unwrap();
         assert!(stored_markdown_mode(&store));
+    }
+
+    #[test]
+    fn status_icons_are_a_local_setting_that_starts_with_the_teams_icons() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(stored_status_icons(&store), StatusIcons::Teams);
+        store
+            .set_meta(META_STATUS_ICONS, StatusIcons::Ticks.as_meta())
+            .unwrap();
+        assert_eq!(stored_status_icons(&store), StatusIcons::Ticks);
+        store.set_meta(META_STATUS_ICONS, "unknown").unwrap();
+        assert_eq!(stored_status_icons(&store), StatusIcons::Teams);
+    }
+
+    #[test]
+    fn the_eye_waits_for_everyone_and_the_second_tick_for_one_reader() {
+        let read_by = |readers: usize, total_others| ReceiptState::Read {
+            readers: vec![
+                teams_core::ReceiptReader {
+                    name: "Ada".to_owned(),
+                    at: chrono::Utc::now(),
+                };
+                readers
+            ],
+            total_others,
+        };
+        for (state, teams, ticks) in [
+            (ReceiptState::Unknown, Receipt::Hidden, Receipt::Hidden),
+            (ReceiptState::Sent, Receipt::Sent, Receipt::Sent),
+            (read_by(1, 1), Receipt::Read, Receipt::Read),
+            (read_by(1, 3), Receipt::Sent, Receipt::Read),
+            (read_by(3, 3), Receipt::Read, Receipt::Read),
+        ] {
+            assert_eq!(StatusIcons::Teams.receipt(&state), teams, "{state:?}");
+            assert_eq!(StatusIcons::Ticks.receipt(&state), ticks, "{state:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn another_org_picks_up_the_chat_settings_when_it_shows(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use std::sync::Arc;
+
+        cx.update(gpui_kit::init);
+        let home_store = Arc::new(Store::open_in_memory().unwrap());
+        let guest_store = Arc::new(Store::open_in_memory().unwrap());
+        guest_store.take_app_settings_from(home_store.clone());
+        let mode = crate::app_state::Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let home = cx.new(|_| AppState::new(home_store, mode));
+        let guest = cx.new(|_| AppState::new(guest_store, mode));
+        let mut changes = cx.events::<AppEvent, _>(&guest);
+        guest.update(cx, |state, cx| {
+            state.set_status_icons(StatusIcons::Ticks, cx)
+        });
+        assert!(matches!(changes.try_recv(), Ok(AppEvent::ChatSettings)));
+        let mut home_changes = cx.events::<AppEvent, _>(&home);
+        home.update(cx, |state, cx| {
+            assert_eq!(state.status_icons, StatusIcons::Teams);
+            state.set_shown(true, cx);
+            assert_eq!(state.status_icons, StatusIcons::Ticks);
+        });
+        assert!(matches!(
+            home_changes.try_recv(),
+            Ok(AppEvent::ChatSettings)
+        ));
+        home.update(cx, |state, cx| state.set_shown(true, cx));
+        assert!(home_changes.try_recv().is_err());
+
+        guest.update(cx, |state, cx| {
+            state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            state.set_markdown_mode(true, cx);
+            state.set_actions_on_right_click(true, cx);
+        });
+        home.update(cx, |state, cx| {
+            state.set_shown(true, cx);
+            assert_eq!(state.channel_post_order, ChannelPostOrder::OldestFirst);
+            assert!(state.markdown_mode && state.actions_on_right_click);
+        });
+    }
+
+    #[test]
+    fn every_status_icon_is_a_bundled_symbol() {
+        use gpui_kit::AssetSource as _;
+        for icons in [StatusIcons::Teams, StatusIcons::Ticks] {
+            for name in [icons.sent_symbol(), icons.seen_symbol()] {
+                let path = format!("symbols/{name}.svg");
+                let bundled = app_ui_kit::assets::AppAssets.load(&path).unwrap();
+                assert!(bundled.is_some(), "{path} is not bundled");
+            }
+        }
     }
 
     #[test]

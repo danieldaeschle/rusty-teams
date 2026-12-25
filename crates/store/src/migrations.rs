@@ -177,6 +177,38 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0042_discarded_uploads.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0043_listed_departures.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0044_folder_sort_type.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0045_channel_threaded.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0046_draft_sync.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0047_folder_emoji.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0048_folder_unread_only.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0049_leave_team.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0050_message_reminders.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

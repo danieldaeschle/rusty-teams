@@ -3,24 +3,14 @@ use session::{Request, Session};
 
 use crate::error::Result;
 use crate::relay::ic3_scope;
-use crate::signaling::{CHATSVC_REGION, MeetingTarget};
+use crate::signaling::{CHATSVC_REGION, MEETING_MESSAGE_ID, MeetingTarget, routed_url};
 
 const LIVE_STATE_PREFIX: &str = "awareness_conversationLiveState";
 const MEETING_PROPERTY: &str = "meeting";
 const ACTIVE_STATUS: &str = "Active";
 const MILLISECOND_EPOCH_FLOOR: i64 = 1_000_000_000_000;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LiveAttendance {
-    pub count: usize,
-    pub people: Vec<LiveAttendee>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LiveAttendee {
-    pub user_id: Option<String>,
-    pub name: String,
-}
+pub use crate::call::prejoin::{Attendance as LiveAttendance, Attendee as LiveAttendee};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveMeeting {
@@ -40,6 +30,25 @@ pub struct LiveMeeting {
 impl LiveMeeting {
     pub fn is_running(&self, now_unix: i64) -> bool {
         self.expiration.is_none_or(|expires| expires > now_unix)
+    }
+
+    /// A channel can host several meetings in parallel, one per post.
+    pub fn prejoin_url(&self, target: &MeetingTarget) -> Option<String> {
+        if self.thread_id != target.thread_id
+            || self.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID)
+                != target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID)
+            || !self
+                .organizer_id
+                .as_deref()?
+                .eq_ignore_ascii_case(&target.organizer_id)
+            || !self
+                .tenant_id
+                .as_deref()?
+                .eq_ignore_ascii_case(&target.tenant_id)
+        {
+            return None;
+        }
+        routed_url(self.conversation_url.as_deref()?).ok()
     }
 
     pub fn target(&self) -> Option<MeetingTarget> {
@@ -228,6 +237,41 @@ mod tests {
         assert_eq!(target.thread_id, "19:m@thread.v2");
         assert_eq!(target.tenant_id, "tenant-1");
         assert_eq!(target.meeting_data.unwrap()["meetingCode"], "123");
+    }
+
+    #[test]
+    fn prejoin_uses_the_running_conversation_only_for_the_matching_channel_post() {
+        let properties = json!({"awareness_conversationLiveState:12345": {
+            "status": "Active",
+            "conversationUrl": "https://api.conv.skype.com/conv/42",
+            "meetingInfo": {"organizerId": "org-1", "tenantId": "tenant-1"}
+        }});
+        let live = live_meeting("19:channel@thread.tacv2", &properties, NOW).unwrap();
+        let mut target = live.target().unwrap();
+        assert_eq!(
+            live.prejoin_url(&target).as_deref(),
+            Some(
+                "https://api.flightproxy.teams.microsoft.com/api/v2/ep/api.conv.skype.com/conv/42"
+            )
+        );
+        target.message_id = Some("67890".into());
+        assert_eq!(live.prejoin_url(&target), None);
+        target.message_id = None;
+        assert_eq!(live.prejoin_url(&target), None);
+    }
+
+    #[test]
+    fn prejoin_accepts_the_default_chat_anchor_and_rejects_foreign_urls() {
+        let properties =
+            json!({"awareness_conversationLiveState:0":live_state("Active", NOW + 600)});
+        let mut live = live_meeting("19:meeting@thread.v2", &properties, NOW).unwrap();
+        let mut target = live.target().unwrap();
+        target.message_id = None;
+        live.conversation_url =
+            Some("https://api.flightproxy.teams.microsoft.com/api/v2/ep/conv/42".into());
+        assert!(live.prejoin_url(&target).is_some());
+        live.conversation_url = Some("https://example.com/conv/42".into());
+        assert_eq!(live.prejoin_url(&target), None);
     }
 
     #[test]

@@ -23,7 +23,13 @@ const CARD_PADDING_TOP: f32 = 14.;
 const TITLE_SIZE: f32 = 16.;
 const BUTTON_HEIGHT: f32 = 32.;
 const BUTTON_RADIUS: f32 = 4.;
-const VIEW_RECAP_WIDTH: f32 = 108.;
+pub const RECAP_CARD_TAG: &str = "recap-card";
+pub const RECAP_VIEW_TAG: &str = "recap-card/view";
+pub const RECAP_VIEW_LABEL_TAG: &str = "recap-card/view/label";
+pub const RECAP_SHARE_TAG: &str = "recap-card/share";
+/// A narrower title moves the buttons to the next line.
+const RECAP_TITLE_MIN_WIDTH: f32 = 120.;
+const VIEW_RECAP_MIN_WIDTH: f32 = 108.;
 const VIEW_RECAP_SIZE: f32 = 14.;
 const DIVIDER_GAP: f32 = 12.;
 const CONTENT_GAP_TOP: f32 = 12.;
@@ -44,6 +50,8 @@ pub struct RecapActions {
     pub open_recording: RowAction,
     pub transcript: RowAction,
     pub share: RowAction,
+    /// Only for the person whose recording it is.
+    pub remove_expiration: RowAction,
 }
 
 fn notice_icon(icon: CallIcon) -> (&'static str, Hsla) {
@@ -93,12 +101,14 @@ fn plain_button(id: String, action: RowAction) -> Stateful<Div> {
 fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowAction) -> Div {
     h_flex()
         .w_full()
+        .flex_wrap()
         .items_start()
+        .justify_end()
         .gap(px(4.))
         .child(
             v_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(RECAP_TITLE_MIN_WIDTH))
                 .line_height(px(LINE_HEIGHT))
                 .child(
                     div()
@@ -117,23 +127,30 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                 ),
         )
         .child(
-            h_flex()
-                .pt(px(2.))
-                .gap(px(4.))
+            plain_button(format!("recap-share-{index}"), share)
+                .debug_selector(|| RECAP_SHARE_TAG.into())
+                .mt(px(2.))
+                .w(px(BUTTON_HEIGHT))
+                .hover(|button| button.bg(theme::popup_hover()))
+                .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
+        )
+        .child(
+            plain_button(format!("recap-view-{index}"), open)
+                .debug_selector(|| RECAP_VIEW_TAG.into())
+                .mt(px(2.))
+                .min_w(px(VIEW_RECAP_MIN_WIDTH))
+                .max_w_full()
+                .px(px(12.))
+                .bg(theme::accent())
+                .hover(|button| button.opacity(0.85))
+                .text_size(px(VIEW_RECAP_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::white())
                 .child(
-                    plain_button(format!("recap-share-{index}"), share)
-                        .w(px(BUTTON_HEIGHT))
-                        .hover(|button| button.bg(theme::popup_hover()))
-                        .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
-                )
-                .child(
-                    plain_button(format!("recap-view-{index}"), open)
-                        .w(px(VIEW_RECAP_WIDTH))
-                        .bg(theme::accent())
-                        .hover(|button| button.opacity(0.85))
-                        .text_size(px(VIEW_RECAP_SIZE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::white())
+                    div()
+                        .debug_selector(|| RECAP_VIEW_LABEL_TAG.into())
+                        .min_w_0()
+                        .truncate()
                         .child(tr("calls.recap.view")),
                 ),
         )
@@ -189,6 +206,7 @@ fn recording_thumbnail(
     index: usize,
     directory: &Directory,
     open: RowAction,
+    remove_expiration: RowAction,
 ) -> Div {
     v_flex()
         .w(px(THUMB_WIDTH))
@@ -235,6 +253,23 @@ fn recording_thumbnail(
                     tr_with("calls.recap.expires_many", &[("count", &days.to_string())])
                 })
         }))
+        .children(
+            recording
+                .expires_in_days
+                .and(remove_expiration)
+                .map(|remove| {
+                    div()
+                        .id(ElementId::Name(format!("recap-keep-{index}").into()))
+                        .pb(px(EXPIRY_LINE - EXPIRY_SIZE - 6.))
+                        .text_center()
+                        .text_size(px(EXPIRY_SIZE))
+                        .text_color(theme::accent_text())
+                        .cursor_pointer()
+                        .hover(|link| link.underline())
+                        .on_click(move |_, _, cx| remove(cx))
+                        .child(tr("recap.remove_expiration"))
+                }),
+        )
 }
 
 fn recap_card(
@@ -248,8 +283,10 @@ fn recap_card(
         open_recording,
         transcript,
         share,
+        remove_expiration,
     } = actions;
     v_flex()
+        .debug_selector(|| RECAP_CARD_TAG.into())
         .mt(px(CARD_TOP))
         .w_full()
         .max_w(px(CARD_MAX_WIDTH))
@@ -290,6 +327,7 @@ fn recap_card(
                     index,
                     directory,
                     open_recording,
+                    remove_expiration,
                 )),
         )
 }

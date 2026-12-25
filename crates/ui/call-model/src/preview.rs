@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
-use calling::camera::{CameraBinding, CameraCaptureStats, CameraSelection, start_camera};
-use calling::capture::Capture;
+use calling::camera::{CameraBinding, CameraSelection};
+use calling::running_camera::RunningCamera;
 use calling::video_frame::picture_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{BackgroundChoice, CallUpdate, CameraEffects, VideoHub, VideoKey};
@@ -36,12 +36,13 @@ struct BackgroundRequest {
     id: u64,
     pick: BackgroundPick,
     status: BackgroundStatus,
+    image: Option<std::path::PathBuf>,
 }
 
 /// The live call can stop the preview before queuing a camera command,
 /// without keeping the preview or its capture alive after the window closes.
 #[derive(Clone, Debug, Default)]
-pub struct PreviewCapture(Weak<RefCell<Option<Capture>>>);
+pub struct PreviewCapture(Weak<RefCell<Option<RunningCamera>>>);
 
 impl PreviewCapture {
     pub fn release(&self) {
@@ -56,17 +57,21 @@ pub struct CameraPreview {
     pictures: CallPictures,
     blur: Arc<BlurSettings>,
     background_request: Arc<Mutex<BackgroundRequest>>,
-    capture: Rc<RefCell<Option<Capture>>>,
+    capture: Rc<RefCell<Option<RunningCamera>>>,
     binding: Arc<OnceLock<CameraBinding>>,
     frames: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
     counted: (Instant, u64),
     fps: Option<f32>,
+    last_tick: Instant,
+    last_failure: Option<String>,
+    last_background_failed: bool,
 }
 
 impl CameraPreview {
     pub fn new() -> (Self, UnboundedReceiver<CallUpdate>) {
         let (sender, receiver) = unbounded_channel();
+        let now = Instant::now();
         let preview = CameraPreview {
             hub: VideoHub::new(sender),
             pictures: CallPictures::default(),
@@ -76,8 +81,11 @@ impl CameraPreview {
             binding: Arc::default(),
             frames: Arc::new(AtomicU64::new(0)),
             failure: Arc::new(Mutex::new(None)),
-            counted: (Instant::now(), 0),
+            counted: (now, 0),
             fps: None,
+            last_tick: now,
+            last_failure: None,
+            last_background_failed: false,
         };
         (preview, receiver)
     }
@@ -88,6 +96,37 @@ impl CameraPreview {
 
     pub fn capturing(&self) -> bool {
         self.capture.borrow().is_some()
+    }
+
+    /// The running camera for the call. `None` while it has shown no picture yet or failed: the
+    /// call then opens the camera itself. The call also gets the effect settings, so this
+    /// preview goes on with fresh ones.
+    pub fn hand_over(&mut self) -> Option<RunningCamera> {
+        if self.failure().is_some() || self.frames.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut camera = self.capture.take()?;
+        camera.detach();
+        let mut latest = self
+            .background_request
+            .lock()
+            .expect("background request lock");
+        // The new id keeps a picture that is still loading away from the call's settings, and a
+        // preview that starts again applies its background from scratch.
+        let id = latest.id + 1;
+        let shown = std::mem::replace(
+            &mut *latest,
+            BackgroundRequest {
+                id,
+                ..Default::default()
+            },
+        );
+        drop(latest);
+        camera.background = shown
+            .image
+            .filter(|_| shown.status == BackgroundStatus::Applied);
+        self.blur = Arc::default();
+        Some(camera)
     }
 
     pub fn binding(&self) -> Option<CameraBinding> {
@@ -110,12 +149,10 @@ impl CameraPreview {
         let frames = Arc::downgrade(&self.frames);
         let failure = self.failure.clone();
         let mirror = self.blur.clone();
-        let started = start_camera(
+        let started = RunningCamera::open(
             choice,
             quality,
             self.blur.clone(),
-            CameraCaptureStats::new(),
-            |_label| {},
             move |buffer| {
                 if let Some(mut picture) = picture_from_i420(buffer, PREVIEW_MAX_WIDTH) {
                     if mirror.effects().mirror {
@@ -177,6 +214,10 @@ impl CameraPreview {
         }
         latest.id += 1;
         latest.pick = pick.clone();
+        latest.image = match &choice {
+            BackgroundChoice::Image(path) => Some(path.clone()),
+            _ => None,
+        };
         latest.status = match choice {
             BackgroundChoice::None | BackgroundChoice::Blur => {
                 self.blur.set_picture(None);
@@ -243,17 +284,37 @@ impl CameraPreview {
         self.fps
     }
 
-    pub fn tick(&mut self, now: Instant) {
-        let total = self.frames.load(Ordering::Relaxed);
-        let (since, previous) = self.counted;
-        let elapsed = now.saturating_duration_since(since);
-        if elapsed < FPS_WINDOW {
-            return;
+    /// Updates the measured preview frame rate once [`FPS_WINDOW`] has elapsed and checks for
+    /// stale frame expiry or asynchronous camera/background failures. Returns `true` only when
+    /// something displayed by the preview UI changed, so callers can avoid idle redraws.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let previous_tick = std::mem::replace(&mut self.last_tick, now);
+        let stale_changed = self.pictures.has_newly_stale(previous_tick, now);
+        let failure = self.failure();
+        let failure_changed = failure != self.last_failure;
+        if failure_changed {
+            self.last_failure = failure;
         }
-        self.fps = self
-            .capturing()
-            .then(|| frames_per_second(total.saturating_sub(previous), elapsed));
-        self.counted = (now, total);
+        let background_failed = self.background_failed();
+        let background_changed = background_failed != self.last_background_failed;
+        if background_changed {
+            self.last_background_failed = background_failed;
+        }
+        let capturing = self.capturing();
+        let mut fps_changed = false;
+        if capturing || self.fps.is_some() {
+            let total = self.frames.load(Ordering::Relaxed);
+            let (since, previous) = self.counted;
+            let elapsed = now.saturating_duration_since(since);
+            if elapsed >= FPS_WINDOW {
+                let previous_shown = self.fps.map(|fps| format!("{fps:.0}"));
+                self.fps =
+                    capturing.then(|| frames_per_second(total.saturating_sub(previous), elapsed));
+                self.counted = (now, total);
+                fps_changed = self.fps.map(|fps| format!("{fps:.0}")) != previous_shown;
+            }
+        }
+        fps_changed || stale_changed || failure_changed || background_changed
     }
 
     pub fn stop(&mut self, cx: &mut App) {
@@ -278,6 +339,8 @@ pub fn frames_per_second(frames: u64, elapsed: Duration) -> f32 {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use calling::running_camera::FakeCamera;
+
     use super::{BackgroundStatus, CameraPreview, frames_per_second};
     use crate::background::{BackgroundLibrary, BackgroundPick};
 
@@ -286,13 +349,59 @@ mod tests {
         let (preview, _updates) = CameraPreview::new();
         let handle = preview.capture_handle();
         let (stopped, signal) = std::sync::mpsc::channel();
-        let capture = calling::capture::Capture::spawn_thread("preview-test", |_| {})
-            .unwrap()
-            .on_stop(move || stopped.send(()).unwrap());
-        *preview.capture.borrow_mut() = Some(capture);
+        let (_device, camera) = FakeCamera::open(move || stopped.send(()).unwrap(), |_| {});
+        *preview.capture.borrow_mut() = Some(camera);
         handle.release();
         assert_eq!(signal.try_recv(), Ok(()));
         assert!(!preview.capturing());
+    }
+
+    #[test]
+    fn a_camera_that_showed_a_picture_moves_to_the_call_without_closing() {
+        let (mut preview, _updates) = CameraPreview::new();
+        let (closed, signal) = std::sync::mpsc::channel();
+        let (_device, camera) = FakeCamera::open(move || closed.send(()).unwrap(), |_| {});
+        *preview.capture.borrow_mut() = Some(camera);
+        assert!(preview.hand_over().is_none(), "no picture yet");
+        assert!(preview.capturing());
+
+        preview.frames.store(1, super::Ordering::Relaxed);
+        let camera = preview.hand_over().expect("running camera");
+        assert!(!preview.capturing());
+        preview.capture_handle().release();
+        assert!(signal.try_recv().is_err(), "the call keeps it open");
+        drop(camera);
+        assert_eq!(signal.try_recv(), Ok(()));
+    }
+
+    #[test]
+    fn a_failed_preview_camera_is_not_handed_over() {
+        let (mut preview, _updates) = CameraPreview::new();
+        let (_device, camera) = FakeCamera::open(|| {}, |_| {});
+        *preview.capture.borrow_mut() = Some(camera);
+        preview.frames.store(1, super::Ordering::Relaxed);
+        *preview.failure.lock().unwrap() = Some("unplugged".into());
+        assert!(preview.hand_over().is_none());
+    }
+
+    #[test]
+    fn the_shown_background_goes_with_the_camera_and_a_new_preview_starts_covered_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = BackgroundLibrary::new(directory.path().to_owned());
+        let path = directory.path().join("office.png");
+        image::RgbImage::new(2, 2).save(&path).unwrap();
+        let pick = BackgroundPick::Custom(path.clone());
+        let (mut preview, _updates) = CameraPreview::new();
+        preview.sync_background(&library, &pick);
+        wait_for_decode(&preview);
+        let (_device, camera) = FakeCamera::open(|| {}, |_| {});
+        *preview.capture.borrow_mut() = Some(camera);
+        preview.frames.store(1, super::Ordering::Relaxed);
+        let camera = preview.hand_over().expect("running camera");
+        assert_eq!(camera.background, Some(path));
+        assert!(!preview.blur.enabled());
+        assert!(preview.sync_background(&library, &pick));
+        assert!(preview.blur.enabled());
     }
 
     fn wait_for_decode(preview: &CameraPreview) {
@@ -434,8 +543,14 @@ mod tests {
 
     #[test]
     fn a_preview_without_a_camera_reports_no_frames() {
-        let (preview, _receiver) = CameraPreview::new();
+        let (mut preview, _receiver) = CameraPreview::new();
         assert_eq!(preview.fps(), None);
         assert!(preview.image(Instant::now()).is_none());
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(!preview.tick(later));
+        // An asynchronous camera failure triggers exactly one tick redraw.
+        *preview.failure.lock().unwrap() = Some("camera disconnected".into());
+        assert!(preview.tick(later + Duration::from_millis(500)));
+        assert!(!preview.tick(later + Duration::from_secs(1)));
     }
 }

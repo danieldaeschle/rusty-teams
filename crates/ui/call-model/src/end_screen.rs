@@ -3,8 +3,6 @@ use chatsvc::sounds::CallTone;
 
 use super::model::{ActiveCall, CallKind};
 
-const ORGID_PREFIX: &str = "8:orgid:";
-
 pub fn dismiss_label() -> &'static str {
     crate::i18n::tr_static("calls.model.dismiss")
 }
@@ -50,6 +48,9 @@ pub struct CallEndScreen {
     pub title: String,
     pub conversation_id: Option<String>,
     pub meeting_target: Option<MeetingTarget>,
+    pub explicit_join_url: Option<String>,
+    /// The call was a group chat's room, opened without ringing anyone.
+    pub group_room: bool,
     pub peer: Option<EndPeer>,
 }
 
@@ -64,7 +65,7 @@ impl CallEndScreen {
                 user_id: tile
                     .user_id
                     .clone()
-                    .or_else(|| tile.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned)),
+                    .or_else(|| crate::model::user_id_from_mri(&tile.mri)),
                 name: tile.name.clone(),
             });
         Some(CallEndScreen {
@@ -73,6 +74,8 @@ impl CallEndScreen {
             title: model.title.clone(),
             conversation_id: call.conversation_id.clone(),
             meeting_target: call.meeting_target.clone(),
+            explicit_join_url: call.explicit_join_url.clone(),
+            group_room: model.group_room,
             peer,
         })
     }
@@ -135,6 +138,8 @@ mod tests {
             title: "Standup".to_owned(),
             conversation_id: Some("19:chat".to_owned()),
             meeting_target: None,
+            explicit_join_url: None,
+            group_room: false,
             peer: None,
         }
     }

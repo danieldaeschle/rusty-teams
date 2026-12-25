@@ -62,6 +62,15 @@ pub fn user_direct_reports(user_id: &str) -> String {
     )
 }
 
+pub fn places_rooms() -> String {
+    format!("{GRAPH}/v1.0/places/microsoft.graph.room?$top=100")
+}
+
+/// At most the first 100 rooms, without paging. Only the beta has it.
+pub fn find_rooms() -> String {
+    format!("{GRAPH}/beta/me/findRooms")
+}
+
 pub fn mailbox_settings() -> String {
     format!("{GRAPH}/v1.0/me/mailboxSettings")
 }
@@ -182,6 +191,13 @@ pub fn folder_children(drive_id: &str, folder_id: &str) -> String {
         "{GRAPH}/v1.0/drives/{}/items/{}/children?$top={CHILDREN_PAGE_SIZE}",
         segment(drive_id),
         segment(folder_id)
+    )
+}
+
+pub fn folder_children_with_colors(drive_id: &str, folder_id: &str) -> String {
+    format!(
+        "{}&$expand=listItem($expand=fields($select=_ColorHex))",
+        folder_children(drive_id, folder_id),
     )
 }
 

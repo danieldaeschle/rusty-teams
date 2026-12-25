@@ -65,6 +65,7 @@ impl AppState {
         self.meeting_toasts.recheck();
         if self.grid_events.events != events {
             self.grid_events.events = events.to_vec();
+            self.refresh_call_meeting_info(cx);
         }
         self.grid_events.from_cache = from_cache;
         self.agenda_changed(cx);
@@ -75,19 +76,37 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_agenda_response(
+    /// Sets each event's answer on its agenda copies; with `only_from`, only on the copies that
+    /// still show that answer.
+    pub fn set_agenda_responses(
         &mut self,
-        selected: &CalendarEvent,
-        response: ResponseType,
+        changes: &[(CalendarEvent, ResponseType)],
+        only_from: Option<ResponseType>,
         cx: &mut Context<Self>,
     ) {
-        for event in self
-            .calendar_events
-            .iter_mut()
-            .filter(|event| same_source_event(event, selected))
-        {
-            event.response = response;
+        for (selected, response) in changes {
+            for event in self.calendar_events.iter_mut().filter(|event| {
+                same_source_event(event, selected)
+                    && only_from.is_none_or(|from| event.response == from)
+            }) {
+                event.response = *response;
+            }
         }
+        self.meeting_toasts.recheck();
+        self.calls_list.invalidate();
+        self.agenda_changed(cx);
+    }
+
+    pub fn edit_agenda_event(
+        &mut self,
+        event_key: &str,
+        edit: impl Fn(&mut CalendarEvent),
+        cx: &mut Context<Self>,
+    ) {
+        self.calendar_events
+            .iter_mut()
+            .filter(|event| event.object_id == event_key)
+            .for_each(edit);
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.agenda_changed(cx);
@@ -116,17 +135,17 @@ impl AppState {
         self.agenda_changed(cx);
     }
 
+    /// Applies details Outlook returned for `event_key`: only Outlook copies take them, as
+    /// another provider's event can carry the same raw id.
     pub fn apply_agenda_details(
         &mut self,
         event_key: &str,
         details: &serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        for event in self
-            .calendar_events
-            .iter_mut()
-            .filter(|event| event.object_id == event_key)
-        {
+        for event in self.calendar_events.iter_mut().filter(|event| {
+            event.object_id == event_key && event.source == chatsvc::CalendarSource::Outlook
+        }) {
             chatsvc::apply_event_details(event, details);
         }
         self.meeting_toasts.recheck();
@@ -152,10 +171,12 @@ impl AppState {
         // Agenda / reminders poll — must not replace the grid's events.
         // That window is only ~today+7d; overwriting wiped earlier days in the
         // visible week/month and made entries "vanish" after delete or poll.
+        self.calendar_loads += 1;
         if self.calendar_events == events {
             return;
         }
         self.calendar_events = events;
+        self.refresh_call_meeting_info(cx);
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         cx.emit(AppEvent::CallHistory);
@@ -172,6 +193,7 @@ impl AppState {
         if self.mode.demo {
             let mut events = demo_events(demo_anchor());
             events.extend(self.demo_meetings.iter().cloned());
+            self.apply_demo_edits(&mut events);
             crate::demo::add_organizer_addresses(&mut events);
             events.sort_by_key(|event| (event.start, event.end));
             self.apply_calendar(events, cx);
@@ -206,10 +228,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if let Some(url) = join_url {
-            self.join_meeting_link(url, cx);
-            if let Some(pending) = self.prejoin.as_mut() {
-                pending.join.title = subject.to_owned();
-            }
+            self.join_event_meeting(url, subject, cx);
         }
     }
 
@@ -218,7 +237,7 @@ impl AppState {
             return;
         };
         match selection_for(&self.sidebar, thread_id) {
-            Some(selection @ Selection::Chat(_)) => self.select(selection, cx),
+            Some(selection @ Selection::Chat(_)) => self.show_conversation(selection, cx),
             _ => self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.no_meeting_chat"),
                 None,

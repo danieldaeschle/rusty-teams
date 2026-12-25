@@ -86,6 +86,7 @@ pub struct VideoHub {
     camera: Mutex<CameraIdentity>,
     frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
     pending: AtomicBool,
+    self_view_enabled: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
 }
 
@@ -95,8 +96,19 @@ impl VideoHub {
             camera: Mutex::default(),
             frames: Mutex::default(),
             pending: AtomicBool::new(false),
+            self_view_enabled: AtomicBool::new(true),
             notify,
         })
+    }
+
+    /// Controls whether the local camera capture thread converts, mirrors, and publishes
+    /// self-view frames to this hub. WebRTC encoding continues regardless.
+    pub fn set_self_view_enabled(&self, enabled: bool) {
+        self.self_view_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn self_view_enabled(&self) -> bool {
+        self.self_view_enabled.load(Ordering::Relaxed)
     }
 
     /// The device behind the self-view, independent of later default changes.
@@ -202,29 +214,29 @@ impl VideoHub {
     }
 }
 
-const GATE_SLACK: f64 = 0.8;
-
+/// Limits a video source to a frame rate and keeps its average there: a late frame does not
+/// cost the next one its slot, and a pause leaves no slots for a burst.
 pub struct FrameGate {
-    interval: Duration,
-    last: Option<Instant>,
+    period: Duration,
+    due: Option<Instant>,
 }
 
 impl FrameGate {
     pub fn new(frames_per_second: u32) -> Self {
         FrameGate {
-            interval: Duration::from_secs(1).mul_f64(GATE_SLACK) / frames_per_second.max(1),
-            last: None,
+            period: Duration::from_secs(1) / frames_per_second.max(1),
+            due: None,
         }
     }
 
     pub fn admit(&mut self, now: Instant) -> bool {
-        let due = self
-            .last
-            .is_none_or(|last| now.duration_since(last) >= self.interval);
-        if due {
-            self.last = Some(now);
+        let due = self.due.unwrap_or(now);
+        if due.saturating_duration_since(now) > self.period / 3 {
+            return false;
         }
-        due
+        let paused = now.saturating_duration_since(due) >= self.period;
+        self.due = Some(if paused { now } else { due } + self.period);
+        true
     }
 }
 
@@ -377,6 +389,32 @@ mod tests {
             .filter(|tick| gate.admit(start + Duration::from_micros(tick * 33_000)))
             .count();
         assert_eq!(admitted, 30);
+    }
+
+    #[test]
+    fn a_late_frame_does_not_cost_the_next_one() {
+        let mut gate = FrameGate::new(30);
+        let start = Instant::now();
+        let period = Duration::from_secs(1) / 30;
+        for tick in 0..60 {
+            let late = if tick % 2 == 1 {
+                period / 4
+            } else {
+                Duration::ZERO
+            };
+            assert!(gate.admit(start + period * tick + late), "frame {tick}");
+        }
+    }
+
+    #[test]
+    fn a_pause_leaves_no_burst_behind() {
+        let mut gate = FrameGate::new(30);
+        let start = Instant::now();
+        assert!(gate.admit(start));
+        let resumed = start + Duration::from_secs(5);
+        assert!(gate.admit(resumed));
+        assert!(!gate.admit(resumed + Duration::from_millis(5)));
+        assert!(gate.admit(resumed + Duration::from_millis(33)));
     }
 
     #[test]

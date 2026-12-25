@@ -85,6 +85,8 @@ pub(super) struct Recovery {
     // one more opportunity to supply a full list, independently of leg repair.
     roster_due: Option<Instant>,
     want_snapshot: bool,
+    /// Until the last refresh of a reconnect answered: a missed mute may still come.
+    pub(super) reconnecting: bool,
     report_delta: bool,
     request: Option<BoxFuture<'static, Refresh>>,
     retries: usize,
@@ -103,6 +105,7 @@ impl Recovery {
     pub(super) fn reconnect(&mut self, meeting: bool) {
         self.schedule();
         self.want_snapshot = meeting;
+        self.reconnecting = true;
         self.report_delta = meeting;
     }
 
@@ -230,6 +233,7 @@ impl Recovery {
         }
         if result.failed {
             if result.roster_only {
+                self.reconnecting = false;
                 record("roster retry failed");
                 return None;
             }
@@ -245,11 +249,9 @@ impl Recovery {
                 );
             }
         }
-        if result
-            .snapshot
-            .as_ref()
-            .is_some_and(|body| body["participants"].is_object())
-        {
+        if result.snapshot.as_ref().is_some_and(|body| {
+            body["participants"].is_object() && !crate::roster::snapshot_is_partial(body)
+        }) {
             self.want_snapshot = false;
             self.roster_due = None;
             self.report_delta = false;
@@ -260,6 +262,7 @@ impl Recovery {
         } else {
             record("no roster snapshot");
         }
+        self.reconnecting &= self.due.is_some() || self.roster_due.is_some();
         result.snapshot
     }
 }
@@ -421,6 +424,44 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_answer_is_applied_and_retried_once_until_a_complete_one() {
+        let answer = |participants: Value| Refresh {
+            snapshot: Some(json!({
+                "participantCounts": {"totalParticipants": 3},
+                "participants": participants,
+            })),
+            failed: false,
+            roster_only: false,
+        };
+        let mut recovery = Recovery::default();
+        recovery.reconnect(true);
+        recovery.due = None;
+        let mut events = Vec::new();
+        let partial = answer(json!({"me": {"state": "active"}}));
+        let snapshot = partial.snapshot.clone();
+        assert_eq!(
+            recovery.finish(partial, |event| events.push(event)),
+            snapshot
+        );
+        assert_eq!(events, ["no roster snapshot, retrying conversation once"]);
+        assert!(recovery.roster_due.is_some());
+
+        events.clear();
+        let complete = answer(json!({
+            "me": {"state": "active"},
+            "a": {"state": "active"},
+            "b": {"state": "active"},
+        }));
+        assert!(
+            recovery
+                .finish(complete, |event| events.push(event))
+                .is_some()
+        );
+        assert_eq!(events, ["received roster snapshot"]);
+        assert!(recovery.roster_due.is_none());
+    }
+
+    #[test]
     fn empty_refresh_retries_once_only_for_a_reconnecting_meeting() {
         let empty = || Refresh {
             snapshot: None,
@@ -432,12 +473,15 @@ mod tests {
         recovery.due = None;
         recovery.finish(empty(), |_| {});
         assert!(recovery.roster_due.is_none());
+        assert!(!recovery.reconnecting);
         recovery.reconnect(true);
         recovery.due = None;
         recovery.finish(empty(), |_| {});
+        assert!(recovery.reconnecting, "the roster is asked for again");
         assert!(recovery.roster_due.take().is_some());
         recovery.finish(empty(), |_| {});
         assert!(recovery.roster_due.is_none());
+        assert!(!recovery.reconnecting);
         recovery.reconnect(true);
         recovery.due = None;
         recovery.finish(empty(), |_| {});

@@ -11,7 +11,9 @@ use gpui_kit::{
     RenderGlyphParams, ShapedGlyph, ShapedRun, Size, Styled as _, StyledText, TextLayout,
     TextRenderingMode, Window, div, hsla, point, px, size,
 };
-use gpui_kit::{ElementId, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+use gpui_kit::{
+    ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+};
 use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -241,6 +243,49 @@ impl SelectableWindow {
                 TextSelection::selected_text(window, cx)
             })
             .expect("the window is open")
+    }
+
+    /// Presses `click_count` times on `from` and drags over `through` before letting go.
+    fn selected_by_drag(&mut self, click_count: usize, from: f32, through: &[f32]) -> String {
+        self.selected_after(|window, cx| {
+            let at = |x: f32| point(px(x), px(5.));
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at(from),
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            for x in through {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: at(*x),
+                        pressed_button: Some(MouseButton::Left),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: at(through.last().copied().unwrap_or(from)),
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+    }
+
+    /// A place inside `word`: every other word would be selected by a double click elsewhere.
+    fn x_of(&mut self, word: &str) -> f32 {
+        (1..120)
+            .map(|step| step as f32 * 5.)
+            .find(|x| self.selected_by_clicks(*x, 5., 2) == word)
+            .expect("the word is on screen")
     }
 
     fn selected_by_clicks(&mut self, x: f32, y: f32, click_count: usize) -> String {
@@ -508,6 +553,29 @@ fn a_drag_can_end_in_the_middle_of_a_row() {
     assert_eq!(caret(500., 25.), Some("سلام ".len()));
     assert_eq!(caret(0., -5.), Some(0));
     assert_eq!(caret(0., 500.), Some(TEXT.len()));
+}
+
+#[test]
+fn a_drag_after_a_double_click_grows_by_whole_words() {
+    let mut window = SelectableWindow::new(vec![vec!["one two three four"]]);
+    let [one, two, three, four] = ["one", "two", "three", "four"].map(|word| window.x_of(word));
+
+    assert_eq!(window.selected_by_drag(2, two, &[two + 1.]), "two");
+    assert_eq!(window.selected_by_drag(2, two, &[three]), "two three");
+    assert_eq!(
+        window.selected_by_drag(2, three, &[two, one]),
+        "one two three"
+    );
+    // Back over the clicked word and on: it stays selected all the time.
+    assert_eq!(
+        window.selected_by_drag(2, three, &[one, four]),
+        "three four"
+    );
+    assert_eq!(window.selected_by_drag(2, three, &[four, three]), "three");
+    assert_eq!(
+        window.selected_by_drag(3, three, &[one]),
+        "one two three four"
+    );
 }
 
 #[test]

@@ -17,7 +17,7 @@ const ICON_CIRCLE: f32 = 30.;
 const ICON_SIZE: f32 = 18.;
 const TITLE_SIZE: f32 = 13.;
 const DETAIL_SIZE: f32 = 11.;
-const JOIN_HEIGHT: f32 = 24.;
+const JOIN_HEIGHT: f32 = 28.;
 const PARTICIPANT_AVATAR: f32 = 20.;
 const PARTICIPANT_GAP: f32 = 2.;
 
@@ -35,6 +35,7 @@ impl CallActions {
                 open_recording: None,
                 transcript: None,
                 share: None,
+                remove_expiration: None,
             },
         }
     }

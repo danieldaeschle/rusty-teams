@@ -33,7 +33,7 @@ use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{platform_keys, tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -69,6 +69,9 @@ pub(super) fn looks_like_url(text: &str) -> bool {
         .any(|prefix| text.starts_with(prefix))
         && !text.contains(char::is_whitespace)
 }
+
+/// Three quotes; more scroll.
+const REPLY_STRIPS_MAX_HEIGHT: f32 = 164.;
 
 impl Composer {
     fn copy_or_cut(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,7 +215,7 @@ impl Composer {
                 .mt(px(6.))
                 .gap(px(6.))
                 .items_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(tr("composer.render.markdown_formatted"))
                 .child(
@@ -221,9 +224,9 @@ impl Composer {
                         .py(px(2.))
                         .rounded(px(4.))
                         .bg(theme::surface_raised())
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text())
-                        .child("Ctrl+Z"),
+                        .child(platform_keys("Ctrl+Z")),
                 )
                 .child(tr("composer.render.plain_text")),
         )
@@ -253,7 +256,7 @@ impl Composer {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
                                 .child(match edit.scheduled {
@@ -267,7 +270,7 @@ impl Composer {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(emoji_text(edit.excerpt.clone())),
                         ),
@@ -288,13 +291,17 @@ impl Composer {
                 ),
         )
     }
-    pub(super) fn render_reply_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let reply = self.reply.as_ref()?;
-        Some(
+    /// One strip for each quoted message.
+    pub(super) fn render_reply_strips(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.replies.is_empty() {
+            return None;
+        }
+        let strips = self.replies.iter().enumerate().map(|(index, reply)| {
+            let message_id = reply.message_id.clone();
             h_flex()
                 .w_full()
                 .h(px(52.))
-                .mb(px(8.))
+                .flex_none()
                 .gap(px(12.))
                 .items_center()
                 .px(px(12.))
@@ -308,7 +315,7 @@ impl Composer {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
                                 .child(tr_with(
@@ -319,14 +326,14 @@ impl Composer {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(emoji_text(reply.excerpt.clone())),
                         ),
                 )
                 .child(
                     div()
-                        .id("reply-close")
+                        .id(("reply-close", index))
                         .size(px(28.))
                         .flex_none()
                         .flex()
@@ -336,8 +343,20 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
-                ),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retain_replies(|id| id != message_id, cx)
+                        })),
+                )
+        });
+        Some(
+            v_flex()
+                .id("reply-strips")
+                .w_full()
+                .max_h(px(REPLY_STRIPS_MAX_HEIGHT))
+                .mb(px(8.))
+                .gap(px(4.))
+                .overflow_y_scroll()
+                .children(strips),
         )
     }
 }
@@ -514,6 +533,12 @@ impl Render for Composer {
                         .child(image)
                         .into_any_element();
                 }
+                let picture = tokens_composer.read_with(cx, |this, cx| {
+                    emoji_pictures::render(context, &this.app.read(cx).directory)
+                });
+                if let Ok(Some(picture)) = picture {
+                    return picture;
+                }
                 if context.is_block() && is_code_header_token(context.token()) {
                     let weak = tokens_composer.clone();
                     let (at, width) = (context.range().start, context.available_width());
@@ -599,7 +624,7 @@ impl Render for Composer {
             div()
                 .w_full()
                 .mb(px(6.))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::amber())
                 .child(notice.to_owned())
         });
@@ -727,7 +752,9 @@ impl Render for Composer {
                 this.set_paragraph_style(Some(3), window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleCodeBlock, window, cx| {
-                this.toggle_code_block(window, cx)
+                if this.input.focus_handle(cx).is_focused(window) {
+                    this.toggle_code_block(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleQuote, window, cx| {
                 if !this.cell_has_focus(window, cx) {
@@ -774,7 +801,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.move_schedule_highlight(-1, window, cx);
                     cx.stop_propagation();
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_up(cx) {
                     this.move_highlight(-1, cx);
                     cx.stop_propagation();
                 } else if this.editing.is_none()
@@ -841,7 +868,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.activate_schedule_row(window, cx);
                     cx.stop_propagation();
-                } else if this.popup_takes_enter() {
+                } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if !action.secondary && this.break_line(action.shift, window, cx) {
@@ -874,7 +901,7 @@ impl Render for Composer {
                 if this.table_key(TableKey::Next, window, cx) {
                     cx.stop_propagation();
                 } else if this.link_editor.is_some() {
-                } else if this.popup_takes_enter() {
+                } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if this.indent(false, window, cx) {
@@ -949,6 +976,7 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.table_picker.take().is_some()
                     || this.table_menu.take().is_some()
+                    || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {
@@ -997,8 +1025,9 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
+            .child(self.menu_press_probe(cx))
             .children(notice)
-            .children(self.render_reply_strip(cx))
+            .children(self.render_reply_strips(cx))
             .children(self.render_edit_strip(cx))
             .children(self.render_urgent_banner(cx))
             .children(self.render_audience_hint())

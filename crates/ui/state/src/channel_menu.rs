@@ -8,6 +8,7 @@ use crate::team_admin::ChannelAdmin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelMenuItem {
+    PopOut,
     Notifications,
     Pin,
     Unpin,
@@ -30,6 +31,7 @@ pub enum TeamMenuItem {
     Hide,
     ManageTeam,
     CopyLink,
+    Leave,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,7 @@ impl ChannelMenuItem {
             ChannelMenuItem::Notifications => {
                 app_base::ui_locale::tr("state.channel.notifications")
             }
+            ChannelMenuItem::PopOut => app_base::ui_locale::tr("chat_pop_out.new_window"),
             ChannelMenuItem::Pin => app_base::ui_locale::tr("state.channel.pin"),
             ChannelMenuItem::Unpin => app_base::ui_locale::tr("state.channel.unpin"),
             ChannelMenuItem::MoveTo => app_base::ui_locale::tr("chat_menu.move_to_section"),
@@ -68,6 +71,7 @@ impl TeamMenuItem {
             TeamMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             TeamMenuItem::ManageTeam => app_base::ui_locale::tr("state.channel.manage_team"),
             TeamMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            TeamMenuItem::Leave => app_base::ui_locale::tr("state.channel.leave_team"),
         }
     }
 }
@@ -110,6 +114,8 @@ impl ChannelMenuState {
 
 pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMenuItem>> {
     let mut entries = vec![
+        MenuEntry::Item(ChannelMenuItem::PopOut),
+        MenuEntry::Separator,
         MenuEntry::Item(ChannelMenuItem::Notifications),
         MenuEntry::Item(if state.pinned {
             ChannelMenuItem::Unpin
@@ -151,6 +157,7 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
 pub struct TeamMenuState {
     pub hidden: bool,
     pub can_add_channel: bool,
+    pub can_leave: bool,
 }
 
 pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
@@ -168,6 +175,9 @@ pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
         MenuEntry::Item(TeamMenuItem::ManageTeam),
         MenuEntry::Item(TeamMenuItem::CopyLink),
     ]);
+    if state.can_leave {
+        entries.push(MenuEntry::Item(TeamMenuItem::Leave));
+    }
     entries
 }
 
@@ -525,6 +535,19 @@ mod tests {
             .collect()
     }
 
+    /// The entries below "Open in new window", which leads every channel menu.
+    fn channel_labels(entries: &[MenuEntry<ChannelMenuItem>]) -> Vec<String> {
+        let mut labels: Vec<String> = labels(entries, ChannelMenuItem::label)
+            .into_iter()
+            .map(|label| label.to_string())
+            .collect();
+        assert_eq!(
+            labels.drain(..2).collect::<Vec<_>>(),
+            ["Open in new window", "-"]
+        );
+        labels
+    }
+
     #[test]
     fn channel_menu_follows_teams_order() {
         let shown = channel_menu_entries(ChannelMenuState {
@@ -533,7 +556,7 @@ mod tests {
             ..ChannelMenuState::default()
         });
         assert_eq!(
-            labels(&shown, ChannelMenuItem::label),
+            channel_labels(&shown),
             [
                 "Channel notifications",
                 "Pin",
@@ -549,7 +572,7 @@ mod tests {
             ..ChannelMenuState::default()
         });
         assert_eq!(
-            labels(&hidden_pinned, ChannelMenuItem::label),
+            channel_labels(&hidden_pinned),
             [
                 "Channel notifications",
                 "Unpin",
@@ -569,7 +592,7 @@ mod tests {
             ..ChannelMenuState::default()
         });
         assert_eq!(
-            labels(&movable, ChannelMenuItem::label)[..4],
+            channel_labels(&movable)[..4],
             ["Channel notifications", "Pin", "Move to section", "Hide"]
         );
         let in_folder = channel_menu_entries(ChannelMenuState {
@@ -579,7 +602,7 @@ mod tests {
             ..ChannelMenuState::default()
         });
         assert_eq!(
-            labels(&in_folder, ChannelMenuItem::label)[..5],
+            channel_labels(&in_folder)[..5],
             [
                 "Channel notifications",
                 "Pin",
@@ -598,7 +621,7 @@ mod tests {
             ..ChannelMenuState::default()
         });
         assert_eq!(
-            labels(&favorite, ChannelMenuItem::label)[..4],
+            channel_labels(&favorite)[..4],
             [
                 "Channel notifications",
                 "Pin",
@@ -638,7 +661,7 @@ mod tests {
             },
         };
         assert_eq!(
-            labels(&channel_menu_entries(admin), ChannelMenuItem::label),
+            channel_labels(&channel_menu_entries(admin)),
             [
                 "Channel notifications",
                 "Pin",
@@ -673,12 +696,20 @@ mod tests {
     #[test]
     fn add_channel_leads_the_team_menu_when_the_team_allows_it() {
         let state = TeamMenuState {
-            hidden: false,
             can_add_channel: true,
+            ..TeamMenuState::default()
         };
         assert_eq!(
             labels(&team_menu_entries(state), TeamMenuItem::label),
             ["Add channel", "Hide", "-", "Manage team", "Copy link"]
+        );
+        let state = TeamMenuState {
+            can_leave: true,
+            ..TeamMenuState::default()
+        };
+        assert_eq!(
+            labels(&team_menu_entries(state), TeamMenuItem::label),
+            ["Hide", "-", "Manage team", "Copy link", "Leave team"]
         );
     }
 

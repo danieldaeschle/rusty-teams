@@ -137,12 +137,22 @@ impl SoftwareAudioPlan {
     }
 
     pub fn wanted_on(mic: MicSettings, sharing_sound: bool, uses_devices: bool) -> Option<Self> {
-        (sharing_sound || (uses_devices && !mic.uses_device_track())).then(|| SoftwareAudioPlan {
+        (sharing_sound || (uses_devices && !mic.uses_device_track()))
+            .then(|| Self::with(mic, sharing_sound))
+    }
+
+    /// The microphone alone, for a call where WebRTC cannot record it.
+    pub fn microphone(mic: MicSettings) -> Self {
+        Self::with(mic, false)
+    }
+
+    fn with(mic: MicSettings, computer_sound: bool) -> Self {
+        SoftwareAudioPlan {
             processing: mic.apm_config(),
             ml_noise: mic.ml_noise_suppression(),
-            computer_sound: sharing_sound,
+            computer_sound,
             music_mode: mic.music_mode,
-        })
+        }
     }
 
     /// Music mode keeps every input channel, like stereo instruments; otherwise the cpal capture
@@ -273,6 +283,11 @@ impl SoftwareAudio {
             microphone_muted: microphone_muted.clone(),
             running: running.clone(),
         };
+        for source in [&feeder.microphone, &feeder.computer] {
+            if let FrameSource::Captured(queue) = source {
+                queue.drop_backlog();
+            }
+        }
         let thread = std::thread::Builder::new()
             .name("share-audio".into())
             .spawn(move || feeder.run())

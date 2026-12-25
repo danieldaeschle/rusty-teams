@@ -13,6 +13,7 @@ use store::account::Account;
 use tempfile::TempDir;
 
 use super::ImageViewer;
+use crate::account_context::TeamsContext;
 use crate::app_state::AppState;
 use crate::data::ImageEntry;
 use crate::demo::demo_picture_file;
@@ -37,15 +38,25 @@ const DRAWN_MAX_SIDE: u32 = if cfg!(target_os = "linux") {
 /// GPUI draws four bytes per pixel, whatever the file has. A tiny gray PNG can have 16384 x 16384.
 const DRAWN_MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const PICTURE_FOLDER: &str = "opened-pictures";
+/// The personal context has its own: signing out the work account alone leaves it.
+pub const PERSONAL_PICTURE_FOLDER: &str = "opened-pictures-personal";
 const ABANDONED_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// In the account's data folder, so a sign-out removes it. A run with `--database` can go on during a
 /// sign-out and would fill the folder again, so it has one of its own beside its database. Like that
 /// database, it stays after a sign-out.
-fn picture_folder(account: &Account, database: Option<&Path>) -> Option<PathBuf> {
+fn picture_folder(
+    account: &Account,
+    context: TeamsContext,
+    database: Option<&Path>,
+) -> Option<PathBuf> {
+    let name = match context {
+        TeamsContext::Work => PICTURE_FOLDER,
+        TeamsContext::Personal => PERSONAL_PICTURE_FOLDER,
+    };
     match database {
         Some(database) => Some(database.with_extension(PICTURE_FOLDER)),
-        None => Some(account.data_local_dir()?.join(PICTURE_FOLDER)),
+        None => Some(account.data_local_dir()?.join(name)),
     }
 }
 
@@ -54,14 +65,20 @@ fn save_folder(state: &AppState) -> Option<PathBuf> {
     if state.mode.demo {
         return None;
     }
-    picture_folder(&state.account, state.database.as_deref())
+    picture_folder(
+        &state.account,
+        state.mode.context,
+        state.database.as_deref(),
+    )
 }
 
 /// Removes the pictures that were handed to another app, or left by a crash, a week after their last
 /// change: the other app may still have one open, or have saved into it.
 pub fn remove_opened_pictures(account: &Account, database: Option<&Path>) {
-    if let Some(folder) = picture_folder(account, database) {
-        remove_abandoned(&folder, SystemTime::now());
+    for context in [TeamsContext::Work, TeamsContext::Personal] {
+        if let Some(folder) = picture_folder(account, context, database) {
+            remove_abandoned(&folder, SystemTime::now());
+        }
     }
 }
 
@@ -345,6 +362,7 @@ mod tests {
         ABANDONED_AFTER, DRAWN_MAX_SIDE, PICTURE_FOLDER, drawn_size, frame_count, remove_abandoned,
         save, save_folder,
     };
+    use crate::account_context::TeamsContext;
     use crate::app_state::{AppState, Mode};
 
     /// A 4x2 JPEG whose EXIF data asks for `orientation`.
@@ -444,6 +462,12 @@ mod tests {
         state.account = Account::named("picture-folder-test").unwrap();
         let data = state.account.data_local_dir().unwrap();
         assert_eq!(save_folder(&state), Some(data.join(PICTURE_FOLDER)));
+        state.mode.context = TeamsContext::Personal;
+        assert_eq!(
+            save_folder(&state),
+            Some(data.join("opened-pictures-personal"))
+        );
+        state.mode.context = TeamsContext::Work;
         state.database = Some(data.join("cache.sqlite3"));
         assert_eq!(
             save_folder(&state),

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_base::ui_locale::{localize_notice, tr, tr_with};
@@ -6,8 +7,8 @@ use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
-    DeviceChoice, EndReason, EngineEvent, MicSettings, MuteCommand, Reaction, RingSignal,
-    ShareKind, ShareSource, VideoKey,
+    DeviceChoice, EndReason, EngineEvent, MeetingTarget, MicSettings, MuteCommand, Reaction,
+    RingSignal, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
 
@@ -31,16 +32,21 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::target::{is_echo_chat, is_organizer, plan_for_chat};
+use super::target::{
+    CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
+};
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
+const PICTURES_EVERY: Duration = Duration::from_millis(16);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
+const GROUP_CHAT_KIND: &str = "group";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
+const DEMO_GROUP_CALL: &str = "demo-chat-muted-lunch";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
 const DEMO_LIVE_MINUTES: i64 = 60;
@@ -57,7 +63,10 @@ pub struct CallChatTarget<'a> {
 
 impl<'a> CallChatTarget<'a> {
     pub(super) fn resolve(call: &'a ActiveCall, sidebar: &store::Sidebar) -> Option<Self> {
-        let id = call.chat_thread()?;
+        let id = call.chat_thread()?.trim();
+        if id.is_empty() {
+            return None;
+        }
         // Signaling can replace the channel with a separate, flat meeting chat.
         let channel = !id.starts_with("19:meeting_")
             && (id.ends_with("@thread.tacv2")
@@ -67,15 +76,23 @@ impl<'a> CallChatTarget<'a> {
                     .flat_map(|team| &team.channels)
                     .any(|channel| channel.id == id));
         let thread_root = if channel {
-            let target = call
+            let valid_root = |raw: &'a str| {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty() && trimmed != "0").then_some(trimmed)
+            };
+            let from_target = call
                 .meeting_target
                 .as_ref()
-                .filter(|target| target.thread_id == id)?;
-            let root = target.message_id.as_deref()?.trim();
-            if root.is_empty() || root == "0" {
-                return None;
-            }
-            Some(root)
+                .filter(|target| target.thread_id == id)
+                .and_then(|target| target.message_id.as_deref())
+                .and_then(valid_root);
+            let from_signaling = call
+                .model
+                .meeting_chat_post
+                .as_ref()
+                .filter(|(thread_id, _)| thread_id == id)
+                .and_then(|(_, message_id)| valid_root(message_id.as_str()));
+            Some(from_target.or(from_signaling)?)
         } else {
             None
         };
@@ -320,35 +337,14 @@ fn now_unix() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// Resolves a call notice payload: a catalog key with up to two details (`%{detail}`,
-/// `%{detail2}`). A detail that is itself a `calls.notice.` key is translated first.
-pub(super) fn localize_call_notice(payload: &str) -> String {
-    use app_base::ui_locale::{NOTICE_DETAIL_SEP, tr, tr_with};
-    let mut parts = payload.split(NOTICE_DETAIL_SEP);
-    let key = parts.next().unwrap_or_default();
-    let details: Vec<String> = parts
-        .map(|detail| {
-            if detail.starts_with("calls.notice.") && !detail.contains(' ') {
-                tr(detail)
-            } else {
-                detail.to_owned()
-            }
-        })
-        .collect();
-    match details.as_slice() {
-        [] => localize_notice(payload),
-        [first] => tr_with(key, &[("detail", first.as_str())]),
-        [first, second, ..] => tr_with(
-            key,
-            &[("detail", first.as_str()), ("detail2", second.as_str())],
-        ),
-    }
-}
-
 impl AppState {
     pub fn start_test_call(&mut self, cx: &mut Context<Self>) {
-        if self.call.is_some() {
-            self.show_call(true, cx);
+        if let Some(call) = &self.call {
+            if call.model.kind == CallKind::Test {
+                self.return_to_call(cx);
+            } else {
+                self.refuse_second_call(cx);
+            }
             return;
         }
         let Some(handle) = self.place_call(CallSpec::Echo, DemoCall::Test, CameraStart::Off, cx)
@@ -372,8 +368,12 @@ impl AppState {
         with_video: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.call.is_some() {
-            self.show_call(true, cx);
+        if let Some(call) = &self.call {
+            if call.chat_thread() == Some(conversation_id) {
+                self.return_to_call(cx);
+            } else {
+                self.refuse_second_call(cx);
+            }
             return;
         }
         let chat = self
@@ -391,7 +391,32 @@ impl AppState {
             .iter()
             .find(|chat| chat.id == conversation_id);
         let group_chat = chat.is_some_and(|chat| chat.kind.eq_ignore_ascii_case("group"));
-        let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
+        // Teams' Meet now in a group chat joins the room the chat already has; it only rings
+        // the members when nobody is in it. Ringing people who are already in this very
+        // call makes them "unavailable".
+        if group_chat && self.running_meeting(conversation_id).is_some() {
+            self.join_meeting_call(conversation_id, cx);
+            return;
+        }
+        // The group's Meet now button (the video start) opens the chat's room: it rings nobody
+        // and follows the camera choice saved from the prejoin (off by default), like every
+        // other join. "Audio call" from the same menu still rings the members.
+        let room = with_video && chat.is_some_and(has_group_room);
+        let with_video = if room {
+            self.join_options.camera_on
+        } else {
+            with_video
+        };
+        let plan = chat.and_then(|chat| {
+            if room {
+                // Nobody is invited, so nobody is shown as ringing; people appear as they join.
+                return Some(CallPlan {
+                    title: crate::app_state::chat_title(chat),
+                    callees: Vec::new(),
+                });
+            }
+            plan_for_chat(chat, self.directory.me.as_ref())
+        });
         let Some(plan) = plan else {
             self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.not_callable"),
@@ -400,6 +425,8 @@ impl AppState {
             );
             return;
         };
+        // A group chat's Meet now opens the chat's room and rings nobody, as in Teams: the
+        // others see the call in the chat and join it themselves.
         let spec = CallSpec::People {
             callees: plan
                 .callees
@@ -430,6 +457,7 @@ impl AppState {
             .collect();
         self.request_avatars(user_ids, cx);
         let mut model = CallModel::people(&plan.title, &plan.callees);
+        model.group_room = room;
         // A group chat stays a group call even when only one other person is left, matching
         // the invitation Teams receives and the incoming-ring path.
         if group_chat {
@@ -442,8 +470,11 @@ impl AppState {
     }
 
     pub fn join_meeting_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        if self.return_to_meeting_of(conversation_id, cx) {
+            return;
+        }
         if self.call.is_some() && !self.can_join_another_meeting() {
-            self.show_call(true, cx);
+            self.refuse_second_call(cx);
             return;
         }
         let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
@@ -482,6 +513,7 @@ impl AppState {
         let join = MeetingJoin {
             organizer: is_organizer(&meeting, self.directory.me.as_ref()),
             conversation_id: Some(conversation_id.to_owned()),
+            join_url: None,
             target,
             title,
             demo,
@@ -625,7 +657,18 @@ impl AppState {
         let call = self.call.as_ref().filter(|_| self.call_report_enabled)?;
         let me = self.directory.me.as_ref();
         let own = OwnIdentity {
-            mri: me.map_or_else(String::new, |me| format!("{ORGID_PREFIX}{}", me.user_id)),
+            mri: me.map_or_else(String::new, |me| {
+                let id = me.user_id.as_str();
+                if id.starts_with("8:") {
+                    id.to_owned()
+                } else if id.starts_with("live:") {
+                    format!("8:{id}")
+                } else if id.starts_with(".cid.") {
+                    format!("8:live:{id}")
+                } else {
+                    format!("{ORGID_PREFIX}{id}")
+                }
+            }),
             display_name: me.map_or_else(String::new, |me| me.display_name.clone()),
             email: self.own_email.clone(),
         };
@@ -743,20 +786,39 @@ impl AppState {
         .detach();
         cx.spawn(async move |this, cx| {
             let mut ticks = 0u32;
+            let mut last_tick = Instant::now();
+            let mut last_snapshot: Option<CallTickSnapshot> = None;
             loop {
                 cx.background_executor().timer(TIMER_REFRESH).await;
                 ticks += 1;
+                let now = Instant::now();
+                let now_ms = calling::now_epoch_ms();
                 let running = this.update(cx, |state, cx| {
                     let visible = state.call.as_ref().is_some_and(|call| call.id == call_id);
                     if visible {
                         if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) {
                             state.list_share_sources_while_empty();
                         }
-                        state.tick_call_layout(cx);
-                        CallMedia::changed(&state.call_media, cx);
+                        state.check_meeting_timer_chime(now_ms, cx);
+                        let layout_changed = state.tick_call_layout(cx);
+                        if let Some(call) = state.call.as_ref() {
+                            let snapshot = call_tick_snapshot(call, now, now_ms);
+                            let newly_stale = call.pictures.has_newly_stale(last_tick, now);
+                            let needs_redraw = layout_changed
+                                || newly_stale
+                                || snapshot.has_ephemeral_ui
+                                || last_snapshot.is_none_or(|previous| previous != snapshot);
+                            last_snapshot = Some(snapshot);
+                            if needs_redraw {
+                                CallMedia::changed(&state.call_media, cx);
+                            }
+                        }
+                    } else {
+                        last_snapshot = None;
                     }
                     visible || state.is_held_call(call_id)
                 });
+                last_tick = now;
                 if !running.unwrap_or(false) {
                     return;
                 }
@@ -810,6 +872,47 @@ impl AppState {
             .clone()
     }
 
+    /// Shows the waiting pictures at most every [`PICTURES_EVERY`]: the streams of a meeting do
+    /// not arrive together, and each arrival would redraw the whole call window.
+    fn show_waiting_pictures(&mut self, call_id: u64, cx: &mut Context<Self>) {
+        let media = self.call_media.clone();
+        let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
+            return;
+        };
+        if call.pictures_waiting {
+            return;
+        }
+        let now = Instant::now();
+        let wait = call.pictures_taken.map_or(Duration::ZERO, |taken| {
+            PICTURES_EVERY.saturating_sub(now.saturating_duration_since(taken))
+        });
+        if wait.is_zero() {
+            call.pictures_taken = Some(now);
+            if call.pictures.apply(&call.video, cx) {
+                CallMedia::changed(&media, cx);
+            }
+            return;
+        }
+        call.pictures_waiting = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |state, cx| {
+                // The call may have gone on hold meanwhile and must not come back waiting.
+                for call in [&mut state.call, &mut state.held_call]
+                    .into_iter()
+                    .flatten()
+                {
+                    if call.id == call_id {
+                        call.pictures_waiting = false;
+                        call.pictures_taken = None;
+                    }
+                }
+                state.show_waiting_pictures(call_id, cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn apply_call_update(
         &mut self,
         call_id: u64,
@@ -822,6 +925,9 @@ impl AppState {
         }
         if let CallUpdate::Muted(muted) = &update {
             self.system_mic.saw_mute(call_id, *muted);
+            if self.call.as_ref().is_some_and(|call| call.id == call_id) {
+                self.system_mic.show_mute(*muted);
+            }
         }
         if self.is_held_call(call_id) {
             self.apply_held_call_update(update, cx);
@@ -835,8 +941,7 @@ impl AppState {
         match update {
             CallUpdate::Camera(_) => self.camera_starting.set(None),
             CallUpdate::VideoReady => {
-                call.pictures.apply(&call.video, cx);
-                CallMedia::changed(&media, cx);
+                self.show_waiting_pictures(call_id, cx);
                 return;
             }
             CallUpdate::VideoStopped(key) => {
@@ -869,7 +974,7 @@ impl AppState {
                     self.camera_starting.set(None);
                     cx.notify();
                 }
-                self.raise_notice(localize_call_notice(&text), None, cx);
+                self.raise_notice(localize_notice(&text), None, cx);
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {
@@ -926,7 +1031,27 @@ impl AppState {
         let lobby_before = call.model.lobby_mris();
         let switch_ack = matches!(update, CallUpdate::HeldForSwitch);
         let resumed = matches!(update, CallUpdate::Hold(calling::HoldState::Active));
+        let thumbnails = matches!(
+            update,
+            CallUpdate::ShareSources(_) | CallUpdate::ShareThumbnail { .. }
+        )
+        .then(|| call.model.share_thumbnails.clone());
+        let app_icons = matches!(update, CallUpdate::ShareApps(_))
+            .then(|| std::mem::take(&mut call.model.share_apps));
         call.model.apply(update);
+        for image in app_icons
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, app)| app.icon)
+        {
+            cx.drop_image(image, None);
+        }
+        for (_, image) in thumbnails.into_iter().flatten() {
+            let kept = &call.model.share_thumbnails;
+            if !kept.iter().any(|(_, shown)| Arc::ptr_eq(shown, &image)) {
+                cx.drop_image(image, None);
+            }
+        }
         if call.model.someone_entered_the_lobby(&lobby_before)
             && call
                 .lobby_tone_at
@@ -949,6 +1074,7 @@ impl AppState {
             call.chat_open = true;
             call.transcript_open = false;
             call.people_open = false;
+            call.meeting_info_open = false;
             self.transcript_panel = None;
         }
         if call.model.screen_sharer != sharer_before {
@@ -959,9 +1085,20 @@ impl AppState {
                 .commands
                 .send(CallCommand::SetCaptionLanguage(language));
         }
+        let pending_room = (matches!(call.model.state, calling::CallState::Connected { .. })
+            && !call.model.lobby
+            && !call.pending_leave
+            && call.model.hold != calling::HoldState::Local
+            && call.pending_move.is_none())
+        .then(|| call.pending_room.take())
+        .flatten();
+        let finish_switch = switch_ack && call.model.hold == calling::HoldState::Local;
         drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
-            if switch_ack && call.model.hold == calling::HoldState::Local {
+            if let Some((address, display_name)) = pending_room {
+                self.invite_room_to_call(call_id, address, display_name, cx);
+            }
+            if finish_switch {
                 self.finish_meeting_switch(cx);
             } else if resumed {
                 self.restore_system_mic_on_resume();
@@ -1005,6 +1142,16 @@ impl AppState {
             .then(|| CallEndScreen::for_call(call, &reason))
             .flatten();
         call.pictures.clear(cx);
+        let icons = call.model.share_apps.drain(..);
+        let icons = icons.filter_map(|(_, app)| app.icon);
+        let thumbnails = call
+            .model
+            .share_thumbnails
+            .drain(..)
+            .map(|(_, image)| image);
+        for image in icons.chain(thumbnails) {
+            cx.drop_image(image, None);
+        }
         if let Some(thread) = call.chat_thread() {
             cx.emit(AppEvent::CaptionsEnded {
                 thread: thread.to_owned(),
@@ -1103,13 +1250,17 @@ impl AppState {
     }
 
     pub fn toggle_call_mute(&mut self, _cx: &mut Context<Self>) {
-        let can_toggle = self
-            .call
-            .as_ref()
-            .is_some_and(|call| call.model.can_unmute());
-        if can_toggle {
-            self.send_call_command(CallCommand::Mute(MuteCommand::Toggle));
-        }
+        let Some(call) = self.call.as_ref().filter(|call| call.model.can_unmute()) else {
+            return;
+        };
+        // What the button shows decides: a recording notice may mute the call just before the
+        // press arrives.
+        let command = if call.model.muted {
+            MuteCommand::Unmute
+        } else {
+            MuteCommand::Mute
+        };
+        self.send_call_command(CallCommand::Mute(command));
     }
 
     pub fn toggle_call_camera(&mut self, cx: &mut Context<Self>) {
@@ -1223,10 +1374,12 @@ impl AppState {
     }
 
     pub fn start_portal_share(&mut self, kind: ShareKind, _cx: &mut Context<Self>) {
+        crate::diagnostics::record(format!("calls: start_portal_share {kind:?}"));
         self.send_call_command(CallCommand::StartPortalShare(kind));
     }
 
     pub fn stop_call_share(&mut self, _cx: &mut Context<Self>) {
+        crate::diagnostics::record("calls: stop_call_share");
         self.send_call_command(CallCommand::StopShare);
     }
 
@@ -1257,7 +1410,12 @@ impl AppState {
     }
 
     pub fn leave_call(&mut self, _cx: &mut Context<Self>) {
+        crate::diagnostics::record("calls: leave_call");
         self.meeting_switch = None;
+        if let Some(call) = self.call.as_mut() {
+            call.pending_leave = true;
+            call.pending_room = None;
+        }
         self.send_call_command(CallCommand::Hangup);
     }
 
@@ -1285,6 +1443,10 @@ impl AppState {
             .is_some_and(|call| call.model.can_end_meeting);
         if allowed {
             self.meeting_switch = None;
+            if let Some(call) = self.call.as_mut() {
+                call.pending_leave = true;
+                call.pending_room = None;
+            }
             self.send_call_command(CallCommand::EndMeeting);
         }
     }
@@ -1296,6 +1458,7 @@ impl AppState {
 
     pub fn select_call_input(&mut self, choice: DeviceChoice, _cx: &mut Context<Self>) {
         self.save_call_input(choice.clone());
+        self.system_mic.follow_microphone(&choice);
         self.send_call_command(CallCommand::SelectInput(choice));
     }
 
@@ -1318,8 +1481,33 @@ impl AppState {
         if viewing {
             self.new_chat = false;
         }
+        self.sync_video_wants();
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    /// Shows the running call and brings its window to the front, also when it is open already.
+    pub fn return_to_call(&mut self, cx: &mut Context<Self>) {
+        self.show_call(true, cx);
+        self.raise_call_window = self.call.is_some();
+    }
+
+    /// The running call can't make room for another one: says so and brings it to the front.
+    pub(super) fn refuse_second_call(&mut self, cx: &mut Context<Self>) {
+        self.raise_notice(
+            app_base::ui_locale::tr("calls.notice.already_in_call"),
+            None,
+            cx,
+        );
+        self.return_to_call(cx);
+    }
+
+    pub(super) fn keep_call_instead_of(&mut self, target: &MeetingTarget, cx: &mut Context<Self>) {
+        if self.is_in_meeting(target) {
+            self.return_to_call(cx);
+        } else {
+            self.refuse_second_call(cx);
+        }
     }
 
     pub fn toggle_call_chat(&mut self, cx: &mut Context<Self>) {
@@ -1336,10 +1524,175 @@ impl AppState {
             call.transcript_open = false;
             self.transcript_panel = None;
             call.people_open = false;
+            call.meeting_info_open = false;
         }
         self.note_call_feature("chat", chat_state.to_owned());
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    pub(super) fn build_meeting_info(
+        &self,
+        explicit_join_url: Option<&str>,
+        target: Option<&MeetingTarget>,
+        conversation_id: Option<&str>,
+    ) -> super::MeetingInfo {
+        let now = chrono::Utc::now();
+        let thread_id = target
+            .map(|target| target.thread_id.as_str())
+            .or(conversation_id);
+        // When joining a scheduled channel meeting through its chat (where `explicit_join_url` is
+        // `None`), synthesize its lookup URL from `target` once it carries a real post `message_id`
+        // so calendar matching finds the exact occurrence without relaxing channel thread isolation.
+        let derived_lookup_url = explicit_join_url
+            .is_none()
+            .then_some(target)
+            .flatten()
+            .filter(|target| {
+                !target.thread_id.ends_with("@thread.tacv2")
+                    || target
+                        .message_id
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|id| !id.is_empty() && id != "0")
+            })
+            .and_then(super::meeting_info::meetup_join_url);
+        let lookup_url = explicit_join_url.or(derived_lookup_url.as_deref());
+        let event = super::meeting_info::find_matching_event(
+            self.calendar_events
+                .iter()
+                .chain(self.grid_events.events.iter()),
+            thread_id,
+            lookup_url,
+            now,
+        );
+        let live = thread_id
+            .and_then(|id| self.running_meeting(id))
+            .filter(|live| target.is_none_or(|target| live_matches_target(live, target)));
+        let mut info = super::MeetingInfo::from_sources(explicit_join_url, event, live, target);
+        if self.mode.demo && info.dial_in.is_none() {
+            info.fill_missing(super::MeetingInfo::demo(now));
+        }
+        info
+    }
+
+    /// Re-merges calendar and live meeting details into the active meeting's saved `meeting_info`
+    /// so an open Meeting info panel updates as soon as background calendar or live refreshes land.
+    pub(super) fn refresh_call_meeting_info(&mut self, cx: &mut Context<Self>) {
+        let Some((explicit_join_url, target, conversation_id)) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.kind == CallKind::Meeting)
+            .map(|call| {
+                let effective_target = call
+                    .model
+                    .breakout
+                    .as_ref()
+                    .and_then(|room| room.main.clone())
+                    .or_else(|| call.meeting_target.clone());
+                let effective_conversation = effective_target
+                    .as_ref()
+                    .map(|target| target.thread_id.clone())
+                    .or_else(|| call.conversation_id.clone());
+                (
+                    call.explicit_join_url.clone(),
+                    effective_target,
+                    effective_conversation,
+                )
+            })
+        else {
+            return;
+        };
+        let fresh = self.build_meeting_info(
+            explicit_join_url.as_deref(),
+            target.as_ref(),
+            conversation_id.as_deref(),
+        );
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let mut updated = call.meeting_info.clone();
+        updated.merge(fresh);
+        if updated != call.meeting_info {
+            call.meeting_info = updated;
+            cx.emit(AppEvent::Call);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_call_meeting_info(&mut self, cx: &mut Context<Self>) {
+        let Some((kind, was_open, explicit_join_url, target, conversation_id)) =
+            self.call.as_ref().map(|call| {
+                let effective_target = call
+                    .model
+                    .breakout
+                    .as_ref()
+                    .and_then(|room| room.main.clone())
+                    .or_else(|| call.meeting_target.clone());
+                let effective_conversation = effective_target
+                    .as_ref()
+                    .map(|target| target.thread_id.clone())
+                    .or_else(|| call.conversation_id.clone());
+                (
+                    call.model.kind,
+                    call.meeting_info_open,
+                    call.explicit_join_url.clone(),
+                    effective_target,
+                    effective_conversation,
+                )
+            })
+        else {
+            return;
+        };
+        if kind != CallKind::Meeting {
+            return;
+        }
+        let open = !was_open;
+        let fresh = open.then(|| {
+            self.build_meeting_info(
+                explicit_join_url.as_deref(),
+                target.as_ref(),
+                conversation_id.as_deref(),
+            )
+        });
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.meeting_info_open = open;
+        if let Some(fresh) = fresh {
+            call.meeting_info.merge(fresh);
+            call.chat_open = false;
+            call.people_open = false;
+            call.transcript_open = false;
+            self.transcript_panel = None;
+        }
+        cx.emit(AppEvent::Call);
+        cx.notify();
+    }
+
+    pub fn mark_call_join_info_copied(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let call_id = call.id;
+        let copied_at = Instant::now();
+        call.join_info_copied_at = Some(copied_at);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::meeting_info::JOIN_INFO_COPIED_DURATION)
+                .await;
+            this.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut().filter(|call| {
+                    call.id == call_id && call.join_info_copied_at == Some(copied_at)
+                }) {
+                    call.join_info_copied_at = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn call_chat_target(&self) -> Option<CallChatTarget<'_>> {
@@ -1517,6 +1870,7 @@ impl AppState {
     pub fn toggle_call_pin(&mut self, mri: &str, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.model.toggle_pin(mri);
+            self.sync_video_wants();
             cx.notify();
         }
     }
@@ -1524,6 +1878,7 @@ impl AppState {
     pub fn toggle_call_fit(&mut self, mri: &str, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.model.toggle_fit(mri);
+            self.sync_video_wants();
             cx.notify();
         }
     }
@@ -1872,6 +2227,10 @@ impl AppState {
                 organizer_id: "demo-me".to_owned(),
                 meeting_data: None,
             });
+            call.meeting_info = super::MeetingInfo::demo(chrono::Utc::now());
+            if scene == DemoScene::MeetingInfo {
+                call.meeting_info_open = true;
+            }
         }
         if scene.minimized() {
             self.show_call(false, cx);
@@ -1945,6 +2304,7 @@ impl AppState {
                 crate::org_actions::OrgRequest::HangUpElsewhere,
             ));
         }
+        let previous_call_id = self.call.as_ref().map(|call| call.id);
         if self.call.is_some() {
             self.leave_call(cx);
         }
@@ -1969,17 +2329,56 @@ impl AppState {
             );
             return;
         };
+        let expected_launcher = launcher.clone();
+        let personal_generation = self
+            .personal_session
+            .is_some()
+            .then_some(self.personal_realtime_generation);
         let receiver =
             crate::runtime::spawn(async move { launcher.accept_ring(ring_id, mode).await });
         cx.spawn(async move |this, cx| {
             let handle = receiver.await.ok().flatten();
-            this.update(cx, |state, cx| match handle {
-                Some(handle) => state.begin_call(handle, model, conversation_id, cx),
-                None => state.raise_notice(
-                    app_base::ui_locale::tr("calls.notice.answer_failed"),
-                    None,
-                    cx,
-                ),
+            this.update(cx, |state, cx| {
+                let call_unchanged = state.call.is_none()
+                    || (previous_call_id.is_some()
+                        && state.call.as_ref().map(|call| call.id) == previous_call_id);
+                let still_current = call_unchanged
+                    && state
+                        .call_launcher
+                        .as_ref()
+                        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
+                    && personal_generation
+                        .is_none_or(|generation| state.personal_realtime_generation == generation);
+                if !still_current {
+                    if let Some(handle) = handle {
+                        let _ = handle.commands.send(CallCommand::Hangup);
+                    }
+                    return;
+                }
+                match handle {
+                    Some(handle) => {
+                        if let Some(mut old_call) =
+                            state.call.take_if(|call| Some(call.id) == previous_call_id)
+                        {
+                            old_call.pictures.clear(cx);
+                            if let Some(thread) = old_call.chat_thread() {
+                                cx.emit(AppEvent::CaptionsEnded {
+                                    thread: thread.to_owned(),
+                                    call_id: old_call.id,
+                                });
+                            }
+                            state.save_call_side_panel_width();
+                            state.transcript_panel = None;
+                            state.stop_system_mic();
+                        }
+                        state.begin_call(handle, model, conversation_id, cx);
+                    }
+                    None => state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.answer_failed"),
+                        None,
+                        cx,
+                    ),
+                }
             })
             .ok();
         })
@@ -2020,15 +2419,32 @@ impl AppState {
         if entry.ring.is_group {
             model.kind = CallKind::Group;
         }
+        if let (Some(thread_id), Some(message_id)) = (&entry.ring.thread_id, &entry.ring.message_id)
+        {
+            let thread_id = thread_id.trim();
+            let message_id = message_id.trim();
+            if !thread_id.is_empty()
+                && conversation_id.as_deref() == Some(thread_id)
+                && !message_id.is_empty()
+                && message_id != "0"
+            {
+                model.meeting_chat_post = Some((thread_id.to_owned(), message_id.to_owned()));
+            }
+        }
         (conversation_id, model)
     }
 
     fn conversation_of_ring(&self, ring: &calling::IncomingRing) -> Option<String> {
-        ring.thread_id.clone().or_else(|| {
-            (!ring.is_group)
-                .then(|| self.one_on_one_chat_with_mri(&ring.caller.mri))
-                .flatten()
-        })
+        ring.thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|thread| !thread.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                (!ring.is_group)
+                    .then(|| self.one_on_one_chat_with_mri(&ring.caller.mri))
+                    .flatten()
+            })
     }
 
     fn one_on_one_chat_with_mri(&self, mri: &str) -> Option<String> {
@@ -2045,7 +2461,12 @@ impl AppState {
 
     pub fn demo_live_meetings(&mut self) {
         const CHANNEL: &str = "demo-channel-1-1";
-        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING, CHANNEL] {
+        for conversation_id in [
+            "demo-chat-meeting-standup",
+            DEMO_LOBBY_MEETING,
+            DEMO_GROUP_CALL,
+            CHANNEL,
+        ] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
@@ -2078,12 +2499,22 @@ impl AppState {
         }
     }
 
+    /// Meeting chats and channels are always watched. A group chat is watched only while it is
+    /// the open one: its Join pill matters there, and every message in every group would
+    /// otherwise cost a request.
     pub fn watches_live_meeting(&self, conversation_id: &str) -> bool {
         let meeting_chat =
             self.sidebar.chats.iter().any(|chat| {
                 chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(MEETING_KIND)
             });
+        let open_group = self.sidebar.chats.iter().any(|chat| {
+            chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(GROUP_CHAT_KIND)
+        }) && self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.conversation_id() == conversation_id);
         meeting_chat
+            || open_group
             || matches!(
                 selection_for(&self.sidebar, conversation_id),
                 Some(Selection::Channel(_))
@@ -2165,6 +2596,7 @@ impl AppState {
         meeting: Option<LiveMeeting>,
         cx: &mut Context<Self>,
     ) {
+        self.anchor_started_channel_meeting(&conversation_id, meeting.as_ref(), cx);
         let changed = match meeting {
             Some(mut meeting) => {
                 // A refresh must not restart the clock when the server omits startTime.
@@ -2180,6 +2612,9 @@ impl AppState {
                         .and_then(|old| old.started_at)
                         .or_else(|| Some(now_unix()));
                 }
+                let people = meeting.attendance.people.iter();
+                let user_ids = people.filter_map(|person| person.user_id.clone()).collect();
+                self.request_avatars(user_ids, cx);
                 self.live_meetings
                     .insert(conversation_id.clone(), meeting.clone())
                     != Some(meeting)
@@ -2187,14 +2622,171 @@ impl AppState {
             None => self.live_meetings.remove(&conversation_id).is_some(),
         };
         if changed {
+            self.refresh_call_meeting_info(cx);
             cx.emit(AppEvent::LiveMeeting);
             cx.notify();
         }
     }
 
+    /// A channel meeting started here has no post yet: the calling service posts "Meeting
+    /// started" once the call runs. Its id anchors the meeting chat and a later rejoin, which
+    /// without it would start another meeting. Only a meeting we organize is ours: another
+    /// meeting running in the same channel keeps its own post. A call held for another one is
+    /// anchored too, so its chat works once it is resumed.
+    fn anchor_started_channel_meeting(
+        &mut self,
+        conversation_id: &str,
+        meeting: Option<&LiveMeeting>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(meeting) = meeting else {
+            return;
+        };
+        let Some(message_id) = meeting
+            .message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0")
+        else {
+            return;
+        };
+        let anchored = self
+            .call
+            .iter_mut()
+            .chain(self.held_call.iter_mut())
+            .find(|call| {
+                call.meeting_target.as_ref().is_some_and(|target| {
+                    target.thread_id == conversation_id
+                        && target.message_id.is_none()
+                        && organized_by(meeting, &target.organizer_id)
+                })
+            })
+            .and_then(|call| {
+                let target = call.meeting_target.as_mut()?;
+                target.message_id = Some(message_id.to_owned());
+                Some((
+                    call.id,
+                    call.explicit_join_url.clone(),
+                    target.clone(),
+                    call.conversation_id.clone(),
+                ))
+            });
+        let Some((anchored_id, explicit_join_url, target, conv_id)) = anchored else {
+            return;
+        };
+        let fresh = self.build_meeting_info(
+            explicit_join_url.as_deref(),
+            Some(&target),
+            conv_id.as_deref(),
+        );
+        if let Some(call) = self
+            .call
+            .iter_mut()
+            .chain(self.held_call.iter_mut())
+            .find(|call| call.id == anchored_id)
+        {
+            call.meeting_info.merge(fresh);
+        }
+        cx.emit(AppEvent::Call);
+        cx.notify();
+    }
+
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.refresh_live_meeting(conversation_id, cx);
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CallTickSnapshot {
+    connected_second: Option<u64>,
+    /// Keeps `stage_drawn` fresh within `STAGE_DRAWN_WITHIN` (3 s) at 0.5 Hz when `hide_timer`
+    /// is enabled and remote video/content is active, preventing `drawn_scale` from downgrading
+    /// video wants to `Small`.
+    stage_keepalive_bucket: Option<u64>,
+    meeting_timer_second: Option<i64>,
+    meeting_timer_overtime: bool,
+    has_ephemeral_ui: bool,
+}
+
+fn call_tick_snapshot(call: &ActiveCall, now: Instant, now_ms: i64) -> CallTickSnapshot {
+    let connected_elapsed = match &call.model.state {
+        CallState::Connected { since } => Some(now.saturating_duration_since(*since).as_secs()),
+        _ => None,
+    };
+    let connected_second = (!call.model.view.hide_timer)
+        .then_some(connected_elapsed)
+        .flatten();
+    let stage_keepalive_bucket = (call.model.view.hide_timer
+        && call.viewing
+        && (call.model.has_content() || call.model.tiles.iter().any(|tile| tile.has_video)))
+    .then_some(connected_elapsed.map(|seconds| seconds / 2))
+    .flatten();
+    let active_timer = call
+        .model
+        .meeting_timer
+        .as_ref()
+        .filter(|timer| timer.status == calling::TimerStatus::InProgress);
+    let meeting_timer_second =
+        active_timer.map(|timer| timer.remaining_ms(now_ms).div_euclid(1000));
+    let meeting_timer_overtime = active_timer.is_some_and(|timer| timer.remaining_ms(now_ms) <= 0);
+    let has_recent_reactions = call.model.reactions.iter().any(|chip| {
+        now.saturating_duration_since(chip.since) <= super::model::REACTION_SHOWN + TIMER_REFRESH
+    });
+    let has_recent_captions = call.model.caption_lines.iter().any(|line| {
+        now.saturating_duration_since(line.at) <= super::model::CAPTION_SHOWN + TIMER_REFRESH
+    });
+    let has_recent_bubbles = call.bubbles.iter().any(|bubble| {
+        now.saturating_duration_since(bubble.at) <= super::bubbles::BUBBLE_SHOWN + TIMER_REFRESH
+    });
+    let has_invited_tile = call
+        .model
+        .tiles
+        .iter()
+        .any(|tile| tile.state == super::model::TileState::Invited);
+    let has_ephemeral_ui = has_recent_reactions
+        || has_recent_captions
+        || has_invited_tile
+        || has_recent_bubbles
+        || call.fullscreen.is_some()
+        || !matches!(call.model.state, CallState::Connected { .. });
+    CallTickSnapshot {
+        connected_second,
+        stage_keepalive_bucket,
+        meeting_timer_second,
+        meeting_timer_overtime,
+        has_ephemeral_ui,
+    }
+}
+
+fn live_matches_target(live: &LiveMeeting, target: &MeetingTarget) -> bool {
+    if live.thread_id != target.thread_id {
+        return false;
+    }
+    if let (Some(live_msg), Some(target_msg)) = (
+        live.message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0"),
+        target
+            .message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0"),
+    ) && live_msg != target_msg
+    {
+        return false;
+    }
+    if let Some(live_org) = live.organizer_id.as_deref()
+        && !live_org.eq_ignore_ascii_case(&target.organizer_id)
+    {
+        return false;
+    }
+    if let Some(live_tenant) = live.tenant_id.as_deref()
+        && !live_tenant.eq_ignore_ascii_case(&target.tenant_id)
+    {
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -2308,6 +2900,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_mute_button_does_what_it_shows(cx: &mut TestAppContext) {
+        use calling::MuteCommand;
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        app.update(cx, |state, cx| {
+            for (shown, sent) in [(false, MuteCommand::Mute), (true, MuteCommand::Unmute)] {
+                state.apply_call_update(7, CallUpdate::Muted(shown), cx);
+                state.toggle_call_mute(cx);
+                assert_eq!(control.try_recv_command(), Some(CallCommand::Mute(sent)));
+            }
+        });
+    }
+
+    #[gpui_kit::test]
     fn system_mic_waits_for_parked_meeting_media_to_resume(cx: &mut TestAppContext) {
         use calling::MuteCommand;
 
@@ -2344,6 +2950,42 @@ mod tests {
                 Some(CallCommand::Mute(MuteCommand::Unmute))
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn pictures_right_after_others_follow_a_moment_later(cx: &mut TestAppContext) {
+        let app = app_with_call(cx);
+        let publish = |name: &str, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    let hub = state.call.as_ref().unwrap().video.clone();
+                    let key = calling::VideoKey::Person(name.into());
+                    hub.publish(key, calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                    state.apply_call_update(7, CallUpdate::VideoReady, cx);
+                })
+            })
+        };
+        let shown = |name: &str, cx: &mut TestAppContext| {
+            let key = calling::VideoKey::Person(name.into());
+            app.read_with(cx, |state, _| {
+                let call = state.call.as_ref().unwrap();
+                call.pictures.live(&key, Instant::now()).is_some()
+            })
+        };
+        publish("a", cx);
+        assert!(shown("a", cx));
+        app.update(cx, |state, _| {
+            // Far enough ahead that a slow test machine still finds the second one early.
+            state.call.as_mut().unwrap().pictures_taken =
+                Some(Instant::now() + Duration::from_secs(60));
+        });
+        publish("b", cx);
+        publish("c", cx);
+        assert!(!shown("b", cx) && !shown("c", cx));
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+        assert!(shown("b", cx) && shown("c", cx));
+        assert!(!app.read_with(cx, |state, _| state.call.as_ref().unwrap().pictures_waiting));
     }
 
     #[gpui_kit::test]
@@ -3117,7 +3759,13 @@ mod tests {
                 mri: "8:orgid:a".into()
             })
         );
-        assert_eq!(control.try_recv_command(), None);
+        // Pinning only changes the size the own client receives.
+        while let Some(command) = control.try_recv_command() {
+            assert!(
+                matches!(command, CallCommand::SetVideoWants(_)),
+                "{command:?}"
+            );
+        }
     }
 
     #[gpui_kit::test]
@@ -3870,6 +4518,173 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn incoming_channel_ring_uses_signaled_post_anchor_and_hides_missing_zero_or_mismatched_ids(
+        cx: &mut TestAppContext,
+    ) {
+        let channel = "19:channel@thread.tacv2";
+        let other_channel = "19:other@thread.tacv2";
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                // Incoming ring with threadId + messageId opens replies to that exact post.
+                let ring = calling::IncomingRing {
+                    ring_id: 20,
+                    is_group: true,
+                    thread_id: Some(channel.into()),
+                    message_id: Some("1735100000000".into()),
+                    ..demo_ring()
+                };
+                state.push_ring(ring, false, cx);
+                let entry = state.rings.get(20).cloned().unwrap();
+                let (conversation_id, model) = state.incoming_call_model(&entry);
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(handle, model, conversation_id, cx);
+                let target = state.call_chat_target().expect("anchored channel chat");
+                assert_eq!(target.conversation_id, channel);
+                assert_eq!(target.thread_root, Some("1735100000000"));
+
+                // Separate meeting chat from signaling clears the channel post anchor and stays flat.
+                let call_id = state.call.as_ref().unwrap().id;
+                let separate = "19:meeting_separate@thread.v2";
+                state.apply_call_update(call_id, CallUpdate::MeetingChat(separate.into()), cx);
+                let separate_target = state.call_chat_target().expect("separate meeting chat");
+                assert_eq!(separate_target.conversation_id, separate);
+                assert_eq!(separate_target.thread_root, None);
+
+                // Incoming ring without messageId keeps Chat hidden until conversationUpdate supplies
+                // a matching non-zero messageId (ignoring zero or mismatched threadId).
+                let ring_without_post = calling::IncomingRing {
+                    ring_id: 21,
+                    is_group: true,
+                    thread_id: Some(channel.into()),
+                    message_id: None,
+                    ..demo_ring()
+                };
+                state.push_ring(ring_without_post, false, cx);
+                let entry = state.rings.get(21).cloned().unwrap();
+                let (conversation_id, model) = state.incoming_call_model(&entry);
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(handle, model, conversation_id, cx);
+                let call_id = state.call.as_ref().unwrap().id;
+                assert!(state.call_chat_target().is_none());
+
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: channel.into(),
+                        message_id: "0".into(),
+                    },
+                    cx,
+                );
+                assert!(state.call_chat_target().is_none());
+
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: other_channel.into(),
+                        message_id: "1735999999999".into(),
+                    },
+                    cx,
+                );
+                assert!(state.call_chat_target().is_none());
+
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: channel.into(),
+                        message_id: "1735200000000".into(),
+                    },
+                    cx,
+                );
+                let resolved = state.call_chat_target().expect("late post anchor");
+                assert_eq!(resolved.conversation_id, channel);
+                assert_eq!(resolved.thread_root, Some("1735200000000"));
+
+                // A later mismatched MeetingChatPost does not clobber the valid post anchor.
+                state.apply_call_update(call_id, CallUpdate::MeetingChat(channel.into()), cx);
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: other_channel.into(),
+                        message_id: "1735999999999".into(),
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    state.call_chat_target().unwrap().thread_root,
+                    Some("1735200000000")
+                );
+
+                // Placeholder "0" in meeting_target does not shadow a valid signaling post anchor.
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: channel.into(),
+                    message_id: Some("0".into()),
+                    ..main_target()
+                });
+                assert_eq!(
+                    state.call_chat_target().unwrap().thread_root,
+                    Some("1735200000000")
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_meeting_started_here_anchors_to_its_post_once_it_appears(cx: &mut TestAppContext) {
+        let channel = "19:channel@thread.tacv2";
+        let (app, _control) = app_with_commands(cx, live_meeting(false), Some(channel));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: channel.into(),
+                    message_id: None,
+                    ..main_target()
+                });
+                assert!(state.call_chat_target().is_none());
+                let started =
+                    |message_id: &str, organizer: Option<&str>| calling::meeting::LiveMeeting {
+                        subject: None,
+                        started_at: None,
+                        attendance: Default::default(),
+                        thread_id: channel.into(),
+                        message_id: Some(message_id.into()),
+                        conversation_url: None,
+                        expiration: None,
+                        organizer_id: organizer.map(str::to_owned),
+                        tenant_id: None,
+                        meeting_code: None,
+                        passcode: None,
+                    };
+                let mine = |message_id: &str| started(message_id, Some("O"));
+                state.apply_live_meeting("19:other@thread.tacv2".into(), Some(mine("1")), cx);
+                assert!(state.call_chat_target().is_none());
+                // Someone else started a meeting in the same channel: its post is not ours.
+                state.apply_live_meeting(channel.into(), Some(started("3", Some("someone"))), cx);
+                assert!(state.call_chat_target().is_none());
+                state.apply_live_meeting(channel.into(), Some(started("4", None)), cx);
+                assert!(state.call_chat_target().is_none());
+                state.apply_live_meeting(channel.into(), Some(mine("1790000000000")), cx);
+                let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
+                assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
+                assert_eq!(
+                    state.call_chat_target().unwrap().thread_root,
+                    Some("1790000000000")
+                );
+                state.apply_live_meeting(channel.into(), Some(mine("2")), cx);
+                let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
+                assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
+                // Held for another call before its post arrived: resuming finds the post.
+                let mut held = state.call.take().unwrap();
+                held.meeting_target.as_mut().unwrap().message_id = None;
+                state.held_call = Some(held);
+                state.apply_live_meeting(channel.into(), Some(mine("1790000000001")), cx);
+                let target = state.held_call.as_ref().unwrap().meeting_target.clone();
+                assert_eq!(target.unwrap().message_id.as_deref(), Some("1790000000001"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn channel_meeting_bubbles_only_show_the_meeting_post_and_its_replies(cx: &mut TestAppContext) {
         let channel = "19:channel@thread.tacv2";
         let (app, _control) = app_with_commands(cx, live_meeting(false), Some(channel));
@@ -4154,6 +4969,166 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn meet_now_in_a_group_with_a_running_call_joins_it_instead_of_ringing(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let group = "19:group@thread.v2";
+                state.sidebar.chats.push(ChatRecord {
+                    id: group.into(),
+                    kind: "group".into(),
+                    members: vec![
+                        MemberRecord {
+                            user_id: Some("me-id".into()),
+                            display_name: "Me".into(),
+                        },
+                        MemberRecord {
+                            user_id: Some("bea-id".into()),
+                            display_name: "Bea".into(),
+                        },
+                        MemberRecord {
+                            user_id: Some("cy-id".into()),
+                            display_name: "Cy".into(),
+                        },
+                    ],
+                    ..Default::default()
+                });
+                assert!(
+                    !state.watches_live_meeting(group),
+                    "a closed group is not watched"
+                );
+                state.selection = Some(Selection::Chat(group.into()));
+                assert!(state.watches_live_meeting(group));
+                state.demo_live_meetings();
+                let mut live = state.live_meetings["demo-chat-meeting-standup"].clone();
+                live.thread_id = group.into();
+                state.live_meetings.insert(group.into(), live);
+                state.start_chat_video_call(group, cx);
+                assert!(state.call.is_none(), "no ringing call is placed");
+                let pending = state.prejoin.as_ref().expect("the prejoin opens");
+                assert_eq!(pending.join.target.thread_id, group);
+            })
+        });
+    }
+
+    fn app_with_group(cx: &mut TestAppContext, group: &str) -> Entity<AppState> {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                state.mode.demo = true;
+                state.sidebar.chats.push(ChatRecord {
+                    id: group.into(),
+                    kind: "group".into(),
+                    members: ["me-id", "bea-id", "cy-id"]
+                        .into_iter()
+                        .map(|id| MemberRecord {
+                            user_id: Some(id.into()),
+                            display_name: id.into(),
+                        })
+                        .collect(),
+                    ..Default::default()
+                });
+            })
+        });
+        app
+    }
+
+    fn camera_commands(control: &mut CallControl) -> Vec<bool> {
+        let mut seen = Vec::new();
+        while let Some(command) = control.try_recv_command() {
+            if let CallCommand::SetCamera(on) = command {
+                seen.push(on);
+            }
+        }
+        seen
+    }
+
+    #[gpui_kit::test]
+    fn meet_now_in_a_group_follows_the_saved_camera_choice(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        for (saved, expected) in [(false, Vec::new()), (true, vec![true])] {
+            let (handle, mut control) = call_channel();
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    state.call = None;
+                    state.join_options.camera_on = saved;
+                    state.next_demo_call = Some(handle);
+                    state.start_chat_video_call(group, cx);
+                    assert!(state.call.is_some(), "the room opens");
+                })
+            });
+            assert_eq!(camera_commands(&mut control), expected, "saved={saved}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_group_audio_call_keeps_the_camera_off_whatever_was_saved(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        let (handle, mut control) = call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.join_options.camera_on = true;
+                state.next_demo_call = Some(handle);
+                state.start_chat_call(group, cx);
+                assert!(state.call.is_some());
+            })
+        });
+        assert!(camera_commands(&mut control).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rejoining_a_dropped_group_room_rings_nobody(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                for (room, ringing) in [(true, 0), (false, 2)] {
+                    state.next_demo_call = Some(call_channel().0);
+                    if room {
+                        state.start_chat_video_call(group, cx);
+                    } else {
+                        state.start_chat_call(group, cx);
+                    }
+                    let call = state.call.take().expect("the first call");
+                    state.call_end = crate::call::end_screen::CallEndScreen::for_call(
+                        &call,
+                        &EndReason::Dropped,
+                    );
+                    state.next_demo_call = Some(call_channel().0);
+                    state.retry_call_end(cx);
+                    let again = state.call.take().expect("the call is placed again");
+                    assert_eq!(again.model.group_room, room);
+                    assert_eq!(again.model.tiles.len(), ringing, "room={room}");
+                }
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_group_with_only_me_opens_its_room(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let chat = state.sidebar.chats.iter_mut().find(|chat| chat.id == group);
+                chat.unwrap().members.truncate(1);
+                state.next_demo_call = Some(call_channel().0);
+                state.start_chat_video_call(group, cx);
+                assert!(
+                    state
+                        .call
+                        .as_ref()
+                        .is_some_and(|call| call.model.group_room)
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_missed_call_finds_the_one_on_one_chat_of_the_caller(cx: &mut TestAppContext) {
         let app = app_with_chats(cx);
         cx.update(|cx| {
@@ -4207,13 +5182,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn only_meeting_chats_and_channels_watch_for_a_running_meeting(cx: &mut TestAppContext) {
+    fn meeting_chats_channels_and_the_open_group_watch_for_a_running_meeting(
+        cx: &mut TestAppContext,
+    ) {
         let app = app_with_chats(cx);
         cx.update(|cx| {
             app.update(cx, |state, _| {
                 assert!(state.watches_live_meeting("19:meeting@thread.v2"));
                 assert!(!state.watches_live_meeting("19:dm@unq.gbl.spaces"));
                 assert!(!state.watches_live_meeting("19:unknown"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_group_is_watched_only_while_it_is_the_open_chat(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let other = "19:other@thread.v2";
+        let app = app_with_group(cx, group);
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                assert!(!state.watches_live_meeting(group));
+                state.selection = Some(Selection::Chat(group.into()));
+                assert!(state.watches_live_meeting(group));
+                state.selection = Some(Selection::Chat(other.into()));
+                assert!(!state.watches_live_meeting(group));
             })
         });
     }
@@ -4259,11 +5252,27 @@ mod tests {
                     hidden: false,
                     rights: Default::default(),
                     hidden_channel_ids: vec![],
+                    threaded_channel_ids: Vec::new(),
                     notifications: Default::default(),
                     mentions: Default::default(),
                 });
                 assert_eq!(state.live_channels(), ["demo-channel-1-1"]);
                 assert!(state.live_channels().is_empty());
+                let later = |minutes| chrono::Utc::now() + chrono::Duration::minutes(minutes);
+                assert_eq!(state.live_channels_at(later(4)).len(), 1);
+                state.apply(
+                    crate::backend::BackendEvent::Live(crate::backend::LiveState::Live),
+                    cx,
+                );
+                assert_eq!(state.live_channels_at(later(4)).len(), 1, "after a gap");
+                assert!(state.live_channels_at(later(8)).is_empty(), "pushes tell");
+                assert_eq!(state.live_channels_at(later(35)).len(), 1);
+                state.apply(
+                    crate::backend::BackendEvent::Live(crate::backend::LiveState::MessageLoss),
+                    cx,
+                );
+                assert_eq!(state.live_channels().len(), 1, "after lost pushes");
+                assert!(state.live_channels_at(later(8)).is_empty(), "still live");
                 let thread = "demo-channel-1-1";
                 assert!(state.watches_live_meeting(thread));
                 state.live_refreshing.insert(thread.into(), false);
@@ -4279,8 +5288,9 @@ mod tests {
                 let pending = state.prejoin.as_ref().unwrap();
                 assert_eq!(pending.join.target.message_id.as_deref(), Some("t3"));
                 assert_eq!(pending.join.target.thread_id, id);
+                let pending_id = pending.id;
                 assert!(state.meeting_banner().is_none());
-                state.cancel_prejoin(cx);
+                state.cancel_prejoin(pending_id, cx);
                 assert!(state.meeting_banner().is_some());
                 let now = chrono::Utc::now();
                 state.live_meetings.get_mut(&id).unwrap().expiration = Some(now.timestamp() + 3);
@@ -4589,6 +5599,258 @@ mod tests {
                 *home_rx.borrow_and_update(),
                 chatsvc::EndpointPresence::Available
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn self_view_publishing_pauses_when_hidden_and_tick_snapshot_skips_same_second(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        let (handle, _control) = calling::call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let model = CallModel::meeting("Sync", true);
+                state.begin_call(handle, model, Some("19:meeting@thread.v2".into()), cx);
+                let since = Instant::now();
+                let call_id = state.call.as_ref().unwrap().id;
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::State(CallState::Connected { since }),
+                    cx,
+                );
+
+                assert!(state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Hiding self-view on the main stage disables local preview publishing.
+                state.set_call_hide_me(true, cx);
+                assert!(!state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Unhiding restores it.
+                state.set_call_hide_me(false, cx);
+                assert!(state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Focus on content during screen share also disables self-view publishing.
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::ScreenShare(Some("8:orgid:presenter".into())),
+                    cx,
+                );
+                state.set_call_layout(crate::call::view_settings::CallLayout::Content, cx);
+                assert!(!state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Tick snapshot stays identical across half-seconds within the same second, and
+                // ignores clock ticks altogether when hide_timer is enabled.
+                let call = state.call.as_ref().unwrap();
+                let first =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(100), 1000);
+                let second =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(600), 1500);
+                let next_sec =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(1100), 2000);
+                assert_eq!(first, second);
+                assert_ne!(first, next_sec);
+
+                state.toggle_call_hide_timer(cx);
+                let call = state.call.as_ref().unwrap();
+                // While remote content is active with hide_timer on, keepalive advances every 2 s
+                // so `stage_drawn` stays fresh for `drawn_scale`.
+                let keepalive_a =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(1100), 2000);
+                let keepalive_b =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(5600), 6500);
+                assert_eq!(keepalive_a.connected_second, None);
+                assert_ne!(
+                    keepalive_a.stage_keepalive_bucket,
+                    keepalive_b.stage_keepalive_bucket
+                );
+                assert!(!keepalive_a.has_ephemeral_ui);
+
+                // Once no remote video or content is active, hide_timer needs zero redraw ticks.
+                state.apply_call_update(call_id, CallUpdate::ScreenShare(None), cx);
+                let call = state.call.as_ref().unwrap();
+                let hidden_a =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(1100), 2000);
+                let hidden_b =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(5600), 6500);
+                assert_eq!(hidden_a, hidden_b);
+                assert!(!hidden_a.has_ephemeral_ui);
+
+                // A chat bubble needs ticks only until it is gone.
+                let at = Instant::now();
+                state
+                    .call
+                    .as_mut()
+                    .unwrap()
+                    .bubbles
+                    .push(crate::call::bubbles::ChatBubble {
+                        id: "1".into(),
+                        sender_id: None,
+                        name: "Ana".into(),
+                        text: "Hi".into(),
+                        at,
+                    });
+                let ticks = |after: Duration, state: &AppState| {
+                    let call = state.call.as_ref().unwrap();
+                    super::call_tick_snapshot(call, at + after, 0).has_ephemeral_ui
+                };
+                assert!(ticks(Duration::from_secs(1), state));
+                assert!(!ticks(Duration::from_secs(20), state));
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn meeting_info_panel_toggles_exclusively_and_refreshes_calendar_dial_in(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        let (handle, _control) = calling::call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let model = CallModel::meeting("Sprint sync", true);
+                state.begin_call(handle, model, Some("19:meeting_sync@thread.v2".into()), cx);
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: "19:meeting_sync@thread.v2".into(),
+                    message_id: None,
+                    tenant_id: "tenant-1".into(),
+                    organizer_id: "org-1".into(),
+                    meeting_data: Some(serde_json::json!({
+                        "meetingCode": "987654321000",
+                        "passcode": "abc123"
+                    })),
+                });
+                state.mode.demo = false;
+                state.calendar_events.push(chatsvc::CalendarEvent {
+                    object_id: "evt-sync".into(),
+                    subject: "Sprint sync".into(),
+                    thread_id: Some("19:meeting_sync@thread.v2".into()),
+                    join_url: Some("https://teams.microsoft.com/meet/987654321000?p=abc123".into()),
+                    organizer_name: Some("Jonas Ortega".into()),
+                    location: Some("Conf Room B".into()),
+                    dial_in: Some(chatsvc::DialIn {
+                        toll_number: "+49 30 5550100".into(),
+                        conference_id: "111 222 333".into(),
+                        toll_free_number: Some("+49 800 5550199".into()),
+                        dialin_url: Some("https://dialin.teams.microsoft.com/sync".into()),
+                    }),
+                    ..Default::default()
+                });
+
+                // Open people first, then open meeting info: people must close.
+                state.toggle_call_people(cx);
+                assert!(state.call.as_ref().unwrap().people_open);
+
+                state.toggle_call_meeting_info(cx);
+                let call = state.call.as_ref().unwrap();
+                assert!(call.meeting_info_open);
+                assert!(!call.people_open);
+                assert!(!call.chat_open);
+                assert_eq!(call.meeting_info.organizer.as_deref(), Some("Jonas Ortega"));
+                assert_eq!(call.meeting_info.location.as_deref(), Some("Conf Room B"));
+                assert_eq!(
+                    call.meeting_info.meeting_code.as_deref(),
+                    Some("987654321000")
+                );
+                assert_eq!(call.meeting_info.passcode.as_deref(), Some("abc123"));
+                let copy = call.meeting_info.copy_text().expect("copy text");
+                assert!(copy.contains("+49 30 5550100,,111 222 333#"));
+                assert!(copy.contains("+49 800 5550199,,111 222 333#"));
+
+                // Reopening people closes meeting info.
+                state.toggle_call_people(cx);
+                let call = state.call.as_ref().unwrap();
+                assert!(call.people_open);
+                assert!(!call.meeting_info_open);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn meeting_info_matches_channel_chat_join_and_refreshes_when_calendar_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        let (handle, _control) = calling::call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let model = CallModel::meeting("Channel standup", true);
+                state.begin_call(
+                    handle,
+                    model,
+                    Some("19:chan_abc@thread.tacv2".into()),
+                    cx,
+                );
+                state.mode.demo = false;
+                // Chat join: no explicit_join_url, only MeetingTarget with real post message_id.
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: "19:chan_abc@thread.tacv2".into(),
+                    message_id: Some("1735140000111".into()),
+                    tenant_id: "tenant-1".into(),
+                    organizer_id: "org-1".into(),
+                    meeting_data: None,
+                });
+
+                // Open panel before calendar sync arrives.
+                state.toggle_call_meeting_info(cx);
+                assert!(state.call.as_ref().unwrap().meeting_info_open);
+                assert!(state.call.as_ref().unwrap().meeting_info.dial_in.is_none());
+
+                // Calendar poll lands with two meetings in the same channel: a sibling post and
+                // our post (even on teams.cloud.microsoft). Only ours should match and populate
+                // the already-open panel immediately.
+                let now = chrono::Utc::now();
+                state.apply_calendar(
+                    vec![
+                        chatsvc::CalendarEvent {
+                            object_id: "evt-sibling".into(),
+                            subject: "Other channel sync".into(),
+                            start: now - chrono::Duration::minutes(5),
+                            end: now + chrono::Duration::minutes(25),
+                            thread_id: Some("19:chan_abc@thread.tacv2".into()),
+                            join_url: Some(
+                                "https://teams.microsoft.com/l/meetup-join/19%3achan_abc%40thread.tacv2/1735140000999?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22org-1%22%7d".into(),
+                            ),
+                            organizer_name: Some("Wrong Organizer".into()),
+                            dial_in: Some(chatsvc::DialIn {
+                                toll_number: "+1 555-9999".into(),
+                                conference_id: "999 999 999".into(),
+                                toll_free_number: None,
+                                dialin_url: None,
+                            }),
+                            ..Default::default()
+                        },
+                        chatsvc::CalendarEvent {
+                            object_id: "evt-ours".into(),
+                            subject: "Channel standup".into(),
+                            start: now - chrono::Duration::minutes(5),
+                            end: now + chrono::Duration::minutes(25),
+                            thread_id: Some("19:chan_abc@thread.tacv2".into()),
+                            join_url: Some(
+                                "https://teams.cloud.microsoft/l/meetup-join/19%3achan_abc%40thread.tacv2/1735140000111?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22org-1%22%7d".into(),
+                            ),
+                            organizer_name: Some("Right Organizer".into()),
+                            location: Some("Channel Room".into()),
+                            dial_in: Some(chatsvc::DialIn {
+                                toll_number: "+49 30 7770100".into(),
+                                conference_id: "333 444 555".into(),
+                                toll_free_number: None,
+                                dialin_url: Some("https://dialin.teams.microsoft.com/chan".into()),
+                            }),
+                            ..Default::default()
+                        },
+                    ],
+                    cx,
+                );
+
+                let info = &state.call.as_ref().unwrap().meeting_info;
+                assert_eq!(info.organizer.as_deref(), Some("Right Organizer"));
+                assert_eq!(info.location.as_deref(), Some("Channel Room"));
+                assert_eq!(
+                    info.dial_in.as_ref().map(|d| d.toll_number.as_str()),
+                    Some("+49 30 7770100")
+                );
+            });
         });
     }
 }

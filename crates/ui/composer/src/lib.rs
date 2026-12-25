@@ -1,6 +1,7 @@
 //! The message composer with its toolbars, pickers and attachments.
 
 pub mod gifs;
+mod sticker_picture;
 pub mod views;
 
 #[cfg(test)]
@@ -11,6 +12,6 @@ use app_ui_kit::{emoticons, theme, window_corners};
 use app_widgets::{active_locale, i18n};
 use state::{
     app_state, backend, banner_image, card_state, data, delivery_options, demo, emoji, importance,
-    local_previews, notice, outgoing, remote_image, rows, scheduled_rows, spellcheck, stickers,
+    local_previews, outgoing, remote_image, rows, scheduled_rows, spellcheck, stickers,
     stored_outgoing, typing,
 };

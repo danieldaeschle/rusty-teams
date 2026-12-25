@@ -103,11 +103,13 @@ pub enum DemoScene {
     Call,
     Recording,
     Consent,
+    Timer,
     Hold,
     Held,
     Consult,
     MeetingHold,
     MeetingHeld,
+    MeetingInfo,
     Breakout,
     Whiteboard,
     Document,
@@ -130,11 +132,13 @@ impl DemoScene {
             "call" => DemoScene::Call,
             "recording" => DemoScene::Recording,
             "consent" => DemoScene::Consent,
+            "timer" => DemoScene::Timer,
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
             "meeting-hold" => DemoScene::MeetingHold,
             "meeting-held" => DemoScene::MeetingHeld,
+            "meeting-info" => DemoScene::MeetingInfo,
             "breakout" => DemoScene::Breakout,
             "whiteboard" => DemoScene::Whiteboard,
             "document" => DemoScene::Document,
@@ -257,9 +261,11 @@ pub fn demo_ring() -> IncomingRing {
         ring_id: DEMO_RING_ID,
         caller: Caller { mri, display_name },
         thread_id: Some("demo-chat-mara".to_owned()),
+        message_id: None,
         video: false,
         is_group: false,
         subject: None,
+        call_type: Default::default(),
     }
 }
 
@@ -307,6 +313,23 @@ fn demo_share_sources() -> Vec<ShareSource> {
 fn send_demo_share_sources(control: &CallControl) {
     let sources = demo_share_sources();
     control.send(CallUpdate::ShareSources(sources.clone()));
+    let apps = [
+        ("Firefox", (40, 110, 230)),
+        ("Rusty Teams", (60, 100, 200)),
+        ("Terminal", (90, 90, 90)),
+    ];
+    control.send(CallUpdate::ShareApps(
+        sources
+            .iter()
+            .filter(|source| source.kind == ShareKind::Window)
+            .zip(apps)
+            .map(|(source, (name, (blue, green, red)))| {
+                let name = name.to_owned();
+                let icon = Some(VideoPicture::solid(32, 32, blue, green, red));
+                (source.id, calling::ShareApp { name, icon })
+            })
+            .collect(),
+    ));
     for (index, source) in sources.into_iter().take(DEMO_THUMBNAILS).enumerate() {
         control.send(CallUpdate::ShareThumbnail {
             source,
@@ -475,6 +498,7 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
 
 async fn ring_until_answered(control: &mut CallControl, script: &DemoCall) -> bool {
     let steps: Vec<(Option<Progress>, Duration)> = match script {
+        DemoCall::People(callees) if callees.is_empty() => vec![(None, CONNECT_DELAY)],
         DemoCall::People(_) => vec![
             (Some(Progress::Calling), RING_START),
             (Some(Progress::Ringing), ANSWER_DELAY - RING_START),
@@ -533,6 +557,18 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
             control.send(CallUpdate::Recording(true));
             control.send(CallUpdate::ConsentRequired(true));
         }
+        DemoScene::Timer => {
+            if let Some(timer) = calling::meeting_timer::apply_action(
+                None,
+                calling::MeetingTimerAction::Start {
+                    duration_ms: calling::DEFAULT_TIMER_DURATION_MS,
+                },
+                1,
+                calling::now_epoch_ms() - 4_000,
+            ) {
+                control.send(CallUpdate::MeetingTimer(timer));
+            }
+        }
         DemoScene::Hold => control.send(CallUpdate::Hold(HoldState::Local)),
         DemoScene::Held => control.send(CallUpdate::Hold(HoldState::Remote)),
         DemoScene::Network => control.send(CallUpdate::Health(poor_network_health())),
@@ -552,6 +588,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Consult
         | DemoScene::MeetingHold
         | DemoScene::MeetingHeld
+        | DemoScene::MeetingInfo
         | DemoScene::Breakout
         | DemoScene::Whiteboard
         | DemoScene::Document
@@ -574,6 +611,10 @@ fn poor_network_health() -> CallHealth {
             jitter_ms: 38.,
             sent_kbps: 420.,
             received_kbps: 1180.,
+            video_sent_kbps: 380.,
+            video_fps: 15.,
+            video_width: 640,
+            video_height: 360,
             limitation: Limitation::Bandwidth,
         },
         transport: TransportDetails {
@@ -630,7 +671,7 @@ async fn speak_until_hangup(
     people: Vec<Person>,
     mut roster: Vec<RosterEntry>,
     video: bool,
-    sharer: Option<String>,
+    mut sharer: Option<String>,
     scene: DemoScene,
 ) {
     let started = Instant::now();
@@ -651,6 +692,19 @@ async fn speak_until_hangup(
     let mut ticks = 0u32;
     let mut share_sound = false;
     let mut capability = MeetingCapability::default();
+    let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
+    if scene == DemoScene::Timer
+        && let Some(timer) = calling::meeting_timer::apply_action(
+            None,
+            calling::MeetingTimerAction::Start {
+                duration_ms: calling::DEFAULT_TIMER_DURATION_MS,
+            },
+            1,
+            calling::now_epoch_ms() - 4_000,
+        )
+    {
+        meeting_timer.record_local("demo".to_owned(), timer);
+    }
     let mut tick = interval(LEVEL_PERIOD);
     loop {
         tokio::select! {
@@ -718,12 +772,20 @@ async fn speak_until_hangup(
                 Some(CallCommand::SelectCamera(_)) => control.video.finish_camera_pick(),
                 Some(CallCommand::SetMicSettings(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
+                    if sharer.take().is_some() && std::mem::take(&mut sharing) {
+                        control.send(CallUpdate::ScreenShare(None));
+                    }
+                    if matches!(scene, DemoScene::Whiteboard | DemoScene::Document) {
+                        control.send(CallUpdate::Whiteboard(None));
+                    }
                     control.send(CallUpdate::LocalShare(Some(source)));
                     if share_sound {
                         control.send(CallUpdate::ShareSound(true));
                     }
                 }
-                Some(CallCommand::StopShare) => control.send(CallUpdate::LocalShare(None)),
+                Some(CallCommand::StopShare | CallCommand::ShareLost(_)) => {
+                    control.send(CallUpdate::LocalShare(None))
+                }
                 Some(CallCommand::SetShareSound(on)) => share_sound = on,
                 Some(CallCommand::SetHand(raised)) => {
                     set_demo_hand(&mut roster, DEMO_OWN_MRI, raised);
@@ -853,6 +915,17 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
+                Some(CallCommand::MeetingTimer(action)) => {
+                    if let Some(next) = calling::meeting_timer::apply_action(
+                        meeting_timer.current(),
+                        action,
+                        meeting_timer.next_sequence(),
+                        calling::now_epoch_ms(),
+                    ) {
+                        meeting_timer.record_local("demo".to_owned(), next.clone());
+                        control.send(CallUpdate::MeetingTimer(next));
+                    }
+                }
                 Some(CallCommand::RefreshShareSources | CallCommand::ListShareSources) => send_demo_share_sources(&control),
                 Some(
                     CallCommand::StartPortalShare(_)
@@ -890,7 +963,7 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     }
 }
 
-fn demo_options() -> MeetingOptions {
+pub fn demo_options() -> MeetingOptions {
     let option = |name: &str, value: serde_json::Value| serde_json::json!({"name": name, "currentValue": value});
     MeetingOptions::from_response(&serde_json::json!({"options": [
         option("AutoAdmittedUsers", serde_json::json!("EveryoneInCompany")),
@@ -953,10 +1026,11 @@ fn demo_caption(people: &[Person], tick: usize) -> Option<CaptionEntry> {
     let (mri, name) = people.get(speaker % people.len().max(1))?;
     Some(CaptionEntry {
         id: format!("demo-caption-{}", tick / (CAPTION_HOLD_TICKS * 2)),
+        id_source: calling::captions::CaptionIdSource::Utterance,
         user_id: mri.clone(),
         display_name: name.clone(),
         text: words[..shown].join(" "),
-        is_final: shown == words.len(),
+        is_final: Some(shown == words.len()),
     })
 }
 
@@ -1084,6 +1158,34 @@ mod tests {
         mris.sort();
         mris.dedup();
         assert_eq!(mris.len(), 12);
+    }
+
+    /// The next share must not ask about a presenter who was replaced already.
+    #[tokio::test]
+    async fn a_share_over_a_document_takes_it_away() {
+        let (mut handle, control) = call_channel();
+        let script = DemoCall::Meeting {
+            guests: demo_guests(3),
+            lobby: false,
+            organizer: false,
+        };
+        let call = tokio::spawn(run_demo_call(control, script, DemoScene::Document));
+        let mut next_content = async || {
+            loop {
+                let update = tokio::time::timeout(Duration::from_secs(20), handle.updates.recv());
+                if let Some(CallUpdate::Whiteboard(share)) = update.await.expect("no content") {
+                    return share;
+                }
+            }
+        };
+        assert!(next_content().await.is_some());
+        let source = demo_share_sources().remove(0);
+        handle
+            .commands
+            .send(CallCommand::StartShare(source))
+            .unwrap();
+        assert!(next_content().await.is_none());
+        call.abort();
     }
 
     #[test]

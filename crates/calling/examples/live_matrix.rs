@@ -377,6 +377,7 @@ impl Matrix {
                         Some(VideoWant {
                             mri: self.mri_of(name)?,
                             detail,
+                            width: 0,
                         })
                     })
                     .collect();
@@ -646,7 +647,7 @@ async fn run() {
                     CaptionState::Failed(reason) => format!("failed: {reason}"),
                 }})),
                 Some(CallUpdate::Caption(entry)) => {
-                    if entry.is_final {
+                    if entry.is_final == Some(true) {
                         emit(json!({"event": "caption", "speaker": entry.display_name, "text": entry.text}));
                     }
                 }

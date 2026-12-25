@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
 use super::shortcuts::{
-    Group, SHORTCUTS, Scope, Shortcut, display_keys, label_text, push_to_talk_modifier_held,
-    shortcuts_in,
+    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text,
+    push_to_talk_modifier_held, shortcuts_in,
 };
 use crate::views::shell::bind_keys;
 
@@ -94,7 +94,10 @@ fn every_listed_shortcut_resolves_to_its_action(cx: &mut TestAppContext) {
     for shortcut in SHORTCUTS {
         let contexts: &[&str] = match shortcut.scope {
             Scope::Global | Scope::OutsideComposer => &["AppShell"],
-            Scope::GlobalOverTextFields | Scope::OutsideTextFields => &["AppShell"],
+            Scope::GlobalOverTextFields
+            | Scope::OutsideTextFields
+            | Scope::OutsideMacTextFields => &["AppShell"],
+            Scope::Calendar => &["AppShell", "Calendar"],
             Scope::Composer => &["AppShell", "Composer"],
         };
         assert_eq!(
@@ -113,6 +116,9 @@ fn global_shortcuts_survive_typing_in_the_composer(cx: &mut TestAppContext) {
     for shortcut in SHORTCUTS
         .iter()
         .filter(|shortcut| shortcut.scope == Scope::GlobalOverTextFields)
+        .filter(|shortcut| {
+            !(cfg!(target_os = "macos") && MAC_TEXT_FIELD_KEYS.contains(&shortcut.keys))
+        })
     {
         assert_eq!(
             bound_action(cx, shortcut.keys, &["AppShell", "Composer", "Input"]),
@@ -132,6 +138,17 @@ fn push_to_talk_is_not_bound_while_typing_in_a_text_field(cx: &mut TestAppContex
         bound_action(cx, "ctrl-space", &["AppShell", "Composer", "Input"]),
         None
     );
+}
+
+/// On a Mac, Option+Q types a character.
+#[gpui_kit::test]
+fn collapse_all_leaves_typing_alone_on_a_mac(cx: &mut TestAppContext) {
+    registered(cx);
+    let collapse = Some(action_for("Collapse all sections"));
+    let typing = bound_action(cx, "alt-q", &["AppShell", "Composer", "Input"]);
+    assert_eq!(bound_action(cx, "alt-q", &["AppShell"]), collapse);
+    assert_eq!(typing.is_none(), cfg!(target_os = "macos"));
+    assert!(typing.is_none() || typing == collapse);
 }
 
 #[gpui_kit::test]
@@ -171,7 +188,11 @@ fn share_zoom_keys_resolve_as_linux_sends_them(cx: &mut TestAppContext) {
 fn no_two_shortcuts_share_keys_in_the_same_scope() {
     let mut seen = HashSet::new();
     for shortcut in SHORTCUTS {
-        let scope = matches!(shortcut.scope, Scope::Composer);
+        let scope = match shortcut.scope {
+            Scope::Composer => 1,
+            Scope::Calendar => 2,
+            _ => 0,
+        };
         for keys in std::iter::once(shortcut.keys).chain(shortcut.mac_keys) {
             assert!(seen.insert((keys, scope)), "{keys}");
         }
@@ -323,4 +344,56 @@ fn composer_format_and_table_keys_match_teams(cx: &mut TestAppContext) {
             "{keys}"
         );
     }
+}
+
+#[gpui_kit::test]
+fn calendar_shortcuts_apply_only_while_calendar_is_focused_and_outside_inputs(
+    cx: &mut TestAppContext,
+) {
+    registered(cx);
+    let calendar = ["AppShell", "Calendar"];
+    let calendar_input = ["AppShell", "Calendar", "Input"];
+    let shell = ["AppShell"];
+
+    for (keys, label) in [
+        ("alt-shift-y", "Go to today"),
+        ("ctrl-alt-left", "Go to previous time period"),
+        ("ctrl-alt-right", "Go to next time period"),
+        ("alt-up", "Go to the previous week"),
+        ("alt-down", "Go to the next week"),
+        ("alt-pageup", "Go to the previous month"),
+        ("alt-pagedown", "Go to the next month"),
+        ("alt-shift-1", "Open Day view"),
+        ("alt-shift-2", "Open Work week view"),
+        ("alt-shift-3", "Open Week view"),
+        ("alt-shift-4", "Open Month view"),
+        ("alt-n", "Create a new event"),
+    ] {
+        let expected = Some(action_for(label));
+        assert_eq!(bound_action(cx, keys, &calendar), expected, "{keys}");
+        assert_ne!(
+            bound_action(cx, keys, &calendar_input),
+            expected,
+            "{keys} in Input"
+        );
+        assert_ne!(
+            bound_action(cx, keys, &shell),
+            expected,
+            "{keys} outside Calendar"
+        );
+    }
+
+    // Global shortcuts overridden inside Calendar still work outside Calendar.
+    assert_eq!(
+        bound_action(cx, "alt-shift-y", &shell),
+        Some(action_for("Set presence status to Busy"))
+    );
+    assert_eq!(
+        bound_action(cx, "alt-up", &shell),
+        Some(action_for("Previous chat or channel"))
+    );
+    assert_eq!(
+        bound_action(cx, "alt-down", &shell),
+        Some(action_for("Next chat or channel"))
+    );
 }

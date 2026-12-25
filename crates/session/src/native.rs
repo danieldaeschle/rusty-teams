@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::io::Read as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 
 use crate::app::{App, is_on_origin};
+use crate::error::NATIVE_TIMEOUT_PREFIX;
 use crate::request::{ApiResponse, Method, Request};
 use crate::scope::Scope;
 use crate::session::Session;
@@ -97,6 +99,7 @@ pub(crate) struct NativeHttp {
 const DIRECT_DOWN_FOR: Duration = Duration::from_secs(180);
 /// A TLS handshake that stalls must not hold a request for the whole timeout.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const GZIP: &str = "gzip";
 const BAD_BASE64: &str = "request body is no valid base64";
 /// Start of the reason when there was no connection at all, so nothing was sent.
 const NOT_CONNECTED: &str = "not connected";
@@ -261,6 +264,11 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
+                // A forced lookup means the held token was refused. Without a fresh one, the next
+                // caller looks in the app cache again: Teams may have renewed the token itself.
+                if force_refresh {
+                    self.forget(scope);
+                }
                 let detail = describe_error(&error);
                 self.failed.lock().expect("failure lock").insert(
                     TokenKey::of(scope),
@@ -338,14 +346,7 @@ impl NativeHttp {
         if let Some(trace) = current() {
             trace.set_phase(Phase::Answer);
         }
-        let mut answers = Vec::with_capacity(requests.len());
-        for chunk in requests.chunks(CONCURRENCY) {
-            let mut pending = Vec::with_capacity(chunk.len());
-            for request in chunk {
-                pending.push(self.execute(request, credential.as_ref()));
-            }
-            answers.extend(join_all(pending).await);
-        }
+        let answers = self.execute_all(requests, credential.as_ref()).await;
         if requests
             .iter()
             .zip(&answers)
@@ -354,6 +355,27 @@ impl NativeHttp {
             self.forget(scope);
         }
         Some(answers)
+    }
+
+    /// Sends `requests` and gives the answers in their order. The next request starts as soon as one
+    /// of the [`CONCURRENCY`] under way is answered.
+    async fn execute_all(
+        &self,
+        requests: &[&Request],
+        credential: Option<&(App, String)>,
+    ) -> Vec<ApiResponse> {
+        let mut pending = Vec::with_capacity(requests.len());
+        for (index, request) in requests.iter().enumerate() {
+            let answer = self.execute(request, credential);
+            pending.push(async move { (index, answer.await) });
+        }
+        // Not `buffered`: there an answer that waits for a slow one before it still takes a place.
+        let mut answers: Vec<_> = stream::iter(pending)
+            .buffer_unordered(CONCURRENCY)
+            .collect()
+            .await;
+        answers.sort_unstable_by_key(|(index, _)| *index);
+        answers.into_iter().map(|(_, answer)| answer).collect()
     }
 
     async fn token(
@@ -368,7 +390,16 @@ impl NativeHttp {
             let mut failure: Option<SharedFailure> = None;
             for app in session.config.apps.iter().copied() {
                 match session
-                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
+                    .run_with_token_with_reason(
+                        app,
+                        scope,
+                        TOKEN_BODY,
+                        &json!({}),
+                        force_refresh,
+                        Duration::ZERO,
+                        false,
+                        crate::events::CallReason::BackgroundTokenLookup,
+                    )
                     .await
                 {
                     Ok(Value::String(token)) => {
@@ -439,9 +470,12 @@ impl NativeHttp {
                     self.mark_down(&request.url);
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
+                let timed_out = error.is_timeout() && !never_sent;
                 let error = error.without_url();
                 let mut reason = if never_sent {
                     format!("{NOT_CONNECTED}: {error}")
+                } else if timed_out {
+                    format!("{NATIVE_TIMEOUT_PREFIX}{error}")
                 } else {
                     error.to_string()
                 };
@@ -553,12 +587,38 @@ impl NativeHttp {
             .get("Location")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+        let gzip = is_gzip(&response);
+        let mut bytes = match read_bounded(&mut response, self.max_bytes).await? {
             Ok(bytes) => bytes,
             Err(size) => {
                 return Ok(too_large(size, self.max_bytes));
             }
         };
+        // An empty body carries no gzip header to read, whatever the answer says.
+        if gzip && !bytes.is_empty() {
+            bytes = match unpack(&bytes, self.max_bytes) {
+                Ok(unpacked) if unpacked.len() as u64 > self.max_bytes => {
+                    return Ok(too_large(unpacked.len() as u64, self.max_bytes));
+                }
+                Ok(unpacked) => unpacked,
+                Err(error) => {
+                    let host = host_of(&request.url);
+                    log::warn!("session: compressed answer of {host} cannot be read: {error}");
+                    // Only a read that worked may count as failed. A write arrived, sending it again
+                    // could post twice, and a refusal stays one for the token or the wait.
+                    if verb == Method::Get && (200..300).contains(&status) {
+                        return Ok(ApiResponse {
+                            status: 0,
+                            body: Value::String(format!(
+                                "compressed answer cannot be read: {error}"
+                            )),
+                            retry_after: None,
+                        });
+                    }
+                    Vec::new()
+                }
+            };
+        }
         let text = String::from_utf8(bytes)
             .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
         let mut body = if text.is_empty() {
@@ -592,6 +652,11 @@ impl NativeHttp {
             .request(reqwest_method(send.verb), send.url)
             .timeout(send.timeout);
         let mut has_content_type = false;
+        // A browser asks for it by itself. Files are mostly compressed already, and a part of one
+        // (`Range`) cannot be unpacked alone.
+        if !request.binary {
+            builder = builder.header(reqwest::header::ACCEPT_ENCODING, GZIP);
+        }
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
             if send.strip_credentials && is_credential_header(&lower) {
@@ -751,6 +816,23 @@ async fn read_bounded(
     Ok(Ok(bytes))
 }
 
+fn is_gzip(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(GZIP.as_bytes()))
+}
+
+/// Stops one byte after `max_bytes`: a small answer can unpack to any size. Ignores what follows the
+/// compressed data, as browsers do.
+fn unpack(bytes: &[u8], max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    let mut unpacked = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(max_bytes + 1)
+        .read_to_end(&mut unpacked)?;
+    Ok(unpacked)
+}
+
 fn too_large(size: u64, max_bytes: u64) -> ApiResponse {
     ApiResponse {
         status: 413,
@@ -852,19 +934,48 @@ mod tests {
         server.await.unwrap();
         assert_eq!(answer.status, 0);
         assert!(!again, "{:?}", answer.body);
-        // nobody listens there anymore, so nothing was sent
+        // nobody listens there, so nothing was sent
+        let (_unused, address) = unused_port();
         let (answer, again) = post_to(address).await;
         assert_eq!(answer.status, 0);
         assert!(again, "{:?}", answer.body);
     }
 
     #[tokio::test]
+    async fn native_request_timeout_is_classified_without_replaying_a_write() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut bytes).await;
+            // Keep the accepted request open past the per-hop timeout.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(1), 1024).unwrap();
+        let mut request = Request::get(format!("http://{address}/"));
+        request.method = Method::Post;
+        let answer = http.execute(&request, None).await;
+        server.abort();
+        assert_eq!(answer.status, 0);
+        assert!(
+            answer
+                .body
+                .as_str()
+                .is_some_and(|reason| reason.starts_with(NATIVE_TIMEOUT_PREFIX)),
+            "{:?}",
+            answer.body
+        );
+        assert!(!page_may_retry(&request, &answer));
+        let error = crate::Error::api(answer.status, &request.url, answer.body);
+        assert!(error.is_native_request_timeout());
+    }
+
+    #[tokio::test]
     async fn a_write_that_was_answered_with_a_redirect_is_not_sent_again() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let gone = closed.local_addr().unwrap();
-        drop(closed);
+        let (_unused, gone) = unused_port();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut bytes = [0u8; 1024];
@@ -922,11 +1033,185 @@ mod tests {
         assert_eq!(tab.expressions().len(), 2, "each caller looks it up");
     }
 
+    /// Answers `/<name>/<milliseconds>` with the name after that time and counts how many requests
+    /// were open at once.
+    async fn answer_after_a_while(
+        listener: tokio::net::TcpListener,
+        most: Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let open = Arc::new(AtomicUsize::new(0));
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (open, most) = (open.clone(), most.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await.unwrap());
+                }
+                most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let head = String::from_utf8(head).unwrap();
+                let path = head.split(' ').nth(1).unwrap();
+                let (name, wait) = path[1..].split_once('/').unwrap();
+                tokio::time::sleep(Duration::from_millis(wait.parse().unwrap())).await;
+                open.fetch_sub(1, Ordering::SeqCst);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{name}",
+                    name.len()
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_does_not_hold_back_the_rest_of_a_batch() {
+        const SLOW: Duration = Duration::from_millis(1000);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server = tokio::spawn(answer_after_a_while(listener, most.clone()));
+        // One slow request in each of the three groups of six.
+        let requests: Vec<Request> = (0..18)
+            .map(|index| {
+                let wait = if index % CONCURRENCY == 0 {
+                    SLOW.as_millis()
+                } else {
+                    20
+                };
+                Request::get(format!("http://{address}/n{index}/{wait}"))
+            })
+            .collect();
+        let http = NativeHttp::new(Duration::from_secs(10), 1024).unwrap();
+        let started = Instant::now();
+        let answers = http
+            .execute_all(&requests.iter().collect::<Vec<_>>(), None)
+            .await;
+        let took = started.elapsed();
+        server.abort();
+        let names: Vec<_> = answers.iter().map(|answer| answer.body.clone()).collect();
+        let expected: Vec<_> = (0..18).map(|index| json!(format!("n{index}"))).collect();
+        assert_eq!(names, expected);
+        assert!(most.load(std::sync::atomic::Ordering::SeqCst) <= CONCURRENCY);
+        assert!(took < SLOW * 2, "{took:?}");
+    }
+
+    fn gzip(body: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(body).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// Sends `request` (its path is `/`) to a server that answers with `status` and `body` as gzip.
+    /// Gives the answer and the head the server got.
+    async fn answered_with_gzip(
+        http: &NativeHttp,
+        request: impl FnOnce(String) -> Request,
+        status: &'static str,
+        body: Vec<u8>,
+    ) -> (ApiResponse, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = request(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Encoding: gzip\r\nRetry-After: 7\r\nLocation: /messages/5\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            String::from_utf8(head).unwrap().to_lowercase()
+        });
+        let answer = http.execute(&request, None).await;
+        (answer, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_asked_for_and_read_compressed() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let body = json!({"value": vec!["Grüezi"; 500]});
+        let packed = gzip(body.to_string().as_bytes());
+        let (answer, head) = answered_with_gzip(&http, Request::get, "200 OK", packed).await;
+        assert!(head.contains("accept-encoding: gzip\r\n"), "{head}");
+        assert_eq!(answer.status, 200);
+        assert!(answer.body["value"] == body["value"]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_answer_that_calls_itself_gzip_is_read() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let post = |url| Request {
+            method: Method::Post,
+            ..Request::get(url)
+        };
+        let (answer, _) = answered_with_gzip(&http, post, "201 Created", Vec::new()).await;
+        assert_eq!(answer.status, 201);
+        assert_eq!(answer.body, json!({"location": "/messages/5"}));
+    }
+
+    #[tokio::test]
+    async fn a_file_is_not_asked_for_compressed() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let (_, head) =
+            answered_with_gzip(&http, Request::binary_get, "200 OK", gzip(b"file")).await;
+        assert!(!head.contains("accept-encoding"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_compressed_answer_keeps_the_size_limit_and_a_broken_one_is_an_error() {
+        let http = NativeHttp::new(Duration::from_secs(5), 10_000).unwrap();
+        let packed = gzip(&vec![b'a'; 1_000_000]);
+        assert!(packed.len() < 10_000);
+        let (answer, _) = answered_with_gzip(&http, Request::get, "200 OK", packed).await;
+        assert_eq!(answer.status, 413);
+
+        let mut cut = gzip(&[b'a'; 5_000]);
+        cut.truncate(cut.len() / 2);
+        let (answer, _) = answered_with_gzip(&http, Request::get, "200 OK", cut.clone()).await;
+        assert_eq!(answer.status, 0);
+        let post = |url| Request {
+            method: Method::Post,
+            ..Request::get(url)
+        };
+        let (answer, _) = answered_with_gzip(&http, post, "201 Created", cut.clone()).await;
+        assert_eq!(answer.status, 201);
+        assert_eq!(answer.body, json!({"location": "/messages/5"}));
+        let (answer, _) = answered_with_gzip(&http, Request::get, "429 Slow Down", cut).await;
+        assert_eq!(answer.status, 429);
+        assert_eq!(answer.retry_after.as_deref(), Some("7"));
+    }
+
     fn token_expiring_at(exp: u64) -> String {
         format!(
             "e30.{}.sig",
             URL_SAFE_NO_PAD.encode(format!("{{\"exp\":{exp}}}"))
         )
+    }
+
+    #[tokio::test]
+    async fn a_failed_forced_lookup_drops_the_refused_token() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("User.Read");
+        let in_an_hour = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let refused = token_expiring_at(in_an_hour);
+        native.keep(&scope, App::Teams, &refused, Duration::ZERO, false);
+        let lookup = || async { Err("no refresh token") };
+        let answer = native
+            .single_flight(&scope, true, Duration::ZERO, lookup, |_| None, |_| "shared")
+            .await;
+        assert_eq!(answer, Err("no refresh token"));
+        assert!(native.held(&scope, None).is_none());
     }
 
     #[test]
@@ -967,6 +1252,15 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status, 200);
         assert!(server.await.unwrap().contains("content-length: 0"));
+    }
+
+    /// A port that refuses connections while the socket lives. A port that was only given back can
+    /// go to the listener of a test that runs at the same time.
+    fn unused_port() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        (socket, address)
     }
 
     async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -1048,9 +1342,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_that_got_a_redirect_is_not_sent_again_when_the_next_hop_fails() {
         use tokio::io::AsyncWriteExt;
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let nowhere = closed.local_addr().unwrap();
-        drop(closed);
+        let (_unused, nowhere) = unused_port();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
             "http://{}/api/chatsvc/emea/v1/messages",
@@ -1076,9 +1368,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_that_can_not_be_reached_leaves_the_other_hosts_direct() {
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let blocked = format!("http://{}/presence", closed.local_addr().unwrap());
-        drop(closed);
+        let (_unused, address) = unused_port();
+        let blocked = format!("http://{address}/presence");
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::get(&blocked);
         let answer = http

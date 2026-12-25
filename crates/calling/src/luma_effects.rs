@@ -305,15 +305,15 @@ pub fn soften_luma(
         return;
     }
     let cells = smoothing_cells(plane, stride, width, height, mask, strength_percent);
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
+    let bands = crate::blur_pool::parallelism().min(MAX_BANDS);
+    let active_plane = &mut plane[..stride * (height - 1) + width];
+    if bands <= 1 {
+        blend_rows(active_plane, stride, 0, &cells);
+        return;
+    }
     let rows_per_band = height.div_ceil(bands).next_multiple_of(CELL);
-    std::thread::scope(|scope| {
-        for (index, band) in plane[..stride * (height - 1) + width]
-            .chunks_mut(rows_per_band * stride)
-            .enumerate()
-        {
+    crate::blur_pool::scope(|scope| {
+        for (index, band) in active_plane.chunks_mut(rows_per_band * stride).enumerate() {
             let cells = &cells;
             scope.spawn(move || blend_rows(band, stride, index * rows_per_band, cells));
         }

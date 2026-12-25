@@ -205,6 +205,13 @@ impl DownloadsDialog {
     }
 
     fn retry(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
+        if self
+            .app
+            .update(cx, |state, cx| state.retry_bulk_download(&key, None, cx))
+            .is_some()
+        {
+            return;
+        }
         let Some(request) = self.app.read(cx).download_request(&key) else {
             return;
         };
@@ -327,21 +334,21 @@ impl DownloadsDialog {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(entry.name.clone()),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .child(entry.source.clone()),
                     )
                     .children(failed_reason.map(|reason| {
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::red_soft())
                             .child(tr_with("downloads.failed", &[("reason", reason.as_str())]))
                     })),
@@ -364,7 +371,7 @@ impl DownloadsDialog {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .child(percent_label(*percent)),
                     )
@@ -432,7 +439,7 @@ impl DownloadsDialog {
                 .items_center()
                 .justify_center()
                 .py(px(32.))
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(tr("downloads.empty"))
                 .into_any_element();

@@ -1,18 +1,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use chrono::{Local, Months, NaiveDate, Weekday};
-use gpui_kit::assets::IconName;
+use chrono::{Local, NaiveDate, Weekday};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::{Popover, PopoverState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::calendar_mini_month::mini_month_grid;
 use crate::CalendarState;
 use crate::call::week_grid::first_of_month;
-use crate::theme;
+use app_ui_kit::mini_month::{mini_month_grid, month_header};
 
 pub const DATE_PICKER_TAG: &str = "shell/islands/calendar/date-picker";
 const CELL_SIZE: f32 = 32.;
@@ -43,13 +41,8 @@ impl DatePicker {
         }
     }
 
-    fn move_month(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let moved = if forward {
-            self.month.checked_add_months(Months::new(1))
-        } else {
-            self.month.checked_sub_months(Months::new(1))
-        };
-        self.month = moved.unwrap_or(self.month);
+    fn show_month(&mut self, month: NaiveDate, cx: &mut Context<Self>) {
+        self.month = month;
         cx.notify();
     }
 
@@ -66,6 +59,14 @@ impl Render for DatePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let today = Local::now().date_naive();
         let picker = cx.entity().downgrade();
+        let on_move = Rc::new({
+            let picker = picker.clone();
+            move |month, _: &mut Window, cx: &mut App| {
+                picker
+                    .update(cx, |picker, cx| picker.show_month(month, cx))
+                    .ok();
+            }
+        });
         let grid = mini_month_grid(
             "date-picker",
             self.month,
@@ -73,6 +74,7 @@ impl Render for DatePicker {
             self.first_day,
             today,
             CELL_SIZE,
+            ..,
             Rc::new(move |date, window, cx| {
                 picker
                     .update(cx, |picker, cx| picker.pick(date, window, cx))
@@ -83,43 +85,7 @@ impl Render for DatePicker {
             .debug_selector(|| DATE_PICKER_TAG.into())
             .p(px(PICKER_PADDING))
             .gap(px(4.))
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .pb(px(4.))
-                    .child(
-                        div()
-                            .pl(px(6.))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(app_base::format::month_year_label(self.month)),
-                    )
-                    .child(
-                        h_flex()
-                            .child(
-                                Button::new("date-picker-back")
-                                    .small()
-                                    .ghost()
-                                    .icon(IconName::ChevronLeft)
-                                    .tooltip(crate::i18n::tr("calendar.view.previous_month_short"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.move_month(false, cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("date-picker-forward")
-                                    .small()
-                                    .ghost()
-                                    .icon(IconName::ChevronRight)
-                                    .tooltip(crate::i18n::tr("calendar.view.next_month_short"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.move_month(true, cx)),
-                                    ),
-                            ),
-                    ),
-            )
+            .child(month_header(self.month, .., on_move))
             .child(grid)
     }
 }

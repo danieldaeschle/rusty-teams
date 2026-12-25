@@ -21,7 +21,7 @@ const THUMB_MIN_HEIGHT: f32 = 48.;
 const THUMB_MAX_HEIGHT: f32 = 112.;
 const THUMB_RADIUS: f32 = 6.;
 const CLOSE_SIZE: f32 = 28.;
-const JOIN_CHIP_HEIGHT: f32 = 24.;
+const JOIN_CHIP_HEIGHT: f32 = 28.;
 
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -139,7 +139,7 @@ pub fn link_preview_card(
                     div()
                         .line_clamp(2)
                         .text_ellipsis()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                         .child(title),
@@ -148,14 +148,14 @@ pub fn link_preview_card(
                     div()
                         .line_clamp(2)
                         .text_ellipsis()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(description)
                 }))
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(preview.domain()),
                 ),
@@ -176,7 +176,7 @@ pub fn meeting_join_chip(id: String, url: String) -> AnyElement {
         .items_center()
         .rounded_full()
         .bg(theme::accent())
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::on_accent())
         .cursor_pointer()

@@ -13,11 +13,11 @@ use app_base::{avatar_image, diagnostics, downloads, format, fuzzy, runtime};
 use app_demo::{demo_library, demo_recap};
 use app_ui_kit::{emoticons, render, theme, window_corners};
 use app_viewers::video_player;
-use app_widgets::i18n;
+use app_widgets::{active_locale, i18n};
 use state::{
     activity, app_state, backend, call, card_state, channel_files, channel_menu, chat_actions,
     chat_members, chat_settings_actions, data, default_reactions, demo, emoji, forward_selection,
-    image_view_gallery, importance, local_previews, message_actions, notice, outbox, pending_rows,
-    people, post_follow, reaction_model, remote_image, restorable_deletes, rows, scheduled,
-    scheduled_rows, share_outlook, sidebar_model, translation, typing,
+    image_view_gallery, importance, local_previews, message_actions, notice, outbox, outgoing,
+    pending_rows, people, post_follow, reaction_model, reminders, remote_image, restorable_deletes,
+    rows, scheduled, scheduled_rows, share_outlook, sidebar_model, translation, typing,
 };

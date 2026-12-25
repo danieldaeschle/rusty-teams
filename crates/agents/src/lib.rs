@@ -21,14 +21,15 @@ pub use context::{
 pub use desktop_sessions::{DesktopSession, desktop_sessions};
 pub use inbox::{DeliveryError, deliver, inbox_frame};
 pub use invocation::{
-    Invocation, InvocationError, McpEndpoint, RunPlan, build_invocation, kill_process_invocation,
-    linux_path, open_session_invocation, resume_invocation, supports_resume,
-    version_check_invocation, wsl_path, wsl_stop_invocation, wsl_unc_distro,
+    Invocation, InvocationError, McpEndpoint, RunPlan, build_invocation, can_be_woken,
+    kill_process_invocation, linux_path, open_session_invocation, resume_invocation,
+    supports_resume, version_check_invocation, wsl_path, wsl_stop_invocation, wsl_unc_distro,
 };
 pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
 pub use runner::{
     RunOutcome, RunStatus, RunUpdate, probe, run, run_stop_invocation, run_stop_invocation_within,
+    user_command,
 };
 pub use sessions::{
     ExternalSession, RunningSession, encode_project_dir, live_session_names, resolve_project_dir,

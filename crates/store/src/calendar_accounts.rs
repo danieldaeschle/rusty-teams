@@ -560,6 +560,32 @@ pub fn finish_google_token_cleanup(store: &Store) -> Result<()> {
 }
 
 pub fn save_calendar_accounts(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
+    let _writing = store
+        .calendar_accounts_write
+        .lock()
+        .map_err(|_| Error::Poisoned)?;
+    save_locked(store, accounts)
+}
+
+/// Saves what `change` makes of the stored accounts, with no other save between the read and
+/// the write. `None` leaves them as they are.
+pub fn update_calendar_accounts(
+    store: &Store,
+    change: impl FnOnce(CalendarAccounts) -> Option<CalendarAccounts>,
+) -> Result<()> {
+    // Reads the credentials into the cache first: a keyring prompt must not hold up other saves.
+    load_calendar_accounts(store);
+    let _writing = store
+        .calendar_accounts_write
+        .lock()
+        .map_err(|_| Error::Poisoned)?;
+    match change(load_calendar_accounts(store)) {
+        Some(accounts) => save_locked(store, &accounts),
+        None => Ok(()),
+    }
+}
+
+fn save_locked(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
     save_with_credentials(
         store,
         accounts,
@@ -1304,6 +1330,36 @@ mod tests {
         assert!(!accounts.has_caldav());
         assert_eq!(accounts.home.provider, CalendarProvider::Outlook);
         assert!(accounts.write_targets.is_empty());
+    }
+
+    #[test]
+    fn a_save_during_an_update_waits_for_it() {
+        let directory = tempdir().unwrap();
+        let store = Store::open(&directory.path().join("db.sqlite")).unwrap();
+        save_calendar_accounts(&store, &CalendarAccounts::default()).unwrap();
+        std::thread::scope(|scope| {
+            let (started, start) = std::sync::mpsc::channel();
+            let store = &store;
+            let mut other = None;
+            update_calendar_accounts(store, |mut now| {
+                other = Some(scope.spawn(move || {
+                    started.send(()).unwrap();
+                    let accounts = CalendarAccounts {
+                        outlook_selected: false,
+                        ..Default::default()
+                    };
+                    save_calendar_accounts(store, &accounts).unwrap();
+                }));
+                start.recv().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                assert!(!other.as_ref().unwrap().is_finished());
+                now.outlook_selected = true;
+                Some(now)
+            })
+            .unwrap();
+            other.unwrap().join().unwrap();
+        });
+        assert!(!load_calendar_accounts(&store).outlook_selected);
     }
 
     #[test]

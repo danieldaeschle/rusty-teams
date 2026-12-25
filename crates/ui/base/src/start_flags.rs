@@ -34,6 +34,16 @@ const ONE_SHOT: [&str; 5] = [
 /// stays a value instead of being mistaken for a flag.
 const RETAINED_WITH_VALUE: [&str; 2] = [store::account::ACCOUNT_FLAG, "--demo-sync"];
 
+/// A meeting link another app started this one with. A restart passes on a link that is still
+/// waiting with [`OPEN_LINK_FLAG`].
+fn is_opened_link(argument: &OsString) -> bool {
+    argument.to_str().is_some_and(|argument| {
+        ["msteams:", "web+msteams:", "https://teams."]
+            .iter()
+            .any(|start| argument.starts_with(start))
+    })
+}
+
 /// `current` without its one-shot flags.
 pub fn restart_arguments(current: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut arguments = Vec::new();
@@ -43,7 +53,7 @@ pub fn restart_arguments(current: impl IntoIterator<Item = OsString>) -> Vec<OsS
             current.next();
             continue;
         }
-        if ONE_SHOT.iter().any(|flag| argument == *flag) {
+        if ONE_SHOT.iter().any(|flag| argument == *flag) || is_opened_link(&argument) {
             continue;
         }
         arguments.push(argument);
@@ -59,7 +69,7 @@ pub fn current_restart_arguments() -> Vec<OsString> {
 /// Arguments for a relaunch that reads its Teams context from the persisted account context.
 ///
 /// `--personal` is dropped because it would override that context. One-shot flags and their
-/// values are dropped here. `--endpoint` is kept only when the switch continues an automatic
+/// values are dropped here. `--endpoint` (or `--chrome-approval`) is kept only when the switch continues an automatic
 /// account handoff on the browser the user pointed the app at; an explicit "switch account"
 /// drops it so the cold-start email prompt is not bypassed. `--database` is dropped only when
 /// `drop_database` is set: Work and Personal keep separate caches, but a same-context retry
@@ -76,7 +86,7 @@ pub fn context_switch_arguments(
             current.next();
             continue;
         }
-        if ONE_SHOT.iter().any(|flag| argument == *flag) {
+        if ONE_SHOT.iter().any(|flag| argument == *flag) || is_opened_link(&argument) {
             continue;
         }
         if argument == "--personal" {
@@ -94,7 +104,13 @@ pub fn context_switch_arguments(
             }
             continue;
         }
-        if argument == "--endpoint" {
+        if argument == "--chrome-approval" {
+            if keep_endpoint {
+                arguments.push(argument);
+            }
+            continue;
+        }
+        if argument == "--endpoint" || argument == "--chrome-user-data" {
             let value = current.next();
             if keep_endpoint {
                 arguments.push(argument);
@@ -160,6 +176,22 @@ mod tests {
         assert_eq!(
             restart_arguments(current),
             arguments(&["--demo", "--database", "cache.sqlite3", "--autostart"])
+        );
+    }
+
+    #[test]
+    fn a_restart_does_not_open_the_link_of_the_start_again() {
+        let started = [
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "msteams:/meet/123?p=abc",
+            "--read-only",
+        ];
+        let kept = arguments(&["--endpoint", "http://127.0.0.1:9222", "--read-only"]);
+        assert_eq!(restart_arguments(arguments(&started)), kept);
+        assert_eq!(
+            context_switch_arguments(arguments(&started), true, false),
+            kept
         );
     }
 

@@ -20,8 +20,10 @@ const INDICATOR_HEIGHT: f32 = 3.;
 const CHAR_WIDTH: f32 = 7.5;
 const ARROW_WIDTH: f32 = 14.;
 const OVERFLOW_WIDTH: f32 = 44.;
+/// What added tabs need at least: the "+N" button they fold into.
+pub const FOLDED_TABS_WIDTH: f32 = TAB_GAP + OVERFLOW_WIDTH;
 const EXTERNAL_ARROW: &str = "\u{2197}";
-const TITLE_CHAR_WIDTH: f32 = 8.;
+pub const TITLE_TEXT_SIZE: f32 = 15.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
 
 pub const CHAT_SHARED_TAB_TAG: &str = "shell/islands/main/chat-shared-tab";
@@ -66,14 +68,17 @@ fn label_width(label: &str, external: bool) -> f32 {
         + if external { ARROW_WIDTH } else { 0. }
 }
 
-pub fn header_title_width(title: &str) -> f32 {
-    (title.chars().count() as f32 * TITLE_CHAR_WIDTH).min(HEADER_TITLE_MAX_WIDTH)
-}
-
-pub fn visible_tab_count(tabs: &[ChannelTabRecord], available_width: f32) -> usize {
-    let fixed = label_width(&tr("conversation.tab.posts"), false)
-        + TAB_GAP
-        + label_width(&tr("conversation.tab.shared"), false);
+/// `built_in` are the labels of the tabs that always show.
+pub fn visible_tab_count(
+    built_in: &[String],
+    tabs: &[ChannelTabRecord],
+    available_width: f32,
+) -> usize {
+    let fixed = built_in
+        .iter()
+        .map(|label| label_width(label, false) + TAB_GAP)
+        .sum::<f32>()
+        - TAB_GAP;
     let widths: Vec<f32> = tabs
         .iter()
         .map(|tab| TAB_GAP + label_width(&tab.name, true))
@@ -92,7 +97,7 @@ pub fn visible_tab_count(tabs: &[ChannelTabRecord], available_width: f32) -> usi
         .count()
 }
 
-fn tab_label(
+pub fn tab_label(
     id: ElementId,
     text: &str,
     active: bool,
@@ -162,17 +167,56 @@ fn overflow_button(hidden: &[(usize, String)], actions: &TabBarActions) -> impl 
         })
 }
 
+/// The tabs people added, the last ones in a menu when there is no room for all.
+fn added_tabs(
+    tabs: &[ChannelTabRecord],
+    visible: usize,
+    actions: &TabBarActions,
+) -> Vec<AnyElement> {
+    let mut shown: Vec<AnyElement> = tabs
+        .iter()
+        .enumerate()
+        .take(visible)
+        .map(|(index, tab)| {
+            let open = actions.open.clone();
+            tab_label(
+                ElementId::NamedInteger("channel-tab".into(), index as u64),
+                &tab.name,
+                false,
+                true,
+                move |window, cx| open(index, window, cx),
+            )
+            .into_any_element()
+        })
+        .collect();
+    let hidden: Vec<(usize, String)> = tabs
+        .iter()
+        .enumerate()
+        .skip(visible)
+        .map(|(index, tab)| (index, tab.name.clone()))
+        .collect();
+    if !hidden.is_empty() {
+        shown.push(overflow_button(&hidden, actions).into_any_element());
+    }
+    shown
+}
+
+/// Posts and Shared of a channel, then the tabs people added. `built_in_width` is laid over the
+/// two that always show.
 pub fn render_tab_bar(
     tabs: &[ChannelTabRecord],
     pane: ChannelPane,
+    posts_label: &str,
     available_width: f32,
+    built_in_width: impl IntoElement,
     actions: &TabBarActions,
 ) -> AnyElement {
-    let visible = visible_tab_count(tabs, available_width);
+    let built_in = [posts_label.to_owned(), tr("conversation.tab.shared")];
+    let visible = visible_tab_count(&built_in, tabs, available_width);
     let select = actions.select.clone();
     let posts = tab_label(
         "channel-tab-posts".into(),
-        &tr("conversation.tab.posts"),
+        posts_label,
         pane == ChannelPane::Posts,
         false,
         {
@@ -187,34 +231,35 @@ pub fn render_tab_bar(
         false,
         move |_, cx| select(ChannelPane::Shared, cx),
     );
-    let configured = tabs.iter().enumerate().take(visible).map(|(index, tab)| {
-        let open = actions.open.clone();
-        tab_label(
-            ElementId::NamedInteger("channel-tab".into(), index as u64),
-            &tab.name,
-            false,
-            true,
-            move |window, cx| open(index, window, cx),
-        )
-    });
-    let hidden: Vec<(usize, String)> = tabs
-        .iter()
-        .enumerate()
-        .skip(visible)
-        .map(|(index, tab)| (index, tab.name.clone()))
-        .collect();
     header_tab_row()
-        .child(posts)
-        .child(shared)
-        .children(configured)
-        .when(!hidden.is_empty(), |bar| {
-            bar.child(overflow_button(&hidden, actions))
-        })
+        .child(
+            header_tab_row()
+                .relative()
+                .flex_none()
+                .child(posts)
+                .child(shared)
+                .child(built_in_width),
+        )
+        .children(added_tabs(tabs, visible, actions))
         .into_any_element()
 }
 
-/// Chat, Shared and, for meeting chats with a recording, Recap.
-pub fn render_chat_bar(pane: ChannelPane, with_recap: bool, select: SelectPane) -> AnyElement {
+/// Chat, Shared and, for meeting chats with a recording, Recap, then the tabs people added.
+/// `built_in_width` is laid over the tabs that always show.
+pub fn render_chat_bar(
+    tabs: &[ChannelTabRecord],
+    pane: ChannelPane,
+    with_recap: bool,
+    available_width: f32,
+    built_in_width: impl IntoElement,
+    actions: &TabBarActions,
+) -> AnyElement {
+    let select = actions.select.clone();
+    let mut built_in = vec![tr("conversation.tab.chat"), tr("conversation.tab.shared")];
+    if with_recap {
+        built_in.push(tr("conversation.tab.recap"));
+    }
+    let visible = visible_tab_count(&built_in, tabs, available_width);
     let chat = tab_label(
         "chat-tab-chat".into(),
         &tr("conversation.tab.chat"),
@@ -247,9 +292,16 @@ pub fn render_chat_bar(pane: ChannelPane, with_recap: bool, select: SelectPane) 
         .debug_selector(|| "shell/islands/main/recap-tab".into())
     });
     header_tab_row()
-        .child(chat)
-        .child(shared)
-        .children(recap)
+        .child(
+            header_tab_row()
+                .relative()
+                .flex_none()
+                .child(chat)
+                .child(shared)
+                .children(recap)
+                .child(built_in_width),
+        )
+        .children(added_tabs(tabs, visible, actions))
         .into_any_element()
 }
 
@@ -257,10 +309,7 @@ pub fn render_chat_bar(pane: ChannelPane, with_recap: bool, select: SelectPane) 
 mod tests {
     use store::ChannelTabRecord;
 
-    use super::{
-        HEADER_TITLE_MAX_WIDTH, TabAction, fallback_tab_link, header_title_width, tab_action,
-        visible_tab_count,
-    };
+    use super::{TabAction, fallback_tab_link, tab_action, visible_tab_count};
 
     fn tab(name: &str, open_url: Option<&str>) -> ChannelTabRecord {
         ChannelTabRecord {
@@ -313,16 +362,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn long_header_titles_are_capped() {
-        assert_eq!(header_title_width("General"), 56.);
-        assert_eq!(header_title_width(&"x".repeat(80)), HEADER_TITLE_MAX_WIDTH);
+    fn built_in() -> [String; 2] {
+        ["Posts".to_owned(), "Shared".to_owned()]
     }
 
     #[test]
     fn every_tab_stays_visible_while_it_fits() {
         let tabs = [tab("Docs", None), tab("Planner", None)];
-        assert_eq!(visible_tab_count(&tabs, 600.), 2);
+        assert_eq!(visible_tab_count(&built_in(), &tabs, 600.), 2);
     }
 
     #[test]
@@ -330,8 +377,8 @@ mod tests {
         let tabs: Vec<ChannelTabRecord> = (0..8)
             .map(|n| tab(&format!("Tab number {n}"), None))
             .collect();
-        let visible = visible_tab_count(&tabs, 420.);
+        let visible = visible_tab_count(&built_in(), &tabs, 420.);
         assert!(visible > 0 && visible < tabs.len());
-        assert_eq!(visible_tab_count(&tabs, 40.), 0);
+        assert_eq!(visible_tab_count(&built_in(), &tabs, 40.), 0);
     }
 }

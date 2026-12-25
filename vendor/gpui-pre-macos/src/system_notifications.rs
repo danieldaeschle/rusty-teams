@@ -5,9 +5,11 @@
 //! not-in-a-bundle abort) until the application posts a notification or
 //! registers a response callback.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use block2::RcBlock;
 use futures::StreamExt as _;
@@ -24,9 +26,14 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
     UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
+    UNNotificationRequest, UNNotificationResponse, UNTextInputNotificationAction,
+    UNTextInputNotificationResponse, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
+
+/// Rusty Teams: an action with this id opens a text field in the notification. The response's
+/// action id is then this id, a colon and the text.
+const REPLY_ACTION: &str = "rusty-reply";
 
 type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
 
@@ -101,7 +108,10 @@ impl SystemNotificationState {
 }
 
 struct NotificationCenter {
+    // Callbacks can run on a background queue after the user has read the chat.
+    pending: RefCell<HashMap<String, Weak<AtomicBool>>>,
     center: Retained<UNUserNotificationCenter>,
+    sender: mpsc::UnboundedSender<SystemNotificationResponse>,
     /// The center's `delegate` property is weak; keeping the delegate retained
     /// here keeps response handling alive for the app's lifetime.
     _delegate: Retained<NotificationResponseDelegate>,
@@ -111,7 +121,6 @@ struct NotificationCenter {
     categories: RefCell<
         HashMap<Vec<SystemNotificationAction>, (SharedString, Retained<UNNotificationCategory>)>,
     >,
-    authorization_requested: Cell<bool>,
 }
 
 impl NotificationCenter {
@@ -127,43 +136,19 @@ impl NotificationCenter {
         }
 
         let center = UNUserNotificationCenter::currentNotificationCenter();
-        let delegate = NotificationResponseDelegate::new(sender);
+        let delegate = NotificationResponseDelegate::new(sender.clone());
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
         Some(Self {
             center,
+            sender,
+            pending: RefCell::default(),
             _delegate: delegate,
             categories: RefCell::new(HashMap::new()),
-            authorization_requested: Cell::new(false),
         })
     }
 
-    fn request_authorization(&self) {
-        if self.authorization_requested.replace(true) {
-            return;
-        }
-        let completion = RcBlock::new(|granted: Bool, error: *mut NSError| {
-            // SAFETY: when non-null, `error` is a valid `NSError` for the
-            // duration of the callback.
-            if let Some(error) = unsafe { error.as_ref() } {
-                log::warn!(
-                    "system notification authorization failed: {}",
-                    error.localizedDescription()
-                );
-            } else if !granted.as_bool() {
-                log::info!("system notification authorization denied");
-            }
-        });
-        self.center
-            .requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                &completion,
-            );
-    }
-
     fn show(&self, notification: SystemNotification) {
-        self.request_authorization();
-
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notification.title));
         content.setBody(&NSString::from_str(&notification.body));
@@ -180,7 +165,62 @@ impl NotificationCenter {
             &content,
             None,
         );
-        let completion = RcBlock::new(|error: *mut NSError| {
+        // Wait for the permission decision before posting the first alert.
+        // Subsequent calls return the system's current choice without prompting.
+        // GPUI exposes a one-way show call. Report results only for Rusty
+        // message tags over the delegate's foreground channel.
+        let cancelled = Arc::new(AtomicBool::new(false));
+        {
+            let mut pending = self.pending.borrow_mut();
+            pending.retain(|_, token| token.strong_count() > 0);
+            pending.insert(notification.tag.to_string(), Arc::downgrade(&cancelled));
+        }
+        let sender = self.sender.clone();
+        let tag = notification.tag.clone();
+        let withdrawn = cancelled.clone();
+        let report = move |status: &'static str| {
+            if withdrawn.load(Ordering::Acquire) {
+                if status == "rusty:accepted" {
+                    Self::remove(&UNUserNotificationCenter::currentNotificationCenter(), &tag);
+                }
+                return;
+            }
+            if tag.starts_with("rusty-message-") {
+                let _ = sender.unbounded_send(SystemNotificationResponse {
+                    tag: tag.clone(),
+                    action_id: Some(status.into()),
+                });
+            }
+        };
+        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+            if cancelled.load(Ordering::Acquire) {
+                return;
+            }
+            // SAFETY: when non-null, `error` is a valid `NSError` for the
+            // duration of the callback.
+            if let Some(error) = unsafe { error.as_ref() } {
+                log::warn!(
+                    "system notification authorization failed: {}",
+                    error.localizedDescription()
+                );
+                report("rusty:error");
+            } else if !granted.as_bool() {
+                report("rusty:denied");
+            } else {
+                Self::deliver(&request, report.clone());
+            }
+        });
+        self.center
+            .requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert
+                    | UNAuthorizationOptions::Sound
+                    | UNAuthorizationOptions::Badge,
+                &completion,
+            );
+    }
+
+    fn deliver(request: &UNNotificationRequest, report: impl Fn(&'static str) + 'static) {
+        let completion = RcBlock::new(move |error: *mut NSError| {
             // SAFETY: when non-null, `error` is a valid `NSError` for the
             // duration of the callback.
             if let Some(error) = unsafe { error.as_ref() } {
@@ -188,10 +228,13 @@ impl NotificationCenter {
                     "failed to deliver system notification: {}",
                     error.localizedDescription()
                 );
+                report("rusty:error");
+            } else {
+                report("rusty:accepted");
             }
         });
-        self.center
-            .addNotificationRequest_withCompletionHandler(&request, Some(&completion));
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(request, Some(&completion));
     }
 
     fn register_category(&self, actions: &[SystemNotificationAction]) -> SharedString {
@@ -205,6 +248,18 @@ impl NotificationCenter {
         let platform_actions: Vec<Retained<UNNotificationAction>> = actions
             .iter()
             .map(|action| {
+                if &*action.id == REPLY_ACTION {
+                    let label = NSString::from_str(&action.label);
+                    return Retained::into_super(
+                        UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+                            &NSString::from_str(&action.id),
+                            &label,
+                            UNNotificationActionOptions::empty(),
+                            &label,
+                            &NSString::new(),
+                        ),
+                    );
+                }
                 UNNotificationAction::actionWithIdentifier_title_options(
                     &NSString::from_str(&action.id),
                     &NSString::from_str(&action.label),
@@ -231,11 +286,21 @@ impl NotificationCenter {
     }
 
     fn dismiss(&self, tag: &str) {
+        if let Some(cancelled) = self
+            .pending
+            .borrow_mut()
+            .remove(tag)
+            .and_then(|weak| weak.upgrade())
+        {
+            cancelled.store(true, Ordering::Release);
+        }
+        Self::remove(&self.center, tag);
+    }
+
+    fn remove(center: &UNUserNotificationCenter, tag: &str) {
         let identifiers = NSArray::from_retained_slice(&[NSString::from_str(tag)]);
-        self.center
-            .removePendingNotificationRequestsWithIdentifiers(&identifiers);
-        self.center
-            .removeDeliveredNotificationsWithIdentifiers(&identifiers);
+        center.removePendingNotificationRequestsWithIdentifiers(&identifiers);
+        center.removeDeliveredNotificationsWithIdentifiers(&identifiers);
     }
 }
 
@@ -270,6 +335,10 @@ define_class!(
             // which we never request.
             let action_id = if &*action == unsafe { UNNotificationDefaultActionIdentifier } {
                 None
+            } else if let Some(reply) =
+                response.downcast_ref::<UNTextInputNotificationResponse>()
+            {
+                Some(SharedString::from(format!("{action}:{}", reply.userText())))
             } else {
                 Some(SharedString::from(action.to_string()))
             };

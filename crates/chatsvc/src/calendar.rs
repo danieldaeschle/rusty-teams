@@ -10,22 +10,29 @@ use session::{ApiResponse, Method, Request, Session};
 use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
 
+mod all_day;
 mod availability;
+mod event_change;
 mod merge;
 mod other_calendars;
 mod reminders;
+mod repeat;
 mod schedule;
 
-pub use availability::{BusyTime, PersonSchedule, parse_schedules};
+pub use all_day::all_day_date;
+pub use availability::{BusyTime, PersonSchedule, ScheduleItem, parse_schedules};
+pub use event_change::{EventChange, EventReminder, ProposedTime};
 pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url, same_meeting};
 pub use other_calendars::{
     OtherCalendar, missing_permission, parse_graph_events, parse_group_calendars,
     parse_mailbox_calendars,
 };
 pub use reminders::{Reminder, parse_reminders};
+pub use repeat::{MonthDay, Repeat, week_of_month};
 pub use schedule::{
-    Attendee, CreatedEvent, NewEvent, Repeat, Reply, new_event_body, new_event_body_with_join,
-    parse_created_event,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Reply, event_update_body, graph_zone,
+    new_event_body, new_event_body_with_join, parse_created_event, reusable_event_text,
+    series_move_body, split_event_body,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
@@ -122,6 +129,14 @@ pub struct CalendarEvent {
     pub organizer_name: Option<String>,
     pub organizer_address: Option<String>,
     pub ical_uid: Option<String>,
+    /// Graph/Teams event `type`: singleInstance, occurrence, exception or seriesMaster.
+    pub event_type: Option<String>,
+    /// The event is the master of a recurring series, from `type` or `isSeriesMaster`.
+    pub is_series_master: bool,
+    pub last_modified: Option<DateTime<Utc>>,
+    pub time_zone: Option<String>,
+    /// Graph `sensitivity`: normal, personal, private or confidential.
+    pub sensitivity: Option<String>,
     pub response: ResponseType,
     pub show_as: ShowAs,
     pub dial_in: Option<DialIn>,
@@ -148,6 +163,11 @@ pub struct CalendarEvent {
     pub calendar_name: Option<String>,
     /// Outlook category names, first one colors the event.
     pub categories: Vec<String>,
+    /// The user's own Outlook reminder. `None` until the event's details are read.
+    pub reminder: Option<EventReminder>,
+    /// Whether the organizer lets invited people propose another time. `None` until the details
+    /// are read.
+    pub allow_time_proposals: Option<bool>,
 }
 
 impl CalendarEvent {
@@ -182,6 +202,11 @@ impl Default for CalendarEvent {
             organizer_name: None,
             organizer_address: None,
             ical_uid: None,
+            event_type: None,
+            is_series_master: false,
+            last_modified: None,
+            time_zone: None,
+            sensitivity: None,
             response: ResponseType::default(),
             show_as: ShowAs::default(),
             dial_in: None,
@@ -201,6 +226,8 @@ impl Default for CalendarEvent {
             web_link: None,
             calendar_name: None,
             categories: Vec::new(),
+            reminder: None,
+            allow_time_proposals: None,
         }
     }
 }
@@ -209,30 +236,157 @@ impl Default for CalendarEvent {
 pub struct DialIn {
     pub toll_number: String,
     pub conference_id: String,
+    #[serde(default)]
+    pub toll_free_number: Option<String>,
+    #[serde(default)]
+    pub dialin_url: Option<String>,
 }
 
 const JOIN_INFO_TITLE: &str = "Microsoft Teams meeting";
 
+/// Formats a numeric Teams meeting ID into space-separated groups of three digits as in Teams
+/// (`234567890123` -> `234 567 890 123`), leaving already-formatted or non-digit IDs intact.
+pub fn format_meeting_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let digits: String = trimmed
+        .chars()
+        .filter(|character| !character.is_whitespace() && *character != '-')
+        .collect();
+    if digits.len() >= 9 && digits.chars().all(|character| character.is_ascii_digit()) {
+        digits
+            .as_bytes()
+            .chunks(3)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn valid_https_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 /// The plain text Teams puts on the clipboard for "Copy join info".
 pub fn join_info_text(join_url: &str, dial_in: Option<&DialIn>) -> String {
-    let mut lines = vec![JOIN_INFO_TITLE.to_owned(), format!("Join: {join_url}")];
-    if let Some(dial_in) = dial_in {
+    join_info_text_with_details(Some(join_url), None, None, dial_in)
+        .unwrap_or_else(|| format!("{JOIN_INFO_TITLE}\nJoin: {join_url}"))
+}
+
+/// Formats "Copy join info" clipboard text from whichever join link, meeting ID/passcode, and
+/// phone dial-in details are available. Returns `None` when none of those fields are present.
+pub fn join_info_text_with_details(
+    join_url: Option<&str>,
+    meeting_code: Option<&str>,
+    passcode: Option<&str>,
+    dial_in: Option<&DialIn>,
+) -> Option<String> {
+    let join_url = join_url.map(str::trim).filter(|value| !value.is_empty());
+    let meeting_code = meeting_code
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let passcode = passcode.map(str::trim).filter(|value| !value.is_empty());
+    let dial_in = dial_in.and_then(|dial_in| {
+        let toll_number = dial_in.toll_number.trim();
+        let conference_id = dial_in.conference_id.trim();
+        if toll_number.is_empty() || conference_id.is_empty() {
+            return None;
+        }
+        let toll_free_number = dial_in
+            .toll_free_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let dialin_url = dial_in.dialin_url.as_deref().and_then(valid_https_url);
+        Some((toll_number, conference_id, toll_free_number, dialin_url))
+    });
+    if join_url.is_none() && meeting_code.is_none() && dial_in.is_none() {
+        return None;
+    }
+    let mut lines = vec![JOIN_INFO_TITLE.to_owned()];
+    if let Some(join_url) = join_url {
+        lines.push(format!("Join: {join_url}"));
+    }
+    if let Some(meeting_code) = meeting_code {
+        lines.push(format!("Meeting ID: {}", format_meeting_id(meeting_code)));
+        if let Some(passcode) = passcode {
+            lines.push(format!("Passcode: {passcode}"));
+        }
+    }
+    if let Some((toll_number, conference_id, toll_free_number, dialin_url)) = dial_in {
         lines.push(String::new());
         lines.push("Dial in by phone".to_owned());
-        lines.push(format!(
-            "{},,{}#",
-            dial_in.toll_number, dial_in.conference_id
-        ));
-        lines.push(format!("Phone conference ID: {}#", dial_in.conference_id));
+        lines.push(format!("{toll_number},,{conference_id}#"));
+        if let Some(toll_free) = toll_free_number {
+            lines.push(format!("{toll_free},,{conference_id}#"));
+        }
+        lines.push(format!("Phone conference ID: {conference_id}#"));
+        if let Some(dialin_url) = dialin_url {
+            lines.push(format!("Find a local number: {dialin_url}"));
+        }
     }
-    lines.join("\n")
+    Some(lines.join("\n"))
+}
+
+fn trimmed_field(entry: &Value, key: &str) -> Option<String> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn trimmed_pointer(entry: &Value, pointer: &str) -> Option<String> {
+    entry
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 fn dial_in(entry: &Value) -> Option<DialIn> {
+    let toll_number = trimmed_field(entry, "onlineMeetingTollNumber")
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/tollNumber"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/tollNumber"))?;
+    let conference_id = trimmed_field(entry, "onlineMeetingConferenceId")
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/conferenceId"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/conferenceId"))?;
+    let toll_free_number = trimmed_field(entry, "onlineMeetingTollFreeNumber")
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/tollFreeNumber"))
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/tollFreeNumbers/0"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/tollFreeNumber"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/tollFreeNumbers/0"));
+    let dialin_url = trimmed_field(entry, "onlineMeetingDialInUrl")
+        .and_then(|value| valid_https_url(&value))
+        .or_else(|| trimmed_field(entry, "dialinUrl").and_then(|value| valid_https_url(&value)))
+        .or_else(|| {
+            trimmed_pointer(entry, "/onlineMeeting/dialinUrl")
+                .and_then(|value| valid_https_url(&value))
+        })
+        .or_else(|| {
+            trimmed_pointer(entry, "/audioConferencing/dialinUrl")
+                .and_then(|value| valid_https_url(&value))
+        });
     Some(DialIn {
-        toll_number: text(entry, "onlineMeetingTollNumber").filter(|value| !value.is_empty())?,
-        conference_id: text(entry, "onlineMeetingConferenceId")
-            .filter(|value| !value.is_empty())?,
+        toll_number,
+        conference_id,
+        toll_free_number,
+        dialin_url,
     })
 }
 
@@ -448,6 +602,37 @@ fn thread_id(entry: &Value) -> Option<String> {
     })
 }
 
+fn event_type(entry: &Value) -> Option<String> {
+    text(entry, "eventType").or_else(|| text(entry, "type"))
+}
+
+fn is_series_master(entry: &Value) -> bool {
+    event_type(entry)
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("seriesMaster"))
+        || flag(entry, "isSeriesMaster")
+}
+
+fn last_modified(entry: &Value) -> Option<DateTime<Utc>> {
+    time(entry, "lastModifiedTime").or_else(|| time(entry, "lastModifiedDateTime"))
+}
+
+fn time_zone(entry: &Value) -> Option<String> {
+    text(entry, "eventTimeZone")
+        .or_else(|| text(entry, "originalStartTimeZone"))
+        .or_else(|| {
+            entry
+                .pointer("/start/timeZone")
+                .and_then(Value::as_str)
+                .filter(|zone| !zone.is_empty())
+                .map(str::to_owned)
+        })
+}
+
+fn sensitivity(entry: &Value) -> Option<String> {
+    text(entry, "sensitivity").map(|value| value.to_ascii_lowercase())
+}
+
 fn response_type(entry: &Value) -> ResponseType {
     if flag(entry, "isOrganizer") {
         return ResponseType::Organizer;
@@ -481,13 +666,29 @@ fn categories(entry: &Value) -> Vec<String> {
 }
 
 fn show_as(entry: &Value) -> ShowAs {
-    match text(entry, "showAs").as_deref() {
-        Some("Free") => ShowAs::Free,
-        Some("Tentative") => ShowAs::Tentative,
-        Some("Oof") => ShowAs::OutOfOffice,
-        Some("WorkingElsewhere") => ShowAs::WorkingElsewhere,
+    // Teams writes "Oof", Graph "oof".
+    match text(entry, "showAs")
+        .map(|value| value.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("free") => ShowAs::Free,
+        Some("tentative") => ShowAs::Tentative,
+        Some("oof") => ShowAs::OutOfOffice,
+        Some("workingelsewhere") => ShowAs::WorkingElsewhere,
         _ => ShowAs::Busy,
     }
+}
+
+fn reminder(entry: &Value) -> Option<EventReminder> {
+    if !entry.get("isReminderOn")?.as_bool()? {
+        return Some(EventReminder::Off);
+    }
+    let minutes = entry.get("reminderMinutesBeforeStart")?.as_u64()?;
+    Some(EventReminder::MinutesBefore(u32::try_from(minutes).ok()?))
+}
+
+fn allow_time_proposals(entry: &Value) -> Option<bool> {
+    entry.get("allowNewTimeProposals")?.as_bool()
 }
 
 fn location_text(entry: &Value) -> Option<String> {
@@ -603,9 +804,10 @@ fn normalize_preview_whitespace(preview: &str) -> String {
 }
 
 pub fn strip_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let shown = schedule::without_hidden_parts(input);
+    let mut out = String::with_capacity(shown.len());
     let mut in_tag = false;
-    for character in input.chars() {
+    for character in shown.chars() {
         match character {
             '<' => {
                 in_tag = true;
@@ -624,13 +826,63 @@ pub fn strip_html(input: &str) -> String {
 }
 
 fn html_entities(input: &str) -> String {
-    input
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        // Entity names and numeric references are short; only look ahead a bounded window
+        // so a body full of bare ampersands stays linear.
+        let window_end = after
+            .char_indices()
+            .nth(33)
+            .map_or(after.len(), |(index, _)| index);
+        if let Some(end) = after[..window_end].find(';')
+            && let Some(decoded) = decode_entity(&after[..end])
+        {
+            out.push_str(&decoded);
+            rest = &after[end + 1..];
+            continue;
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(entity: &str) -> Option<String> {
+    let named = match entity {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" | "#39" => "'",
+        "nbsp" => " ",
+        "ndash" => "–",
+        "mdash" => "—",
+        "lsquo" => "‘",
+        "rsquo" => "’",
+        "ldquo" => "“",
+        "rdquo" => "”",
+        "hellip" => "…",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        "euro" => "€",
+        "pound" => "£",
+        _ => {
+            let code = entity.strip_prefix('#')?;
+            let value = if let Some(hex) = code.strip_prefix('x').or_else(|| code.strip_prefix('X'))
+            {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                code.parse::<u32>().ok()?
+            };
+            return char::from_u32(value).map(|character| character.to_string());
+        }
+    };
+    Some(named.to_owned())
 }
 
 pub fn truncate_preview(preview: &str) -> String {
@@ -645,23 +897,25 @@ pub fn truncate_preview(preview: &str) -> String {
     cut
 }
 
+fn series_kind(kind: &str) -> bool {
+    matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "occurrence" | "exception" | "seriesmaster"
+    )
+}
+
 fn series_flag(entry: &Value) -> bool {
     if flag(entry, "isRecurring") || flag(entry, "isSeriesMaster") {
         return true;
     }
-    match text(entry, "eventType")
-        .or_else(|| text(entry, "type"))
-        .as_deref()
-    {
-        Some("occurrence" | "exception" | "seriesMaster") => true,
-        _ => {
-            entry
-                .get("seriesMasterId")
-                .and_then(Value::as_str)
-                .is_some()
-                || entry.get("recurrence").is_some()
-        }
+    if event_type(entry).as_deref().is_some_and(series_kind) {
+        return true;
     }
+    entry
+        .get("seriesMasterId")
+        .and_then(Value::as_str)
+        .is_some()
+        || entry.get("recurrence").is_some()
 }
 
 fn series_master_id(entry: &Value) -> Option<String> {
@@ -696,6 +950,15 @@ pub fn response_counts_from_attendees(entry: &Value) -> Option<AttendeeResponseC
 
 /// Merge Graph / detail fields into a calendar event without wiping list data.
 pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
+    let modified = last_modified(entry);
+    if let (Some(current), Some(incoming)) = (event.last_modified, modified)
+        && incoming < current
+    {
+        return;
+    }
+    if let Some(subject) = text(entry, "subject").filter(|value| !value.is_empty()) {
+        event.subject = subject;
+    }
     if entry.get("location").is_some() || entry.get("locationDisplayName").is_some() {
         event.location = location_text(entry);
     }
@@ -705,8 +968,41 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     if let Some(html) = body_html_text(entry) {
         event.body_html = Some(html);
     }
+    if let Some(uid) = text(entry, "iCalUId")
+        .or_else(|| text(entry, "iCalUid"))
+        .or_else(|| text(entry, "iCalUID"))
+    {
+        event.ical_uid = Some(uid);
+    }
+    if let Some(modified) = modified {
+        event.last_modified = Some(modified);
+    }
+    if let Some(zone) = time_zone(entry) {
+        event.time_zone = Some(zone);
+    }
+    if let Some(sensitivity) = sensitivity(entry) {
+        event.sensitivity = Some(sensitivity);
+    }
+    if let Some(cancelled) = entry.get("isCancelled").and_then(Value::as_bool) {
+        event.cancelled = cancelled;
+    }
+    if let Some(kind) = event_type(entry) {
+        event.series = event.series || series_kind(&kind);
+        event.event_type = Some(kind);
+    }
+    if entry.get("showAs").is_some_and(Value::is_string) {
+        event.show_as = show_as(entry);
+    }
+    if entry.get("categories").is_some_and(Value::is_array) {
+        event.categories = categories(entry);
+    }
+    event.reminder = reminder(entry).or(event.reminder);
+    event.allow_time_proposals = allow_time_proposals(entry).or(event.allow_time_proposals);
     if series_flag(entry) {
         event.series = true;
+    }
+    if is_series_master(entry) {
+        event.is_series_master = true;
     }
     if let Some(master) = series_master_id(entry) {
         event.series_master_id = Some(master);
@@ -742,6 +1038,35 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
             event.online = true;
         }
     }
+    if let Some(parsed) = dial_in(entry) {
+        match &mut event.dial_in {
+            None => event.dial_in = Some(parsed),
+            Some(existing) => {
+                if existing.toll_free_number.is_none() {
+                    existing.toll_free_number = parsed.toll_free_number;
+                }
+                if existing.dialin_url.is_none() {
+                    existing.dialin_url = parsed.dialin_url;
+                }
+            }
+        }
+    }
+}
+
+/// Title and times of an event read from Graph. The calendar grid takes them from the listing, a
+/// form that opens for an edit needs those of right now.
+pub fn apply_event_schedule(event: &mut CalendarEvent, entry: &Value) {
+    let moment = |key: &str| {
+        let utc = entry.pointer(&format!("/{key}/timeZone"))?.as_str()? == "UTC";
+        utc.then(|| time(entry.get(key)?, "dateTime")).flatten()
+    };
+    if let Some(subject) = text(entry, "subject") {
+        event.subject = subject;
+    }
+    if let (Some(start), Some(end)) = (moment("start"), moment("end")) {
+        event.start = start;
+        event.end = end;
+    }
 }
 
 fn parse_event(entry: &Value) -> Option<CalendarEvent> {
@@ -762,6 +1087,11 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         ical_uid: text(entry, "iCalUid")
             .or_else(|| text(entry, "iCalUId"))
             .or_else(|| text(entry, "iCalUID")),
+        event_type: event_type(entry),
+        is_series_master: is_series_master(entry),
+        last_modified: last_modified(entry),
+        time_zone: time_zone(entry),
+        sensitivity: sensitivity(entry),
         response: response_type(entry),
         show_as: show_as(entry),
         dial_in: dial_in(entry),
@@ -781,6 +1111,8 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         web_link: None,
         calendar_name: None,
         categories: categories(entry),
+        reminder: reminder(entry),
+        allow_time_proposals: allow_time_proposals(entry),
     })
 }
 
@@ -805,6 +1137,53 @@ mod tests {
             join_info_text("https://x", None),
             "Microsoft Teams meeting\nJoin: https://x"
         );
+        let with_all = serde_json::json!({
+            "onlineMeetingTollNumber": "+1 555-010-2020",
+            "onlineMeetingTollFreeNumber": "+1 800-555-0199",
+            "onlineMeetingConferenceId": "482 910 334",
+            "onlineMeetingDialInUrl": "https://dialin.teams.microsoft.com/example"
+        });
+        let full_dial_in = dial_in(&with_all).expect("full dial in");
+        assert_eq!(
+            join_info_text_with_details(
+                Some("https://teams.microsoft.com/meet/234567890123"),
+                Some("234567890123"),
+                Some("kP9x2M"),
+                Some(&full_dial_in)
+            )
+            .as_deref(),
+            Some(
+                "Microsoft Teams meeting\nJoin: https://teams.microsoft.com/meet/234567890123\nMeeting ID: 234 567 890 123\nPasscode: kP9x2M\n\nDial in by phone\n+1 555-010-2020,,482 910 334#\n+1 800-555-0199,,482 910 334#\nPhone conference ID: 482 910 334#\nFind a local number: https://dialin.teams.microsoft.com/example"
+            )
+        );
+        assert_eq!(join_info_text_with_details(None, None, None, None), None);
+    }
+
+    #[test]
+    fn details_bring_the_users_own_settings_and_keep_what_they_leave_out() {
+        let mut event = CalendarEvent::default();
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "showAs": "oof",
+                "isReminderOn": true,
+                "reminderMinutesBeforeStart": 15,
+                "categories": ["Blue category"],
+                "allowNewTimeProposals": false,
+            }),
+        );
+        let read = event.clone();
+        assert_eq!(read.show_as, ShowAs::OutOfOffice);
+        assert_eq!(read.reminder, Some(EventReminder::MinutesBefore(15)));
+        assert_eq!(read.categories, ["Blue category"]);
+        assert_eq!(read.allow_time_proposals, Some(false));
+        apply_event_details(&mut event, &serde_json::json!({"bodyPreview": ""}));
+        assert_eq!(event, read);
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({"isReminderOn": false, "reminderMinutesBeforeStart": 15}),
+        );
+        assert_eq!(event.reminder, Some(EventReminder::Off));
     }
 
     #[test]
@@ -826,6 +1205,28 @@ mod tests {
     use session::Scope;
 
     use super::*;
+
+    #[test]
+    fn an_edit_opens_with_the_times_the_server_has_now() {
+        let mut event = CalendarEvent {
+            subject: "Old".into(),
+            ..Default::default()
+        };
+        let entry = serde_json::json!({
+            "subject": "Moved",
+            "start": {"dateTime": "2026-12-24T09:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-12-24T10:30:00.0000000", "timeZone": "UTC"},
+        });
+        apply_event_schedule(&mut event, &entry);
+        assert_eq!(event.subject, "Moved");
+        assert_eq!(event.start.to_rfc3339(), "2026-12-24T09:00:00+00:00");
+        assert_eq!(event.end.to_rfc3339(), "2026-12-24T10:30:00+00:00");
+        // A time in another zone, or half an answer, changes nothing.
+        let before = (event.start, event.end);
+        let local = serde_json::json!({"start": {"dateTime": "2026-01-01T09:00:00", "timeZone": "W. Europe Standard Time"}});
+        apply_event_schedule(&mut event, &local);
+        assert_eq!((event.start, event.end), before);
+    }
 
     #[test]
     fn rooms_are_not_attendees() {
@@ -910,6 +1311,22 @@ mod tests {
     fn strip_html_flattens_markup_for_peek_preview() {
         assert_eq!(strip_html("<p>Hello&nbsp;<b>team</b></p>"), "Hello team");
         assert_eq!(strip_html("<p>NEUE</p><p>Agenda</p>"), "NEUE Agenda");
+        assert_eq!(
+            strip_html("<p>O&#8217;Brien &amp;lt;x&amp;gt;</p>"),
+            "O’Brien &lt;x&gt;"
+        );
+        let outlook = concat!(
+            "<html><head><meta charset=\"utf-8\">",
+            "<style type=\"text/css\" style=\"display:none;\"> P {margin-top:0;} </style></head>",
+            "<body><!-- p.x {color:red} --><style>.b > i {}</style><p>Agenda</p></body></html>",
+        );
+        assert_eq!(strip_html(outlook), "Agenda");
+        assert_eq!(strip_html("<header>Plan</header> a <style>b"), "Plan a b");
+        let style_in_comment = "<!-- <style> --><p>Agenda</p><style>p {}</style>é";
+        assert_eq!(strip_html(style_in_comment), "Agenda é");
+        let uppercase = "<HTML><HEAD>x</HEAD><STYLE>p {}</Style><P>İ Agenda</P></HTML>";
+        assert_eq!(strip_html(uppercase), "İ Agenda");
+        assert_eq!(strip_html("<header>Plan</header></head>"), "Plan");
         assert_eq!(truncate_preview(&"x".repeat(4_100)).chars().count(), 4_001);
     }
 
@@ -917,6 +1334,7 @@ mod tests {
     fn apply_event_details_fills_missing_peek_fields() {
         let mut event = CalendarEvent {
             object_id: "a".into(),
+            subject: "Old title".into(),
             start: Utc.with_ymd_and_hms(2026, 10, 12, 8, 30, 0).unwrap(),
             end: Utc.with_ymd_and_hms(2026, 10, 12, 9, 0, 0).unwrap(),
             ..Default::default()
@@ -924,6 +1342,7 @@ mod tests {
         apply_event_details(
             &mut event,
             &serde_json::json!({
+                "subject": "New title",
                 "bodyPreview": "Notes",
                 "location": {"displayName": "Room A"},
                 "type": "seriesMaster",
@@ -935,6 +1354,7 @@ mod tests {
                 "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/l/meetup-join/z"}
             }),
         );
+        assert_eq!(event.subject, "New title");
         assert_eq!(event.body_preview.as_deref(), Some("Notes"));
         assert_eq!(event.location.as_deref(), Some("Room A"));
         assert!(event.series);
@@ -1112,6 +1532,88 @@ mod tests {
         let events = parse_calendar_events(&body);
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
+    }
+
+    #[test]
+    fn series_master_is_read_from_the_flag_or_the_type() {
+        let body = serde_json::json!({"value": [
+            {
+                "objectId": "a",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "isSeriesMaster": true
+            },
+            {
+                "objectId": "b",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "eventType": "SeriesMaster"
+            }
+        ]});
+        let events = parse_calendar_events(&body);
+        assert!(events[0].series);
+        assert!(events[0].is_series_master);
+        assert_eq!(events[0].event_type, None);
+        assert!(events[1].series);
+        assert!(events[1].is_series_master);
+        assert_eq!(events[1].event_type.as_deref(), Some("SeriesMaster"));
+    }
+
+    #[test]
+    fn stale_details_do_not_overwrite_a_newer_event() {
+        let current = Utc.with_ymd_and_hms(2026, 10, 12, 8, 0, 0).unwrap();
+        let mut event = CalendarEvent {
+            subject: "Current title".into(),
+            cancelled: true,
+            last_modified: Some(current),
+            ..Default::default()
+        };
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "subject": "Old title",
+                "isCancelled": false,
+                "lastModifiedDateTime": "2026-10-12T07:00:00Z",
+                "bodyPreview": "Old notes",
+            }),
+        );
+        assert_eq!(event.subject, "Current title");
+        assert!(event.cancelled);
+        assert_eq!(event.last_modified, Some(current));
+        assert_eq!(event.body_preview, None);
+    }
+
+    #[test]
+    fn calendar_details_parse_and_merge_into_events() {
+        let mut event = CalendarEvent::default();
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "iCalUId": "uid-details",
+                "type": "seriesMaster",
+                "lastModifiedDateTime": "2026-10-12T07:15:00Z",
+                "originalStartTimeZone": "Europe/Zurich",
+                "sensitivity": "Private",
+                "isCancelled": true,
+                "attendees": [
+                    {"emailAddress": {"name": "Ada", "address": "ada@x.ch"},
+                     "status": {"response": "accepted"}, "type": "required"}
+                ]
+            }),
+        );
+        assert_eq!(event.ical_uid.as_deref(), Some("uid-details"));
+        assert_eq!(event.event_type.as_deref(), Some("seriesMaster"));
+        assert!(event.series);
+        assert!(event.is_series_master);
+        assert_eq!(
+            event.last_modified,
+            Some(Utc.with_ymd_and_hms(2026, 10, 12, 7, 15, 0).unwrap())
+        );
+        assert_eq!(event.time_zone.as_deref(), Some("Europe/Zurich"));
+        assert_eq!(event.sensitivity.as_deref(), Some("private"));
+        assert!(event.cancelled);
+        assert_eq!(event.attendees.len(), 1);
+        assert_eq!(event.attendees[0].name, "Ada");
     }
 
     #[test]
@@ -1318,5 +1820,81 @@ mod tests {
             "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView?startDate=2026-10-12T00:00:00Z&endDate=2026-10-19T00:00:00Z"
         );
         assert_eq!(sent[0].1, spaces_scope());
+    }
+
+    #[test]
+    fn format_meeting_id_groups_digits_and_handles_dashes_and_unicode_spaces() {
+        assert_eq!(format_meeting_id("234567890123"), "234 567 890 123");
+        assert_eq!(format_meeting_id("234-567-890-123"), "234 567 890 123");
+        assert_eq!(
+            format_meeting_id("234\u{00a0}567 890 123"),
+            "234 567 890 123"
+        );
+        assert_eq!(format_meeting_id("12345"), "12345");
+        assert_eq!(format_meeting_id("abc-def-ghi-jkl"), "abc-def-ghi-jkl");
+    }
+
+    #[test]
+    fn dial_in_trims_fallbacks_validates_https_and_merges_event_details() {
+        let entry = serde_json::json!({
+            "onlineMeetingTollNumber": "   ",
+            "onlineMeetingConferenceId": "  ",
+            "onlineMeetingDialInUrl": "http://insecure.example/dialin",
+            "onlineMeeting": {
+                "tollNumber": " +49 30 5550100 ",
+                "conferenceId": " 111 222 333 ",
+                "tollFreeNumbers": [" +49 800 5550199 "],
+                "dialinUrl": "https://dialin.teams.microsoft.com/abc"
+            }
+        });
+        let parsed = dial_in(&entry).expect("graph fallback dial-in");
+        assert_eq!(parsed.toll_number, "+49 30 5550100");
+        assert_eq!(parsed.conference_id, "111 222 333");
+        assert_eq!(parsed.toll_free_number.as_deref(), Some("+49 800 5550199"));
+        assert_eq!(
+            parsed.dialin_url.as_deref(),
+            Some("https://dialin.teams.microsoft.com/abc")
+        );
+
+        // Hostless https:// URL is rejected.
+        let bad_url = serde_json::json!({
+            "onlineMeetingTollNumber": "+1 555-0100",
+            "onlineMeetingConferenceId": "999 000",
+            "onlineMeetingDialInUrl": "https://"
+        });
+        assert!(dial_in(&bad_url).unwrap().dialin_url.is_none());
+
+        // Empty DialIn fields do not emit broken clipboard lines.
+        let empty = DialIn {
+            toll_number: "   ".into(),
+            conference_id: "".into(),
+            toll_free_number: None,
+            dialin_url: None,
+        };
+        assert_eq!(
+            join_info_text_with_details(None, None, None, Some(&empty)),
+            None
+        );
+
+        // apply_event_details fills missing optional fields on an existing DialIn.
+        let mut event = CalendarEvent {
+            dial_in: Some(DialIn {
+                toll_number: "+49 30 5550100".into(),
+                conference_id: "111 222 333".into(),
+                toll_free_number: None,
+                dialin_url: None,
+            }),
+            ..Default::default()
+        };
+        apply_event_details(&mut event, &entry);
+        let enriched = event.dial_in.unwrap();
+        assert_eq!(
+            enriched.toll_free_number.as_deref(),
+            Some("+49 800 5550199")
+        );
+        assert_eq!(
+            enriched.dialin_url.as_deref(),
+            Some("https://dialin.teams.microsoft.com/abc")
+        );
     }
 }

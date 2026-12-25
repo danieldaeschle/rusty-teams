@@ -154,6 +154,8 @@ pub struct ArgumentSpec<'a> {
     pub profile: &'a str,
     pub headless: bool,
     pub user_agent: &'a str,
+    /// Explicit override configured by the user; applies to visible sign-in windows too.
+    pub custom_user_agent: Option<&'a str>,
     pub start_urls: &'a [String],
 }
 
@@ -182,19 +184,28 @@ pub fn chrome_arguments(spec: &ArgumentSpec) -> Vec<String> {
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
     ];
+    let custom_agent = spec.custom_user_agent.and_then(|agent| {
+        crate::sign_in_choice::validate_user_agent(agent)
+            .ok()
+            .flatten()
+    });
     if spec.headless {
+        let agent = custom_agent.as_deref().unwrap_or(spec.user_agent);
         arguments.extend([
             "--headless=new".into(),
-            format!("--user-agent={}", spec.user_agent),
+            format!("--user-agent={agent}"),
             "--window-size=1400,1000".into(),
         ]);
         arguments.extend(HEADLESS_MEMORY_FLAGS.iter().map(|flag| (*flag).to_owned()));
+    } else if let Some(agent) = custom_agent {
+        arguments.push(format!("--user-agent={agent}"));
     }
     arguments.extend(spec.start_urls.iter().cloned());
     arguments
 }
 
-/// Firefox keeps its own user agent: headless Firefox does not mark itself, so Microsoft accepts it.
+/// Firefox keeps its own user agent unless the user configures a custom one in `user.js`:
+/// headless Firefox does not mark itself, so Microsoft accepts it by default.
 pub fn firefox_arguments(spec: &ArgumentSpec) -> Vec<String> {
     let mut arguments = vec![
         format!("--remote-debugging-port={}", spec.port),
@@ -232,7 +243,55 @@ user_pref("privacy.clearOnShutdown.cookies", false);
 user_pref("privacy.clearOnShutdown.offlineApps", false);
 "#;
 
-fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
+const FIREFOX_USER_AGENT_PREF: &str = "general.useragent.override";
+
+fn firefox_prefs(validated_user_agent: Option<&str>) -> String {
+    let mut prefs = FIREFOX_PREFS.to_owned();
+    if let Some(valid) = validated_user_agent
+        && let Ok(encoded) = serde_json::to_string(valid)
+    {
+        prefs.push_str(&format!(
+            "user_pref(\"{FIREFOX_USER_AGENT_PREF}\", {encoded});\n"
+        ));
+    }
+    prefs
+}
+
+/// Firefox persists values copied from `user.js` into `prefs.js`, so omitting the line alone
+/// would leave a cleared override active on subsequent launches.
+fn strip_firefox_user_agent_pref(profile: &Path) -> std::io::Result<()> {
+    let prefs_path = profile.join("prefs.js");
+    let raw = match std::fs::read(&prefs_path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let needle = format!("user_pref(\"{FIREFOX_USER_AGENT_PREF}\",");
+    let mut changed = false;
+    let mut filtered = Vec::with_capacity(raw.len());
+    for line in raw.split_inclusive(|&byte| byte == b'\n') {
+        let text = String::from_utf8_lossy(line);
+        if text.trim_start().starts_with(&needle) {
+            changed = true;
+            continue;
+        }
+        filtered.extend_from_slice(line);
+    }
+    if changed {
+        let temp_path = profile.join("prefs.js.tmp");
+        if let Err(error) = std::fs::write(&temp_path, filtered) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        if let Err(error) = std::fs::rename(&temp_path, &prefs_path) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn write_firefox_prefs(profile: &str, custom_user_agent: Option<&str>) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -249,7 +308,19 @@ fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
     }
     #[cfg(not(unix))]
     builder.create(profile)?;
-    std::fs::write(Path::new(profile).join("user.js"), FIREFOX_PREFS)
+    let profile_path = Path::new(profile);
+    let valid_override = custom_user_agent.and_then(|agent| {
+        crate::sign_in_choice::validate_user_agent(agent)
+            .ok()
+            .flatten()
+    });
+    if valid_override.is_none() {
+        strip_firefox_user_agent_pref(profile_path)?;
+    }
+    std::fs::write(
+        profile_path.join("user.js"),
+        firefox_prefs(valid_override.as_deref()),
+    )
 }
 
 pub fn user_agent(platform: Platform, major: u32) -> String {
@@ -521,7 +592,7 @@ fn firefox_bundle(executable: &Path) -> Option<&Path> {
     let bundle = contents.parent()?;
     matches!(
         bundle.file_name()?.to_str()?,
-        "Firefox.app" | "Zen.app" | "LibreWolf.app" | "Floorp.app"
+        "Firefox.app" | "Zen.app" | "Zen Browser.app" | "LibreWolf.app" | "Floorp.app"
     )
     .then_some(bundle)
 }
@@ -622,27 +693,42 @@ impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
         let executable = self.config.executable()?;
         let pipe = self.config.uses_pipe();
+        let custom_ua = crate::sign_in_choice::load_user_agent();
         let arguments = match self.config.engine {
             Engine::Chromium => {
                 #[cfg(target_os = "macos")]
                 start_chrome_first(&executable, request.headless);
-                let agent = user_agent(
-                    self.config.platform,
-                    chrome_major(self.config.platform, &executable),
-                );
+                // On WSL the profile is a Windows path.
+                if self.config.platform != Platform::Wsl
+                    && let Err(error) = crate::chromium_exceptions::allow_sign_in_frames(
+                        Path::new(&self.config.profile),
+                        &request.start_urls,
+                    )
+                {
+                    log::warn!("could not allow the sign-in cookies on the Teams page: {error}");
+                }
+                let agent = if custom_ua.is_some() || !request.headless {
+                    String::new()
+                } else {
+                    user_agent(
+                        self.config.platform,
+                        chrome_major(self.config.platform, &executable),
+                    )
+                };
                 chrome_arguments(&ArgumentSpec {
                     port: self.config.port,
                     pipe,
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: &agent,
+                    custom_user_agent: custom_ua.as_deref(),
                     start_urls: &request.start_urls,
                 })
             }
             Engine::Firefox => {
                 #[cfg(target_os = "macos")]
                 start_firefox_first(&executable);
-                write_firefox_prefs(&self.config.profile)?;
+                write_firefox_prefs(&self.config.profile, custom_ua.as_deref())?;
                 if let Err(error) = crate::firefox_exceptions::allow_app_sites(
                     Path::new(&self.config.profile),
                     &request.start_urls,
@@ -655,6 +741,7 @@ impl Launcher for SystemLauncher {
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: "",
+                    custom_user_agent: custom_ua.as_deref(),
                     start_urls: &request.start_urls,
                 })
             }
@@ -910,6 +997,11 @@ mod tests {
             firefox_bundle(zen),
             Some(Path::new("/Users/joe/Applications/Zen.app"))
         );
+        let zen_browser = Path::new("/Applications/Zen Browser.app/Contents/MacOS/zen");
+        assert_eq!(
+            firefox_bundle(zen_browser),
+            Some(Path::new("/Applications/Zen Browser.app"))
+        );
         assert_eq!(
             firefox_bundle(Path::new(
                 "/Applications/LibreWolf.app/Contents/MacOS/librewolf"
@@ -1095,6 +1187,7 @@ mod tests {
             profile: r"C:\p\rusty-teams-chrome",
             headless,
             user_agent: "UA",
+            custom_user_agent: None,
             start_urls: urls,
         }
     }
@@ -1163,6 +1256,46 @@ mod tests {
     }
 
     #[test]
+    fn custom_user_agent_applies_to_headless_and_visible_chromium() {
+        let urls = vec!["https://teams.cloud.microsoft/".to_owned()];
+        let headless = chrome_arguments(&ArgumentSpec {
+            custom_user_agent: Some("CustomUA/1.0"),
+            ..spec(true, &urls)
+        });
+        assert!(headless.contains(&"--user-agent=CustomUA/1.0".to_owned()));
+        assert!(!headless.contains(&"--user-agent=UA".to_owned()));
+
+        let visible = chrome_arguments(&ArgumentSpec {
+            custom_user_agent: Some("CustomUA/1.0"),
+            ..spec(false, &urls)
+        });
+        assert!(visible.contains(&"--user-agent=CustomUA/1.0".to_owned()));
+        assert!(!visible.iter().any(|argument| argument.contains("headless")));
+        assert_eq!(visible.last(), Some(&urls[0]));
+
+        for ignored in ["", "   ", "bad\nua"] {
+            let fallback = chrome_arguments(&ArgumentSpec {
+                custom_user_agent: Some(ignored),
+                ..spec(true, &urls)
+            });
+            assert!(
+                fallback.contains(&"--user-agent=UA".to_owned()),
+                "{ignored:?}"
+            );
+            let visible_ignored = chrome_arguments(&ArgumentSpec {
+                custom_user_agent: Some(ignored),
+                ..spec(false, &urls)
+            });
+            assert!(
+                !visible_ignored
+                    .iter()
+                    .any(|argument| argument.starts_with("--user-agent=")),
+                "{ignored:?}"
+            );
+        }
+    }
+
+    #[test]
     fn firefox_arguments_use_bidi_port_own_profile_and_no_user_agent() {
         let urls = vec!["https://teams.cloud.microsoft/".to_owned()];
         let headless = firefox_arguments(&spec(true, &urls));
@@ -1188,13 +1321,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let profile = directory.path().join("firefox");
-        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        write_firefox_prefs(profile.to_str().unwrap(), None).unwrap();
         assert_eq!(
             std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
             0o700
         );
         std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o755)).unwrap();
-        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        write_firefox_prefs(profile.to_str().unwrap(), None).unwrap();
         assert_eq!(
             std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
             0o700
@@ -1202,6 +1335,62 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(profile.join("user.js")).unwrap(),
             FIREFOX_PREFS
+        );
+    }
+
+    #[test]
+    fn firefox_prefs_escape_custom_user_agent_and_strip_stale_override() {
+        let prefs = firefox_prefs(Some(r#"Mozilla/5.0 "Custom"\Agent"#));
+        assert!(prefs.starts_with(FIREFOX_PREFS));
+        assert!(prefs.contains(
+            r#"user_pref("general.useragent.override", "Mozilla/5.0 \"Custom\"\\Agent");"#
+        ));
+        assert_eq!(firefox_prefs(None), FIREFOX_PREFS);
+
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("prefs.js"),
+            concat!(
+                "user_pref(\"keep.me\", true);\n",
+                "  user_pref(\"general.useragent.override\", \"OldUA/1.0\");\n",
+                "user_pref(\"general.useragent.override.extra\", true);\n",
+                "user_pref(\"general.useragent.override\", \"TrailingEOF/1.0\");",
+            ),
+        )
+        .unwrap();
+        write_firefox_prefs(profile.to_str().unwrap(), Some("bad\nuser_pref(x,1)")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            FIREFOX_PREFS
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("prefs.js")).unwrap(),
+            concat!(
+                "user_pref(\"keep.me\", true);\n",
+                "user_pref(\"general.useragent.override.extra\", true);\n",
+            )
+        );
+        assert!(!profile.join("prefs.js.tmp").exists());
+    }
+
+    #[test]
+    fn firefox_prefs_abort_when_clearing_stale_override_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("prefs.js"),
+            "user_pref(\"general.useragent.override\", \"OldUA/1.0\");\n",
+        )
+        .unwrap();
+        std::fs::write(profile.join("user.js"), "keep").unwrap();
+        std::fs::create_dir(profile.join("prefs.js.tmp")).unwrap();
+        assert!(write_firefox_prefs(profile.to_str().unwrap(), None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            "keep"
         );
     }
 

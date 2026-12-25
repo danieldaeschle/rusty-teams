@@ -18,7 +18,6 @@ const RECORDING_SUCCESS: &str = "success";
 const SITE_SCOPE: &str = ".default";
 const ATTENDANCE_SCOPE: &str = "OnlineMeetingArtifact.Read.All";
 const AUDIO_ONLY_MARKER: &str = "videoContent=\"CurtainOnly\"";
-const ORIGINAL_NAME_OPEN: &str = "<OriginalName v=\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Occurrence {
@@ -34,6 +33,8 @@ pub struct Occurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordingDetails {
     pub item_url: String,
+    /// Where SharePoint takes a new expiry date for the file.
+    pub expiry_url: Option<String>,
     pub audio_only: bool,
     pub transcript_only: bool,
     pub duration_seconds: Option<u64>,
@@ -146,7 +147,7 @@ impl<'a> Recap<'a> {
             .transcripts
             .get(
                 &format!(
-                    "{site}/_api/v2.1/shares/{}/driveItem?$select=id,parentReference,video,file,media",
+                    "{site}/_api/v2.1/shares/{}/driveItem?$select=id,parentReference,video,file,media,webUrl,sharepointIds",
                     share_id(&occurrence.recording_url)
                 ),
                 &site_scope,
@@ -181,6 +182,7 @@ impl<'a> Recap<'a> {
                 .as_ref()
                 .and_then(|listing| newest_transcript(parse_transcript_list(listing)))
                 .map(|transcript| transcript.id),
+            expiry_url: expiry_url(&item),
             item_url,
         })
     }
@@ -235,6 +237,24 @@ impl<'a> Recap<'a> {
         let site_scope = Scope::new(site_origin(&details.item_url), SITE_SCOPE);
         self.session
             .request(Method::Delete, &details.item_url, &site_scope, None)
+            .await
+            .map(|_| ())
+            .map_err(request_failure)
+    }
+
+    /// The recording stays until somebody deletes it.
+    pub async fn remove_expiration(
+        &self,
+        details: &RecordingDetails,
+    ) -> Result<(), TranscriptError> {
+        let url = details
+            .expiry_url
+            .as_deref()
+            .ok_or(TranscriptError::NoRecording)?;
+        let site_scope = Scope::new(site_origin(url), SITE_SCOPE);
+        let body = serde_json::json!({"expirationDate": null});
+        self.session
+            .request(Method::Post, url, &site_scope, Some(body))
             .await
             .map(|_| ())
             .map_err(request_failure)
@@ -337,6 +357,28 @@ fn item_url(site: &str, item: &Value) -> Option<String> {
     ))
 }
 
+/// As Teams web builds it: the decoded path of the file with doubled quotes, encoded once.
+fn expiry_url(item: &Value) -> Option<String> {
+    let site = item.pointer("/sharepointIds/siteUrl")?.as_str()?;
+    let web_url = item["webUrl"].as_str()?;
+    let origin = site_origin(web_url);
+    if origin != site_origin(site) {
+        return None;
+    }
+    let path = web_url[origin.len()..].split(['?', '#']).next()?;
+    let path = percent_encoding::percent_decode_str(path)
+        .decode_utf8()
+        .ok()?;
+    if path.contains("/_layouts/") {
+        return None;
+    }
+    Some(format!(
+        "{}/_api/web/GetFileByServerRelativePath(DecodedUrl=@url)/SetExpirationDate?@url=%27{}%27",
+        site.trim_end_matches('/'),
+        encode(&path.replace('\'', "''")).replace('\'', "%27")
+    ))
+}
+
 fn decode_binary(body: &Value) -> Option<Vec<u8>> {
     STANDARD.decode(body.get("base64")?.as_str()?).ok()
 }
@@ -396,11 +438,9 @@ pub fn parse_audio_only_names(chatsvc_messages_json: &Value) -> HashSet<String> 
         })
         .filter_map(|message| message.get("content").and_then(Value::as_str))
         .filter(|content| content.contains(AUDIO_ONLY_MARKER))
-        .filter_map(|content| {
-            let start = content.find(ORIGINAL_NAME_OPEN)? + ORIGINAL_NAME_OPEN.len();
-            let length = content[start..].find('"')?;
-            Some(content[start..start + length].to_owned())
-        })
+        // Unescaped like the recording's own name (`recording_detail`). Not its `Title`: that is
+        // the meeting subject, which every recording of a series shares.
+        .filter_map(crate::graph_events::original_name)
         .collect()
 }
 
@@ -573,6 +613,31 @@ mod tests {
     }
 
     #[test]
+    fn the_expiry_is_changed_on_the_file_of_the_site() {
+        let item = |web_url: &str| {
+            serde_json::json!({
+                "webUrl": web_url,
+                "sharepointIds": {"siteUrl": "https://contoso-my.sharepoint.example/personal/ada"}
+            })
+        };
+        let site = "https://contoso-my.sharepoint.example/personal/ada";
+        assert_eq!(
+            expiry_url(&item(&format!(
+                "{site}/Documents/Recordings/Ada%27s%20call.mp4?web=1"
+            )))
+            .as_deref(),
+            Some(
+                "https://contoso-my.sharepoint.example/personal/ada/_api/web/GetFileByServerRelativePath(DecodedUrl=@url)/SetExpirationDate?@url=%27%2Fpersonal%2Fada%2FDocuments%2FRecordings%2FAda%27%27s%20call.mp4%27"
+            )
+        );
+        assert_eq!(
+            expiry_url(&item(&format!("{site}/_layouts/15/stream.aspx?id=x"))),
+            None
+        );
+        assert_eq!(expiry_url(&item("https://elsewhere.example/a.mp4")), None);
+    }
+
+    #[test]
     fn expiration_reads_the_list_item_field() {
         let expires_at = parse_expiration(&fixture("expiration.json")).unwrap();
         assert_eq!(expires_at.to_rfc3339(), "2026-05-01T08:00:00+00:00");
@@ -615,6 +680,40 @@ mod tests {
         );
         assert!(occurrences[0].audio_only);
         assert!(!occurrences[1].audio_only);
+    }
+
+    #[test]
+    fn an_audio_only_recording_with_an_escaped_name_is_audio_only() {
+        let recording = |name: &str, curtain: &str| {
+            format!(
+                r#"<URIObject type="Video.2/CallRecording.1"><RecordingStatus status="Success" code="200"></RecordingStatus><a href="https://contoso.sharepoint.com/:v:/rec">Play</a>{name}<RecordingContent duration="0:30:32.00"><item type="video" uri=""{curtain} /></RecordingContent><Identifiers><Id type="callId" value="call-1" /></Identifiers></URIObject>"#
+            )
+        };
+        let curtain = r#" videoContent="CurtainOnly""#;
+        let page = serde_json::json!({"messages": [
+            {"id": "1", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-09T10:30:00.000Z",
+             "content": recording(r#"<OriginalName v="R&amp;D&#39;s sync-20260309_100000-Meeting Recording.mp4" />"#, curtain)},
+            // Named by the meeting subject only, which a video recording of the series shares.
+            {"id": "2", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-10T10:30:00.000Z",
+             "content": recording("<Title>Q&amp;A</Title>", "")},
+            {"id": "4", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-17T10:30:00.000Z",
+             "content": recording("<Title>Q&amp;A</Title>", curtain)},
+            {"id": "3", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-11T10:30:00.000Z",
+             "content": recording(r#"<OriginalName v="R&amp;D video.mp4" />"#, "")}
+        ]});
+        let occurrences = with_audio_only(
+            parse_occurrences(&crate::graph_events::graph_event_page("19:x", &page)),
+            &parse_audio_only_names(&page),
+        );
+        let audio_only: Vec<(&str, bool)> = occurrences
+            .iter()
+            .map(|occurrence| (occurrence.message_id.as_str(), occurrence.audio_only))
+            .collect();
+        // A recording named only by its subject is not matched, so the video one is not marked.
+        assert_eq!(
+            audio_only,
+            [("1", true), ("2", false), ("4", false), ("3", false)]
+        );
     }
 
     #[test]

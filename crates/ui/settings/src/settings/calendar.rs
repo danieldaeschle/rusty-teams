@@ -14,7 +14,7 @@ use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, Weekend
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_row, select, select_with_width, text_button, toggle_row,
+    Choice, caption, control_group, control_row, select, select_with_width, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -131,9 +131,7 @@ fn connect_row(calendar_state: &Entity<CalendarState>, connected: bool, pending:
         control_row(
             tr("settings.calendar.google_title"),
             tr("settings.calendar.finish_in_browser"),
-            div()
-                .flex()
-                .gap_2()
+            control_group()
                 .child(
                     text_button(
                         "settings-google-reopen",
@@ -551,7 +549,7 @@ fn work_day_chips(
     first_day: Weekday,
 ) -> Div {
     let layout = prefs.layout(first_day);
-    h_flex()
+    control_group()
         .gap(px(4.))
         .children(layout.weekdays().into_iter().map(|day| {
             let on = prefs.work_hours.is_work_day(day);
@@ -567,7 +565,7 @@ fn work_day_chips(
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .map(|chip| {
                     if on {

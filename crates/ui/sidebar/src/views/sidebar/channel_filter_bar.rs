@@ -2,11 +2,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView};
+use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView, filter_button};
+use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_filter::{channel_filter_placeholder, channel_unread_pill};
 use crate::chat_filter::{filter_close_box, filter_show_box};
@@ -50,8 +51,7 @@ impl SidebarView {
         if let Some(input) = &self.channel_filter_input {
             return input.clone();
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(channel_filter_placeholder()));
+        let input = localized_input(channel_filter_placeholder, window, cx);
         let subscription = cx.subscribe_in(&input, window, |this, input, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.channel_filter.text = input.read(cx).value().to_string();
@@ -70,28 +70,14 @@ impl SidebarView {
         } else {
             filter_show_box()
         };
-        div()
-            .id("channel-filter-toggle")
-            .size(px(NEW_CHAT_BUTTON_SIZE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .when(open, |button| button.bg(theme::popup_hover()))
-            .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            .child(icon(
-                IconName::Search,
-                16.,
-                if open {
-                    theme::accent_text()
-                } else {
-                    theme::text_soft()
-                },
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_channel_filter(window, cx)))
+        filter_button(
+            "channel-filter-toggle",
+            IconName::Search,
+            open,
+            label.clone(),
+        )
+        .tooltip(label)
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_channel_filter(window, cx)))
     }
 
     pub(super) fn new_channel_items_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -99,6 +85,7 @@ impl SidebarView {
         let sidebar = cx.entity().downgrade();
         let app = self.state.read(cx);
         let channel_selected = matches!(app.selection, Some(Selection::Channel(_)));
+        let read_only = app.mode.read_only;
         let team_id = match &app.selection {
             Some(Selection::Channel(channel_id)) => app
                 .sidebar
@@ -122,6 +109,7 @@ impl SidebarView {
             .tooltip(tr("sidebar.new_items"))
             .dropdown_menu(move |menu, _, _| {
                 let (state, team_id, sidebar) = (state.clone(), team_id.clone(), sidebar.clone());
+                let join_state = state.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.new_message"))
                         .icon(menu_icon(IconName::MessageSquare))
@@ -140,6 +128,14 @@ impl SidebarView {
                             if let Some(team_id) = &team_id {
                                 open_create_channel_dialog(state.clone(), team_id, window, cx);
                             }
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(tr("sidebar.join_team"))
+                        .icon(menu_icon(IconName::UserPlus))
+                        .disabled(read_only)
+                        .on_click(move |_, _, cx| {
+                            join_state.update(cx, |state, cx| state.open_join_teams(cx));
                         }),
                 )
             })
@@ -169,7 +165,7 @@ impl SidebarView {
                         .flex_none()
                         .items_center()
                         .rounded_full()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .cursor_pointer()
                         .when(selected, |chip| {
                             chip.bg(theme::accent()).text_color(theme::on_accent())

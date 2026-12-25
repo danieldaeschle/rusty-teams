@@ -65,16 +65,76 @@ impl Drop for Watchdog {
 }
 
 pub(crate) fn next_backoff(current: Duration, max: Duration) -> Duration {
-    (current * 2).min(max)
+    current.saturating_mul(2).min(max)
+}
+
+const HUNG_BACKOFF_INITIAL_MULTIPLIER: u32 = 4;
+const HUNG_BACKOFF_MAX_MULTIPLIER: u32 = 20;
+
+enum HungCooldown {
+    Ready,
+    Until(tokio::time::Instant),
+    /// Reached only if `now + next` overflows `Instant`; keeps backoff active instead of panicking.
+    Capped,
+}
+
+/// Exponential cooldown between consecutive `restart_hung` attempts.
+///
+/// The first restart runs as soon as `probe_failures` consecutive probes hang. Subsequent
+/// restarts wait `4 * probe_interval`, doubling up to `20 * probe_interval` (2 min -> 4 min ->
+/// 8 min -> 10 min with the default 30 s interval), until a probe returns [`RendererState::Ok`]
+/// or the browser is no longer wanted.
+struct HungBackoff {
+    initial: Duration,
+    max: Duration,
+    delay: Duration,
+    cooldown: HungCooldown,
+}
+
+impl HungBackoff {
+    fn new(probe_interval: Duration) -> Self {
+        HungBackoff {
+            initial: probe_interval.saturating_mul(HUNG_BACKOFF_INITIAL_MULTIPLIER),
+            max: probe_interval.saturating_mul(HUNG_BACKOFF_MAX_MULTIPLIER),
+            delay: Duration::ZERO,
+            cooldown: HungCooldown::Ready,
+        }
+    }
+
+    fn ready(&self, now: tokio::time::Instant) -> bool {
+        match self.cooldown {
+            HungCooldown::Ready => true,
+            HungCooldown::Until(at) => now >= at,
+            HungCooldown::Capped => false,
+        }
+    }
+
+    fn record_restart(&mut self, now: tokio::time::Instant) {
+        let next = if self.delay.is_zero() {
+            self.initial
+        } else {
+            next_backoff(self.delay, self.max)
+        };
+        self.delay = next;
+        self.cooldown = now
+            .checked_add(next)
+            .map_or(HungCooldown::Capped, HungCooldown::Until);
+    }
+
+    fn reset(&mut self) {
+        self.delay = Duration::ZERO;
+        self.cooldown = HungCooldown::Ready;
+    }
 }
 
 async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<BrowserEvent>) {
     let mut backoff = config.initial_backoff;
+    let mut hung_backoff = HungBackoff::new(config.probe_interval);
     let mut alive = false;
     let mut died = false;
     let mut login_announced = false;
     let mut login_since: Option<tokio::time::Instant> = None;
-    let mut probe_failures = 0;
+    let mut probe_failures = 0u32;
     let mut last_probe = tokio::time::Instant::now();
     loop {
         if browser.is_busy() {
@@ -112,20 +172,41 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
             }
             if last_probe.elapsed() >= config.probe_interval {
                 match browser.probe_renderer().await {
-                    RendererState::Hung => probe_failures += 1,
-                    _ => probe_failures = 0,
+                    RendererState::Hung => {
+                        probe_failures = probe_failures.saturating_add(1);
+                    }
+                    RendererState::Ok => {
+                        probe_failures = 0;
+                        hung_backoff.reset();
+                    }
+                    RendererState::NoTab => {
+                        // Keep `hung_backoff` so login pages or transient port-mode tab errors
+                        // cannot reset the cooldown without a healthy probe.
+                        probe_failures = 0;
+                    }
                 }
-                last_probe = tokio::time::Instant::now();
-                if probe_failures >= config.probe_failures {
+                let now = tokio::time::Instant::now();
+                last_probe = now;
+                if probe_failures >= config.probe_failures && hung_backoff.ready(now) {
                     probe_failures = 0;
                     if sender.send(BrowserEvent::Hung).await.is_err() {
                         return;
                     }
-                    if browser.restart_hung().await.is_ok() {
-                        alive = false;
-                        died = true;
-                        login_announced = false;
+                    match browser.restart_hung().await {
+                        Ok(()) => {
+                            alive = false;
+                            died = true;
+                            login_announced = false;
+                        }
+                        Err(error) => {
+                            log::warn!("failed to restart hung browser: {error}");
+                        }
                     }
+                    // Record cooldown even on error so repeated StopTimeout/Launch failures back off,
+                    // and anchor `last_probe` after restart so the new browser gets a full interval.
+                    let finished = tokio::time::Instant::now();
+                    hung_backoff.record_restart(finished);
+                    last_probe = finished;
                     continue;
                 }
             }
@@ -146,6 +227,9 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
             }
         }
         if !browser.is_wanted() {
+            // An explicit stop or idle sleep ends the previous session's hung cooldown.
+            probe_failures = 0;
+            hung_backoff.reset();
             tokio::time::sleep(config.poll_interval).await;
             continue;
         }
@@ -170,5 +254,60 @@ mod tests {
             value = next_backoff(value, max);
         }
         assert_eq!(seen, [2, 4, 8, 16, 32, 60, 60]);
+    }
+
+    #[test]
+    fn hung_backoff_waits_after_first_restart_and_doubles_up_to_cap() {
+        let mut backoff = HungBackoff::new(Duration::from_secs(30));
+        let start = tokio::time::Instant::now();
+        assert!(backoff.ready(start));
+
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            backoff.record_restart(start);
+            seen.push(backoff.delay.as_secs());
+            assert!(!backoff.ready(start + backoff.delay - Duration::from_secs(1)));
+            assert!(backoff.ready(start + backoff.delay));
+        }
+        assert_eq!(seen, [120, 240, 480, 600, 600]);
+    }
+
+    #[test]
+    fn hung_backoff_resets_after_healthy_probe() {
+        let mut backoff = HungBackoff::new(Duration::from_secs(30));
+        let start = tokio::time::Instant::now();
+        backoff.record_restart(start);
+        backoff.record_restart(start);
+        assert_eq!(backoff.delay, Duration::from_secs(240));
+        assert!(!backoff.ready(start + Duration::from_secs(10)));
+
+        backoff.reset();
+        assert!(backoff.ready(start));
+        backoff.record_restart(start);
+        assert_eq!(backoff.delay, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn hung_backoff_zero_probe_interval_stays_ready() {
+        let mut backoff = HungBackoff::new(Duration::ZERO);
+        let start = tokio::time::Instant::now();
+        backoff.record_restart(start);
+        assert_eq!(backoff.delay, Duration::ZERO);
+        assert!(backoff.ready(start));
+    }
+
+    #[test]
+    fn hung_backoff_handles_huge_probe_interval_without_panic() {
+        let mut backoff = HungBackoff::new(Duration::MAX);
+        let start = tokio::time::Instant::now();
+        backoff.record_restart(start);
+        assert!(!backoff.ready(start));
+        backoff.reset();
+        assert!(backoff.ready(start));
+    }
+
+    #[test]
+    fn next_backoff_saturates_at_duration_max() {
+        assert_eq!(next_backoff(Duration::MAX, Duration::MAX), Duration::MAX);
     }
 }

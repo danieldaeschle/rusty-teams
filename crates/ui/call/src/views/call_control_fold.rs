@@ -5,7 +5,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::call_toolbar::{
-    GROUP_DIVIDER_WIDTH, GROUP_GAP, SPLIT_CHEVRON_WIDTH, TOOL_GAP, TOOL_WIDTH,
+    GROUP_DIVIDER_WIDTH, GROUP_GAP, SPLIT_CHEVRON_WIDTH, TOOL_GAP, TOOL_WIDTH, tool_width,
 };
 use super::call_view::reaction_glyph;
 use super::call_view_menu::view_items;
@@ -49,23 +49,28 @@ pub fn fixed_controls_width(
     has_leave_menu: bool,
     has_pop_out: bool,
 ) -> f32 {
+    // Starting to share turns Share into Stop, which must not fold other controls.
+    let share = tool_width(&tr("calls.chrome.share")).max(tool_width(&tr("common.stop")));
     let devices = [
-        TOOL_WIDTH
+        tool_width(&tr("calls.chrome.camera"))
             + if has_camera_menu {
                 SPLIT_CHEVRON_WIDTH
             } else {
                 0.
             },
-        TOOL_WIDTH + SPLIT_CHEVRON_WIDTH,
-        TOOL_WIDTH,
+        tool_width(&tr("calls.chrome.mic")) + SPLIT_CHEVRON_WIDTH,
+        share,
     ];
     let devices_width = devices.iter().sum::<f32>() + TOOL_GAP * (devices.len() - 1) as f32;
-    let more_width = if has_more { TOOL_WIDTH } else { 0. }
-        + if has_pop_out {
-            TOOL_WIDTH + TOOL_GAP
-        } else {
-            0.
-        };
+    let more_width = if has_more {
+        tool_width(&tr("calls.organizer.more"))
+    } else {
+        0.
+    } + if has_pop_out {
+        tool_width(&tr("calls.stage.pop_out")) + TOOL_GAP
+    } else {
+        0.
+    };
     devices_width
         + more_width
         + leave_width(has_leave_menu)
@@ -77,7 +82,7 @@ pub fn fixed_controls_width(
 pub fn leave_width(has_leave_menu: bool) -> f32 {
     LEAVE_WIDTH
         + if has_leave_menu {
-            SPLIT_CHEVRON_WIDTH + 4. + 1.
+            SPLIT_CHEVRON_WIDTH + 1.
         } else {
             0.
         }
@@ -94,15 +99,27 @@ pub fn in_more_menu(folded: Vec<Foldable>) -> Vec<Foldable> {
     items
 }
 
+fn foldable_width(control: Foldable) -> f32 {
+    match control {
+        Foldable::Reactions => tool_width(&tr("calls.chrome.reactions")),
+        Foldable::People => tool_width(&tr("calls.people.title")),
+        Foldable::Chat => tool_width(&tr("common.chat")),
+        Foldable::View | Foldable::RaiseHand | Foldable::ReturnMain => TOOL_WIDTH,
+    }
+}
+
+/// Folds from the front until the controls that are left fit.
 pub fn folded_for_width(available: f32, fixed: f32, present: &[Foldable]) -> Vec<Foldable> {
-    let room = available - TITLE_RESERVE - fixed;
-    let fitting = if room <= 0. {
-        0
-    } else {
-        (room / (TOOL_WIDTH + TOOL_GAP)).floor() as usize
-    };
-    let folded_count = present.len().saturating_sub(fitting);
-    present[..folded_count].to_vec()
+    let mut room = available - TITLE_RESERVE - fixed;
+    let fitting = present
+        .iter()
+        .rev()
+        .take_while(|control| {
+            room -= foldable_width(**control) + TOOL_GAP;
+            room >= 0.
+        })
+        .count();
+    present[..present.len() - fitting].to_vec()
 }
 
 pub fn folded_items(
@@ -288,6 +305,19 @@ mod tests {
     }
 
     #[test]
+    fn long_labels_fold_the_others_earlier() {
+        let _lock = crate::i18n::locale_test_lock();
+        let english = fixed_controls_width(false, false, false, false);
+        app_base::ui_locale::apply_locale("fr");
+        assert_eq!(
+            folded_for_width(width_for(3.), FIXED, &ALL),
+            [Foldable::Reactions]
+        );
+        app_base::ui_locale::apply_locale("uk");
+        assert!(fixed_controls_width(false, false, false, false) > english);
+    }
+
+    #[test]
     fn view_always_sits_in_more_and_the_hand_follows_the_reactions() {
         assert_eq!(in_more_menu(Vec::new()), [Foldable::View]);
         assert_eq!(
@@ -304,7 +334,7 @@ mod tests {
     #[test]
     fn fixed_width_counts_optional_controls() {
         let base = fixed_controls_width(false, false, false, false);
-        assert_eq!(fixed_controls_width(true, false, false, false), base + 20.);
+        assert_eq!(fixed_controls_width(true, false, false, false), base + 24.);
         assert_eq!(fixed_controls_width(false, true, false, false), base + 56.);
         assert_eq!(fixed_controls_width(false, false, true, false), base + 25.);
         assert_eq!(fixed_controls_width(false, false, false, true), base + 58.);

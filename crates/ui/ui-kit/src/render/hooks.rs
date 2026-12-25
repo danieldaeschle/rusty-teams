@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::*;
 
 #[derive(Clone, Copy)]
@@ -40,7 +43,28 @@ pub fn copy_link(url: &str, cx: &mut App) {
     }
 }
 
-pub fn jump_to_quoted(message_id: String, cx: &mut App) {
+pub type QuoteJump = Rc<dyn Fn(String, &mut App)>;
+
+thread_local! {
+    static QUOTE_JUMP: RefCell<Option<QuoteJump>> = const { RefCell::new(None) };
+}
+
+/// Quotes drawn inside `draw` go to their message with `jump`: a view that shows another
+/// conversation than the main window must not look for it there.
+pub fn with_quote_jump<T>(jump: Option<QuoteJump>, draw: impl FnOnce() -> T) -> T {
+    let outer = QUOTE_JUMP.replace(jump);
+    let drawn = draw();
+    QUOTE_JUMP.set(outer);
+    drawn
+}
+
+pub fn quote_jump() -> QuoteJump {
+    QUOTE_JUMP
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(|| Rc::new(jump_in_main_window))
+}
+
+fn jump_in_main_window(message_id: String, cx: &mut App) {
     if let Some(hooks) = cx.try_global::<RenderHooks>().copied() {
         (hooks.jump_to_quoted)(message_id, cx);
     }
@@ -53,7 +77,22 @@ pub fn inline_image(url: &str, cx: &App) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_openable_link;
+    use super::{is_openable_link, quote_jump, with_quote_jump};
+
+    #[gpui_kit::test]
+    fn a_quote_jumps_where_it_was_drawn(cx: &mut gpui_kit::TestAppContext) {
+        let jumped = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = jumped.clone();
+        let own: super::QuoteJump =
+            std::rc::Rc::new(move |message_id, _| seen.borrow_mut().push(message_id));
+        let inside = with_quote_jump(Some(own), quote_jump);
+        let outside = quote_jump();
+        cx.update(|cx| {
+            inside("quoted".into(), cx);
+            outside("other".into(), cx);
+        });
+        assert_eq!(*jumped.borrow(), ["quoted"]);
+    }
 
     #[test]
     fn only_web_mail_phone_and_teams_links_open() {

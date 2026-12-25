@@ -9,10 +9,18 @@ use crate::app_state::AppState;
 use crate::chat_list_width::ChatListWidth;
 use crate::user_activity::UserInput;
 
+/// What a window of its own shows: a chat, a channel or one thread of a channel.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PopOutTarget {
+    pub conversation_id: String,
+    pub thread_root: Option<String>,
+}
+
 /// Installed by the shell. Without it, as in a test of one feature, the actions do nothing.
 #[derive(Clone, Copy)]
 pub struct AppHooks {
-    pub pop_out_chat: fn(&Entity<AppState>, &str, &mut App),
+    pub raise_meeting: fn(&Entity<AppState>, &mut App),
+    pub pop_out: fn(&Entity<AppState>, &PopOutTarget, &mut App),
     pub main_window: fn(&App) -> Option<AnyWindowHandle>,
     /// The loaded orgs, the home org first.
     pub loaded_orgs: fn(&App) -> Vec<Entity<AppState>>,
@@ -26,9 +34,24 @@ pub struct AppHooks {
 
 impl Global for AppHooks {}
 
-pub fn pop_out_chat(state: &Entity<AppState>, chat_id: &str, cx: &mut App) {
+pub fn raise_meeting(state: &Entity<AppState>, cx: &mut App) {
     if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
-        (hooks.pop_out_chat)(state, chat_id, cx);
+        (hooks.raise_meeting)(state, cx);
+    }
+}
+
+/// Opens a chat or a channel in a window of its own.
+pub fn pop_out_conversation(state: &Entity<AppState>, conversation_id: &str, cx: &mut App) {
+    let target = PopOutTarget {
+        conversation_id: conversation_id.to_owned(),
+        thread_root: None,
+    };
+    pop_out(state, &target, cx);
+}
+
+pub fn pop_out(state: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.pop_out)(state, target, cx);
     }
 }
 

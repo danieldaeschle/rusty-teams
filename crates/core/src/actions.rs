@@ -7,13 +7,13 @@ use graph::{
 use store::{ChatRecord, MessageRecord};
 
 use crate::avatars::GroupPicture;
+use crate::draft::sent_html;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
 use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
 use crate::hidden_chats::cleared_until_ms;
 use crate::links::LinkPreview;
 use crate::mapping::message_record;
-use crate::markdown::markdown_to_html;
 use crate::mentions::{MentionInput, apply_mentions, ensure_allowed_in_chat};
 use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
@@ -52,7 +52,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         self.send_message_with_extras(
             conversation_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             thread_root_id,
             mentions,
             &MessageExtras::default(),
@@ -110,7 +110,7 @@ impl<R: Remote> SyncEngine<R> {
                             &html,
                             &mentions,
                             extras,
-                            None,
+                            &[],
                         )
                         .await?;
                     self.cache_sent(id, &sent.message, &html, extras)
@@ -270,7 +270,7 @@ impl<R: Remote> SyncEngine<R> {
         self.reply_to_with_extras(
             conversation_id,
             message_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             mentions,
             &MessageExtras::default(),
         )
@@ -285,14 +285,22 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
-        self.reply_in_thread_with_extras(conversation_id, message_id, None, html, mentions, extras)
-            .await
+        self.reply_in_thread_with_extras(
+            conversation_id,
+            &[message_id],
+            None,
+            html,
+            mentions,
+            extras,
+        )
+        .await
     }
 
+    /// Quotes `message_ids` in this order. In a channel they all have to be in one thread.
     pub async fn reply_in_thread_with_extras(
         &self,
         conversation_id: &str,
-        message_id: &str,
+        message_ids: &[&str],
         expected_root: Option<&str>,
         html: &str,
         mentions: &[MentionInput],
@@ -300,17 +308,24 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         let conversation = self.resolve(conversation_id).await?;
         let (html, mentions) = outgoing(&conversation, html, mentions)?;
-        let quoted = self
-            .store
-            .messages_by_id(conversation_id, &[message_id.to_owned()])?
-            .remove(message_id);
+        let ids: Vec<String> = message_ids.iter().map(|id| (*id).to_owned()).collect();
+        let mut known = self.store.messages_by_id(conversation_id, &ids)?;
+        let quoted: Vec<_> = ids.iter().map(|id| (id, known.remove(id))).collect();
         let (chatsvc_conversation, root_id) = match &conversation {
             Conversation::Chat => (ConversationRef::chat(conversation_id), None),
             Conversation::Channel { .. } => {
-                let root_id = quoted
-                    .as_ref()
-                    .and_then(|record| record.reply_to_id.clone())
-                    .unwrap_or_else(|| message_id.to_owned());
+                let mut roots = quoted.iter().map(|(id, record)| {
+                    record
+                        .as_ref()
+                        .and_then(|record| record.reply_to_id.clone())
+                        .unwrap_or_else(|| (*id).clone())
+                });
+                let root_id = roots
+                    .next()
+                    .ok_or(Error::Unsupported("a reply without a quoted message"))?;
+                if roots.any(|other| other != root_id) {
+                    return Err(Error::Unsupported("quotes from several threads"));
+                }
                 (
                     ConversationRef::channel_reply(conversation_id, &root_id),
                     Some(root_id),
@@ -321,17 +336,18 @@ impl<R: Remote> SyncEngine<R> {
         if expected_root.is_some() && expected_root != root_id.as_deref() {
             return Err(Error::Unsupported("a quote outside the selected thread"));
         }
-        if let Some(quoted) = &quoted
-            && let Some((sent, html)) = self
-                .quote_reply_via_chatsvc(
-                    &chatsvc_conversation,
-                    root_id.as_deref(),
-                    quoted,
-                    &html,
-                    &mentions,
-                    extras,
-                )
-                .await?
+        let quoted: Vec<MessageRecord> =
+            quoted.into_iter().filter_map(|(_, found)| found).collect();
+        if let Some((sent, html)) = self
+            .quote_reply_via_chatsvc(
+                &chatsvc_conversation,
+                root_id.as_deref(),
+                &quoted,
+                &html,
+                &mentions,
+                extras,
+            )
+            .await?
         {
             return self.cache_sent(conversation_id, &sent, &html, extras);
         }
@@ -349,7 +365,7 @@ impl<R: Remote> SyncEngine<R> {
                     .await?
             }
             _ => {
-                self.send_via_chatsvc(&chatsvc_conversation, None, &html, &mentions, extras, None)
+                self.send_via_chatsvc(&chatsvc_conversation, None, &html, &mentions, extras, &[])
                     .await?
                     .message
             }
@@ -395,7 +411,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<MessageRecord> {
         self.post_to_channel_with_extras(
             channel_id,
-            &markdown_to_html(markdown),
+            &sent_html(markdown),
             subject,
             mentions,
             &MessageExtras::default(),
@@ -714,11 +730,7 @@ impl<R: Remote> SyncEngine<R> {
             return self.mark_channel_read(conversation_id).await;
         }
         let now = Utc::now();
-        let last_message_at = self
-            .store
-            .chat(conversation_id)?
-            .and_then(|chat| chat.last_message_at)
-            .unwrap_or(now);
+        let last_message_at = self.store.newest_listed_at(conversation_id)?.unwrap_or(now);
         self.remote
             .set_read_horizon(
                 conversation_id,
@@ -743,19 +755,35 @@ impl<R: Remote> SyncEngine<R> {
 
     async fn mark_channel_read(&self, channel_id: &str) -> Result<()> {
         let now = Utc::now();
-        let last_message_at = self
+        let listed_at = self
             .store
             .channel(channel_id)?
-            .and_then(|channel| channel.last_message_at)
+            .and_then(|channel| channel.last_message_at);
+        // A live post is stored, and its notification shown, before the next listing moves the
+        // channel's time.
+        let last_message_at = listed_at
+            .max(self.store.newest_message_at(channel_id)?)
             .unwrap_or(now);
+        let started = std::time::Instant::now();
         self.remote
-            .set_read_horizon(
-                channel_id,
-                &chatsvc::read_horizon::read_up_to(last_message_at, now),
-            )
+            .set_read_horizon(channel_id, &read_horizon::read_up_to(last_message_at, now))
             .await?;
-        self.store.mark_channel_read(channel_id)?;
-        self.store.clear_channel_mentions(channel_id)?;
+        let accepted = std::time::Instant::now();
+        let ahead = listed_at.map_or("no listed time".to_owned(), |listed_at| {
+            let ahead_ms = (last_message_at - listed_at).num_milliseconds();
+            format!("{ahead_ms} ms ahead of the channel list")
+        });
+        log::info!(
+            "channel read mark accepted in {} ms, {ahead}",
+            accepted.duration_since(started).as_millis()
+        );
+        {
+            // Held until the store has it: a refresh with older states must not write in between.
+            let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+            confirmed.confirm(channel_id, last_message_at, accepted);
+            self.store.mark_channel_read(channel_id)?;
+            self.store.clear_channel_mentions(channel_id)?;
+        }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
@@ -823,6 +851,10 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
         self.remote.set_chat_muted(chat_id, muted).await?;
+        // A listing that is under way or cannot read the states takes them from here.
+        if let Some(state) = self.chat_states.lock().unwrap().get_mut(chat_id) {
+            state.muted = muted;
+        }
         self.store.set_chat_muted(chat_id, muted)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
@@ -850,12 +882,18 @@ impl<R: Remote> SyncEngine<R> {
             .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
             .await
         {
-            Ok(()) if is_notes_chat(chat_id) => {}
+            Ok(()) if is_notes_chat(chat_id) => {
+                // The recent chats need not list it again, and the known state would bring it back.
+                let mut known = self.chat_states.lock().unwrap();
+                if let Some(state) = known.get_mut(chat_id) {
+                    state.hidden = Some(true);
+                    state.hidden_at_ms = Some(Utc::now().timestamp_millis());
+                }
+            }
             Ok(()) => {
                 let hidden_after = self
                     .store
-                    .chat(chat_id)?
-                    .and_then(|chat| chat.last_message_at)
+                    .newest_listed_at(chat_id)?
                     .unwrap_or_else(Utc::now);
                 self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
             }
@@ -882,10 +920,7 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self
-            .store
-            .chat(chat_id)?
-            .and_then(|chat| chat.last_message_at);
+        let last_message_at = self.store.newest_listed_at(chat_id)?;
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
         match self
             .remote
@@ -910,6 +945,7 @@ impl<R: Remote> SyncEngine<R> {
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -936,6 +972,20 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn leave_chat(&self, chat_id: &str) -> Result<()> {
         let user_id = self.my_user_id().await?;
         self.remote.remove_chat_member(chat_id, &user_id).await?;
+        // Teams still lists a left chat. Hidden here in any case; on the account when it lets a
+        // former member do that.
+        if let Err(error) = self
+            .remote
+            .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
+            .await
+        {
+            self.report(format!("a left chat stays listed in Teams: {error}"));
+        }
+        let hidden_after = self
+            .store
+            .newest_listed_at(chat_id)?
+            .unwrap_or_else(Utc::now);
+        self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
         self.store.remove_chats(&[chat_id.to_owned()])?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
@@ -943,13 +993,25 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.remote.remove_chat_member(chat_id, user_id).await?;
+        self.receipts.member_changes.note(chat_id);
+        crate::native::forget_roster_member(&self.store, chat_id, user_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.members
                 .retain(|member| member.user_id.as_deref() != Some(user_id));
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_change_line(chat_id).await;
         Ok(())
+    }
+
+    /// The line about a new member or name is a message of the service. The live event for it can
+    /// be missed, so it is read right away; the change itself is done either way.
+    async fn load_change_line(&self, chat_id: &str) {
+        if let Err(error) = self.fetch_newer(chat_id).await {
+            self.report(format!("cannot read the line of a chat change: {error}"));
+        }
     }
 
     pub async fn add_chat_members(
@@ -965,11 +1027,14 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .add_chat_members(chat_id, &user_ids, share)
             .await?;
+        self.receipts.member_changes.note(chat_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             crate::roster_event::merge_members(&mut chat.members, people);
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -1034,13 +1099,8 @@ impl<R: Remote> SyncEngine<R> {
         markdown: &str,
         mentions: &[MentionInput],
     ) -> Result<()> {
-        self.edit_message_html(
-            conversation_id,
-            message_id,
-            &markdown_to_html(markdown),
-            mentions,
-        )
-        .await
+        self.edit_message_html(conversation_id, message_id, &sent_html(markdown), mentions)
+            .await
     }
 
     pub async fn edit_message_html(
@@ -1102,7 +1162,9 @@ impl<R: Remote> SyncEngine<R> {
                 let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
                 outgoing(&conversation, html, &mentions)?
             }
-            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+            Conversation::Channel { .. } => {
+                outgoing(&conversation, html, &self.with_chatsvc_ids(mentions)?)?
+            }
         };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
@@ -1113,10 +1175,7 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let preserved = crate::stored::edit_preserved(&record);
-            if !preserved.quote_html.is_empty() {
-                html = format!("{}{html}", preserved.quote_html);
-            }
-            html.push_str(&preserved.images_html);
+            html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
             extras.files = preserved.files;
             extras.kept = preserved.kept;
             stored_subject = record.subject;
@@ -1241,7 +1300,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation: &ConversationRef,
         root_id: Option<&str>,
-        quoted: &MessageRecord,
+        quoted: &[MessageRecord],
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
@@ -1250,14 +1309,15 @@ impl<R: Remote> SyncEngine<R> {
         if !in_chat && (!extras.images.is_empty() || !extras.files.is_empty()) {
             return Ok(None);
         }
-        let Some(quote) = teams_quote(quoted) else {
+        let quotes: Vec<_> = quoted.iter().filter_map(teams_quote).collect();
+        if quotes.is_empty() {
             return Ok(None);
-        };
+        }
         if mention_entries(mentions).is_none() {
             return Ok(None);
         }
         let sent = self
-            .send_via_chatsvc(conversation, root_id, html, mentions, extras, Some(&quote))
+            .send_via_chatsvc(conversation, root_id, html, mentions, extras, &quotes)
             .await?;
         Ok(Some((sent.message, sent.html)))
     }
@@ -1328,7 +1388,7 @@ pub(crate) fn outgoing(
 }
 
 /// A channel meeting's chat: its conversation id is the meeting's thread (`19:meeting_…`).
-fn is_meeting_thread(conversation_id: &str) -> bool {
+pub(crate) fn is_meeting_thread(conversation_id: &str) -> bool {
     conversation_id.starts_with("19:meeting_")
 }
 

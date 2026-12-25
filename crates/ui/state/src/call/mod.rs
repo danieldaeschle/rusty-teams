@@ -1,6 +1,8 @@
 pub mod actions;
 pub mod calendar;
+pub mod caption_attribution;
 pub mod consult;
+pub mod device_name;
 pub mod end_actions;
 pub mod features;
 pub mod history;
@@ -8,6 +10,7 @@ pub mod join;
 pub mod launcher;
 pub mod list;
 pub mod meeting_create;
+pub mod meeting_edit;
 pub(crate) mod meeting_switch;
 pub mod outlook_reminders;
 pub mod people_actions;
@@ -15,7 +18,10 @@ pub mod prejoin;
 pub mod record_load;
 pub mod reminder;
 pub mod remote_command;
+pub mod rooms;
 pub mod schedule;
+pub mod scheduler;
+pub mod second_ringer;
 pub mod share_actions;
 pub mod speed_dial;
 pub mod system_mic;
@@ -24,9 +30,9 @@ pub mod view_actions;
 
 pub use app_call_model::{
     agenda, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style, demo,
-    end_screen, fullscreen, health, media, mic, model, options_dialog, people, preview,
-    record_rights, recording_menu, report, ring, share_view, side_panel, slot_select, stage_layout,
-    stage_split, transcript, view_settings, week_grid,
+    end_screen, fullscreen, health, media, meeting_info, mic, model, options_dialog, people,
+    preview, record_rights, recording_menu, report, ring, share_view, side_panel, slot_select,
+    stage_layout, stage_split, transcript, view_settings, week_grid,
 };
 
 pub use actions::{
@@ -39,19 +45,23 @@ pub use background::{
     load_custom_backgrounds,
 };
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
+pub use caption_attribution::CaptionAttribution;
 pub use caption_style::{CaptionPosition, CaptionSize};
 pub use demo::DemoScene;
 pub use features::TransferCandidate;
+pub use graph::MeetingRoom;
 pub use health::{HealthBanner, level_text, media_text, network_rows, transport_text};
 pub use history::CallRow;
 pub use launcher::CallLauncher;
 pub use list::{CALL_ROW_HEIGHT, CallsList, EMPTY_HEIGHT, HistoryFilter, ListEntry};
 pub use media::CallMedia;
+pub use meeting_edit::{MeetingEdit, can_edit, edit_for};
+pub use meeting_info::MeetingInfo;
 pub use mic::load_mic;
 pub use model::ConsultCall;
 pub use model::{
-    ActiveCall, CAPTION_SHOWN, CallKind, CallModel, Focus, REACTION_SHOWN, Tile, TileSize,
-    TileState,
+    ActiveCall, CAPTION_SHOWN, CallKind, CallModel, Focus, ListedApp, REACTION_SHOWN, Tile,
+    TileSize, TileState,
 };
 pub use options_dialog::OptionsDialog;
 pub use people::{PeopleSections, PersonRow, people_count, people_sections};
@@ -62,15 +72,20 @@ pub use recording_menu::{RecordAction, RecordingChip, record_actions, recording_
 pub use reminder::{MeetingToasts, ReminderPhase, subtitle as meeting_subtitle};
 pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
-pub use schedule::{FormValues, Invitee, can_forward, default_window, draft_from_form};
+pub use rooms::{RoomList, RoomStatus, RoomStatuses, filter_prejoin_rooms, suggested_rooms};
+pub use schedule::{
+    FormValues, Invitee, all_day_window, can_forward, default_window, draft_from_form, form_window,
+    only_optional, utc_of,
+};
 pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
 pub use speed_dial::SpeedDialEntry;
 pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};
 pub use stage_split::{
-    GRID_PADDING, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP, gallery_page, measured_stage,
-    speaker_split, strip_split, video_wants,
+    GRID_PADDING, PAGER_HEIGHT, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP, beside_content,
+    drawn_scale, gallery_page, gallery_page_grid, measured_stage, own_on_top_width, speaker_split,
+    strip_split, video_wants,
 };
-pub use target::{is_echo_chat, plan_for_chat};
+pub use target::{has_group_room, is_echo_chat, plan_for_chat};
 pub use transcript::clock_label;
 pub use view_settings::{CallLayout, ViewSettings};

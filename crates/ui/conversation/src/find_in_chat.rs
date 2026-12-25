@@ -3,9 +3,11 @@ use std::ops::Range;
 
 use app_base::format::Zone;
 use chatsvc::substrate_search::{MessageFilter, SearchMessage};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 use teams_core::search_message_preview;
+
+pub use app_ui_kit::search_filters::{DateRange, Sender, same_user, user_mri};
 
 use crate::app_state::Selection;
 
@@ -48,7 +50,6 @@ pub fn this_month() -> String {
 pub fn last_month() -> String {
     app_base::ui_locale::tr("state.find.last_month")
 }
-const ORG_PREFIX: &str = "8:orgid:";
 
 pub fn no_results_with_filters(search_term: &str) -> String {
     app_base::ui_locale::tr_with("state.find.no_results_filters", &[("term", search_term)])
@@ -65,51 +66,6 @@ pub struct FindHit {
     pub highlights: Vec<Range<usize>>,
     pub mentions_me: bool,
     pub has_attachment: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DateRange {
-    Today,
-    Yesterday,
-    ThisWeek,
-    ThisMonth,
-}
-
-impl DateRange {
-    pub const ALL: [DateRange; 4] = [
-        DateRange::Today,
-        DateRange::Yesterday,
-        DateRange::ThisWeek,
-        DateRange::ThisMonth,
-    ];
-
-    pub fn label(self) -> String {
-        match self {
-            DateRange::Today => app_base::ui_locale::tr("regional.today"),
-            DateRange::Yesterday => app_base::ui_locale::tr("regional.yesterday"),
-            DateRange::ThisWeek => app_base::ui_locale::tr("status.duration_this_week"),
-            DateRange::ThisMonth => this_month(),
-        }
-    }
-
-    pub fn contains(self, date: NaiveDate, today: NaiveDate) -> bool {
-        match self {
-            DateRange::Today => date == today,
-            DateRange::Yesterday => Some(date) == today.pred_opt(),
-            DateRange::ThisWeek => {
-                let week_start =
-                    today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
-                date >= week_start && date <= today
-            }
-            DateRange::ThisMonth => date.year() == today.year() && date.month() == today.month(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Sender {
-    pub user_id: String,
-    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -140,7 +96,7 @@ impl FindFilters {
             && (!self.mentions_me || hit.mentions_me)
     }
 
-    pub fn server_filters(&self, selection: &Selection) -> Vec<MessageFilter> {
+    pub fn server_filters(&self, selection: &Selection, today: NaiveDate) -> Vec<MessageFilter> {
         let mut filters = vec![match selection {
             Selection::Chat(thread_id) => MessageFilter::InChat {
                 thread_id: thread_id.clone(),
@@ -154,6 +110,9 @@ impl FindFilters {
                 mri: user_mri(&sender.user_id),
             });
         }
+        if let Some(range) = self.date {
+            filters.push(range.server_filter(today));
+        }
         if self.has_attachment {
             filters.push(MessageFilter::HasAttachment);
         }
@@ -161,25 +120,6 @@ impl FindFilters {
             filters.push(MessageFilter::MentionsMe);
         }
         filters
-    }
-}
-
-fn bare_user_id(user_id: &str) -> String {
-    user_id
-        .strip_prefix(ORG_PREFIX)
-        .unwrap_or(user_id)
-        .to_ascii_lowercase()
-}
-
-pub fn same_user(first: &str, second: &str) -> bool {
-    bare_user_id(first) == bare_user_id(second)
-}
-
-pub fn user_mri(user_id: &str) -> String {
-    if user_id.contains(':') {
-        user_id.to_owned()
-    } else {
-        format!("{ORG_PREFIX}{user_id}")
     }
 }
 
@@ -252,8 +192,7 @@ fn mentions_user(record: &MessageRecord, my_id: Option<&str>) -> bool {
     };
     teams_core::mentions(record).iter().any(|mention| {
         mention
-            .user_id
-            .as_deref()
+            .mentioned_user()
             .is_some_and(|user_id| same_user(user_id, my_id))
     })
 }
@@ -400,8 +339,8 @@ mod tests {
         assert!(DateRange::Today.contains(day(17), saturday));
         assert!(DateRange::Yesterday.contains(day(16), saturday));
         assert!(!DateRange::Yesterday.contains(day(17), saturday));
-        assert!(DateRange::ThisWeek.contains(day(12), saturday));
-        assert!(!DateRange::ThisWeek.contains(day(11), saturday));
+        assert!(DateRange::ThisWeek.contains(day(11), saturday));
+        assert!(!DateRange::ThisWeek.contains(day(10), saturday));
         assert!(DateRange::ThisMonth.contains(day(1), saturday));
         assert!(
             !DateRange::ThisMonth.contains(NaiveDate::from_ymd_opt(2026, 9, 30).unwrap(), saturday)
@@ -448,7 +387,7 @@ mod tests {
             mentions_me: true,
         };
         assert_eq!(
-            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into())),
+            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into()), today()),
             [
                 MessageFilter::InChat {
                     thread_id: "19:chat@thread.v2".into()
@@ -456,6 +395,7 @@ mod tests {
                 MessageFilter::FromSender {
                     mri: "8:orgid:abc".into()
                 },
+                DateRange::Today.server_filter(today()),
                 MessageFilter::HasAttachment,
                 MessageFilter::MentionsMe,
             ]
@@ -470,7 +410,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            filters.server_filters(&selection),
+            filters.server_filters(&selection, today()),
             [
                 MessageFilter::InChannel {
                     thread_id: "19:reviews@thread.tacv2".into()
@@ -485,6 +425,7 @@ mod tests {
         let search_hit = SearchHit {
             conversation_id: "c".into(),
             message_id: "m".into(),
+            sender_id: None,
             sender_name: Some("Lea".into()),
             created_at: Utc.with_ymd_and_hms(2026, 10, 17, 9, 0, 0).unwrap(),
             snippet: format!("access is {HIGHLIGHT_START}ready{HIGHLIGHT_END} now"),

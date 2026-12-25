@@ -35,6 +35,11 @@ impl CalendarState {
             };
             this.update(cx, |state, cx| match result {
                 Ok(categories) => {
+                    let shared = categories.clone();
+                    state.update_app(cx, |app, cx| {
+                        app.outlook_categories = shared;
+                        cx.notify();
+                    });
                     state.category_presets = categories
                         .into_iter()
                         .filter_map(|category| Some((category.name, category.preset?)))
@@ -83,6 +88,13 @@ impl CalendarState {
         .detach();
     }
 
+    /// Leaves out what a "Show this only" hides until the account has it.
+    pub(crate) fn save_prefs(&self) {
+        let mut prefs = self.calendar_prefs.clone();
+        prefs.own_hidden &= self.people_calendars.hidden_by_only.is_none();
+        save_calendar_prefs(&self.store, &prefs);
+    }
+
     /// Change local calendar preferences, save them and redraw the visible range.
     pub fn update_calendar_prefs(
         &mut self,
@@ -90,7 +102,7 @@ impl CalendarState {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.calendar_prefs);
-        save_calendar_prefs(&self.store, &self.calendar_prefs);
+        self.save_prefs();
         // The mailbox language can move the first day of week.
         let locale = self.calendar_prefs.mailbox_locale.clone();
         self.update_app(cx, |state, cx| state.set_mailbox_locale(locale, cx));
@@ -106,7 +118,7 @@ impl CalendarState {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.calendar_prefs);
-        save_calendar_prefs(&self.store, &self.calendar_prefs);
+        self.save_prefs();
         cx.notify();
     }
 
@@ -119,7 +131,7 @@ impl CalendarState {
         }
     }
 
-    /// Read the mailbox work hours once the session is there and cache them.
+    /// Read the mailbox settings once the session is there and cache work hours and out-of-office.
     pub(crate) fn load_work_hours(&mut self, cx: &mut Context<Self>) {
         if self.mode.demo {
             return;
@@ -127,31 +139,52 @@ impl CalendarState {
         let Some(engine) = self.engine(cx) else {
             return;
         };
-        let receiver = crate::runtime::spawn(async move { engine.remote().working_hours().await });
+        let Some((generation, read_seq)) = self
+            .app
+            .upgrade()
+            .map(|app| app.update(cx, |state, _| state.begin_out_of_office_read()))
+        else {
+            return;
+        };
+        let receiver =
+            crate::runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
                 return;
             };
             this.update(cx, |state, cx| match result {
                 Ok(mailbox) => {
-                    state.mailbox_time_zone = mailbox.time_zone.clone();
-                    let hours = work_hours_from(&mailbox);
-                    let locale = mailbox.locale.clone();
-                    let prefs = &state.calendar_prefs;
-                    if hours != prefs.work_hours || locale != prefs.mailbox_locale {
-                        state.update_calendar_prefs(
-                            |prefs| {
-                                prefs.work_hours = hours;
-                                prefs.mailbox_locale = locale;
-                            },
-                            cx,
-                        );
+                    if let Some(hours) = &mailbox.working_hours {
+                        state.mailbox_time_zone = hours.time_zone.clone();
+                        let work_hours = work_hours_from(hours);
+                        let locale = hours.locale.clone();
+                        let prefs = &state.calendar_prefs;
+                        if work_hours != prefs.work_hours || locale != prefs.mailbox_locale {
+                            state.update_calendar_prefs(
+                                |prefs| {
+                                    prefs.work_hours = work_hours;
+                                    prefs.mailbox_locale = locale;
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    if let Some(replies) = &mailbox.automatic_replies {
+                        let time_zone = state.mailbox_time_zone.clone();
+                        state.update_app(cx, |app, cx| {
+                            if time_zone.is_some() {
+                                app.mailbox_time_zone = time_zone;
+                            }
+                            app.apply_automatic_replies_if_current(
+                                replies, generation, read_seq, cx,
+                            );
+                        });
                     }
                 }
                 Err(error) => {
                     state.mailbox_settings_failed = true;
                     crate::diagnostics::record(format!(
-                        "calendar: mailbox work hours not read: {error}"
+                        "calendar: mailbox settings not read: {error}"
                     ));
                 }
             })
@@ -239,6 +272,12 @@ mod tests {
                 assert_eq!(state.calendar_layout().first_day, Weekday::Sun);
                 state
                     .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("en-CH".into()), cx);
+                assert_eq!(state.calendar_layout().first_day, Weekday::Mon);
+                state
+                    .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("fr-CA".into()), cx);
+                assert_eq!(state.calendar_layout().first_day, Weekday::Sun);
+                state
+                    .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("en-AU".into()), cx);
                 assert_eq!(state.calendar_layout().first_day, Weekday::Mon);
             });
             app_state.update(cx, |state, cx| {

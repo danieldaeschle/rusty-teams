@@ -53,6 +53,7 @@ pub struct AudioSetup {
     pub adm_state: String,
     feeder: Option<(JoinHandle<()>, Arc<AtomicBool>)>,
     hook: HookCall,
+    device_track_failed: AtomicBool,
 }
 
 fn device_count_text(count: Option<i16>) -> String {
@@ -128,6 +129,7 @@ impl AudioSetup {
                 adm_state,
                 feeder: None,
                 hook,
+                device_track_failed: AtomicBool::new(false),
             };
         }
         let generator = match mode {
@@ -161,6 +163,7 @@ impl AudioSetup {
             adm_state,
             feeder: Some((task, running)),
             hook,
+            device_track_failed: AtomicBool::new(false),
         }
     }
 
@@ -193,6 +196,15 @@ impl AudioSetup {
 
     pub fn uses_devices(&self) -> bool {
         self.platform_acquired && self.feeder.is_none()
+    }
+
+    /// WebRTC could not record the microphone. For the rest of the call our own capture does.
+    pub(crate) fn set_device_track_failed(&self) {
+        self.device_track_failed.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn device_track_failed(&self) -> bool {
+        self.uses_devices() && self.device_track_failed.load(Ordering::SeqCst)
     }
 
     pub(crate) fn uses_platform_playout(&self) -> bool {

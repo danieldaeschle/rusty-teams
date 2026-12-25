@@ -6,14 +6,16 @@ use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarTab, SidebarView};
+use super::{SidebarEvent, SidebarTab, SidebarView, filter_button};
+use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::chat_filter::{
     ChatFilterPill, filter_clear_all, filter_clear_text, filter_close_box, filter_no_matches,
     filter_placeholder, filter_show_box, mentioned_conversations,
 };
-use crate::i18n::tr_args;
+use crate::i18n::{platform_keys, tr_args};
 use crate::theme;
+use crate::views::shortcuts::with_current_keys;
 use crate::views::widgets::icon;
 
 pub const FILTER_TAG: &str = "shell/islands/sidebar/chat-filter";
@@ -84,7 +86,7 @@ impl SidebarView {
         if let Some(input) = &self.filter_input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(filter_placeholder()));
+        let input = localized_input(filter_placeholder, window, cx);
         let subscription = cx.subscribe_in(&input, window, |this, input, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.chat_filter.text = input.read(cx).value().to_string();
@@ -104,31 +106,14 @@ impl SidebarView {
         } else {
             filter_show_box()
         };
-        div()
-            .id("chat-filter-toggle")
-            .size(px(NEW_CHAT_BUTTON_SIZE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .when(active, |button| button.bg(theme::popup_hover()))
-            .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(move |window, cx| {
-                let mut args = std::collections::HashMap::new();
-                args.insert("label".to_owned(), label.clone());
-                Tooltip::new(tr_args("sidebar.filter.show_shortcut", &args)).build(window, cx)
-            })
-            .child(icon(
-                IconName::Funnel,
-                16.,
-                if active {
-                    theme::accent_text()
-                } else {
-                    theme::text_soft()
-                },
-            ))
+        let mut args = std::collections::HashMap::new();
+        args.insert("label".to_owned(), label.clone());
+        let hint = with_current_keys(
+            platform_keys(&tr_args("sidebar.filter.show_shortcut", &args)),
+            "Open filter",
+        );
+        filter_button("chat-filter-toggle", IconName::Funnel, active, label)
+            .tooltip(hint)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_box(window, cx)))
     }
 
@@ -233,7 +218,7 @@ impl SidebarView {
             .flex_none()
             .items_center()
             .rounded_full()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |chip| {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -263,7 +248,8 @@ impl SidebarView {
             .items_center()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_center()
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(filter_no_matches()),
             )
@@ -276,7 +262,7 @@ impl SidebarView {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::surface_raised()))
                     .child(filter_clear_all())

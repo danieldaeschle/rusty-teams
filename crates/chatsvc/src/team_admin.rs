@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::language_settings::with_headers;
 use crate::messages::{encode, ensure_success};
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
@@ -45,6 +45,121 @@ pub struct Mailbox<'a> {
     pub object_id: &'a str,
     pub tenant_id: &'a str,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveTeamOutcome {
+    Left,
+    /// A team keeps at least one owner.
+    LastOwner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamMemberChange {
+    MakeOwner,
+    MakeMember,
+    Remove,
+}
+
+impl TeamMemberChange {
+    fn update_type(self) -> &'static str {
+        match self {
+            TeamMemberChange::MakeOwner => "Promoted",
+            TeamMemberChange::MakeMember => "Demoted",
+            TeamMemberChange::Remove => "Left",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamMemberOutcome {
+    Changed,
+    LastOwner,
+}
+
+/// The role number of a plain member in a bulk add; 1 is an owner.
+const MEMBER_ROLE: u8 = 0;
+const ADD_MEMBERS_BATCH: usize = 25;
+const ERROR_RESULT: u64 = 2;
+const ALREADY_MEMBER: &str = "UserAlreadyExists";
+
+fn refused_users(answer: &Value) -> usize {
+    let users = answer["value"]["updatedUsers"].as_array();
+    users
+        .into_iter()
+        .flatten()
+        .filter(|user| {
+            let code = &user["resultCode"];
+            let refused = code.as_u64() == Some(ERROR_RESULT) || code.as_str() == Some("Error");
+            refused && user["errorType"].as_str() != Some(ALREADY_MEMBER)
+        })
+        .count()
+}
+
+/// A SharePoint folder that shows next to the channel's own files: "Class Materials" of a class
+/// team, or one that somebody added to the channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedFolder {
+    pub title: String,
+    pub web_url: String,
+}
+
+fn linked_folders(answer: &Value) -> Vec<LinkedFolder> {
+    let folder = |entry: &Value| {
+        let folder = &entry["object"];
+        if !folder["type"].as_str()?.eq_ignore_ascii_case("sharepoint") {
+            return None;
+        }
+        let path = folder["serverRelativeUrl"].as_str()?;
+        let mut url = url::Url::parse(folder["siteUrl"].as_str()?).ok()?;
+        if url.scheme() != "https" || path.is_empty() {
+            return None;
+        }
+        // The path comes decoded and starts at the host, not at the site.
+        url.set_path(path);
+        url.set_query(None);
+        url.set_fragment(None);
+        Some(LinkedFolder {
+            title: folder["title"].as_str().unwrap_or_default().to_owned(),
+            web_url: url.into(),
+        })
+    };
+    let entries = answer.as_array().or_else(|| answer["value"].as_array());
+    entries.into_iter().flatten().filter_map(folder).collect()
+}
+
+/// A public team the user can join without asking its owners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinableTeam {
+    pub group_id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedByCode {
+    pub team_thread_id: String,
+    pub group_id: Option<String>,
+}
+
+fn joinable_teams(answer: &Value) -> Vec<JoinableTeam> {
+    let text = |team: &Value, key: &str| team[key].as_str().unwrap_or_default().to_owned();
+    let teams = answer["value"].as_array().into_iter().flatten();
+    teams
+        // Rules decide who is in a dynamic team, and a private one needs a request to its owners.
+        .filter(|team| {
+            team["accessType"].as_str() == Some("Public")
+                && team["isDynamic"].as_bool() != Some(true)
+        })
+        .map(|team| JoinableTeam {
+            group_id: text(team, "groupId"),
+            name: text(team, "displayName"),
+            description: text(team, "description"),
+        })
+        .filter(|team| !team.group_id.is_empty())
+        .collect()
+}
+
+const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
     fn anchor(&self) -> String {
@@ -209,6 +324,167 @@ impl<T: CsaTransport> TeamAdmin<T> {
         ensure_success(&answer)
     }
 
+    pub async fn leave_team(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        my_user_id: &str,
+    ) -> Result<LeaveTeamOutcome> {
+        let outcome = self
+            .update_membership(team_thread_id, group_id, my_user_id, "DemotedAndLeft")
+            .await?;
+        Ok(match outcome {
+            TeamMemberOutcome::Changed => LeaveTeamOutcome::Left,
+            TeamMemberOutcome::LastOwner => LeaveTeamOutcome::LastOwner,
+        })
+    }
+
+    pub async fn change_team_member(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        user_id: &str,
+        change: TeamMemberChange,
+    ) -> Result<TeamMemberOutcome> {
+        self.update_membership(team_thread_id, group_id, user_id, change.update_type())
+            .await
+    }
+
+    pub async fn linked_folders(&self, channel_id: &str) -> Result<Vec<LinkedFolder>> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::get(format!(
+                "https://teams.cloud.microsoft/api/mt/{}/beta/channels/{}/documentlibraries",
+                self.region,
+                encode(channel_id)
+            ))))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(linked_folders(&answer.body))
+    }
+
+    /// Suggested teams, or those that match `query`.
+    pub async fn joinable_teams(&self, query: Option<&str>) -> Result<Vec<JoinableTeam>> {
+        let path = match query {
+            None => "suggested?accessType=All&enableFallback=true".to_owned(),
+            Some(query) => format!(
+                "find?keywords={}&accessType=All&enableKeywordSearch=true&top=100&skipToken=",
+                encode(query)
+            ),
+        };
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::get(self.teams_url(&path))))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(joinable_teams(&answer.body))
+    }
+
+    pub async fn join_team(&self, group_id: &str) -> Result<()> {
+        let mut request =
+            Request::get(self.teams_url(&format!("joinRequest/{}", encode(group_id))));
+        request.method = Method::Post;
+        let answer = self.middle_tier.send(with_headers(request)).await?;
+        refusal(&answer.body, "join team")?;
+        ensure_success(&answer)
+    }
+
+    /// `None` when Teams does not know the code.
+    pub async fn join_team_by_code(&self, code: &str) -> Result<Option<JoinedByCode>> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Post,
+                self.teams_url("joinByCode?restrictJoinToPublicTeam=false"),
+                json!(code),
+            )))
+            .await?;
+        if matches!(answer.status, 400 | 403 | 404) {
+            return Ok(None);
+        }
+        ensure_success(&answer)?;
+        let team = &answer.body["value"];
+        Ok(team["skypeThreadId"]
+            .as_str()
+            .filter(|thread_id| !thread_id.is_empty())
+            .map(|thread_id| JoinedByCode {
+                team_thread_id: thread_id.to_owned(),
+                group_id: team["siteInfo"]["groupId"].as_str().map(str::to_owned),
+            }))
+    }
+
+    fn teams_url(&self, path: &str) -> String {
+        format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{path}",
+            self.region
+        )
+    }
+
+    /// Adds them as members. The answer counts the people Teams did not take.
+    pub async fn add_team_members(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        user_ids: &[String],
+    ) -> Result<usize> {
+        let mut refused = 0;
+        for batch in user_ids.chunks(ADD_MEMBERS_BATCH) {
+            let users: Vec<Value> = batch
+                .iter()
+                .map(|user_id| json!({"mri": format!("8:orgid:{user_id}"), "role": MEMBER_ROLE}))
+                .collect();
+            let answer = self
+                .middle_tier
+                .send(with_headers(Request::with_body(
+                    Method::Put,
+                    format!(
+                        "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/bulkUpdateRoledMembers",
+                        self.region,
+                        encode(team_thread_id)
+                    ),
+                    json!({"users": users, "groupId": group_id}),
+                )))
+                .await?;
+            refusal(&answer.body, "add team members")?;
+            ensure_success(&answer)?;
+            refused += refused_users(&answer.body);
+        }
+        Ok(refused)
+    }
+
+    async fn update_membership(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        user_id: &str,
+        update_type: &str,
+    ) -> Result<TeamMemberOutcome> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Put,
+                format!(
+                    "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/members",
+                    self.region,
+                    encode(team_thread_id)
+                ),
+                json!({
+                    "userMri": format!("8:orgid:{user_id}"),
+                    "updateType": update_type,
+                    "groupId": group_id,
+                }),
+            )))
+            .await?;
+        // A refusal can also come with status 200 and only the code in the body.
+        match answer.body["errorCode"].as_str().unwrap_or_default() {
+            LAST_OWNER_CODE => Ok(TeamMemberOutcome::LastOwner),
+            "" => ensure_success(&answer).map(|()| TeamMemberOutcome::Changed),
+            code => Err(Error::UnexpectedAnswer(format!(
+                "team membership {update_type}: {code}"
+            ))),
+        }
+    }
+
     fn middle_tier_channel_url(&self, channel: ExistingChannel<'_>) -> String {
         format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/channels/{}",
@@ -233,6 +509,14 @@ impl<T: CsaTransport> TeamAdmin<T> {
     }
 }
 
+/// A refusal can also come with status 200 and only the code in the body.
+fn refusal(body: &Value, action: &str) -> Result<()> {
+    match body["errorCode"].as_str().unwrap_or_default() {
+        "" => Ok(()),
+        code => Err(Error::UnexpectedAnswer(format!("{action}: {code}"))),
+    }
+}
+
 fn with_anchor(request: Request, mailbox: Mailbox<'_>) -> Request {
     let mut request = with_headers(request);
     request
@@ -252,15 +536,18 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         requests: Mutex<Vec<Request>>,
+        refusal: Option<&'static str>,
     }
 
     impl CsaTransport for &Recorder {
         async fn send(&self, request: Request) -> Result<ApiResponse> {
             self.requests.lock().unwrap().push(request);
             Ok(ApiResponse {
-                status: 200,
+                status: if self.refusal.is_some() { 400 } else { 200 },
                 retry_after: None,
-                body: Value::Null,
+                body: self
+                    .refusal
+                    .map_or(Value::Null, |code| json!({"errorCode": code})),
             })
         }
     }
@@ -325,6 +612,164 @@ mod tests {
         assert_eq!(body["spaceThreadId"], "19:team@thread.skype");
         assert_eq!(body["channelType"], "Private");
         assert!(middle_tier.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_member_is_promoted_demoted_or_removed() {
+        for (change, update_type) in [
+            (TeamMemberChange::MakeOwner, "Promoted"),
+            (TeamMemberChange::MakeMember, "Demoted"),
+            (TeamMemberChange::Remove, "Left"),
+        ] {
+            let middle_tier = Recorder::default();
+            let provisioning = Recorder::default();
+            let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+            let outcome = admin
+                .change_team_member("19:team@thread.skype", "group-1", "ana", change)
+                .await;
+            assert_eq!(outcome.unwrap(), TeamMemberOutcome::Changed);
+            let requests = middle_tier.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].body.as_ref().unwrap(),
+                &json!({"userMri": "8:orgid:ana", "updateType": update_type, "groupId": "group-1"})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn added_people_become_members_not_owners() {
+        let middle_tier = Recorder::default();
+        let provisioning = Recorder::default();
+        let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+        let people: Vec<String> = (0..26).map(|index| format!("user-{index}")).collect();
+        let refused = admin
+            .add_team_members("19:team@thread.skype", "group-1", &people)
+            .await;
+        assert_eq!(refused.unwrap(), 0);
+        let requests = middle_tier.requests.lock().unwrap();
+        assert_eq!(
+            (requests[0].method, requests[0].url.as_str()),
+            (
+                Method::Put,
+                "https://teams.cloud.microsoft/api/mt/emea/beta/teams/19%3Ateam%40thread.skype/bulkUpdateRoledMembers"
+            )
+        );
+        assert_eq!(
+            requests[1].body.as_ref().unwrap(),
+            &json!({"users": [{"mri": "8:orgid:user-25", "role": 0}], "groupId": "group-1"})
+        );
+    }
+
+    #[test]
+    fn folders_linked_to_a_channel_get_their_address() {
+        let answer = json!([
+            {"id": "1", "type": "sharepoint", "object": {
+                "type": "sharepoint", "title": "Class Materials", "libraryType": "classMaterials",
+                "siteUrl": "https://contoso.sharepoint.com/sites/Biology",
+                "serverRelativeUrl": "/sites/Biology/Class Materials"}},
+            {"id": "2", "type": "box", "object": {"type": "box", "title": "Elsewhere"}},
+            {"id": "3", "object": {"type": "sharepoint", "siteUrl": "http://contoso.example",
+                "serverRelativeUrl": "/a"}},
+        ]);
+        assert_eq!(
+            linked_folders(&answer),
+            [LinkedFolder {
+                title: "Class Materials".into(),
+                web_url: "https://contoso.sharepoint.com/sites/Biology/Class%20Materials".into(),
+            }]
+        );
+        assert!(linked_folders(&json!([])).is_empty());
+        assert!(linked_folders(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn only_public_teams_without_membership_rules_are_offered() {
+        let answer = json!({"value": [
+            {"groupId": "g1", "displayName": "Cycling", "description": "Rides", "accessType": "Public", "isDynamic": false},
+            {"groupId": "g2", "displayName": "Board", "accessType": "Private"},
+            {"groupId": "g3", "displayName": "Everyone", "accessType": "Public", "isDynamic": true},
+            {"displayName": "No id", "accessType": "Public"},
+        ]});
+        assert_eq!(
+            joinable_teams(&answer),
+            [JoinableTeam {
+                group_id: "g1".into(),
+                name: "Cycling".into(),
+                description: "Rides".into(),
+            }]
+        );
+        assert!(joinable_teams(&Value::Null).is_empty());
+    }
+
+    #[tokio::test]
+    async fn teams_are_found_and_joined_like_in_teams_web() {
+        let middle_tier = Recorder::default();
+        let provisioning = Recorder::default();
+        let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+        admin.joinable_teams(None).await.unwrap();
+        admin.joinable_teams(Some("a & b")).await.unwrap();
+        admin.join_team("group-1").await.unwrap();
+        assert_eq!(admin.join_team_by_code("abc123").await.unwrap(), None);
+        let requests = middle_tier.requests.lock().unwrap();
+        let base = "https://teams.cloud.microsoft/api/mt/emea/beta/teams";
+        let sent: Vec<_> = requests
+            .iter()
+            .map(|request| (request.method, request.url.replace(base, "")))
+            .collect();
+        assert_eq!(sent[0].1, "/suggested?accessType=All&enableFallback=true");
+        assert!(
+            sent[1]
+                .1
+                .starts_with("/find?keywords=a%20%26%20b&accessType=All")
+        );
+        assert_eq!(sent[2], (Method::Post, "/joinRequest/group-1".to_owned()));
+        assert_eq!(sent[3].0, Method::Post);
+        assert_eq!(requests[3].body, Some(json!("abc123")));
+    }
+
+    #[test]
+    fn only_real_refusals_of_added_people_count() {
+        let answer = json!({"value": {"updatedUsers": [
+            {"resultCode": 0},
+            {"resultCode": "Accepted"},
+            {"resultCode": 2, "errorType": "MemberInviteeBlocked"},
+            {"resultCode": "Error", "errorType": "UserAlreadyExists"},
+            {"resultCode": "Error"},
+        ]}});
+        assert_eq!(refused_users(&answer), 2);
+        assert_eq!(refused_users(&Value::Null), 0);
+    }
+
+    #[tokio::test]
+    async fn leaving_a_team_takes_the_own_membership_off_it() {
+        for (refusal, expected) in [
+            (None, Some(LeaveTeamOutcome::Left)),
+            (Some(LAST_OWNER_CODE), Some(LeaveTeamOutcome::LastOwner)),
+            (Some("Forbidden"), None),
+        ] {
+            let middle_tier = Recorder {
+                refusal,
+                ..Recorder::default()
+            };
+            let provisioning = Recorder::default();
+            let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+            let outcome = admin
+                .leave_team("19:team@thread.skype", "group-1", "me")
+                .await;
+            assert_eq!(outcome.ok(), expected, "{refusal:?}");
+            let requests = middle_tier.requests.lock().unwrap();
+            assert_eq!(
+                (requests[0].method, requests[0].url.as_str()),
+                (
+                    Method::Put,
+                    "https://teams.cloud.microsoft/api/mt/emea/beta/teams/19%3Ateam%40thread.skype/members"
+                )
+            );
+            assert_eq!(
+                requests[0].body.as_ref().unwrap(),
+                &json!({"userMri": "8:orgid:me", "updateType": "DemotedAndLeft", "groupId": "group-1"})
+            );
+        }
     }
 
     const STANDARD: ExistingChannel<'static> = ExistingChannel {
