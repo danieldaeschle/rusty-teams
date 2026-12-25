@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::v_flex;
@@ -5,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
+use crate::appearance::AppIcon;
 use crate::backend::ConnectionState;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::i18n::tr;
@@ -19,6 +22,8 @@ pub const CONTENT_RISE: Duration = Duration::from_millis(260);
 pub const CONTENT_RISE_OFFSET: f32 = 8.;
 const LOGO_SIZE: f32 = 76.;
 const LOGO_BREATH: f32 = 0.04;
+/// Sizes drawn between the smallest and the largest logo.
+const BREATH_STEPS: usize = 32;
 const BREATH_PERIOD: Duration = Duration::from_millis(2400);
 const BAR_WIDTH: f32 = 168.;
 const BAR_HEIGHT: f32 = 3.;
@@ -142,6 +147,7 @@ pub struct Splash {
     started: Instant,
     hidden_at: Option<Instant>,
     pub recheck_scheduled: bool,
+    logo: Option<LogoSource>,
 }
 
 impl Default for Splash {
@@ -150,6 +156,7 @@ impl Default for Splash {
             started: Instant::now(),
             hidden_at: None,
             recheck_scheduled: false,
+            logo: None,
         }
     }
 }
@@ -179,12 +186,43 @@ impl Splash {
             .filter(|since| *since < CONTENT_RISE)
     }
 
+    /// The steps for this window, once they are ready. Until then the logo stands still.
+    fn logo_steps(
+        &mut self,
+        app_icon: AppIcon,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let source = LogoSource {
+            app_icon,
+            scale: window.scale_factor().to_bits(),
+        };
+        if self.logo != Some(source) {
+            self.free_logo(Some(window), cx);
+            self.logo = Some(source);
+        }
+        window.use_asset::<LogoSteps>(&source, cx).flatten()
+    }
+
+    /// GPUI keeps an asset and its textures until it is told otherwise.
+    pub fn free_logo(&mut self, window: Option<&mut Window>, cx: &mut App) {
+        let Some(source) = self.logo.take() else {
+            return;
+        };
+        let steps = cx.fetch_asset::<LogoSteps>(&source).flatten();
+        cx.remove_asset::<LogoSteps>(&source);
+        if let Some(steps) = steps {
+            cx.drop_image(steps, window);
+        }
+    }
+
     pub fn render(
-        &self,
+        &mut self,
         phase: &Phase,
         action: Option<AnyElement>,
         corners: Corners<Pixels>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Option<AnyElement> {
         if !self.covers_window() {
             return None;
@@ -192,6 +230,9 @@ impl Splash {
         let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
         let still = cx.reduce_motion();
         let app_icon = crate::active_appearance::current(cx).app_icon;
+        let steps = (!still)
+            .then(|| self.logo_steps(app_icon, window, cx))
+            .flatten();
         let (status, running, hint) = match phase {
             Phase::Loading {
                 status,
@@ -215,7 +256,7 @@ impl Splash {
             // It starts below the title bar, so only the bottom corners are the window's.
             .rounded_bl(corners.bottom_left)
             .rounded_br(corners.bottom_right)
-            .child(logo(app_icon, still))
+            .child(logo(app_icon, steps))
             .child(bar(running, still))
             .child(status_line(status, still))
             .child(
@@ -240,26 +281,136 @@ impl Splash {
     }
 }
 
-fn logo(app_icon: crate::appearance::AppIcon, still: bool) -> AnyElement {
-    let image = img(app_icon_image(app_icon)).size(px(LOGO_SIZE));
+fn logo(app_icon: AppIcon, steps: Option<Arc<RenderImage>>) -> AnyElement {
     let frame = div()
         .size(px(LOGO_SIZE * (1. + LOGO_BREATH)))
         .flex()
         .items_center()
         .justify_center();
-    if still {
-        return frame.child(image).into_any_element();
-    }
+    let Some(steps) = steps else {
+        return frame
+            .child(img(app_icon_image(app_icon)).size(px(LOGO_SIZE)))
+            .into_any_element();
+    };
     frame
-        .child(image.with_animation(
+        .with_animation(
             "startup-splash-logo",
             Animation::new(BREATH_PERIOD).repeat(),
-            |image, delta| {
+            move |frame, delta| {
                 let wave = (1. - (delta * std::f32::consts::TAU).cos()) / 2.;
-                image.size(px(LOGO_SIZE * (1. + LOGO_BREATH * wave)))
+                let step = (wave * (BREATH_STEPS - 1) as f32).round() as usize;
+                frame.child(logo_step(steps.clone(), step))
             },
-        ))
+        )
         .into_any_element()
+}
+
+/// One image pixel per device pixel, so nothing is scaled or snapped any more.
+fn logo_step(steps: Arc<RenderImage>, step: usize) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let side = px(i32::from(steps.size(step).width) as f32 / window.scale_factor());
+            let origin = bounds.center() - point(side / 2., side / 2.);
+            let bounds = Bounds::new(window.pixel_snap_point(origin), size(side, side));
+            let _ = window.paint_image(bounds, bounds, Corners::default(), steps, step, false);
+        },
+    )
+    .size_full()
+}
+
+/// `scale` holds the bits of the window's scale factor: an `f32` has no hash.
+#[derive(Clone, Copy, PartialEq, Hash)]
+struct LogoSource {
+    app_icon: AppIcon,
+    scale: u32,
+}
+
+/// The logo in every size of one breath. GPUI snaps the edges of an image to device pixels, and the
+/// logo grows by only a few of them in over a second, so scaling the element moves in visible steps.
+struct LogoSteps;
+
+impl Asset for LogoSteps {
+    type Source = LogoSource;
+    type Output = Option<Arc<RenderImage>>;
+
+    fn load(
+        source: LogoSource,
+        _: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move {
+            let icon = image::load_from_memory(source.app_icon.png()).ok()?;
+            let logo = LOGO_SIZE * f32::from_bits(source.scale);
+            Some(Arc::new(RenderImage::new(logo_steps(
+                icon.to_rgba32f(),
+                logo,
+            ))))
+        }
+    }
+}
+
+/// `logo` is the smallest edge length in device pixels.
+fn logo_steps(mut icon: image::Rgba32FImage, logo: f32) -> Vec<image::Frame> {
+    let side = (logo * (1. + LOGO_BREATH)).ceil() as u32;
+    // Premultiplied, or the clear corners would bleed their color into the edge.
+    for pixel in icon.pixels_mut() {
+        let alpha = pixel[3];
+        for channel in 0..3 {
+            pixel[channel] *= alpha;
+        }
+    }
+    (0..BREATH_STEPS)
+        .map(|step| {
+            let grown = LOGO_BREATH * step as f32 / (BREATH_STEPS - 1) as f32;
+            image::Frame::new(centered_logo(&icon, side, logo * (1. + grown)))
+        })
+        .collect()
+}
+
+/// `icon` with an edge length of `shown` pixels, which need not be whole, in the middle of a clear
+/// square. The colors are in the order GPUI draws, BGRA.
+fn centered_logo(icon: &image::Rgba32FImage, side: u32, shown: f32) -> image::RgbaImage {
+    let detail = icon.width();
+    let ratio = detail as f32 / shown;
+    let margin = (side as f32 - shown) / 2.;
+    // For each target pixel the source pixels under it, with the share of the target they cover.
+    let covered: Vec<Vec<(u32, f32)>> = (0..side)
+        .map(|target| {
+            let from = (target as f32 - margin) * ratio;
+            let to = from + ratio;
+            let first = from.floor().max(0.) as u32;
+            let last = (to.ceil().max(0.) as u32).min(detail);
+            (first..last)
+                .map(|source| {
+                    let start = from.max(source as f32);
+                    let end = to.min(source as f32 + 1.);
+                    (source, (end - start).max(0.) / ratio)
+                })
+                .collect()
+        })
+        .collect();
+    fn mix(weights: &[(u32, f32)], pixel: impl Fn(u32) -> [f32; 4]) -> [f32; 4] {
+        let mut sum = [0.; 4];
+        for &(source, weight) in weights {
+            for (total, value) in sum.iter_mut().zip(pixel(source)) {
+                *total += value * weight;
+            }
+        }
+        sum
+    }
+    let narrowed = image::Rgba32FImage::from_fn(side, detail, |x, y| {
+        image::Rgba(mix(&covered[x as usize], |source| {
+            icon.get_pixel(source, y).0
+        }))
+    });
+    image::RgbaImage::from_fn(side, side, |x, y| {
+        let [red, green, blue, alpha] = mix(&covered[y as usize], |source| {
+            narrowed.get_pixel(x, source).0
+        });
+        let byte = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+        let plain = |value: f32| byte(if alpha > 0. { value / alpha } else { 0. });
+        image::Rgba([plain(blue), plain(green), plain(red), byte(alpha)])
+    })
 }
 
 fn bar(running: bool, still: bool) -> Div {
@@ -329,7 +480,9 @@ fn status_line(status: String, still: bool) -> AnyElement {
 mod tests {
     use std::time::Duration;
 
-    use super::{ConnectionState, Phase, StartupFacts, phase};
+    use super::{
+        BREATH_STEPS, ConnectionState, LOGO_BREATH, Phase, StartupFacts, logo_steps, phase,
+    };
     use crate::browser_sign_in::BrowserSignInState;
 
     fn facts(elapsed_ms: u64, connection: &ConnectionState) -> StartupFacts<'_> {
@@ -358,6 +511,55 @@ mod tests {
             Phase::Loading { status, .. } => status,
             Phase::Ready => "ready".to_owned(),
         }
+    }
+
+    #[test]
+    fn every_step_of_the_breathing_logo_is_a_little_larger() {
+        let icon = image::Rgba32FImage::from_pixel(64, 64, image::Rgba([1., 0.5, 0., 1.]));
+        for logo in [22.5, 23.] {
+            let steps = logo_steps(icon.clone(), logo);
+            assert_eq!(steps.len(), BREATH_STEPS);
+            let area = |frame: &image::Frame| -> f32 {
+                let alpha = |pixel: &image::Rgba<u8>| f32::from(pixel[3]) / 255.;
+                frame.buffer().pixels().map(alpha).sum()
+            };
+            let areas: Vec<f32> = steps.iter().map(area).collect();
+            assert!(areas.windows(2).all(|pair| pair[0] < pair[1]), "{areas:?}");
+            let largest = logo * (1. + LOGO_BREATH);
+            assert!((areas[0] - logo * logo).abs() < 1., "{areas:?}");
+            assert!(
+                (areas[BREATH_STEPS - 1] - largest * largest).abs() < 1.,
+                "{areas:?}"
+            );
+            let first = steps[0].buffer();
+            assert_eq!(first.get_pixel(12, 12).0, [0, 128, 255, 255]);
+            assert_eq!(
+                first.get_pixel(0, 12),
+                first.get_pixel(first.width() - 1, 12)
+            );
+        }
+    }
+
+    #[test]
+    fn clear_pixels_do_not_color_the_edge_of_the_logo() {
+        let icon = image::Rgba32FImage::from_fn(64, 64, |x, _| {
+            image::Rgba(if x < 31 {
+                [0., 1., 0., 0.]
+            } else {
+                [1., 0., 0., 1.]
+            })
+        });
+        let steps = logo_steps(icon, 20.);
+        let mixed: Vec<_> = steps[0]
+            .buffer()
+            .pixels()
+            .filter(|pixel| (1..255).contains(&pixel[3]))
+            .collect();
+        assert!(!mixed.is_empty());
+        assert!(
+            mixed.iter().all(|pixel| pixel.0[..3] == [0, 0, 255]),
+            "{mixed:?}"
+        );
     }
 
     #[test]
