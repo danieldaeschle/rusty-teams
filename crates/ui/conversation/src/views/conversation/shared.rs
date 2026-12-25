@@ -119,7 +119,8 @@ impl SharedState {
         self.mutation_running = None;
         let inside_changed_folder =
             changed_folder.is_some_and(|changed| self.return_from_changed_folder(changed));
-        if inside_changed_folder {
+        // A background library reload must not discard a filter in Messages.
+        if inside_changed_folder && self.scope == SharedScope::Library {
             self.close_search();
         }
         inside_changed_folder
@@ -1553,6 +1554,37 @@ mod tests {
         assert!(state.finish_mutation(2, &parent, None));
         assert!(state.mutation_running.is_none());
         assert!(!state.finish_mutation(2, &parent, None));
+    }
+
+    #[test]
+    fn library_mutation_completion_preserves_a_messages_filter() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let folder = demo
+            .children(&root.id)
+            .into_iter()
+            .find(DriveEntry::is_folder)
+            .unwrap();
+        for (scope, expected_query) in [
+            (super::SharedScope::Library, ""),
+            (super::SharedScope::Messages, "Roadmap"),
+        ] {
+            let mut state = library();
+            let mut path = super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: root.folder(),
+                web_url: root.web_url.clone(),
+            });
+            path.enter(&folder);
+            state.path = Some(path);
+            state.scope = scope;
+            state.set_query("Roadmap".into());
+            state.mutation_running = Some(2);
+            assert!(state.finish_mutation(2, &root.folder(), Some(&folder.folder())));
+            assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
+            assert_eq!(state.query, expected_query);
+            assert!(state.mutation_running.is_none());
+        }
     }
 
     #[test]
