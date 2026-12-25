@@ -104,7 +104,6 @@ fn read_all(reader: impl Read) -> Option<String> {
 fn text_of(value: &Value) -> Option<String> {
     value
         .as_str()
-        .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
 }
