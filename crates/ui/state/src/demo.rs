@@ -2814,6 +2814,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
     DEMO_TEAM_ORDER
         .iter()
         .map(|team_id| TeamLayoutRecord {
+            copy_blocked: false,
             rights: store::TeamRights {
                 add_channel: true,
                 add_private_channel: true,

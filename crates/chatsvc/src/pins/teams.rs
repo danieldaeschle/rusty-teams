@@ -68,6 +68,7 @@ pub struct TeamLayout {
     pub team_id: String,
     pub group_id: Option<String>,
     pub hidden: bool,
+    pub copy_blocked: bool,
     pub rights: TeamRights,
     pub channels: Vec<ChannelLayout>,
 }
@@ -276,6 +277,7 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
             .and_then(Value::as_str)
             .map(str::to_owned),
         hidden: flag(team, "isFavorite") == Some(false),
+        copy_blocked: crate::copy_restriction::copy_blocked(team),
         rights: parse_team_rights(team),
         channels,
     })

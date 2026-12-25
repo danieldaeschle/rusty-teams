@@ -27,6 +27,7 @@ mod code_languages;
 mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
+mod copy_restriction;
 mod default_reactions;
 mod download;
 mod draft;
@@ -157,6 +158,7 @@ pub use chatsvc::{
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{ComposeContent, compose_content, compose_draft_record};
+pub use copy_restriction::copy_blocked;
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,

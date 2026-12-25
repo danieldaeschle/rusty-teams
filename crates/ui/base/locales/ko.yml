@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "%{total}명 중 %{count}명 읽음"
   agents: "에이전트"
   copy_text: "텍스트 복사"
+  copy_blocked: "조직 또는 이끌이가 여기에서 복사를 허용하지 않습니다"
   edit: "편집"
   manage_actions: "작업 관리..."
   mark_unread: "읽지 않은 상태로 표시"

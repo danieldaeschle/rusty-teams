@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "Прочитали %{count} з %{total}"
   agents: "Агенти"
   copy_text: "Копіювати текст"
+  copy_blocked: "Ваша організація або організатор не дозволяє тут копіювати"
   edit: "Редагувати"
   manage_actions: "Керувати діями..."
   mark_unread: "Позначити як непрочитане"

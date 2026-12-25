@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::SelectableText;
+use gpui_kit::base::{SelectableText, TextSelection};
+use gpui_kit::component::input::Copy;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -17,6 +18,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use app_ui_kit::copy_guard::is_blocked;
 use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
 use teams_core::{
     ExecuteAction, FileCard, FileKind, ImageRef, MessageDensity, WindowDirection, without_islands,
@@ -1709,6 +1712,12 @@ impl ConversationView {
     }
 
     fn copy_text(&self, message_id: &str, cx: &mut Context<Self>) {
+        if is_blocked(cx.entity_id(), cx) {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("message_menu.copy_blocked"), None, cx)
+            });
+            return;
+        }
         let Some(conversation_id) = self.conversation_id() else {
             return;
         };
@@ -2122,6 +2131,14 @@ impl Render for ConversationView {
             .bg(background)
             .overflow_hidden()
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &Copy, window, cx| {
+                let selected = TextSelection::has_selection(window, cx);
+                if selected && is_blocked(cx.entity_id(), cx) {
+                    this.show_notice(&tr("message_menu.copy_blocked"), cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, _, cx| {
                 this.scroll_messages(MessageScroll::PageUp, cx)
             }))

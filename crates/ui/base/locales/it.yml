@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "Letto da %{count} su %{total}"
   agents: Agenti
   copy_text: Copia testo
+  copy_blocked: "La copia non è consentita qui dall'organizzazione o dall'organizzatore"
   edit: Modifica
   manage_actions: Gestisci azioni...
   mark_unread: Segna come non letto

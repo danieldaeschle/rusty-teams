@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "Read by %{count} of %{total}"
   agents: "Agents"
   copy_text: "Copy text"
+  copy_blocked: "Your organization or the organizer does not allow copying here"
   edit: "Edit"
   manage_actions: "Manage actions..."
   mark_unread: "Mark as unread"

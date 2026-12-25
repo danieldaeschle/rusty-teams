@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "Prečítalo %{count} z %{total}"
   agents: "Agenti"
   copy_text: "Kopírovať text"
+  copy_blocked: "Vaša organizácia alebo organizátor tu nepovoľuje kopírovanie"
   edit: "Upraviť"
   manage_actions: "Spravovať akcie..."
   mark_unread: "Označiť ako neprečítané"

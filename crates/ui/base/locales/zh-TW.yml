@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "%{total} 人中有 %{count} 人已讀"
   agents: "代理程式"
   copy_text: "複製文字"
+  copy_blocked: "您的組織或會議召集人不允許在此複製"
   edit: "編輯"
   manage_actions: "管理動作..."
   mark_unread: "標示為未讀"

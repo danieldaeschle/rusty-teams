@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "قرأها %{count} من %{total}"
   agents: "الوكلاء"
   copy_text: "نسخ النص"
+  copy_blocked: "لا تسمح مؤسستك أو المنظم بالنسخ هنا"
   edit: "تحرير"
   manage_actions: "إدارة الإجراءات..."
   mark_unread: "تحديد كغير مقروء"

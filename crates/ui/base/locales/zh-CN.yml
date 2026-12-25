@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
   agents: "智能体"
   copy_text: "复制文本"
+  copy_blocked: "你的组织或会议组织者不允许在此处复制"
   edit: "编辑"
   manage_actions: "管理操作…"
   mark_unread: "标记为未读"

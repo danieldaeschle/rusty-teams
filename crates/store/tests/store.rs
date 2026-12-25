@@ -2215,6 +2215,7 @@ fn channel_tabs_keep_their_saved_order_and_are_replaced_on_refresh() {
     };
     let layout = |tabs: Vec<ChannelTabRecord>| {
         vec![TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "team".to_owned(),
             hidden: false,
@@ -2285,6 +2286,7 @@ fn channel_notifications_default_to_feed_and_survive_layout_and_local_writes() {
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "t1".to_owned(),
             hidden: false,
@@ -2372,6 +2374,7 @@ fn the_team_thread_id_is_the_general_channel_id() {
         .unwrap();
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "group-b".to_owned(),
             hidden: false,
@@ -2435,6 +2438,7 @@ fn verified_team_thread_id_rejects_ambiguous_or_mismatched_layouts() {
         threaded: false,
     };
     let layout = |team_id: &str, channels| TeamLayoutRecord {
+        copy_blocked: false,
         team_id: team_id.into(),
         hidden: false,
         rights: Default::default(),
@@ -2774,6 +2778,7 @@ fn team_rights_come_back_with_the_sidebar() {
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             team_id: "team".to_owned(),
             hidden: false,
             rights,
@@ -2904,6 +2909,7 @@ fn the_sidebar_lists_the_channels_marked_as_threads() {
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             team_id: "a".into(),
             hidden: false,
             rights: Default::default(),
@@ -2942,6 +2948,7 @@ fn migration_to_v45_adds_the_threads_flag_and_asks_for_the_team_layout_again() {
             .unwrap();
         store
             .replace_team_layout(&[TeamLayoutRecord {
+                copy_blocked: false,
                 team_id: "a".into(),
                 hidden: false,
                 rights: Default::default(),

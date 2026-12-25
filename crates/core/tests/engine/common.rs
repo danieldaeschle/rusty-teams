@@ -90,6 +90,7 @@ pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
     pub(crate) fetchable_chats: Mutex<Vec<Chat>>,
     pub(crate) single_chat_calls: Mutex<usize>,
+    pub(crate) copy_blocked: Mutex<bool>,
     /// Lookup status to answer for a chat id before the fetchable list, such as a generic 403.
     pub(crate) chat_failures: Mutex<HashMap<String, u16>>,
     /// When set, an older chat-list page waits until this is notified.
@@ -368,6 +369,10 @@ impl Remote for Handle {
         let offset = parts.next().unwrap().parse().unwrap();
         let top = parts.next().unwrap().parse().unwrap();
         Ok(self.chats_from(offset, top))
+    }
+
+    async fn chat_copy_blocked(&self, _: &str) -> Result<bool> {
+        Ok(*self.copy_blocked.lock().unwrap())
     }
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {

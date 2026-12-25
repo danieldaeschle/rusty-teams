@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "%{total} kişiden %{count} kişi okudu"
   agents: Agent'lar
   copy_text: Metni kopyala
+  copy_blocked: "Kuruluşunuz veya toplantıyı düzenleyen burada kopyalamaya izin vermiyor"
   edit: Düzenle
   manage_actions: Eylemleri yönet...
   mark_unread: Okunmadı olarak işaretle

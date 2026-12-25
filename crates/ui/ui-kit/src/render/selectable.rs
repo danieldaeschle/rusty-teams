@@ -14,6 +14,7 @@ use super::blocks::{CODE_PADDING, EMOJI_PLACEHOLDER};
 use super::hooks::{open_link, open_profile_link};
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
+use crate::copy_guard::{is_blocked, views_of};
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
 /// unlike the figure space (U+2007), whose fallback font left too little room for the time.
@@ -40,7 +41,14 @@ impl Participant {
                     let handle = TextSelectionHandle::new(text.clone(), cx);
                     let copied = Rc::new(RefCell::new(String::new()));
                     let source = copied.clone();
-                    handle.copy_with(move |_| source.borrow().clone(), cx);
+                    let views = global_id.map(views_of).unwrap_or_default();
+                    handle.copy_with(
+                        move |cx| match views.iter().any(|view| is_blocked(*view, cx)) {
+                            true => String::new(),
+                            false => source.borrow().clone(),
+                        },
+                        cx,
+                    );
                     Participant { handle, copied }
                 });
                 (participant.clone(), participant)

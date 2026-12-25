@@ -464,3 +464,20 @@ async fn hiding_the_notes_chat_writes_the_chatsvc_hide_time_and_undo_clears_it()
     );
     assert!(engine.store().chat(NOTES_CHAT_ID).unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_copy_ban_is_remembered_until_teams_lifts_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let blocked = || teams_core::copy_blocked(engine.store(), CHAT);
+    assert!(!engine.refresh_copy_block(CHAT).await.unwrap());
+    assert!(!blocked());
+
+    *fake.copy_blocked.lock().unwrap() = true;
+    assert!(engine.refresh_copy_block(CHAT).await.unwrap());
+    assert!(blocked());
+
+    *fake.copy_blocked.lock().unwrap() = false;
+    engine.refresh_copy_block(CHAT).await.unwrap();
+    assert!(!blocked());
+}

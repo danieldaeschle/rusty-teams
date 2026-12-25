@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod assets;
 pub mod card_chart;
 pub mod channel_tabs;
+pub mod copy_guard;
 pub mod date_filter;
 pub mod draft_style;
 pub mod emoji;

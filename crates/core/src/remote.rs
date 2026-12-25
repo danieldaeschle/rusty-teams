@@ -66,6 +66,9 @@ pub trait Remote {
     async fn chats_page(&self, top: usize) -> Result<ChatsPage>;
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
+    async fn chat_copy_blocked(&self, _chat_id: &str) -> Result<bool> {
+        Ok(false)
+    }
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
@@ -770,6 +773,11 @@ impl Remote for Graph {
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
         NativeChats::new(self.session()).chat(chat_id).await
+    }
+
+    async fn chat_copy_blocked(&self, chat_id: &str) -> Result<bool> {
+        let chat = chatsvc::aggregator_chat(self.session(), chat_id).await?;
+        Ok(chatsvc::copy_blocked(&chat))
     }
 
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {

@@ -1102,6 +1102,7 @@ async fn team_order_follows_teams_order_and_survives_a_failing_order_lookup() {
     let fake = Arc::new(Fake::default());
     let mut source = FakeFolders::new();
     let team = |id: &str| TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: id.into(),
         hidden: false,
@@ -1149,6 +1150,7 @@ async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "zeta".into(),
             hidden: false,
@@ -1163,6 +1165,7 @@ async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
             }],
         },
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "alpha".into(),
             hidden: true,

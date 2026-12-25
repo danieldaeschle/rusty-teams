@@ -2772,6 +2772,7 @@ message_menu:
   read_by: "%{count} trên %{total} người đã đọc"
   agents: "Trợ lý AI"
   copy_text: "Sao chép văn bản"
+  copy_blocked: "Tổ chức của bạn hoặc người tổ chức không cho phép sao chép ở đây"
   edit: "Chỉnh sửa"
   manage_actions: "Quản lý thao tác..."
   mark_unread: "Đánh dấu là chưa đọc"

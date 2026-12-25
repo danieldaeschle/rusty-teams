@@ -1526,6 +1526,7 @@ fn confirm_team_thread(engine: &SyncEngine<Handle>) {
     engine
         .store()
         .replace_team_layout(&[store::TeamLayoutRecord {
+            copy_blocked: false,
             team_id: "team-1".into(),
             hidden: false,
             rights: Default::default(),
