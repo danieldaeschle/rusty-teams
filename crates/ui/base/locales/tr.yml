@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Yeniden adlandır"
   delete_one: "“%{name}” silinsin mi? Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
   change_failed: "Kitaplık değişikliği tamamlanamadı."
+  change_unconfirmed: "Kitaplık değişikliği doğrulanamadı. Yeniden denemeden önce özgün klasörü, silme işlemi yaptıysanız geri dönüşüm kutusunu kontrol edin."
   rename_hint: "Yeniden adlandırmak için Enter, iptal için Esc"
   item_changed: "Öğe değişti veya güvenli şekilde değiştirilemiyor. Klasörü yenileyin."
   item_locked: "Öğe kilitli. Kapatın veya daha sonra yeniden deneyin."

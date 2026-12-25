@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Umbenennen"
   delete_one: "«%{name}» löschen? Das Element und allfällige Ordnerinhalte werden in den Papierkorb verschoben."
   change_failed: "Die Änderung in der Bibliothek konnte nicht abgeschlossen werden."
+  change_unconfirmed: "Die Änderung in der Bibliothek konnte nicht bestätigt werden. Prüfen Sie vor einem erneuten Versuch den ursprünglichen Ordner und bei einer Löschung den Papierkorb."
   rename_hint: "Eingabe zum Umbenennen, Esc zum Abbrechen"
   item_changed: "Das Element wurde geändert oder kann nicht sicher geändert werden. Aktualisieren Sie den Ordner."
   item_locked: "Das Element ist gesperrt. Schliessen Sie es oder versuchen Sie es später erneut."

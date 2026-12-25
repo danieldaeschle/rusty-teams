@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Premenovať"
   delete_one: "Odstrániť „%{name}“? Položka a obsah priečinka sa presunú do koša."
   change_failed: "Zmenu knižnice sa nepodarilo dokončiť."
+  change_unconfirmed: "Zmenu knižnice sa nepodarilo potvrdiť. Pred opakovaním skontrolujte pôvodný priečinok a pri odstránení aj kôš."
   rename_hint: "Enter na premenovanie, Esc na zrušenie"
   item_changed: "Položka sa zmenila alebo ju nemožno bezpečne upraviť. Obnovte priečinok."
   item_locked: "Položka je zamknutá. Zatvorte ju alebo skúste neskôr."

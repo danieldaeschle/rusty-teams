@@ -98,6 +98,27 @@ impl SharedState {
         true
     }
 
+    /// Complete only the mutation that owns this marker. A pending root load
+    /// may contain pre-mutation data even though the path has not resolved yet.
+    fn finish_mutation(
+        &mut self,
+        operation: u64,
+        parent: &DriveFolder,
+        changed_folder: Option<&DriveFolder>,
+    ) -> bool {
+        if self.mutation_running != Some(operation) {
+            return false;
+        }
+        self.mutation_running = None;
+        let inside_changed_folder =
+            changed_folder.is_some_and(|changed| self.return_from_changed_folder(changed));
+        inside_changed_folder
+            || self
+                .path
+                .as_ref()
+                .is_none_or(|path| path.current() == parent)
+    }
+
     fn mutable_entry(&self, index: usize, generation: u64) -> Option<DriveEntry> {
         if generation != self.generation
             || self.mutation_running.is_some()
@@ -938,13 +959,9 @@ impl ConversationView {
             let outcome = match receiver.await {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) => Err(library_mutation_error(&error)),
-                Err(_) => Err(tr("shared_tab.change_failed")),
+                Err(_) => Err(tr("shared_tab.change_unconfirmed")),
             };
             this.update(cx, |this, cx| {
-                let owns_operation = this.shared.mutation_running == Some(operation);
-                if owns_operation {
-                    this.shared.mutation_running = None;
-                }
                 if let Err(reason) = outcome {
                     this.app
                         .update(cx, |state, cx| state.raise_notice(reason, None, cx));
@@ -952,17 +969,11 @@ impl ConversationView {
                 // A user can navigate while Graph is working. Return from the changed
                 // subtree to its parent, even if the outcome is uncertain; a breadcrumb
                 // or cached listing from before the operation is no longer authoritative.
-                let inside_changed_folder = owns_operation
-                    && changed_folder
-                        .as_ref()
-                        .is_some_and(|changed| this.shared.return_from_changed_folder(changed));
-                let same_folder = owns_operation
-                    && this
-                        .shared
-                        .path
-                        .as_ref()
-                        .is_some_and(|path| path.current() == &folder);
-                if same_folder || inside_changed_folder {
+                if this
+                    .shared
+                    .finish_mutation(operation, &folder, changed_folder.as_ref())
+                    && this.channel_id().is_some()
+                {
                     this.load_library(cx);
                 } else {
                     cx.notify();
@@ -1112,30 +1123,34 @@ impl ConversationView {
 }
 
 fn library_mutation_error(error: &teams_core::Error) -> String {
-    if let teams_core::Error::Graph(graph::Error::Session(session::Error::Api {
-        status,
-        body,
-        ..
-    })) = error
-    {
-        let code = body
-            .pointer("/error/code")
-            .and_then(serde_json::Value::as_str);
-        return tr(match (*status, code) {
-            (423, _) | (_, Some("resourceLocked" | "locked")) => "shared_tab.item_locked",
-            (401 | 403, _) | (_, Some("accessDenied")) => "shared_tab.permission_denied",
-            (404 | 412, _) => "shared_tab.item_changed",
-            (409, _) => "shared_tab.name_conflict",
-            _ => "shared_tab.change_failed",
-        });
+    tr(library_mutation_error_key(error))
+}
+
+fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
+    match error {
+        teams_core::Error::Graph(graph::Error::Session(session::Error::WriteInterrupted(_))) => {
+            "shared_tab.change_unconfirmed"
+        }
+        teams_core::Error::Graph(graph::Error::Session(session::Error::Api {
+            status,
+            body,
+            ..
+        })) => {
+            let code = body
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str);
+            match (*status, code) {
+                (0 | 408 | 500..=599, _) => "shared_tab.change_unconfirmed",
+                (423, _) | (_, Some("resourceLocked" | "locked")) => "shared_tab.item_locked",
+                (401 | 403, _) | (_, Some("accessDenied")) => "shared_tab.permission_denied",
+                (404 | 412, _) => "shared_tab.item_changed",
+                (409, _) => "shared_tab.name_conflict",
+                _ => "shared_tab.change_failed",
+            }
+        }
+        teams_core::Error::Graph(graph::Error::LibraryItemChanged) => "shared_tab.item_changed",
+        _ => "shared_tab.change_failed",
     }
-    if matches!(
-        error,
-        teams_core::Error::Graph(graph::Error::LibraryItemChanged)
-    ) {
-        return tr("shared_tab.item_changed");
-    }
-    tr("shared_tab.change_failed")
 }
 
 fn posts_label_of(kind: ChannelKind) -> String {
@@ -1194,6 +1209,53 @@ mod tests {
         state.uploads_running = 0;
         state.creations_running = 1;
         assert!(state.mutable_entry(0, state.generation).is_none());
+    }
+
+    #[test]
+    fn library_mutation_reports_interrupted_write_as_unconfirmed() {
+        let interrupted = teams_core::Error::Graph(graph::Error::Session(
+            session::Error::WriteInterrupted("lost connection".into()),
+        ));
+        assert_eq!(
+            super::library_mutation_error_key(&interrupted),
+            "shared_tab.change_unconfirmed"
+        );
+        for (status, key) in [
+            (0, "shared_tab.change_unconfirmed"),
+            (408, "shared_tab.change_unconfirmed"),
+            (503, "shared_tab.change_unconfirmed"),
+            (403, "shared_tab.permission_denied"),
+            (412, "shared_tab.item_changed"),
+            (409, "shared_tab.name_conflict"),
+        ] {
+            let error = teams_core::Error::Graph(graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/mock",
+                serde_json::json!({}),
+            )));
+            assert_eq!(super::library_mutation_error_key(&error), key);
+        }
+        let changed = teams_core::Error::Graph(graph::Error::LibraryItemChanged);
+        assert_eq!(
+            super::library_mutation_error_key(&changed),
+            "shared_tab.item_changed"
+        );
+    }
+
+    #[test]
+    fn mutation_completion_refreshes_unresolved_root_and_respects_operation_owner() {
+        let mut state = library();
+        let parent = super::DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "root".into(),
+        };
+        state.listing = Listing::Loading;
+        state.mutation_running = Some(2);
+        assert!(!state.finish_mutation(1, &parent, None));
+        assert_eq!(state.mutation_running, Some(2));
+        assert!(state.finish_mutation(2, &parent, None));
+        assert!(state.mutation_running.is_none());
+        assert!(!state.finish_mutation(2, &parent, None));
     }
 
     #[test]

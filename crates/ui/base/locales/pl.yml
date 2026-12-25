@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Zmień nazwę"
   delete_one: "Usunąć „%{name}”? Element i zawartość folderu trafią do kosza."
   change_failed: "Nie udało się zmienić biblioteki."
+  change_unconfirmed: "Nie udało się potwierdzić zmiany w bibliotece. Przed ponowną próbą sprawdź oryginalny folder, a w przypadku usunięcia także kosz."
   rename_hint: "Enter, aby zmienić nazwę, Esc, aby anulować"
   item_changed: "Element uległ zmianie lub nie można go bezpiecznie zmodyfikować. Odśwież folder."
   item_locked: "Element jest zablokowany. Zamknij go lub spróbuj ponownie później."

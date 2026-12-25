@@ -955,6 +955,7 @@ shared_tab:
   rename: "Naam wijzigen"
   delete_one: "‘%{name}’ verwijderen? Het item en de mapinhoud gaan naar de prullenbak."
   change_failed: "De bibliotheekwijziging kon niet worden voltooid."
+  change_unconfirmed: "De bibliotheekwijziging kon niet worden bevestigd. Controleer de oorspronkelijke map en bij verwijdering de prullenbak voordat je het opnieuw probeert."
   rename_hint: "Enter om de naam te wijzigen, Esc om te annuleren"
   item_changed: "Het item is gewijzigd of kan niet veilig worden gewijzigd. Vernieuw de map."
   item_locked: "Het item is vergrendeld. Sluit het of probeer het later opnieuw."

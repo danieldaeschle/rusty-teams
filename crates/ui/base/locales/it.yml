@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Rinomina"
   delete_one: "Eliminare «%{name}»? L’elemento e il contenuto della cartella verranno spostati nel cestino."
   change_failed: "Impossibile completare la modifica della raccolta."
+  change_unconfirmed: "Impossibile confermare la modifica della raccolta. Prima di riprovare, controlla la cartella originale e, in caso di eliminazione, il cestino."
   rename_hint: "Invio per rinominare, Esc per annullare"
   item_changed: "L’elemento è cambiato o non può essere modificato in sicurezza. Aggiorna la cartella."
   item_locked: "L’elemento è bloccato. Chiudilo o riprova più tardi."

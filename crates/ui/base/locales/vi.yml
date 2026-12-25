@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Đổi tên"
   delete_one: "Xóa “%{name}”? Mục này và nội dung thư mục sẽ được chuyển vào thùng rác."
   change_failed: "Không thể hoàn tất thay đổi trong thư viện."
+  change_unconfirmed: "Không thể xác nhận thay đổi trong thư viện. Hãy kiểm tra thư mục ban đầu và thùng rác nếu đã xóa trước khi thử lại."
   rename_hint: "Enter để đổi tên, Esc để hủy"
   item_changed: "Mục đã thay đổi hoặc không thể sửa đổi an toàn. Hãy làm mới thư mục."
   item_locked: "Mục đang bị khóa. Hãy đóng mục hoặc thử lại sau."

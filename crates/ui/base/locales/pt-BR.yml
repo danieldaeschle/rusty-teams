@@ -2881,6 +2881,7 @@ shared_tab:
   rename: "Renomear"
   delete_one: "Excluir “%{name}”? O item e o conteúdo da pasta serão movidos para a lixeira."
   change_failed: "Não foi possível concluir a alteração na biblioteca."
+  change_unconfirmed: "Não foi possível confirmar a alteração na biblioteca. Antes de tentar novamente, verifique a pasta original e, em caso de exclusão, a lixeira."
   rename_hint: "Enter para renomear, Esc para cancelar"
   item_changed: "O item foi alterado ou não pode ser modificado com segurança. Atualize a pasta."
   item_locked: "O item está bloqueado. Feche-o ou tente novamente mais tarde."
