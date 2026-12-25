@@ -275,12 +275,10 @@ fn asked<const N: usize>(values: [(&str, Value); N]) -> Map<String, Value> {
 pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
     match verb {
         AppVerb::Completion { shell } => {
-            clap_complete::generate(
-                shell,
-                &mut Arguments::command(),
-                "teams",
-                &mut std::io::stdout(),
-            );
+            // Written at once: the generator panics when the output is closed early.
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Arguments::command(), "teams", &mut script);
+            std::io::Write::write_all(&mut std::io::stdout(), &script)?;
             Ok(())
         }
         AppVerb::Status => {

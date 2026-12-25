@@ -226,11 +226,13 @@ impl TeamsSource for AppSource {
                 .get()
                 .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?
                 .clone();
-            let (_, bytes) = self.stored_picture(message, image_id).await?;
+            let (picture, bytes) = self.stored_picture(message, image_id).await?;
             let name = message.message_id.clone();
-            tokio::task::spawn_blocking(move || super::files::save_picture(&folder, &name, &bytes))
-                .await
-                .map_err(|error| SourceError::Failed(error.to_string()))?
+            tokio::task::spawn_blocking(move || {
+                super::files::save_picture(&folder, &name, &picture.url, &bytes)
+            })
+            .await
+            .map_err(|error| SourceError::Failed(error.to_string()))?
         })
     }
 
