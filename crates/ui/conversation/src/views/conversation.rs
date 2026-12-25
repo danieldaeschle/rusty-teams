@@ -877,7 +877,9 @@ impl ConversationView {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
         if self
             .app
-            .update(cx, |state, cx| state.retry_bulk_download(&key, cx))
+            .update(cx, |state, cx| {
+                state.retry_bulk_download(&key, Some(&source), cx)
+            })
             .is_some()
         {
             return;

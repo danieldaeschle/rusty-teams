@@ -808,6 +808,10 @@ impl ConversationView {
             } else {
                 downloads::downloads_directory()
             };
+            if std::fs::create_dir_all(&directory).is_err() {
+                self.show_notice(&tr("shared_tab.bulk_unavailable"), cx);
+                return;
+            }
             self.queue_selected_downloads(&conversation, generation, files, directory, cx);
             return;
         }
@@ -854,6 +858,10 @@ impl ConversationView {
             });
             return;
         }
+        let Some(destination) = downloads::BulkDestination::confirm(&directory) else {
+            self.show_notice(&tr("shared_tab.bulk_unavailable"), cx);
+            return;
+        };
         let targets =
             downloads::bulk_targets(&directory, files.iter().map(|file| file.name.as_str()));
         let count = files.len();
@@ -864,7 +872,14 @@ impl ConversationView {
                 // Resolve each selected item afresh by drive/item identity, rather
                 // than relying on a previously cached preauthorized download URL.
                 let source = DownloadSource::Library(library_file(&file, None, Instant::now()));
-                if state.start_bulk_download(key, file_card(&file), source, target, cx) {
+                if state.start_bulk_download(
+                    key,
+                    file_card(&file),
+                    source,
+                    target,
+                    destination.clone(),
+                    cx,
+                ) {
                     started += 1;
                 }
             }

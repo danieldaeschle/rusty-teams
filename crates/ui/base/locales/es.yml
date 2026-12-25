@@ -972,7 +972,7 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
-  bulk_retry_session: "La sesión de descarga ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
+  bulk_retry_session: "La sesión de descarga o la carpeta de destino ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
   bulk_download: "Descargar (%{count})"
   bulk_limit: "Selecciona como máximo %{count} archivos por lote."
   bulk_unavailable: "No se pueden descargar de forma segura los archivos seleccionados."

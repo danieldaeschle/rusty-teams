@@ -2936,7 +2936,7 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
-  bulk_retry_session: "Phiên tải xuống đã thay đổi. Hãy chọn lại tệp trong thư viện."
+  bulk_retry_session: "Phiên tải xuống hoặc thư mục đích đã thay đổi. Hãy chọn lại tệp trong thư viện."
   bulk_download: "Tải xuống (%{count})"
   bulk_limit: "Chọn tối đa %{count} tệp mỗi đợt."
   bulk_unavailable: "Không thể tải xuống các tệp đã chọn một cách an toàn."

@@ -2936,7 +2936,7 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
-  bulk_retry_session: "下載工作階段已變更。請在文件庫中重新選取檔案。"
+  bulk_retry_session: "下載工作階段或目的地資料夾已變更。請在文件庫中重新選取檔案。"
   bulk_download: "下載 (%{count})"
   bulk_limit: "每批最多選取 %{count} 個檔案。"
   bulk_unavailable: "無法安全下載選取的檔案。"
