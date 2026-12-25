@@ -260,6 +260,140 @@ mod tests {
         (parent, entry)
     }
 
+    struct MutationTab(session::TabControl);
+    impl session::Transport for MutationTab {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            app: session::App,
+            with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            assert_eq!(app, session::App::Teams);
+            assert!(!with_events);
+            Box::pin(async { Ok(Some((self.0.clone(), None))) })
+        }
+
+        fn wake(&self, _app: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            panic!("mutation fixture must not reload the app")
+        }
+
+        fn diagnose(
+            &self,
+            _apps: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            panic!("mutation fixture must not diagnose a login")
+        }
+    }
+
+    async fn mutation_fixture(
+        name: Option<&str>,
+        current_version: &str,
+        write_status: Option<u16>,
+    ) -> Result<()> {
+        let (parent, entry) = listed_item();
+        let mut tab = session::TabChannel::new(false);
+        let session = session::Session::with_transport(
+            std::sync::Arc::new(MutationTab(tab.control.clone())),
+            session::SessionConfig {
+                native_http: false,
+                apps: &[session::App::Teams],
+                ..session::SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let graph = Graph::new(session);
+        let serve = async {
+            let current = json!({
+                "id": entry.id, "name": entry.name, "eTag": current_version,
+                "parentReference": { "driveId": "drive", "id": "parent" }
+            });
+            let expected = vec![("GET", 200, current)]
+                .into_iter()
+                .chain(write_status.map(|status| {
+                    (
+                        if name.is_some() { "PATCH" } else { "DELETE" },
+                        status,
+                        if status == 204 {
+                            serde_json::Value::Null
+                        } else {
+                            json!({})
+                        },
+                    )
+                }));
+            for (method, status, response) in expected {
+                let mut command = tab.commands.recv().await.expect("expected Graph request");
+                assert_eq!(command.method, "Runtime.evaluate");
+                let expression = command.params["expression"].as_str().unwrap();
+                let offset = expression.rfind(")({").unwrap() + 2;
+                let payload: serde_json::Value =
+                    serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+                let requests = payload["requests"].as_array().unwrap();
+                assert_eq!(requests.len(), 1);
+                let request = &requests[0];
+                assert_eq!(request["url"], urls::drive_item("drive", "item"));
+                assert_eq!(request["method"], method);
+                assert_eq!(request["anonymous"], false);
+                if method != "GET" {
+                    assert_eq!(
+                        request["headers"]["If-Match"],
+                        entry.e_tag.as_deref().unwrap()
+                    );
+                    if method == "PATCH" {
+                        assert_eq!(
+                            serde_json::from_str::<serde_json::Value>(
+                                request["body"].as_str().unwrap()
+                            )
+                            .unwrap(),
+                            json!({"name": name.unwrap()})
+                        );
+                    }
+                }
+                assert!(command.begin_dispatch());
+                command.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": status, "body": response}]}}
+                })));
+            }
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(graph.change_library_item(&parent, &entry, name), serve)
+        })
+        .await
+        .expect("scripted mutation did not finish");
+        assert!(matches!(
+            tab.commands.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+        result
+    }
+
+    #[tokio::test]
+    async fn library_mutation_transport_uses_preflight_and_conditional_write() {
+        mutation_fixture(Some("Revised.docx"), "\"version\"", Some(200))
+            .await
+            .unwrap();
+        mutation_fixture(None, "\"version\"", Some(204))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn library_mutation_transport_stops_on_stale_version_and_propagates_refusals() {
+        assert!(matches!(
+            mutation_fixture(None, "\"new\"", None).await,
+            Err(Error::LibraryItemChanged)
+        ));
+        for status in [403, 412, 423] {
+            let result = mutation_fixture(None, "\"version\"", Some(status)).await;
+            assert!(
+                matches!(result, Err(Error::Session(session::Error::Api { status: actual, .. })) if actual == status)
+            );
+        }
+    }
+
     #[test]
     fn library_rename_and_delete_use_the_exact_item_and_listed_version() {
         let (parent, entry) = listed_item();

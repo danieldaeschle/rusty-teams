@@ -77,6 +77,25 @@ impl SharedState {
         self.pending_delete = None;
     }
 
+    fn return_from_changed_folder(&mut self, changed: &DriveFolder) -> bool {
+        let Some(path) = self.path.as_mut() else {
+            return false;
+        };
+        let Some(index) = path
+            .crumbs()
+            .iter()
+            .position(|crumb| &crumb.folder == changed)
+        else {
+            return false;
+        };
+        if index == 0 {
+            self.path = None;
+        } else {
+            path.go_to(index - 1);
+        }
+        true
+    }
+
     fn mutable_entry(&self, index: usize, generation: u64) -> Option<DriveEntry> {
         if generation != self.generation
             || self.mutation_running.is_some()
@@ -171,6 +190,7 @@ impl ConversationView {
         self.tab_links.clear();
         self.shared = SharedState {
             generation: self.shared.generation + 1,
+            mutation_running: self.shared.mutation_running,
             ..SharedState::default()
         };
         if self.channel_details_open {
@@ -423,6 +443,7 @@ impl ConversationView {
                         renaming: self.shared.rename_entry.is_some(),
                         delete_confirmation: delete_confirmation.as_deref(),
                         writable: self.library_mutation_allowed(cx),
+                        can_create: !state.mode.read_only && self.shared.mutation_running.is_none(),
                         generation: self.shared.generation,
                         status: status.as_deref(),
                         download_states: self.library_download_states(downloads),
@@ -609,7 +630,7 @@ impl ConversationView {
                     return;
                 };
                 // jump_to_post only leaves the Shared pane for channels; a chat would scroll behind it.
-                self.pane = ChannelPane::Posts;
+                self.select_pane(ChannelPane::Posts, cx);
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }
@@ -722,6 +743,9 @@ impl ConversationView {
     }
 
     fn toggle_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app.read(cx).mode.read_only || self.shared.mutation_running.is_some() {
+            return;
+        }
         if self.shared.new_folder_open {
             self.close_new_folder(cx);
             return;
@@ -897,6 +921,7 @@ impl ConversationView {
         self.shared.mutation_running = Some(operation);
         self.shared.clear_edit();
         cx.notify();
+        let changed_folder = entry.is_folder().then(|| entry.folder());
         let target = folder.clone();
         let receiver = runtime::spawn(async move {
             engine
@@ -911,20 +936,30 @@ impl ConversationView {
             };
             this.update(cx, |this, cx| {
                 let same_channel = this.channel_id().as_deref() == Some(channel.as_str());
-                if same_channel && this.shared.mutation_running == Some(operation) {
+                let owns_operation = this.shared.mutation_running == Some(operation);
+                if owns_operation {
                     this.shared.mutation_running = None;
                 }
                 if let Err(reason) = outcome {
                     this.app
                         .update(cx, |state, cx| state.raise_notice(reason, None, cx));
                 }
-                let same_folder = same_channel
+                // A user can navigate while Graph is working. Return from the changed
+                // subtree to its parent, even if the outcome is uncertain; a breadcrumb
+                // or cached listing from before the operation is no longer authoritative.
+                let inside_changed_folder = owns_operation
+                    && same_channel
+                    && changed_folder
+                        .as_ref()
+                        .is_some_and(|changed| this.shared.return_from_changed_folder(changed));
+                let same_folder = owns_operation
+                    && same_channel
                     && this
                         .shared
                         .path
                         .as_ref()
                         .is_some_and(|path| path.current() == &folder);
-                if same_folder {
+                if same_folder || inside_changed_folder {
                     this.load_library(cx);
                 } else {
                     cx.notify();
@@ -1110,6 +1145,30 @@ mod tests {
         assert!(!state.new_folder_open);
         state.mutation_running = Some(state.generation);
         assert!(state.mutable_entry(0, state.generation).is_none());
+    }
+
+    #[test]
+    fn library_change_exits_a_changed_subtree_without_affecting_unrelated_folders() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let folder = demo
+            .children(&root.id)
+            .into_iter()
+            .find(DriveEntry::is_folder)
+            .unwrap();
+        let nested = demo.create_folder(&folder.id, "Nested");
+        let mut state = library();
+        let mut path = super::LibraryPath::new(super::Crumb {
+            name: root.name.clone(),
+            folder: root.folder(),
+            web_url: root.web_url.clone(),
+        });
+        path.enter(&folder);
+        path.enter(&nested);
+        state.path = Some(path);
+        assert!(state.return_from_changed_folder(&folder.folder()));
+        assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
+        assert!(!state.return_from_changed_folder(&folder.folder()));
     }
 
     #[test]
