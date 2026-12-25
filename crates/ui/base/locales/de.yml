@@ -1575,7 +1575,7 @@ sidebar:
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen
   new_chat: Neuer Chat
-  new_chat_shortcut: Neuer Chat (Strg+N)
+  new_chat_shortcut: Neuer Chat (Ctrl+N)
   more_options: Weitere Optionen
   draft: Entwurf
   draft_prefix: "Entwurf:"
@@ -1612,7 +1612,7 @@ sidebar:
     clear_text: Filtertext löschen
     show_box: Filterfeld anzeigen
     close_box: Filterfeld schliessen
-    show_shortcut: "%{label} (Strg+Umschalt+F)"
+    show_shortcut: "%{label} (Ctrl+Umschalt+F)"
     unread: Ungelesen
   pill:
     unread: Ungelesen
