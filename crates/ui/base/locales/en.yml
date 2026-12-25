@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  sort: "Sort"
+  sort_type: "Type"
+  filter_folder: "Filter this folder"
+  filter_loaded: "Filter loaded shared items"
+  refresh: "Refresh folder"
+  sort_ascending: "Ascending"
+  sort_descending: "Descending"
   change_running: "Another change is still running, try again in a moment"
   rename: "Rename"
   delete_title: "Delete \"%{name}\"?"

@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  sort: "Zoradiť"
+  sort_type: "Typ"
+  filter_folder: "Filtrovať tento priečinok"
+  filter_loaded: "Filtrovať načítané zdieľané položky"
+  refresh: "Obnoviť priečinok"
+  sort_ascending: "Vzostupne"
+  sort_descending: "Zostupne"
   change_running: "Stále prebieha iná zmena. Skúste to znova o chvíľu."
   rename: "Premenovať"
   delete_title: "Odstrániť „%{name}“?"

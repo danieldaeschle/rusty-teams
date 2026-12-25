@@ -23,7 +23,7 @@ common:
   sending: Отправка...
   you: Вы
   create: Создать
-  attach: Прикрепить
+  attach: Вложить
   chat: Чат
   call: Звонок
   settings: Параметры
@@ -36,7 +36,7 @@ common:
   open_in: "Открыть в"
   open_in_app: "Открыть в классическом приложении"
   open_in_browser: "Открыть в браузере"
-  preview: "Предпросмотр"
+  preview: "Предварительный просмотр"
   search: "Поиск"
   unknown: "Неизвестно"
 notice:
@@ -57,14 +57,14 @@ search_page:
   hide_apps: "Скрыть приложения и боты"
   in: "В"
   messages: "Сообщения"
-  more_channels: "Больше каналов"
-  more_files: "Больше файлов"
-  more_group_chats: "Больше групповых чатов"
-  more_meetings: "Больше собраний"
+  more_channels: "Другие каналы"
+  more_files: "Другие файлы"
+  more_group_chats: "Другие групповые чаты"
+  more_meetings: "Другие собрания"
   images: "Изображения"
   go_to_message: "Перейти к сообщению"
-  more_messages: "Больше сообщений"
-  more_people: "Больше людей"
+  more_messages: "Другие сообщения"
+  more_people: "Другие пользователи"
   no_results: "Не удалось найти результаты по запросу «%{term}»"
   person: "Человек"
   select_date: "Выберите дату"
@@ -95,9 +95,9 @@ settings:
     agent_runs: "Запуски агентов"
   devices:
     auto_gain: "Автоматически настраивать чувствительность микрофона"
-    noise_suppression: "Шумоподавление"
+    noise_suppression: "Подавление шума"
     noise_suppression_detail: "Убирает фоновый шум с микрофона"
-    off_in_music_mode: "Выключено, пока включен музыкальный режим"
+    off_in_music_mode: "Выключено, пока включен режим музыки"
     auto_framing: "Автоматическое кадрирование"
     camera_in_use: "Камера используется текущим звонком"
     music_mode_detail: "Сохраняет подавление эха, отключает остальное"
@@ -153,7 +153,7 @@ settings:
     third_party_detail: "Лицензии кода, шрифтов и изображений в этом приложении"
   caption:
     app_bar: "ПАНЕЛЬ ПРИЛОЖЕНИЯ"
-    quick_views: "БЫСТРЫЕ СПИСКИ"
+    quick_views: "ВЫБОРКИ"
     system: СИСТЕМА
     browser: БРАУЗЕР
     compose_box: ПОЛЕ ВВОДА
@@ -163,7 +163,7 @@ settings:
     theme: ТЕМА
     appearance_and_sound: ОФОРМЛЕНИЕ И ЗВУК
     sound: ЗВУК
-    spellcheck: ПРОВЕРКА ОРФОГРАФИИ
+    spellcheck: ПРОВЕРКА ПРАВОПИСАНИЯ
     access: "ДОСТУП"
     audio_devices: "ЗВУКОВЫЕ УСТРОЙСТВА"
     camera: "КАМЕРА"
@@ -173,7 +173,7 @@ settings:
     diagnostics: "ДИАГНОСТИКА"
     install: "УСТАНОВКА"
     meetings_and_calls: "СОБРАНИЯ И ЗВОНКИ"
-    out_of_office: "НЕТ НА РАБОЧЕМ МЕСТЕ"
+    out_of_office: "НЕТ НА МЕСТЕ"
     people: "ЛЮДИ"
     ringtones: "МЕЛОДИИ ЗВОНКА"
     captions: "СУБТИТРЫ И РАСШИФРОВКИ"
@@ -185,7 +185,7 @@ settings:
     section_ics: ICS-ПОДПИСКИ
     section_home: ГЛАВНЫЙ КАЛЕНДАРЬ
     section_write: ТАКЖЕ ЗАПИСЫВАТЬ В
-    google_title: Google Calendar
+    google_title: Google Календарь
     google_client_status_title: OAuth-клиент
     google_client_status_own: Ваш клиент
     google_client_status_builtin: "Встроенный клиент либо TEAMS_GOOGLE_CLIENT_ID, если он задан"
@@ -284,8 +284,8 @@ settings:
     confirm_quit_in_call_detail_macos: "Спрашивает перед тем, как ⌘Q, «Выход» в строке меню или закрытие окна завершат активный звонок"
     ask_where_to_save: Всегда спрашивать, куда сохранять файлы
     ask_where_to_save_detail: Показывает диалог сохранения для каждого скачиваемого файла. Если выключено, файлы сохраняются в папку «Загрузки»
-    away_after: Показывать меня как «Отошел» через
-    away_after_detail: "Сколько времени без ввода с клавиатуры или мыши проходит до смены статуса на «Отошел». Вариант «Никогда» сохраняет статус «Доступен», пока приложение запущено, в том числе при заблокированном экране"
+    away_after: Показывать меня как «Нет на месте» через
+    away_after_detail: "Сколько времени без ввода с клавиатуры или мыши проходит до смены статуса на «Нет на месте». Вариант «Никогда» сохраняет статус «В сети», пока приложение запущено, в том числе при заблокированном экране"
     away_after_never: Никогда
     sign_in_browser: Браузер сеанса Teams
     sign_in_browser_detail: "Teams работает в отдельном профиле этого браузера, который скрывается после входа. Вариант «Автоматически» использует браузер по умолчанию, если он основан на Chromium или Firefox. Смена браузера перезапускает приложение."
@@ -324,12 +324,12 @@ settings:
     behavior_auto: Переводить все сообщения автоматически
     behavior_never: Никогда не переводить
     never_translate: Никогда не переводить сообщения на этих языках
-    out_of_office: Нет на рабочем месте
+    out_of_office: Нет на месте
     out_of_office_detail: Настройте автоматические ответы и сообщение об отсутствии на рабочем месте
     out_of_office_on: Автоматические ответы включены
     out_of_office_scheduled: "Запланировано: %{start} – %{end}"
     schedule: Расписание
-    spellcheck: Проверка орфографии
+    spellcheck: Проверка правописания
     spellcheck_detail: Подчеркивать слова с ошибками в поле ввода
     spellcheck_languages: Языки
     spellcheck_languages_detail: Отсутствующие в системе словари скачиваются с GitHub (wooorm/dictionaries)
@@ -351,10 +351,10 @@ settings:
     in_app_only_detail: "Карточки появляются в углу главного окна, без отдельных окон и уведомлений на рабочем столе. Видны только пока окно на экране"
     flash_taskbar: Мигать панелью задач при получении уведомлений
     flash_taskbar_detail: "При новых сообщениях, пока вы не откроете окно"
-    play_sounds: Проигрывать звуки вместе с уведомлениями
-    urgent_sounds: Проигрывать звуки для срочных уведомлений и уведомлений от приоритетных контактов
-    call_sounds: "Проигрывать звуки при входящих звонках, запросах на присоединение и уведомлениях о начале собрания"
-    busy_sounds: "Проигрывать звуки, когда у меня статус «Занят» или я на собрании"
+    play_sounds: Воспроизводить звуки при уведомлениях
+    urgent_sounds: Воспроизводить звуки для срочных уведомлений и уведомлений от приоритетных контактов
+    call_sounds: "Воспроизводить звуки при входящих звонках, запросах на присоединение и уведомлениях о начале собрания"
+    busy_sounds: "Воспроизводить звуки, когда у меня статус «Занят» или я на собрании"
     hide_in_calls: Скрывать уведомления во время звонков и собраний
     hide_in_calls_detail: Без всплывающих уведомлений о сообщениях, пока активен звонок
     position: Положение на экране
@@ -371,10 +371,10 @@ settings:
     meeting_chats: Уведомления чатов собраний
     likes_reactions: Отметки «Нравится» и реакции
     teams_channels: Команды и каналы
-    show_preview: Показывать предпросмотр сообщения
+    show_preview: Показывать предварительный просмотр сообщения
     channel_mentions: "@упоминания канала"
     everyone_mentions: "@упоминания всех в чате"
-    personal_mentions: "Персональные @упоминания"
+    personal_mentions: "Личные @упоминания"
     show_preview_detail: "Откл.: только «Новое сообщение»"
     team_mentions: "@упоминания команды"
   appearance:
@@ -421,8 +421,8 @@ settings:
     separate: "Раздельно"
     channel_newest_first: "Сначала новые действия"
     channel_oldest_first: "Сначала старые"
-    channel_posts: "Записи канала"
-    channel_posts_detail: "Порядок записей в ленте «Записи» канала"
+    channel_posts: "Публикации канала"
+    channel_posts_detail: "Порядок публикаций в ленте «Публикации» канала"
     density: Плотность сообщений
     read_receipts: Уведомления о прочтении
     status_icons: "Значки статуса сообщений"
@@ -431,7 +431,7 @@ settings:
     status_icons_ticks: "Галочки"
     message_actions: Показывать действия с сообщением при щелчке правой кнопкой
     meeting_section: "Показывать чаты собраний в отдельном разделе"
-    muted_section: Показывать элементы с отключенными уведомлениями в отдельном разделе
+    muted_section: Показывать чаты с отключенным звуком в отдельном разделе
     quick_mentions: "Сообщения, где вас упоминают"
     quick_drafts: "Сообщения, которые вы начали и не отправили"
     quick_saved: "Сообщения, которые вы сохранили на потом"
@@ -618,7 +618,7 @@ notify:
   badge_button: "Тест индикатора"
   badge_running: "Тест в течение четырех секунд..."
   badge_detail: "Показывает 1 в течение четырех секунд в поддерживаемых настольных системах. Непрочитанные сообщения останутся без изменений."
-  mark_read: Отметить как прочитанное
+  mark_read: Пометить как прочитанное
   reply: Ответить
   decline: Отклонить
   accept: Принять
@@ -754,8 +754,8 @@ calls:
     admit_all_failed: Не удалось допустить всех
     deny_failed: Не удалось отклонить этого человека
     remove_participant_failed: Не удалось удалить этого человека
-    mute_participant_failed: Не удалось выключить микрофон этому человеку
-    mute_all_failed: Не удалось выключить микрофоны всем
+    mute_participant_failed: Не удалось отключить звук этому участнику
+    mute_all_failed: Не удалось отключить звук у всех участников
     meeting_lock_failed: Не удалось изменить блокировку собрания
     change_role_failed: Не удалось изменить эту роль
     mic_setting_failed: Не удалось изменить этот параметр микрофона
@@ -763,8 +763,8 @@ calls:
     attendee_settings_failed: Не удалось изменить параметры участников
     invite_person_failed: Не удалось пригласить этого человека
     room_invite_failed: "Не удалось добавить %{room} к собранию"
-    spotlight_failed: Не удалось поместить этого человека в центр внимания
-    stop_spotlight_failed: Не удалось убрать человека из центра внимания
+    spotlight_failed: Не удалось закрепить видео этого участника
+    stop_spotlight_failed: Не удалось отменить закрепление
     no_chat: "С этим человеком пока нет чата"
     bad_meeting_id: "Введите идентификатор собрания из приглашения."
     consult_hung_up: "%{name} завершил(а) звонок"
@@ -800,15 +800,15 @@ calls:
     screen_n: "Экран %{n}"
     preview: "Предпросмотр"
     options: "Параметры демонстрации"
-    grid_view: "Вид сетки"
-    list_view: "Вид списка"
+    grid_view: "Представление сетки"
+    list_view: "Представление списка"
     minimize_preview: "Свернуть предпросмотр"
     expand_preview: "Развернуть предпросмотр"
   chrome:
     video_call: Видеозвонок
-    audio_call: Аудиозвонок
+    audio_call: Голосовой звонок
     call_options: Параметры звонка
-    meet_now: Собрание сейчас
+    meet_now: Начать собрание сейчас
     stop_sharing: Остановить демонстрацию
     raise_hand: Поднять руку
     lower_hand: Опустить руку
@@ -835,18 +835,18 @@ calls:
     optimize_motion: "Оптимизировать для воспроизведения видео"
     show_me_over_content: Показывать меня поверх содержимого
     camera_on_first: Сначала включите камеру
-    noise_suppression: Шумоподавление
-    music_mode: Музыкальный режим
+    noise_suppression: Подавление шума
+    music_mode: Режим музыки
     mic_level: Уровень микрофона
     push_to_talk: Микрофон включен — отпустите %{keys}, чтобы выключить микрофон
-    hand_raised: Рука поднята
+    hand_raised: Поднята рука
     hand_position: "Рука %{position}"
     reconnecting: Повторное подключение...
     microphone: Микрофон
     speaker: Динамик
-    return_main: Вернуться к основному собранию
-    breakout_room: Зал для групповой работы
-    on_hold: Удержание
+    return_main: Вернуться в главное собрание
+    breakout_room: Переговорная комната
+    on_hold: На удержании
     you_on_hold: "Вы на удержании"
     open_in_browser: Открыть в браузере
     recording_notice: Собрание записывается
@@ -891,7 +891,7 @@ calls:
     rooms_none: "Переговорные не найдены"
     room_audio_hint: "Ваше устройство подключится без звука: микрофон и динамики будут у переговорной"
   join_dialog:
-    title: Присоединиться с помощью идентификатора собрания
+    title: Присоединиться с использованием идентификатора собрания
     meeting_id: Идентификатор собрания
     passcode: Код доступа
     passcode_placeholder: Код доступа (если он есть в приглашении)
@@ -916,7 +916,7 @@ calls:
     room_available: "Свободна"
     room_unavailable: "Занята"
     you_unavailable: "Вы заняты"
-    rooms_series_hint: "Сведения о доступности относятся к первому собранию. Переговорная может отклонить серию без даты окончания."
+    rooms_series_hint: "Сведения о доступности относятся к первому собранию. Переговорная может отклонить ряд без даты окончания."
     rooms_not_booked: "Собрание создано, но его не сохранил ни один календарь Outlook, поэтому переговорные могут быть не забронированы. %{url}"
     optional_people: "Необязательные участники"
     add_optional: "Добавить необязательного участника"
@@ -933,7 +933,7 @@ calls:
     show_as_working_elsewhere: Работа в другом месте
     show_as_tentative: Под вопросом
     show_as_busy: Занято
-    show_as_out_of_office: Нет на рабочем месте
+    show_as_out_of_office: Нет на месте
     edit_title: Изменить собрание
     send_update: Отправить обновление
     err_read_only: "Собрания нельзя планировать в режиме только для чтения."
@@ -953,7 +953,7 @@ calls:
     partial_create: "Ссылка на собрание готова, но не удалось записать его в календари %{calendars}: %{url}"
     caldav_save_only: "Собрание сохранено, но этот календарь CalDAV не может отправлять приглашения: %{url}"
     invites_unsent: "Собрание сохранено, но приглашения не были отправлены: %{url}"
-    err_repeat_until: "Серия не может заканчиваться раньше ее первого собрания."
+    err_repeat_until: "Ряд не может заканчиваться раньше его первого собрания."
     scheduler: "Планировщик"
     time_zone: "Часовой пояс"
     back_to_form: "Назад"
@@ -1027,10 +1027,10 @@ calls:
     media_direct: "Медиа: прямое подключение к %{name}"
     media_mixer: "Медиа: через сервер мультимедиа Microsoft"
     ring_video: "Входящий видеозвонок"
-    ring_group_audio: "Входящий групповой аудиозвонок"
-    ring_audio: "Входящий аудиозвонок"
+    ring_group_audio: "Входящий групповой голосовой звонок"
+    ring_audio: "Входящий голосовой звонок"
     rr_role_recording: "Только организаторы собрания и выступающие могут управлять записью"
-    rr_role_transcription: "Только организаторы собрания и выступающие могут управлять расшифровкой"
+    rr_role_transcription: "Только организаторы собрания и выступающие могут управлять транскрибированием"
     rr_organizer_off: "Недоступно, так как организатор собрания отключил запись для этого собрания"
     rr_organizer_only: "Только организатор и соорганизатор собрания могут управлять записью для этого собрания"
     rr_starting: "Запуск..."
@@ -1041,16 +1041,16 @@ calls:
     rr_capability: "Недоступно в этом собрании"
     rec_start: "Начать запись"
     rec_audio_only: "Записать только звук"
-    rec_transcript_only: "Начать только расшифровку"
-    rec_confirm_both: "Остановить запись и расшифровку?"
+    rec_transcript_only: "Начать только транскрибирование"
+    rec_confirm_both: "Остановить запись и транскрибирование?"
     rec_confirm_recording: "Остановить запись?"
-    rec_confirm_transcription: "Остановить расшифровку?"
+    rec_confirm_transcription: "Остановить транскрибирование?"
     rec_stop: "Остановить запись"
-    rec_stop_transcription: "Остановить расшифровку"
+    rec_stop_transcription: "Остановить транскрибирование"
     rec_stop_both: "Остановить обе"
     chip_recording_audio: "Запись звука"
     chip_recording: "Запись"
-    chip_transcribing: "Расшифровка"
+    chip_transcribing: "Транскрибирование"
     end_removed_meeting: "Вы удалены из собрания"
     end_removed_call: "Вы удалены из звонка"
     end_dropped: "Звонок прерван"
@@ -1128,15 +1128,15 @@ calls:
     fullscreen_hint: "Нажмите Esc, чтобы выйти из полноэкранного режима"
     next_page: "Следующая страница"
     previous_page: "Предыдущая страница"
-    show_me: "Показать себя"
+    show_me: "Показать меня"
     show_without_video: "Показать участников без видео"
     without_video: "%{count} без видео"
   mini:
     back_to_call: "Вернуться к звонку"
     hide: "Скрыть"
   options:
-    attendee_camera: "Разрешить камеру для участников"
-    attendee_mic: "Разрешить микрофон для участников"
+    attendee_camera: "Разрешить участникам использовать камеру"
+    attendee_mic: "Разрешить участникам использовать микрофон"
     bypass_lobby: "Кто может обходить зал ожидания"
     chat: "Чат собрания"
     choice:
@@ -1157,40 +1157,40 @@ calls:
     title: "Параметры собрания"
   organizer:
     admit_all: "Допустить всех"
-    allow_camera: "Разрешить камеру"
-    allow_mic: "Разрешить микрофон"
-    captions_failed: "Не удалось запустить скрытые субтитры"
-    captions_off: "Отключить скрытые субтитры"
-    captions_on: "Включить скрытые субтитры"
-    captions_starting: "Запуск скрытых субтитров..."
-    disable_camera: "Отключить камеру"
+    allow_camera: "Разрешить использовать камеру"
+    allow_mic: "Разрешить использовать микрофон"
+    captions_failed: "Не удалось запустить автоматические субтитры"
+    captions_off: "Отключить автоматические субтитры"
+    captions_on: "Включить автоматические субтитры"
+    captions_starting: "Запуск автоматических субтитров..."
+    disable_camera: "Выключить камеру"
     disable_mic: "Отключить микрофон"
     fill_frame: "Заполнить кадр"
     fit_frame: "Вписать в кадр"
-    hide_for_me: "Скрыть у себя"
-    hold: "Удерживать"
+    hide_for_me: "Скрыть для меня"
+    hold: "Удержать"
     lobby_view: "Просмотреть"
     lobby_many: "Участников в зале ожидания: %{count}"
     lobby_one: "1 участник в зале ожидания"
     make_attendee: "Сделать участником"
     make_presenter: "Сделать выступающим"
     more: "Еще"
-    mute: "Выключить микрофон"
-    pin_for_me: "Закрепить у себя"
+    mute: "Отключить звук"
+    pin_for_me: "Закрепить для меня"
     remove_detail: "Этот участник покинет звонок и сможет вернуться, только если присоединится снова."
     remove_from_meeting: "Удалить из собрания..."
     remove_title: "Удалить %{name} из собрания?"
-    spotlight: "В центре внимания"
-    spotlight_all: "В центре внимания для всех"
-    stop_spotlight: "Убрать из центра внимания"
+    spotlight: "Закрепить видео"
+    spotlight_all: "Закрепить для всех"
+    stop_spotlight: "Отменить закрепление"
     transfer_menu: "Перевести..."
     turn_on_incoming_video: "Включить входящее видео"
     unpin: "Открепить"
     whiteboard: "Whiteboard"
   people:
     admit_all: "Допустить всех"
-    allow_attendee_camera: "Разрешить камеру для участников"
-    allow_attendee_mic: "Разрешить микрофон для участников"
+    allow_attendee_camera: "Разрешить участникам использовать камеру"
+    allow_attendee_mic: "Разрешить участникам использовать микрофон"
     close_list: "Закрыть список участников"
     disable_attendee_camera: "Отключить камеру для участников"
     disable_attendee_mic: "Отключить микрофон для участников"
@@ -1202,7 +1202,7 @@ calls:
     lower_all: "Опустить все руки"
     meeting_options_menu: "Параметры собрания..."
     more: "Еще"
-    mute_all: "Выключить микрофоны всем"
+    mute_all: "Отключить все микрофоны"
     people_count: "Участники (%{count})"
     ringing: "Идет звонок"
     show: "Показать участников"
@@ -1219,10 +1219,10 @@ calls:
     content: "Содержимое"
     expires_many: "Истекает через %{count} дн."
     expires_one: "Истекает через 1 день"
-    view: "Просмотреть итоги собрания"
+    view: "Просмотреть сводку"
   record:
     captions_settings: "Параметры субтитров"
-    label: "Запись и расшифровка"
+    label: "Запись и транскрибирование"
     position: "Положение"
     show_transcript: "Показать расшифровку"
     size: "Размер"
@@ -1246,7 +1246,7 @@ calls:
     title: "Расшифровка"
   view:
     chat_bubbles: "Пузырьки чата"
-    hide_me: "Скрыть себя"
+    hide_me: "Скрыть меня"
     hide_no_video: "Скрыть участников без видео"
     hide_timer: "Скрыть таймер собрания"
     layout: "Макет"
@@ -1257,7 +1257,7 @@ calendar:
     all_day: Весь день
     teams_meeting: Собрание Microsoft Teams
     google_meet: Google Meet
-    series: Серия
+    series: Ряд
     accepted: Принято
     declined: Отклонено
     tentative: Под вопросом
@@ -1267,8 +1267,8 @@ calendar:
     accept: Принять
     decline: Отклонить
     tentative_action: Под вопросом
-    this_occurrence: Это событие
-    entire_series: Вся серия
+    this_occurrence: Этот экземпляр
+    entire_series: Весь ряд
     join_link: Ссылка для присоединения
     tracking: Отслеживание
     rsvp: Ответ
@@ -1293,8 +1293,8 @@ calendar:
     canceled_prefix: "Отменено: "
     no_title: (Без названия)
     forward: Переслать
-    forward_occurrence: Переслать событие
-    forward_series: Переслать серию
+    forward_occurrence: Переслать экземпляр
+    forward_series: Переслать ряд
   view:
     title: Календарь
     today: Сегодня
@@ -1308,8 +1308,8 @@ calendar:
     next_day: Перейти к следующему дню
     next_week: Перейти к следующей неделе
     next_month: Перейти к следующему месяцу
-    join_with_id: Присоединиться по идентификатору
-    meet_now: Собрание сейчас
+    join_with_id: Присоединиться по ИД
+    meet_now: Быстрое собрание
     new_meeting: Новое собрание
     toggle_pane: Показать или скрыть список календарей
     loading: Загрузка...
@@ -1351,7 +1351,7 @@ calendar:
     outlook_no_access: Нет доступа
     show_all: Показать все
     show_fewer: Показать меньше
-    series: Серия
+    series: Ряд
   weekday:
     mon: Понедельник
     tue: Вторник
@@ -1388,7 +1388,7 @@ calendar:
     reminder: "Напоминание"
     reminder_off: "Не напоминать"
     propose_time: "Предложить другое время"
-    categorize: "Задать категорию"
+    categorize: "Классифицировать"
     clear_categories: "Очистить все категории"
     tentative_and_propose: "Отметить «Под вопросом» и предложить другое время"
     decline_and_propose: "Отклонить и предложить другое время"
@@ -1400,7 +1400,7 @@ calendar:
     week_before: "За 1 неделю до"
   forward:
     title: Переслать собрание
-    series_title: Переслать серию
+    series_title: Переслать ряд
     note_placeholder: Добавить примечание (необязательно)
     err_no_people: Добавьте хотя бы одного человека.
     err_read_only: "Режим только для чтения: собрание не переслано"
@@ -1539,7 +1539,7 @@ auth:
     continue: Продолжить
     checking: Проверка...
 shell:
-  settings_and_more: Параметры и многое другое
+  settings_and_more: Параметры и другое
   show_apps: Показать приложения
   search_hint: Поиск чатов, людей и каналов
   restart_to_update: Перезапустить для обновления
@@ -1548,13 +1548,13 @@ shell:
   opening_host: "Открытие %{host}..."
   opening_link: "Открытие ссылки..."
 status:
-  available: Доступен
+  available: В сети
   busy: Занят
   do_not_disturb: Не беспокоить
-  be_right_back: Вернусь вскоре
-  away: Отошел
+  be_right_back: Скоро вернусь
+  away: Нет на месте
   offline: Не в сети
-  appear_away: Показывать как «Отошел»
+  appear_away: Показывать как «Нет на месте»
   appear_offline: Показывать как «Не в сети»
   duration_30_minutes: 30 минут
   duration_1_hour: 1 час
@@ -1598,16 +1598,16 @@ status_menu:
   build: "Сборка %{build_id}"
 sidebar:
   syncing: "Синхронизация %{done} из %{total}"
-  pinned: Закрепленные
-  quick_views: Быстрые списки
+  pinned: Закреплено
+  quick_views: Выборки
   show_quick_view: "Показать"
   quick_view_always: "Показывать всегда"
   quick_view_unread: "Когда есть непрочитанные"
   quick_view_hide: "Скрыть"
   teams: Teams
   proposal_from: "Предложение от %{agent}"
-  show_message_previews: Показывать предпросмотр сообщений
-  mark_all_read: Отметить все как прочитанные
+  show_message_previews: Показывать предварительный просмотр сообщений
+  mark_all_read: Пометить все как прочитанные
   collapse_all: Свернуть все разделы
   hidden_teams: Скрытые команды
   see_all_channels: Показать все каналы
@@ -1621,7 +1621,7 @@ sidebar:
   not_sent: Не отправлено
   see_more: "Показать еще (%{count})"
   see_less: Показать меньше
-  new_section: Новый раздел
+  new_section: Создать раздел
   rename_section: Переименовать раздел
   move_up: Переместить вверх
   move_down: Переместить вниз
@@ -1635,7 +1635,7 @@ sidebar:
   delete_section: Удалить раздел
   delete_section_title: "Удалить раздел «%{name}»?"
   delete_section_detail: Чаты из него вернутся в раздел «Чаты».
-  new_channel: Новый канал
+  new_channel: Создать канал
   join_team: "Присоединиться к команде"
   new_message: Новое сообщение
   new_items: Новые элементы
@@ -1659,7 +1659,7 @@ sidebar:
     mentions: "@Упоминания"
     chats: Чаты
     meetings: Чаты собраний
-    muted: Без уведомлений
+    muted: Без звука
   quick_view:
     reminders: "Напоминания"
     reminders_empty: "Напоминаний нет. Выберите «Напомнить» в меню ... сообщения."
@@ -1681,7 +1681,7 @@ sidebar:
     file: "Отправлен файл"
     card: "Отправлена карточка"
     forward: "Переслано сообщение"
-    audio: "🎙 Аудиосообщение"
+    audio: "🎙 Голосовое сообщение"
     loop: "Компонент Loop"
     recording_started: "Запись начата"
     recording_stopped: "Запись остановлена"
@@ -1715,7 +1715,7 @@ shortcuts:
     composer: Сообщения и поле ввода
     calls: Звонки
   label:
-    accept_audio_call: "Принять аудиозвонок"
+    accept_audio_call: "Принять голосовой звонок"
     accept_video_call: "Принять видеозвонок"
     bold: "Полужирный"
     code: "Код"
@@ -1727,7 +1727,7 @@ shortcuts:
     filter_chat_list_by_chats_only: "Фильтровать список чатов: только чаты"
     filter_chat_list_by_meeting_chats_only: "Фильтровать список чатов: только чаты собраний"
     filter_chat_list_by_muted_chats_only: "Фильтровать список чатов: только чаты с отключенными уведомлениями"
-    mark_all_as_read: Отметить все как прочитанные
+    mark_all_as_read: Пометить все как прочитанные
     collapse_all_sections: Свернуть все разделы
     filter_chat_list_by_unread_chats_only: "Фильтровать список чатов: только непрочитанные"
     find_in_chat: "Найти в чате"
@@ -1782,9 +1782,9 @@ shortcuts:
     scroll_messages_to_the_top: "Прокрутить сообщения к началу"
     scroll_messages_to_the_bottom: "Прокрутить сообщения к концу"
     send_expanded_compose_box: "Отправить (развернутое поле ввода)"
-    set_presence_status_to_available: "Установить статус присутствия «Доступен»"
-    set_presence_status_to_away: "Установить статус присутствия «Отошел»"
-    set_presence_status_to_be_right_back: "Установить статус присутствия «Вернусь вскоре»"
+    set_presence_status_to_available: "Установить статус присутствия «В сети»"
+    set_presence_status_to_away: "Установить статус присутствия «Нет на месте»"
+    set_presence_status_to_be_right_back: "Установить статус присутствия «Скоро вернусь»"
     set_presence_status_to_busy: "Установить статус присутствия «Занят»"
     set_presence_status_to_do_not_disturb: "Установить статус присутствия «Не беспокоить»"
     settings: "Параметры"
@@ -1792,12 +1792,12 @@ shortcuts:
     show_channels: "Показать каналы"
     show_chats: "Показать чаты"
     start_a_video_call_in_this_chat: "Начать видеозвонок в этом чате"
-    start_an_audio_call_in_this_chat: "Начать аудиозвонок в этом чате"
+    start_an_audio_call_in_this_chat: "Начать голосовой звонок в этом чате"
     strikethrough: "Зачеркнутый"
     subscript: "Подстрочный"
     superscript: "Надстрочный"
     toggle_background_blur: "Включить или выключить размытие фона"
-    toggle_live_captions: "Включить или выключить скрытые субтитры"
+    toggle_live_captions: "Включить или выключить автоматические субтитры"
     turn_camera_on_or_off: "Включить или выключить камеру"
     underline: "Подчеркивание"
     zoom_in: "Увеличить масштаб"
@@ -1837,15 +1837,15 @@ regional:
     tw: Тайвань
     us: США
 text_viewer:
-  too_large: "Этот файл слишком большой для предпросмотра (более %{size})."
+  too_large: "Этот файл слишком большой для предварительного просмотра (более %{size})."
   download: Скачать
   open_in_browser: Открыть в браузере
-  cant_preview: Предпросмотр этого файла невозможен.
+  cant_preview: Предварительный просмотр этого файла невозможен.
   failed: "Не удалось загрузить файл: %{detail}"
-  preview: Предпросмотр
+  preview: Предварительный просмотр
   diagram_failed: Не удалось отобразить диаграмму
-  block_too_large: Этот блок слишком большой для предпросмотра.
-  over_limit: Превышен предел предпросмотра.
+  block_too_large: Этот блок слишком большой для предварительного просмотра.
+  over_limit: Превышен предел предварительного просмотра.
   external_image_blocked: Внешнее изображение заблокировано. Используйте изображение из того же клиента.
 video_viewer:
   open_externally: Открыть во внешнем приложении
@@ -1875,10 +1875,10 @@ translation:
   see_original: Показать оригинал
 conversation:
   tab:
-    posts: Записи
+    posts: Публикации
     shared: Общие
     chat: Чат
-    recap: Итоги собрания
+    recap: Сводка
   details:
     open_channel: Открыть сведения о канале
     close_channel: Закрыть сведения о канале
@@ -1886,13 +1886,13 @@ conversation:
     close_chat: Закрыть сведения о чате
     in_this_chat: В этом чате
     people: Люди
-    pinned: Закрепленные
+    pinned: Закреплено
     see_all: Показать все
-    see_all_pinned: Показать все закрепленные записи
+    see_all_pinned: Показать все закрепленные публикации
     see_all_shared: Показать все общие файлы
     see_all_people: Показать всех участников этого чата
     back: Назад
-    pinned_post: Закрепленная запись
+    pinned_post: Закрепленная публикация
   header:
     back_to_channel: Назад к каналу
     conversation: Беседа
@@ -1946,7 +1946,7 @@ conversation:
     link_copied: "Ссылка скопирована"
     load_message_failed: "Не удалось загрузить сообщение: %{error}"
     load_messages_failed: "Не удалось загрузить сообщения: %{error}"
-    load_post_failed: "Не удалось загрузить запись: %{error}"
+    load_post_failed: "Не удалось загрузить публикацию: %{error}"
     load_replies_failed: "Не удалось загрузить все ответы: %{error}"
     message_not_found: "Сообщение не найдено"
     chat_or_channel_not_found: "Не удалось найти чат или канал"
@@ -1967,7 +1967,7 @@ conversation:
     expiration_not_removed: "Не удалось убрать срок действия: %{reason}"
     refresh_failed: "Не удалось обновить: %{error}"
     schedule_failed: "Не удалось отложить: %{error}"
-    schedule_post_subject: "Пока нельзя отложить запись с темой"
+    schedule_post_subject: "Пока нельзя отложить публикацию с темой"
     scheduled_edit_lost: "Это отложенное сообщение уже нельзя изменить: ваш текст вернулся в поле ввода"
     seen: "Просмотрено"
     send_failed: "Не удалось отправить сообщение."
@@ -1984,7 +1984,7 @@ conversation:
   loading_older: "Загрузка предыдущих сообщений"
   loading_newer: "Загрузка новых сообщений"
   beginning: "Это начало беседы"
-  no_posts: "В этом канале пока нет записей"
+  no_posts: "В этом канале пока нет публикаций"
 proposal:
   send_and_allow: Отправить и разрешить на
   pill_unreact: "убрать %{emoji}"
@@ -2000,9 +2000,9 @@ proposal:
   minutes_ago: "%{count} мин назад"
   hours_ago: "%{count} ч назад"
   days_ago: "%{count} дн назад"
-  return_to_posts: Вернитесь к записям канала, чтобы изменить этот черновик.
+  return_to_posts: Вернитесь к публикациям канала, чтобы изменить этот черновик.
   composer_busy: Завершите или очистите текущий черновик, прежде чем изменять этот.
-  proposes_post: "%{agent} предлагает запись"
+  proposes_post: "%{agent} предлагает публикацию"
   proposes_reply: "%{agent} предлагает ответ"
   outdated: "Ответ %{agent} устарел — вы уже ответили в %{time}"
   could_not_send: "Не удалось отправить — %{reason}"
@@ -2034,7 +2034,7 @@ composer:
     select_all: Выделить все
   attach:
     attach_failed: "Не удалось вложить %{name}."
-    button: "Вложить файл"
+    button: "Прикрепить файл"
     cloud_files: "Вложить файлы из облака"
     failed: "Не удалось загрузить файлы."
     loading: "Загрузка..."
@@ -2163,7 +2163,7 @@ composer:
     adjust_enthusiastic: "С энтузиазмом"
     adjust_longer: "Длиннее"
     adjust_professional: "Профессионально"
-    button: "Писать через Copilot"
+    button: "Написать с помощью Copilot"
     custom: "Свой вариант"
     custom_placeholder: "Опишите, как изменить текст, например: сделать его дружелюбнее"
     disclaimer: "Содержимое, созданное ИИ, может быть неточным"
@@ -2190,23 +2190,23 @@ composer:
     custom: "Другое..."
     send: "Отложить отправку"
   slash:
-    desc_available: "Установить статус «Доступен»"
-    desc_away: "Установить статус «Отошел»"
-    desc_brb: "Установить статус «Вернусь вскоре»"
+    desc_available: "Установить статус «В сети»"
+    desc_away: "Установить статус «Нет на месте»"
+    desc_brb: "Установить статус «Скоро вернусь»"
     desc_busy: "Установить статус «Занят»"
     desc_dnd: "Установить статус «Не беспокоить»"
     desc_goto: "Перейти прямо к чату или каналу"
-    desc_leavechat: "Покинуть чат"
-    desc_mute: "Отключить уведомления чата"
+    desc_leavechat: "Выйти из чата"
+    desc_mute: "Отключить звук чата"
     desc_offline: "Установить статус «Не в сети»"
     desc_reset: "Сбросить статус присутствия"
     desc_schedulemessage: "Отложить сообщение"
     desc_settings: "Открыть «Параметры»"
     desc_shortcuts: "Открыть сочетания клавиш"
-    desc_unmute: "Включить уведомления чата"
-    done_available: "Ваш статус — «Доступен»."
-    done_away: "Ваш статус — «Отошел»."
-    done_brb: "Ваш статус — «Вернусь вскоре»."
+    desc_unmute: "Включить звук чата"
+    done_available: "Ваш статус — «В сети»."
+    done_away: "Ваш статус — «Нет на месте»."
+    done_brb: "Ваш статус — «Скоро вернусь»."
     done_busy: "Ваш статус — «Занят»."
     done_dnd: "Ваш статус — «Не беспокоить»."
     done_offline: "Ваш статус — «Не в сети»."
@@ -2337,15 +2337,15 @@ state:
       sent_file: "Отправлен файл"
       sent_image: "Отправлено изображение"
       sent_card: "Отправлена карточка"
-      unavailable: "Предпросмотр недоступен"
+      unavailable: "Предварительный просмотр недоступен"
       deleted: "Это сообщение было удалено."
       forwarded: "Переслано сообщение"
       meeting: "Собрание Teams"
       reply_with_quote: "Ответ с цитатой"
-    recap_ready: "Итоги собрания готовы"
-    recap_ready_subject: "Итоги готовы: %{subject}"
+    recap_ready: "Сводка собрания готова"
+    recap_ready_subject: "Сводка готова: %{subject}"
   absence:
-    out_of_office: "%{name} отсутствует на рабочем месте и может не ответить"
+    out_of_office: "%{name} сейчас не на месте и может не ответить"
   action_failed: "Не удалось выполнить «%{label}»: %{reason}"
   cancelled: "отменено"
   read_only:
@@ -2355,13 +2355,13 @@ state:
     sections: "Режим только для чтения: разделы не изменены"
     chat_not_created: "Режим только для чтения: чат не создан"
   label:
-    mark_unread: "Отметить как непрочитанное"
-    mute: "Отключить уведомления"
-    unmute: "Включить уведомления"
+    mark_unread: "Пометить как непрочитанное"
+    mute: "Отключить звук"
+    unmute: "Включить звук"
     change_notifications: "Изменить уведомления"
     hide: "Скрыть"
     undo: "Отменить"
-    leave_chat: "Покинуть чат"
+    leave_chat: "Выйти из чата"
     remove_from_chat: "Удалить из чата"
     add_people: "Добавить людей"
     remove_history: "Удалить историю чата"
@@ -2437,7 +2437,7 @@ state:
     title_recording_started: "Запись начата"
     title_recording_stopped: "Запись остановлена"
     title_recording_ready: "Запись готова"
-    title_transcript_started: "Расшифровка начата"
+    title_transcript_started: "Транскрибирование запущено"
     title_colon: "%{title}:"
     title_period: "%{title}."
     duration_hours: "%{n} ч"
@@ -2471,15 +2471,15 @@ state:
     turn_off_failed: "Не удалось отключить уведомления"
   presence:
     last_seen: "Последний раз в сети %{time}"
-    notify_when_available: "Уведомить, когда статус станет «Доступен»"
+    notify_when_available: "Уведомить, когда статус станет «В сети»"
     manage_notifications: "Управление уведомлениями о статусе"
-    notifications_description: "Следите за статусом человека и получайте уведомления, когда он станет «Доступен» или «Не в сети»."
+    notifications_description: "Следите за статусом человека и получайте уведомления, когда он появится в сети или выйдет из сети."
     turn_off: "Отключить"
-    now_available: "Теперь доступен"
+    now_available: "Теперь в сети"
     now_offline: "Теперь не в сети"
     following: "Теперь вы отслеживаете присутствие %{name}"
     unfollowing: "Вы больше не отслеживаете присутствие %{name}"
-    out_of_office: "Нет на рабочем месте"
+    out_of_office: "Нет на месте"
     in_call: "На звонке"
     in_meeting: "На собрании"
     presenting: "Демонстрация"
@@ -2514,7 +2514,7 @@ state:
     delete: "Удалить канал"
     add: "Добавить канал"
     manage_team: "Управление командой"
-    leave_team: "Покинуть команду"
+    leave_team: "Выйти из команды"
     copy_failed: "Не удалось скопировать ссылку: %{reason}"
     open_web_failed: "Не удалось открыть Teams в Интернете: %{reason}"
     copied_to_clipboard: "Скопировано в буфер обмена"
@@ -2529,10 +2529,10 @@ state:
     pin_post_body: "Сообщение будет закреплено для всех, кто просматривает канал."
     unpin_post_title: "Открепить это сообщение?"
     unpin_post_body: "Сообщение будет откреплено для всех, кто просматривает канал."
-    post_pinned: "Запись закреплена"
-    post_unpinned: "Запись откреплена"
-    post_pin_failed: "Не удалось закрепить запись."
-    post_unpin_failed: "Не удалось открепить запись."
+    post_pinned: "Публикация закреплена"
+    post_unpinned: "Публикация откреплена"
+    post_pin_failed: "Не удалось закрепить публикацию."
+    post_unpin_failed: "Не удалось открепить публикацию."
     title_fallback: "Канал"
   team_admin:
     create_failed: "Не удалось создать канал."
@@ -2542,11 +2542,11 @@ state:
     name_length: "Имя канала может содержать до 50 символов."
     delete_failed: "Не удалось удалить канал %{name}. Попробуйте удалить его снова."
     deleted: "Удалено: %{name}"
-    leave_failed: "Не удалось покинуть команду"
-    leave_last_owner: "Вы последний владелец команды %{team}. Чтобы покинуть команду, нужен хотя бы еще один владелец."
+    leave_failed: "Не удалось выйти из команды"
+    leave_last_owner: "Вы последний владелец команды %{team}. Чтобы выйти из команды, нужен хотя бы еще один владелец."
   filters:
-    more: "Больше фильтров"
-    fewer: "Меньше фильтров"
+    more: "Дополнительные фильтры"
+    fewer: "Скрыть дополнительные фильтры"
   profile:
     email_copied: "Адрес электронной почты скопирован"
     no_chat_yet: "С этим человеком пока нет чата"
@@ -2640,7 +2640,7 @@ activity:
   asked_join_meeting: "%{actor} попросил(а) вас присоединиться к собранию"
   chat_with: "Чат с %{names}"
   made_owner: "%{actor} назначил(а) вас владельцем %{team}"
-  mark_read: "Отметить как прочитанное"
+  mark_read: "Пометить как прочитанное"
   mentioned_channel: "%{names} упомянули канал"
   mentioned_everyone: "%{names} упомянули «Все»"
   mentioned_name: "%{names} упомянули %{target}"
@@ -2653,7 +2653,7 @@ activity:
   reaction_to: "%{glyphs} в ответ на: %{preview}"
   replied: "%{names} ответили"
   replied_to_message: "%{names} ответили на сообщение"
-  replied_to_post: "%{names} ответили на вашу запись"
+  replied_to_post: "%{names} ответили на вашу публикацию"
   voicemail_from: "Голосовая почта от %{actor}"
 add_people:
   all_history: "Включить всю историю чата"
@@ -2705,7 +2705,7 @@ channel_dialog:
   delete_private: "Удалить канал %{channel}? Все файлы и беседы будут удалены."
   delete_standard: "Удалить канал %{channel}? Все беседы будут удалены."
   delete_title: "Удалить канал"
-  leave_title: "Покинуть команду «%{team}»?"
+  leave_title: "Выйти из команды «%{team}»?"
   leave_no: "Нет"
   leave_yes: "Да"
   description: "Описание"
@@ -2721,27 +2721,27 @@ chat_menu:
   desktop_off: "Не получать уведомления на рабочем столе"
   desktop_preference: "Задать настройку уведомлений на рабочем столе"
   hide: "Скрыть"
-  leave: "Покинуть чат..."
+  leave: "Выйти из чата..."
   leave_many: "Остальные участники увидят, что вы покинули чат. Вернуться можно, только если кто-то добавит вас."
   leave_n: "Остальные участники (%{count}) увидят, что вы покинули чат. Вернуться можно, только если кто-то добавит вас."
   leave_one: "Другой участник увидит, что вы покинули чат. Вернуться можно, только если кто-то добавит вас."
-  leave_title: "Покинуть «%{title}»?"
+  leave_title: "Выйти из «%{title}»?"
   let_agents_write: Разрешить агенту писать здесь
   let_agents_write_hint: Без проверки, срок —
   until_end_of_day: до конца дня
   stop_agents_writing: "Запретить (до %{time})"
   manage_notifications: "Управление уведомлениями"
-  mark_read: "Отметить как прочитанное"
-  mark_unread: "Отметить как непрочитанное"
+  mark_read: "Пометить как прочитанное"
+  mark_unread: "Пометить как непрочитанное"
   move_failed: "Не удалось изменить раздел."
   move_to_section: "Переместить в раздел"
-  mute: "Отключить уведомления"
+  mute: "Отключить звук"
   notification_mode: "Режим уведомлений чата"
   remove_from_section: "Удалить из раздела"
   remove_history: "Удалить историю чата"
   remove_history_text: "Чат будет удален из вашего списка и поиска. Это коснется только вас."
   remove_history_title: "Удалить историю чата?"
-  unmute: "Включить уведомления"
+  unmute: "Включить звук"
 chat_pop_out:
   new_window: "Открыть в новом окне"
   new_window_thread: "Открыть беседу в новом окне"
@@ -2809,7 +2809,7 @@ message_menu:
   copy_blocked: "Ваша организация или организатор не разрешает копировать здесь"
   edit: "Изменить"
   manage_actions: "Управление действиями..."
-  mark_unread: "Отметить как непрочитанное"
+  mark_unread: "Пометить как непрочитанное"
   pin: "Закрепить для всех"
   refresh_card: "Обновить карточку"
   reply: "Ответить"
@@ -2838,7 +2838,7 @@ new_chat:
   searching: "Поиск..."
   starting_hint: "Введите первое сообщение ниже."
   starting_title: "Вы начинаете новую беседу"
-  suggested: "Предлагаемые"
+  suggested: "Рекомендуемые"
   to_placeholder: "Введите имя или адрес электронной почты"
   to_label: "Кому:"
 notice_toast:
@@ -2848,7 +2848,7 @@ post_card:
   post: "Опубликовать"
   post_in_channel: "Опубликовать в канале"
 profile_card:
-  audio_call_with: "Начать аудиозвонок с %{name}"
+  audio_call_with: "Начать голосовой звонок с %{name}"
   contact: "Контакт"
   copy_email: "Копировать адрес почты"
   direct_reports: "Прямых подчиненных: %{count}"
@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Не скрывать панель"
   unpin: "Открепить панель"
 shared_tab:
+  sort: "Сортировка"
+  sort_type: "Тип"
+  filter_folder: "Фильтр этой папки"
+  filter_loaded: "Фильтр загруженных общих элементов"
+  refresh: "Обновить папку"
+  sort_ascending: "По возрастанию"
+  sort_descending: "По убыванию"
   change_running: "Другое изменение ещё выполняется, повторите чуть позже"
   rename: "Переименовать"
   delete_title: "Удалить «%{name}»?"
@@ -2963,10 +2970,10 @@ switcher:
   unknown_sender: "Неизвестный"
 join_team:
   loading: "Загрузка команд..."
-  discover: "Обзор"
+  discover: "Для вас"
   search: "Поиск команд"
   search_results: "Результаты поиска"
-  teams_for_you: "Команды для вас"
+  teams_for_you: "Teams для вас"
   with_code: "Присоединиться к команде по коду"
   enter_code: "Введите код"
   code_failed: "Не удалось присоединиться к этой команде с этим кодом. Проверьте код или попробуйте другой."
@@ -3170,9 +3177,9 @@ errors:
     parse: "неожиданный ответ: %{error}"
     launch: "не удалось запустить: %{error}"
 out_of_office:
-  title: Нет на рабочем месте
+  title: Нет на месте
   turn_on: Включить автоматические ответы
-  intro: "Настройте сообщение, чтобы уведомить других, что вы в отпуске или не можете отвечать. Ваш статус «Нет на рабочем месте» также будет синхронизироваться с календарем Outlook."
+  intro: "Настройте сообщение, чтобы уведомить других, что вы в отпуске или не можете отвечать. Ваш статус «Нет на месте» также будет синхронизироваться с календарем Outlook."
   message_label: "Сообщение об отсутствии на рабочем месте"
   message_info: "Ваше сообщение будет отображаться, когда люди свяжутся с вами в Teams или откроют ваш профиль. Оно также будет отправляться как автоматический ответ в Outlook."
   message_placeholder: Введите здесь сообщение об отсутствии

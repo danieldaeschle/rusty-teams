@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  sort: "Sortieren"
+  sort_type: "Typ"
+  filter_folder: "Diesen Ordner filtern"
+  filter_loaded: "Geladene geteilte Elemente filtern"
+  refresh: "Ordner aktualisieren"
+  sort_ascending: "Aufsteigend"
+  sort_descending: "Absteigend"
   change_running: "Eine andere Änderung läuft noch, versuchen Sie es gleich erneut"
   rename: "Umbenennen"
   delete_title: "«%{name}» löschen?"

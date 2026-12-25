@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
+  sort: "정렬"
+  sort_type: "유형"
+  filter_folder: "이 폴더 필터링"
+  filter_loaded: "로드된 공유 항목 필터링"
+  refresh: "폴더 새로 고침"
+  sort_ascending: "오름차순"
+  sort_descending: "내림차순"
   change_running: "다른 변경 작업이 아직 진행 중입니다. 잠시 후 다시 시도하세요"
   rename: "이름 바꾸기"
   delete_title: "\"%{name}\"을(를) 삭제할까요?"

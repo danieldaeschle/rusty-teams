@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  sort: "فرز"
+  sort_type: "النوع"
+  filter_folder: "تصفية هذا المجلد"
+  filter_loaded: "تصفية العناصر المشتركة المحملة"
+  refresh: "تحديث المجلد"
+  sort_ascending: "تصاعدي"
+  sort_descending: "تنازلي"
   change_running: "تغيير آخر قيد التنفيذ، حاول مرة أخرى بعد لحظات"
   rename: "إعادة تسمية"
   delete_title: "هل تريد حذف \"%{name}\"؟"

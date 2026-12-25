@@ -95,6 +95,7 @@ fn recent_row((file, owner): (CloudFile, Option<String>)) -> Option<DriveEntry> 
         download_url: None,
         parent_item_id: None,
         e_tag: None,
+        folder_color: None,
     })
 }
 
@@ -115,6 +116,7 @@ fn demo_rows() -> Vec<DriveEntry> {
             download_url: None,
             parent_item_id: None,
             e_tag: None,
+            folder_color: None,
         })
         .collect()
 }

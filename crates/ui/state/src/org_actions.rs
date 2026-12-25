@@ -155,8 +155,8 @@ impl AppState {
         let Some(org) = self.orgs.list.iter().find(|org| org.id == tenant_id) else {
             return;
         };
-        // Only Linux and macOS open the guest org's own sign-in before leaving it.
-        let key = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        // Linux, macOS, and Windows open the guest org's own sign-in before leaving it.
+        let key = if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             "notice.refused_org"
         } else {
             "notice.refused_org_no_sign_in"

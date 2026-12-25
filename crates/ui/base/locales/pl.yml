@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  sort: "Sortuj"
+  sort_type: "Typ"
+  filter_folder: "Filtruj ten folder"
+  filter_loaded: "Filtruj załadowane udostępnione elementy"
+  refresh: "Odśwież folder"
+  sort_ascending: "Rosnąco"
+  sort_descending: "Malejąco"
   change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
   rename: "Zmień nazwę"
   delete_title: "Usunąć „%{name}”?"
