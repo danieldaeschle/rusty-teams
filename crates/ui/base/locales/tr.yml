@@ -270,6 +270,8 @@ settings:
     ics_name_placeholder: Tatiller
   general:
     auto_start: Teams'i otomatik başlat
+    os_sso: "Windows hesabıyla oturum aç"
+    os_sso_detail: "Kapalı: Microsoft hangi hesabın kullanılacağını sorar. Bir sonraki oturum açmada geçerlidir"
     open_in_background: Uygulamayı arka planda aç
     reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
@@ -424,6 +426,7 @@ settings:
     quick_mentions: "Birinin sizden bahsettiği iletiler"
     quick_drafts: "Başlayıp göndermediğiniz iletiler"
     quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
+    quick_reminders: "Anımsatılmasını istediğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -577,7 +580,7 @@ sign_out:
   in_call: Hâlâ bir aramadasınız. Oturumu kapatmak aramayı sonlandırır.
   other_account: "%{typed} olarak oturum açınca önce %{signed_in} hesabının bu cihazdaki oturumu kapatılır."
   demo: Demo modunda oturum kapatılamaz.
-  custom_session: Uygulama --database veya --endpoint ile çalışırken oturum kapatılamaz.
+  custom_session: Uygulama --database, --endpoint veya --chrome-approval ile çalışırken oturum kapatılamaz.
   incomplete: Oturum kapatma tamamlanmadı. Yeniden denemek için uygulamayı yeniden başlatın.
   given_up: Oturum kapatma tamamlanmadı. Kalanları kaldırmak için yeniden oturumu kapatın.
 quit:
@@ -1508,6 +1511,7 @@ auth:
     cannot_reach: Teams'e ulaşılamıyor, yeniden deneniyor
     personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
   banner:
+    other_account: "Tarayıcıda bu uygulamadakinden farklı bir hesapla oturum açılmış. O hesaba dönene kadar hiçbir şey eşitlenmez."
     connecting: Bağlanılıyor...
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
@@ -1646,6 +1650,8 @@ sidebar:
     meetings: Toplantı sohbetleri
     muted: Sessize alınanlar
   quick_view:
+    reminders: "Anımsatıcılar"
+    reminders_empty: "Anımsatıcı yok. Bir iletinin ... menüsünde Bana hatırlat'ı kullanın."
     mentions: Bahsetmeler
     drafts: Taslaklar
     saved: Kaydedilenler
@@ -1947,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Salt okunur mod: hiçbir şey gönderilmedi"
     read_only_reaction: "Salt okunur mod: tepki gönderilmedi"
     recording_not_deleted: "Kayıt silinmedi: %{reason}"
+    expiration_not_removed: "Süre sonu kaldırılamadı: %{reason}"
     refresh_failed: "Yenilenemedi: %{error}"
     schedule_failed: "Zamanlanamadı: %{error}"
     schedule_post_subject: Konusu olan bir gönderi henüz zamanlanamıyor
@@ -2163,7 +2170,6 @@ composer:
     blocked_blank: Henüz zamanlanacak bir şey yok
     blocked_editing: Düzenlerken zamanlanamaz
     blocked_files: Resim veya dosya içeren iletiler henüz zamanlanamıyor
-    blocked_mentions: Bahsetme içeren iletiler henüz zamanlanamıyor
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
@@ -2292,6 +2298,13 @@ base:
   taskbar:
     unread_chats: Okunmamış sohbetler
 state:
+  reminder:
+    now: "Şimdi"
+    later_today: "Bugün daha sonra"
+    tomorrow: "Yarın"
+    next_week: "Gelecek hafta"
+    toast_subtitle: "Anımsatıcı"
+    toast_hidden: "Bir ileti için anımsatıcınız var"
   activity:
     filter:
       all: Tümü
@@ -2777,8 +2790,12 @@ members:
   view_and_add: Katılımcıları görüntüle ve ekle
 message_menu:
   read_by: "%{total} kişiden %{count} kişi okudu"
+  edit_reminder: "Anımsatıcıyı düzenle"
+  remind_me: "Bana hatırlat"
+  remove_reminder: "Anımsatıcıyı kaldır"
   agents: Agent'lar
   copy_text: Metni kopyala
+  copy_blocked: "Kuruluşunuz veya toplantıyı düzenleyen burada kopyalamaya izin vermiyor"
   edit: Düzenle
   manage_actions: Eylemleri yönet...
   mark_unread: Okunmadı olarak işaretle
@@ -2790,6 +2807,7 @@ message_menu:
   unpin: Sabitlemeyi kaldır
   unsave: Bu iletiyi kaydetmeyi kaldır
 message_row:
+  reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
   forwarded: İletildi
   new: Yeni
@@ -2832,6 +2850,8 @@ profile_card:
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} ile görüntülü arama başlat"
 quick_view:
+  complete: "Tamamla"
+  reminder_due: "Zamanı geldi"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
   saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."
@@ -2846,6 +2866,7 @@ reactions:
   search_emoji: Emoji ara
   skin_tone_text: Bir ten rengi seçin. Seçimden sonra tepkiler ve emojiler bu ten rengiyle görünür.
 recap:
+  remove_expiration: "Süre sonunu kaldır"
   attendance: Katılım
   audio_only: Yalnızca ses
   download_docx: .docx indir

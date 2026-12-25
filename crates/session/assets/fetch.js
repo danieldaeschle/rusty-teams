@@ -1,4 +1,4 @@
-(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant}) => {
+(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant, expectedUser}) => {
   const fresh = (expires) => expires > Date.now() + marginMs;
   const normalize = (value) => value.toLowerCase().replace(/\/\/+(?=[^/]*$)/, '/');
   const covers = (value, name) => value === name || value === name + '.all';
@@ -51,12 +51,20 @@
       opened++;
     }
   }
-  const ownAccount = (entry) => !activeHome || entry.homeAccountId === activeHome;
+  const isExpected = (home) => home.split('.')[0].toLowerCase() === expectedUser.toLowerCase();
+  const ownAccount = (entry) => activeHome
+    ? entry.homeAccountId === activeHome
+    : !expectedUser || isExpected(entry.homeAccountId || '');
+  // The home account is also in the entries of a guest tenant, so this holds there as well.
+  const homes = activeHome ? [activeHome] : entries.map((entry) => entry.homeAccountId).filter(Boolean);
+  const otherAccount = Boolean(expectedUser) && homes.length > 0 && !homes.some(isExpected);
   const homeTenant = (entry) => (entry.homeAccountId || '').split('.')[1];
   // Without a tenant the account's home tenant; a guest tenant is reached with the same account's refresh token.
   const inTenant = (entry) => tenant ? entry.realm === tenant : (!entry.realm || entry.realm === homeTenant(entry));
   const cache = (window.__rustyTeamsTokens = window.__rustyTeamsTokens || {});
   const acquire = async (resource, scope) => {
+    // Keep in step with OTHER_ACCOUNT in src/error.rs.
+    if (otherAccount) return {token: null, refreshError: 'other_account: the browser is signed in with another account'};
     const base = resource.replace(/\/+$/, '');
     const wanted = (base + '/' + scope).toLowerCase();
     const short = scope.toLowerCase();

@@ -82,7 +82,7 @@ pub(crate) fn translated(messages: &[chatsvc::TranslateRequest]) -> Vec<chatsvc:
         })
         .collect()
 }
-pub(crate) type ScheduledCall = (String, String, DateTime<Utc>, String);
+pub(crate) type ScheduledCall = (String, String, serde_json::Value, DateTime<Utc>, String);
 /// A chat picture as sent: chat id, JPEG.
 pub(crate) type SentPicture = (String, Vec<u8>);
 #[derive(Default)]
@@ -90,6 +90,7 @@ pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
     pub(crate) fetchable_chats: Mutex<Vec<Chat>>,
     pub(crate) single_chat_calls: Mutex<usize>,
+    pub(crate) copy_blocked: Mutex<bool>,
     /// Lookup status to answer for a chat id before the fetchable list, such as a generic 403.
     pub(crate) chat_failures: Mutex<HashMap<String, u16>>,
     /// When set, an older chat-list page waits until this is notified.
@@ -368,6 +369,10 @@ impl Remote for Handle {
         let offset = parts.next().unwrap().parse().unwrap();
         let top = parts.next().unwrap().parse().unwrap();
         Ok(self.chats_from(offset, top))
+    }
+
+    async fn chat_copy_blocked(&self, _: &str) -> Result<bool> {
+        Ok(*self.copy_blocked.lock().unwrap())
     }
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
@@ -1462,12 +1467,14 @@ impl Remote for Handle {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<chatsvc::ScheduledDraft> {
         self.scheduled.lock().unwrap().push((
             inner_thread_id.to_owned(),
             html.to_owned(),
+            properties.clone(),
             send_at,
             display_name.to_owned(),
         ));
@@ -1480,6 +1487,7 @@ impl Remote for Handle {
             inner_thread_id: inner_thread_id.to_owned(),
             send_at,
             html: html.to_owned(),
+            properties: properties.clone(),
             delivery_state: None,
         })
     }

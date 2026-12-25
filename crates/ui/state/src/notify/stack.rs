@@ -209,6 +209,8 @@ pub struct ToastModel {
     pub fade: Fade,
     pub agent: Option<AgentToast>,
     pub status_change: bool,
+    /// A local message reminder that came due: no reply, never bundled with new messages.
+    pub reminder: bool,
     pub urgent: bool,
     /// Set for a message of an org the window does not show; clicking switches to that org.
     pub org: Option<app_base::orgs::Org>,
@@ -252,6 +254,7 @@ impl ToastModel {
     pub fn takes_new_messages(&self) -> bool {
         self.agent.is_none()
             && !self.status_change
+            && !self.reminder
             && !self.watched()
             && self.answering.is_none()
             && !self.dismissed
@@ -358,6 +361,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent: incoming.is_urgent(),
             org: None,
             source: None,
@@ -401,6 +405,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: Some(agent),
             status_change: false,
+            reminder: false,
             urgent: false,
             org: None,
             source: None,
@@ -441,6 +446,42 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: true,
+            reminder: false,
+            urgent: false,
+            org: None,
+            source: None,
+        });
+        self.next_id
+    }
+
+    /// A message whose local reminder came due, shown like the message it points at.
+    pub fn push_reminder(&mut self, incoming: &Incoming, now: Instant) -> u64 {
+        self.next_id += 1;
+        let queued = self.toasts.len() >= MAX_VISIBLE;
+        self.add(ToastModel {
+            answering: None,
+            message_at: None,
+            id: self.next_id,
+            conversation_id: incoming.conversation_id.clone(),
+            message_id: incoming.message_id.clone(),
+            kind: incoming.kind.clone(),
+            chat_title: incoming.chat_title.clone(),
+            sender_id: incoming.sender_id.clone(),
+            sender_name: incoming.sender_name.clone(),
+            preview: incoming.preview.clone(),
+            mentions_me: false,
+            count: 1,
+            timer: ToastTimer::new(now, true),
+            reply: ReplyState::Closed,
+            reply_text: String::new(),
+            hovered: false,
+            time: String::new(),
+            queued,
+            dismissed: false,
+            fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
+            agent: None,
+            status_change: false,
+            reminder: true,
             urgent: false,
             org: None,
             source: None,
@@ -483,6 +524,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent: false,
             org: Some(message.org.clone()),
             source: None,
@@ -910,6 +952,18 @@ mod tests {
         stack.push(&incoming("b", false), now);
         assert_eq!(stack.remove_conversation("a"), vec![id]);
         assert_eq!(stack.visible().len(), 1);
+    }
+
+    #[test]
+    fn a_reminder_stands_alone_and_new_messages_get_their_own_toast() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let reminder = stack.push_reminder(&incoming("a", false), now);
+        let message = stack.push(&incoming("a", false), now);
+        assert!(!message.bundled);
+        assert_ne!(message.id, reminder);
+        let shown = stack.get(reminder).unwrap();
+        assert!(shown.reminder && shown.count == 1);
     }
 
     fn agent_toast() -> AgentToast {

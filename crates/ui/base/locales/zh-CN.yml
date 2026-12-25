@@ -270,6 +270,8 @@ settings:
     ics_name_placeholder: "节假日"
   general:
     auto_start: 自动启动 Teams
+    os_sso: "使用 Windows 帐户登录"
+    os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
@@ -424,6 +426,7 @@ settings:
     quick_mentions: "有人提及你的消息"
     quick_drafts: "已开始但未发送的消息"
     quick_saved: "你保存以便稍后查看的消息"
+    quick_reminders: "你设置了提醒的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -577,7 +580,7 @@ sign_out:
   in_call: "你仍在通话中。注销会挂断通话。"
   other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
-  custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
   given_up: "注销未完成。请再次注销以清除剩余数据。"
 quit:
@@ -1508,6 +1511,7 @@ auth:
     cannot_reach: "无法连接到 Teams，正在重试"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
+    other_account: "浏览器登录的帐户与此应用不同。切换回原帐户之前不会同步任何内容。"
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
@@ -1646,6 +1650,8 @@ sidebar:
     meetings: 会议聊天
     muted: 已静音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "没有提醒。请在消息的 ... 菜单中使用“提醒我”。"
     mentions: 提及
     drafts: 草稿
     saved: 已保存
@@ -1947,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "当前为只读模式，未发送任何内容"
     read_only_reaction: "当前为只读模式，未发送表情回应"
     recording_not_deleted: "未删除录制内容：%{reason}"
+    expiration_not_removed: "无法删除过期时间：%{reason}"
     refresh_failed: "无法刷新：%{error}"
     schedule_failed: "无法设置定时发送：%{error}"
     schedule_post_subject: "暂不支持定时发送带主题的帖子"
@@ -2163,7 +2170,6 @@ composer:
     blocked_blank: "尚无可定时发送的内容"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_files: "暂不支持定时发送包含图片或文件的消息"
-    blocked_mentions: "暂不支持定时发送包含提及的消息"
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
@@ -2292,6 +2298,13 @@ base:
   taskbar:
     unread_chats: "未读聊天"
 state:
+  reminder:
+    now: "现在"
+    later_today: "今天稍后"
+    tomorrow: "明天"
+    next_week: "下周"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一条消息提醒"
   activity:
     filter:
       all: "全部"
@@ -2777,8 +2790,12 @@ members:
   view_and_add: "查看和添加参与者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
+  edit_reminder: "编辑提醒"
+  remind_me: "提醒我"
+  remove_reminder: "删除提醒"
   agents: "智能体"
   copy_text: "复制文本"
+  copy_blocked: "你的组织或会议组织者不允许在此处复制"
   edit: "编辑"
   manage_actions: "管理操作…"
   mark_unread: "标记为未读"
@@ -2790,6 +2807,7 @@ message_menu:
   unpin: "取消固定"
   unsave: "取消保存此消息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已编辑"
   forwarded: "已转发"
   new: "新消息"
@@ -2832,6 +2850,8 @@ profile_card:
   unknown_person: "未知人员"
   video_call_with: "向 %{name} 发起视频通话"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
   unknown_author: "未知"
   unsave: "取消保存"
   saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"
@@ -2846,6 +2866,7 @@ reactions:
   search_emoji: "搜索表情符号"
   skin_tone_text: "选择肤色。选定后，表情回应和表情符号将使用该肤色。"
 recap:
+  remove_expiration: "删除过期时间"
   attendance: "出席情况"
   audio_only: "仅音频"
   download_docx: "下载 .docx"

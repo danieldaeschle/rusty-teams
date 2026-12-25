@@ -172,7 +172,7 @@ impl ConversationView {
             ..RecapState::default()
         };
         if !self.is_meeting_chat(cx) {
-            return;
+            return self.load_expiry_of_calls(cx);
         }
         let Some(conversation_id) = self.conversation_id() else {
             return;
@@ -251,6 +251,28 @@ impl ConversationView {
             .ok();
         })
         .detach();
+    }
+
+    /// Outside a meeting chat there is no list of occurrences: the recordings of its calls are read
+    /// from the cached messages.
+    fn load_expiry_of_calls(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let app = self.app.read(cx);
+        let personal = app.mode.context == state::account_context::TeamsContext::Personal;
+        if app.mode.demo || personal {
+            return;
+        }
+        self.recap.expiry_days = expiry_days(&cached_expiry(app, &conversation_id), Utc::now());
+        let recordings = app.store.saved_recordings(&conversation_id, None);
+        let occurrences: Vec<Occurrence> = recordings
+            .unwrap_or_default()
+            .into_iter()
+            .take(EXPIRY_OCCURRENCES)
+            .map(occurrence_of_call)
+            .collect();
+        self.load_expiry(&occurrences, cx);
     }
 
     /// The chat's recording lines and recap cards say when a recording expires; the value comes
@@ -561,6 +583,7 @@ impl ConversationView {
             }
             RecapCommand::Download(download) => self.pick_save_target(download, cx),
             RecapCommand::AskDelete => self.confirm_delete(window, cx),
+            RecapCommand::KeepForever => self.remove_expiration(cx),
         }
     }
 
@@ -616,6 +639,71 @@ impl ConversationView {
                 .ok();
         })
         .detach();
+    }
+
+    fn remove_expiration(&mut self, cx: &mut Context<Self>) {
+        let (Some(occurrence), Some(details)) = (
+            self.selected_occurrence(),
+            self.recap.details.ready().cloned(),
+        ) else {
+            return;
+        };
+        let state = self.app.read(cx);
+        if state.mode.demo {
+            return self.finish_remove_expiration(&occurrence, Ok(()), cx);
+        }
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let receiver = runtime::spawn(async move {
+            Recap::new(engine.remote().session())
+                .remove_expiration(&details)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = match receiver.await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(short_error(&error)),
+                Err(error) => Err(short_error(&error)),
+            };
+            this.update(cx, |this, cx| {
+                this.finish_remove_expiration(&occurrence, outcome, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_remove_expiration(
+        &mut self,
+        occurrence: &Occurrence,
+        outcome: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(reason) = outcome {
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.notice.expiration_not_removed",
+                &[("reason", &reason)],
+            ));
+            cx.notify();
+            return;
+        }
+        if self.selected_occurrence().as_ref() == Some(occurrence)
+            && let Load::Ready(details) = &mut self.recap.details
+        {
+            details.expires_at = None;
+        }
+        self.recap.expiry_days.remove(&occurrence.message_id);
+        if let Some(conversation_id) = self.conversation_id() {
+            let state = self.app.read(cx);
+            let mut cached = cached_expiry(state, &conversation_id);
+            cached.remove(&occurrence.message_id);
+            if let Ok(json) = serde_json::to_string(&cached) {
+                let key = format!("{EXPIRY_CACHE_PREFIX}{conversation_id}");
+                state.store.set_meta(&key, &json).ok();
+            }
+        }
+        self.rebuild(false, cx);
     }
 
     fn finish_delete(
@@ -798,6 +886,18 @@ fn cached_expiry(state: &AppState, conversation_id: &str) -> HashMap<String, Dat
         .flatten()
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
+}
+
+fn occurrence_of_call(recording: store::SavedRecording) -> Occurrence {
+    Occurrence {
+        message_id: recording.message_id,
+        started_at: Some(recording.created_at),
+        recording_url: recording.url,
+        recording_name: recording.name,
+        duration_seconds: recording.duration_seconds,
+        organizer_id: None,
+        audio_only: false,
+    }
 }
 
 fn expiry_days(

@@ -270,6 +270,8 @@ settings:
     ics_name_placeholder: "Feriados"
   general:
     auto_start: Iniciar o Teams automaticamente
+    os_sso: "Entrar com a conta do Windows"
+    os_sso_detail: "Desativado: a Microsoft pergunta qual conta usar. Vale a partir do próximo login"
     open_in_background: Abrir aplicativo em segundo plano
     reopen_last_view: "Continuar de onde parou"
     reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat. Vale apenas para esta organização"
@@ -424,6 +426,7 @@ settings:
     quick_mentions: "Mensagens em que alguém menciona você"
     quick_drafts: "Mensagens iniciadas e não enviadas"
     quick_saved: "Mensagens salvas para depois"
+    quick_reminders: "Mensagens sobre as quais você pediu um lembrete"
     enter_to: "Ao escrever uma mensagem, pressionar Enter para"
     markdown: Formatar mensagens usando Markdown
     markdown_detail: "Use a linguagem Markdown para definir a estrutura e a aparência das mensagens. Sua formatação será aplicada quando você enviar a mensagem. Quando isso estiver ativado, o menu de opções de formatação não ficará visível."
@@ -577,7 +580,7 @@ sign_out:
   in_call: "Você ainda está em uma chamada. Sair encerrará a chamada."
   other_account: "Ao entrar como %{typed}, %{signed_in} será desconectado deste dispositivo primeiro."
   demo: "Sair não está disponível no modo de demonstração."
-  custom_session: "Sair não está disponível quando o app é executado com --database ou --endpoint."
+  custom_session: "Sair não está disponível quando o app é executado com --database, --endpoint ou --chrome-approval."
   incomplete: "A saída não foi concluída. Reinicie o app para tentar novamente."
   given_up: "A saída não foi concluída. Saia novamente para remover o que restou."
 quit:
@@ -1508,6 +1511,7 @@ auth:
     cannot_reach: "Não foi possível conectar ao Teams, tentando novamente"
     personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
   banner:
+    other_account: "O navegador está conectado com uma conta diferente da deste app. Nada é sincronizado até você voltar para ela."
     connecting: Conectando...
     reconnecting: Reconectando...
     offline: Algo deu errado ao conectar ao Teams. Reconecte para continuar a conversa.
@@ -1646,6 +1650,8 @@ sidebar:
     meetings: Chats de reunião
     muted: Silenciado
   quick_view:
+    reminders: "Lembretes"
+    reminders_empty: "Nenhum lembrete. Use Lembrar-me no menu ... de uma mensagem."
     mentions: Menções
     drafts: Rascunhos
     saved: Salvos
@@ -1947,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Modo somente leitura: nada foi enviado"
     read_only_reaction: "Modo somente leitura: reação não enviada"
     recording_not_deleted: "Gravação não excluída: %{reason}"
+    expiration_not_removed: "Não foi possível remover a expiração: %{reason}"
     refresh_failed: "Não foi possível atualizar: %{error}"
     schedule_failed: "Não foi possível agendar: %{error}"
     schedule_post_subject: "Ainda não é possível agendar uma postagem com assunto"
@@ -2163,7 +2170,6 @@ composer:
     blocked_blank: "Nada para agendar ainda"
     blocked_editing: "Não é possível agendar durante a edição"
     blocked_files: "Ainda não é possível agendar mensagens com imagens ou arquivos"
-    blocked_mentions: "Ainda não é possível agendar mensagens com menções"
     blocked_new_chat: "Ainda não disponível em um novo chat"
     blocked_notes: "Não disponível nas suas anotações"
     blocked_read_only: "Modo somente leitura"
@@ -2292,6 +2298,13 @@ base:
   taskbar:
     unread_chats: "Chats não lidos"
 state:
+  reminder:
+    now: "Agora"
+    later_today: "Mais tarde hoje"
+    tomorrow: "Amanhã"
+    next_week: "Próxima semana"
+    toast_subtitle: "Lembrete"
+    toast_hidden: "Você tem um lembrete de uma mensagem"
   activity:
     filter:
       all: "Tudo"
@@ -2776,9 +2789,13 @@ members:
   remove_title: "Remover %{name} da conversa?"
   view_and_add: "Exibir e adicionar participantes"
 message_menu:
+  edit_reminder: "Editar lembrete"
+  remind_me: "Lembrar-me"
+  remove_reminder: "Remover lembrete"
   read_by: "Lido por %{count} de %{total}"
   agents: "Agentes"
   copy_text: "Copiar texto"
+  copy_blocked: "Sua organização ou o organizador não permite copiar aqui"
   edit: "Editar"
   manage_actions: "Gerenciar ações..."
   mark_unread: "Marcar como não lida"
@@ -2790,6 +2807,7 @@ message_menu:
   unpin: "Desafixar"
   unsave: "Remover esta mensagem dos salvos"
 message_row:
+  reminder_due: "Lembrete: %{time}"
   edited: "Editada"
   forwarded: "Encaminhada"
   new: "Novo"
@@ -2832,6 +2850,8 @@ profile_card:
   unknown_person: "Pessoa desconhecida"
   video_call_with: "Iniciar uma chamada de vídeo com %{name}"
 quick_view:
+  complete: "Concluir"
+  reminder_due: "Vencido"
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
@@ -2846,6 +2866,7 @@ reactions:
   search_emoji: "Pesquisar emojis"
   skin_tone_text: "Escolha um tom de pele. Após a seleção, as reações e os emojis aparecerão com esse tom de pele."
 recap:
+  remove_expiration: "Remover expiração"
   attendance: "Presença"
   audio_only: "Somente áudio"
   download_docx: "Baixar .docx"

@@ -78,10 +78,11 @@ const SECTION_ICON_SIZE: f32 = 20.;
 const QUICK_VIEWS_SECTION_ID: &str = "quick-views";
 const QUICK_ROW_HEIGHT: f32 = 32.;
 const QUICK_ICON_SIZE: f32 = 18.;
-const QUICK_VIEWS: [(QuickView, &str); 3] = [
+const QUICK_VIEWS: [(QuickView, &str); 4] = [
     (QuickView::Mentions, "alternate_email"),
     (QuickView::Drafts, "edit_note"),
     (QuickView::Saved, "bookmark"),
+    (QuickView::Reminders, "alarm"),
 ];
 
 fn quick_view_button_id(view: QuickView) -> SharedString {
@@ -731,6 +732,7 @@ impl SidebarView {
                     | AppEvent::LocalPreviews
                     | AppEvent::StoredDrafts
                     | AppEvent::Saved
+                    | AppEvent::Reminders
                     | AppEvent::Pins(_)
                     | AppEvent::Refresh
             ) || updates_section_icons(event, &state.read(cx).directory)
@@ -1298,6 +1300,8 @@ impl SidebarView {
         let open_view = state.quick_view;
         let views: Vec<_> = QUICK_VIEWS
             .into_iter()
+            // Teams lists Reminders only once there is one.
+            .filter(|(view, _)| *view != QuickView::Reminders || !state.reminders.is_empty())
             .filter(|(view, _)| {
                 let unread = *view == QuickView::Mentions && unread_mention;
                 let open = open_view == Some(*view);
@@ -1392,6 +1396,10 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let menu_state = self.state.clone();
+        let due = match view {
+            QuickView::Reminders => (self.state.read(cx).reminders).due_count(chrono::Utc::now()),
+            _ => 0,
+        };
         h_flex()
             .id(quick_view_button_id(view))
             .debug_selector(move || quick_view_selector(view))
@@ -1408,10 +1416,12 @@ impl SidebarView {
             .child(symbol(glyph, QUICK_ICON_SIZE, theme::text_soft()))
             .child(
                 div()
+                    .flex_1()
                     .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(view.title()),
             )
+            .when(due > 0, |row| row.child(count_badge(due as u32, false)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.state
                     .update(cx, |state, cx| state.open_quick_view(view, cx));
@@ -3129,7 +3139,12 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), QUICK_VIEWS.len());
-        for view in [QuickView::Mentions, QuickView::Drafts, QuickView::Saved] {
+        for view in [
+            QuickView::Mentions,
+            QuickView::Drafts,
+            QuickView::Saved,
+            QuickView::Reminders,
+        ] {
             assert!(ids.contains(&quick_view_button_id(view).to_string()));
             assert_eq!(quick_view_selector(view), format!("quick-view/{view:?}"));
         }

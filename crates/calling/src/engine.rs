@@ -155,6 +155,7 @@ pub struct IncomingRing {
     pub ring_id: u64,
     pub caller: Caller,
     pub thread_id: Option<String>,
+    pub message_id: Option<String>,
     pub video: bool,
     pub is_group: bool,
     pub subject: Option<String>,
@@ -916,10 +917,13 @@ async fn ring_task(
     {
         timeline.record("ringing progress failed", error.to_string());
     }
+    let (thread_id, message_id) =
+        incoming_group_chat(attached.conversation.as_ref(), &notification);
     inner.emit(EngineEvent::Incoming(IncomingRing {
         ring_id,
         caller: notification.caller.clone(),
-        thread_id: notification.thread_id.clone(),
+        thread_id,
+        message_id,
         video: notification.video,
         is_group: notification.is_multi_party,
         subject: notification.subject.clone(),
@@ -939,6 +943,22 @@ async fn ring_task(
         RING_TIMEOUT + RING_TASK_GRACE,
     )
     .await;
+}
+
+fn incoming_group_chat(
+    conversation: Option<&crate::signaling::Conversation>,
+    notification: &CallNotification,
+) -> (Option<String>, Option<String>) {
+    let notification_thread = notification
+        .thread_id
+        .as_deref()
+        .filter(|thread| notification.is_multi_party || thread.trim() != notification.caller.mri);
+    crate::signaling::merge_group_chat(
+        conversation.and_then(|conversation| conversation.chat_thread.as_deref()),
+        conversation.and_then(|conversation| conversation.chat_message_id.as_deref()),
+        notification_thread,
+        notification.message_id.as_deref(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1217,6 +1237,7 @@ mod tests {
             is_multi_party: false,
             subject: None,
             thread_id: None,
+            message_id: None,
             video: false,
         }
     }
@@ -1467,5 +1488,72 @@ mod tests {
             weak.upgrade().is_none(),
             "Inner should be dropped once the timed-out ring task exits"
         );
+    }
+
+    #[test]
+    fn group_chat_merge_keeps_thread_and_message_paired() {
+        use crate::signaling::merge_group_chat;
+        // Attach answer supplies a separate meeting chat: must not inherit the push's channel post id.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:meeting_sep@thread.v2"),
+                None,
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (Some("19:meeting_sep@thread.v2".into()), None)
+        );
+        // Same channel thread in attach and push: falls back to push messageId when attach lacks one.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:channel@thread.tacv2"),
+                Some("0"),
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735100000000".into()),
+            )
+        );
+        // Attach conversation carries both threadId and messageId.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:channel@thread.tacv2"),
+                Some("1735200000000"),
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735200000000".into()),
+            )
+        );
+        // Missing attach conversation falls back to push thread + message (rejecting zero/whitespace).
+        assert_eq!(
+            merge_group_chat(
+                None,
+                None,
+                Some(" 19:channel@thread.tacv2 "),
+                Some(" 1735100000000 "),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735100000000".into()),
+            )
+        );
+        assert_eq!(
+            merge_group_chat(None, None, Some("19:channel@thread.tacv2"), Some("0")),
+            (Some("19:channel@thread.tacv2".into()), None)
+        );
+        assert_eq!(
+            merge_group_chat(None, None, None, Some("1735100000000")),
+            (None, None)
+        );
+
+        // One-to-one ring whose push repeats caller MRI as threadId must not emit caller MRI.
+        let mut direct_ring = dummy_notification();
+        direct_ring.thread_id = Some(direct_ring.caller.mri.clone());
+        assert_eq!(incoming_group_chat(None, &direct_ring), (None, None));
     }
 }

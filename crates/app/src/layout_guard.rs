@@ -324,10 +324,9 @@ pub(crate) mod frames {
     const CALLS_SPEED_DIAL: &str = "shell/islands/main/calls-speed-dial";
     const PREJOIN_TAGS: &[&str] = &[
         "shell/islands/main/prejoin",
-        "shell/islands/main/prejoin/preview",
-        "shell/islands/main/prejoin/controls",
-        "shell/islands/main/prejoin/devices",
-        "shell/islands/main/prejoin/audio",
+        "shell/islands/main/prejoin/body",
+        "shell/islands/main/prejoin/body/preview",
+        "shell/islands/main/prejoin/body/controls",
         "shell/islands/main/prejoin/actions",
     ];
     const PREJOIN_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_guard%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";

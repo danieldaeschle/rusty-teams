@@ -270,6 +270,8 @@ settings:
     ics_name_placeholder: Festività
   general:
     auto_start: Avvia automaticamente Teams
+    os_sso: "Accedi con l'account Windows"
+    os_sso_detail: "Disattivato: Microsoft chiede quale account usare. Vale dal prossimo accesso"
     open_in_background: "Apri l'applicazione in background"
     reopen_last_view: Riprendi da dove avevi lasciato
     reopen_last_view_detail: "Apre l'ultima chat, l'ultimo canale o l'ultima visualizzazione all'avvio dell'app. Se disattivato, l'app si apre su Chat. Vale solo per questa organizzazione"
@@ -424,6 +426,7 @@ settings:
     quick_mentions: "Messaggi in cui qualcuno ti menziona"
     quick_drafts: "Messaggi iniziati e non inviati"
     quick_saved: "Messaggi salvati per dopo"
+    quick_reminders: "Messaggi per cui hai chiesto un promemoria"
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
     markdown: Formatta i messaggi con Markdown
     markdown_detail: "Usa il linguaggio Markdown per definire la struttura e l'aspetto dei messaggi. La formattazione verrà applicata dopo l'invio del messaggio. Quando questa opzione è attiva, il menu delle opzioni di formattazione non è visibile."
@@ -577,7 +580,7 @@ sign_out:
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
   other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
-  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
+  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database, --endpoint o --chrome-approval."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."
   given_up: La disconnessione non è stata completata. Disconnettiti di nuovo per rimuovere ciò che resta.
 quit:
@@ -1508,6 +1511,7 @@ auth:
     cannot_reach: "Impossibile raggiungere Teams, nuovo tentativo in corso"
     personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
   banner:
+    other_account: "Il browser ha eseguito l'accesso con un account diverso da quello di questa app. Non viene sincronizzato nulla finché non torni a quello."
     connecting: Connessione in corso...
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.
@@ -1646,6 +1650,8 @@ sidebar:
     meetings: Chat delle riunioni
     muted: Disattivate
   quick_view:
+    reminders: "Promemoria"
+    reminders_empty: "Nessun promemoria. Usa Ricordamelo nel menu ... di un messaggio."
     mentions: Menzioni
     drafts: Bozze
     saved: Salvati
@@ -1947,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Modalità di sola lettura: non è stato inviato nulla"
     read_only_reaction: "Modalità di sola lettura: reazione non inviata"
     recording_not_deleted: "Registrazione non eliminata: %{reason}"
+    expiration_not_removed: "Impossibile rimuovere la scadenza: %{reason}"
     refresh_failed: "Impossibile aggiornare: %{error}"
     schedule_failed: "Impossibile pianificare: %{error}"
     schedule_post_subject: Non è ancora possibile pianificare un post con un oggetto
@@ -2163,7 +2170,6 @@ composer:
     blocked_blank: Ancora nulla da pianificare
     blocked_editing: Impossibile pianificare durante la modifica
     blocked_files: Non è ancora possibile pianificare messaggi con immagini o file
-    blocked_mentions: Non è ancora possibile pianificare messaggi con menzioni
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
@@ -2292,6 +2298,13 @@ base:
   taskbar:
     unread_chats: Chat non lette
 state:
+  reminder:
+    now: "Ora"
+    later_today: "Più tardi oggi"
+    tomorrow: "Domani"
+    next_week: "Settimana prossima"
+    toast_subtitle: "Promemoria"
+    toast_hidden: "Hai un promemoria per un messaggio"
   activity:
     filter:
       all: Tutto
@@ -2777,8 +2790,12 @@ members:
   view_and_add: Visualizza e aggiungi partecipanti
 message_menu:
   read_by: "Letto da %{count} su %{total}"
+  edit_reminder: "Modifica promemoria"
+  remind_me: "Ricordamelo"
+  remove_reminder: "Rimuovi promemoria"
   agents: Agenti
   copy_text: Copia testo
+  copy_blocked: "La copia non è consentita qui dall'organizzazione o dall'organizzatore"
   edit: Modifica
   manage_actions: Gestisci azioni...
   mark_unread: Segna come non letto
@@ -2790,6 +2807,7 @@ message_menu:
   unpin: Non fissare più
   unsave: Rimuovi dai salvati
 message_row:
+  reminder_due: "Promemoria: %{time}"
   edited: Modificato
   forwarded: Inoltrato
   new: Nuovo
@@ -2832,6 +2850,8 @@ profile_card:
   unknown_person: Persona sconosciuta
   video_call_with: "Avvia una videochiamata con %{name}"
 quick_view:
+  complete: "Completa"
+  reminder_due: "Scaduto"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
@@ -2846,6 +2866,7 @@ reactions:
   search_emoji: Cerca emoji
   skin_tone_text: "Scegli una tonalità della pelle. Dopo la selezione, le reazioni e le emoji appariranno con questa tonalità."
 recap:
+  remove_expiration: "Rimuovi scadenza"
   attendance: Partecipazione
   audio_only: Solo audio
   download_docx: Scarica .docx

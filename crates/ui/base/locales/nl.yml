@@ -344,7 +344,7 @@ sign_out:
   in_call: "Je bent nog in een gesprek. Als je je afmeldt, wordt het gesprek beëindigd."
   other_account: "Als je je aanmeldt als %{typed}, wordt %{signed_in} eerst afgemeld op dit apparaat."
   demo: "Afmelden is niet beschikbaar in de demomodus."
-  custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database of --endpoint."
+  custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database, --endpoint of --chrome-approval."
   incomplete: "Afmelden is niet voltooid. Start de app opnieuw om het nog eens te proberen."
   given_up: "Afmelden is niet voltooid. Meld je opnieuw af om te verwijderen wat er nog over is."
 quit:

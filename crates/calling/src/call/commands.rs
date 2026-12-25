@@ -1418,6 +1418,10 @@ pub(super) async fn on_command(
                     &s.links,
                 )
                 .await;
+            if result.is_err() {
+                let mris = callees.into_iter().map(|callee| callee.mri).collect();
+                control.send(CallUpdate::InviteFailed(mris));
+            }
             report_organizer_result(
                 result,
                 "invite",

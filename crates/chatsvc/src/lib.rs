@@ -16,6 +16,7 @@ pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
+mod copy_restriction;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
@@ -33,6 +34,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
@@ -99,6 +101,7 @@ pub use chat_settings::{
     NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };
 pub use conversations::{ConversationState, Conversations};
+pub use copy_restriction::copy_blocked;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
@@ -128,6 +131,7 @@ pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
     TopicProblem, topic_problem,
 };
+pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
     ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,

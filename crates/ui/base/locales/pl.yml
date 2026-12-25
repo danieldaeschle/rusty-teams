@@ -270,6 +270,8 @@ settings:
     ics_name_placeholder: "Święta"
   general:
     auto_start: Automatycznie uruchamiaj Teams
+    os_sso: "Loguj się kontem systemu Windows"
+    os_sso_detail: "Wyłączone: Microsoft pyta, którego konta użyć. Dotyczy następnego logowania"
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
     reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
@@ -424,6 +426,7 @@ settings:
     quick_mentions: "Wiadomości, w których ktoś o Tobie wspomina"
     quick_drafts: "Wiadomości rozpoczęte i niewysłane"
     quick_saved: "Wiadomości zapisane na później"
+    quick_reminders: "Wiadomości, o których chcesz pamiętać"
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
     markdown_detail: "Używaj języka Markdown do określania struktury i wyglądu wiadomości. Formatowanie zostanie zastosowane po wysłaniu wiadomości. Gdy ta opcja jest włączona, menu opcji formatowania nie jest widoczne."
@@ -577,7 +580,7 @@ sign_out:
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
   other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
-  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
+  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database, --endpoint lub --chrome-approval."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."
   given_up: "Wylogowanie nie zostało dokończone. Wyloguj się ponownie, aby usunąć to, co zostało."
 quit:
@@ -1508,6 +1511,7 @@ auth:
     cannot_reach: "Nie można połączyć się z Teams, ponawianie"
     personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
   banner:
+    other_account: "Przeglądarka jest zalogowana na inne konto niż ta aplikacja. Nic nie zostanie zsynchronizowane, dopóki nie wrócisz do właściwego konta."
     connecting: Łączenie...
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
@@ -1646,6 +1650,8 @@ sidebar:
     meetings: Czaty spotkań
     muted: Wyciszone
   quick_view:
+    reminders: "Przypomnienia"
+    reminders_empty: "Brak przypomnień. Użyj Przypomnij mi w menu ... wiadomości."
     mentions: Wzmianki
     drafts: Wersje robocze
     saved: Zapisane
@@ -1947,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Tryb tylko do odczytu: nic nie zostało wysłane"
     read_only_reaction: "Tryb tylko do odczytu: reakcja nie została wysłana"
     recording_not_deleted: "Nie usunięto nagrania: %{reason}"
+    expiration_not_removed: "Nie można usunąć wygaśnięcia: %{reason}"
     refresh_failed: "Nie udało się odświeżyć: %{error}"
     schedule_failed: "Nie udało się zaplanować: %{error}"
     schedule_post_subject: "Nie można jeszcze zaplanować wpisu z tematem"
@@ -2163,7 +2170,6 @@ composer:
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_editing: "Nie można planować podczas edycji"
     blocked_files: "Nie można jeszcze planować wiadomości z obrazami lub plikami"
-    blocked_mentions: "Nie można jeszcze planować wiadomości ze wzmiankami"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
@@ -2292,6 +2298,13 @@ base:
   taskbar:
     unread_chats: "Nieprzeczytane czaty"
 state:
+  reminder:
+    now: "Teraz"
+    later_today: "Później dzisiaj"
+    tomorrow: "Jutro"
+    next_week: "W przyszłym tygodniu"
+    toast_subtitle: "Przypomnienie"
+    toast_hidden: "Masz przypomnienie o wiadomości"
   activity:
     filter:
       all: "Wszystko"
@@ -2777,8 +2790,12 @@ members:
   view_and_add: "Wyświetl i dodaj uczestników"
 message_menu:
   read_by: "Przeczytane przez %{count} z %{total}"
+  edit_reminder: "Edytuj przypomnienie"
+  remind_me: "Przypomnij mi"
+  remove_reminder: "Usuń przypomnienie"
   agents: "Agenci"
   copy_text: "Kopiuj tekst"
+  copy_blocked: "Twoja organizacja lub organizator nie zezwala tutaj na kopiowanie"
   edit: "Edytuj"
   manage_actions: "Zarządzaj akcjami..."
   mark_unread: "Oznacz jako nieprzeczytane"
@@ -2790,6 +2807,7 @@ message_menu:
   unpin: "Odepnij"
   unsave: "Usuń tę wiadomość z zapisanych"
 message_row:
+  reminder_due: "Przypomnienie: %{time}"
   edited: "Edytowano"
   forwarded: "Przesłano dalej"
   new: "Nowe"
@@ -2832,6 +2850,8 @@ profile_card:
   unknown_person: "Nieznana osoba"
   video_call_with: "Rozpocznij połączenie wideo z: %{name}"
 quick_view:
+  complete: "Zakończ"
+  reminder_due: "Termin"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
@@ -2846,6 +2866,7 @@ reactions:
   search_emoji: "Szukaj emoji"
   skin_tone_text: "Wybierz odcień skóry. Po wybraniu reakcje i emoji będą wyświetlane w tym odcieniu."
 recap:
+  remove_expiration: "Usuń wygaśnięcie"
   attendance: "Obecność"
   audio_only: "Tylko dźwięk"
   download_docx: "Pobierz .docx"

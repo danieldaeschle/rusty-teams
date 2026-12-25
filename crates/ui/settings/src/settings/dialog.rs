@@ -1,4 +1,5 @@
 use app_ui_kit::settings_controls::PAGE_PADDING;
+use app_ui_kit::settings_search;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -66,6 +67,9 @@ pub fn available(section: SettingsSection, agents_available: bool) -> SettingsSe
         section
     }
 }
+
+/// Room above the first hit of the search.
+const HIT_MARGIN: f32 = 48.;
 
 pub struct SettingsDialog {
     app: Entity<AppState>,
@@ -204,8 +208,31 @@ impl SettingsDialog {
         cx.notify();
     }
 
+    /// Brings the first setting that matches the search into view, once the page is drawn.
+    fn scroll_to_first_hit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        settings_search::forget_first_hit();
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |dialog, _, cx| {
+                let Some(top) = settings_search::first_hit() else {
+                    return;
+                };
+                let page = dialog.body_scroll.bounds();
+                let mut offset = dialog.body_scroll.offset();
+                let below = top - page.top() - px(HIT_MARGIN);
+                offset.y = (offset.y - below)
+                    .max(-dialog.body_scroll.max_offset().y)
+                    .min(px(0.));
+                dialog.body_scroll.set_offset(offset);
+                cx.notify();
+            });
+        });
+    }
+
     fn follow_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().to_string();
+        if !query.trim().is_empty() {
+            self.scroll_to_first_hit(window, cx);
+        }
         if !matches(self.section, &query) {
             let agents_available = crate::agents::runs_handle(cx).is_some();
             if let Some(section) = first_match(&query, agents_available) {
@@ -331,12 +358,19 @@ impl SettingsDialog {
     }
 }
 
+impl Drop for SettingsDialog {
+    fn drop(&mut self) {
+        settings_search::set_query("");
+    }
+}
+
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let metrics = metrics(f32::from(viewport.width), f32::from(viewport.height));
         let dialog = cx.entity();
         let query = self.search.read(cx).value().to_string();
+        settings_search::set_query(&query);
         let nav = render_nav(
             self.section,
             crate::agents::runs_handle(cx).is_some(),

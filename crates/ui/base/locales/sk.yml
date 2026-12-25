@@ -270,6 +270,8 @@ settings:
     ics_name_placeholder: "Sviatky"
   general:
     auto_start: Automaticky spúšťať Teams
+    os_sso: "Prihlásiť sa kontom systému Windows"
+    os_sso_detail: "Vypnuté: Microsoft sa opýta, ktoré konto použiť. Platí od ďalšieho prihlásenia"
     open_in_background: Otvoriť aplikáciu na pozadí
     reopen_last_view: "Znovu otvoriť tam, kde ste skončili"
     reopen_last_view_detail: "Pri spustení aplikácie otvorí posledný chat, kanál alebo zobrazenie. Pri vypnutí sa otvorí Chat. Platí iba pre túto organizáciu."
@@ -424,6 +426,7 @@ settings:
     quick_mentions: "Správy, v ktorých vás niekto spomína"
     quick_drafts: "Správy, ktoré ste začali a neodoslali"
     quick_saved: "Správy, ktoré ste si uložili na neskôr"
+    quick_reminders: "Správy, na ktoré chcete byť upozornení"
     enter_to: "Pri písaní správy stlačením klávesu Enter"
     markdown: Formátovať správy pomocou Markdownu
     markdown_detail: "Pomocou jazyka Markdown môžete určiť štruktúru a vzhľad správ. Formátovanie sa použije po odoslaní správy. Keď je táto možnosť zapnutá, ponuka možností formátovania nebude viditeľná."
@@ -577,7 +580,7 @@ sign_out:
   in_call: "Stále ste v hovore. Odhlásením sa hovor ukončí."
   other_account: "Ak sa prihlásite ako %{typed}, %{signed_in} sa najprv odhlási z tohto zariadenia."
   demo: "V demo režime sa nemožno odhlásiť."
-  custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database alebo --endpoint."
+  custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database, --endpoint alebo --chrome-approval."
   incomplete: "Odhlásenie sa nedokončilo. Reštartujte aplikáciu a skúste to znova."
   given_up: "Odhlásenie sa nedokončilo. Znova sa odhláste, aby sa odstránil zvyšok údajov."
 quit:
@@ -1508,6 +1511,7 @@ auth:
     cannot_reach: "Nedá sa spojiť s Teams, skúša sa znova"
     personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
   banner:
+    other_account: "Prehliadač je prihlásený iným účtom ako táto aplikácia. Nič sa nesynchronizuje, kým sa naň nevrátite."
     connecting: Pripája sa...
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.
@@ -1646,6 +1650,8 @@ sidebar:
     meetings: Chaty schôdzí
     muted: Stlmené
   quick_view:
+    reminders: "Pripomienky"
+    reminders_empty: "Žiadne pripomienky. Použite Pripomenúť v ponuke ... správy."
     mentions: Zmienenia
     drafts: Koncepty
     saved: Uložené
@@ -1947,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Režim iba na čítanie: nič sa neodoslalo"
     read_only_reaction: "Režim iba na čítanie: reakcia nebola odoslaná"
     recording_not_deleted: "Nahrávanie nebolo odstránené: %{reason}"
+    expiration_not_removed: "Vypršanie platnosti sa nepodarilo odstrániť: %{reason}"
     refresh_failed: "Nepodarilo sa obnoviť: %{error}"
     schedule_failed: "Nepodarilo sa naplánovať: %{error}"
     schedule_post_subject: "Príspevok s predmetom zatiaľ nemožno naplánovať"
@@ -2163,7 +2170,6 @@ composer:
     blocked_blank: "Zatiaľ nie je čo naplánovať"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
     blocked_files: "Správy s obrázkami alebo súbormi zatiaľ nemožno naplánovať"
-    blocked_mentions: "Správy so zmienkami zatiaľ nemožno naplánovať"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"
     blocked_read_only: "Režim iba na čítanie"
@@ -2292,6 +2298,13 @@ base:
   taskbar:
     unread_chats: "Neprečítané chaty"
 state:
+  reminder:
+    now: "Teraz"
+    later_today: "Neskôr dnes"
+    tomorrow: "Zajtra"
+    next_week: "Budúci týždeň"
+    toast_subtitle: "Pripomienka"
+    toast_hidden: "Máte pripomienku na správu"
   activity:
     filter:
       all: "Všetky"
@@ -2777,8 +2790,12 @@ members:
   view_and_add: "Zobraziť a pridať účastníkov"
 message_menu:
   read_by: "Prečítalo %{count} z %{total}"
+  edit_reminder: "Upraviť pripomienku"
+  remind_me: "Pripomenúť"
+  remove_reminder: "Odstrániť pripomienku"
   agents: "Agenti"
   copy_text: "Kopírovať text"
+  copy_blocked: "Vaša organizácia alebo organizátor tu nepovoľuje kopírovanie"
   edit: "Upraviť"
   manage_actions: "Spravovať akcie..."
   mark_unread: "Označiť ako neprečítané"
@@ -2790,6 +2807,7 @@ message_menu:
   unpin: "Odopnúť"
   unsave: "Odstrániť túto správu z uložených"
 message_row:
+  reminder_due: "Pripomienka: %{time}"
   edited: "Upravené"
   forwarded: "Preposlané"
   new: "Nové"
@@ -2832,6 +2850,8 @@ profile_card:
   unknown_person: "Neznáma osoba"
   video_call_with: "Začať videohovor s používateľom %{name}"
 quick_view:
+  complete: "Dokončiť"
+  reminder_due: "Splatné"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
   saved_detail_empty: "Keď vyberiete uloženú správu z chatu, zobrazí sa tu."
@@ -2846,6 +2866,7 @@ reactions:
   search_emoji: "Hľadať emoji"
   skin_tone_text: "Vyberte odtieň pokožky. Po výbere sa reakcie a emoji zobrazia v tomto odtieni."
 recap:
+  remove_expiration: "Odstrániť vypršanie platnosti"
   attendance: "Účasť"
   audio_only: "Iba zvuk"
   download_docx: "Stiahnuť .docx"
