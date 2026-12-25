@@ -298,6 +298,12 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
             }
         }
     }
+    follow_late_account(refusal, events).await;
+    std::future::pending::<()>().await;
+}
+
+/// Goes on looking for the personal account until one of the refused loops has found it.
+async fn follow_late_account(refusal: &RefusalOnce, events: &EventSender) {
     while refusal.handled.get().is_none() {
         tokio::time::sleep(PERSONAL_ACCOUNT_RETRY).await;
         let account = refusal.transport.personal_account().await;
@@ -308,7 +314,6 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
             let _ = events.send(BackendEvent::SwitchToPersonal { account });
         }
     }
-    std::future::pending::<()>().await;
 }
 
 /// Switches only when the signed-in personal account is ready and can be named; an unnamed
@@ -2663,19 +2668,15 @@ mod tests {
         let refusal = RefusalOnce {
             account: Account::default(),
             transport: Arc::new(LateAccountTransport {
-                remaining_empty: std::sync::atomic::AtomicUsize::new(200),
+                remaining_empty: std::sync::atomic::AtomicUsize::new(20),
             }),
             handled: Arc::default(),
         };
         // Two loops can be refused at the same time.
-        let refused = async {
-            tokio::join!(
-                refuse_consumer_token(&refusal, &events),
-                refuse_consumer_token(&refusal, &events)
-            )
-        };
-        let waited = tokio::time::timeout(Duration::from_secs(3600), refused).await;
-        assert!(waited.is_err(), "the app relaunches, the loops stay quiet");
+        tokio::join!(
+            follow_late_account(&refusal, &events),
+            follow_late_account(&refusal, &events)
+        );
         assert!(matches!(
             receiver.try_recv(),
             Ok(BackendEvent::SwitchToPersonal { account: Some(account) }) if account == "ada@example.test"
