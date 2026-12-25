@@ -31,7 +31,11 @@ pub(crate) struct PendingIncoming {
 /// The destination must not open its microphone until the current media loop
 /// has acknowledged the hold. There is at most one switch in flight.
 pub(crate) enum MeetingSwitch {
-    Join(ConfirmedJoin, JoinOptions),
+    Join {
+        pending: ConfirmedJoin,
+        options: JoinOptions,
+        hold_is_ours: bool,
+    },
     Outgoing(PendingOutgoing),
     Incoming(PendingIncoming),
     /// Keeps the switch guard held while the engine answers an incoming ring asynchronously.
@@ -147,7 +151,15 @@ impl AppState {
         options: JoinOptions,
         cx: &mut Context<Self>,
     ) {
-        self.switch_meeting(MeetingSwitch::Join(join, options), cx);
+        let hold_is_ours = self.switch_adds_hold();
+        self.switch_meeting(
+            MeetingSwitch::Join {
+                pending: join,
+                options,
+                hold_is_ours,
+            },
+            cx,
+        );
     }
 
     /// Whether a hold for a switch would be the only hold of this side. The other side holding
@@ -252,6 +264,13 @@ impl AppState {
         }
     }
 
+    /// The second call was refused, so the first one is still the active call.
+    fn end_unused_hold(&mut self, source: Option<u64>, hold_is_ours: bool) {
+        if hold_is_ours && self.call.as_ref().map(|call| call.id) == source {
+            self.send_call_command(CallCommand::Hold(false));
+        }
+    }
+
     pub(super) fn finish_meeting_switch(&mut self, cx: &mut Context<Self>) {
         let Some(destination) = self.meeting_switch.take() else {
             return;
@@ -264,10 +283,21 @@ impl AppState {
             return;
         }
         match destination {
-            MeetingSwitch::Join(pending, options) => {
-                self.connect_pending(pending, &options, None, cx)
+            MeetingSwitch::Join {
+                pending,
+                options,
+                hold_is_ours,
+            } => {
+                let source = self.call.as_ref().map(|call| call.id);
+                self.connect_pending(pending, &options, None, cx);
+                self.end_unused_hold(source, hold_is_ours);
             }
-            MeetingSwitch::Outgoing(pending) => self.connect_outgoing(pending, cx),
+            MeetingSwitch::Outgoing(pending) => {
+                let source = self.call.as_ref().map(|call| call.id);
+                let hold_is_ours = pending.hold_is_ours;
+                self.connect_outgoing(pending, cx);
+                self.end_unused_hold(source, hold_is_ours);
+            }
             MeetingSwitch::Incoming(pending) => {
                 let Some(entry) = self.rings.get(pending.ring_id).cloned() else {
                     // The incoming call ended while the active call was holding.
@@ -699,6 +729,7 @@ mod tests {
                                 },
                                 title: "Room 1".into(),
                                 breakout: None,
+                                explicit_join_url: None,
                             });
                         }
                         "consult" => {
@@ -1133,25 +1164,30 @@ mod tests {
             (HoldState::Remote, true),
             (HoldState::Local, false),
         ] {
-            for ring in [true, false] {
+            for start in ["ring", "call", "meeting"] {
                 let (app, mut first) = in_meeting(cx);
                 app.update(cx, |state, cx| {
                     let call = state.call.as_mut().unwrap();
                     call.model.kind = CallKind::Direct;
                     call.meeting_target = None;
                     state.apply_call_update(1, CallUpdate::Hold(prior), cx);
-                    if ring {
-                        let ring = calling::IncomingRing {
-                            ring_id: 89,
-                            ..crate::call::demo::demo_ring()
-                        };
-                        state.push_ring(ring, true, cx);
-                        state.accept_ring(89, calling::AcceptMode::Audio, cx);
-                        state.decline_ring(89, cx);
-                    } else {
-                        state.start_test_call(cx);
-                        state.call_elsewhere = true;
+                    match start {
+                        "ring" => {
+                            let ring = calling::IncomingRing {
+                                ring_id: 89,
+                                ..crate::call::demo::demo_ring()
+                            };
+                            state.push_ring(ring, true, cx);
+                            state.accept_ring(89, calling::AcceptMode::Audio, cx);
+                            state.decline_ring(89, cx);
+                        }
+                        "call" => state.start_test_call(cx),
+                        _ => {
+                            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+                            join_preview(state, cx);
+                        }
                     }
+                    state.call_elsewhere = start != "ring";
                     assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
                     state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
                     state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
@@ -1159,7 +1195,7 @@ mod tests {
                     assert_eq!(
                         first.try_recv_command(),
                         resumed.then_some(CallCommand::Hold(false)),
-                        "{prior:?}, ring: {ring}"
+                        "{prior:?}, {start}"
                     );
                 });
             }

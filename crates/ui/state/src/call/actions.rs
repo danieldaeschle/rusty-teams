@@ -495,9 +495,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let Some(handle) = self.place_call(pending.spec, pending.demo, pending.camera, cx) else {
-            if pending.hold_is_ours && self.call.is_some() {
-                self.send_call_command(CallCommand::Hold(false));
-            }
             return;
         };
         if !pending.user_ids.is_empty() {
