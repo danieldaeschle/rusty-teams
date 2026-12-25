@@ -463,6 +463,12 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let user_id = receiver.await.ok().flatten();
             this.update(cx, |state, cx| {
+                if let Some(held) = state.held_call.as_mut().filter(|held| held.id == call_id) {
+                    if !held.pending_leave {
+                        held.pending_room = Some((address, display_name));
+                    }
+                    return;
+                }
                 let Some(call) = state.call.as_mut().filter(|call| {
                     call.id == call_id
                         && !call.pending_leave
@@ -472,6 +478,7 @@ impl AppState {
                     return;
                 };
                 if call.model.lobby
+                    || call.model.hold == calling::HoldState::Local
                     || !matches!(call.model.state, calling::CallState::Connected { .. })
                 {
                     // Entered lobby or began reconnecting while lookup was in flight: keep the
@@ -984,6 +991,59 @@ mod tests {
             }
             other => panic!("expected room Invite command, got {other:?}"),
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_room_is_invited_after_the_meeting_was_on_hold(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let (handle, mut control) = calling::call_channel();
+        let room = crate::demo::meeting_rooms().into_iter().next().unwrap();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let pending_id = state.prejoin.as_ref().unwrap().id;
+            state.confirm_prejoin(
+                pending_id,
+                JoinOptions {
+                    audio: AudioChoice::RoomAudio,
+                    room: Some(room.clone()),
+                    ..JoinOptions::default()
+                },
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+            // The user goes to another meeting before the room is found.
+            state.held_call = state.call.take();
+        });
+        cx.run_until_parked();
+        let invites = |control: &mut calling::CallControl| {
+            std::iter::from_fn(|| control.try_recv_command())
+                .filter(|command| matches!(command, CallCommand::Invite { .. }))
+                .count()
+        };
+        assert_eq!(invites(&mut control), 0);
+
+        app.update(cx, |state, cx| {
+            state.call = state.held_call.take();
+            state.apply_call_update(1, calling::CallUpdate::Hold(calling::HoldState::Local), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(invites(&mut control), 0);
+
+        app.update(cx, |state, cx| {
+            state.apply_call_update(1, calling::CallUpdate::Hold(calling::HoldState::Active), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(invites(&mut control), 1);
     }
 
     #[gpui_kit::test]

@@ -41,6 +41,8 @@ const SECTION_GAP: f32 = 12.;
 const PANE_PADDING: f32 = 12.;
 const PREVIEW_MIN_HEIGHT: f32 = 60.;
 const ROOM_LIST_MAX_HEIGHT: f32 = 148.;
+const ROOM_AVATAR_SIZE: f32 = 28.;
+const ROOM_LIST_LIMIT: usize = 100;
 const ROOM_AVAILABILITY_MINUTES: i64 = 30;
 /// Cap concurrent `getSchedule` room lookups to avoid throttling in large tenants (ADR 0061).
 const ROOM_STATUS_LIMIT: usize = 140;
@@ -802,37 +804,58 @@ impl PrejoinView {
             })
     }
 
-    fn room_detail(room: &MeetingRoom) -> Option<String> {
-        match (room.capacity, room.building.as_deref()) {
-            (Some(capacity), Some(building)) => Some(format!("{capacity} · {building}")),
-            (Some(capacity), None) => Some(capacity.to_string()),
-            (None, Some(building)) => Some(building.to_owned()),
-            (None, None) => None,
-        }
-    }
-
-    fn room_status_badge(&self, address: &str) -> Option<AnyElement> {
-        let status = self.room_statuses.get(&address.to_lowercase())?;
-        let (label, color) = match status {
-            RoomStatus::Available => (tr("calls.meeting.room_available"), theme::green()),
-            RoomStatus::Unavailable => (tr("calls.meeting.room_unavailable"), theme::text_muted()),
+    /// Initials, "Name (seats)" and below it whether the room is free, as in Teams.
+    fn room_line(&self, room: &MeetingRoom, cx: &App) -> Div {
+        let title = match room.capacity {
+            Some(capacity) => format!("{} ({capacity})", room.name),
+            None => room.name.clone(),
         };
-        Some(
-            div()
-                .flex_none()
-                .text_size(theme::text_small())
-                .text_color(color)
-                .child(label)
-                .into_any_element(),
-        )
+        let status =
+            self.room_statuses
+                .get(&room.address.to_lowercase())
+                .map(|status| match status {
+                    RoomStatus::Available => tr("calls.meeting.room_available"),
+                    RoomStatus::Unavailable => tr("calls.meeting.room_unavailable"),
+                });
+        let detail: Vec<String> = status.into_iter().chain(room.building.clone()).collect();
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .items_center()
+            .child(person_avatar(
+                &self.app.read(cx).directory,
+                None,
+                &room.name,
+                ROOM_AVATAR_SIZE,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme::text_label())
+                            .text_color(theme::text())
+                            .child(title),
+                    )
+                    .when(!detail.is_empty(), |line| {
+                        line.child(
+                            div()
+                                .truncate()
+                                .text_size(theme::text_small())
+                                .text_color(theme::text_muted())
+                                .child(detail.join(" · ")),
+                        )
+                    }),
+            )
     }
 
     fn room_picker(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
         let body: AnyElement = if let Some(selected) = &self.options.room {
             let clear_view = view.clone();
-            let subtitle = Self::room_detail(selected);
-            let badge = self.room_status_badge(&selected.address);
             h_flex()
                 .id("prejoin-room-selected")
                 .w_full()
@@ -841,30 +864,8 @@ impl PrejoinView {
                 .gap(px(8.))
                 .items_center()
                 .rounded(px(6.))
-                .border_1()
-                .border_color(theme::accent())
                 .bg(theme::surface_raised())
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(theme::text_label())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::text_strong())
-                                .child(selected.name.clone()),
-                        )
-                        .children(subtitle.map(|detail| {
-                            div()
-                                .truncate()
-                                .text_size(theme::text_small())
-                                .text_color(theme::text_muted())
-                                .child(detail)
-                        })),
-                )
-                .children(badge)
+                .child(self.room_line(selected, cx))
                 .child(
                     Button::new("prejoin-room-clear")
                         .ghost()
@@ -925,50 +926,33 @@ impl PrejoinView {
                             .max_h(px(ROOM_LIST_MAX_HEIGHT))
                             .overflow_y_scroll()
                             .gap(px(2.))
-                            .children(matches.into_iter().enumerate().map(|(index, room)| {
-                                let pick_view = view.clone();
-                                let picked = room.clone();
-                                let subtitle = Self::room_detail(&room);
-                                let badge = self.room_status_badge(&room.address);
-                                h_flex()
-                                    .id(("prejoin-room-row", index))
-                                    .flex_none()
-                                    .w_full()
-                                    .px(px(8.))
-                                    .py(px(6.))
-                                    .gap(px(8.))
-                                    .items_center()
-                                    .rounded(px(6.))
-                                    .when(highlight_first && index == 0, |row| {
-                                        row.bg(theme::surface_raised())
-                                    })
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(theme::surface_raised()))
-                                    .on_click(move |_, _, cx| {
-                                        let room = picked.clone();
-                                        pick_view.update(cx, |view, cx| view.pick_room(room, cx));
-                                    })
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(theme::text_label())
-                                                    .text_color(theme::text())
-                                                    .child(room.name),
-                                            )
-                                            .children(subtitle.map(|detail| {
-                                                div()
-                                                    .truncate()
-                                                    .text_size(theme::text_small())
-                                                    .text_color(theme::text_muted())
-                                                    .child(detail)
-                                            })),
-                                    )
-                                    .children(badge)
-                            }))
+                            .children(matches.into_iter().take(ROOM_LIST_LIMIT).enumerate().map(
+                                |(index, room)| {
+                                    let pick_view = view.clone();
+                                    let picked = room.clone();
+                                    let line = self.room_line(&room, cx);
+                                    h_flex()
+                                        .id(("prejoin-room-row", index))
+                                        .flex_none()
+                                        .w_full()
+                                        .px(px(8.))
+                                        .py(px(6.))
+                                        .gap(px(8.))
+                                        .items_center()
+                                        .rounded(px(6.))
+                                        .when(highlight_first && index == 0, |row| {
+                                            row.bg(theme::surface_raised())
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(theme::surface_raised()))
+                                        .on_click(move |_, _, cx| {
+                                            let room = picked.clone();
+                                            pick_view
+                                                .update(cx, |view, cx| view.pick_room(room, cx));
+                                        })
+                                        .child(line)
+                                },
+                            ))
                             .into_any_element()
                     }
                 }

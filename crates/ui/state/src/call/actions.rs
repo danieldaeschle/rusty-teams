@@ -1056,6 +1056,7 @@ impl AppState {
         let pending_room = (matches!(call.model.state, calling::CallState::Connected { .. })
             && !call.model.lobby
             && !call.pending_leave
+            && call.model.hold != calling::HoldState::Local
             && call.pending_move.is_none())
         .then(|| call.pending_room.take())
         .flatten();
