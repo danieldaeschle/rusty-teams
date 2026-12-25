@@ -1009,8 +1009,10 @@ pub(super) async fn on_callback(
                                 }
                             }
                             Change::Hold { .. } | Change::Resume => {
-                                s.local_hold = matches!(pending.change, Change::Hold { .. });
-                                s.switch_held = false;
+                                s.direct_hold_answered(matches!(
+                                    pending.change,
+                                    Change::Hold { .. }
+                                ));
                                 if !s.local_hold {
                                     // An inactive offer during our hold may only have mirrored it.
                                     s.remote_hold = is_hold(&answer.sdp).unwrap_or(false);

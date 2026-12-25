@@ -286,6 +286,16 @@ impl DriveState {
             && (self.local_hold || self.switch_held || self.hold_asked() || control.hold_waits())
     }
 
+    /// The other side answered a hold or a resume of ours. Only an accepted hold takes over from
+    /// `switch_held`: the answer to an older resume must not open the mic of a call that was
+    /// parked meanwhile.
+    pub(super) fn direct_hold_answered(&mut self, held: bool) {
+        self.local_hold = held;
+        if held {
+            self.switch_held = false;
+        }
+    }
+
     /// Another negotiation runs, or a reconnect is about to start one.
     pub(super) fn negotiation_busy(&self) -> bool {
         self.same_peer.is_some()

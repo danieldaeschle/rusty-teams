@@ -3927,6 +3927,25 @@ async fn direct_hold_for_switch_keeps_local_isolation_until_resumed() {
 }
 
 #[tokio::test]
+async fn a_late_resume_answer_does_not_open_a_call_parked_for_a_switch() {
+    run_meeting_share_scenario(false, |s, _, _, _, _| {
+        make_direct(s);
+        // Resume was sent, then the user switched to another call.
+        s.local_hold = true;
+        s.switch_held = true;
+        s.direct_hold_answered(false);
+        assert!(!s.local_hold);
+        assert!(s.switch_held, "the parked call stays silent");
+        // The hold offer that follows is accepted.
+        s.direct_hold_answered(true);
+        assert!(s.local_hold);
+        assert!(!s.switch_held);
+        true
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
     let tab = Arc::new(MeetingTab::default());
     let session = Session::with_transport(
