@@ -184,6 +184,7 @@ pub(crate) mod frames {
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
+    use crate::views::call_speaker::SPEAKER_VOLUME_TAG;
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -8415,6 +8416,29 @@ pub(crate) mod frames {
             contains(level.bounds(), meter),
             "the accessible name sits on another row"
         );
+    }
+
+    /// A click on the icon mutes, one on the slider sets the volume, and the menu stays open.
+    #[gpui_kit::test]
+    fn mic_menu_speaker_row_mutes_and_sets_the_volume(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu(cx);
+        collect(&mut call_window, Some(SPEAKER_VOLUME_TAG));
+        let row = call_window
+            .debug_bounds(SPEAKER_VOLUME_TAG)
+            .expect("speaker volume row rendered");
+        let level =
+            |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).call_speaker);
+        let glyph = point(row.left() + px(8.), row.center().y);
+        call_window.simulate_click(glyph, Default::default());
+        assert_eq!(level(&mut call_window).heard(), 0);
+        call_window.simulate_click(glyph, Default::default());
+        assert_eq!(level(&mut call_window).heard(), 100);
+        call_window.simulate_click(row.center(), Default::default());
+        let volume = level(&mut call_window);
+        assert!((30..80).contains(&volume.heard()), "{volume:?}");
+        assert!(call_window.debug_bounds(SPEAKER_VOLUME_TAG).is_some());
+        assert!(menu_item(&mut call_window, "Mute speaker").is_some());
     }
 
     /// The View menu sits in the More menu as a submenu.

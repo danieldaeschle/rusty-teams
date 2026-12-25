@@ -845,6 +845,7 @@ calls:
     reconnecting: Reconnecting...
     microphone: Microphone
     speaker: Speaker
+    mute_speaker: "Mute speaker"
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold

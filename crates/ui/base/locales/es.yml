@@ -560,6 +560,7 @@ calls:
     reconnecting: Reconectando...
     microphone: Micrófono
     speaker: Altavoz
+    mute_speaker: "Silenciar altavoz"
     return_main: Volver a la reunión principal
     breakout_room: Sala para grupos pequeños
     on_hold: En espera

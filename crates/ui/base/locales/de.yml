@@ -845,6 +845,7 @@ calls:
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
     speaker: Lautsprecher
+    mute_speaker: "Lautsprecher stummschalten"
     return_main: Zur Hauptbesprechung zurück
     breakout_room: Breakout-Raum
     on_hold: Gehalten

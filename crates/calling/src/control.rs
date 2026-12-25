@@ -35,6 +35,8 @@ pub enum CallCommand {
     DisableAudio,
     SelectInput(DeviceChoice),
     SelectOutput(DeviceChoice),
+    /// In percent; 0 mutes everybody else on this computer only.
+    SetSpeakerVolume(u8),
     SetMicSettings(MicSettings),
     SetVideoQuality(crate::video_quality::VideoQuality),
     RefreshDevices,

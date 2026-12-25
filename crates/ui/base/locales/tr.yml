@@ -845,6 +845,7 @@ calls:
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
     speaker: Hoparlör
+    mute_speaker: "Hoparlörü sessize al"
     return_main: Ana toplantıya dön
     breakout_room: Çalışma odası
     on_hold: Beklemede

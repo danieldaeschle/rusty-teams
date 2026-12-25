@@ -32,6 +32,7 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
+use super::speaker_level::SpeakerLevel;
 use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
 };
@@ -638,6 +639,8 @@ impl AppState {
         if self.call_output != DeviceChoice::SystemDefault {
             self.send_call_command(CallCommand::SelectOutput(self.call_output.clone()));
         }
+        self.call_speaker = SpeakerLevel::default();
+        self.send_call_command(CallCommand::SetSpeakerVolume(self.call_speaker.heard()));
         self.send_background_command(cx);
         self.send_call_command(CallCommand::SetCameraEffects(self.call_effects));
         self.refresh_call_backgrounds(cx);
@@ -1467,6 +1470,16 @@ impl AppState {
     pub fn select_call_output(&mut self, choice: DeviceChoice, _cx: &mut Context<Self>) {
         self.save_call_output(choice.clone());
         self.send_call_command(CallCommand::SelectOutput(choice));
+    }
+
+    /// How loud the others are in this call. A new call starts at full volume.
+    pub fn set_call_speaker(&mut self, level: SpeakerLevel, cx: &mut Context<Self>) {
+        if self.call_speaker == level {
+            return;
+        }
+        self.call_speaker = level;
+        self.send_call_command(CallCommand::SetSpeakerVolume(level.heard()));
+        cx.notify();
     }
 
     pub fn show_call(&mut self, viewing: bool, cx: &mut Context<Self>) {
@@ -3058,6 +3071,23 @@ mod tests {
         cx.update(|cx| app.update(cx, |state, cx| state.set_call_share_sound(false, cx)));
         let reopened = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
         assert!(!cx.update(|cx| reopened.read(cx).call_share_sound));
+    }
+
+    #[gpui_kit::test]
+    fn the_speaker_volume_goes_to_the_call(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_speaker(SpeakerLevel::at(40), cx);
+                state.set_call_speaker(state.call_speaker.toggled(), cx);
+            })
+        });
+        for heard in [40, 0] {
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetSpeakerVolume(heard))
+            );
+        }
     }
 
     #[gpui_kit::test]

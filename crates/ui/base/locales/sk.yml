@@ -844,7 +844,8 @@ calls:
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón
-    speaker: Rečník
+    speaker: Reproduktor
+    mute_speaker: "Stlmiť reproduktor"
     return_main: Vrátiť sa do hlavnej schôdzky
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -880,7 +881,7 @@ calls:
     background: Pozadie
     camera: Kamera
     microphone: Mikrofón
-    speaker: Rečník
+    speaker: Reproduktor
     join_now: Pripojiť sa teraz
     choose_av: "Vyberte nastavenia videa a zvuku a potom sa pripojte"
     joined_one: "Pripojila sa 1 ďalšia osoba"
