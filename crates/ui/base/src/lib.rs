@@ -34,6 +34,7 @@ pub mod release_feed;
 pub mod release_signature;
 pub mod runtime;
 pub mod schedule_time;
+pub mod shell_console;
 pub mod start_flags;
 pub mod support;
 pub mod task_dialog;

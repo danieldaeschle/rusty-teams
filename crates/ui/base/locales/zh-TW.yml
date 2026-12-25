@@ -89,7 +89,7 @@ settings:
     calendar_accounts: 行事曆帳戶
     devices: 裝置
     agents: 代理程式
-    mcp: MCP
+    mcp: "MCP 與 CLI"
     help: 說明
     about: 關於
     agent_runs: "代理程式執行紀錄"
@@ -506,9 +506,9 @@ settings:
     no_chat: "沒有可見的聊天"
     none: "無"
     not_installed: "尚未安裝"
-    note_direct: "代理程式只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
-    note_review: "代理程式只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
-    off: "已關閉 - 代理程式無法連線至 Rusty Teams"
+    note_direct: "代理程式與「teams」命令只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
+    note_review: "代理程式與「teams」命令只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
+    off: "已關閉 - 代理程式與「teams」命令無法連線至 Rusty Teams"
     out_of_date: "已有新版本 - 更新"
     port: "連接埠"
     port_detail: "僅限這台電腦連線"
@@ -518,9 +518,9 @@ settings:
     review: "傳送前先審核"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
-    running: "這台電腦上的代理程式可進行讀寫"
+    running: "這台電腦上的代理程式與「teams」命令可以連線至 Rusty Teams"
     selected: "已選取"
-    server: "MCP 伺服器"
+    server: "本機存取"
     token: "權杖"
     transcripts: "會議逐字稿"
     transcripts_detail: "語音轉錄文字會傳送給代理程式的服務供應商"

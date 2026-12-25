@@ -170,6 +170,28 @@ pub async fn download(
     Ok(saved)
 }
 
+/// A picture of a message, saved as it was sent. Teams gives it no name, so it gets `stem`.
+pub fn save_picture(parent: &Path, stem: &str, bytes: &[u8]) -> Result<SavedFile, SourceError> {
+    let extension = image::guess_format(bytes)
+        .ok()
+        .and_then(|format| format.extensions_str().first().copied())
+        .unwrap_or("bin");
+    let save = || {
+        let mut file = Download::create(parent, &format!("{stem}.{extension}"))?;
+        file.write(bytes)?;
+        let (path, folder) = file.finish("https://teams.microsoft.com/")?;
+        let _ = folder.keep();
+        Ok(path)
+    };
+    let path = save().map_err(not_saved)?;
+    Ok(SavedFile {
+        path,
+        size: bytes.len() as u64,
+        text: None,
+        picture: None,
+    })
+}
+
 fn saved_file(path: PathBuf, kind: FileKind, max_edge: u32) -> io::Result<SavedFile> {
     let size = path.metadata()?.len();
     let mut saved = SavedFile {
@@ -227,6 +249,16 @@ mod tests {
             assert_eq!(path.file_name().unwrap(), expected, "{name:?}");
             assert_eq!(path.parent().unwrap().parent(), Some(parent.as_path()));
         }
+    }
+
+    #[test]
+    fn a_picture_is_saved_unchanged_with_its_own_extension() {
+        let parent = tempfile::tempdir().unwrap();
+        let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;";
+        let saved = save_picture(parent.path(), "1700000000000", gif).unwrap();
+        assert_eq!(saved.path.file_name().unwrap(), "1700000000000.gif");
+        assert_eq!(std::fs::read(&saved.path).unwrap(), gif);
+        assert_eq!(saved.size, gif.len() as u64);
     }
 
     #[test]

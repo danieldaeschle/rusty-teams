@@ -1,0 +1,526 @@
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
+use serde_json::{Map, Value, json};
+
+use crate::client::{Client, Extent};
+use crate::failure::Failure;
+use crate::output::{Format, Printer, fields, moment, text_of};
+use crate::{save, time};
+
+/// Reads your Teams chats and channels from the running Rusty Teams app.
+///
+/// It sees what is allowed in Rusty Teams Settings > MCP and CLI. Without a command, the app starts.
+#[derive(Debug, Parser)]
+#[command(name = "teams", bin_name = "teams", version, max_term_width = 100)]
+pub struct Arguments {
+    /// The account the app was started with (--account).
+    #[arg(long, global = true, value_name = "NAME")]
+    pub account: Option<String>,
+    #[arg(long, short, global = true, value_enum, default_value = "text")]
+    pub output: Format,
+    #[command(subcommand)]
+    pub noun: Noun,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Noun {
+    /// The app itself.
+    App {
+        #[command(subcommand)]
+        verb: AppVerb,
+    },
+    /// Chats, meeting chats and channels.
+    Conversation {
+        #[command(subcommand)]
+        verb: ConversationVerb,
+    },
+    /// Teams with a channel you allowed.
+    Team {
+        #[command(subcommand)]
+        verb: TeamVerb,
+    },
+    /// The people of a conversation.
+    Member {
+        #[command(subcommand)]
+        verb: MemberVerb,
+    },
+    /// Messages.
+    Message {
+        #[command(subcommand)]
+        verb: MessageVerb,
+    },
+    /// Pictures and files of messages.
+    File {
+        #[command(subcommand)]
+        verb: FileVerb,
+    },
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct Extents {
+    /// How many to show.
+    #[arg(long, value_name = "N", default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..))]
+    limit: u32,
+    /// Go on where an earlier list ended.
+    #[arg(long, value_name = "C")]
+    cursor: Option<String>,
+    /// Everything, instead of --limit.
+    #[arg(long, conflicts_with = "limit")]
+    all: bool,
+}
+
+impl Extents {
+    fn extent(&self) -> Extent {
+        Extent {
+            limit: (!self.all).then_some(self.limit as usize),
+            cursor: self.cursor.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AppVerb {
+    /// Whether the app runs, is connected, and what the command may see.
+    Status,
+    /// The script that completes commands in your shell.
+    Completion { shell: clap_complete::Shell },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Kind {
+    Chat,
+    Meeting,
+    Channel,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConversationVerb {
+    /// The newest first.
+    List {
+        #[arg(long)]
+        kind: Option<Kind>,
+        /// Only titles with this text.
+        #[arg(long, value_name = "TEXT")]
+        title: Option<String>,
+        #[arg(long)]
+        unread: bool,
+        /// Only channels of this team (id).
+        #[arg(long)]
+        team: Option<String>,
+        /// Only what is in this folder of the chat list (id).
+        #[arg(long)]
+        folder: Option<String>,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    Get {
+        conversation: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TeamVerb {
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MemberVerb {
+    /// Of a channel, the people who wrote in it.
+    List {
+        conversation: String,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MessageVerb {
+    /// The newest first. Without a conversation: all allowed ones, by default the last 24 hours.
+    ///
+    /// Older messages of a chat are loaded from Teams. Channels end with what the app has stored.
+    List {
+        conversation: Option<String>,
+        /// Only this thread of a channel (id of its first message).
+        #[arg(long, value_name = "MESSAGE")]
+        thread: Option<String>,
+        /// A time, a date, or 24h and 7d for that long ago.
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        since: Option<DateTime<Utc>>,
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        until: Option<DateTime<Utc>>,
+        /// Only unread ones, without a conversation.
+        #[arg(long, conflicts_with = "conversation")]
+        unread: bool,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    Get {
+        conversation: String,
+        message: String,
+    },
+    /// Searches what the app has stored. Every word can be the start of a word.
+    Search {
+        query: String,
+        #[arg(long = "in", value_name = "CONVERSATION")]
+        conversation: Option<String>,
+        /// Name or id of who wrote it.
+        #[arg(long, value_name = "PERSON")]
+        from: Option<String>,
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        since: Option<DateTime<Utc>>,
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        until: Option<DateTime<Utc>>,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FileVerb {
+    /// The pictures and files of messages, newest first.
+    List {
+        conversation: String,
+        /// Only those of this message.
+        #[arg(long)]
+        message: Option<String>,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Saves one as it was sent.
+    Get {
+        conversation: String,
+        /// The id from `file list`.
+        file: String,
+        /// A file, a folder (ends with /) or - for the output. Nothing is overwritten.
+        #[arg(long, value_name = "PATH")]
+        to: String,
+    },
+}
+
+/// The arguments that have a value, as the app takes them.
+fn asked<const N: usize>(values: [(&str, Value); N]) -> Map<String, Value> {
+    values
+        .into_iter()
+        .filter(|(_, value)| !value.is_null() && value != &json!(false))
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+}
+
+pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
+    match verb {
+        AppVerb::Completion { shell } => {
+            clap_complete::generate(
+                shell,
+                &mut Arguments::command(),
+                "teams",
+                &mut std::io::stdout(),
+            );
+            Ok(())
+        }
+        AppVerb::Status => {
+            let status = match Client::new() {
+                Ok(client) => client.ask("app", "status", &json!({})).await,
+                Err(failure) => Err(failure),
+            };
+            match status {
+                Ok(status) => printer.single(&status, status_text),
+                Err(failure) => {
+                    // A script reads the state here too, not only from the exit code.
+                    let state = json!({"running": false, "reason": failure.code});
+                    if failure.exit_code() == 3 {
+                        printer.single(&state, fields)?;
+                    }
+                    Err(failure)
+                }
+            }
+        }
+    }
+}
+
+fn status_text(status: &Value) -> String {
+    let own = json!({
+        "running": status["running"],
+        "version": status["version"],
+        "connected": status["connected"],
+    });
+    let allowed = fields(&status["allowed"]).replace('\n', "\n  ");
+    format!("{}\nallowed:\n  {allowed}", fields(&own))
+}
+
+pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ConversationVerb::List {
+            kind,
+            title,
+            unread,
+            team,
+            folder,
+            extents,
+        } => {
+            let kind = kind
+                .as_ref()
+                .and_then(ValueEnum::to_possible_value)
+                .map(|kind| kind.get_name().to_owned());
+            let asked = asked([
+                ("kind", json!(kind)),
+                ("title", json!(title)),
+                ("unread", json!(unread)),
+                ("team", json!(team)),
+                ("folder", json!(folder)),
+            ]);
+            list(
+                &client,
+                ["conversation", "list"],
+                asked,
+                &extents,
+                printer,
+                |item| {
+                    let unread = if item["unread"] == true { "*" } else { " " };
+                    let title = match item["team"].as_str() {
+                        Some(_) => {
+                            format!("{} / {}", text_of(item, "team"), text_of(item, "title"))
+                        }
+                        None => text_of(item, "title"),
+                    };
+                    format!(
+                        "{} {unread} {:7}  {title}  {}",
+                        moment(item, "last_message_at"),
+                        text_of(item, "kind"),
+                        text_of(item, "id"),
+                    )
+                },
+            )
+            .await
+        }
+        ConversationVerb::Get { conversation } => {
+            let item = client
+                .ask(
+                    "conversation",
+                    "get",
+                    &json!({"conversation": conversation}),
+                )
+                .await?;
+            printer.single(&item, fields)
+        }
+    }
+}
+
+pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let TeamVerb::List { extents } = verb;
+    let client = Client::new()?;
+    list(
+        &client,
+        ["team", "list"],
+        asked([]),
+        &extents,
+        printer,
+        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
+    )
+    .await
+}
+
+pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let MemberVerb::List {
+        conversation,
+        extents,
+    } = verb;
+    let client = Client::new()?;
+    let asked = asked([("conversation", json!(conversation))]);
+    list(
+        &client,
+        ["member", "list"],
+        asked,
+        &extents,
+        printer,
+        |item| {
+            let own = if item["me"] == true { " (me)" } else { "" };
+            format!("{}{own}  {}", text_of(item, "name"), text_of(item, "id"))
+        },
+    )
+    .await
+}
+
+pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        MessageVerb::List {
+            conversation,
+            thread,
+            since,
+            until,
+            unread,
+            extents,
+        } => {
+            let asked = asked([
+                ("conversation", json!(conversation)),
+                ("thread", json!(thread)),
+                ("since", json!(since)),
+                ("until", json!(until)),
+                ("unread", json!(unread)),
+            ]);
+            list(
+                &client,
+                ["message", "list"],
+                asked,
+                &extents,
+                printer,
+                message_line,
+            )
+            .await
+        }
+        MessageVerb::Get {
+            conversation,
+            message,
+        } => {
+            let asked = json!({"conversation": conversation, "message": message});
+            let item = client.ask("message", "get", &asked).await?;
+            printer.single(&item, fields)
+        }
+        MessageVerb::Search {
+            query,
+            conversation,
+            from,
+            since,
+            until,
+            extents,
+        } => {
+            let asked = asked([
+                ("query", json!(query)),
+                ("in", json!(conversation)),
+                ("from", json!(from)),
+                ("since", json!(since)),
+                ("until", json!(until)),
+            ]);
+            list(
+                &client,
+                ["message", "search"],
+                asked,
+                &extents,
+                printer,
+                message_line,
+            )
+            .await
+        }
+    }
+}
+
+fn message_line(item: &Value) -> String {
+    let place = match item["conversation"].as_str() {
+        Some(_) => format!("[{}] ", text_of(item, "conversation")),
+        None => String::new(),
+    };
+    let text = match item["text"].as_str() {
+        Some(_) => text_of(item, "text"),
+        None => text_of(item, "snippet"),
+    };
+    format!(
+        "{}  {place}{}: {text}  {}",
+        moment(item, "time"),
+        text_of(item, "sender"),
+        text_of(item, "id"),
+    )
+}
+
+pub async fn file(verb: FileVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        FileVerb::List {
+            conversation,
+            message,
+            extents,
+        } => {
+            let asked = asked([
+                ("conversation", json!(conversation)),
+                ("message", json!(message)),
+            ]);
+            list(
+                &client,
+                ["file", "list"],
+                asked,
+                &extents,
+                printer,
+                |item| {
+                    format!(
+                        "{}  {:8}  {}  {}",
+                        moment(item, "time"),
+                        text_of(item, "type"),
+                        text_of(item, "name"),
+                        text_of(item, "id"),
+                    )
+                },
+            )
+            .await
+        }
+        FileVerb::Get {
+            conversation,
+            file,
+            to,
+        } => {
+            let asked = json!({"conversation": conversation, "file": file});
+            let saved = client.ask("file", "get", &asked).await?;
+            let part = |field: &str| saved[field].as_str().unwrap_or_default();
+            let name = format!("{}-{}", part("message_id"), part("name"));
+            match save::copy(Path::new(part("path")), &to, &name)? {
+                Some(path) => {
+                    let item = json!({
+                        "id": saved["id"],
+                        "path": path.to_string_lossy(),
+                        "size": saved["size"],
+                    });
+                    printer.single(&item, |item| text_of(item, "path"))
+                }
+                None => Ok(()),
+            }
+        }
+    }
+}
+
+async fn list(
+    client: &Client,
+    [noun, verb]: [&str; 2],
+    asked: Map<String, Value>,
+    extents: &Extents,
+    printer: &mut Printer,
+    line: fn(&Value) -> String,
+) -> Result<(), Failure> {
+    let next = client
+        .list(noun, verb, asked, &extents.extent(), |items| {
+            printer.items(items, line)
+        })
+        .await?;
+    printer.end(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{CommandFactory as _, Parser as _};
+
+    use super::Arguments;
+
+    #[test]
+    fn the_interface_is_sound_and_every_noun_is_known() {
+        Arguments::command().debug_assert();
+        for noun in Arguments::command().get_subcommands() {
+            assert!(crate::is_command(&[noun.get_name().to_owned()]));
+        }
+    }
+
+    #[test]
+    fn global_flags_work_on_both_sides() {
+        for line in [
+            "teams --account work -o json message list 19:x --all",
+            "teams message list 19:x --all -o json --account work",
+        ] {
+            let arguments = Arguments::try_parse_from(line.split(' ')).unwrap();
+            assert_eq!(arguments.account.as_deref(), Some("work"));
+            assert_eq!(arguments.output, crate::output::Format::Json);
+        }
+        assert!(Arguments::try_parse_from(["teams", "message", "list", "--limit", "0"]).is_err());
+    }
+}

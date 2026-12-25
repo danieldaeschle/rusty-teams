@@ -753,7 +753,7 @@ impl AgentHub {
     }
 
     /// The saved policy plus the conversations with a running write window.
-    /// What the user set in Settings > MCP, without write windows; the one to show and to save.
+    /// What the user set in Settings > MCP and CLI, without write windows; the one to show and to save.
     pub fn saved_policy(&self) -> AgentPolicy {
         self.lock().policy.clone()
     }

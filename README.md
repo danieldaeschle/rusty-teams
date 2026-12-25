@@ -90,11 +90,12 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 <details>
 <summary><b>Agents (MCP)</b></summary>
 
-- Local MCP server, off by default (Settings > MCP)
+- Local MCP server, off by default (Settings > MCP and CLI)
 - Choose which chats and channels agents can read, with their pictures and attached files. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
 - You review each change by default. You can [skip review temporarily in one chat](docs/agent-actions.md#message-permissions).
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
+- Read your chats in scripts with the [`teams` command](docs/command-line.md), under the same access rules
 
 </details>
 
@@ -250,7 +251,8 @@ The SQLite cache migrates forward only. A newer build can raise its schema versi
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |
 | `calling` | Native calls: Teams signaling, SDP translation, libwebrtc audio and video |
-| `mcp` | Local MCP server |
+| `mcp` | Local MCP server and the route of the `teams` command |
+| `command-line` | The `teams` command |
 | `graph` | Typed Microsoft Graph client with batching and paging |
 | `chatsvc` | Teams chat service: Trouter realtime, pins, folders, receipts |
 | `session` | `Transport` trait, CDP session, in-page fetch |

@@ -89,7 +89,7 @@ settings:
     calendar_accounts: Account del calendario
     devices: Dispositivi
     agents: Agenti
-    mcp: MCP
+    mcp: "MCP e CLI"
     help: Guida
     about: Informazioni
     agent_runs: Esecuzioni agenti
@@ -506,8 +506,8 @@ settings:
     no_chat: Nessuna chat visibile
     none: Nessuno
     not_installed: Non installato
-    note_direct: Gli agenti vedono solo ciò che è consentito qui. Senza revisione inviano a nome tuo.
-    note_review: "Gli agenti vedono solo ciò che è consentito qui. Non inviano mai: lo fai tu."
+    note_direct: "Gli agenti e il comando \"teams\" vedono solo ciò che è consentito qui. Senza revisione inviano a nome tuo."
+    note_review: "Gli agenti e il comando \"teams\" vedono solo ciò che è consentito qui. Non inviano mai: lo fai tu."
     "off": "Disattivato - gli agenti non possono raggiungere Rusty Teams"
     out_of_date: "Non aggiornato - Aggiorna"
     port: Porta
@@ -518,9 +518,9 @@ settings:
     review: Controlla prima di inviare
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"
-    running: Gli agenti su questo computer possono leggere e scrivere
+    running: "Gli agenti e il comando \"teams\" su questo computer possono raggiungere Rusty Teams"
     selected: Selezionati
-    server: Server MCP
+    server: "Accesso locale"
     token: Token
     transcripts: Trascrizioni delle riunioni
     transcripts_detail: "Il testo pronunciato viene inviato al provider dell'agente"

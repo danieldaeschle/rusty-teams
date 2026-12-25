@@ -62,7 +62,7 @@ settings:
     calendar_accounts: Cuentas de calendario
     devices: Dispositivos
     agents: Agentes
-    mcp: MCP
+    mcp: "MCP y CLI"
     help: Ayuda
     about: Acerca de
   help:

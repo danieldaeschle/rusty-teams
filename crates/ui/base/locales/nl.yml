@@ -52,7 +52,7 @@ settings:
     calendar_accounts: Agenda-accounts
     devices: Apparaten
     agents: Agents
-    mcp: MCP
+    mcp: "MCP en CLI"
     help: Help
     about: Info
   help:

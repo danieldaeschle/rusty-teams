@@ -89,7 +89,7 @@ settings:
     calendar_accounts: 日历帐户
     devices: 设备
     agents: 智能体
-    mcp: MCP
+    mcp: "MCP 和 CLI"
     help: 帮助
     about: 关于
     agent_runs: "智能体运行记录"
@@ -506,8 +506,8 @@ settings:
     no_chat: "没有可见的聊天"
     none: "无"
     not_installed: "未安装"
-    note_direct: "智能体只能查看你在此处或聊天中授权的内容。关闭审核后，智能体会以你的身份直接发送消息。"
-    note_review: "智能体只能查看你在此处或聊天中授权的内容。除非你临时授权免审，否则由你审核后发送。"
+    note_direct: "智能体和“teams”命令只能查看你在此处或聊天中授权的内容。关闭审核后，会以你的身份直接发送消息。"
+    note_review: "智能体和“teams”命令只能查看你在此处或聊天中授权的内容。除非你临时授权免审，否则由你审核后发送。"
     off: "已关闭，通过聊天菜单授予的临时权限仍有效"
     out_of_date: "版本已过期，请更新"
     port: "端口"
@@ -518,9 +518,9 @@ settings:
     review: "发送前审核"
     review_off: "已关闭，智能体会直接以你的身份发送消息和表情回应"
     review_on: "撰写框上方会显示卡片，消息下方会显示提示。由你决定是否发送"
-    running: "此计算机上的智能体可以读写"
+    running: "此计算机上的智能体和“teams”命令可以访问 Rusty Teams"
     selected: "已选择"
-    server: "MCP 服务器"
+    server: "本地访问"
     token: "令牌"
     transcripts: "会议文字记录"
     transcripts_detail: "会议发言文本将发送给智能体服务提供商"

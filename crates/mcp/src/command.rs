@@ -1,0 +1,752 @@
+//! The local route of the `teams` command (`/command/v1/<noun>/<verb>`, #1236). It sees what the
+//! settings allow, as agents do, and answers from the same functions. Fields that an MCP tool also
+//! returns have the same name here.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use chrono::{DateTime, Utc};
+use rmcp::handler::server::wrapper::Parameters;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use store::Store;
+
+use crate::hub::AgentHub;
+use crate::policy::{Access, AgentPolicy, ConversationKind};
+use crate::source::{SourceError, TeamsSource};
+use crate::tools::{
+    GetFileParams, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams, TeamsTools,
+    allowed_chats, chat_kind, conversation_kind, message_view, people_of, timestamp,
+};
+
+pub const COMMAND_ROUTE: &str = "/command/v1";
+const DEFAULT_LIMIT: usize = 50;
+const MAX_LIMIT: usize = 200;
+/// What the store ranks at most, so a page can only continue up to here.
+const MAX_SEARCH_HITS: usize = 1000;
+/// Before the first `/` of a file id is its message; a picture has this in front of its own id.
+const PICTURE_PREFIX: &str = "picture:";
+
+/// `code` tells a script what went wrong. The command turns it into an exit code.
+#[derive(Debug)]
+struct Failure {
+    code: &'static str,
+    message: String,
+}
+
+type Answer = Result<Value, Failure>;
+
+impl Failure {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Failure {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn argument(message: impl Into<String>) -> Self {
+        Self::new("invalid_argument", message)
+    }
+
+    fn not_found(message: impl Into<String>) -> Self {
+        Self::new("not_found", message)
+    }
+
+    fn internal(error: impl std::fmt::Display) -> Self {
+        Self::new("internal", error.to_string())
+    }
+
+    fn conversation() -> Self {
+        Self::not_found(
+            "conversation not found or not allowed (allow it in Rusty Teams Settings > MCP and CLI)",
+        )
+    }
+
+    /// The tools answer with a text for the agent; this gives the known ones their code.
+    fn from_tool(message: String) -> Self {
+        if message == NOT_ALLOWED {
+            return Self::conversation();
+        }
+        let code = if message == NOT_LOADED || message.contains("not connected") {
+            "unavailable"
+        } else if message.starts_with("unknown ") {
+            "not_found"
+        } else {
+            "internal"
+        };
+        Self::new(code, message)
+    }
+
+    fn from_source(error: SourceError) -> Self {
+        match error {
+            SourceError::Unsupported(_) => Self::internal(error),
+            SourceError::NotConnected | SourceError::Failed(_) => {
+                Self::new("unavailable", error.to_string())
+            }
+        }
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let status = match self.code {
+            "invalid_argument" => StatusCode::BAD_REQUEST,
+            "not_found" | "unknown_command" => StatusCode::NOT_FOUND,
+            "unavailable" => StatusCode::BAD_GATEWAY,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        let body = json!({"error": {"code": self.code, "message": self.message}});
+        as_json(status, &body)
+    }
+}
+
+fn as_json(status: StatusCode, body: &Value) -> Response {
+    let header = [(CONTENT_TYPE, "application/json")];
+    (status, header, body.to_string()).into_response()
+}
+
+#[derive(Clone)]
+struct Commands {
+    hub: Arc<AgentHub>,
+    source: Arc<dyn TeamsSource>,
+    tools: TeamsTools,
+}
+
+pub(crate) fn router(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Router {
+    let tools = TeamsTools::new(hub.clone(), source.clone());
+    Router::new()
+        .route("/{noun}/{verb}", post(answer))
+        .with_state(Commands { hub, source, tools })
+}
+
+async fn answer(
+    State(commands): State<Commands>,
+    Path((noun, verb)): Path<(String, String)>,
+    body: String,
+) -> Response {
+    let result = match (noun.as_str(), verb.as_str()) {
+        ("app", "status") => commands.status(),
+        ("conversation", "list") => parse(&body).and_then(|asked| commands.conversations(asked)),
+        ("conversation", "get") => parse(&body).and_then(|asked| commands.conversation(asked)),
+        ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
+        ("member", "list") => parse(&body).and_then(|asked| commands.members(asked)),
+        ("message", "list") => match parse(&body) {
+            Ok(asked) => commands.messages(asked).await,
+            Err(error) => Err(error),
+        },
+        ("message", "get") => parse(&body).and_then(|asked| commands.message(asked)),
+        ("message", "search") => parse(&body).and_then(|asked| commands.search(asked)),
+        ("file", "list") => match parse(&body) {
+            Ok(asked) => commands.files(asked).await,
+            Err(error) => Err(error),
+        },
+        ("file", "get") => match parse(&body) {
+            Ok(asked) => commands.file(asked).await,
+            Err(error) => Err(error),
+        },
+        _ => Err(Failure::new(
+            "unknown_command",
+            format!("this Rusty Teams does not know `{noun} {verb}`"),
+        )),
+    };
+    match result {
+        Ok(value) => as_json(StatusCode::OK, &value),
+        Err(failure) => failure.into_response(),
+    }
+}
+
+fn parse<T: DeserializeOwned>(body: &str) -> Result<T, Failure> {
+    let body = if body.trim().is_empty() { "{}" } else { body };
+    serde_json::from_str(body).map_err(|error| Failure::argument(error.to_string()))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Page {
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+impl Page {
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+    }
+
+    /// Lists from the store are cut by position: they do not change much between two pages.
+    fn start(&self) -> Result<usize, Failure> {
+        self.cursor.as_deref().map_or(Ok(0), |cursor| {
+            cursor
+                .parse()
+                .map_err(|_| Failure::argument(format!("unknown cursor {cursor}")))
+        })
+    }
+
+    fn cut(&self, items: Vec<Value>) -> Answer {
+        let start = self.start()?;
+        let end = start.saturating_add(self.limit());
+        let next = (items.len() > end).then(|| end.to_string());
+        let items: Vec<Value> = items.into_iter().skip(start).take(self.limit()).collect();
+        Ok(json!({"items": items, "next_cursor": next}))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ConversationsAsked {
+    kind: Option<String>,
+    title: Option<String>,
+    #[serde(default)]
+    unread: bool,
+    team: Option<String>,
+    folder: Option<String>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConversationAsked {
+    conversation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MembersAsked {
+    conversation: String,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct MessagesAsked {
+    conversation: Option<String>,
+    thread: Option<String>,
+    since: Option<DateTime<Utc>>,
+    until: Option<DateTime<Utc>>,
+    #[serde(default)]
+    unread: bool,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct MessageAsked {
+    conversation: String,
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchAsked {
+    query: String,
+    #[serde(rename = "in")]
+    conversation: Option<String>,
+    from: Option<String>,
+    since: Option<DateTime<Utc>>,
+    until: Option<DateTime<Utc>>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct FilesAsked {
+    conversation: String,
+    message: Option<String>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileAsked {
+    conversation: String,
+    file: String,
+}
+
+fn in_window(
+    time: DateTime<Utc>,
+    since: Option<DateTime<Utc>>,
+    until: Option<DateTime<Utc>>,
+) -> bool {
+    since.is_none_or(|since| time >= since) && until.is_none_or(|until| time < until)
+}
+
+fn time_of(message: &Value) -> Option<DateTime<Utc>> {
+    message["time"].as_str()?.parse().ok()
+}
+
+fn renamed(mut message: Value) -> Value {
+    if let Some(fields) = message.as_object_mut()
+        && let Some(id) = fields.remove("message_id")
+    {
+        fields.insert("id".to_owned(), id);
+    }
+    message
+}
+
+fn access_word(access: &Access) -> &'static str {
+    match access {
+        Access::None => "none",
+        Access::Selected(_) => "selected",
+        Access::All => "all",
+    }
+}
+
+fn kind_word(kind: ConversationKind) -> &'static str {
+    match kind {
+        ConversationKind::Chat => "chat",
+        ConversationKind::Meeting => "meeting",
+        ConversationKind::Channel => "channel",
+    }
+}
+
+impl Commands {
+    fn store(&self) -> Result<Arc<Store>, Failure> {
+        self.source.store().map_err(Failure::from_source)
+    }
+
+    fn policy(&self) -> AgentPolicy {
+        self.hub.policy()
+    }
+
+    fn readable(&self, store: &Store, conversation: &str) -> Result<ConversationKind, Failure> {
+        conversation_kind(store, conversation)
+            .map_err(Failure::internal)?
+            .filter(|kind| self.policy().can_read(*kind, conversation))
+            .ok_or_else(Failure::conversation)
+    }
+
+    fn status(&self) -> Answer {
+        let policy = self.policy();
+        Ok(json!({
+            "running": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "connected": self.source.connected(),
+            "allowed": {
+                "chats": access_word(&policy.chats),
+                "channels": access_word(&policy.channels),
+                "write": policy.write,
+                "review": policy.review,
+                "calendar": policy.calendar,
+                "transcripts": policy.transcripts,
+                "meetings": policy.meetings,
+            },
+        }))
+    }
+
+    /// Every allowed conversation, newest first, with the fields to filter on.
+    fn all_conversations(
+        &self,
+        store: &Store,
+    ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
+        let policy = self.policy();
+        let mut found: Vec<(Option<DateTime<Utc>>, Value)> = allowed_chats(store, &policy)
+            .map_err(Failure::internal)?
+            .into_iter()
+            .map(|chat| {
+                let item = json!({
+                    "id": chat.id,
+                    "kind": kind_word(chat_kind(&chat)),
+                    "title": chat.display_title(),
+                    "last_message_at": chat.last_message_at.map(timestamp),
+                    "unread": chat.unread,
+                    "muted": chat.muted,
+                });
+                (chat.last_message_at, item)
+            })
+            .collect();
+        for team in store.sidebar().map_err(Failure::internal)?.teams {
+            for channel in team.channels {
+                if !policy.can_read(ConversationKind::Channel, &channel.id) {
+                    continue;
+                }
+                let item = json!({
+                    "id": channel.id,
+                    "kind": kind_word(ConversationKind::Channel),
+                    "title": channel.name,
+                    "team_id": team.team.id,
+                    "team": team.team.name,
+                    "last_message_at": channel.last_message_at.map(timestamp),
+                    "unread": channel.unread,
+                    "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
+                });
+                found.push((channel.last_message_at, item));
+            }
+        }
+        found.sort_by(|(left, _), (right, _)| right.cmp(left));
+        Ok(found)
+    }
+
+    fn conversations(&self, asked: ConversationsAsked) -> Answer {
+        let store = self.store()?;
+        let in_folder: Option<Vec<String>> = match &asked.folder {
+            Some(id) => Some(
+                store
+                    .folders()
+                    .map_err(Failure::internal)?
+                    .into_iter()
+                    .find(|folder| &folder.id == id)
+                    .ok_or_else(|| Failure::not_found(format!("no folder {id}")))?
+                    .conversation_ids,
+            ),
+            None => None,
+        };
+        let title = asked.title.as_deref().map(str::to_lowercase);
+        let items = self
+            .all_conversations(&store)?
+            .into_iter()
+            .map(|(_, item)| item)
+            .filter(|item| {
+                let text = |field: &str| item[field].as_str().unwrap_or_default();
+                asked
+                    .kind
+                    .as_deref()
+                    .is_none_or(|kind| text("kind") == kind)
+                    && title
+                        .as_deref()
+                        .is_none_or(|title| text("title").to_lowercase().contains(title))
+                    && (!asked.unread || item["unread"] == true)
+                    && asked
+                        .team
+                        .as_deref()
+                        .is_none_or(|team| text("team_id") == team)
+                    && in_folder
+                        .as_ref()
+                        .is_none_or(|ids| ids.iter().any(|id| id == text("id")))
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    fn conversation(&self, asked: ConversationAsked) -> Answer {
+        let store = self.store()?;
+        self.readable(&store, &asked.conversation)?;
+        let mut item = self
+            .all_conversations(&store)?
+            .into_iter()
+            .map(|(_, item)| item)
+            .find(|item| item["id"] == asked.conversation.as_str())
+            .ok_or_else(Failure::conversation)?;
+        let people = people_of(&store, &asked.conversation).map_err(Failure::internal)?;
+        if people.from_members {
+            item["member_count"] = json!(people.entries.len());
+        }
+        Ok(item)
+    }
+
+    fn teams(&self, asked: Page) -> Answer {
+        let policy = self.policy();
+        let teams = self.store()?.sidebar().map_err(Failure::internal)?.teams;
+        let items = teams
+            .into_iter()
+            .filter_map(|team| {
+                let channels = team
+                    .channels
+                    .iter()
+                    .filter(|channel| policy.can_read(ConversationKind::Channel, &channel.id))
+                    .count();
+                (channels > 0).then(|| {
+                    json!({
+                        "id": team.team.id,
+                        "title": team.team.name,
+                        "hidden": team.hidden,
+                        "channel_count": channels,
+                    })
+                })
+            })
+            .collect();
+        asked.cut(items)
+    }
+
+    /// Of a channel only the people who wrote in it are known here.
+    fn members(&self, asked: MembersAsked) -> Answer {
+        let store = self.store()?;
+        self.readable(&store, &asked.conversation)?;
+        let me = self.source.me_id();
+        let items = people_of(&store, &asked.conversation)
+            .map_err(Failure::internal)?
+            .entries
+            .into_iter()
+            .map(|(id, name)| {
+                let own = me.as_deref().is_some_and(|me| me.eq_ignore_ascii_case(&id));
+                json!({"id": id, "name": name, "me": own})
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    async fn messages(&self, asked: MessagesAsked) -> Answer {
+        let Some(conversation) = asked.conversation.clone() else {
+            return self.recent(asked).await;
+        };
+        if asked.unread {
+            return Err(Failure::argument(
+                "--unread only works without a conversation",
+            ));
+        }
+        let page = self
+            .tools
+            .read_messages(Parameters(ReadMessagesParams {
+                conversation_id: conversation,
+                limit: Some(asked.page.limit()),
+                before_message_id: asked.page.cursor.clone(),
+                thread_root_id: asked.thread.clone(),
+            }))
+            .await
+            .map_err(Failure::from_tool)?;
+        let mut page: Value = serde_json::from_str(&page).map_err(Failure::internal)?;
+        let mut next = page["next_before_message_id"].take();
+        let messages = match page["messages"].take() {
+            Value::Array(messages) => messages,
+            _ => Vec::new(),
+        };
+        let passed_since = asked.since.is_some_and(|since| {
+            messages
+                .first()
+                .and_then(time_of)
+                .is_some_and(|oldest| oldest < since)
+        });
+        if passed_since {
+            next = Value::Null;
+        }
+        let items: Vec<Value> = messages
+            .into_iter()
+            .rev()
+            .filter(|message| {
+                time_of(message).is_none_or(|time| in_window(time, asked.since, asked.until))
+            })
+            .map(renamed)
+            .collect();
+        Ok(json!({"items": items, "next_cursor": next}))
+    }
+
+    async fn recent(&self, asked: MessagesAsked) -> Answer {
+        if asked.thread.is_some() {
+            return Err(Failure::argument("--thread needs a conversation"));
+        }
+        let page = self
+            .tools
+            .recent_messages(Parameters(RecentMessagesParams {
+                since: asked.since,
+                limit: Some(asked.page.limit()),
+                unread_only: Some(asked.unread),
+                kinds: None,
+                cursor: asked.page.cursor.clone(),
+            }))
+            .await
+            .map_err(Failure::from_tool)?;
+        let mut page: Value = serde_json::from_str(&page).map_err(Failure::internal)?;
+        let items: Vec<Value> = match page["messages"].take() {
+            Value::Array(messages) => messages
+                .into_iter()
+                .filter(|message| {
+                    time_of(message).is_none_or(|time| in_window(time, None, asked.until))
+                })
+                .map(renamed)
+                .collect(),
+            _ => Vec::new(),
+        };
+        Ok(json!({"items": items, "next_cursor": page["next_cursor"].take()}))
+    }
+
+    fn message(&self, asked: MessageAsked) -> Answer {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        let message = store
+            .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+            .map_err(Failure::internal)?
+            .remove(&asked.message)
+            .filter(|message| !message.deleted)
+            .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))?;
+        let receipt = (kind != ConversationKind::Channel && self.source.receipts_shown())
+            .then(|| self.source.read_receipt(&message))
+            .flatten();
+        let view = message_view(
+            self.source.as_ref(),
+            self.source.me_id().as_deref(),
+            message,
+            kind,
+        );
+        let mut item = renamed(serde_json::to_value(view).map_err(Failure::internal)?);
+        item["conversation_id"] = json!(asked.conversation);
+        if let Some(receipt) = receipt {
+            item["read_receipt"] = json!(receipt);
+        }
+        Ok(item)
+    }
+
+    fn search(&self, asked: SearchAsked) -> Answer {
+        let store = self.store()?;
+        let mut titles: Vec<(String, Value)> = self
+            .all_conversations(&store)?
+            .into_iter()
+            .filter_map(|(_, item)| Some((item["id"].as_str()?.to_owned(), item["title"].clone())))
+            .collect();
+        if let Some(conversation) = &asked.conversation {
+            titles.retain(|(id, _)| id == conversation);
+            if titles.is_empty() {
+                return Err(Failure::conversation());
+            }
+        }
+        let ids: Vec<String> = titles.iter().map(|(id, _)| id.clone()).collect();
+        let sender = asked.from.as_deref().map(str::to_lowercase);
+        let items = store
+            .search_messages_in(&asked.query, &ids, MAX_SEARCH_HITS)
+            .map_err(Failure::internal)?
+            .into_iter()
+            .filter(|hit| in_window(hit.created_at, asked.since, asked.until))
+            .filter(|hit| {
+                sender.as_deref().is_none_or(|sender| {
+                    hit.sender_id.as_deref() == asked.from.as_deref()
+                        || hit
+                            .sender_name
+                            .as_deref()
+                            .is_some_and(|name| name.to_lowercase().contains(sender))
+                })
+            })
+            .map(|hit| {
+                let title = titles
+                    .iter()
+                    .find(|(id, _)| *id == hit.conversation_id)
+                    .map(|(_, title)| title.clone());
+                json!({
+                    "id": hit.message_id,
+                    "conversation_id": hit.conversation_id,
+                    "conversation": title,
+                    "sender": hit.sender_name,
+                    "sender_id": hit.sender_id,
+                    "time": timestamp(hit.created_at),
+                    "snippet": hit
+                        .snippet
+                        .replace([store::HIGHLIGHT_START, store::HIGHLIGHT_END], ""),
+                })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    /// The pictures and files of messages, newest message first. One page looks at `limit`
+    /// messages, so it can have more or fewer files than that.
+    async fn files(&self, asked: FilesAsked) -> Answer {
+        let (messages, next) = match asked.message {
+            Some(message) => {
+                let item = self.message(MessageAsked {
+                    conversation: asked.conversation,
+                    message,
+                })?;
+                (vec![item], Value::Null)
+            }
+            None => {
+                let mut page = self
+                    .messages(MessagesAsked {
+                        conversation: Some(asked.conversation),
+                        thread: None,
+                        since: None,
+                        until: None,
+                        unread: false,
+                        page: asked.page,
+                    })
+                    .await?;
+                let messages = match page["items"].take() {
+                    Value::Array(messages) => messages,
+                    _ => Vec::new(),
+                };
+                (messages, page["next_cursor"].take())
+            }
+        };
+        let items: Vec<Value> = messages.iter().flat_map(files_of).collect();
+        Ok(json!({"items": items, "next_cursor": next}))
+    }
+
+    async fn file(&self, asked: FileAsked) -> Answer {
+        let unknown = || Failure::not_found(format!("no file {}", asked.file));
+        let store = self.store()?;
+        self.readable(&store, &asked.conversation)?;
+        let (message_id, file_id) = asked.file.split_once('/').ok_or_else(unknown)?;
+        let target = GetFileParams {
+            conversation_id: asked.conversation.clone(),
+            message_id: message_id.to_owned(),
+            file_id: file_id.to_owned(),
+        };
+        // Teams gives a picture no name, so it gets its number in the message.
+        let mut number = None;
+        let saved = match file_id.strip_prefix(PICTURE_PREFIX) {
+            Some(picture) => {
+                let message = self
+                    .tools
+                    .readable_message(&target.conversation_id, message_id)
+                    .map_err(|_| unknown())?;
+                let known = self.source.message_extras(&message, None).images;
+                let position = known.iter().position(|image| image.image_id == picture);
+                number = Some(position.ok_or_else(unknown)? + 1);
+                self.source.picture_file(&message, picture).await
+            }
+            None => {
+                let (message, _) = self.tools.attached_file(&target).map_err(|_| unknown())?;
+                self.source.file(&message, file_id, 1).await
+            }
+        }
+        .map_err(Failure::from_source)?;
+        // The user may have taken the permission back while it was loading.
+        if self
+            .tools
+            .readable_message(&target.conversation_id, message_id)
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&saved.path);
+            return Err(Failure::conversation());
+        }
+        let name = match number {
+            Some(number) => {
+                let extension = saved.path.extension().unwrap_or_default();
+                format!("{number}.{}", extension.to_string_lossy())
+            }
+            None => {
+                let name = saved.path.file_name().unwrap_or_default();
+                name.to_string_lossy().into_owned()
+            }
+        };
+        Ok(json!({
+            "id": asked.file,
+            "message_id": message_id,
+            "name": name,
+            "size": saved.size,
+            "path": saved.path.to_string_lossy(),
+        }))
+    }
+}
+
+fn files_of(message: &Value) -> Vec<Value> {
+    let message_id = message["id"].as_str().unwrap_or_default();
+    let entry = |id: String, kind: &Value, name: &Value, size: &Value| {
+        json!({
+            "id": id,
+            "message_id": message_id,
+            "type": kind,
+            "name": name,
+            "size": size,
+            "sender": message["sender"],
+            "time": message["time"],
+        })
+    };
+    let list = |field: &str| message[field].as_array().cloned().unwrap_or_default();
+    let pictures = list("images").into_iter().filter_map(|image| {
+        let id = image["image_id"].as_str()?;
+        Some(entry(
+            format!("{message_id}/{PICTURE_PREFIX}{id}"),
+            &json!("picture"),
+            &image["alt"],
+            &Value::Null,
+        ))
+    });
+    let files = list("files").into_iter().filter_map(|file| {
+        let id = file["file_id"].as_str()?;
+        Some(entry(
+            format!("{message_id}/{id}"),
+            &file["type"],
+            &file["name"],
+            &file["size"],
+        ))
+    });
+    pictures.chain(files).collect()
+}

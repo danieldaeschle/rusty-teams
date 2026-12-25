@@ -81,7 +81,7 @@ settings:
     calendar_accounts: 予定表アカウント
     devices: デバイス
     agents: エージェント
-    mcp: MCP
+    mcp: "MCP と CLI"
     help: ヘルプ
     about: バージョン情報
     agent_runs: "エージェントの実行"
@@ -432,9 +432,9 @@ settings:
     no_chat: "表示できるチャットはありません"
     none: "なし"
     not_installed: "未インストール"
-    note_direct: "エージェントはここで許可したものだけを参照できます。確認なしの場合は、あなたとして送信します。"
-    note_review: "エージェントはここで許可したものだけを参照できます。エージェントが送信することはなく、送信するのはあなたです。"
-    off: "オフ - エージェントは Rusty Teams にアクセスできません"
+    note_direct: "エージェントと「teams」コマンドはここで許可したものだけを参照できます。確認なしの場合は、あなたとして送信します。"
+    note_review: "エージェントと「teams」コマンドはここで許可したものだけを参照できます。勝手に送信することはなく、送信するのはあなたです。"
+    off: "オフ - エージェントと「teams」コマンドは Rusty Teams にアクセスできません"
     out_of_date: "古いバージョン - 更新"
     port: "ポート"
     port_detail: "このコンピューターからのみ接続できます"
@@ -444,9 +444,9 @@ settings:
     review: "送信前に確認する"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
-    running: "このコンピューター上のエージェントが読み書きできます"
+    running: "このコンピューター上のエージェントと「teams」コマンドが Rusty Teams にアクセスできます"
     selected: "選択済み"
-    server: "MCP サーバー"
+    server: "ローカルアクセス"
     token: "トークン"
     transcripts: "会議の文字起こし"
     transcripts_detail: "話した内容がエージェントのプロバイダーに送られます"

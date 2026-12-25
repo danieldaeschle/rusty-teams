@@ -89,7 +89,7 @@ settings:
     calendar_accounts: Kalendárové účty
     devices: Zariadenia
     agents: Agenti
-    mcp: MCP
+    mcp: "MCP a CLI"
     help: Pomocník
     about: O aplikácii
     agent_runs: "Spustenia agentov"
@@ -506,9 +506,9 @@ settings:
     no_chat: "Nie je viditeľný žiadny chat"
     none: "Žiadne"
     not_installed: "Nenainštalované"
-    note_direct: "Agenti vidia iba to, čo je tu povolené. Bez kontroly odosielajú správy vo vašom mene."
-    note_review: "Agenti vidia iba to, čo je tu povolené. Nikdy neodosielajú správy sami – odosielate ich vy."
-    off: "Vypnuté – agenti nemajú prístup k aplikácii Rusty Teams"
+    note_direct: "Agenti a príkaz „teams“ vidia iba to, čo je tu povolené. Bez kontroly odosielajú správy vo vašom mene."
+    note_review: "Agenti a príkaz „teams“ vidia iba to, čo je tu povolené. Nikdy neodosielajú správy sami – odosielate ich vy."
+    off: "Vypnuté – agenti a príkaz „teams“ nemajú prístup k aplikácii Rusty Teams"
     out_of_date: "Neaktuálne – aktualizovať"
     port: "Port"
     port_detail: "Pripojiť sa môže iba tento počítač"
@@ -518,9 +518,9 @@ settings:
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"
-    running: "Agenti v tomto počítači môžu čítať aj zapisovať"
+    running: "Agenti a príkaz „teams“ v tomto počítači majú prístup k aplikácii Rusty Teams"
     selected: "Vybraté"
-    server: "Server MCP"
+    server: "Lokálny prístup"
     token: "Token"
     transcripts: "Prepisy schôdzok"
     transcripts_detail: "Prevedený hovorený text sa odosiela poskytovateľovi agenta"

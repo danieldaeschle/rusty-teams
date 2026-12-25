@@ -89,7 +89,7 @@ settings:
     calendar_accounts: Takvim hesapları
     devices: Cihazlar
     agents: Agent'lar
-    mcp: MCP
+    mcp: "MCP ve CLI"
     help: Yardım
     about: Hakkında
     agent_runs: Agent çalıştırmaları
@@ -506,9 +506,9 @@ settings:
     no_chat: Görünür sohbet yok
     none: Hiçbiri
     not_installed: Yüklü değil
-    note_direct: Agent'lar yalnızca burada izin verileni görür. İnceleme olmadan sizin adınıza gönderirler.
-    note_review: Agent'lar yalnızca burada izin verileni görür. Hiçbir zaman göndermezler - siz gönderirsiniz.
-    off: Kapalı - agent'lar Rusty Teams'e ulaşamaz
+    note_direct: "Agent'lar ve \"teams\" komutu yalnızca burada izin verileni görür. İnceleme olmadan sizin adınıza gönderirler."
+    note_review: "Agent'lar ve \"teams\" komutu yalnızca burada izin verileni görür. Hiçbir zaman göndermezler - siz gönderirsiniz."
+    off: "Kapalı - agent'lar ve \"teams\" komutu Rusty Teams'e ulaşamaz"
     out_of_date: Güncel değil - Güncelle
     port: Bağlantı noktası
     port_detail: Yalnızca bu bilgisayar bağlanabilir
@@ -518,9 +518,9 @@ settings:
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
-    running: Bu bilgisayardaki agent'lar okuyabilir ve yazabilir
+    running: "Bu bilgisayardaki agent'lar ve \"teams\" komutu Rusty Teams'e ulaşabilir"
     selected: Seçili
-    server: MCP sunucusu
+    server: "Yerel erişim"
     token: Belirteç
     transcripts: Toplantı dökümleri
     transcripts_detail: Konuşulan metin agent'ın sağlayıcısına gider
