@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Завершити"
   reminder_due: "Час настав"
+  reminder_upcoming: "Майбутні"
+  reminder_completed: "Завершено"
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
   saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."

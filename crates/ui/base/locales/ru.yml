@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Завершить"
   reminder_due: "Пора"
+  reminder_upcoming: "Предстоящие"
+  reminder_completed: "Завершено"
   unknown_author: "Неизвестный"
   unsave: "Убрать из сохраненных"
   saved_detail_empty: "Когда вы выберете сохраненное сообщение, оно появится здесь."

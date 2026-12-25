@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Hoàn thành"
   reminder_due: "Đến hạn"
+  reminder_upcoming: "Sắp tới"
+  reminder_completed: "Đã hoàn thành"
   unknown_author: "Không xác định"
   unsave: "Bỏ lưu"
   saved_detail_empty: "Khi bạn chọn một tin nhắn trò chuyện đã lưu, tin nhắn sẽ hiển thị ở đây."

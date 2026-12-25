@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Erledigt"
   reminder_due: "Fällig"
+  reminder_upcoming: "Anstehend"
+  reminder_completed: "Abgeschlossen"
   unknown_author: "Unbekannt"
   unsave: "Speichern aufheben"
   saved_detail_empty: "Wenn Sie eine gespeicherte Chatnachricht auswählen, wird sie hier angezeigt."
