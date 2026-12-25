@@ -152,6 +152,8 @@ settings:
     third_party: "Powiadomienia dotyczące innych firm"
     third_party_detail: "Licencje kodu, czcionek i obrazów w tej aplikacji"
   caption:
+    app_bar: "PASEK APLIKACJI"
+    quick_views: "SZYBKIE WIDOKI"
     system: SYSTEM
     browser: PRZEGLĄDARKA
     compose_box: POLE TWORZENIA WIADOMOŚCI
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
   appearance:
-    app_bar: "Pasek aplikacji"
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
     color_scheme: Schemat kolorów

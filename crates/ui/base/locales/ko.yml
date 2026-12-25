@@ -152,6 +152,8 @@ settings:
     third_party: "타사 고지 사항"
     third_party_detail: "이 앱에 포함된 코드, 글꼴 및 이미지의 라이선스"
   caption:
+    app_bar: "앱 바"
+    quick_views: "빨리 보기"
     system: "시스템"
     browser: "브라우저"
     compose_box: "작성 상자"
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "꺼짐: \"새 메시지\"만 표시"
     team_mentions: "팀 멘션"
   appearance:
-    app_bar: "앱 바"
     app_bar_auto_collapse: "앱 바 자동 접기"
     app_bar_auto_collapse_detail: "앱을 선택하면 앱 바가 접힙니다. 왼쪽 위의 메뉴 단추로 앱 바를 엽니다."
     color_scheme: "색 구성표"

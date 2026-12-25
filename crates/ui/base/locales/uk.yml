@@ -152,6 +152,8 @@ settings:
     third_party: "Повідомлення третіх осіб"
     third_party_detail: "Ліцензії коду, шрифтів і зображень у цій програмі"
   caption:
+    app_bar: "ПАНЕЛЬ ПРОГРАМ"
+    quick_views: "ШВИДКИЙ ПЕРЕГЛЯД"
     system: СИСТЕМА
     browser: БРАУЗЕР
     compose_box: ПОЛЕ ВВЕДЕННЯ
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Вимкнено: лише «Нове повідомлення»"
     team_mentions: "@Згадки команди"
   appearance:
-    app_bar: "Панель програм"
     app_bar_auto_collapse: "Автоматично згортати панель програм"
     app_bar_auto_collapse_detail: "Панель програм згортається після вибору програми. Її відкриває кнопка меню вгорі ліворуч."
     color_scheme: Колірна схема

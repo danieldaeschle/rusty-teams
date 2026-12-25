@@ -152,6 +152,8 @@ settings:
     third_party: "Aviso de terceiros"
     third_party_detail: "As licenças do código, das fontes e das imagens deste aplicativo"
   caption:
+    app_bar: "BARRA DE APLICATIVOS"
+    quick_views: "ACESSO RÁPIDO"
     system: SISTEMA
     browser: NAVEGADOR
     compose_box: CAIXA DE COMPOSIÇÃO
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"
   appearance:
-    app_bar: "Barra de aplicativos"
     app_bar_auto_collapse: "Recolher a barra de aplicativos automaticamente"
     app_bar_auto_collapse_detail: "A barra de aplicativos é recolhida depois que você seleciona um aplicativo. O botão de menu no canto superior esquerdo a abre."
     color_scheme: Esquema de cores

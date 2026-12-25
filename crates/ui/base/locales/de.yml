@@ -152,6 +152,8 @@ settings:
     third_party: "Hinweis zu Drittanbietern"
     third_party_detail: "Die Lizenzen von Code, Schriften und Bildern in dieser App"
   caption:
+    app_bar: "APP-LEISTE"
+    quick_views: "SCHNELLANSICHTEN"
     system: SYSTEM
     browser: BROWSER
     compose_box: EINGABEFELD
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Aus: nur «Neue Nachricht»"
     team_mentions: "@Erwähnungen im Team"
   appearance:
-    app_bar: "App-Leiste"
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
     color_scheme: Farbschema

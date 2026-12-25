@@ -152,6 +152,8 @@ settings:
     third_party: "第三方通知"
     third_party_detail: "此應用程式中程式碼、字型和圖片的授權"
   caption:
+    app_bar: "應用程式列"
+    quick_views: "快速檢視"
     system: 系統
     browser: 瀏覽器
     compose_box: 撰寫方塊
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
   appearance:
-    app_bar: "應用程式列"
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
     color_scheme: 配色方案

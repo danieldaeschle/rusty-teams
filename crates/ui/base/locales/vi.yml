@@ -152,6 +152,8 @@ settings:
     third_party: "Thông báo về bên thứ ba"
     third_party_detail: "Giấy phép của mã, phông chữ và hình ảnh trong ứng dụng này"
   caption:
+    app_bar: "THANH ỨNG DỤNG"
+    quick_views: "XEM NHANH"
     system: "HỆ THỐNG"
     browser: "TRÌNH DUYỆT"
     compose_box: "KHUNG SOẠN THẢO"
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Tắt: chỉ hiện \"Tin nhắn mới\""
     team_mentions: "@đề cập nhóm"
   appearance:
-    app_bar: "Thanh ứng dụng"
     app_bar_auto_collapse: "Tự động thu gọn thanh ứng dụng"
     app_bar_auto_collapse_detail: "Thanh ứng dụng thu gọn sau khi bạn chọn một ứng dụng. Nút menu ở góc trên bên trái sẽ mở thanh này."
     color_scheme: "Bảng màu"

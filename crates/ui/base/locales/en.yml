@@ -152,6 +152,8 @@ settings:
     third_party: "Third party notice"
     third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    app_bar: "APP BAR"
+    quick_views: "QUICK VIEWS"
     system: SYSTEM
     browser: BROWSER
     compose_box: COMPOSE BOX
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Off: only \"New message\""
     team_mentions: "Team @mentions"
   appearance:
-    app_bar: "App bar"
     app_bar_auto_collapse: "Auto collapse app bar"
     app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
     color_scheme: Color scheme

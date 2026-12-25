@@ -152,6 +152,8 @@ settings:
     third_party: "Informativa di terze parti"
     third_party_detail: "Le licenze di codice, caratteri e immagini di questa app"
   caption:
+    app_bar: "BARRA DELLE APP"
+    quick_views: "VISUALIZZAZIONI RAPIDE"
     system: SISTEMA
     browser: BROWSER
     compose_box: CASELLA DI COMPOSIZIONE
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Disattivato: solo \"Nuovo messaggio\""
     team_mentions: "@menzioni del team"
   appearance:
-    app_bar: "Barra delle app"
     app_bar_auto_collapse: "Comprimi automaticamente la barra delle app"
     app_bar_auto_collapse_detail: "La barra delle app si comprime dopo la scelta di un'app. Il pulsante del menu in alto a sinistra la apre."
     color_scheme: Combinazione di colori

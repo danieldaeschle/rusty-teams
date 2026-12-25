@@ -152,6 +152,8 @@ settings:
     third_party: "Upozornenie tretej strany"
     third_party_detail: "Licencie kódu, písiem a obrázkov v tejto aplikácii"
   caption:
+    app_bar: "PANEL APLIKÁCIÍ"
+    quick_views: "RÝCHLE ZOBRAZENIA"
     system: SYSTÉM
     browser: PREHLIADAČ
     compose_box: POLE SPRÁVY
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"
   appearance:
-    app_bar: "Panel aplikácií"
     app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
     app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
     color_scheme: Farebná schéma

@@ -142,7 +142,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             scheme_detail,
             scheme_tiles,
         ))
-        .child(caption(tr("settings.appearance.app_bar")))
+        .child(caption(tr("settings.caption.app_bar")))
         .child(
             toggle_row(
                 "settings-app-bar-auto-collapse",

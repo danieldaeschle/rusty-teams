@@ -181,7 +181,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             }),
         )
         .children(own_section_rows)
-        .child(caption(tr("sidebar.quick_views")))
+        .child(caption(tr("settings.caption.quick_views")))
         .children(
             QuickView::ALL.map(|view| quick_view_row(app, view, quick_view_displays.of(view))),
         )

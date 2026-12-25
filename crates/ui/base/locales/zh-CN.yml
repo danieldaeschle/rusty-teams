@@ -152,6 +152,8 @@ settings:
     third_party: "第三方声明"
     third_party_detail: "此应用中的代码、字体和图片的许可证"
   caption:
+    app_bar: "应用栏"
+    quick_views: "快速视图"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
   appearance:
-    app_bar: "应用栏"
     app_bar_auto_collapse: "自动折叠应用栏"
     app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
     color_scheme: 配色方案

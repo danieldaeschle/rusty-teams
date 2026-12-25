@@ -152,6 +152,8 @@ settings:
     third_party: "إشعار الجهة الخارجية"
     third_party_detail: "تراخيص الشيفرة والخطوط والصور في هذا التطبيق"
   caption:
+    app_bar: "شريط التطبيقات"
+    quick_views: "عروض سريعة"
     system: النظام
     browser: المتصفح
     compose_box: "مربع الكتابة"
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"
   appearance:
-    app_bar: "شريط التطبيقات"
     app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
     app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
     color_scheme: مخطط الألوان

@@ -152,6 +152,8 @@ settings:
     third_party: "Üçüncü taraf bildirimi"
     third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
+    app_bar: "UYGULAMA ÇUBUĞU"
+    quick_views: "HIZLI GÖRÜNÜMLER"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU
@@ -364,7 +366,6 @@ settings:
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri
   appearance:
-    app_bar: "Uygulama çubuğu"
     app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
     app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
     color_scheme: Renk şeması
