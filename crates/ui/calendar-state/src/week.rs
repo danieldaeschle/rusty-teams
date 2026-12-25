@@ -228,6 +228,15 @@ impl CalendarWeek {
     }
 }
 
+fn shift_months(date: NaiveDate, steps: i32) -> NaiveDate {
+    if steps >= 0 {
+        date.checked_add_months(chrono::Months::new(steps.unsigned_abs()))
+    } else {
+        date.checked_sub_months(chrono::Months::new(steps.unsigned_abs()))
+    }
+    .unwrap_or(date)
+}
+
 impl CalendarState {
     /// Week layout from the calendar settings and the regional format's first day.
     pub fn calendar_layout(&self) -> WeekLayout {
@@ -320,6 +329,38 @@ impl CalendarState {
         self.load_calendar_week(cx);
     }
 
+    /// Shifts by whole weeks regardless of whether Day, Work week or Week is open.
+    pub fn shift_calendar_by_weeks(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.leave_peek();
+        let span = self.calendar_week.span;
+        let layout = self.calendar_layout();
+        let start = self.calendar_start();
+        self.calendar_week.start = Some(match span {
+            CalendarSpan::Month => span.shifted(start, steps, &layout),
+            _ => start + chrono::Duration::weeks(i64::from(steps)),
+        });
+        self.request_calendar_scroll_to_now(cx);
+        self.load_calendar_week(cx);
+    }
+
+    /// Shifts by whole months while keeping the active span's grid alignment.
+    pub fn shift_calendar_by_months(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.leave_peek();
+        let span = self.calendar_week.span;
+        let layout = self.calendar_layout();
+        let start = self.calendar_start();
+        let moved = shift_months(start, steps);
+        self.calendar_week.start = Some(match span {
+            CalendarSpan::Month => span.shifted(start, steps, &layout),
+            CalendarSpan::WorkWeek | CalendarSpan::Week => {
+                crate::call::week_grid::week_start(moved, layout.first_day)
+            }
+            CalendarSpan::Day => moved,
+        });
+        self.request_calendar_scroll_to_now(cx);
+        self.load_calendar_week(cx);
+    }
+
     pub fn calendar_to_today(&mut self, cx: &mut Context<Self>) {
         self.leave_peek();
         self.calendar_week.start = None;
@@ -337,12 +378,7 @@ impl CalendarState {
 
     pub fn move_calendar_mini_month(&mut self, steps: i32, cx: &mut Context<Self>) {
         let month = self.calendar_mini_month_shown();
-        let moved = if steps >= 0 {
-            month.checked_add_months(chrono::Months::new(steps.unsigned_abs()))
-        } else {
-            month.checked_sub_months(chrono::Months::new(steps.unsigned_abs()))
-        };
-        self.calendar_mini_month = Some(moved.unwrap_or(month));
+        self.calendar_mini_month = Some(shift_months(month, steps));
         self.calendar_changed(cx);
     }
 
@@ -1228,7 +1264,7 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
                 cancelled: false,
                 online: true,
                 join_url: Some(format!(
-                    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_demoweek{index}%40thread.v2/0"
+                    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_demoweek{index}%40thread.v2/0?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-me%22%7d"
                 )),
                 thread_id: None,
                 organizer_name: Some((*organizer).to_owned()),

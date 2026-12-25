@@ -1421,6 +1421,10 @@ pub(super) async fn on_command(
                     &s.links,
                 )
                 .await;
+            if result.is_err() {
+                let mris = callees.into_iter().map(|callee| callee.mri).collect();
+                control.send(CallUpdate::InviteFailed(mris));
+            }
             report_organizer_result(
                 result,
                 "invite",
@@ -1693,6 +1697,39 @@ pub(super) async fn on_command(
             {
                 timeline.record("reaction failed", error.to_string());
                 control.send(CallUpdate::Notice(REACTION_FAILED_NOTICE.into()));
+            }
+        }
+        Some(CallCommand::MeetingTimer(action)) => {
+            if !s.is_meeting {
+                return Ok(DriveStep::Stay);
+            }
+            let Some(next) = meeting_timer::apply_action(
+                s.meeting_timer.current(),
+                action,
+                s.meeting_timer.next_sequence(),
+                meeting_timer::now_epoch_ms(),
+            ) else {
+                return Ok(DriveStep::Stay);
+            };
+            match s
+                .remote
+                .signaling
+                .update_meeting_timer(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &next,
+                    &s.links,
+                )
+                .await
+            {
+                Ok(operation_id) => {
+                    s.meeting_timer.record_local(operation_id, next.clone());
+                    control.send(CallUpdate::MeetingTimer(next));
+                }
+                Err(error) => {
+                    timeline.record("meeting timer failed", error.to_string());
+                    control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+                }
             }
         }
         Some(CallCommand::EndMeeting) => {

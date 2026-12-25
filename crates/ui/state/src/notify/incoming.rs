@@ -6,6 +6,7 @@ use teams_core::GroupMentionKind;
 
 use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
+use app_ui_kit::search_filters::same_user;
 
 const RECENT_WINDOW: usize = 20;
 /// How long a chat the chat list did not know yet keeps its messages waiting, and how old a
@@ -375,14 +376,36 @@ fn channel_signals(
     ChannelSignals {
         mentions_channel: group_kinds.contains(&GroupMentionKind::Channel),
         mentions_team: group_kinds.contains(&GroupMentionKind::Team),
-        mentions_other_group: group_kinds
-            .iter()
-            .any(|kind| matches!(kind, GroupMentionKind::Tag | GroupMentionKind::Chat)),
+        mentions_other_group: group_kinds.contains(&GroupMentionKind::Chat),
+        mentions_tag: group_kinds.contains(&GroupMentionKind::Tag),
         in_my_thread,
         hidden: channel_hidden(sidebar, &record.conversation_id),
         is_reply: record.reply_to_id.is_some(),
         notifications: channel_notifications(sidebar, &record.conversation_id),
     }
+}
+
+/// A channel message that waited before its toast, with its text and the channel's settings as they
+/// are now. `None` once it was deleted.
+pub fn after_waiting(mut incoming: Incoming, store: &Store, sidebar: &Sidebar) -> Option<Incoming> {
+    let record = store
+        .messages_between(
+            &incoming.conversation_id,
+            incoming.created_at,
+            incoming.created_at,
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .find(|record| record.message_id == incoming.message_id);
+    if let Some(record) = record {
+        if record.deleted {
+            return None;
+        }
+        incoming.preview = preview_of(&record);
+    }
+    incoming.signals.hidden = channel_hidden(sidebar, &incoming.conversation_id);
+    incoming.signals.notifications = channel_notifications(sidebar, &incoming.conversation_id);
+    Some(incoming)
 }
 
 fn channel_notifications(sidebar: &Sidebar, conversation_id: &str) -> ChannelNotifications {
@@ -411,13 +434,14 @@ fn channel_hidden(sidebar: &Sidebar, conversation_id: &str) -> bool {
     })
 }
 
-fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
+pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
     let Some(me) = my_user_id else {
         return false;
     };
     teams_core::mentions(record)
         .iter()
-        .any(|mention| mention.user_id.as_deref() == Some(me))
+        .filter_map(|mention| mention.mentioned_user())
+        .any(|mentioned| same_user(mentioned, me))
 }
 
 pub fn preview_of(record: &MessageRecord) -> Preview {
@@ -1149,6 +1173,9 @@ mod tests {
         assert!(
             signals.mentions_team && !signals.mentions_channel && !signals.mentions_other_group
         );
+        message.mentions_json = r#"[{"user_id":null,"name":"On call","target_id":"tag-1","group":true,"group_kind":"tag"}]"#.into();
+        let signals = collect_one(message.clone(), &store).signals;
+        assert!(signals.mentions_tag && !signals.mentions_channel && !signals.mentions_other_group);
         message.mentions_json = r#"[{"user_id":null,"name":"bot","target_id":"bot-1"}]"#.into();
         assert!(!collect_one(message, &store).signals.mentions_channel);
     }
@@ -1178,6 +1205,29 @@ mod tests {
         assert!(signals("channel-in-hidden-team").hidden);
         assert!(signals("channel-hidden").hidden);
         assert!(!signals("channel-shown").hidden);
+    }
+
+    #[test]
+    fn a_channel_message_that_waited_follows_an_edit_a_deletion_and_hiding() {
+        let store = Store::open_in_memory().unwrap();
+        let mut message = record("channel-open", "u1", Utc::now(), "first");
+        store.upsert_messages(&[message.clone()]).unwrap();
+        let waited = collect_one(message.clone(), &store);
+        let after = |sidebar: &Sidebar| after_waiting(waited.clone(), &store, sidebar);
+        assert_eq!(after(&sidebar()), Some(waited.clone()));
+
+        let mut hidden = sidebar();
+        hidden.teams[0].hidden = true;
+        assert!(after(&hidden).unwrap().signals.hidden);
+
+        message.body_html = "second".into();
+        message.edited_at = Some(Utc::now());
+        store.upsert_messages(&[message.clone()]).unwrap();
+        assert_eq!(after(&sidebar()).unwrap().preview.text(), Some("second"));
+
+        message.deleted = true;
+        store.upsert_messages(&[message]).unwrap();
+        assert_eq!(after(&sidebar()), None);
     }
 
     #[test]

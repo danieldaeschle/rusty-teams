@@ -41,8 +41,28 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_call_share_as_list(&mut self, as_list: bool, cx: &mut Context<Self>) {
+        self.change_call_view(|view| view.share_as_list = as_list, cx);
+    }
+
+    pub fn set_call_share_preview_small(&mut self, small: bool, cx: &mut Context<Self>) {
+        self.change_call_view(|view| view.share_preview_small = small, cx);
+    }
+
     pub fn set_call_layout(&mut self, layout: CallLayout, cx: &mut Context<Self>) {
         self.change_call_view(|view| view.choose(layout), cx);
+    }
+
+    /// Teams: a click on a person during a share brings the people to the center, a click on the
+    /// content brings it back.
+    pub fn set_call_content_aside(&mut self, aside: bool, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.model.set_content_aside(aside);
+        call.model.refresh_layout(Instant::now());
+        self.sync_video_wants();
+        cx.notify();
     }
 
     pub fn turn_call_gallery_page(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -113,7 +133,7 @@ impl AppState {
         }
     }
 
-    pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) {
+    pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) -> bool {
         let changed = self
             .call
             .as_mut()
@@ -122,12 +142,25 @@ impl AppState {
         if changed {
             cx.notify();
         }
+        changed
     }
 
     pub(super) fn sync_video_wants(&mut self) {
+        let prejoin_open = self.prejoin.is_some();
         let Some(call) = self.call.as_mut() else {
             return;
         };
+        let content_hides_self = call.model.has_content()
+            && !call.model.content_is_aside()
+            && call.model.effective_layout() == CallLayout::Content;
+        // Keep local self-view publishing when a second pre-join screen or mini-window may read
+        // it; skip conversion, mirroring, and upload when hidden on the main call stage.
+        let on_the_stage = call.model.focus().is_some_and(|focus| focus.own);
+        let wants_self_view = !call.viewing
+            || prejoin_open
+            || on_the_stage
+            || (!call.model.view.hide_me && !content_hides_self);
+        call.video.set_self_view_enabled(wants_self_view);
         let wants = video_wants(
             &call.model,
             measured_stage(call),
@@ -308,10 +341,15 @@ impl AppState {
             return;
         };
         let opened = open && !call.share_menu_open;
+        let closed = !open && call.share_menu_open;
         call.share_menu_open = open;
         // The menu's thumbnails are taken while it is open (`refresh_share_sources`).
         if opened {
             self.refresh_share_sources();
+        }
+        // A plain listing ends the previews that are still being taken.
+        if closed {
+            self.send_call_command(CallCommand::ListShareSources);
         }
         cx.notify();
     }
@@ -410,10 +448,14 @@ mod share_menu_tests {
             control.try_recv_command(),
             Some(CallCommand::RefreshShareSources)
         );
-        // Opening an open menu again or closing it takes no new captures.
+        // Opening an open menu again takes no new captures, closing it ends those that run.
         set_menu(true, cx);
-        set_menu(false, cx);
         assert_eq!(control.try_recv_command(), None);
+        set_menu(false, cx);
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::ListShareSources)
+        );
 
         // With nothing listed, the poll only lists; once a source is known it stops.
         cx.update(|cx| app.read(cx).list_share_sources_while_empty());

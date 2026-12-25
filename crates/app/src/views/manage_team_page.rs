@@ -1,17 +1,22 @@
+use crate::active_locale::localized_input;
 use crate::i18n::{tr, tr_with};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::team_avatar_key;
+use teams_core::{TeamMemberChange, team_avatar_key};
 
+use super::add_team_members_dialog::open_add_team_members;
 use super::avatar::{person_avatar, team_avatar};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::data::Directory;
-use crate::manage_team::{MembersLoad, TeamMember, member_groups};
+use crate::manage_team::{MembersLoad, TeamMember, can_change_team_members, member_groups};
 use crate::theme;
 use app_ui_kit::scroll_edge::with_top_edge;
 
@@ -25,7 +30,8 @@ const MEMBER_AVATAR_SIZE: f32 = 32.;
 const ROW_HEIGHT: f32 = 52.;
 const SEARCH_WIDTH: f32 = 260.;
 const SEARCH_HEIGHT: f32 = 32.;
-const ROLE_WIDTH: f32 = 96.;
+const ROLE_WIDTH: f32 = 128.;
+const REMOVE_WIDTH: f32 = 28.;
 const LIST_MAX_WIDTH: f32 = 960.;
 
 pub struct ManageTeamPage {
@@ -39,8 +45,7 @@ pub struct ManageTeamPage {
 
 impl ManageTeamPage {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr("team_page.search_placeholder")));
+        let search = localized_input(|| tr("team_page.search_placeholder"), window, cx);
         let subscriptions = [
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -169,6 +174,7 @@ impl ManageTeamPage {
         title: &str,
         members: &[&TeamMember],
         open: bool,
+        can_change: bool,
         directory: &Directory,
         cx: &Context<Self>,
     ) -> Div {
@@ -201,12 +207,89 @@ impl ManageTeamPage {
                 cx.notify();
             }));
         v_flex().w_full().child(toggle).when(open, |section| {
-            section.children(members.iter().map(|member| member_row(member, directory)))
+            section.children(members.iter().map(|member| {
+                let changes = can_change.then_some(&self.app);
+                member_row(member, changes, directory)
+            }))
         })
     }
 }
 
-fn member_row(member: &TeamMember, directory: &Directory) -> Div {
+fn role_label(owner: bool) -> String {
+    tr(if owner {
+        "team_page.owner"
+    } else {
+        "team_page.member"
+    })
+}
+
+/// Teams lets an owner pick the role of everyone but guests.
+fn role_picker(app: &Entity<AppState>, user_id: &str, owner: bool) -> impl IntoElement + use<> {
+    let (app, picked_user) = (app.clone(), user_id.to_owned());
+    Button::new(SharedString::from(format!("team-role-{user_id}")))
+        .ghost()
+        .small()
+        .dropdown_caret(true)
+        .label(role_label(owner))
+        .dropdown_menu(move |menu, _, _| {
+            [true, false].into_iter().fold(menu, |menu, wanted| {
+                let (app, user_id) = (app.clone(), picked_user.clone());
+                menu.item(
+                    PopupMenuItem::new(role_label(wanted))
+                        .checked(wanted == owner)
+                        .on_click(move |_, _, cx| {
+                            if wanted == owner {
+                                return;
+                            }
+                            let change = if wanted {
+                                TeamMemberChange::MakeOwner
+                            } else {
+                                TeamMemberChange::MakeMember
+                            };
+                            app.update(cx, |state, cx| {
+                                state.change_team_member(&user_id, change, cx)
+                            });
+                        }),
+                )
+            })
+        })
+}
+
+fn remove_button(app: &Entity<AppState>, user_id: &str, name: &str) -> Button {
+    let (app, removed_user) = (app.clone(), user_id.to_owned());
+    Button::new(SharedString::from(format!("team-remove-{user_id}")))
+        .ghost()
+        .small()
+        .icon(IconName::Close)
+        .tooltip(tr_with("team_page.remove", &[("name", name)]))
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.change_team_member(&removed_user, TeamMemberChange::Remove, cx)
+            });
+        })
+}
+
+/// Starts where the label of `role_picker` starts.
+fn fixed_role(label: String) -> AnyElement {
+    div().px(px(7.)).child(label).into_any_element()
+}
+
+/// `changes` is set for an owner of the team.
+fn member_row(
+    member: &TeamMember,
+    changes: Option<&Entity<AppState>>,
+    directory: &Directory,
+) -> Div {
+    let changes = changes.zip(member.user_id.as_deref());
+    let role = match changes {
+        _ if member.guest => fixed_role(tr("team_page.guest")),
+        Some((app, user_id)) => role_picker(app, user_id, member.owner).into_any_element(),
+        None => fixed_role(role_label(member.owner)),
+    };
+    // An owner has to become a member first, as in Teams.
+    let remove = changes
+        .filter(|_| !member.owner)
+        .map(|(app, user_id)| remove_button(app, user_id, &member.name));
     h_flex()
         .w_full()
         .h(px(ROW_HEIGHT))
@@ -252,19 +335,17 @@ fn member_row(member: &TeamMember, directory: &Directory) -> Div {
                 .w(px(ROLE_WIDTH))
                 .text_size(theme::text_label())
                 .text_color(theme::text_soft())
-                .child(if member.owner {
-                    tr("team_page.owner")
-                } else {
-                    tr("team_page.member")
-                }),
+                .child(role),
         )
+        .when(changes.is_some(), |row| {
+            row.child(div().flex_none().w(px(REMOVE_WIDTH)).children(remove))
+        })
 }
 
 fn notice(text: String) -> Div {
     div()
         .py(px(32.))
-        .flex()
-        .justify_center()
+        .text_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
         .child(text)
@@ -278,6 +359,13 @@ impl Render for ManageTeamPage {
             return div().into_any_element();
         };
         let directory = &state.directory;
+        let can_add = matches!(
+            &manage_team.members,
+            MembersLoad::Loaded(members) if can_change_team_members(
+                members,
+                directory.me.as_ref().map(|me| me.user_id.as_str()),
+            )
+        );
         let body: Vec<AnyElement> = match &manage_team.members {
             MembersLoad::Loading => {
                 vec![notice(tr("team_page.loading")).into_any_element()]
@@ -285,6 +373,8 @@ impl Render for ManageTeamPage {
             MembersLoad::Failed(message) => vec![notice(message.clone()).into_any_element()],
             MembersLoad::Loaded(members) => {
                 let groups = member_groups(members, &query);
+                let my_user_id = directory.me.as_ref().map(|me| me.user_id.as_str());
+                let can_change = can_change_team_members(members, my_user_id);
                 if groups.owners.is_empty() && groups.others.is_empty() {
                     vec![
                         notice(tr_with("team_page.no_match", &[("query", query.trim())]))
@@ -297,6 +387,7 @@ impl Render for ManageTeamPage {
                             &tr("team_page.owners"),
                             &groups.owners,
                             self.owners_open,
+                            can_change,
                             directory,
                             cx,
                         )
@@ -306,6 +397,7 @@ impl Render for ManageTeamPage {
                             &tr("team_page.members_and_guests"),
                             &groups.others,
                             self.others_open,
+                            can_change,
                             directory,
                             cx,
                         )
@@ -343,8 +435,19 @@ impl Render for ManageTeamPage {
                                 h_flex()
                                     .w_full()
                                     .px(px(8.))
-                                    .justify_end()
-                                    .child(self.search_box()),
+                                    .justify_between()
+                                    .gap(px(12.))
+                                    .child(self.search_box())
+                                    .children(can_add.then(|| {
+                                        let app = self.app.clone();
+                                        Button::new("team-add-member")
+                                            .outline()
+                                            .icon(IconName::UserPlus)
+                                            .label(tr("team_page.add_member"))
+                                            .on_click(move |_, window, cx| {
+                                                open_add_team_members(&app, window, cx)
+                                            })
+                                    })),
                             )
                             .children(body),
                     ),

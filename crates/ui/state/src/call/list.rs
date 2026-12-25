@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use app_base::format::Zone;
+use app_base::ui_locale::active_language;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 use store::ChatRecord;
 use teams_core::{CallDirection, CallLogEntry};
@@ -84,6 +85,7 @@ pub struct VisibleWindow {
 struct BuiltAt {
     day: NaiveDate,
     time: DateTime<Utc>,
+    language: String,
 }
 
 #[derive(Debug, Default)]
@@ -119,6 +121,7 @@ impl CallsList {
         self.invalidated
             || built_at.day != now.with_timezone(&offset).date_naive()
             || now - built_at.time >= Duration::seconds(MAX_AGE_SECONDS)
+            || built_at.language != active_language()
     }
 
     pub fn entries(&self) -> &[ListEntry] {
@@ -145,6 +148,7 @@ impl CallsList {
         self.built_at = Some(BuiltAt {
             day: zone.at(now).date_naive(),
             time: now,
+            language: active_language(),
         });
         self.invalidated = false;
     }
@@ -278,6 +282,16 @@ mod tests {
         list.rebuild(&[], &[], now(), zero());
         assert!(list.needs_rebuild(now() + Duration::seconds(61), zero()));
         assert!(list.needs_rebuild(now() + Duration::hours(17), zero()));
+    }
+
+    #[test]
+    fn a_language_change_forces_a_rebuild() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        let list = built(1);
+        assert!(!list.needs_rebuild(now(), zero()));
+        app_base::ui_locale::apply_locale("de");
+        assert!(list.needs_rebuild(now(), zero()));
+        app_base::ui_locale::apply_locale("en");
     }
 
     #[test]

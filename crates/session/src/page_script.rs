@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::error::{Error, Result};
-use crate::events::{TabControl, TabEvents};
+use crate::events::{CallReason, TabControl, TabEvents};
 use crate::personal_account::{
     PERSONAL_SIGN_IN_EXPRESSION, PersonalSignIn, parse_personal_sign_in,
 };
@@ -12,7 +12,6 @@ use crate::request::Outcome;
 use crate::scope::Scope;
 use crate::session::{FETCH_SCRIPT, NOT_GRANTED_PREFIX, Session};
 
-const LOADING_DOCUMENT_WAIT: Duration = Duration::from_secs(1);
 const TOKEN_MARKER: &str = "if (!token) return {noToken: true, refreshError, page};";
 const ACQUIRE_CALL: &str = "const {token, refreshError} = await acquire(resource, scope);";
 
@@ -88,6 +87,30 @@ impl Session {
         extra: Duration,
         has_write: bool,
     ) -> Result<Value> {
+        self.run_with_token_with_reason(
+            app,
+            scope,
+            body,
+            args,
+            force_refresh,
+            extra,
+            has_write,
+            CallReason::Normal,
+        )
+        .await
+    }
+
+    pub(crate) async fn run_with_token_with_reason(
+        &self,
+        app: App,
+        scope: &Scope,
+        body: &str,
+        args: &Value,
+        force_refresh: bool,
+        extra: Duration,
+        has_write: bool,
+        reason: CallReason,
+    ) -> Result<Value> {
         let marker_at = FETCH_SCRIPT
             .find(TOKEN_MARKER)
             .expect("fetch.js contains the token marker");
@@ -101,24 +124,16 @@ impl Session {
             "maxBytes": 1,
             "forceRefresh": force_refresh,
             "tenant": self.tenant(),
+            "expectedUser": self.transport.expected_user(),
         });
         let script = format!(
             "{head}{TOKEN_MARKER}\nconst args = {args};\n{body}\n}})",
             head = &FETCH_SCRIPT[..marker_at]
         );
         let expression = format!("({script})({payload})");
-        // Right after launch the app tab can still hold a document without storage access; it settles within a second.
-        let outcome = match self
-            .evaluate_in_allowing(app, &expression, extra, has_write)
-            .await
-        {
-            Err(error) if error.is_loading_document_denial() => {
-                tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
-                self.evaluate_in_allowing(app, &expression, extra, has_write)
-                    .await
-            }
-            outcome => outcome,
-        }?;
+        let outcome = self
+            .evaluate_in_allowing_with_reason(app, &expression, extra, has_write, reason)
+            .await?;
         let Some(outcome) = outcome else {
             return Err(self.no_app_tab().await);
         };
@@ -173,19 +188,9 @@ impl Session {
         self.ensure_live()?;
         let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
         let expression = format!("({script})()");
-        // Same cold-start race as `run_with_token`: the app tab can still hold a document
-        // without storage access for about a second after launch.
-        let outcome = match self
+        let outcome = self
             .evaluate_in_allowing(app, &expression, extra, has_write)
-            .await
-        {
-            Err(error) if error.is_loading_document_denial() => {
-                tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
-                self.evaluate_in_allowing(app, &expression, extra, has_write)
-                    .await
-            }
-            outcome => outcome,
-        }?;
+            .await?;
         outcome.ok_or(Error::NoAppTab)
     }
 }
@@ -198,6 +203,7 @@ mod tests {
     use super::*;
     use crate::error::LOADING_DOCUMENT_DENIAL;
     use crate::events::TabChannel;
+    use crate::request::{Method, Request};
     use crate::session::SessionConfig;
     use crate::test_tab::ScriptedTab;
     use crate::transport::{BoxFuture, Diagnosis, OpenedTab, Transport};
@@ -406,6 +412,10 @@ mod tests {
                             command.respond(Ok(json!({})));
                             continue;
                         }
+                        if command.params["expression"] == "document.URL" {
+                            command.respond(Ok(json!({"result": {"value": "about:blank"}})));
+                            continue;
+                        }
                         if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                             command.respond(Err(Error::Cdp(first.clone())));
                             continue;
@@ -491,5 +501,189 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// Teams URL, but `document` inside until the tab has loaded.
+    struct LoadingTab {
+        document: &'static str,
+        loaded_at: tokio::time::Instant,
+        evaluations: Arc<AtomicUsize>,
+        finished: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl LoadingTab {
+        async fn session(
+            document: &'static str,
+            load_time: Duration,
+        ) -> (Session, Arc<AtomicUsize>) {
+            let (session, evaluations, _) = Self::recorded(document, load_time).await;
+            (session, evaluations)
+        }
+
+        async fn recorded(
+            document: &'static str,
+            load_time: Duration,
+        ) -> (
+            Session,
+            Arc<AtomicUsize>,
+            Arc<std::sync::Mutex<Vec<String>>>,
+        ) {
+            let finished = Arc::<std::sync::Mutex<Vec<String>>>::default();
+            let evaluations = Arc::new(AtomicUsize::new(0));
+            let session = Session::with_transport(
+                Arc::new(LoadingTab {
+                    document,
+                    loaded_at: tokio::time::Instant::now() + load_time,
+                    evaluations: evaluations.clone(),
+                    finished: finished.clone(),
+                }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            (session, evaluations, finished)
+        }
+    }
+
+    impl Transport for LoadingTab {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, _app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            let document = self.document;
+            let loaded_at = self.loaded_at;
+            let evaluations = self.evaluations.clone();
+            let finished = self.finished.clone();
+            Box::pin(async move {
+                let TabChannel {
+                    control,
+                    mut commands,
+                    ..
+                } = TabChannel::new(false);
+                tokio::spawn(async move {
+                    while let Some(mut command) = commands.recv().await {
+                        if !command.begin_dispatch() {
+                            continue;
+                        }
+                        if command.method != "Runtime.evaluate" {
+                            command.respond(Ok(json!({})));
+                            continue;
+                        }
+                        if command.params["expression"] == "document.URL" {
+                            command.respond(Ok(json!({"result": {"value": document}})));
+                            continue;
+                        }
+                        evaluations.fetch_add(1, Ordering::SeqCst);
+                        let script = command.params["expression"].to_string();
+                        command.respond(Ok(if tokio::time::Instant::now() < loaded_at {
+                            json!({"exceptionDetails": {"exception": {
+                                "description": format!("SecurityError: {LOADING_DOCUMENT_DENIAL}.")
+                            }}})
+                        } else {
+                            finished.lock().unwrap().push(script);
+                            json!({"result": {"value": crate::test_tab::page_result(200, None)}})
+                        }));
+                    }
+                });
+                Ok(Some((control, None)))
+            })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_request_waits_for_a_slowly_loading_tab() {
+        let (session, evaluations) =
+            LoadingTab::session("about:blank", Duration::from_secs(4)).await;
+        let request = Request::with_body(
+            Method::Put,
+            "https://presence.teams.microsoft.com/v1/me/forceavailability/",
+            json!({"availability": "Busy"}),
+        );
+        let answer = session
+            .send(request, &Scope::graph("User.Read"))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        assert!(evaluations.load(Ordering::SeqCst) <= 18);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_script_waits_for_a_slowly_loading_tab() {
+        let (session, _) = LoadingTab::session("about:blank", Duration::from_secs(4)).await;
+        let outcome = session
+            .run_page_script(App::Teams, "", &json!({}), false)
+            .await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tab_that_never_loads_ends_the_wait() {
+        let (session, evaluations) =
+            LoadingTab::session("about:blank", Duration::from_secs(3600)).await;
+        let started = tokio::time::Instant::now();
+        let error = session
+            .run_page_script(App::Teams, "", &json!({}), true)
+            .await
+            .unwrap_err();
+        assert!(error.is_loading_document_denial(), "{error:?}");
+        let waited = started.elapsed().as_secs();
+        assert!((10..=11).contains(&waited), "{waited} s");
+        assert!(evaluations.load(Ordering::SeqCst) <= 42);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_request_waits_for_a_slowly_loading_tab() {
+        let (session, evaluations) =
+            LoadingTab::session("about:blank", Duration::from_secs(4)).await;
+        let answer = session
+            .send(
+                Request::get("https://graph.microsoft.com/v1.0/me"),
+                &Scope::graph("User.Read"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        assert!(evaluations.load(Ordering::SeqCst) <= 18);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_page_is_not_waited_for() {
+        let (session, evaluations) =
+            LoadingTab::session("chrome-error://chromewebdata/", Duration::from_secs(3600)).await;
+        let started = tokio::time::Instant::now();
+        let outcome = session
+            .run_page_script(App::Teams, "", &json!({}), false)
+            .await;
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(evaluations.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_write_does_not_overtake_one_that_waits_for_the_tab() {
+        let (session, _, finished) =
+            LoadingTab::recorded("about:blank", Duration::from_millis(300)).await;
+        let args = json!({});
+        let first = session.run_page_script(App::Teams, "/* first */", &args, true);
+        let second = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            session
+                .run_page_script(App::Teams, "/* second */", &args, true)
+                .await
+        };
+        let (first, second) = tokio::join!(first, second);
+        assert!(first.is_ok() && second.is_ok());
+        let finished = finished.lock().unwrap();
+        assert_eq!(finished.len(), 2);
+        assert!(finished[0].contains("first") && finished[1].contains("second"));
     }
 }

@@ -26,8 +26,6 @@ const ENTRY_EMOJI_SIZE: f32 = 17.;
 const PILL_TEXT_SIZE: f32 = 12.;
 const PILL_GAP: f32 = 3.;
 const MINE_TINT: f32 = 0.35;
-const MINE_RING: f32 = 1.5;
-const MINE_RING_ALPHA: f32 = 0.7;
 const FACE_SIZE: f32 = 18.;
 const FACE_RING: f32 = 1.;
 const FACE_OVERLAP: f32 = 6.;
@@ -163,7 +161,6 @@ fn pill(
     } else {
         (theme::border_strong(), theme::text_soft())
     };
-    let ring = if chip.mine { MINE_RING } else { 0. };
     let glyph = chip.click_glyph.clone();
     let tooltip_text = chip_tooltip(chip);
     let toggle = controls.map(|controls| {
@@ -184,19 +181,15 @@ fn pill(
         ))
         .h(px(PILL_HEIGHT))
         .flex_none()
-        .pl(px(5. - ring))
+        .pl(px(5.))
         .pr(px(if shows_faces(chip.reactors.len()) {
-            2. - ring
+            2.
         } else {
-            8. - ring
+            8.
         }))
         .items_center()
         .rounded(px(PILL_HEIGHT / 2.))
         .bg(background)
-        .when(chip.mine, |pill| {
-            pill.border(px(MINE_RING))
-                .border_color(theme::accent().opacity(MINE_RING_ALPHA))
-        })
         .text_size(px(PILL_TEXT_SIZE))
         .line_height(px(PILL_HEIGHT))
         .text_color(foreground)

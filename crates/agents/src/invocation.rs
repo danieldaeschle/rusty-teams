@@ -6,6 +6,8 @@ use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split
 
 const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
+/// macOS has no `/proc`. The agent leads its own process group, so its children go too.
+const KILL_SCRIPT: &str = r#"if [ -d /proc/self ]; then tr '\0' ' ' <"/proc/$1/cmdline"; else ps -ww -o args= -p "$1"; fi 2>/dev/null | grep -qaF -- "$2" && [ "$1" -gt 1 ] && { kill -9 -- "-$1" 2>/dev/null || kill -9 "$1"; }"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
 const WSL_SCRIPT: &str = r#"case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#;
@@ -311,15 +313,9 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
     }
     Some(Invocation {
         program: "sh".to_string(),
-        args: [
-            "-c",
-            r#"grep -qaF -- "$2" "/proc/$1/cmdline" && kill -9 "$1""#,
-            "sh",
-            &process_id.to_string(),
-            session_id,
-        ]
-        .map(String::from)
-        .to_vec(),
+        args: ["-c", KILL_SCRIPT, "sh", &process_id.to_string(), session_id]
+            .map(String::from)
+            .to_vec(),
         cwd: None,
         stdin: None,
         env: Vec::new(),
@@ -1166,13 +1162,45 @@ mod tests {
                 .unwrap();
         }
 
-        #[cfg_attr(target_os = "macos", ignore = "the stop script reads /proc cmdline")]
         #[test]
         fn kills_a_process_whose_command_line_has_the_session_id() {
             let mut child = spawn_sleeper("fake-session-1");
             run_kill(child.id(), "fake-session-1");
             let status = child.wait().unwrap();
             assert!(!status.success());
+        }
+
+        #[test]
+        fn kills_what_the_agent_started_too() {
+            use std::os::unix::process::CommandExt;
+            let folder = tempfile::tempdir().unwrap();
+            let mark = folder.path().join("child");
+            let mut agent = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    r#"sleep 30 </dev/null >/dev/null 2>&1 & echo $! >"$1.new"; mv "$1.new" "$1"; wait"#,
+                    "fake-session-3",
+                ])
+                .arg(&mark)
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            while !mark.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let child = std::fs::read_to_string(&mark).unwrap().trim().to_owned();
+            run_kill(agent.id(), "fake-session-3");
+            agent.wait().unwrap();
+            let gone = (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let state = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &child])
+                    .output()
+                    .unwrap();
+                let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+                state.is_empty() || state.starts_with('Z')
+            });
+            assert!(gone);
         }
 
         #[test]

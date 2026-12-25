@@ -10,9 +10,11 @@ const KEYS: &[&str] = &[
     "agents.settings",
     "agents.token",
     "app_icon",
+    "appearance.rail_order",
     "appearance.settings",
     "ask_where_to_save_files",
     "away_after_minutes",
+    "chat.channel_post_order",
     "chat.message_actions_on_right_click",
     "chat.message_status_icons",
     "color_scheme",
@@ -27,12 +29,21 @@ const KEYS: &[&str] = &[
     "notifications.settings",
     "notify_paused_until",
     "notify_weekly_pause",
+    "office_files_open_in",
     "prejoin_options",
     "regional.format",
+    "shortcuts",
+    "sidebar.quick_view.drafts",
+    "sidebar.quick_view.mentions",
+    "sidebar.quick_view.saved",
+    "spellcheck.enabled",
+    "spellcheck.languages",
+    "spellcheck.words",
     "startup.open_in_background",
     "translation_languages",
     "translation_languages_at",
     "translation_settings",
+    "ui.app_bar_auto_collapse",
     "ui.locale",
     "ui.reopen_last_view",
     "updates.enabled",
@@ -73,6 +84,9 @@ mod tests {
         guest.take_app_settings_from(home.clone());
         guest.set_meta("appearance.settings", "dark").unwrap();
         guest.set_meta("call_mic", "usb").unwrap();
+        guest
+            .set_meta("office_files_open_in", "desktop_app")
+            .unwrap();
         guest.set_meta("call_speed_dial", "guest people").unwrap();
         guest.set_meta("me_user_id", "guest-me").unwrap();
         assert_eq!(
@@ -81,6 +95,10 @@ mod tests {
         );
         assert_eq!(guest.meta("call_mic").unwrap().as_deref(), Some("usb"));
         assert_eq!(home.meta("call_mic").unwrap().as_deref(), Some("usb"));
+        assert_eq!(
+            home.meta("office_files_open_in").unwrap().as_deref(),
+            Some("desktop_app")
+        );
         assert_eq!(home.meta("call_speed_dial").unwrap(), None);
         assert_eq!(home.meta("me_user_id").unwrap(), None);
         assert_eq!(

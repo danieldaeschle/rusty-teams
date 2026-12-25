@@ -137,17 +137,12 @@ const TEAMS_LINK_RULES: [HostRule; 2] = [
     HostRule::Exact(TEAMS_LINK_HOSTS[1]),
 ];
 const LAUNCHER_PATH: &str = "/dl/launcher/launcher.html";
-const MESSAGE_PATH: &str = "/l/message/";
+const MESSAGE_PATH: &str = "l/message/";
 
-/// Reads a Teams message link, the reverse of [`chat_message_link`] and [`channel_message_link`].
-///
-/// Takes the forms Teams hands out and the OS passes on: `https://teams.microsoft.com/l/message/…`,
-/// `https://teams.cloud.microsoft/l/message/…`, `msteams:/l/message/…` and the launcher page
-/// (`…/dl/launcher/launcher.html?url=…`). The conversation id may be percent-encoded or raw.
-/// Any other link, a meeting or a chat link included, gives `None`.
-pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
+/// The part of a Teams link from `l/` on, with its query: `l/message/<chat>/<message>?…`.
+fn teams_path(link: &str) -> Option<String> {
     let link = link.trim().trim_matches('"');
-    let rest = match link.get(..MSTEAMS_SCHEME.len()) {
+    let path = match link.get(..MSTEAMS_SCHEME.len()) {
         Some(scheme) if scheme.eq_ignore_ascii_case(MSTEAMS_SCHEME) => {
             let path = link[MSTEAMS_SCHEME.len()..].trim_start_matches('/');
             // `msteams://teams.microsoft.com/l/message/…` names the host after the scheme.
@@ -159,7 +154,7 @@ pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
                         .map(|_| &path[host.len() + 1..])
                 })
                 .unwrap_or(path);
-            path.strip_prefix("l/message/")?.to_owned()
+            path.to_owned()
         }
         _ => {
             let url = trusted_https_url(link, &TEAMS_LINK_RULES)?;
@@ -170,9 +165,9 @@ pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
                     .1
                     .into_owned();
                 let path = inner.strip_prefix("/_#").unwrap_or(&inner);
-                path.strip_prefix(MESSAGE_PATH)?.to_owned()
+                path.strip_prefix('/')?.to_owned()
             } else {
-                let path = url.path().strip_prefix(MESSAGE_PATH)?;
+                let path = url.path().strip_prefix('/')?;
                 match url.query() {
                     Some(query) => format!("{path}?{query}"),
                     None => path.to_owned(),
@@ -180,18 +175,105 @@ pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
             }
         }
     };
+    path.starts_with("l/").then_some(path)
+}
+
+fn decoded(part: &str) -> Option<String> {
+    let text = percent_encoding::percent_decode_str(part).decode_utf8();
+    Some(text.ok()?.into_owned())
+}
+
+/// `19:…`, `48:…`: a number, a colon and the rest, without spaces.
+fn is_conversation_id(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(kind, id)| {
+        !kind.is_empty()
+            && kind.bytes().all(|byte| byte.is_ascii_digit())
+            && !id.is_empty()
+            && !id.chars().any(char::is_whitespace)
+    })
+}
+
+/// The most people a Teams group chat takes.
+const MAX_LINK_PEOPLE: usize = 250;
+
+/// Where a Teams link leads that names no message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceLink {
+    /// A chat or a channel.
+    Conversation(String),
+    /// A team, by the thread of its General channel and its group id.
+    Team {
+        thread_id: String,
+        group_id: Option<String>,
+    },
+    /// A chat with the people of these addresses, one or more. The name is for a group, the text
+    /// for the compose box; nothing is sent.
+    NewChat {
+        addresses: Vec<String>,
+        name: Option<String>,
+        text: Option<String>,
+    },
+}
+
+/// Reads a chat, channel, team or "chat with" link in the forms [`parse_message_link`] takes.
+/// `None` for what the app cannot show as Teams does: a channel tab.
+pub fn parse_place_link(link: &str) -> Option<PlaceLink> {
+    let rest = teams_path(link)?;
     let (path, query) = rest.split_once('?').unwrap_or((rest.as_str(), ""));
+    let mut parts = path.split('/').skip(1);
+    let kind = parts.next()?;
+    let id = decoded(parts.next()?)?;
+    let page = decoded(parts.next().unwrap_or_default())?;
+    let query: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect();
+    let parameter = |name: &str| {
+        let found = query.iter().find(|(key, _)| key.eq_ignore_ascii_case(name));
+        found
+            .map(|(_, value)| value.trim())
+            .filter(|value| !value.is_empty())
+    };
+    match kind {
+        "chat" if id == "0" => {
+            let addresses: Vec<String> = parameter("users")?
+                .split(',')
+                .map(|address| address.trim().to_owned())
+                .filter(|address| !address.is_empty())
+                .collect();
+            let valid = (1..=MAX_LINK_PEOPLE).contains(&addresses.len())
+                && addresses.iter().all(|address| address.contains('@'));
+            valid.then(|| PlaceLink::NewChat {
+                addresses,
+                name: parameter("topicName").map(str::to_owned),
+                text: parameter("message").map(str::to_owned),
+            })
+        }
+        "chat" if is_conversation_id(&id) => Some(PlaceLink::Conversation(id)),
+        "channel" if is_conversation_id(&id) && !page.starts_with("tab::") => {
+            Some(PlaceLink::Conversation(id))
+        }
+        "team" if is_conversation_id(&id) => Some(PlaceLink::Team {
+            thread_id: id,
+            group_id: parameter("groupId").map(str::to_owned),
+        }),
+        _ => None,
+    }
+}
+
+/// Reads a Teams message link, the reverse of [`chat_message_link`] and [`channel_message_link`].
+///
+/// Takes the forms Teams hands out and the OS passes on: `https://teams.microsoft.com/l/message/…`,
+/// `https://teams.cloud.microsoft/l/message/…`, `msteams:/l/message/…` and the launcher page
+/// (`…/dl/launcher/launcher.html?url=…`). The conversation id may be percent-encoded or raw.
+/// Any other link, a meeting or a chat link included, gives `None`.
+pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
+    let rest = teams_path(link)?;
+    let rest = rest.strip_prefix(MESSAGE_PATH)?;
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut parts = path.split('/');
-    let conversation_id = percent_encoding::percent_decode_str(parts.next()?)
-        .decode_utf8()
-        .ok()?
-        .into_owned();
+    let conversation_id = decoded(parts.next()?)?;
     let message_id = parts.next()?.to_owned();
-    let (kind, id) = conversation_id.split_once(':')?;
-    if kind.is_empty()
-        || !kind.bytes().all(|byte| byte.is_ascii_digit())
-        || id.is_empty()
-        || id.chars().any(char::is_whitespace)
+    if !is_conversation_id(&conversation_id)
         || message_id.is_empty()
         || !message_id.bytes().all(|byte| byte.is_ascii_digit())
     {
@@ -227,6 +309,73 @@ mod tests {
             parent_message_id: None,
             tenant_id: None,
         })
+    }
+
+    #[test]
+    fn chat_channel_team_and_person_links_name_their_place() {
+        let chat = |id: &str| Some(PlaceLink::Conversation(id.into()));
+        let place = |path: &str| parse_place_link(&format!("https://teams.microsoft.com/l/{path}"));
+        assert_eq!(
+            place("chat/19%3Aabc%40thread.v2/conversations?context=%7B%7D"),
+            chat("19:abc@thread.v2")
+        );
+        assert_eq!(
+            parse_place_link("msteams:/l/chat/19:abc@thread.v2/0"),
+            chat("19:abc@thread.v2")
+        );
+        let channel = ChannelAddress {
+            tenant_id: "t".into(),
+            group_id: "g".into(),
+            channel_id: "19:chan@thread.tacv2".into(),
+            channel_name: "Release: 42".into(),
+            membership_type: None,
+        };
+        assert_eq!(
+            parse_place_link(&channel_link(&channel)),
+            chat("19:chan@thread.tacv2")
+        );
+        assert_eq!(
+            parse_place_link(&channel_tab_link("19:chan@thread.tacv2", "tab-1", "Wiki")),
+            None
+        );
+        assert_eq!(
+            parse_place_link(&team_link("19:team@thread.tacv2", "g", "t")),
+            Some(PlaceLink::Team {
+                thread_id: "19:team@thread.tacv2".into(),
+                group_id: Some("g".into())
+            })
+        );
+        assert_eq!(
+            place("chat/0/0?users=ann@contoso.com"),
+            Some(PlaceLink::NewChat {
+                addresses: vec!["ann@contoso.com".into()],
+                name: None,
+                text: None
+            })
+        );
+        assert_eq!(
+            place(
+                "chat/0/0?users=ann@contoso.com,%20bob@contoso.com,&topicName=Plan%20B&message=Hi%20all%2C%0Aready%3F"
+            ),
+            Some(PlaceLink::NewChat {
+                addresses: vec!["ann@contoso.com".into(), "bob@contoso.com".into()],
+                name: Some("Plan B".into()),
+                text: Some("Hi all,\nready?".into())
+            })
+        );
+        for other in [
+            "chat/0/0?users=ann@contoso.com,bob",
+            "chat/0/0?users=,&message=Hi",
+            "message/19:abc@thread.v2/1791368000000",
+            "meetup-join/19%3Ameeting_a%40thread.v2/0",
+            "chat/abc/0",
+        ] {
+            assert_eq!(place(other), None, "{other}");
+        }
+        assert_eq!(
+            parse_place_link("https://example.com/l/chat/19:a@b/0"),
+            None
+        );
     }
 
     #[test]

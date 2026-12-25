@@ -1,5 +1,6 @@
 mod auth;
 mod events;
+mod history;
 mod hub;
 pub mod install;
 mod meetings;
@@ -26,11 +27,12 @@ pub use settings::{
     load as load_policy, load_or_create_token, regenerate_token, save as save_policy,
 };
 pub use source::{
-    BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo, ImageInfo, ImageKind,
-    LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras,
-    PersonAvailability, QuoteInfo, ReactionInfo, SourceError, SourceFuture, TeamsSource,
-    Transcript, TranscriptTurn,
+    BusySlot, CreatedMeeting, EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo,
+    ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras,
+    PersonAvailability, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
+pub use tools::without_hidden_characters;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {

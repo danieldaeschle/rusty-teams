@@ -14,7 +14,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{Invitee, MeetingDraft, attendee_for, without_required};
+use super::schedule::{Invitee, MeetingDraft, attendee_for, invite_once};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -116,6 +116,7 @@ pub struct CallLauncher {
     /// Signals `true` once any predecessor launcher's teardown has finished, shared with
     /// `shutdown()` so aborting a waiting launcher never drops the predecessor chain.
     predecessor_done: watch::Receiver<bool>,
+    home_tenant_id: OnceCell<String>,
 }
 
 impl CallLauncher {
@@ -198,6 +199,7 @@ impl CallLauncher {
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
             predecessor_done: watch::channel(true).1,
+            home_tenant_id: OnceCell::new(),
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
@@ -275,6 +277,7 @@ impl CallLauncher {
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
             predecessor_done: after_rx.clone(),
+            home_tenant_id: OnceCell::new(),
         });
         let running = launcher.clone();
         let poll_session = session.with_independent_page_queue();
@@ -464,6 +467,33 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub(super) async fn watch_prejoin(
+        &self,
+        target: MeetingTarget,
+        live_url: Option<String>,
+        updates: watch::Sender<Arc<calling::call::prejoin::Attendance>>,
+    ) {
+        let started = std::time::Instant::now();
+        let report = |status: &str| {
+            crate::diagnostics::record(format!(
+                "calls: prejoin roster live_url={} {status} after {} ms",
+                live_url.is_some(),
+                started.elapsed().as_millis()
+            ));
+        };
+        let engine = tokio::select! {
+            _ = updates.closed() => return,
+            engine = self.ready_engine() => engine,
+        };
+        if let Ok(engine) = engine {
+            engine
+                .watch_prejoin(&target, live_url.as_deref(), updates, report)
+                .await;
+        } else {
+            report("engine unavailable");
+        }
+    }
+
     pub async fn create_meet_now(&self, subject: &str) -> Result<String, String> {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
@@ -486,8 +516,8 @@ impl CallLauncher {
             };
             attendees.push(attendee_for(invitee, looked_up)?);
         }
-        let optional_attendees = attendees.split_off(draft.people.len());
-        let optional_attendees = without_required(optional_attendees, &attendees);
+        let mut optional_attendees = attendees.split_off(draft.people.len());
+        invite_once(&mut attendees, &mut optional_attendees);
         Ok(chatsvc::NewEvent {
             subject: draft.subject,
             start: draft.start,
@@ -549,6 +579,14 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn room_user_id(&self, address: &str) -> Result<Option<String>, String> {
+        let session = self.ready_engine().await?.session();
+        graph::Graph::new(session)
+            .room_user_id(address)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn schedules(
         &self,
         addresses: &[String],
@@ -560,6 +598,18 @@ impl CallLauncher {
             .schedules(addresses, start, end)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    pub async fn mail_of(&self, invitee: &Invitee) -> Option<String> {
+        if invitee.mail.is_some() {
+            return invitee.mail.clone();
+        }
+        let session = self.engine()?.session();
+        graph::Graph::new(session)
+            .user_mail(&invitee.user_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn time_zone_name(&self, mail: &str) -> Option<String> {
@@ -609,6 +659,18 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// Saves `changes`, or only reads when there are none.
+    pub async fn meeting_options(
+        &self,
+        target: &calling::MeetingTarget,
+        changes: &[calling::OptionWrite],
+    ) -> Result<calling::MeetingOptions, String> {
+        let session = self.ready_engine().await?.session();
+        calling::meeting_options::save(&session, target, changes)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn change_calendar_event(
         &self,
         event_id: &str,
@@ -618,6 +680,62 @@ impl CallLauncher {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .change_event(event_id, ical_uid, change)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn home_call_identity(&self) -> Result<(Session, String, String), String> {
+        let engine = self.ready_engine().await?;
+        let session = engine.session();
+        let user_id = engine.user_id().to_owned();
+        let tenant_id = self
+            .home_tenant_id
+            .get_or_try_init(|| async {
+                let tenants = chatsvc::list_tenants(&session)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                chatsvc::settle_home(tenants, Some(&user_id))
+                    .into_iter()
+                    .find(|tenant| tenant.home)
+                    .map(|tenant| tenant.id)
+                    .ok_or_else(|| "home tenant not found".to_owned())
+            })
+            .await?
+            .clone();
+        Ok((session, tenant_id, user_id))
+    }
+
+    /// Reads both the tenant speaker-attribution policy and the user's transcript setting from
+    /// the home account used for calls (including when browsing a guest org). Both reads must
+    /// succeed so an unreadable policy never falls back to an unconfirmed default.
+    pub async fn caption_attribution(
+        &self,
+    ) -> Result<(chatsvc::RecordingPolicy, chatsvc::TranscriptMeetingSettings), String> {
+        let (session, tenant_id, user_id) = self.home_call_identity().await?;
+        let policy_client = chatsvc::LanguageSettingsClient::new(&session);
+        let settings_client = chatsvc::TranscriptSettingsClient::new(&session);
+        let (policy, settings) = tokio::try_join!(
+            async {
+                policy_client
+                    .read_recording_policy()
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            async {
+                settings_client
+                    .read(&tenant_id, &user_id)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        )?;
+        Ok((policy, settings))
+    }
+
+    /// Saves the user's speaker-attribution preference to the home account used for calls.
+    pub async fn save_caption_attribution(&self, identify_me: bool) -> Result<(), String> {
+        let (session, tenant_id, user_id) = self.home_call_identity().await?;
+        chatsvc::TranscriptSettingsClient::new(&session)
+            .write(&tenant_id, &user_id, identify_me)
             .await
             .map_err(|error| error.to_string())
     }
@@ -669,6 +787,27 @@ impl CallLauncher {
             .map_err(|error| error.to_string())?;
         let patch = chatsvc::event_update_body(&original, &edited, &current)
             .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))?;
+        calendar
+            .update_event(&graph_id, patch)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The master is read first: its own start and zone say where the new time of day goes.
+    pub async fn move_series(
+        &self,
+        master_id: &str,
+        from: chrono::DateTime<chrono::Utc>,
+        to: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        let calendar = chatsvc::Calendar::new(&session);
+        let (graph_id, master) = calendar
+            .event_for_update(master_id, None)
+            .await
+            .map_err(|error| error.to_string())?;
+        let patch = chatsvc::series_move_body(&master, from, to)
+            .ok_or_else(|| app_base::ui_locale::tr("calendar.actions.err_failed"))?;
         calendar
             .update_event(&graph_id, patch)
             .await

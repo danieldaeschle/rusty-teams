@@ -7,6 +7,7 @@ pub mod format_toolbar;
 pub mod fun_picker;
 pub mod link_preview;
 pub mod skin_tone_choices;
+mod sticker_editor;
 
 pub(crate) use app_people::views::{add_people_dialog, chat_menu, new_chat, new_meeting_dialog};
 pub(crate) use app_ui_kit::{draft_style, file_badge, image_memory, submitted_text, widgets};

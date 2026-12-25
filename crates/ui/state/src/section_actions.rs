@@ -115,6 +115,28 @@ impl AppState {
         self.change_sections(change, "sidebar.sort", cx);
     }
 
+    pub fn show_section_unread_only(
+        &mut self,
+        folder_id: &str,
+        unread_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.expanded_lists.remove(folder_id);
+        let unchanged = self
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == folder_id && folder.unread_only == unread_only);
+        if unchanged {
+            return;
+        }
+        let change = FolderChange::View {
+            folder_id: folder_id.to_owned(),
+            unread_only,
+        };
+        self.change_sections(change, "sidebar.view", cx);
+    }
+
     fn change_sections(
         &mut self,
         change: FolderChange,
@@ -226,6 +248,7 @@ mod tests {
                 kind: FolderKind::Recent,
                 expanded: None,
                 sort: FolderSort::MostRecent,
+                unread_only: false,
                 conversation_ids: Vec::new(),
                 emoji: None,
             }],

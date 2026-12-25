@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crate::views::message_appear::AppearKind;
+use crate::views::message_appear::{Appear, AppearKind};
 
 const REPLACEMENT_GRACE: Duration = Duration::from_secs(15);
+const TYPING_HAND_OVER: Duration = Duration::from_millis(100);
 const SETTLE_MARGIN: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub(super) struct AppearTracker {
     unmatched_sending: HashSet<String>,
     claimed: HashSet<String>,
     released_credits: Vec<Instant>,
-    entering: HashMap<String, (AppearKind, Instant)>,
+    entering: HashMap<String, (Appear, Instant)>,
 }
 
 impl AppearTracker {
@@ -61,19 +62,29 @@ impl AppearTracker {
             .filter(|row| row.origin != Origin::Server)
             .map(|row| row.key.to_owned())
             .collect();
-        self.entering.retain(|_, (kind, since)| {
-            now.duration_since(*since) < kind.duration() + SETTLE_MARGIN
+        self.entering.retain(|_, (appear, since)| {
+            now.duration_since(*since) < appear.kind.duration() + SETTLE_MARGIN
         });
     }
 
-    pub(super) fn entering(&self, now: Instant) -> HashMap<String, AppearKind> {
+    pub(super) fn entering(&self, now: Instant) -> HashMap<String, Appear> {
         self.entering
             .iter()
-            .filter(|(_, (kind, since))| {
-                now.duration_since(*since) < kind.duration() + SETTLE_MARGIN
+            .filter(|(_, (appear, since))| {
+                now.duration_since(*since) < appear.kind.duration() + SETTLE_MARGIN
             })
-            .map(|(key, (kind, _))| (key.clone(), *kind))
+            .map(|(key, (appear, _))| (key.clone(), appear.clone()))
             .collect()
+    }
+
+    /// The typing bubble left: a message that came with it starts with the bubble's room.
+    pub(super) fn take_over_room(&mut self, room: f32, now: Instant) {
+        for (appear, since) in self.entering.values_mut() {
+            if appear.kind == AppearKind::Incoming && now.duration_since(*since) < TYPING_HAND_OVER
+            {
+                appear.from = room;
+            }
+        }
     }
 
     fn release_departed(&mut self, rows: &[Candidate], now: Instant) {
@@ -116,7 +127,12 @@ impl AppearTracker {
                 Origin::Server if row.own && self.take_replacement_credit() => continue,
                 Origin::Server => {}
             }
-            self.entering.insert(row.key.to_owned(), (kind, now));
+            let appear = Appear {
+                kind,
+                height: Default::default(),
+                from: 0.,
+            };
+            self.entering.insert(row.key.to_owned(), (appear, now));
         }
     }
 
@@ -154,7 +170,11 @@ mod tests {
     }
 
     fn keys(tracker: &AppearTracker, now: Instant) -> Vec<(String, AppearKind)> {
-        let mut entering: Vec<_> = tracker.entering(now).into_iter().collect();
+        let mut entering: Vec<_> = tracker
+            .entering(now)
+            .into_iter()
+            .map(|(key, appear)| (key, appear.kind))
+            .collect();
         entering.sort_by(|left, right| left.0.cmp(&right.0));
         entering
     }

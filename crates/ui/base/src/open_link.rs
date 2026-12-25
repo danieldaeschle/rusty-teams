@@ -28,20 +28,53 @@ pub fn openable_url(raw: &str) -> Option<String> {
         !target.contains('\\') && web_document(target).is_some()
     } else if OFFICE_SCHEMES.contains(&scheme) {
         // Only `<command>[|<command>…]|u|<https document>`: other `|` arguments could hide a UNC path.
-        matches!(
-            target.split('|').collect::<Vec<_>>()[..],
-            [ref commands @ .., "u", document]
-                if !commands.is_empty()
-                    && commands.iter().all(|command| {
-                        !command.is_empty() && command.bytes().all(|b| b.is_ascii_alphanumeric())
-                    })
-                    && !document.contains('\\')
-                    && web_document(document).is_some()
-        )
+        // Accept either raw `|` or `%7C`-encoded delimiters (never mixed) because macOS requires `%7C`.
+        is_allowed_office_target(target)
     } else {
         false
     };
     allowed.then(|| url.into())
+}
+
+fn is_allowed_office_target(target: &str) -> bool {
+    let has_raw = target.contains('|');
+    let has_encoded = target.contains("%7C") || target.contains("%7c");
+    if has_raw && has_encoded {
+        return false;
+    }
+    let normalized = if has_encoded {
+        std::borrow::Cow::Owned(target.replace("%7C", "|").replace("%7c", "|"))
+    } else {
+        std::borrow::Cow::Borrowed(target)
+    };
+    matches!(
+        normalized.split('|').collect::<Vec<_>>()[..],
+        [ref commands @ .., "u", document]
+            if !commands.is_empty()
+                && commands.iter().all(|command| {
+                    !command.is_empty() && command.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                && !document.contains('\\')
+                && web_document(document).is_some()
+    )
+}
+
+/// Encodes characters that `url::Url` (WHATWG) leaves raw in query/fragment components but
+/// `NSURL initWithString:` rejects under RFC 3986, preventing fallback double-encoding of `%`.
+fn encode_for_nsurl(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        match ch {
+            '{' => out.push_str("%7B"),
+            '}' => out.push_str("%7D"),
+            '[' => out.push_str("%5B"),
+            ']' => out.push_str("%5D"),
+            '^' => out.push_str("%5E"),
+            '`' => out.push_str("%60"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// The raw text must already be the parsed form: Office gets the raw text, so a form the
@@ -58,10 +91,15 @@ fn web_document(document: &str) -> Option<Url> {
 /// Hosts whose documents the Office apps can open from a link: the domain itself or any subdomain.
 const DOCUMENT_HOSTS: [&str; 3] = ["sharepoint.com", "onedrive.com", "onedrive.live.com"];
 
-/// The `ms-word:ofe|u|<document>` form of a SharePoint or OneDrive document link, so the
-/// matching Office app opens it for editing. `None` when the host is not one of
-/// [`DOCUMENT_HOSTS`] or the link does not say which app it belongs to.
+/// The `ms-word:ofe|u|<document>` form (with `%7C` delimiters on macOS) of a SharePoint or
+/// OneDrive document link, so the matching Office app opens it for editing. `None` when the host
+/// is not one of [`DOCUMENT_HOSTS`], the link does not say which app it belongs to, or the app is
+/// unavailable on this platform.
 pub fn office_app_url(raw: &str) -> Option<String> {
+    office_app_url_for(raw, cfg!(target_os = "macos"))
+}
+
+fn office_app_url_for(raw: &str, macos: bool) -> Option<String> {
     let url = Url::parse(raw.trim()).ok()?;
     let host = url.host_str()?;
     let on_document_host = DOCUMENT_HOSTS.iter().any(|suffix| {
@@ -82,7 +120,63 @@ pub fn office_app_url(raw: &str) -> Option<String> {
         return None;
     }
     let scheme = office_scheme_for(&url)?;
-    openable_url(&format!("{scheme}:ofe|u|{}", url.as_str()))
+    // There is no native Visio desktop app on macOS.
+    if macos && scheme == "ms-visio" {
+        return None;
+    }
+    let (sep, document) = if macos {
+        (
+            "%7C",
+            std::borrow::Cow::Owned(encode_for_nsurl(url.as_str())),
+        )
+    } else {
+        ("|", std::borrow::Cow::Borrowed(url.as_str()))
+    };
+    openable_url(&format!("{scheme}:ofe{sep}u{sep}{document}"))
+}
+
+/// Teams' "Always open Word, PowerPoint, and Excel files in".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OfficeOpen {
+    #[default]
+    Browser,
+    DesktopApp,
+}
+
+const OFFICE_OPEN_KEY: &str = "office_files_open_in";
+const DESKTOP_APP: &str = "desktop_app";
+
+/// Windows and macOS hand a document link over to the Office app. On macOS the `|` delimiters
+/// must be `%7C`-encoded so `NSURL initWithString:` does not double-encode the document URL.
+pub const fn desktop_app_opens_links() -> bool {
+    cfg!(any(windows, target_os = "macos"))
+}
+
+/// Local database: Teams says that the desktop app counts for this device only.
+pub fn load_office_open(store: &store::Store) -> OfficeOpen {
+    match store.meta(OFFICE_OPEN_KEY).ok().flatten().as_deref() {
+        Some(DESKTOP_APP) => OfficeOpen::DesktopApp,
+        _ => OfficeOpen::Browser,
+    }
+}
+
+pub fn save_office_open(store: &store::Store, open: OfficeOpen) {
+    let value = match open {
+        OfficeOpen::Browser => "browser",
+        OfficeOpen::DesktopApp => DESKTOP_APP,
+    };
+    if let Err(error) = store.set_meta(OFFICE_OPEN_KEY, value) {
+        log::warn!("saving {OFFICE_OPEN_KEY} failed: {error}");
+    }
+}
+
+/// What a click on a file opens: the Office app when the user chose it and it can take the file.
+pub fn file_target(url: &str, open: OfficeOpen, app_opens_links: bool) -> String {
+    let in_app = open == OfficeOpen::DesktopApp && app_opens_links;
+    in_app
+        .then(|| office_app_url(url))
+        .flatten()
+        .unwrap_or_else(|| url.to_owned())
 }
 
 /// SharePoint share links name the app in the first path segment (`/:w:/r/...`); other links
@@ -152,6 +246,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_office_file_opens_where_the_user_chose() {
+        use super::{OfficeOpen, file_target};
+        let plan = "https://contoso.sharepoint.com/sites/a/plan.docx";
+        let picture = "https://contoso.sharepoint.com/sites/a/plan.png";
+        assert_eq!(file_target(plan, OfficeOpen::Browser, true), plan);
+        let sep = if cfg!(target_os = "macos") {
+            "%7C"
+        } else {
+            "|"
+        };
+        assert_eq!(
+            file_target(plan, OfficeOpen::DesktopApp, true),
+            format!("ms-word:ofe{sep}u{sep}{plan}")
+        );
+        assert_eq!(file_target(plan, OfficeOpen::DesktopApp, false), plan);
+        assert_eq!(file_target(picture, OfficeOpen::DesktopApp, true), picture);
+    }
+
+    #[test]
     fn web_mail_and_teams_links_open() {
         for url in [
             "https://contoso.sharepoint.com/x.pdf",
@@ -163,6 +276,8 @@ mod tests {
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
             "ms-word:ofe|ofc|u|https://contoso.sharepoint.com/a.docx",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx?web=1",
+            "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/a%20%E6%B8%AC.docx",
+            "ms-word:ofe%7Cofc%7Cu%7Chttps://contoso.sharepoint.com/a.docx",
             "mailto:someone@example.com?subject=Hi",
         ] {
             assert!(is_openable_url(url), "{url}");
@@ -237,7 +352,49 @@ mod tests {
                 "ms-excel:ofe|u|https://contoso.sharepoint.com/%3Ax%3A/s/team/EAbc",
             ),
         ] {
-            assert_eq!(office_app_url(link).as_deref(), Some(expected), "{link}");
+            assert_eq!(
+                office_app_url_for(link, false).as_deref(),
+                Some(expected),
+                "{link}"
+            );
+        }
+    }
+
+    #[test]
+    fn macos_office_links_encode_pipes_and_skip_visio() {
+        for (link, expected) in [
+            (
+                "https://contoso.sharepoint.com/sites/team/Shared%20Documents/plan%20%E6%B8%AC.docx",
+                Some(
+                    "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/sites/team/Shared%20Documents/plan%20%E6%B8%AC.docx",
+                ),
+            ),
+            (
+                "https://contoso.sharepoint.com/:p:/r/sites/team/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D",
+                Some(
+                    "ms-powerpoint:ofe%7Cu%7Chttps://contoso.sharepoint.com/:p:/r/sites/team/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D",
+                ),
+            ),
+            (
+                "https://contoso.sharepoint.com/sites/team/_layouts/15/Doc.aspx?sourcedoc={1234}&file=plan%20%E6%B8%AC.docx",
+                Some(
+                    "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/sites/team/_layouts/15/Doc.aspx?sourcedoc=%7B1234%7D&file=plan%20%E6%B8%AC.docx",
+                ),
+            ),
+            (
+                "https://contoso-my.sharepoint.com/personal/a/Documents/b.xlsx?web=1",
+                Some(
+                    "ms-excel:ofe%7Cu%7Chttps://contoso-my.sharepoint.com/personal/a/Documents/b.xlsx?web=1",
+                ),
+            ),
+            ("https://contoso.sharepoint.com/flow.vsdx", None),
+            ("https://contoso.sharepoint.com/flow.vsdm", None),
+        ] {
+            assert_eq!(
+                office_app_url_for(link, true).as_deref(),
+                expected,
+                "{link}"
+            );
         }
     }
 
@@ -282,6 +439,12 @@ mod tests {
             "ms-word:ofe|u|\\\\203.0.113.5\\s\\a.docx",
             "ms-word:ofe|u|\\\\203.0.113.5\\s\\a.docx|s|https://contoso.sharepoint.com/x",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx|u|\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe%7Cu%7C\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/a.docx%7Cu%7C\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/a.docx|u|\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx%7Cu%7C\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe%7Cu|https://contoso.sharepoint.com/a.docx",
+            "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/a%7cb.docx",
             "ms-word:ofe|u|file:///C:/a.docx",
             "ms-word:ofe|u|https:\\\\203.0.113.5\\s\\a.docx",
             "ms-word:|u|https://contoso.sharepoint.com/a.docx",

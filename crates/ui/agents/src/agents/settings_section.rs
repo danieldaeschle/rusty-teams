@@ -18,6 +18,7 @@ use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
 use app_agents_state::agents::errors::localize_agent_message;
+use app_agents_state::agents::raise_notice;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
 const PROMPT_MIN_ROWS: usize = 4;
@@ -522,12 +523,16 @@ impl AgentsSettings {
             return;
         };
         self.go_back(cx);
+        let mut heir = None;
         self.runs.update(cx, |runs, cx| {
-            runs.update_settings(
-                |settings| settings.agents.retain(|agent| agent.id != id),
-                cx,
-            )
+            runs.update_settings(|settings| heir = settings.remove_agent(&id), cx)
         });
+        if let Some(name) = heir {
+            raise_notice(
+                tr_with("agents.settings.actions_moved", &[("name", name.as_str())]),
+                cx,
+            );
+        }
     }
 
     fn open_folder(

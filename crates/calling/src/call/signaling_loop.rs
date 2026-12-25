@@ -1010,6 +1010,10 @@ pub(super) async fn on_callback(
                             }
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                if !s.local_hold {
+                                    // An inactive offer during our hold may only have mirrored it.
+                                    s.remote_hold = is_hold(&answer.sdp).unwrap_or(false);
+                                }
                                 // The accepted offer had the camera off.
                                 s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.
@@ -2083,6 +2087,19 @@ pub(super) async fn on_callback(
                 control.send(CallUpdate::Notice(notice.to_owned()));
             }
         }
+        Ok(CallEvent::UpdateMeetingStatesStatus(body)) => {
+            match s.meeting_timer.handle_status_response(&body) {
+                TimerStatusOutcome::Ignored | TimerStatusOutcome::Confirmed(None) => {}
+                TimerStatusOutcome::Confirmed(Some(state)) => {
+                    control.send(CallUpdate::MeetingTimer(state));
+                }
+                TimerStatusOutcome::Failed { rolled_back } => {
+                    timeline.record("meeting timer rejected", body.to_string());
+                    control.send(CallUpdate::MeetingTimer(rolled_back));
+                    control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+                }
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());
@@ -2100,11 +2117,22 @@ pub(super) fn apply_conversation_update(
     control: &CallControl,
     body: &serde_json::Value,
 ) {
-    if let Some(thread) = chat_thread_id(body)
-        && s.meeting_chat.as_ref() != Some(&thread)
-    {
-        control.send(CallUpdate::MeetingChat(thread.clone()));
-        s.meeting_chat = Some(thread);
+    if let Some((thread, message_id)) = chat_group(body) {
+        if s.meeting_chat.as_ref() != Some(&thread) {
+            control.send(CallUpdate::MeetingChat(thread.clone()));
+            s.meeting_chat = Some(thread.clone());
+            s.meeting_chat_post = None;
+        }
+        if let Some(message_id) = message_id {
+            let next_post = (thread.clone(), message_id.clone());
+            if s.meeting_chat_post.as_ref() != Some(&next_post) {
+                control.send(CallUpdate::MeetingChatPost {
+                    thread_id: thread,
+                    message_id,
+                });
+                s.meeting_chat_post = Some(next_post);
+            }
+        }
     }
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
@@ -2139,6 +2167,9 @@ pub(super) fn apply_conversation_update(
                 control,
             );
         }
+    }
+    if let Some(timer) = s.meeting_timer.apply(body) {
+        control.send(CallUpdate::MeetingTimer(timer));
     }
     if !s.main_meeting_sent
         && let Some(main) = breakout::main_meeting_target(body)
@@ -2187,8 +2218,12 @@ pub(super) async fn on_peer_event(
     event: PeerEvent,
 ) -> Result<DriveStep> {
     match event {
+        PeerEvent::RelayError(error) => timeline.record("relay not usable", error),
         PeerEvent::Ice(ice_state) => {
             timeline.record("ICE state", format!("{ice_state:?}"));
+            if ice_state == IceConnectionState::Checking {
+                record_slow_connection(s.current.peer.clone(), timeline.clone());
+            }
             if ice_state == IceConnectionState::Connected && report.ice_connected_ms.is_none() {
                 report.ice_connected_ms = Some(timeline.elapsed_ms());
             }

@@ -310,7 +310,7 @@ impl AppState {
             app_base::ui_locale::tr("calls.notice.no_chat")
         };
         match self.chat_of_call_row(row) {
-            Some(chat_id) => self.select(Selection::Chat(chat_id), cx),
+            Some(chat_id) => self.show_conversation(Selection::Chat(chat_id), cx),
             None => self.raise_notice(notice.to_owned(), None, cx),
         }
     }

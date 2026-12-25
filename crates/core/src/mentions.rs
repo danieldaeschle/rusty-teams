@@ -66,6 +66,16 @@ impl MentionInput {
         }
     }
 
+    pub fn contact(user_id: &str, text: &str) -> Self {
+        MentionInput {
+            occurrence: None,
+            target: MentionTarget::Contact {
+                user_id: user_id.to_owned(),
+            },
+            text: text.to_owned(),
+        }
+    }
+
     pub fn channel(channel_id: &str, text: &str) -> Self {
         MentionInput {
             occurrence: None,
@@ -389,7 +399,10 @@ pub(crate) fn ensure_allowed_in_chat(inputs: &[MentionInput]) -> Result<()> {
     if inputs.iter().any(|input| {
         !matches!(
             input.target,
-            MentionTarget::User { .. } | MentionTarget::Everyone { .. } | MentionTarget::Bot { .. }
+            MentionTarget::User { .. }
+                | MentionTarget::Contact { .. }
+                | MentionTarget::Everyone { .. }
+                | MentionTarget::Bot { .. }
         )
     }) {
         return Err(Error::Unsupported(
@@ -479,7 +492,7 @@ mod tests {
         let html = Draft::from_markdown("https://example.com/@Ada then @Ada").to_html();
         let (tagged, _) = apply_mentions(&html, &[MentionInput::user("u1", "Ada")]);
         assert!(tagged.contains("example.com/@Ada"));
-        assert!(tagged.ends_with("then <at id=\"0\">Ada</at>"));
+        assert!(tagged.ends_with("then <at id=\"0\">Ada</at></p>"));
     }
 
     #[test]
@@ -681,7 +694,10 @@ mod tests {
             &crate::Draft::from_markdown("**hi @Ada** and `@Bo`").to_html(),
             &[MentionInput::user("u1", "Ada")],
         );
-        assert_eq!(html, "<b>hi <at id=\"0\">Ada</at></b> and <code>@Bo</code>");
+        assert_eq!(
+            html,
+            "<p><b>hi <at id=\"0\">Ada</at></b> and <code>@Bo</code></p>"
+        );
         assert_eq!(mentions.len(), 1);
     }
 

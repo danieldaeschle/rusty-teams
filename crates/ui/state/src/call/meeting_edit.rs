@@ -2,11 +2,11 @@ use chatsvc::{
     CalendarEvent, CalendarSource, EventAttendee, EventOptions, Repeat, ResponseType,
     apply_event_details, apply_event_schedule, split_event_body,
 };
-use chrono::{DateTime, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
-use super::schedule::{FormValues, Invitee, MeetingDraft, draft_with_times};
+use super::schedule::{FormValues, Invitee, MeetingDraft, draft_with_times, in_mailbox_zone};
 use crate::app_state::AppState;
 use crate::runtime;
 
@@ -47,6 +47,27 @@ impl MeetingEdit {
             rooms: Vec::new(),
             location: values.location.clone(),
             options: values.options.clone(),
+        }
+    }
+
+    /// The meeting starting at `start` instead, everything else as it was.
+    fn moved_draft(
+        &self,
+        start: DateTime<Utc>,
+        zone: &impl TimeZone,
+        time_zone_name: Option<String>,
+    ) -> MeetingDraft {
+        let end = start + (self.original_end - self.original_start);
+        let local = |moment: DateTime<Utc>| {
+            in_mailbox_zone(time_zone_name.as_deref(), moment)
+                .unwrap_or_else(|| moment.with_timezone(zone).naive_local())
+        };
+        MeetingDraft {
+            start,
+            end,
+            local_start: local(start),
+            local_end: local(end),
+            ..self.original_draft(time_zone_name.clone())
         }
     }
 
@@ -136,6 +157,8 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
                 reminder: event.reminder,
                 categories: event.categories.clone(),
                 private: false,
+                repeat_until: None,
+                picked_zone: None,
             },
         },
         original_start: event.start,
@@ -222,6 +245,43 @@ impl AppState {
         })
         .detach();
         receiver
+    }
+
+    /// Saves a meeting dragged to `start` the way the edit form does.
+    pub fn move_meeting(
+        &mut self,
+        event: &CalendarEvent,
+        start: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let edit = edit_for(event, &Local);
+        let moved = edit.moved_draft(start, &Local, self.own_time_zone.clone());
+        self.update_meeting(edit, moved, cx)
+    }
+
+    /// Moves the series `master_id` to `to`'s time of day, dragged there from its occurrence at `from`.
+    pub fn move_series(
+        &mut self,
+        master_id: String,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        if self.mode.demo {
+            let (sender, receiver) = oneshot::channel();
+            let _ = sender.send(Ok(()));
+            return receiver;
+        }
+        self.spawn_calendar_write(
+            "calls.meeting.err_edit_read_only",
+            move |launcher| async move {
+                launcher
+                    .move_series(&master_id, from, to)
+                    .await
+                    .map(|()| None)
+            },
+            cx,
+        )
     }
 
     pub fn update_meeting(
@@ -324,6 +384,26 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_of_the_title_keeps_the_optional_people() {
+        let mut meeting = own_meeting();
+        meeting.attendees.push(EventAttendee {
+            name: "Jonas".into(),
+            address: Some("jonas@example.invalid".into()),
+            response: ResponseType::Accepted,
+            required: false,
+        });
+        let edit = edit_for(&meeting, &plus_one());
+        let values = FormValues {
+            subject: "Planning 2".into(),
+            ..edit.original.clone()
+        };
+        let draft = edit.draft_from_form(values, &plus_one(), None).unwrap();
+        assert_eq!(draft.people, edit.original.people);
+        assert_eq!(draft.optional_people, edit.original.optional_people);
+        assert_eq!(draft.optional_people.len(), 1);
+    }
+
+    #[test]
     fn the_form_opens_with_the_meeting_in_local_time() {
         let edit = edit_for(&own_meeting(), &plus_one());
         assert_eq!(edit.original.subject, "Planning");
@@ -350,6 +430,25 @@ mod tests {
         let edit = edit_for(&occurrence, &plus_one());
         assert!(edit.occurrence);
         assert!(edit.lookup_uid.is_none());
+    }
+
+    #[test]
+    fn a_moved_meeting_changes_only_its_times() {
+        let edit = edit_for(&own_meeting(), &plus_one());
+        let start = Utc.with_ymd_and_hms(2026, 12, 15, 8, 0, 0).unwrap();
+        let moved = edit.moved_draft(start, &plus_one(), None);
+        assert_eq!(moved.start, start);
+        assert_eq!(moved.end, start + chrono::Duration::hours(1));
+        assert_eq!(moved.local_start.to_string(), "2026-12-15 09:00:00");
+        let original = edit.original_draft(None);
+        let unmoved = MeetingDraft {
+            start: original.start,
+            end: original.end,
+            local_start: original.local_start,
+            local_end: original.local_end,
+            ..moved
+        };
+        assert_eq!(format!("{unmoved:?}"), format!("{original:?}"));
     }
 
     #[test]

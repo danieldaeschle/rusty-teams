@@ -3,6 +3,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use store::{ChannelNotificationLevel, ChannelNotifications};
 
+use super::app_hooks::pop_out_conversation;
 use super::channel_admin_dialogs::{confirm_delete_channel, open_edit_channel_dialog};
 use super::widgets::menu_icon;
 use crate::app_state::AppState;
@@ -42,6 +43,10 @@ pub fn channel_menu(
                 .disabled(menu_state.disables(item))
                 .on_click(move |_, window, cx| {
                     match item {
+                        ChannelMenuItem::PopOut => {
+                            pop_out_conversation(&action_state, &action_id, cx);
+                            return;
+                        }
                         ChannelMenuItem::EditChannel => {
                             open_edit_channel_dialog(action_state.clone(), &action_id, window, cx);
                             return;
@@ -62,7 +67,8 @@ pub fn channel_menu(
                             state.manage_channel_in_browser(&action_id, cx)
                         }
                         ChannelMenuItem::CopyLink => state.copy_channel_link(&action_id, cx),
-                        ChannelMenuItem::Notifications
+                        ChannelMenuItem::PopOut
+                        | ChannelMenuItem::Notifications
                         | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::EditChannel
                         | ChannelMenuItem::DeleteChannel => {}
@@ -104,6 +110,7 @@ fn move_to_submenu(
 
 fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
     match item {
+        ChannelMenuItem::PopOut => IconName::ExternalLink,
         ChannelMenuItem::Notifications => IconName::Bell,
         ChannelMenuItem::Pin => IconName::Pin,
         ChannelMenuItem::Unpin => IconName::PinOff,

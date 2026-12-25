@@ -29,9 +29,10 @@ pub mod delivery;
 mod drafts;
 mod emoji_pictures;
 mod format_menus;
+mod menu_press;
 pub mod plus_menu;
 mod post;
-mod rewrite;
+pub mod rewrite;
 pub use post::SUBJECT_PLACEHOLDER;
 #[cfg(any(test, feature = "test-support"))]
 pub use post::{
@@ -63,10 +64,11 @@ use super::format_toolbar::FormatButton;
 use super::fun_picker::{FunPicker, FunPickerEvent};
 use super::link_preview::ComposeLink;
 use super::submitted_text::submitted_text;
+use crate::active_locale::{ActiveLocale, follow_placeholder};
 use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
-pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
+pub use crate::outgoing::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
 #[cfg(test)]
 use crate::remote_image::RemoteImage;
 use crate::theme;
@@ -235,7 +237,7 @@ pub struct Composer {
     prefetched_channel: Option<String>,
     draft_thread: Option<String>,
     inline: bool,
-    reply: Option<ReplyPreview>,
+    replies: Vec<ReplyPreview>,
     editing: Option<EditPreview>,
     /// The text the edit started from.
     edited_text: Option<String>,
@@ -281,6 +283,10 @@ pub struct Composer {
     draft_save: Option<Task<()>>,
     draft_writes: drafts::DraftWrites,
     saved_images: Option<drafts::ImageFingerprint>,
+    /// The draft as this composer last loaded or stored it, `None` while that is not known.
+    synced_draft: Option<drafts::DraftContent>,
+    /// When that draft was saved, in milliseconds.
+    synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
     scheduling: Option<String>,
     scheduling_for: Option<String>,
@@ -312,6 +318,9 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
+    /// The menus that were open when the mouse button went down.
+    menus_at_press: menu_press::OpenMenus,
+    _placeholder: Subscription,
     _subscriptions: [Subscription; 6],
 }
 
@@ -350,6 +359,7 @@ impl Composer {
                 .submit_on_enter(true)
                 .placeholder(tr("composer.placeholder"))
         });
+        let placeholder = follow_placeholder(&input, || tr("composer.placeholder"), window, cx);
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
             this.track_spelling_input(cx);
@@ -365,12 +375,11 @@ impl Composer {
         let emoji_observer = cx.subscribe_in(&app, window, Self::on_emoji_event);
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
-        let locale_observer =
-            cx.observe_global::<crate::active_locale::ActiveLocale>(|this, cx| {
-                this.emoji_popup = None;
-                this.update_emoji(cx);
-                cx.notify();
-            });
+        let locale_observer = cx.observe_global::<ActiveLocale>(|this, cx| {
+            this.emoji_popup = None;
+            this.update_emoji(cx);
+            cx.notify();
+        });
         let spelling_decorations = input.update(cx, |state, cx| {
             state.create_decorations_collection(Vec::new(), cx)
         });
@@ -390,7 +399,7 @@ impl Composer {
             prefetched_channel: None,
             draft_thread: None,
             inline: false,
-            reply: None,
+            replies: Vec::new(),
             editing: None,
             edited_text: None,
             mention_inputs: HashMap::new(),
@@ -438,6 +447,8 @@ impl Composer {
             draft_save: None,
             draft_writes: drafts::DraftWrites::default(),
             saved_images: None,
+            synced_draft: None,
+            synced_at: None,
             schedule: None,
             scheduling: None,
             scheduling_for: None,
@@ -467,6 +478,8 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
+            menus_at_press: menu_press::OpenMenus::default(),
+            _placeholder: placeholder,
             _subscriptions: [
                 subscription,
                 observer,
@@ -511,7 +524,7 @@ impl Composer {
         }
     }
 
-    fn close_popup(&mut self) {
+    pub fn close_popup(&mut self) {
         self.close_mention_popup();
         self.emoji_popup = None;
         self.slash_popup = None;
@@ -963,6 +976,7 @@ impl Composer {
             return;
         }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.paste_html_without_text(true, window, cx);
             return;
         };
         let text = text
@@ -1226,10 +1240,17 @@ impl Composer {
         self
     }
 
-    pub fn set_placeholder(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let text = text.to_owned();
-        self.input
-            .update(cx, |state, cx| state.set_placeholder(text, window, cx));
+    /// `placeholder` runs again when the language changes.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Fn() -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input.update(cx, |state, cx| {
+            state.set_placeholder(placeholder(), window, cx)
+        });
+        self._placeholder = follow_placeholder(&self.input, placeholder, window, cx);
     }
 
     pub fn set_conversation(
@@ -1238,12 +1259,13 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_placeholder(&tr("composer.placeholder"), window, cx);
+        self.set_placeholder(|| tr("composer.placeholder"), window, cx);
         if self.conversation_id.as_deref() != Some(conversation_id) {
             self.save_draft_now(cx);
             self.preserve_stored_draft = None;
             self.draft_save = None;
             self.saved_images = None;
+            self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
@@ -1257,7 +1279,7 @@ impl Composer {
             };
             self.discard_uploaded(dropped, cx);
             self.remove_orphan_image_tokens(window, cx);
-            self.reply = None;
+            self.replies.clear();
             self.link.reset();
             if self.editing.take().is_some() {
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);
@@ -1284,17 +1306,34 @@ impl Composer {
 
     /// The draft's images follow the user into this chat; any other switch clears the tray.
 
-    pub fn set_reply(&mut self, reply: Option<ReplyPreview>, cx: &mut Context<Self>) {
-        self.reply = reply;
-        if self.reply.is_some() {
-            self.editing = None;
+    /// Quotes one more message after the others. `false` when Teams allows no further quote.
+    pub fn add_reply(&mut self, reply: ReplyPreview, cx: &mut Context<Self>) -> bool {
+        self.editing = None;
+        let known = self.quotes(&reply.message_id);
+        let fits = known || self.replies.len() < MAX_REPLIES;
+        if fits && !known {
+            self.replies.push(reply);
+            self.schedule_draft_save(cx);
         }
+        cx.notify();
+        fits
+    }
+
+    /// Drops the quotes `keep` says no to.
+    pub fn retain_replies(&mut self, keep: impl Fn(&str) -> bool, cx: &mut Context<Self>) {
+        self.replies.retain(|reply| keep(&reply.message_id));
         self.schedule_draft_save(cx);
         cx.notify();
     }
 
-    pub fn reply_target_id(&self) -> Option<&str> {
-        self.reply.as_ref().map(|reply| reply.message_id.as_str())
+    pub fn quotes(&self, message_id: &str) -> bool {
+        self.replies
+            .iter()
+            .any(|reply| reply.message_id == message_id)
+    }
+
+    pub fn has_replies(&self) -> bool {
+        !self.replies.is_empty()
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
@@ -1440,7 +1479,7 @@ impl Composer {
             draft,
             subject: self.post_subject_text(cx),
             mentions,
-            reply: self.reply.clone(),
+            replies: self.replies.clone(),
             // Without the subject field, as in a thread, the edit must leave the post's title alone.
             edit: self.editing.clone().map(|edit| EditPreview {
                 post: edit.post && self.post_layout(),
@@ -1525,6 +1564,11 @@ impl Composer {
         match event {
             FunPickerEvent::Emoji(glyph) => self.insert_emoji(glyph, window, cx),
             FunPickerEvent::Image(image) => self.insert_remote_image(image.clone(), window, cx),
+            FunPickerEvent::EditedSticker(png) => {
+                let picture = Image::from_bytes(ImageFormat::Png, png.clone());
+                self.add_pasted_image(picture, window, cx);
+                self.focus(window, cx);
+            }
         }
     }
 
@@ -1590,7 +1634,7 @@ impl Composer {
             self.tray.clear();
             self.clear_stored_draft(cx);
         }
-        self.reply = None;
+        self.replies.clear();
         self.editing = None;
         self.link.reset();
         self.close_popup();
@@ -1661,11 +1705,12 @@ impl Composer {
         }
         let content = self.with_mention_tokens(content, &outgoing.draft, &outgoing.mentions);
         self.load_draft(outgoing.draft.clone(), content, window, cx);
-        self.reply = outgoing.reply.clone();
+        self.replies = outgoing.replies.clone();
         self.editing = outgoing.edit.clone();
         self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
+            self.importance = outgoing.importance;
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
                 cx.emit(ComposerEvent::RestorePost(outgoing.subject.clone()));

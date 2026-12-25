@@ -6,14 +6,16 @@ use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, is_right_aligned, render_message_row};
-use super::post_card::PostActions;
+use super::post_card::{PostActions, pinned_marker};
 use super::toolbar_placement::record_message_bounds;
 use crate::app_state::AppState;
 use crate::data::Directory;
+use crate::i18n::tr;
 use crate::rows::{PostRow, ThreadSummary};
 use crate::theme;
 use app_ui_kit::layout::ROW_PADDING;
 
+pub const THREAD_MARKS_TAG: &str = "thread-post/marks";
 pub const THREAD_FOOTER_TAG: &str = "thread-post/footer";
 
 const FOOTER_AVATAR: f32 = 20.;
@@ -39,6 +41,8 @@ pub fn render_thread_post(
         ..
     } = actions;
     let right_aligned = is_right_aligned(post.root.own, root.compact);
+    let marks =
+        (root.pinned || post.is_new).then(|| marks(root.pinned, post.is_new, right_aligned));
     let message = render_message_row(&post.root, index, root, app, cx);
     let footer = (summary.reply_count > 0).then(|| {
         footer(
@@ -51,6 +55,7 @@ pub fn render_thread_post(
     });
     div()
         .w_full()
+        .children(marks)
         .child(
             div()
                 .relative()
@@ -59,6 +64,34 @@ pub fn render_thread_post(
         )
         .children(footer)
         .into_any_element()
+}
+
+/// Above the bubble, as a chat message shows neither.
+fn marks(pinned: bool, new: bool, right_aligned: bool) -> Div {
+    beside_the_bubble(right_aligned)
+        .debug_selector(|| THREAD_MARKS_TAG.into())
+        .gap(px(8.))
+        .pt(px(6.))
+        .items_center()
+        .when(pinned, |line| line.child(pinned_marker()))
+        .when(new, |line| {
+            line.child(
+                div()
+                    .text_size(theme::text_caption())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::accent_text())
+                    .child(tr("message_row.new")),
+            )
+        })
+}
+
+fn beside_the_bubble(right_aligned: bool) -> Div {
+    h_flex()
+        .w_full()
+        .when(right_aligned, |line| line.justify_end().pr(px(ROW_PADDING)))
+        .when(!right_aligned, |line| {
+            line.pl(px(ROW_PADDING + AVATAR_SIZE + AVATAR_GAP))
+        })
 }
 
 fn footer(
@@ -102,6 +135,7 @@ fn footer(
     let button = h_flex()
         .id(ElementId::Name(format!("thread-footer-{index}").into()))
         .debug_selector(|| THREAD_FOOTER_TAG.into())
+        .min_w_0()
         .gap(px(8.))
         .px(px(FOOTER_PADDING_X))
         .py(px(FOOTER_PADDING_Y))
@@ -114,25 +148,20 @@ fn footer(
                 .hover(|button| button.bg(theme::row_hover()))
                 .on_click(move |_, window, cx| open(window, cx))
         })
-        .child(h_flex().children(avatars))
+        .child(h_flex().flex_none().children(avatars))
         .child(
             div()
+                .flex_none()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
                 .child(summary.count_label.clone()),
         )
-        .children(
-            summary
-                .last_reply_label
-                .clone()
-                .map(|label| div().text_color(theme::text_muted()).child(label)),
-        );
-    h_flex()
-        .w_full()
-        .pb(px(4.))
-        .when(right_aligned, |line| line.justify_end().pr(px(ROW_PADDING)))
-        .when(!right_aligned, |line| {
-            line.pl(px(ROW_PADDING + AVATAR_SIZE + AVATAR_GAP))
-        })
-        .child(button)
+        .children(summary.last_reply_label.clone().map(|label| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::text_muted())
+                .child(label)
+        }));
+    beside_the_bubble(right_aligned).pb(px(4.)).child(button)
 }

@@ -41,7 +41,13 @@ impl ImageFileCache {
                 .extension()
                 .is_some_and(|extension| extension == TEMP_EXTENSION)
             {
-                let _ = fs::remove_file(&path);
+                // A partial write can still be in flight in another instance on this
+                // folder (the engine downloads pictures while the UI indexes the folder
+                // in the background on first use): never remove it here, or the owner's
+                // rename fails and the completed download is discarded. No mtime check
+                // can prove a writer is gone, and a check-then-remove on the pathname
+                // has a race of its own. Partial files are never indexed; the owner's
+                // next put overwrites its own partial and renames it away.
                 continue;
             }
             let Ok(metadata) = file.metadata() else {
@@ -191,16 +197,34 @@ mod tests {
     }
 
     #[test]
-    fn reopening_indexes_existing_files_and_drops_partial_writes() {
+    fn reopening_indexes_existing_files_and_leaves_partial_writes_unindexed() {
         let directory = tempfile::tempdir().unwrap();
         let cache = ImageFileCache::open(directory.path(), 100).unwrap();
         let path = cache.put("k", b"abc", "jpg").unwrap();
-        fs::write(directory.path().join("x.part"), b"zz").unwrap();
+        let partial = directory.path().join("x.part");
+        fs::write(&partial, b"zz").unwrap();
         drop(cache);
         let reopened = ImageFileCache::open(directory.path(), 100).unwrap();
         assert_eq!(reopened.path("k"), Some(path));
         assert_eq!(reopened.total_bytes(), 3);
-        assert!(!directory.path().join("x.part").exists());
+        assert!(partial.exists(), "the index never removes a partial write");
+    }
+
+    /// Another instance on the same folder can be between the write and the rename of its
+    /// own partial file while this one indexes: the partial must survive the scan, so the
+    /// owner's rename still succeeds and the completed download is not discarded.
+    #[test]
+    fn an_in_flight_partial_write_survives_the_index_scan() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = ImageFileCache::open(directory.path(), 100).unwrap();
+        cache.put("k", b"abc", "jpg").unwrap();
+        let partial = directory.path().join("x.part");
+        fs::write(&partial, b"zz").unwrap();
+        drop(cache);
+        let _reopened = ImageFileCache::open(directory.path(), 100).unwrap();
+        let published = directory.path().join("x.jpg");
+        fs::rename(&partial, &published).unwrap();
+        assert_eq!(fs::read(&published).unwrap(), b"zz");
     }
 
     #[test]

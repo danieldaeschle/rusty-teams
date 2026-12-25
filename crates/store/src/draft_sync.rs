@@ -58,6 +58,18 @@ impl Store {
         Ok(())
     }
 
+    /// A draft that came from Teams is about to be replaced by text typed before it arrived. Both
+    /// sides count as changed from then on, so neither overwrites the other.
+    pub fn note_draft_conflict(&self, conversation_id: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE draft_sync SET payload = NULL, version = 0
+             WHERE conversation_id = ?1 AND payload =
+                (SELECT payload FROM drafts WHERE conversation_id = ?1)",
+            [conversation_id],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_draft_sync(&self, conversation_id: &str) -> Result<()> {
         self.lock()?.execute(
             "DELETE FROM draft_sync WHERE conversation_id = ?1",

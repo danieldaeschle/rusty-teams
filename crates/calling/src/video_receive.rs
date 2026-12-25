@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use libwebrtc::video_stream::native::NativeVideoStream;
@@ -20,6 +20,8 @@ use crate::video_layout::{
 use crate::video_quality::VideoQuality;
 
 const HISTORY_LIMIT: usize = 16;
+const SOURCE_RETRY_AFTER: Duration = Duration::from_secs(5);
+const SOURCE_RETRIES: u8 = 3;
 const REQUEST_LABEL: &str = "POST applyChannelParameters";
 
 #[derive(Default)]
@@ -88,9 +90,20 @@ fn merge_resizes(batch: Vec<QueuedRequest>) -> Vec<QueuedRequest> {
     merged
 }
 
+/// The mixer did not take a new source for this line, so its tile gets no picture.
+struct FailedSource {
+    source: Option<u32>,
+    at: Instant,
+    times: u8,
+    asked_again: bool,
+}
+
+type FailedSources = Arc<Mutex<HashMap<String, FailedSource>>>;
+
 /// Sends source requests one at a time so their sequence numbers stay in order.
 pub struct SourceRequester {
     queue: mpsc::UnboundedSender<QueuedRequest>,
+    failed: FailedSources,
     task: JoinHandle<()>,
 }
 
@@ -103,6 +116,8 @@ impl SourceRequester {
         timeline: Timeline,
     ) -> Self {
         let (queue, mut requests) = mpsc::unbounded_channel::<QueuedRequest>();
+        let failed = FailedSources::default();
+        let noted = failed.clone();
         let task = tokio::spawn(async move {
             let mut sequence_number = 0u64;
             while let Some(first) = requests.recv().await {
@@ -114,14 +129,23 @@ impl SourceRequester {
                     sequence_number += 1;
                     let body = queued.request.body(sequence_number);
                     match signaling.post_json(REQUEST_LABEL, &url, body).await {
-                        Ok(()) => timeline.record(
-                            "video source",
-                            format!(
-                                "mid {} source {:?} accepted",
-                                queued.request.mid, queued.request.source
-                            ),
-                        ),
-                        Err(error) => timeline.record("video source failed", error.to_string()),
+                        Ok(()) => {
+                            noted.lock().unwrap().remove(&queued.request.mid);
+                            timeline.record(
+                                "video source",
+                                format!(
+                                    "mid {} source {:?} accepted",
+                                    queued.request.mid, queued.request.source
+                                ),
+                            );
+                        }
+                        Err(error) => {
+                            timeline.record("video source failed", error.to_string());
+                            // A line that already shows this source only misses its new size.
+                            if router.key_for(&queued.request.mid).is_none() {
+                                note_failure(&noted, &queued.request, Instant::now());
+                            }
+                        }
                     }
                     if let Some(key) = queued
                         .route_after
@@ -134,7 +158,11 @@ impl SourceRequester {
                 }
             }
         });
-        SourceRequester { queue, task }
+        SourceRequester {
+            queue,
+            failed,
+            task,
+        }
     }
 
     fn send(&self, request: SourceRequest, route_after: Option<VideoKey>) {
@@ -143,6 +171,39 @@ impl SourceRequester {
             route_after,
         });
     }
+}
+
+fn note_failure(failed: &FailedSources, request: &SourceRequest, now: Instant) {
+    let mut failed = failed.lock().unwrap();
+    let before = failed
+        .get(&request.mid)
+        .filter(|failure| failure.source == request.source)
+        .map_or(0, |failure| failure.times);
+    failed.insert(
+        request.mid.clone(),
+        FailedSource {
+            source: request.source,
+            at: now,
+            times: before.saturating_add(1),
+            asked_again: false,
+        },
+    );
+}
+
+/// The lines whose request is due again, each once per failure.
+fn lines_to_retry(failed: &FailedSources, now: Instant) -> Vec<String> {
+    let mut failed = failed.lock().unwrap();
+    let due = failed.iter_mut().filter(|(_, failure)| {
+        failure.source.is_some()
+            && !failure.asked_again
+            && failure.times <= SOURCE_RETRIES
+            && now.saturating_duration_since(failure.at) >= SOURCE_RETRY_AFTER
+    });
+    due.map(|(mid, failure)| {
+        failure.asked_again = true;
+        mid.clone()
+    })
+    .collect()
 }
 
 impl Drop for SourceRequester {
@@ -255,6 +316,24 @@ impl VideoReceive {
         self.requester = Some(requester);
         self.held.fill(None);
         self.screen_held = None;
+    }
+
+    /// Forgets the sources the mixer refused a while ago, so the next `reselect` asks again.
+    pub fn retry_failed(&mut self, now: Instant) -> bool {
+        let Some(requester) = &self.requester else {
+            return false;
+        };
+        let mids = lines_to_retry(&requester.failed, now);
+        for (slot, held) in self.table.people.iter().zip(&mut self.held) {
+            if mids.contains(&slot.mid) {
+                *held = None;
+            }
+        }
+        let screen = self.table.screen.as_ref();
+        if screen.is_some_and(|slot| mids.contains(&slot.mid)) {
+            self.screen_held = None;
+        }
+        !mids.is_empty()
     }
 
     pub fn is_ready(&self) -> bool {
@@ -380,6 +459,27 @@ mod tests {
     use super::*;
     use crate::roster::Roster;
     use crate::video_layout::ReceiveSlot;
+
+    #[test]
+    fn a_refused_source_is_asked_for_again_a_few_times() {
+        let failed = FailedSources::default();
+        let request = queued("5", Some(7), TileDetail::Stage).request;
+        let mut now = Instant::now();
+        for _ in 0..SOURCE_RETRIES {
+            note_failure(&failed, &request, now);
+            assert!(lines_to_retry(&failed, now).is_empty(), "not at once");
+            now += SOURCE_RETRY_AFTER;
+            assert_eq!(lines_to_retry(&failed, now), ["5"]);
+            assert!(lines_to_retry(&failed, now).is_empty(), "once per failure");
+        }
+        note_failure(&failed, &request, now);
+        now += SOURCE_RETRY_AFTER;
+        assert!(lines_to_retry(&failed, now).is_empty());
+        // Another person in that tile starts from the beginning.
+        let other = queued("5", Some(8), TileDetail::Stage).request;
+        note_failure(&failed, &other, now);
+        assert_eq!(lines_to_retry(&failed, now + SOURCE_RETRY_AFTER), ["5"]);
+    }
 
     fn queued(mid: &str, source: Option<u32>, detail: TileDetail) -> QueuedRequest {
         QueuedRequest {
@@ -553,6 +653,7 @@ mod tests {
         let (queue, mut requests) = mpsc::unbounded_channel::<QueuedRequest>();
         let requester = SourceRequester {
             queue,
+            failed: FailedSources::default(),
             task: tokio::spawn(async {}),
         };
         let mut receive = VideoReceive::new("8:orgid:a".into(), VideoRouter::default());
@@ -588,6 +689,7 @@ mod tests {
             },
             Some(SourceRequester {
                 queue,
+                failed: FailedSources::default(),
                 task: tokio::spawn(async {}),
             }),
         );
@@ -639,6 +741,7 @@ mod tests {
             },
             Some(SourceRequester {
                 queue,
+                failed: FailedSources::default(),
                 task: tokio::spawn(async {}),
             }),
         );
@@ -702,6 +805,7 @@ mod tests {
             },
             Some(SourceRequester {
                 queue,
+                failed: FailedSources::default(),
                 task: tokio::spawn(async {}),
             }),
         );

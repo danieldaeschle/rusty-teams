@@ -44,9 +44,15 @@ notice:
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
   refused_org: "El inicio de sesión en %{name} no ha terminado, así que tu organización principal está abierta. Cambia otra vez a %{name} para reintentarlo."
 settings:
+  files:
+    office: "Abrir siempre los archivos de Word, PowerPoint y Excel en"
+    office_detail: "Se aplica a este dispositivo. El menú de un archivo permite abrirlo en otro lugar."
+    desktop_app: "Aplicación de escritorio"
+    browser: "Navegador"
   search:
     no_results: No se han encontrado ajustes
   nav:
+    files: "Archivos y vínculos"
     general: General
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
@@ -207,6 +213,15 @@ settings:
     sign_in_browser: Navegador de la sesión de Teams
     sign_in_browser_detail: Teams se ejecuta en un perfil propio de este navegador, oculto tras el inicio de sesión. Automático usa tu navegador predeterminado si está basado en Chromium o en Firefox. Cambiarlo reinicia la aplicación.
     sign_in_browser_automatic: Automático
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizado opcional para el navegador de sesión. Déjalo vacío para usar el predeterminado. Cambiarlo reinicia la aplicación."
+    sign_in_user_agent_placeholder: "Predeterminado (automático)"
+    sign_in_user_agent_save: "Guardar"
+    sign_in_user_agent_reset: "Restablecer"
+    sign_in_user_agent_invalid: "El User-Agent solo puede contener caracteres ASCII imprimibles."
+    sign_in_user_agent_too_long: "El User-Agent debe tener 512 caracteres o menos."
+    sign_in_user_agent_save_failed: "No se pudo guardar el User-Agent."
+    sign_in_user_agent_restart_failed: "No se pudo reiniciar la aplicación para usar el nuevo User-Agent."
     external_browser: Abrir enlaces y el inicio de sesión de Google con
     external_browser_detail: No cambia el navegador de la sesión de Teams.
     external_browser_system: Predeterminado del sistema
@@ -293,6 +308,7 @@ settings:
     status_icons_teams: "Teams (círculo y ojo)"
     status_icons_ticks: "Marcas de verificación"
     message_actions: Mostrar acciones del mensaje con el clic derecho
+    meeting_section: "Mostrar los chats de reunión en su propia sección"
     muted_section: Mostrar los elementos silenciados en su propia sección
     enter_to: Al escribir un mensaje, pulsa Entrar para
     markdown: Dar formato a los mensajes con Markdown
@@ -302,10 +318,8 @@ settings:
 rail:
   activity: Actividad
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Calendario
-  calendar_short: Calendario
   calls: Llamadas
   agents: Agentes
   shortcut_activity: Abrir Actividad
@@ -337,6 +351,7 @@ app_menu:
   zoom_in: Acercar
   zoom_out: Alejar
   full_screen: Entrar en pantalla completa
+  exit_full_screen: Salir de pantalla completa
   close: Cerrar
   bring_all_to_front: Traer todo al frente
   help: "Ayuda de %{app}"
@@ -348,7 +363,7 @@ sign_out:
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
   other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."
-  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database o --endpoint."
+  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database, --endpoint o --chrome-approval."
   incomplete: "No se pudo cerrar sesión. Reinicia la aplicación para volver a intentarlo."
   given_up: "No se pudo cerrar sesión. Vuelve a cerrar sesión para eliminar lo que queda."
 quit:
@@ -357,6 +372,8 @@ quit:
   always_ask: Preguntar siempre antes de salir
   hang_up_and_quit: Colgar y salir
 tray:
+  up_next: "A continuación"
+  now: "Ahora"
   back_to_meeting: Volver a la reunión
   open: Abrir
   quit: Salir
@@ -517,9 +534,7 @@ calls:
     open_chat: Abrir el chat
     close_chat: Cerrar el chat
     share_entire_screen: Compartir toda la pantalla
-    share_screen_n: "Compartir pantalla %{n}"
     share_window: Compartir una ventana
-    share_window_ellipsis: Compartir una ventana...
     computer_sound_on: Sonido del equipo activado
     computer_sound_off: Sonido del equipo desactivado
     sharing_label: "Estás compartiendo: %{label}"
@@ -567,6 +582,7 @@ calls:
     add_image: Añadir imagen...
   prejoin:
     camera_off: La cámara está apagada
+    default_camera: "Cámara predeterminada"
     default_device: Dispositivo predeterminado
     starting_camera: Iniciando la cámara...
     camera_failed: "No se ha podido iniciar la cámara: %{detail}"
@@ -589,7 +605,6 @@ calls:
     date: Fecha
     start: Inicio
     end: Fin
-    repeat: Repetir
     details: Detalles
     details_placeholder: Añadir detalles
     location: "Ubicación"
@@ -604,6 +619,45 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
+    err_repeat_until: "La serie no puede terminar antes de su primera reunión."
+    recurring: "Periódica"
+    repeat_every: "Repetir cada"
+    unit_day: "día(s)"
+    unit_week: "semana(s)"
+    unit_month: "mes(es)"
+    unit_year: "año"
+    repeat_until: "Hasta"
+    repeat_no_end: "Elegir una fecha de fin"
+    week_first: "primer"
+    week_second: "segundo"
+    week_third: "tercer"
+    week_fourth: "cuarto"
+    week_last: "último"
+    two_days: "%{first} y %{last}"
+    many_days: "%{days} y %{last}"
+    month_day: "%{day} de %{month}"
+    every_day: "cada día"
+    every_days: "cada %{count} días"
+    every_week: "cada %{days}"
+    every_weeks: "cada %{count} semanas: %{days}"
+    every_month_date: "el día %{day} de cada mes"
+    every_months_date: "el día %{day} cada %{count} meses"
+    every_month_weekday: "cada %{week} %{weekday} del mes"
+    every_months_weekday: "el %{week} %{weekday} cada %{count} meses"
+    every_year_date: "cada %{date}"
+    every_year_weekday: "cada %{week} %{weekday} de %{month}"
+    on_day: "El día %{day}"
+    on_weekday: "El %{week} %{weekday}"
+    on_date: "El %{date}"
+    on_weekday_of: "El %{week} %{weekday} de %{month}"
+    series_until: "Se repite %{pattern} de %{start} a %{end}, desde el %{date} hasta el %{until}"
+    series_no_end: "Se repite %{pattern} de %{start} a %{end}, desde el %{date}"
+    series_all_day_until: "Se repite %{pattern}, desde el %{date} hasta el %{until}"
+    series_all_day_no_end: "Se repite %{pattern}, desde el %{date}"
+    print: "Imprimir"
+    print_all_people: "Mostrar todos los asistentes"
+    print_more: "+%{count} más"
+    print_failed: "No se pudo abrir la página de impresión."
 calendar:
   peek:
     all_day: Todo el día
@@ -763,6 +817,7 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+    actions_moved: "Las acciones del agente eliminado ahora usan %{name}."
   toast:
     open_chat: Abrir chat
     review: Revisar
@@ -781,14 +836,14 @@ auth:
     syncing: Sincronizando mensajes nuevos
     opening: "Abriendo %{title}"
     cannot_reach: No se puede conectar con Teams, se reintenta
-    personal_account_unsupported: Las cuentas personales de Microsoft aún no son compatibles. Inicia sesión con una cuenta profesional o educativa. La aplicación lo comprueba de nuevo una vez por minuto.
+    personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
   banner:
     connecting: Conectando...
     reconnecting: Reconectando...
     offline: Algo ha ido mal al conectar con Teams. Vuelve a conectar para seguir la conversación.
     sign_in: Hace falta iniciar sesión. Inicia sesión en Teams en la ventana del navegador que se ha abierto.
     back_to_org: "Volver a %{name}"
-    personal_account_unsupported: Las cuentas personales de Microsoft aún no son compatibles. Inicia sesión con una cuenta profesional o educativa. La aplicación lo comprueba de nuevo una vez por minuto.
+    personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
     live_unavailable: Actualizaciones en directo no disponibles
     last_synced: "Última sincronización %{time}"
     sign_in_page: "Página de inicio de sesión: %{host}"
@@ -840,6 +895,10 @@ sidebar:
   sort: Ordenar
   sort_custom: Personalizado
   sort_most_recent: Más recientes
+  view: "Vista"
+  view_all: "Todo"
+  view_unread_only: "Solo no leídos"
+  see_read: "Ver leídos"
   delete_section: Eliminar sección
   delete_section_title: "¿Eliminar la sección «%{name}»?"
   delete_section_detail: Los chats que contiene vuelven a Chats.
@@ -875,6 +934,14 @@ sidebar:
     drafts_empty: No hay borradores. Los mensajes que empiezas y no envías aparecen aquí.
     saved_empty: No hay mensajes guardados. Usa Guardar mensaje en el menú ... de un mensaje.
 shortcuts:
+  edit: "Editar atajo"
+  press_keys: "Escribe un atajo personalizado"
+  not_set: "Sin asignar"
+  reserved: "Este atajo está reservado. Elige otro."
+  needs_modifier: "Añade una tecla como Ctrl o Alt."
+  in_use: "Ya se usa para: %{name}. Si guardas, se quitará de ahí."
+  reset: "Restablecer valor predeterminado"
+  reset_all: "Restablecer todos"
   search: "Buscar por acción o teclas"
   empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
@@ -918,6 +985,34 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
+  bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
+  bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
+  bulk_retry_session: "La sesión de descarga o la carpeta de destino ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
+  bulk_download: "Descargar (%{count})"
+  bulk_limit: "Selecciona como máximo %{count} archivos por lote."
+  bulk_unavailable: "No se pueden descargar de forma segura los archivos seleccionados."
+  bulk_download_hint: "Guardar los archivos seleccionados sin reemplazar los existentes. Se omiten las descargas ya guardadas o en curso."
+  bulk_destination: "Elegir una carpeta de destino"
+  bulk_queued: "%{count} de %{total} archivos seleccionados en cola."
+  sort: "Ordenar"
+  sort_type: "Tipo"
+  filter_folder: "Filtrar esta carpeta"
+  filter_loaded: "Filtrar elementos compartidos cargados"
+  refresh: "Actualizar carpeta"
+  sort_ascending: "Ascendente"
+  sort_descending: "Descendente"
+  change_running: "Otro cambio sigue en curso, inténtalo dentro de un momento"
+  rename: "Cambiar nombre"
+  delete_title: "¿Eliminar «%{name}»?"
+  delete_body: "El elemento y el contenido de la carpeta irán a la papelera."
+  change_failed: "No se pudo completar el cambio en la biblioteca."
+  change_unconfirmed: "No se pudo confirmar el cambio en la biblioteca. Comprueba la carpeta original y, si eliminaste algo, la papelera de reciclaje antes de volver a intentarlo."
+  rename_hint: "Intro para cambiar el nombre, Esc para cancelar"
+  item_changed: "El elemento ha cambiado o no se puede modificar de forma segura. Actualiza la carpeta."
+  item_locked: "El elemento está bloqueado. Ciérralo o inténtalo más tarde."
+  permission_denied: "No tienes permiso para modificar este elemento."
+  name_conflict: "El nombre ya está en uso o el cambio entra en conflicto con otra operación."
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
@@ -925,3 +1020,6 @@ proposal:
   return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
+chat_pop_out:
+  new_window: "Abrir en una ventana nueva"
+  new_window_thread: "Abrir la conversación en una ventana nueva"

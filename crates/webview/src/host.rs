@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use session::{App, Error, TabCommand, TabEvent, is_login_url};
+use session::{App, CallReason, Error, TabCommand, TabEvent, is_login_url};
 use tokio::sync::watch;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -26,7 +26,9 @@ use crate::fanout::Subscribers;
 use crate::host_dialog::{self, Dialog};
 use crate::park::{ParkDecision, ParkGate};
 use crate::sign_in::{SignInGate, SourceAction, WakeAction};
-use crate::sleep::{Activity, CallTally, Sleep, blocker, call_label};
+use crate::sleep::{
+    Activity, BACKGROUND_SLEEP_AFTER, CallTally, Sleep, blocker, call_label, found_token,
+};
 use crate::transport::{HostState, UiRequest, WebViewTransport};
 use crate::{BROWSER_ARGUMENTS, FORWARDED_EVENTS};
 
@@ -39,6 +41,7 @@ const PARK_TIMER: usize = 2;
 const PARK_DELAY_MS: u32 = 60_000;
 const SLEEP_TIMER: usize = 3;
 const SLEEP_CHECK_MS: u32 = 60_000;
+const BACKGROUND_SLEEP_TIMER: usize = 4;
 const BUSY_REPORT_EVERY: u32 = 10;
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 800;
@@ -86,6 +89,7 @@ pub(crate) struct Shared {
     login_prompted: Cell<bool>,
     sleep: RefCell<Sleep<TabCommand>>,
     sleep_blocker: Cell<Option<&'static str>>,
+    background_sleep_generation: Cell<Option<u64>>,
     calls: RefCell<CallTally>,
     busy_checks: Cell<u32>,
 }
@@ -168,6 +172,7 @@ fn run(
         login_prompted: Cell::new(false),
         sleep: RefCell::new(Sleep::default()),
         sleep_blocker: Cell::new(None),
+        background_sleep_generation: Cell::new(None),
         calls: RefCell::new(CallTally::default()),
         busy_checks: Cell::new(0),
     });
@@ -524,6 +529,7 @@ fn on_source_changed(shared: &Shared, app: App, url: String) {
             SourceAction::Hide => {
                 let _ = KillTimer(Some(window), LOGIN_TIMER);
                 let _ = ShowWindow(window, SW_HIDE);
+                sync_login_visible(shared);
             }
             SourceAction::Keep => {}
         }
@@ -552,9 +558,20 @@ fn drain(shared: &Rc<Shared>) {
     while let Ok(request) = shared.requests.try_recv() {
         match request {
             UiRequest::Call { app, command } => call(shared, app, command),
-            UiRequest::Subscribe { app, sink } => shared.subscribers.borrow_mut().add(app, sink),
-            UiRequest::Wake { app } => wake(shared, app),
-            UiRequest::Hold { app, held } => hold(shared, app, held),
+            UiRequest::Subscribe { app, sink } => {
+                cancel_background_sleep(shared);
+                shared.subscribers.borrow_mut().add(app, sink);
+            }
+            UiRequest::Wake { app } => {
+                cancel_background_sleep(shared);
+                wake(shared, app);
+            }
+            UiRequest::Hold { app, held } => {
+                if held {
+                    cancel_background_sleep(shared);
+                }
+                hold(shared, app, held);
+            }
             UiRequest::Retry => {
                 if !shared.state.borrow().ready
                     && !shared.waking.get()
@@ -564,11 +581,16 @@ fn drain(shared: &Rc<Shared>) {
                 }
             }
             UiRequest::ShowLogin { force } => show_login(shared, force),
+            UiRequest::ShowLoginForTenant { tenant_id } => {
+                show_login_for_tenant(shared, &tenant_id);
+            }
+            UiRequest::HideLogin => hide_login(shared),
             UiRequest::LoginSettled => {
                 shared.login_prompted.set(false);
                 settle_login_windows(shared);
             }
             UiRequest::OpenDialog { id, spec, events } => {
+                cancel_background_sleep(shared);
                 wake_views(shared, None);
                 host_dialog::open(shared, id, spec, events)
             }
@@ -583,11 +605,26 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
         "{app} {}",
         call_label(&command.method, &command.params)
     ));
-    wake_views(shared, None);
+    let is_bg_token = app == App::Teams && command.reason == CallReason::BackgroundTokenLookup;
+    if is_bg_token {
+        wake_views_for_background_token(shared);
+    } else {
+        cancel_background_sleep(shared);
+        wake_views(shared, None);
+    }
     let Some(mut command) = shared.sleep.borrow_mut().admit(app, command) else {
         return;
     };
+    if is_bg_token {
+        shared.sleep.borrow_mut().note_background_call_started();
+    }
     let Some(webview) = webview_of(shared, app) else {
+        if is_bg_token {
+            shared
+                .sleep
+                .borrow_mut()
+                .note_background_call_finished(false, Instant::now());
+        }
         return command.respond(Err(Error::Cdp("webview is restarting".into())));
     };
     let parameters_json = command.params.to_string();
@@ -613,8 +650,17 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
                         &json,
                     ))),
                 };
+                let succeeded = result.as_ref().is_ok_and(found_token);
                 if let Some(shared) = self::shared() {
                     shared.park_gate.borrow_mut().command_finished(app);
+                    if is_bg_token
+                        && let Some(generation) = shared
+                            .sleep
+                            .borrow_mut()
+                            .note_background_call_finished(succeeded, Instant::now())
+                    {
+                        arm_background_sleep(&shared, generation, BACKGROUND_SLEEP_AFTER);
+                    }
                 }
                 command.respond(result);
             }
@@ -632,6 +678,12 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
             "",
         );
         shared.park_gate.borrow_mut().command_finished(app);
+        if is_bg_token {
+            shared
+                .sleep
+                .borrow_mut()
+                .note_background_call_finished(false, Instant::now());
+        }
         command.respond(Err(Error::Cdp(reason)));
     }
 }
@@ -744,6 +796,35 @@ fn show_login(shared: &Rc<Shared>, force: bool) {
     shared.login_prompted.set(true);
 }
 
+fn show_login_for_tenant(shared: &Rc<Shared>, tenant_id: &str) {
+    let Some(&app) = shared.config.apps.first() else {
+        return;
+    };
+    let prior_url = current_url(shared, app);
+    let Some(target_url) = crate::sign_in::guest_tenant_start_url(app, &prior_url, tenant_id)
+    else {
+        return;
+    };
+    if shared.sleep.borrow().asleep() || webview_of(shared, app).is_none() {
+        wake_views(shared, Some(app));
+    }
+    if let Some(webview) = webview_of(shared, app)
+        && unsafe { webview.Navigate(&HSTRING::from(target_url)) }.is_ok()
+    {
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .note_navigation_started(Instant::now());
+    }
+    if !shared.windows.contains_key(&app) {
+        return;
+    }
+    show_prompt(shared, app, true);
+    shared.login_prompted.set(true);
+}
+
 fn prompt_login(shared: &Shared, app: App) {
     show_prompt(shared, app, false);
 }
@@ -766,6 +847,33 @@ fn show_prompt(shared: &Shared, app: App, force: bool) {
 
 fn window_visible(window: HWND) -> bool {
     unsafe { IsWindowVisible(window) }.as_bool()
+}
+
+fn sync_login_visible(shared: &Shared) {
+    let visible = shared
+        .windows
+        .values()
+        .any(|&window| window_visible(window));
+    shared.state.send_modify(|state| {
+        state.login_visible = visible;
+    });
+}
+
+fn hide_login(shared: &Shared) {
+    shared.login_prompted.set(false);
+    for (&app, &window) in &shared.windows {
+        unsafe {
+            let _ = KillTimer(Some(window), LOGIN_TIMER);
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .on_hide();
+    }
+    sync_login_visible(shared);
 }
 
 /// After the session is online again: drop a pending login-URL show, hide app windows, and
@@ -798,6 +906,7 @@ fn settle_login_windows(shared: &Shared) {
             }
         }
     }
+    sync_login_visible(shared);
 }
 
 fn show(shared: &Shared, app: App) {
@@ -817,6 +926,7 @@ fn show(shared: &Shared, app: App) {
         }
         fit(window, &view.controller);
     }
+    sync_login_visible(shared);
 }
 
 fn restart(shared: &Rc<Shared>) {
@@ -827,6 +937,7 @@ fn restart(shared: &Rc<Shared>) {
         state.failure = None;
         state.urls.clear();
         state.sign_in_pending.clear();
+        state.login_visible = false;
     });
     for &window in shared.windows.values() {
         unsafe {
@@ -857,11 +968,10 @@ fn restart(shared: &Rc<Shared>) {
     shared.restarting.set(false);
 }
 
-/// All apps parked and unused for a while: the web views close so the browser processes exit.
-fn maybe_sleep(shared: &Rc<Shared>) {
+fn current_activity(shared: &Shared) -> Activity {
     let apps = shared.config.apps;
     let urls: Vec<String> = apps.iter().map(|&app| current_url(shared, app)).collect();
-    let activity = Activity {
+    Activity {
         restarting: shared.restarting.get(),
         all_parked: apps
             .iter()
@@ -885,18 +995,10 @@ fn maybe_sleep(shared: &Rc<Shared>) {
             .any(|&app| shared.park_gate.borrow().in_flight(app) > 0),
         dialogs_open: !shared.dialogs.borrow().is_empty(),
         subscribed: shared.subscribers.borrow_mut().has_live(),
-    };
-    if !shared.sleep.borrow().quiet(Instant::now()) {
-        let checks = shared.busy_checks.get() + 1;
-        shared.busy_checks.set(checks % BUSY_REPORT_EVERY);
-        if checks == BUSY_REPORT_EVERY && !shared.sleep.borrow().asleep() {
-            let summary = shared.calls.borrow_mut().summary();
-            (shared.config.log)(&format!(
-                "webview: busy, calls in the last {BUSY_REPORT_EVERY} min: {summary}"
-            ));
-        }
-        return;
     }
+}
+
+fn close_views_for_sleep(shared: &Rc<Shared>, activity: Activity) {
     shared.busy_checks.set(0);
     let blocked = blocker(activity);
     if blocked != shared.sleep_blocker.replace(blocked)
@@ -907,6 +1009,7 @@ fn maybe_sleep(shared: &Rc<Shared>) {
     if blocked.is_some() {
         return;
     }
+    shared.background_sleep_generation.set(None);
     shared.sleep.borrow_mut().fall_asleep();
     (shared.config.log)("webview: asleep");
     for &window in shared.windows.values() {
@@ -935,11 +1038,95 @@ fn maybe_sleep(shared: &Rc<Shared>) {
     *shared.environment.borrow_mut() = None;
 }
 
+fn arm_background_sleep(shared: &Shared, generation: u64, wait: Duration) {
+    shared.background_sleep_generation.set(Some(generation));
+    if let Some(&primary) = shared.config.apps.first()
+        && let Some(&window) = shared.windows.get(&primary)
+    {
+        unsafe {
+            SetTimer(
+                Some(window),
+                BACKGROUND_SLEEP_TIMER,
+                (wait.as_millis() as u32).max(1),
+                None,
+            );
+        }
+    }
+}
+
+fn cancel_background_sleep(shared: &Shared) {
+    shared.sleep.borrow_mut().cancel_background_sleep();
+    shared.background_sleep_generation.set(None);
+    if let Some(&primary) = shared.config.apps.first()
+        && let Some(&window) = shared.windows.get(&primary)
+    {
+        unsafe {
+            let _ = KillTimer(Some(window), BACKGROUND_SLEEP_TIMER);
+        }
+    }
+}
+
+fn maybe_background_sleep(shared: &Rc<Shared>) {
+    let Some(generation) = shared.background_sleep_generation.take() else {
+        return;
+    };
+    // A timer message of an earlier wait can still be queued when a newer one is armed.
+    let wait = shared
+        .sleep
+        .borrow()
+        .background_sleep_wait(generation, Instant::now());
+    if let Some(wait) = wait {
+        return arm_background_sleep(shared, generation, wait);
+    }
+    if !shared
+        .sleep
+        .borrow()
+        .background_sleep_ready(generation, Instant::now())
+    {
+        return;
+    }
+    let activity = current_activity(shared);
+    close_views_for_sleep(shared, activity);
+}
+
+/// All apps parked and unused for a while: the web views close so the browser processes exit.
+fn maybe_sleep(shared: &Rc<Shared>) {
+    let activity = current_activity(shared);
+    if !shared.sleep.borrow().quiet(Instant::now()) {
+        let checks = shared.busy_checks.get() + 1;
+        shared.busy_checks.set(checks % BUSY_REPORT_EVERY);
+        if checks == BUSY_REPORT_EVERY && !shared.sleep.borrow().asleep() {
+            let summary = shared.calls.borrow_mut().summary();
+            (shared.config.log)(&format!(
+                "webview: busy, calls in the last {BUSY_REPORT_EVERY} min: {summary}"
+            ));
+        }
+        return;
+    }
+    close_views_for_sleep(shared, activity);
+}
+
+/// Brings the web views back at the park page for an isolated background token lookup.
+fn wake_views_for_background_token(shared: &Rc<Shared>) {
+    if !shared
+        .sleep
+        .borrow_mut()
+        .wake_for_background_token(shared.config.apps)
+    {
+        return;
+    }
+    create_woken_views(shared, None);
+}
+
 /// Brings the web views back at the park page, or `full` at the running app when it was asked to reload.
 fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
     if !shared.sleep.borrow_mut().wake(shared.config.apps) {
         return;
     }
+    create_woken_views(shared, full);
+}
+
+fn create_woken_views(shared: &Rc<Shared>, full: Option<App>) {
     (shared.config.log)(&match full {
         Some(app) => format!("webview: awake, {app} reloads"),
         None => "webview: awake".to_owned(),
@@ -1032,6 +1219,12 @@ extern "system" fn window_procedure(
             }
         }
         WM_TIMER if wparam.0 == SLEEP_TIMER => maybe_sleep(&shared),
+        WM_TIMER if wparam.0 == BACKGROUND_SLEEP_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), BACKGROUND_SLEEP_TIMER);
+            }
+            maybe_background_sleep(&shared);
+        }
         WM_TIMER if wparam.0 == PARK_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(window), PARK_TIMER);
@@ -1055,9 +1248,12 @@ extern "system" fn window_procedure(
                 }
             }
         }
-        WM_CLOSE => unsafe {
-            let _ = ShowWindow(window, SW_HIDE);
-        },
+        WM_CLOSE => {
+            unsafe {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+            sync_login_visible(&shared);
+        }
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     LRESULT(0)

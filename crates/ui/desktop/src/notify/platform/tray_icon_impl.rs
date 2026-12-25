@@ -1,17 +1,18 @@
 //! Menu-bar / system-tray icon via `tray-icon` (Windows and macOS).
 
+use std::cell::Cell;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Mutex, OnceLock};
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use super::{TrayCommand, TrayPresence};
+use super::tray_dot::{presence_dot, with_dot};
+use super::{TrayCommand, TrayPresence, TrayPresenceKind};
 use crate::notify::tray_status;
 use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZE: u32 = 32;
-const TRAY_DOT_RADIUS: f32 = 6.;
 
 const ID_OPEN: &str = "open";
 const ID_NOTIFICATIONS: &str = "notifications";
@@ -28,8 +29,9 @@ pub struct Tray {
     reset: MenuItem,
     notifications: MenuItem,
     quit: MenuItem,
-    plain: Icon,
-    with_dot: Icon,
+    /// The app icon before the presence dot goes on.
+    base: image::RgbaImage,
+    presence: Cell<TrayPresenceKind>,
 }
 
 enum TrayEvent {
@@ -96,7 +98,7 @@ fn tray_menu_label(key: &str) -> String {
 impl Tray {
     /// Clicks on the icon wake `waker`'s loop, which then polls them.
     pub fn new(presence: TrayPresence, icon_png: &[u8], waker: Waker) -> Option<Self> {
-        let (plain, with_dot) = tray_icons(icon_png)?;
+        let base = tray_base(icon_png)?;
         *waker_slot() = Some(waker);
         let open = MenuItem::with_id(ID_OPEN, tray_menu_label("tray.open"), true, None);
         let status_items: Vec<CheckMenuItem> = tray_status::STATUS_CHOICES
@@ -161,7 +163,7 @@ impl Tray {
         ])
         .ok()?;
         let icon = TrayIconBuilder::new()
-            .with_icon(plain.clone())
+            .with_icon(icon_with_presence(&base, presence.kind)?)
             .with_tooltip(app_base::app_name())
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
@@ -177,8 +179,8 @@ impl Tray {
             reset,
             notifications,
             quit,
-            plain,
-            with_dot,
+            base,
+            presence: Cell::new(presence.kind),
         })
     }
 
@@ -242,14 +244,18 @@ impl Tray {
         commands
     }
 
-    pub fn set_app_icon(&mut self, icon_png: &[u8], mention: bool) {
-        let Some((plain, with_dot)) = tray_icons(icon_png) else {
+    pub fn set_app_icon(&mut self, icon_png: &[u8]) {
+        let Some(base) = tray_base(icon_png) else {
             return;
         };
-        self.plain = plain;
-        self.with_dot = with_dot;
-        let icon = if mention { &self.with_dot } else { &self.plain };
-        let _ = self.icon.set_icon(Some(icon.clone()));
+        self.base = base;
+        self.draw_icon();
+    }
+
+    fn draw_icon(&self) {
+        if let Some(icon) = icon_with_presence(&self.base, self.presence.get()) {
+            let _ = self.icon.set_icon(Some(icon));
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -278,37 +284,26 @@ impl Tray {
         for item in &self.duration_items {
             let _ = item.set_enabled(duration_enabled);
         }
-        let icon = if presence.mention {
-            &self.with_dot
-        } else {
-            &self.plain
-        };
-        let _ = self.icon.set_icon(Some(icon.clone()));
+        if self.presence.replace(presence.kind) != presence.kind {
+            self.draw_icon();
+        }
     }
 }
 
-fn tray_icons(icon_png: &[u8]) -> Option<(Icon, Icon)> {
+fn tray_base(icon_png: &[u8]) -> Option<image::RgbaImage> {
     let decoded = image::load_from_memory(icon_png).ok()?;
-    let resized = decoded
-        .resize_exact(
-            TRAY_ICON_SIZE,
-            TRAY_ICON_SIZE,
-            image::imageops::FilterType::Lanczos3,
-        )
-        .to_rgba8();
-    let plain = resized.clone().into_raw();
-    let mut dotted = resized;
-    let size = TRAY_ICON_SIZE as f32;
-    let center = (size - TRAY_DOT_RADIUS - 1., size - TRAY_DOT_RADIUS - 1.);
-    for (column, row, pixel) in dotted.enumerate_pixels_mut() {
-        let distance =
-            ((column as f32 - center.0).powi(2) + (row as f32 - center.1).powi(2)).sqrt();
-        if distance <= TRAY_DOT_RADIUS {
-            *pixel = image::Rgba([0xef, 0x44, 0x44, 0xff]);
-        }
-    }
-    Some((
-        Icon::from_rgba(plain, TRAY_ICON_SIZE, TRAY_ICON_SIZE).ok()?,
-        Icon::from_rgba(dotted.into_raw(), TRAY_ICON_SIZE, TRAY_ICON_SIZE).ok()?,
-    ))
+    let filter = image::imageops::FilterType::Lanczos3;
+    Some(
+        decoded
+            .resize_exact(TRAY_ICON_SIZE, TRAY_ICON_SIZE, filter)
+            .to_rgba8(),
+    )
+}
+
+fn icon_with_presence(base: &image::RgbaImage, presence: TrayPresenceKind) -> Option<Icon> {
+    let icon = match presence_dot(presence) {
+        Some(color) => with_dot(base, color),
+        None => base.clone(),
+    };
+    Icon::from_rgba(icon.into_raw(), TRAY_ICON_SIZE, TRAY_ICON_SIZE).ok()
 }

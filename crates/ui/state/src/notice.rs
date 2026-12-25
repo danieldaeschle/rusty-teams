@@ -1,6 +1,8 @@
 pub mod errors;
 
+use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -9,6 +11,45 @@ use crate::app_state::AppState;
 
 const NOTICE_DURATION: Duration = Duration::from_secs(6);
 const MAX_REASON_CHARS: usize = 140;
+/// A whole error can be a page of HTML from a proxy.
+const MAX_COPIED_CHARS: usize = 4000;
+const KEPT_ERRORS: usize = 16;
+
+/// Short texts of the last errors with the whole ones. Through the app an error goes as its short
+/// text, often inside a sentence, so the whole one is found again by it.
+static LAST_ERRORS: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
+
+fn keep_error(short: &str, whole: &str) {
+    if short.trim().is_empty() {
+        return;
+    }
+    let mut errors = LAST_ERRORS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    errors.retain(|(known, _)| known != short);
+    errors.push_front((
+        short.to_owned(),
+        whole.chars().take(MAX_COPIED_CHARS).collect(),
+    ));
+    errors.truncate(KEPT_ERRORS);
+}
+
+/// What "Copy" on a failed notice puts on the clipboard: the notice and the whole error. `None` for
+/// a notice that reports no error.
+pub fn error_details(notice: &str) -> Option<String> {
+    let errors = LAST_ERRORS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_, whole) = errors
+        .iter()
+        .filter(|(short, _)| notice.contains(short.as_str()))
+        .max_by_key(|(short, _)| short.len())?;
+    Some(if notice.contains(whole.as_str()) {
+        notice.to_owned()
+    } else {
+        format!("{notice}\n{whole}")
+    })
+}
 
 type NoticeCallback = Rc<dyn Fn(&mut AppState, &mut Context<AppState>)>;
 
@@ -37,11 +78,14 @@ pub struct Notice {
 /// The error text for a toast or a status line: typed errors of the crates without i18n are
 /// described in the UI language, anything else uses its `Display` text.
 pub fn short_error<E: std::fmt::Display + 'static>(error: &E) -> String {
-    errors::describe_known(error)
-        .unwrap_or_else(|| error.to_string())
+    let whole = error.to_string();
+    let short: String = errors::describe_known(error)
+        .unwrap_or_else(|| whole.clone())
         .chars()
         .take(MAX_REASON_CHARS)
-        .collect()
+        .collect();
+    keep_error(&short, &whole);
+    short
 }
 
 pub fn truncated(text: &str, limit: usize) -> String {
@@ -97,7 +141,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{short_error, truncated};
+    use super::{error_details, short_error, truncated};
 
     #[test]
     fn short_titles_pass_through() {
@@ -108,6 +152,20 @@ mod tests {
     fn long_titles_are_cut_at_the_limit() {
         let title = "x".repeat(60);
         assert_eq!(truncated(&title, 40), format!("{}...", "x".repeat(40)));
+    }
+
+    #[test]
+    fn the_whole_error_is_found_again_by_the_sentence_it_is_in() {
+        let whole = format!("HTTP 404 for conversation 17: {}", "z".repeat(300));
+        let notice = format!("Could not refresh: {}", short_error(&whole));
+        assert!(!notice.contains(&whole));
+        let copied = error_details(&notice).unwrap();
+        assert!(copied.starts_with(&notice) && copied.ends_with(&whole));
+
+        let short = short_error(&"HTTP 412 for conversation 18".to_owned());
+        let notice = format!("Could not send: {short}");
+        assert_eq!(error_details(&notice), Some(notice));
+        assert_eq!(error_details("Link copied"), None);
     }
 
     #[test]

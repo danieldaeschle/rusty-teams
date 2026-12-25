@@ -12,9 +12,23 @@ pub trait BrowserControl: Send + Sync {
     /// Shows the Microsoft sign-in window. `force` may open it again after the user closed it.
     fn open_login_window(&self, force: bool);
 
+    /// Opens the sign-in window for a refused guest organization (`?tenantId=<tenant_id>`).
+    fn request_guest_sign_in(&self, _tenant_id: &str) -> bool {
+        false
+    }
+
+    /// Lets `retry` go off after each sign-in in the window, so the app connects at once and not
+    /// at its next try. Default no-op: Linux and macOS do that in the managed browser host.
+    fn reconnect_after_sign_in(&self, _retry: std::sync::Arc<tokio::sync::Notify>) {}
+
     /// The session is online again, so the next automatic sign-in prompt may show the window.
     /// Default no-op: Linux and macOS track that in the managed browser host.
     fn login_settled(&self) {}
+
+    /// Same as [`BrowserControl::login_settled`], scoped to the recovering org (`None` = home).
+    fn login_settled_for(&self, _tenant_id: Option<&str>) {
+        self.login_settled();
+    }
 
     /// The app could not commit the automatic personal handoff; the browser watcher may
     /// offer it again after a later sign-in. Default no-op for hosts without a tab watcher.

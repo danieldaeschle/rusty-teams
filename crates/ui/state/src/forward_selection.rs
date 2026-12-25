@@ -143,6 +143,13 @@ impl AppState {
             self.raise_notice(app_base::ui_locale::tr("state.read_only.forward"), None, cx);
             return;
         }
+        if self
+            .message_record(conversation_id, message_id)
+            .is_some_and(|record| teams_core::images(&record).len() > FORWARD_IMAGE_LIMIT)
+        {
+            self.raise_notice(image_limit_reason(), None, cx);
+            return;
+        }
         self.forward_selection = Some(ForwardSelection::starting_with(conversation_id, message_id));
         cx.emit(AppEvent::ForwardSelection);
         cx.notify();
@@ -196,7 +203,15 @@ mod tests {
             "chat".to_owned(),
             None,
             chrono::Utc::now(),
-            &crate::scheduled_rows::scheduled_outgoing("<p>hello</p>"),
+            &crate::scheduled_rows::scheduled_outgoing(&teams_core::ScheduledDraft {
+                id: key.to_owned(),
+                client_message_id: key.to_owned(),
+                inner_thread_id: "chat".to_owned(),
+                send_at: chrono::Utc::now(),
+                html: "<p>hello</p>".to_owned(),
+                properties: serde_json::json!({}),
+                delivery_state: None,
+            }),
             Delivery::Delivered,
         )
     }
@@ -221,6 +236,37 @@ mod tests {
         assert_eq!(selection.message_ids(), ["m2"]);
         assert!(selection.toggle("m2"));
         assert!(selection.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_message_with_six_pictures_is_not_offered_to_forward(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| {
+            cx.new(|_| crate::app_state::AppState::new(store.clone(), Default::default()))
+        });
+        for (id, pictures) in [("five", 5), ("six", 6)] {
+            let message = store::MessageRecord {
+                conversation_id: "chat".into(),
+                message_id: id.into(),
+                body_html: (0..pictures)
+                    .map(|n| format!("<img src=\"https://example.invalid/{n}.png\">"))
+                    .collect(),
+                ..Default::default()
+            };
+            store.upsert_messages(&[message]).unwrap();
+        }
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.request_forward("chat", "five", cx);
+                assert!(state.take_forward_request().is_some() && state.notice.is_none());
+                state.request_forward("chat", "six", cx);
+                assert!(state.take_forward_request().is_none());
+                assert_eq!(state.notice.take().unwrap().text, image_limit_reason());
+                state.start_forward_selection("chat", "six", cx);
+                assert!(state.forward_selection.is_none() && state.notice.is_some());
+            })
+        });
     }
 
     #[test]

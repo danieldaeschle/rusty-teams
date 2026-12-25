@@ -155,12 +155,14 @@ impl MentionCandidate {
 pub(crate) struct MentionCache {
     teams: Lookup<Vec<Tag>>,
     channels: Lookup<Roster>,
+    team_apps: Lookup<Vec<ChatApp>>,
 }
 
 #[derive(Default, Clone)]
 struct ChannelSources {
     tags: Vec<Tag>,
     roster: Option<Arc<Roster>>,
+    apps: Vec<ChatApp>,
     complete: bool,
 }
 
@@ -249,6 +251,10 @@ impl DirectoryCache {
     }
 }
 
+fn graph_tag_id(tenant_id: &str, team_id: &str, tag_id: &str) -> String {
+    STANDARD.encode(format!("{tenant_id}##{team_id}##{tag_id}"))
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Directory search, answers are cached in memory for five minutes per query.
     pub async fn search_people(&self, query: &str) -> Result<Vec<User>> {
@@ -287,7 +293,7 @@ impl<R: Remote> SyncEngine<R> {
                 Ok(cards
                     .into_iter()
                     .map(|card| Tag {
-                        id: STANDARD.encode(format!("{tenant}##{team_id}##{}", card.tag_id)),
+                        id: graph_tag_id(&tenant, team_id, &card.tag_id),
                         display_name: card.tag_name,
                         member_count: card.member_count,
                     })
@@ -331,9 +337,10 @@ impl<R: Remote> SyncEngine<R> {
             let deadline = Instant::now() + Duration::from_secs(3);
             let tags = self.team_tags(team_id);
             let roster = self.cached_channel_roster(team_id, conversation_id);
-            tokio::pin!(tags, roster);
-            let (mut have_tags, mut have_roster) = (false, false);
-            while !have_tags || !have_roster {
+            let apps = self.team_bots(team_id);
+            tokio::pin!(tags, roster, apps);
+            let (mut have_tags, mut have_roster, mut have_apps) = (false, false, false);
+            while !have_tags || !have_roster || !have_apps {
                 tokio::select! {
                     biased;
                     result = &mut tags, if !have_tags => {
@@ -343,6 +350,10 @@ impl<R: Remote> SyncEngine<R> {
                     result = &mut roster, if !have_roster => {
                         sources.roster = result;
                         have_roster = true;
+                    }
+                    result = &mut apps, if !have_apps => {
+                        sources.apps = result;
+                        have_apps = true;
                     }
                     _ = tokio::time::sleep_until(deadline), if preview.is_some() => {
                         let rows = self.channel_candidates(team_id, conversation_id, &query, &my_user_id, limit, sources.clone()).await?;
@@ -476,9 +487,29 @@ impl<R: Remote> SyncEngine<R> {
         if let Ok(Some(record)) = self.store.channel(channel) {
             let _ = tokio::join!(
                 self.team_tags(&record.team_id),
-                self.cached_channel_roster(&record.team_id, channel)
+                self.cached_channel_roster(&record.team_id, channel),
+                self.team_bots(&record.team_id)
             );
         }
+    }
+
+    /// The team's apps with a bot, or none when they cannot be read.
+    async fn team_bots(&self, team: &str) -> Vec<ChatApp> {
+        let apps = lookup(&self.mention_cache.team_apps, team, async {
+            let thread = self
+                .store
+                .verified_team_thread_id(team)?
+                .ok_or(Error::Unsupported("apps of an unknown team"))?;
+            let mut apps = self.remote.team_apps(&thread).await?;
+            apps.retain(|app| !app.bot_ids.is_empty());
+            Ok((apps, MENTION_CACHE_TTL))
+        });
+        apps.await
+            .ok()
+            .flatten()
+            .as_deref()
+            .cloned()
+            .unwrap_or_default()
     }
 
     async fn cached_channel_roster(&self, team: &str, channel: &str) -> Option<Arc<Roster>> {
@@ -559,16 +590,19 @@ impl<R: Remote> SyncEngine<R> {
         ChannelSources {
             tags,
             roster,
+            apps,
             complete,
         }: ChannelSources,
     ) -> Result<Vec<MentionCandidate>> {
-        let mut bots = Vec::new();
+        let mut bots: Vec<_> = apps.iter().filter_map(bot_candidate).collect();
         let mut bot_ids = HashSet::new();
         let mut recent = Vec::new();
         for person in self.local_people(channel)? {
             if !is_bot_id(&person.user_id) {
                 recent.push(MentionCandidate::Person(person));
-            } else if bot_ids.insert(person.user_id.clone()) {
+            } else if bot_ids.insert(person.user_id.clone())
+                && !apps.iter().any(|app| app.has_bot(&person.user_id))
+            {
                 bots.push(MentionCandidate::Bot {
                     bot_id: bot_guid(&person.user_id).to_owned(),
                     app_id: String::new(),
@@ -796,6 +830,33 @@ impl<R: Remote> SyncEngine<R> {
                     if let Some(tag) = crate::teams_quote::chatsvc_tag_id(tag_id) {
                         *tag_id = tag;
                     }
+                }
+                _ => {}
+            }
+        }
+        Ok(mentions)
+    }
+
+    /// The way back: a scheduled post that is sent at once goes to Graph.
+    pub async fn with_graph_ids(
+        &self,
+        conversation_id: &str,
+        mentions: &[MentionInput],
+    ) -> Result<Vec<MentionInput>> {
+        let mut mentions = mentions.to_vec();
+        let Some(channel) = self.store.channel(conversation_id)? else {
+            return Ok(mentions);
+        };
+        for mention in &mut mentions {
+            match &mut mention.target {
+                MentionTarget::Team { team_id } if team_id.starts_with("19:") => {
+                    *team_id = channel.team_id.clone();
+                }
+                MentionTarget::Tag { tag_id }
+                    if crate::teams_quote::chatsvc_tag_id(tag_id).is_none() =>
+                {
+                    let tenant = self.my_tenant_id().await?;
+                    *tag_id = graph_tag_id(&tenant, &channel.team_id, tag_id);
                 }
                 _ => {}
             }

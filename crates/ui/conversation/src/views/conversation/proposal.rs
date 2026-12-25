@@ -8,6 +8,7 @@ use mcp::{MessageAction, Outcome, ReactionOutcome};
 use teams_core::MentionInput;
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
+use crate::active_locale::localized_input;
 use crate::agent_api::{self, ProposalEntry};
 use crate::agent_direct::files_refusal;
 use crate::i18n::tr;
@@ -218,9 +219,10 @@ impl ConversationView {
             return;
         };
         let agent = agent_api::agent_label(entry.proposal.agent.as_deref());
-        let placeholder =
-            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)]);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let placeholder = move || {
+            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)])
+        };
+        let input = localized_input(placeholder, window, cx);
         input.update(cx, |state, cx| state.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_feedback_event);
         self.feedback = Some(Feedback {
@@ -388,10 +390,11 @@ impl ConversationView {
         let composer = if self.in_feed()
             && let Some(root) = &root
         {
-            if self.reply_root.as_ref() != Some(root) && self.reply_drafts.contains_key(root) {
+            if self.has_kept_reply(root) {
                 return Err(tr("proposal.composer_busy"));
             }
-            self.reply_composer.as_ref()
+            self.reply_composer()
+                .filter(|_| self.reply_root() == Some(root))
         } else {
             Some(&self.composer)
         };
@@ -475,13 +478,18 @@ impl ConversationView {
             self.open_new_post(window, cx);
             self.restore_subject(subject, window, cx);
         }
-        let composer = match self.reply_composer.clone() {
+        let composer = match self.reply_composer().cloned() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
+        let quoted = reply_to
+            .and_then(|message_id| self.reply_target(message_id, cx))
+            .map(|(_, preview)| preview);
         composer.update(cx, |composer, cx| {
-            if reply_to.is_none() {
-                composer.set_reply(None, cx);
+            // A proposal answers its own message only.
+            composer.retain_replies(|_| false, cx);
+            if let Some(quoted) = quoted {
+                composer.add_reply(quoted, cx);
             }
             // A revision is dismissed once loaded: keep it unless everything fits.
             if !composer.has_room_for_proposal(pictures.len() + files.len(), cx) {
@@ -762,7 +770,7 @@ mod tests {
                     draft: Draft::plain(""),
                     subject: None,
                     mentions: Vec::new(),
-                    reply: None,
+                    replies: Vec::new(),
                     edit: None,
                     images: Vec::new(),
                     files: Vec::new(),

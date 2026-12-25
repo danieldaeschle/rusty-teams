@@ -1,4 +1,5 @@
 mod app;
+mod approval;
 mod error;
 mod events;
 mod forget_sign_in;
@@ -24,8 +25,9 @@ pub use app::{
     App, MCAS_SUFFIX, RETIRED_HOSTS, Target, find_app_tab, has_login_tab, is_login_url,
     is_mcas_url, is_provider_url, unproxied_host,
 };
+pub use approval::ApprovalTransport;
 pub use error::{Error, Result, text_asks_for_sign_in, text_network_failed, text_sign_in_pending};
-pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
+pub use events::{CallReason, TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use forget_sign_in::{AfterForget, forget_sign_in_script};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;
@@ -45,5 +47,5 @@ pub use session::{
 };
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
-pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, Transport};
+pub use transport::{BoxFuture, CdpTransport, Diagnosis, ExpectedUser, OpenedTab, Transport};
 pub use user_realm::{RealmKind, classify_realm_json};

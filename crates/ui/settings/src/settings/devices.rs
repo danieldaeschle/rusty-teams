@@ -1,8 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{
-    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, DEFAULT_CAMERA_LABEL, list_cameras,
-};
+use calling::camera::{CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
 use gpui_kit::component::{h_flex, v_flex};
@@ -11,6 +9,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::call::CameraPreview;
+use crate::call::device_name::device_name;
 use crate::call::second_ringer::{SecondRinger, ringer_from_entry};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -77,7 +76,7 @@ fn label_of(entries: &[DeviceEntry], choice: &DeviceChoice, fallback: &str) -> S
     entries
         .iter()
         .find(|entry| &entry.choice == choice)
-        .map_or_else(|| fallback.to_owned(), |entry| entry.label.clone())
+        .map_or_else(|| fallback.to_owned(), device_name)
 }
 
 pub struct DevicesView {
@@ -118,8 +117,9 @@ impl DevicesView {
             loop {
                 cx.background_executor().timer(FPS_TICK).await;
                 let ticked = this.update(cx, |view, cx| {
-                    view.preview.tick(Instant::now());
-                    cx.notify();
+                    if !view.preview_blocked && view.preview.tick(Instant::now()) {
+                        cx.notify();
+                    }
                 });
                 if ticked.is_err() {
                     break;
@@ -310,7 +310,7 @@ impl DevicesView {
                 .into_iter()
                 .map(|entry| {
                     let (app, choice) = (self.app.clone(), entry.choice.clone());
-                    Choice::new(entry.label, &entry.choice == current, move |cx| {
+                    Choice::new(device_name(&entry), &entry.choice == current, move |cx| {
                         let choice = choice.clone();
                         app.update(cx, |state, cx| {
                             if output {
@@ -474,17 +474,19 @@ impl DevicesView {
 
     fn camera_block(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
-        let camera_label = label_of(&self.cameras, &self.camera, DEFAULT_CAMERA_LABEL);
+        let camera_label = label_of(
+            &self.cameras,
+            &self.camera,
+            &tr("calls.prejoin.default_camera"),
+        );
         let camera_choices = self
             .cameras
             .iter()
             .map(|entry| {
                 let (view, choice) = (view.clone(), entry.choice.clone());
-                Choice::new(
-                    entry.label.clone(),
-                    entry.choice == self.camera,
-                    move |cx| view.update(cx, |view, cx| view.select_camera(choice.clone(), cx)),
-                )
+                Choice::new(device_name(entry), entry.choice == self.camera, move |cx| {
+                    view.update(cx, |view, cx| view.select_camera(choice.clone(), cx))
+                })
             })
             .collect();
         let state = self.app.read(cx);

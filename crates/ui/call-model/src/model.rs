@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use calling::{
     AttendeeLimits, CallCommand, CallState, CallUpdate, CameraDevice, CaptionEntry, CaptionState,
-    ContentShare, DeviceChoice, DeviceLists, EndKind, EndReason, HoldState, MeetingCapability,
-    MeetingRole, MeetingTarget, MicStatus, Progress, Reaction, Replacement, RosterEntry, ShareKind,
-    SharePicker, ShareSource, SpeakingDetector, StatsSample, VideoHub, VideoWant,
+    ContentShare, DEFAULT_TIMER_DURATION_MS, DeviceChoice, DeviceLists, EndKind, EndReason,
+    HoldState, MeetingCapability, MeetingRole, MeetingTarget, MeetingTimerState, MicStatus,
+    Progress, Reaction, Replacement, RosterEntry, ShareKind, SharePicker, ShareSource,
+    SpeakingDetector, StatsSample, VideoHub, VideoWant,
 };
 use teams_core::RecordingPolicy;
 use tokio::sync::mpsc::UnboundedSender;
@@ -17,6 +18,7 @@ use super::background::BackgroundPick;
 use super::bubbles::ChatBubble;
 use super::fullscreen::FullscreenState;
 use super::health::{HealthBanner, HealthState};
+use super::meeting_info::MeetingInfo;
 use super::options_dialog::OptionsDialog;
 use super::pictures::CallPictures;
 use super::push_to_talk::PushToTalk;
@@ -73,14 +75,26 @@ pub struct ActiveCall {
     pub transcript_open: bool,
     pub people_open: bool,
     pub people_scroll: gpui_kit::ScrollHandle,
+    pub meeting_info_open: bool,
+    pub meeting_info_scroll: gpui_kit::ScrollHandle,
+    pub explicit_join_url: Option<String>,
+    pub meeting_info: MeetingInfo,
+    pub join_info_copied_at: Option<Instant>,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
+    /// Room `(address, display_name)` selected on the pre-join screen to invite once connected.
+    pub pending_room: Option<(String, String)>,
     pub pending_move: Option<PendingMove>,
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
     pub push_to_talk: PushToTalk,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
+    pub timer_draft_ms: u64,
+    /// The time and its popover show while somebody sets the timer.
+    pub timer_setup_open: bool,
+    /// The timer seen counting down here: only then its end plays the chime.
+    pub timer_counting: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +102,7 @@ pub struct PendingMove {
     pub target: MeetingTarget,
     pub title: String,
     pub breakout: Option<BreakoutState>,
+    pub explicit_join_url: Option<String>,
 }
 
 pub struct ConsultCall {
@@ -169,13 +184,22 @@ impl ActiveCall {
             transcript_open: false,
             people_open: false,
             people_scroll: gpui_kit::ScrollHandle::new(),
+            meeting_info_open: false,
+            meeting_info_scroll: gpui_kit::ScrollHandle::new(),
+            explicit_join_url: None,
+            meeting_info: MeetingInfo::default(),
+            join_info_copied_at: None,
             options_dialog: None,
             meeting_target: None,
+            pending_room: None,
             pending_move: None,
             pending_leave: false,
             consult: None,
             push_to_talk: PushToTalk::default(),
             report: None,
+            timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
+            timer_setup_open: false,
+            timer_counting: None,
         }
     }
 
@@ -194,8 +218,8 @@ pub fn chat_thread<'a>(
     conversation_id: Option<&'a str>,
 ) -> Option<&'a str> {
     match kind {
-        CallKind::Meeting => meeting_chat.or(conversation_id),
-        CallKind::Test | CallKind::Direct | CallKind::Group => conversation_id,
+        CallKind::Meeting | CallKind::Group => meeting_chat.or(conversation_id),
+        CallKind::Test | CallKind::Direct => conversation_id,
     }
 }
 
@@ -300,6 +324,13 @@ pub struct ReactionChip {
     pub serial: u64,
 }
 
+/// The app of a window in the share menu.
+#[derive(Debug, Clone)]
+pub struct ListedApp {
+    pub name: String,
+    pub icon: Option<Arc<gpui_kit::RenderImage>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CallModel {
     pub title: String,
@@ -335,6 +366,10 @@ pub struct CallModel {
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
+    pub share_apps: Vec<(u64, ListedApp)>,
+    /// A click on a person while content is shared: the people fill the stage and the content is
+    /// small above them, until a click on it.
+    content_aside: bool,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
@@ -362,11 +397,14 @@ pub struct CallModel {
     pub hold: HoldState,
     pub health: HealthState,
     pub whiteboard: Option<ContentShare>,
+    pub meeting_timer: Option<MeetingTimerState>,
     pub breakout: Option<BreakoutState>,
     pub main_meeting: Option<MeetingTarget>,
     pub reactions: Vec<ReactionChip>,
     reaction_serial: u64,
     pub meeting_chat: Option<String>,
+    /// Channel post anchor `(thread_id, message_id)` reported by signaling (`activeModalities.groupChat`).
+    pub meeting_chat_post: Option<(String, String)>,
     pub view: ViewSettings,
     pub gallery_page: usize,
     rotation: VisibleRotation,
@@ -410,6 +448,8 @@ impl CallModel {
             local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
+            share_apps: Vec::new(),
+            content_aside: false,
             last_sample: None,
             share_sound: false,
             own_hand: None,
@@ -437,11 +477,13 @@ impl CallModel {
             hold: HoldState::Active,
             health: HealthState::default(),
             whiteboard: None,
+            meeting_timer: None,
             breakout: None,
             main_meeting: None,
             reactions: Vec::new(),
             reaction_serial: 0,
             meeting_chat: None,
+            meeting_chat_post: None,
             view: ViewSettings::default(),
             gallery_page: 0,
             rotation: VisibleRotation::default(),
@@ -550,7 +592,10 @@ impl CallModel {
             }
             CallUpdate::Lobby(lobby) => self.lobby = lobby,
             CallUpdate::OwnIdentity { mri } => self.own_mri = Some(mri),
-            CallUpdate::ScreenShare(sharer) => self.screen_sharer = sharer,
+            CallUpdate::ScreenShare(sharer) => {
+                self.screen_sharer = sharer;
+                self.content_aside &= self.has_content();
+            }
             CallUpdate::VideoReady | CallUpdate::VideoStopped(_) | CallUpdate::Notice(_) => {}
             CallUpdate::Camera(on) => self.camera_on = on,
             CallUpdate::Cameras(cameras) => self.cameras = cameras,
@@ -566,6 +611,16 @@ impl CallModel {
                     .retain(|(source, _)| sources.contains(source));
                 self.share_sources = sources;
             }
+            CallUpdate::ShareApps(apps) => {
+                self.share_apps = apps
+                    .into_iter()
+                    .map(|(window, app)| {
+                        let icon = app.icon.and_then(crate::pictures::render_image);
+                        let name = app.name;
+                        (window, ListedApp { name, icon })
+                    })
+                    .collect();
+            }
             CallUpdate::ShareThumbnail { source, picture } => {
                 if let Some(image) = crate::pictures::render_image((*picture).clone()) {
                     self.share_thumbnails.retain(|(known, _)| *known != source);
@@ -577,7 +632,40 @@ impl CallModel {
             CallUpdate::Reaction { mri, reaction } => {
                 self.note_reaction(mri, reaction, Instant::now())
             }
-            CallUpdate::MeetingChat(thread) => self.meeting_chat = Some(thread),
+            CallUpdate::InviteFailed(mris) => self
+                .tiles
+                .retain(|tile| tile.state != TileState::Invited || !mris.contains(&tile.mri)),
+            CallUpdate::MeetingChat(thread) => {
+                let trimmed = thread.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                if self
+                    .meeting_chat_post
+                    .as_ref()
+                    .is_some_and(|(post_thread, _)| post_thread != trimmed)
+                {
+                    self.meeting_chat_post = None;
+                }
+                self.meeting_chat = Some(trimmed.to_owned());
+            }
+            CallUpdate::MeetingChatPost {
+                thread_id,
+                message_id,
+            } => {
+                let thread_id = thread_id.trim();
+                let message_id = message_id.trim();
+                if !thread_id.is_empty()
+                    && !message_id.is_empty()
+                    && message_id != "0"
+                    && self
+                        .meeting_chat
+                        .as_deref()
+                        .is_none_or(|current| current == thread_id)
+                {
+                    self.meeting_chat_post = Some((thread_id.to_owned(), message_id.to_owned()));
+                }
+            }
             CallUpdate::Captions(state) => {
                 if state != CaptionState::On {
                     self.caption_lines.clear();
@@ -601,7 +689,13 @@ impl CallModel {
             }
             CallUpdate::Health(health) => self.health.apply(health),
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
-            CallUpdate::Whiteboard(share) => self.whiteboard = share,
+            CallUpdate::Whiteboard(share) => {
+                self.whiteboard = share;
+                self.content_aside &= self.has_content();
+            }
+            CallUpdate::MeetingTimer(timer) => {
+                self.meeting_timer = timer.is_active().then_some(timer);
+            }
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -811,6 +905,16 @@ impl CallModel {
         (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
             && self.is_live()
             && !self.lobby
+    }
+
+    pub fn can_use_meeting_timer(&self) -> bool {
+        self.kind == CallKind::Meeting && self.is_live() && !self.lobby
+    }
+
+    /// Organizers, co-organizers, and presenters can start, pause, reset, and cancel the timer.
+    pub fn can_edit_meeting_timer(&self) -> bool {
+        self.can_use_meeting_timer()
+            && (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
     }
 
     pub fn is_pinned(&self, mri: &str) -> bool {
@@ -1048,6 +1152,14 @@ impl CallModel {
         self.screen_sharer.is_some() || self.whiteboard.is_some()
     }
 
+    pub fn set_content_aside(&mut self, aside: bool) {
+        self.content_aside = aside && self.has_content();
+    }
+
+    pub fn content_is_aside(&self) -> bool {
+        self.content_aside && self.effective_layout() != CallLayout::Content
+    }
+
     pub fn effective_layout(&self) -> CallLayout {
         match self.view.layout {
             CallLayout::Content if self.has_content() => CallLayout::Content,
@@ -1116,7 +1228,7 @@ impl CallModel {
 
     fn rotation_capacity(&self, others: usize) -> usize {
         let cells = match self.effective_layout() {
-            _ if self.has_content() => return others,
+            _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
             CallLayout::Gallery | CallLayout::Content => {
                 return first_page_size(others, self.own_cells());
@@ -1443,6 +1555,14 @@ impl CallModel {
             .rev()
             .find(|(known, _)| known.id == source.id && known.kind == source.kind)
             .map(|(_, image)| image.clone())
+    }
+
+    /// The app of a listed window.
+    pub fn share_app(&self, window: u64) -> Option<&ListedApp> {
+        self.share_apps
+            .iter()
+            .find(|(known, _)| *known == window)
+            .map(|(_, app)| app)
     }
 
     pub fn windows(&self) -> Vec<&ShareSource> {
@@ -2368,7 +2488,53 @@ mod tests {
             chat_thread(CallKind::Group, None, Some("19:group")),
             Some("19:group")
         );
+        assert_eq!(
+            chat_thread(CallKind::Group, Some("19:meeting_x"), Some("19:channel")),
+            Some("19:meeting_x")
+        );
         assert_eq!(chat_thread(CallKind::Test, None, None), None);
+    }
+
+    #[test]
+    fn a_failed_invite_takes_the_calling_tile_away() {
+        let mut model = connected_model();
+        let before = model.tiles.len();
+        model.tiles.push(Tile::invited("8:orgid:room", "Aurora"));
+        model.tiles.push(Tile::invited("8:orgid:guest", "Gus"));
+        model.apply(CallUpdate::InviteFailed(vec!["8:orgid:room".into()]));
+        assert_eq!(model.tiles.len(), before + 1);
+        assert!(model.tiles.iter().all(|tile| tile.mri != "8:orgid:room"));
+    }
+
+    #[test]
+    fn meeting_chat_post_stays_paired_with_active_meeting_chat() {
+        let mut model = CallModel::incoming("Standup", "8:orgid:caller", "Cara");
+        model.kind = CallKind::Group;
+
+        // Post arriving before MeetingChat for the same thread is preserved.
+        model.apply(CallUpdate::MeetingChatPost {
+            thread_id: "19:channel@thread.tacv2".into(),
+            message_id: "1735100000000".into(),
+        });
+        model.apply(CallUpdate::MeetingChat("19:channel@thread.tacv2".into()));
+        assert_eq!(
+            model.meeting_chat_post,
+            Some(("19:channel@thread.tacv2".into(), "1735100000000".into()))
+        );
+
+        // Mismatched MeetingChatPost does not clobber the valid anchor.
+        model.apply(CallUpdate::MeetingChatPost {
+            thread_id: "19:other@thread.tacv2".into(),
+            message_id: "1735999999999".into(),
+        });
+        assert_eq!(
+            model.meeting_chat_post,
+            Some(("19:channel@thread.tacv2".into(), "1735100000000".into()))
+        );
+
+        // Switching to a separate meeting chat clears the old channel post anchor.
+        model.apply(CallUpdate::MeetingChat("19:meeting_sep@thread.v2".into()));
+        assert_eq!(model.meeting_chat_post, None);
     }
 
     #[test]
@@ -3207,5 +3373,43 @@ mod tests {
         consult.transfer = ConsultTransfer::Pending;
         assert!(!consult.ready_to_transfer(&model));
         assert_eq!(consult.banner_text(), "Transferring Chris to Ana...");
+    }
+
+    #[test]
+    fn meeting_timer_permissions_require_live_meeting_and_presenter_or_organizer() {
+        let mut meeting = CallModel::meeting("Standup", false);
+        assert!(!meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(meeting.can_use_meeting_timer());
+        // Unknown role (before roster arrives) cannot edit.
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.own_role = Some(MeetingRole::Attendee);
+        assert!(meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.own_role = Some(MeetingRole::Presenter);
+        assert!(meeting.can_edit_meeting_timer());
+
+        meeting.lobby = true;
+        assert!(!meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        let mut organizer = CallModel::meeting("Standup", true);
+        organizer.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(organizer.can_edit_meeting_timer());
+
+        let mut direct = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
+        direct.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!direct.can_use_meeting_timer());
+        assert!(!direct.can_edit_meeting_timer());
     }
 }

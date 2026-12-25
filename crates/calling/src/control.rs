@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::health::CallHealth;
 use crate::hold::HoldState;
 use crate::meeting_options::{MeetingOptions, OptionWrite};
+use crate::meeting_timer::{MeetingTimerAction, MeetingTimerState};
 use crate::mic_processing::MicSettings;
 use crate::mute::MuteCommand;
 use crate::organizer::{MeetingCapability, Modality};
@@ -129,6 +130,7 @@ pub enum CallCommand {
     OpenWhiteboard {
         title: String,
     },
+    MeetingTimer(MeetingTimerAction),
     Hangup,
     EndMeeting,
 }
@@ -186,6 +188,8 @@ pub enum CallUpdate {
     LocalShare(Option<ShareSource>),
     SharePicker(SharePicker),
     ShareSources(Vec<ShareSource>),
+    /// The apps of the listed windows, by window.
+    ShareApps(Vec<(u64, crate::share_app::ShareApp)>),
     ShareThumbnail {
         source: ShareSource,
         picture: Arc<VideoPicture>,
@@ -227,7 +231,15 @@ pub enum CallUpdate {
         outcome: std::result::Result<u16, String>,
     },
     MeetingChat(String),
+    /// Nobody was called: these people are not on their way.
+    InviteFailed(Vec<String>),
+    /// Channel post anchor paired with its conversation thread from `activeModalities.groupChat`.
+    MeetingChatPost {
+        thread_id: String,
+        message_id: String,
+    },
     MeetingTenant(String),
+    MeetingTimer(MeetingTimerState),
     Notice(String),
 }
 

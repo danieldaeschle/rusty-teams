@@ -28,6 +28,7 @@ use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
 use crate::views::image_memory::bounded;
+use crate::views::meeting_options_dialog::open_meeting_options;
 use crate::views::new_meeting_dialog::open_edit_meeting;
 use crate::window_corners::WindowCorners as _;
 use crate::{CalendarState, calendar};
@@ -888,6 +889,26 @@ impl EventPeek {
         )
     }
 
+    fn options_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.read(cx).mode.read_only {
+            return None;
+        }
+        let target = crate::call::schedule::options_target(&self.event)?;
+        let state = self.state.clone();
+        Some(
+            Button::new("calendar-peek-options")
+                .outline()
+                .label(tr("calls.options.title"))
+                .icon(IconName::Settings)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // First, because closing gives the focus back to the shell.
+                    this.close(cx);
+                    open_meeting_options(state.clone(), target.clone(), window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn join_chat_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let event = &self.event;
         let can_join = event.online && !event.cancelled && event.join_url.is_some();
@@ -971,6 +992,7 @@ impl EventPeek {
             .child(div().flex_1())
             .children(self.google_action_buttons())
             .children(self.edit_button(cx))
+            .children(self.options_button(cx))
             .children(self.join_chat_buttons(cx))
             .child(self.expand_button(cx))
             .child(
