@@ -98,6 +98,8 @@ pub(crate) struct Fake {
     pub(crate) chat_messages: Mutex<Vec<Message>>,
     pub(crate) lagging_message: Mutex<Option<(usize, Message)>>,
     pub(crate) channel_pages: Mutex<Vec<Vec<Message>>>,
+    /// How many items each newest page of a channel or chat was asked for.
+    pub(crate) newest_page_sizes: Mutex<Vec<usize>>,
     pub(crate) teams: Mutex<Vec<Team>>,
     /// `/me/joinedTeams` answers with this HTTP status, as Graph does for some guests (403).
     pub(crate) teams_status: Mutex<Option<u16>>,
@@ -484,6 +486,7 @@ impl Remote for Handle {
         top: usize,
     ) -> Result<RemotePage> {
         if older_link.is_none() {
+            self.newest_page_sizes.lock().unwrap().push(top);
             let gate = self.pause_newest_chat_fetch.lock().unwrap().take();
             if let Some((entered, release)) = gate {
                 entered.notify_one();
@@ -619,8 +622,9 @@ impl Remote for Handle {
         &self,
         _team_id: &str,
         _channel_id: &str,
-        _top: usize,
+        top: usize,
     ) -> Result<RemotePage> {
+        self.newest_page_sizes.lock().unwrap().push(top);
         let pages = self.channel_pages.lock().unwrap();
         page_of(
             pages[0].clone(),
