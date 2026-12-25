@@ -1793,7 +1793,11 @@ impl NotificationCenter {
         }
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
-        if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
+        let call_type = (self.home.read(cx).rings.ringing().next())
+            .map(|entry| entry.ring.call_type)
+            .unwrap_or_default();
+        let ringtone = ringtone_for(&self.settings, call_type, native_call, environment.busy());
+        if let Some(ringtone) = ringtone {
             let second_ringer = load_second_ringer(&self.home.read(cx).store);
             self.ring_tone = Some(sound_cache::start_ring(
                 ringtone.file_name(),
