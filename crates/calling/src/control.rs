@@ -524,6 +524,7 @@ impl CallControl {
 
     fn begin(&mut self, queued: Option<Queued>) -> Option<CallCommand> {
         let queued = queued?;
+        queued.hold.iter().for_each(Hold::begin);
         self.holds.extend(queued.hold);
         Some(queued.command)
     }
@@ -581,6 +582,7 @@ impl CallControl {
                 } else if queued.command == CallCommand::EndMeeting {
                     return Some(queued);
                 } else {
+                    queued.hold.iter().for_each(Hold::begin);
                     holds.extend(queued.hold);
                     return None;
                 }

@@ -37,6 +37,10 @@ struct Shared {
     /// What `muted` becomes once the mute commands on their way are done.
     expected_muted: bool,
     mutes_waiting: usize,
+    /// The call loop carries out a mute the app has heard of, and has not reported it yet.
+    repeats_mute: bool,
+    /// The app has heard of a mute that came before the call started.
+    told_early: bool,
     camera_offs_waiting: usize,
     camera: Option<FrameStop>,
     screen: Option<FrameStop>,
@@ -58,6 +62,13 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
+    /// The call loop starts to carry out the command.
+    pub(crate) fn begin(&self) {
+        if self.mute {
+            self.urgent.lock().repeats_mute = true;
+        }
+    }
+
     #[cfg(test)]
     fn silent(&self) -> bool {
         self.silence.is_some()
@@ -69,6 +80,7 @@ impl Drop for Hold {
         let mut shared = self.urgent.lock();
         if self.mute {
             shared.mutes_waiting -= 1;
+            shared.repeats_mute = false;
             if shared.mutes_waiting == 0 {
                 shared.expected_muted = shared.muted;
                 // The call loop may have refused, or an organizer changed it meanwhile.
@@ -110,6 +122,8 @@ impl Urgent {
                 shown_muted: false,
                 expected_muted: false,
                 mutes_waiting: 0,
+                repeats_mute: false,
+                told_early: false,
                 camera_offs_waiting: 0,
                 camera: None,
                 screen: None,
@@ -133,8 +147,11 @@ impl Urgent {
                 shared.muted = *muted;
                 if shared.mutes_waiting == 0 {
                     shared.expected_muted = *muted;
-                } else if shared.expected_muted != *muted || shared.shown_muted == *muted {
-                    // `take` has already told the app, which counts one report per mute.
+                } else if shared.expected_muted != *muted {
+                    return;
+                } else if shared.shown_muted == *muted && std::mem::take(&mut shared.repeats_mute) {
+                    // `take` has told the app, which counts one report per mute. A mute by the
+                    // organizer meanwhile is another one.
                     return;
                 }
                 shared.shown_muted = *muted;
@@ -205,6 +222,7 @@ impl Urgent {
                 if muted {
                     hold.silence = Some(MicrophoneSilence::start());
                     shared.shown_muted = true;
+                    shared.told_early = true;
                     let _ = self.updates.send(CallUpdate::Muted(true));
                 } else if joining && shared.shown_muted {
                     // The call loop gets to it only after the join, and until then a click has to
@@ -271,7 +289,7 @@ impl Urgent {
     pub(crate) fn show_expected_mute(&self) {
         let mut shared = self.lock();
         shared.shown_muted = shared.expected_muted;
-        if shared.shown_muted {
+        if shared.shown_muted && !shared.told_early {
             let _ = self.updates.send(CallUpdate::Muted(true));
         }
     }
@@ -415,6 +433,18 @@ mod tests {
     }
 
     #[test]
+    fn a_mute_before_the_call_starts_is_told_once() {
+        for starts_muted in [false, true] {
+            let (urgent, mut updates) = urgent();
+            urgent.start(starts_muted);
+            let _waiting = urgent.take(CallCommand::Mute(MuteCommand::Mute));
+            urgent.show_expected_mute();
+            assert!(matches!(updates.try_recv(), Ok(CallUpdate::Muted(true))));
+            assert!(updates.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn the_app_hears_once_of_every_mute() {
         let (urgent, mut updates) = urgent();
         urgent.report(CallUpdate::State(CallState::Connected {
@@ -432,9 +462,18 @@ mod tests {
         let mute = || CallCommand::Mute(MuteCommand::Mute);
         let (first, second) = (urgent.take(mute()), urgent.take(mute()));
         for waiting in [first, second] {
+            waiting.hold.as_ref().unwrap().begin();
             urgent.report(CallUpdate::Muted(true));
             drop(waiting);
         }
+        assert_eq!(heard(), [true, true]);
+
+        // The organizer mutes before the call loop gets to the mute of the user.
+        let waiting = urgent.take(mute());
+        urgent.report(CallUpdate::Muted(true));
+        waiting.hold.as_ref().unwrap().begin();
+        urgent.report(CallUpdate::Muted(true));
+        drop(waiting);
         assert_eq!(heard(), [true, true]);
 
         let unmute = urgent.take(CallCommand::Mute(MuteCommand::Unmute));
