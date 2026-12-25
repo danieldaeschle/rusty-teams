@@ -59,6 +59,7 @@ struct BulkDeletePlan {
     conversation: String,
     folder: DriveFolder,
     generation: u64,
+    org_epoch: usize,
     files: Vec<DriveEntry>,
     demo: bool,
     engine: Option<Weak<Engine>>,
@@ -1400,13 +1401,14 @@ impl ConversationView {
             return None;
         }
         let state = self.app.read(cx);
-        if !state.mode.demo && state.engine.is_none() {
+        if !state.shown || (!state.mode.demo && state.engine.is_none()) {
             return None;
         }
         Some(BulkDeletePlan {
             conversation: self.conversation_id()?,
             folder: self.shared.path.as_ref()?.current().clone(),
             generation,
+            org_epoch: state.org_visibility_epoch(),
             files: self.shared.selected_mutable_files(generation)?,
             demo: state.mode.demo,
             engine: state.engine.as_ref().map(Arc::downgrade),
@@ -1433,6 +1435,7 @@ impl ConversationView {
         let state = self.app.read(cx);
         !self.covered
             && state.shown
+            && state.org_visibility_epoch() == plan.org_epoch
             && self.conversation_id().as_deref() == Some(plan.conversation.as_str())
             && self.shared_active()
             && self.shared.scope == SharedScope::Library
@@ -1513,10 +1516,16 @@ impl ConversationView {
             self.show_notice(&tr("conversation.notice.not_connected"), cx);
             return;
         };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(plan.org_epoch, &cancelled)
+        }) {
+            self.show_notice(&tr("shared_tab.item_changed"), cx);
+            return;
+        }
         self.shared.generation += 1;
         let operation = self.shared.generation;
         self.shared.mutation_running = Some(operation);
-        let cancelled = Arc::new(AtomicBool::new(false));
         self.shared.bulk_delete_cancel = Some(BulkDeleteCancellation {
             flag: cancelled.clone(),
             engine: Arc::downgrade(&engine),
@@ -2217,6 +2226,20 @@ mod tests {
                     panic!("demo listing is not ready");
                 };
                 assert_eq!(after_cover, &original);
+                // Leaving and immediately returning to an org cannot revive a
+                // confirmation from its earlier foreground epoch, even without rendering.
+                let before_org_switch = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(view.bulk_delete_plan(view.shared.generation, cx).is_none());
+                assert!(!view.bulk_delete_context_matches(&before_org_switch, cx));
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                assert!(!view.bulk_delete_context_matches(&before_org_switch, cx));
+                view.start_bulk_delete(before_org_switch, cx);
+                let Listing::Ready(after_org_switch) = &view.shared.listing else {
+                    panic!("demo listing is not ready");
+                };
+                assert_eq!(after_org_switch, &original);
                 let valid = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
                 let deleted_ids: Vec<_> =
                     valid.files.iter().map(|entry| entry.id.clone()).collect();

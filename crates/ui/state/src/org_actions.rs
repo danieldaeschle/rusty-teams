@@ -1,3 +1,8 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use app_base::orgs::{Org, Orgs};
 use gpui_kit::Context;
 
@@ -179,6 +184,28 @@ impl AppState {
         self.raise_notice(text, None, cx);
     }
 
+    /// The foreground epoch changes each time this organization is left.
+    pub fn org_visibility_epoch(&self) -> usize {
+        self.times_left
+    }
+
+    /// Register a cooperative foreground operation only for its confirmed org epoch.
+    /// The state does not retain an operation after its last owner drops it.
+    pub fn register_org_leave_cancellation(
+        &mut self,
+        epoch: usize,
+        flag: &Arc<AtomicBool>,
+    ) -> bool {
+        if !self.shown || self.times_left != epoch {
+            flag.store(true, Ordering::Release);
+            return false;
+        }
+        self.org_leave_cancellations
+            .retain(|flag| flag.strong_count() != 0);
+        self.org_leave_cancellations.push(Arc::downgrade(flag));
+        true
+    }
+
     /// Marks this state as the one the window shows, and remembers its org for the next start.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
@@ -195,6 +222,13 @@ impl AppState {
             self.save_orgs(&self.orgs);
         } else {
             self.times_left += 1;
+            // Do this synchronously: the old shell may never render again, and
+            // a Graph preflight can finish before another view observes us.
+            for flag in self.org_leave_cancellations.drain(..) {
+                if let Some(flag) = flag.upgrade() {
+                    flag.store(true, Ordering::Release);
+                }
+            }
         }
     }
 
