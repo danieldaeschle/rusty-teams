@@ -17,7 +17,7 @@ use app_widgets::loaded_accounts::{
 use gpui_kit::*;
 use state::account_context::{AccountContext, TeamsContext};
 use state::presence_link;
-use state::sidebar_model::{channel_shown, channel_shows_unread};
+use state::sidebar_model::{channel_shown, channel_shows_unread, team_hoisted};
 
 use crate::Arguments;
 use crate::account_session::{self, AccountSession, SessionStop};
@@ -1151,12 +1151,13 @@ fn account_label(home: &AppState) -> Option<String> {
 }
 
 /// Channels with new messages in a sidebar's teams, beyond the chats: the channel rows the Teams
-/// list shows as unread, the hidden ones only while they hold personal @mentions.
+/// list shows as unread, in the teams the list shows — the hidden ones only while they are
+/// hoisted by a channel with personal @mentions.
 fn unread_channel_count(sidebar: &store::Sidebar) -> usize {
     sidebar
         .teams
         .iter()
-        .filter(|team| !team.hidden)
+        .filter(|team| !team.hidden || team_hoisted(team))
         .map(|team| {
             team.channels
                 .iter()
@@ -1553,8 +1554,34 @@ pub(crate) mod tests {
                 rows.iter().all(|row| row.unread > 0),
                 "the demo has chats with new messages"
             );
+            // Pinned to the demo data, so a derivation hardcoded to 0 would not pass.
+            assert!(
+                counts.iter().any(|(_, count)| count.teams > 0),
+                "the demo has unread channels"
+            );
             // Agents act on the first account only: every later account's count is a real 0.
             assert!(counts[1..].iter().all(|(_, count)| count.agents == 0));
+        });
+        let _control = start_call(&homes[0], cx);
+        cx.update(|cx| {
+            let counts = super::module_counts(cx);
+            assert_eq!(counts[0].1.calls, 1, "the account holds the call");
+            assert!(counts[1..].iter().all(|(_, count)| count.calls == 0));
+        });
+        // The count follows the call, like every derivation here: nothing is kept between calls.
+        cx.update(|cx| {
+            homes[0].update(cx, |state, cx| {
+                state.call = None;
+                cx.emit(AppEvent::Call);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(
+                super::module_counts(cx)
+                    .iter()
+                    .all(|(_, count)| count.calls == 0)
+            );
         });
     }
 
