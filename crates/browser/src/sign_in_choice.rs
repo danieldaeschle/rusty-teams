@@ -119,7 +119,21 @@ fn save_user_agent_to(path: &Path, value: Option<&str>) -> std::io::Result<()> {
             {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(path, agent.as_bytes())
+            let temp_path = path.with_file_name(format!(
+                ".{}.tmp",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(USER_AGENT_FILE)
+            ));
+            if let Err(error) = std::fs::write(&temp_path, agent.as_bytes()) {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+            if let Err(error) = std::fs::rename(&temp_path, path) {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+            Ok(())
         }
     }
 }
@@ -1074,6 +1088,15 @@ mod tests {
             load_user_agent_from(&path).as_deref(),
             Some("Mozilla/5.0 Test/2.0")
         );
+        // A failed temp-file write leaves the previously saved value intact.
+        let temp_path = path.with_file_name(format!(".{USER_AGENT_FILE}.tmp"));
+        std::fs::create_dir(&temp_path).unwrap();
+        assert!(save_user_agent_to(&path, Some("Mozilla/5.0 Replaced/3.0")).is_err());
+        assert_eq!(
+            load_user_agent_from(&path).as_deref(),
+            Some("Mozilla/5.0 Test/2.0")
+        );
+        std::fs::remove_dir(&temp_path).unwrap();
         save_user_agent_to(&path, Some("   ")).unwrap();
         assert!(!path.exists());
         assert_eq!(load_user_agent_from(&path), None);

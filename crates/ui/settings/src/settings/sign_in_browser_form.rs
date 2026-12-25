@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,6 +20,73 @@ static AUTOMATIC: LazyLock<Option<String>> =
     LazyLock::new(|| browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone()));
 static LISTENS_ON_PORT: LazyLock<bool> =
     LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
+static PENDING_USER_AGENT_RESTART: Mutex<PendingRestart> = Mutex::new(PendingRestart::new());
+
+/// Tracks the User-Agent the running browser started with whenever a save could not restart the
+/// app, so closing and reopening Settings keeps prompting for a restart until the app restarts or
+/// the saved value matches the running browser again.
+struct PendingRestart {
+    running_value: Option<Option<String>>,
+}
+
+impl PendingRestart {
+    const fn new() -> Self {
+        PendingRestart {
+            running_value: None,
+        }
+    }
+
+    fn record_saved(&mut self, previous: &Option<String>, saved: &Option<String>) {
+        let running = self.running_value.get_or_insert_with(|| previous.clone());
+        if running == saved {
+            self.running_value = None;
+        }
+    }
+
+    fn needs_restart(&mut self, saved: &Option<String>) -> bool {
+        match &self.running_value {
+            Some(running) if running == saved => {
+                self.running_value = None;
+                false
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+}
+
+fn user_agent_needs_restart(saved: &Option<String>) -> bool {
+    PENDING_USER_AGENT_RESTART
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .needs_restart(saved)
+}
+
+fn record_user_agent_saved(previous: &Option<String>, saved: &Option<String>) {
+    PENDING_USER_AGENT_RESTART
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .record_saved(previous, saved);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static TEST_SAVED_USER_AGENT: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn load_saved_user_agent() -> Option<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(value) = TEST_SAVED_USER_AGENT.with(|cell| cell.borrow().clone()) {
+        return value;
+    }
+    browser::load_user_agent()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_thread_saved_user_agent(value: Option<Option<String>>) {
+    TEST_SAVED_USER_AGENT.with(|cell| *cell.borrow_mut() = value);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormError {
@@ -76,7 +143,8 @@ impl SignInBrowserForm {
             let text = path.to_string_lossy().into_owned();
             input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        let saved_user_agent = browser::load_user_agent();
+        let saved_user_agent = load_saved_user_agent();
+        let user_agent_needs_restart = user_agent_needs_restart(&saved_user_agent);
         let user_agent_input = localized_input(
             || tr("settings.general.sign_in_user_agent_placeholder"),
             window,
@@ -96,8 +164,8 @@ impl SignInBrowserForm {
             error: None,
             user_agent_input,
             saved_user_agent,
-            user_agent_error: None,
-            user_agent_needs_restart: false,
+            user_agent_error: user_agent_needs_restart.then_some(UserAgentFormError::Restart),
+            user_agent_needs_restart,
             saved: saved.clone(),
             saved_usable: saved.is_usable(),
             availability_generation: 0,
@@ -116,12 +184,17 @@ impl SignInBrowserForm {
     /// Checks whether the saved browser can still run, off the UI thread: on Flatpak the host
     /// checks are subprocesses, and the drive can be back or gone while Settings is open.
     pub(super) fn refresh_availability(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let new_ua = browser::load_user_agent();
+        let new_ua = load_saved_user_agent();
         if new_ua != self.saved_user_agent {
             let current = self.user_agent_input.read(cx).value().to_string();
             let untouched = current.trim() == self.saved_user_agent.as_deref().unwrap_or("");
             self.saved_user_agent = new_ua.clone();
-            self.user_agent_needs_restart = false;
+            self.user_agent_needs_restart = user_agent_needs_restart(&new_ua);
+            if !self.user_agent_needs_restart
+                && self.user_agent_error == Some(UserAgentFormError::Restart)
+            {
+                self.user_agent_error = None;
+            }
             if untouched {
                 let text = new_ua.unwrap_or_default();
                 self.user_agent_input
@@ -243,10 +316,17 @@ impl SignInBrowserForm {
     }
 
     fn apply_user_agent(&mut self, value: Option<String>, cx: &mut Context<Self>) {
+        let previous = self.saved_user_agent.clone();
         match browser::save_user_agent(value.as_deref()) {
             Ok(()) => {
-                self.saved_user_agent = value;
-                self.user_agent_needs_restart = true;
+                record_user_agent_saved(&previous, &value);
+                self.saved_user_agent = value.clone();
+                self.user_agent_needs_restart = user_agent_needs_restart(&value);
+                if !self.user_agent_needs_restart {
+                    self.user_agent_error = None;
+                    cx.notify();
+                    return;
+                }
                 if let Err(error) = restart_app(cx) {
                     record_restart_failure("sign-in user agent", &error);
                     self.user_agent_error = Some(UserAgentFormError::Restart);
@@ -413,34 +493,54 @@ impl Render for SignInBrowserForm {
                 tr("settings.general.sign_in_user_agent_detail"),
                 h_flex()
                     .w_full()
+                    .flex_wrap()
                     .gap(px(8.))
                     .items_center()
+                    .debug_selector(|| "settings/general/user-agent-row".into())
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(160.))
+                            .max_w_full()
+                            .debug_selector(|| "settings/general/user-agent-input".into())
                             .child(Input::new(&self.user_agent_input)),
                     )
                     .child(
-                        text_button(
-                            "settings-sign-in-user-agent-save",
-                            tr("settings.general.sign_in_user_agent_save"),
-                        )
-                        .on_click(move |_, window, cx| {
-                            save_ua.update(cx, |form, cx| form.submit_user_agent(window, cx));
-                        }),
-                    )
-                    .when(has_saved_ua, |row| {
-                        row.child(
-                            text_button(
-                                "settings-sign-in-user-agent-reset",
-                                tr("settings.general.sign_in_user_agent_reset"),
+                        h_flex()
+                            .flex_shrink_0()
+                            .max_w_full()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .items_center()
+                            .debug_selector(|| "settings/general/user-agent-actions".into())
+                            .child(
+                                text_button(
+                                    "settings-sign-in-user-agent-save",
+                                    tr("settings.general.sign_in_user_agent_save"),
+                                )
+                                .debug_selector(|| "settings/general/user-agent-save".into())
+                                .on_click(move |_, window, cx| {
+                                    save_ua
+                                        .update(cx, |form, cx| form.submit_user_agent(window, cx));
+                                }),
                             )
-                            .on_click(move |_, window, cx| {
-                                reset_ua.update(cx, |form, cx| form.reset_user_agent(window, cx));
+                            .when(has_saved_ua, |row| {
+                                row.child(
+                                    text_button(
+                                        "settings-sign-in-user-agent-reset",
+                                        tr("settings.general.sign_in_user_agent_reset"),
+                                    )
+                                    .debug_selector(|| "settings/general/user-agent-reset".into())
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            reset_ua.update(cx, |form, cx| {
+                                                form.reset_user_agent(window, cx)
+                                            });
+                                        },
+                                    ),
+                                )
                             }),
-                        )
-                    }),
+                    ),
             ))
             .when_some(self.user_agent_error, |view, error| {
                 view.child(user_agent_error_line(error))
@@ -532,5 +632,42 @@ pub(super) fn restart_app(cx: &mut App) -> Result<(), std::io::Error> {
             Ok(())
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PendingRestart;
+
+    #[test]
+    fn pending_restart_tracks_running_value_until_reverted() {
+        let running = Some("Mozilla/5.0 Running/1.0".to_owned());
+        let first = Some("Mozilla/5.0 First/2.0".to_owned());
+        let second = Some("Mozilla/5.0 Second/3.0".to_owned());
+
+        let mut pending = PendingRestart::new();
+        assert!(!pending.needs_restart(&running));
+
+        // Saving a different value requires a restart even after reopening Settings.
+        pending.record_saved(&running, &first);
+        assert!(pending.needs_restart(&first));
+
+        // Saving the same value again retries the restart instead of clearing the flag.
+        pending.record_saved(&first, &first);
+        assert!(pending.needs_restart(&first));
+
+        // Saving another value keeps tracking the original running User-Agent.
+        pending.record_saved(&first, &second);
+        assert!(pending.needs_restart(&second));
+
+        // Reverting back to the running value clears the pending restart state.
+        pending.record_saved(&second, &running);
+        assert!(!pending.needs_restart(&running));
+
+        // Starting from default (None) and resetting back to default also clears it.
+        pending.record_saved(&None, &first);
+        assert!(pending.needs_restart(&first));
+        assert!(!pending.needs_restart(&None));
+        assert!(!pending.needs_restart(&first));
     }
 }

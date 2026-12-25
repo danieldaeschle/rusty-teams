@@ -279,7 +279,10 @@ fn strip_firefox_user_agent_pref(profile: &Path) -> std::io::Result<()> {
     }
     if changed {
         let temp_path = profile.join("prefs.js.tmp");
-        std::fs::write(&temp_path, filtered)?;
+        if let Err(error) = std::fs::write(&temp_path, filtered) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
         if let Err(error) = std::fs::rename(&temp_path, &prefs_path) {
             let _ = std::fs::remove_file(&temp_path);
             return Err(error);
@@ -311,10 +314,8 @@ fn write_firefox_prefs(profile: &str, custom_user_agent: Option<&str>) -> std::i
             .ok()
             .flatten()
     });
-    if valid_override.is_none()
-        && let Err(error) = strip_firefox_user_agent_pref(profile_path)
-    {
-        log::warn!("could not clear Firefox user agent override from prefs.js: {error}");
+    if valid_override.is_none() {
+        strip_firefox_user_agent_pref(profile_path)?;
     }
     std::fs::write(
         profile_path.join("user.js"),
@@ -1363,6 +1364,25 @@ mod tests {
             )
         );
         assert!(!profile.join("prefs.js.tmp").exists());
+    }
+
+    #[test]
+    fn firefox_prefs_abort_when_clearing_stale_override_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("prefs.js"),
+            "user_pref(\"general.useragent.override\", \"OldUA/1.0\");\n",
+        )
+        .unwrap();
+        std::fs::write(profile.join("user.js"), "keep").unwrap();
+        std::fs::create_dir(profile.join("prefs.js.tmp")).unwrap();
+        assert!(write_firefox_prefs(profile.to_str().unwrap(), None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            "keep"
+        );
     }
 
     #[test]
