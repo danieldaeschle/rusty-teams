@@ -151,6 +151,7 @@ fn chat_bubbles(
     state: &AppState,
     call: &ActiveCall,
     now: Instant,
+    stage_width: f32,
     bottom: f32,
 ) -> Option<AnyElement> {
     if call.chat_open || !call.model.view.chat_bubbles {
@@ -161,6 +162,7 @@ fn chat_bubbles(
         return None;
     }
     let shown = crate::call::BUBBLE_SHOWN;
+    let width = (stage_width - 2. * OVERLAY_INSET).clamp(0., BUBBLE_WIDTH);
     Some(
         v_flex()
             .absolute()
@@ -173,7 +175,7 @@ fn chat_bubbles(
                 let id = SharedString::from(format!("call-bubble-{}", bubble.id));
                 h_flex()
                     .id(id.clone())
-                    .max_w(px(BUBBLE_WIDTH))
+                    .max_w(px(width))
                     .pl(px(6.))
                     .pr(px(14.))
                     .py(px(6.))
@@ -731,7 +733,7 @@ pub(super) fn stage_region(
                 .filter(|_| shows_people)
                 .into_iter()
                 .chain(show_me_pill(app, model, OVERLAY_INSET).filter(|_| shows_people))
-                .chain(chat_bubbles(app, state, call, now, bubbles_bottom))
+                .chain(chat_bubbles(app, state, call, now, stage.0, bubbles_bottom))
                 .chain(fullscreen_hint(call, now, OVERLAY_INSET)),
         )
         .into_any_element()

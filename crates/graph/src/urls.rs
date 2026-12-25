@@ -194,6 +194,13 @@ pub fn folder_children(drive_id: &str, folder_id: &str) -> String {
     )
 }
 
+pub fn folder_children_with_colors(drive_id: &str, folder_id: &str) -> String {
+    format!(
+        "{}&$expand=listItem($expand=fields($select=_ColorHex))",
+        folder_children(drive_id, folder_id),
+    )
+}
+
 pub fn folder_create(drive_id: &str, folder_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/children",

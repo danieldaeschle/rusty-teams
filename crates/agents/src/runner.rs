@@ -41,12 +41,7 @@ pub struct RunOutcome {
 }
 
 fn command_for(invocation: &Invocation) -> Command {
-    let program = crate::catalog::resolve_program(&invocation.program)
-        .unwrap_or_else(|| PathBuf::from(&invocation.program));
-    let mut command = Command::new(program);
-    command
-        .args(&invocation.args)
-        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
+    let mut command = Command::from(user_command(invocation));
     if let Some(cwd) = &invocation.cwd {
         if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
             .iter()
@@ -59,6 +54,21 @@ fn command_for(invocation: &Invocation) -> Command {
         }
         command.current_dir(cwd);
     }
+    command.kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command
+}
+
+/// The program of `invocation` as the user's shell would find and start it, without the
+/// environment changes the app makes for itself.
+pub fn user_command(invocation: &Invocation) -> std::process::Command {
+    let program = crate::catalog::resolve_program(&invocation.program)
+        .unwrap_or_else(|| PathBuf::from(&invocation.program));
+    let mut command = std::process::Command::new(program);
+    command
+        .args(&invocation.args)
+        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
     prepend_user_bin(&mut command);
     // The graphics drivers the app leaves out for itself (`app_base::linux_gpu`).
     #[cfg(target_os = "linux")]
@@ -77,13 +87,10 @@ fn command_for(invocation: &Invocation) -> Command {
         }
         command.env_remove(OWN_FONT_FILE);
     }
-    command.kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
     command
 }
 
-fn prepend_user_bin(command: &mut Command) {
+fn prepend_user_bin(command: &mut std::process::Command) {
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return;
     };
@@ -100,13 +107,24 @@ fn prepend_user_bin(command: &mut Command) {
     }
 }
 
-#[cfg(windows)]
-fn taskkill_tree(process_id: u32) -> Invocation {
+/// Ends the agent and what it started. Off Windows the agent leads its own process group.
+fn kill_tree(process_id: u32) -> Invocation {
+    let (program, args) = if cfg!(windows) {
+        (
+            "taskkill",
+            vec![
+                "/PID".into(),
+                process_id.to_string(),
+                "/T".into(),
+                "/F".into(),
+            ],
+        )
+    } else {
+        ("sh", vec!["-c".into(), format!("kill -9 -- -{process_id}")])
+    };
     Invocation {
-        program: "taskkill".to_string(),
-        args: ["/PID", &process_id.to_string(), "/T", "/F"]
-            .map(String::from)
-            .to_vec(),
+        program: program.to_string(),
+        args,
         cwd: None,
         stdin: None,
         env: Vec::new(),
@@ -171,6 +189,8 @@ async fn run_plan(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -242,9 +262,8 @@ async fn run_plan(
         tokio::select! {
             stop_result = &mut stop, if stop_armed => {
                 if stop_result.is_ok() {
-                    #[cfg(windows)]
                     if let Some(process_id) = child.id() {
-                        run_stop_invocation(&taskkill_tree(process_id)).await;
+                        run_stop_invocation(&kill_tree(process_id)).await;
                     }
                     let _ = child.kill().await;
                     if let Some(stop_invocation) = &plan.stop {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
@@ -16,10 +17,11 @@ use chatsvc::{
     ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
     HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState, PresenceLookup,
-    PresenceService, PresenceStatus, Receipts, RecordingPolicy, SavedMessage, ScheduledDraft,
-    ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
-    TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
+    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
+    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
+    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
+    WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -66,6 +68,9 @@ pub trait Remote {
     async fn chats_page(&self, top: usize) -> Result<ChatsPage>;
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
+    async fn chat_copy_blocked(&self, _chat_id: &str) -> Result<bool> {
+        Ok(false)
+    }
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
@@ -258,8 +263,30 @@ pub trait Remote {
         Err(Error::Unsupported("a folder listing"))
     }
 
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        self.list_children(folder).await
+    }
+
     async fn drive_entry_by_url(&self, _web_url: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("a folder by its address"))
+    }
+
+    async fn change_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _name: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing a library item"))
+    }
+
+    async fn delete_library_file_guarded(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Err(Error::Unsupported("deleting library files"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -415,6 +442,20 @@ pub trait Remote {
 
     async fn list_saved(&self) -> Result<Vec<SavedMessage>> {
         Err(Error::Unsupported("saved messages"))
+    }
+
+    async fn write_message_reminder(
+        &self,
+        _conversation_id: &str,
+        _root_id: &str,
+        _message_id: &str,
+        _change: ReminderChange,
+    ) -> Result<()> {
+        Err(Error::Unsupported("message reminders"))
+    }
+
+    async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        Err(Error::Unsupported("message reminders"))
     }
 
     async fn set_post_followed(
@@ -640,6 +681,14 @@ pub trait Remote {
         Err(Error::Unsupported("app bar pinned apps"))
     }
 
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        self.app_bar_pinned().await
+    }
+
+    async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
+        Err(Error::Unsupported("app bar pinned apps"))
+    }
+
     async fn save_chat_setting(&self, _change: ChatSettingChange) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
     }
@@ -707,6 +756,7 @@ pub trait Remote {
         &self,
         _inner_thread_id: &str,
         _html: &str,
+        _properties: &serde_json::Value,
         _send_at: DateTime<Utc>,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -737,6 +787,7 @@ pub trait Remote {
         &self,
         _draft: &ScheduledDraft,
         _html: &str,
+        _properties: &serde_json::Value,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
         Err(Error::Unsupported("schedule send"))
@@ -762,6 +813,11 @@ impl Remote for Graph {
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
         NativeChats::new(self.session()).chat(chat_id).await
+    }
+
+    async fn chat_copy_blocked(&self, chat_id: &str) -> Result<bool> {
+        let chat = chatsvc::aggregator_chat(self.session(), chat_id).await?;
+        Ok(chatsvc::copy_blocked(&chat))
     }
 
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {
@@ -1258,8 +1314,30 @@ impl Remote for Graph {
         Ok(Graph::list_children(self, folder).await?)
     }
 
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        Ok(Graph::list_library_children(self, folder).await?)
+    }
+
     async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
         Ok(Graph::drive_entry_by_url(self, web_url).await?)
+    }
+
+    async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<()> {
+        Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn delete_library_file_guarded(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
@@ -1466,6 +1544,24 @@ impl Remote for Graph {
 
     async fn list_saved(&self) -> Result<Vec<SavedMessage>> {
         Ok(Messages::new(self.session()).list_saved().await?)
+    }
+
+    async fn write_message_reminder(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        message_id: &str,
+        change: ReminderChange,
+    ) -> Result<()> {
+        Ok(Messages::new(self.session())
+            .write_message_reminder(conversation_id, root_id, message_id, change)
+            .await?)
+    }
+
+    async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        Ok(Messages::new(self.session())
+            .list_message_reminders()
+            .await?)
     }
 
     async fn set_post_followed(
@@ -1741,6 +1837,18 @@ impl Remote for Graph {
         Ok(AppBarClient::new(self.session()).pinned_apps().await?)
     }
 
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session())
+            .pinned_apps_strict()
+            .await?)
+    }
+
+    async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {
+        Ok(AppBarClient::new(self.session())
+            .save_pinned_apps(apps)
+            .await?)
+    }
+
     async fn save_chat_setting(&self, change: ChatSettingChange) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session())
             .write(change)
@@ -1833,11 +1941,12 @@ impl Remote for Graph {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .create(inner_thread_id, html, send_at, display_name)
+            .create(inner_thread_id, html, properties, send_at, display_name)
             .await?)
     }
 
@@ -1876,10 +1985,11 @@ impl Remote for Graph {
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &serde_json::Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .update(draft, html, display_name)
+            .update(draft, html, properties, display_name)
             .await?)
     }
 

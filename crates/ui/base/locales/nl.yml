@@ -203,6 +203,15 @@ settings:
     sign_in_browser: Browser voor de Teams-sessie
     sign_in_browser_detail: Teams draait in een eigen profiel van deze browser, verborgen na het aanmelden. Automatisch gebruikt je standaardbrowser als die op Chromium of Firefox is gebaseerd. Wijzigen start de app opnieuw.
     sign_in_browser_automatic: Automatisch
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Optionele aangepaste User-Agent voor de sessiebrowser. Laat leeg om de standaard te gebruiken. Wijzigen herstart de app."
+    sign_in_user_agent_placeholder: "Standaard (automatisch)"
+    sign_in_user_agent_save: "Opslaan"
+    sign_in_user_agent_reset: "Herstellen"
+    sign_in_user_agent_invalid: "De User-Agent mag alleen afdrukbare ASCII-tekens bevatten."
+    sign_in_user_agent_too_long: "De User-Agent mag maximaal 512 tekens lang zijn."
+    sign_in_user_agent_save_failed: "Kan de User-Agent niet opslaan."
+    sign_in_user_agent_restart_failed: "Kan de app niet opnieuw starten om de nieuwe User-Agent te gebruiken."
     external_browser: Koppelingen en Google-aanmelding openen met
     external_browser_detail: Wijzigt de browser van de Teams-sessie niet.
     external_browser_system: Systeemstandaard
@@ -344,7 +353,7 @@ sign_out:
   in_call: "Je bent nog in een gesprek. Als je je afmeldt, wordt het gesprek beëindigd."
   other_account: "Als je je aanmeldt als %{typed}, wordt %{signed_in} eerst afgemeld op dit apparaat."
   demo: "Afmelden is niet beschikbaar in de demomodus."
-  custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database of --endpoint."
+  custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database, --endpoint of --chrome-approval."
   incomplete: "Afmelden is niet voltooid. Start de app opnieuw om het nog eens te proberen."
   given_up: "Afmelden is niet voltooid. Meld je opnieuw af om te verwijderen wat er nog over is."
 quit:
@@ -353,6 +362,8 @@ quit:
   always_ask: Altijd vragen voordat je afsluit
   hang_up_and_quit: Ophangen en afsluiten
 tray:
+  up_next: "Hierna"
+  now: "Nu"
   back_to_meeting: Terug naar vergadering
   open: Openen
   quit: Afsluiten
@@ -632,6 +643,10 @@ calls:
     series_no_end: "Vindt %{pattern} plaats van %{start} tot %{end}, vanaf %{date}"
     series_all_day_until: "Vindt %{pattern} plaats, vanaf %{date} tot %{until}"
     series_all_day_no_end: "Vindt %{pattern} plaats, vanaf %{date}"
+    print: "Afdrukken"
+    print_all_people: "Alle deelnemers weergeven"
+    print_more: "+%{count} meer"
+    print_failed: "De afdrukpagina kan niet worden geopend."
 calendar:
   peek:
     all_day: Hele dag
@@ -791,6 +806,7 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+    actions_moved: "De acties van de verwijderde agent gebruiken nu %{name}."
   toast:
     open_chat: Chat openen
     review: Bekijken
@@ -908,6 +924,14 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  edit: "Sneltoets bewerken"
+  press_keys: "Typ een aangepaste sneltoets"
+  not_set: "Niet ingesteld"
+  reserved: "Deze sneltoets is gereserveerd. Kies een andere."
+  needs_modifier: "Voeg een toets toe, zoals Ctrl of Alt."
+  in_use: "Al in gebruik voor: %{name}. Als je opslaat, wordt de sneltoets daar verwijderd."
+  reset: "Standaard herstellen"
+  reset_all: "Alles naar standaard herstellen"
   search: "Zoeken op actie of toetsen"
   empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
@@ -951,6 +975,34 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  bulk_delete_body: "De geselecteerde bestanden worden naar de prullenbak verplaatst. De bewerking stopt bij de eerste fout."
+  bulk_delete_result: "%{count} van %{total} geselecteerde bestanden verwijderd."
+  bulk_delete_cancelled: "Gestopt voordat een volgende verwijderaanvraag is verzonden."
+  bulk_retry_session: "De downloadsessie of de doelmap is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
+  bulk_download: "Downloaden (%{count})"
+  bulk_limit: "Selecteer maximaal %{count} bestanden per batch."
+  bulk_unavailable: "De geselecteerde bestanden kunnen niet veilig worden gedownload."
+  bulk_download_hint: "Geselecteerde bestanden opslaan zonder bestaande bestanden te vervangen. Opgeslagen of actieve downloads worden overgeslagen."
+  bulk_destination: "Kies een doelmap"
+  bulk_queued: "%{count} van %{total} geselecteerde bestanden in de wachtrij."
+  sort: "Sorteren"
+  sort_type: "Type"
+  filter_folder: "Deze map filteren"
+  filter_loaded: "Geladen gedeelde items filteren"
+  refresh: "Map vernieuwen"
+  sort_ascending: "Oplopend"
+  sort_descending: "Aflopend"
+  change_running: "Er loopt nog een andere wijziging, probeer het zo opnieuw"
+  rename: "Naam wijzigen"
+  delete_title: "‘%{name}’ verwijderen?"
+  delete_body: "Het item en de mapinhoud gaan naar de prullenbak."
+  change_failed: "De bibliotheekwijziging kon niet worden voltooid."
+  change_unconfirmed: "De bibliotheekwijziging kon niet worden bevestigd. Controleer de oorspronkelijke map en bij verwijdering de prullenbak voordat je het opnieuw probeert."
+  rename_hint: "Enter om de naam te wijzigen, Esc om te annuleren"
+  item_changed: "Het item is gewijzigd of kan niet veilig worden gewijzigd. Vernieuw de map."
+  item_locked: "Het item is vergrendeld. Sluit het of probeer het later opnieuw."
+  permission_denied: "Je hebt geen machtiging om dit item te wijzigen."
+  name_conflict: "De naam is al in gebruik of de wijziging conflicteert met een andere bewerking."
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

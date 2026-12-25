@@ -7,7 +7,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{
+    Icon, Selectable as _, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{
@@ -27,7 +29,9 @@ use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::section_icon::section_icon_picture;
-use super::shortcuts::{COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label};
+use super::shortcuts::{
+    COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label, with_current_keys,
+};
 use super::widgets::{
     count_badge, icon, menu_hint_row, menu_icon, page_header, page_header_with_note, symbol,
     unread_marker,
@@ -78,10 +82,11 @@ const SECTION_ICON_SIZE: f32 = 20.;
 const QUICK_VIEWS_SECTION_ID: &str = "quick-views";
 const QUICK_ROW_HEIGHT: f32 = 32.;
 const QUICK_ICON_SIZE: f32 = 18.;
-const QUICK_VIEWS: [(QuickView, &str); 3] = [
+const QUICK_VIEWS: [(QuickView, &str); 4] = [
     (QuickView::Mentions, "alternate_email"),
     (QuickView::Drafts, "edit_note"),
     (QuickView::Saved, "bookmark"),
+    (QuickView::Reminders, "alarm"),
 ];
 
 fn quick_view_button_id(view: QuickView) -> SharedString {
@@ -366,6 +371,18 @@ fn lists_channels(tab: SidebarTab, state: &AppState) -> bool {
         SidebarTab::Chats => state.combined_chat_view(),
         _ => false,
     }
+}
+
+/// The filter button above a list. The same kind of button as its neighbours, so that they
+/// all react to the pointer alike.
+fn filter_button(id: &'static str, glyph: IconName, active: bool, label: String) -> Button {
+    Button::new(id)
+        .icon(Icon::new(glyph).when(active, |icon| icon.text_color(theme::accent_text())))
+        .ghost()
+        .size(px(NEW_CHAT_BUTTON_SIZE))
+        .rounded(px(8.))
+        .selected(active)
+        .accessibility_label(label)
 }
 
 fn list_menu_button(id: &'static str) -> Button {
@@ -731,6 +748,7 @@ impl SidebarView {
                     | AppEvent::LocalPreviews
                     | AppEvent::StoredDrafts
                     | AppEvent::Saved
+                    | AppEvent::Reminders
                     | AppEvent::Pins(_)
                     | AppEvent::Refresh
             ) || updates_section_icons(event, &state.read(cx).directory)
@@ -1075,7 +1093,11 @@ impl SidebarView {
             .when(active, |button| button.bg(theme::popup_hover()))
             .hover(|button| button.bg(theme::popup_hover()))
             .tooltip(|window, cx| {
-                Tooltip::new(tr_shortcut("sidebar.new_chat_shortcut")).build(window, cx)
+                Tooltip::new(with_current_keys(
+                    tr_shortcut("sidebar.new_chat_shortcut"),
+                    "New chat",
+                ))
+                .build(window, cx)
             })
             .child(icon(IconName::Pencil, 16., theme::text_soft()))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1298,6 +1320,8 @@ impl SidebarView {
         let open_view = state.quick_view;
         let views: Vec<_> = QUICK_VIEWS
             .into_iter()
+            // Teams lists Reminders only once there is one.
+            .filter(|(view, _)| *view != QuickView::Reminders || !state.reminders.is_empty())
             .filter(|(view, _)| {
                 let unread = *view == QuickView::Mentions && unread_mention;
                 let open = open_view == Some(*view);
@@ -1392,6 +1416,10 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let menu_state = self.state.clone();
+        let due = match view {
+            QuickView::Reminders => (self.state.read(cx).reminders).due_count(chrono::Utc::now()),
+            _ => 0,
+        };
         h_flex()
             .id(quick_view_button_id(view))
             .debug_selector(move || quick_view_selector(view))
@@ -1408,10 +1436,12 @@ impl SidebarView {
             .child(symbol(glyph, QUICK_ICON_SIZE, theme::text_soft()))
             .child(
                 div()
+                    .flex_1()
                     .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(view.title()),
             )
+            .when(due > 0, |row| row.child(count_badge(due as u32, false)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.state
                     .update(cx, |state, cx| state.open_quick_view(view, cx));
@@ -3129,7 +3159,12 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), QUICK_VIEWS.len());
-        for view in [QuickView::Mentions, QuickView::Drafts, QuickView::Saved] {
+        for view in [
+            QuickView::Mentions,
+            QuickView::Drafts,
+            QuickView::Saved,
+            QuickView::Reminders,
+        ] {
             assert!(ids.contains(&quick_view_button_id(view).to_string()));
             assert_eq!(quick_view_selector(view), format!("quick-view/{view:?}"));
         }

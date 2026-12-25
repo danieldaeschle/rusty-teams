@@ -158,7 +158,7 @@ impl Target {
             Target::Codex => &["codex"],
             Target::CopilotCli => &["copilot"],
             Target::VsCode => &["code"],
-            Target::Cursor => &["cursor"],
+            Target::Cursor => &["cursor", "cursor-agent"],
         }
     }
 

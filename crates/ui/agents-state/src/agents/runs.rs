@@ -882,7 +882,10 @@ impl AgentRuns {
     }
 
     fn open_and_cancel(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
-        open_run_session(run, &self.settings, cx);
+        if !open_run_session(run, &self.settings, cx) {
+            self.release(&run.session_id, cx);
+            return;
+        }
         let waiting = self.lanes.drain_waiting(&run.session_id);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
@@ -1465,6 +1468,8 @@ pub(super) mod tests {
             id: "fake".to_owned(),
             name: "Fake".to_owned(),
             command: command.to_owned(),
+            // Any program that is there on every system and ends at once.
+            open_session_command: "sort --version".to_owned(),
             ..AgentProfile::default()
         };
         let action = AgentAction {
@@ -1736,6 +1741,27 @@ pub(super) mod tests {
                     notice.current_step,
                     "Session opened in a terminal - send cancelled"
                 );
+            });
+        }
+
+        #[gpui_kit::test]
+        fn a_session_that_does_not_open_keeps_the_waiting_sends(cx: &mut TestAppContext) {
+            let (_, runs) = setup(cx, SESSION_COMMAND);
+            cx.update(|cx| {
+                runs.update(cx, |runs, _| {
+                    runs.settings.agents[0].open_session_command = "not-a-terminal".to_owned();
+                });
+            });
+            let (first, second, third, _) = send_chain(cx, &runs);
+            cx.update(|cx| runs.update(cx, |runs, cx| runs.stop_and_open_session(first, cx)));
+            for run_id in [first, second, third] {
+                wait_until_finished(cx, &runs, run_id);
+            }
+            cx.update(|cx| {
+                for run_id in [second, third] {
+                    let run = runs.read(cx).get(run_id).unwrap();
+                    assert_ne!(run.state, RunState::Stopped, "{}", run.current_step);
+                }
             });
         }
 

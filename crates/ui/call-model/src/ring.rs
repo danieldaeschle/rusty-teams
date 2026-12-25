@@ -159,9 +159,11 @@ mod tests {
                 display_name: "Cara".into(),
             },
             thread_id: Some("19:a_b@unq.gbl.spaces".into()),
+            message_id: None,
             video,
             is_group: false,
             subject: None,
+            call_type: Default::default(),
         }
     }
 

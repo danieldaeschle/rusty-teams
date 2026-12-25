@@ -29,3 +29,7 @@ Before it starts Firefox, the app adds a `trackingprotection` allow row that nev
 - The rows look like exceptions the user added by hand, so the app never removes them, and going back to an older app version keeps them. Removing them in Firefox's Manage Exceptions dialog undoes it.
 - The app writes the rows right before it starts Firefox on its profile. On Linux and macOS a Firefox still running there keeps the database locked: the app logs a warning and adds the rows at the next launch.
 - If the narrower skip list is confirmed to fix the renewal, it can replace this with one `user.js` line.
+
+## Update 2026-12-25: Chromium browsers
+
+Brave blocks the same frame ([#1533](https://github.com/danieldaeschle/rusty-teams/issues/1533)). Tested with Brave and Brave Origin 1.104.28 and a local server in place of both hosts: without an entry the frame gets no cookie, with it the frame gets it. Before the app starts a Chromium browser, it adds the entry "Sites allowed to use third-party cookies" would write to `Default/Preferences` of its own profile. The entry names the Microsoft sign-in site and the Teams page, so nothing else changes and Shields stays on. An entry already there stays as it is. On WSL the profile is a Windows path and gets no entry.

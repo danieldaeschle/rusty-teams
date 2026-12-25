@@ -469,6 +469,15 @@ impl RenderEnv {
                 .app
                 .read(cx)
                 .is_saved(&message.conversation_id, &message.key),
+            reminder: self
+                .app
+                .read(cx)
+                .reminder(&message.conversation_id, &message.key)
+                .map(|reminder| {
+                    let due = crate::reminders::due_label(reminder.remind_at, chrono::Local::now());
+                    crate::i18n::tr_with("message_row.reminder_due", &[("time", due.as_str())])
+                        .into()
+                }),
             pinned: self
                 .app
                 .read(cx)
@@ -551,6 +560,18 @@ impl RenderEnv {
             .map(|url| {
                 boxed(move |cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone())))
             });
+        let directory = &self.app.read(cx).directory;
+        let me = directory.me.as_ref().map(|me| me.user_id.clone());
+        let remove_expiration = recording
+            .filter(|recording| me.is_some() && recording.organizer_id == me)
+            .filter(|recording| recording.expires_in_days.is_some())
+            .map(|recording| {
+                let (view, message_id) = (self.view.clone(), recording.message_id.clone());
+                boxed(move |cx| {
+                    view.update(cx, |this, cx| this.keep_call_recording(&message_id, cx))
+                        .ok();
+                })
+            });
         CallActions {
             join,
             recap: RecapActions {
@@ -558,6 +579,7 @@ impl RenderEnv {
                 open_recording: recording.map(open),
                 transcript: recording.map(open),
                 share,
+                remove_expiration,
             },
         }
     }

@@ -420,6 +420,7 @@ impl BrowserHost {
         let mut tracker = HideAfterLogin::default();
         let mut follow = PersonalFollow::default();
         let mut shown_host = None;
+        let mut noted_sign_in = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if self.0.personal_follow_retry.swap(false, Ordering::SeqCst) {
@@ -477,7 +478,17 @@ impl BrowserHost {
                     status.as_ref(),
                     session_ready,
                 ) {
-                    Some(tab) => browser.personal_sign_in(tab).await,
+                    Some(tab) => {
+                        let sign_in = browser.personal_sign_in(tab).await;
+                        let seen = (sign_in.ready, sign_in.account.is_some());
+                        if noted_sign_in.replace(seen) != Some(seen) {
+                            app_base::diagnostics::record(format!(
+                                "browser_sign_in: Teams Free is open, token ready: {}, account named: {}",
+                                seen.0, seen.1
+                            ));
+                        }
+                        sign_in
+                    }
                     None => browser::PersonalSignIn::default(),
                 }
             };

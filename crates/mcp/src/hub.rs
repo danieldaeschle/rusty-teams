@@ -70,6 +70,8 @@ const UPLOAD_RUNNING: &str = "the files of your previous message in this convers
 pub struct ProposalImage {
     pub name: String,
     pub mime_type: String,
+    /// Where the app read it. None when the agent sent the bytes itself.
+    pub path: Option<String>,
     pub bytes: Arc<Vec<u8>>,
 }
 
@@ -980,6 +982,7 @@ impl AgentHub {
         // The app may read files the agent itself may not, so the user sees them before they leave.
         let direct = new.direct
             && new.files.iter().all(|file| file.path.is_none())
+            && new.images.iter().all(|image| image.path.is_none())
             && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
@@ -1025,7 +1028,7 @@ impl AgentHub {
                     .images
                     .iter()
                     .map(|image| AttachmentImage {
-                        name: image.name.clone(),
+                        name: image.path.as_ref().unwrap_or(&image.name).clone(),
                         format: image.mime_type.clone(),
                         bytes: image.bytes.to_vec(),
                         width: None,
@@ -2374,6 +2377,36 @@ fn stored_file(attachment: AttachmentImage) -> ProposalFile {
     }
 }
 
+/// As `stored_file`, but an image read by path still sends under `image-N.ext` so its local name
+/// never leaks to the chat.
+fn stored_image(attachment: AttachmentImage, number: usize) -> ProposalImage {
+    let stored = attachment.name;
+    let (name, path) = if stored.contains(['/', '\\']) {
+        (
+            format!("image-{number}.{}", image_extension(&attachment.format)),
+            Some(stored),
+        )
+    } else {
+        (stored, None)
+    };
+    ProposalImage {
+        name,
+        mime_type: attachment.format,
+        path,
+        bytes: Arc::new(attachment.bytes),
+    }
+}
+
+fn image_extension(mime_type: &str) -> &'static str {
+    match mime_type.to_ascii_lowercase().as_str() {
+        "image/png" | "png" => "png",
+        "image/jpeg" | "jpeg" | "jpg" => "jpg",
+        "image/gif" | "gif" => "gif",
+        "image/webp" | "webp" => "webp",
+        _ => "bin",
+    }
+}
+
 /// The pictures and the files among the stored attachments of a draft.
 pub fn stored_attachments(
     attachments: Vec<AttachmentImage>,
@@ -2384,11 +2417,8 @@ pub fn stored_attachments(
         if attachment.format == FILE_FORMAT {
             files.push(stored_file(attachment));
         } else {
-            images.push(ProposalImage {
-                name: attachment.name,
-                mime_type: attachment.format,
-                bytes: Arc::new(attachment.bytes),
-            });
+            let number = images.len() + 1;
+            images.push(stored_image(attachment, number));
         }
     }
     (images, files)
@@ -3428,6 +3458,73 @@ mod tests {
     }
 
     #[test]
+    fn images_by_path_survive_restart_and_keep_synthetic_names() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                text: "look".into(),
+                images: vec![
+                    ProposalImage {
+                        name: "image-1.png".into(),
+                        mime_type: "image/png".into(),
+                        path: None,
+                        bytes: Arc::new(vec![1, 2, 3]),
+                    },
+                    ProposalImage {
+                        name: "image-2.jpg".into(),
+                        mime_type: "image/jpeg".into(),
+                        path: Some(r"C:\Pictures\diagram.bin".into()),
+                        bytes: Arc::new(vec![4, 5, 6]),
+                    },
+                    ProposalImage {
+                        name: "image-3.webp".into(),
+                        mime_type: "image/webp".into(),
+                        path: Some("/home/me/chart.png".into()),
+                        bytes: Arc::new(vec![7, 8, 9]),
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        assert_eq!(restored.pending_proposal("c1"), Some(proposal));
+    }
+
+    #[test]
+    fn an_image_with_a_path_is_never_direct() {
+        let policy = AgentPolicy {
+            review: false,
+            ..open_policy()
+        };
+        let (hub, _ui, _store) = hub_with(policy);
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(30),
+            None,
+            None,
+            true,
+        );
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                text: "look".into(),
+                images: vec![ProposalImage {
+                    name: "image-1.png".into(),
+                    mime_type: "image/png".into(),
+                    path: Some("/home/me/chart.png".into()),
+                    bytes: Arc::new(vec![1, 2, 3]),
+                }],
+                direct: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!proposal.direct);
+    }
+
+    #[test]
     fn a_revision_of_a_draft_without_text_names_its_files() {
         let (hub, _ui, _store) = hub_with(open_policy());
         let file = |name: &str| ProposalFile {
@@ -3662,6 +3759,7 @@ mod tests {
             images: vec![ProposalImage {
                 name: "image-1.png".to_owned(),
                 mime_type: "image/png".to_owned(),
+                path: None,
                 bytes: Arc::new(vec![1, 2, 3]),
             }],
             ..NewProposal::default()

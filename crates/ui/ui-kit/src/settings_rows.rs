@@ -11,6 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::settings_search::marked;
 use crate::theme;
 use crate::widgets::icon;
 
@@ -111,7 +112,7 @@ pub fn titled(
                 .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child(title.into()),
+                .child(marked(title.into())),
         )
         .when(!detail.is_empty(), |column| {
             column.child(
@@ -119,7 +120,7 @@ pub fn titled(
                     .text_size(theme::text_small())
                     .line_height(px(16.))
                     .text_color(detail_color)
-                    .child(detail),
+                    .child(marked(detail)),
             )
         })
 }
@@ -171,7 +172,7 @@ pub fn stacked_field(
                 .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child(title.into()),
+                .child(marked(title.into())),
         )
         .when(!detail.is_empty(), |column| {
             column.child(
@@ -179,7 +180,7 @@ pub fn stacked_field(
                     .text_size(theme::text_small())
                     .line_height(px(16.))
                     .text_color(theme::text_muted())
-                    .child(detail),
+                    .child(marked(detail)),
             )
         })
         .child(div().w_full().child(control))
@@ -220,7 +221,7 @@ pub fn caption(label: impl Into<SharedString>) -> Div {
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(label.into())
+        .child(marked(label.into()))
 }
 
 pub fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {

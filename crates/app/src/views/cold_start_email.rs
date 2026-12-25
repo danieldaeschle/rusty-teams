@@ -11,14 +11,17 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::account_context;
 
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::active_locale::localized_input;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
+use app_ui_kit::settings_rows::switch;
 
 const LOGO_SIZE: f32 = 64.;
 const FORM_WIDTH: f32 = 320.;
@@ -28,6 +31,8 @@ pub struct ColdStartEmailPrompt {
     app: Entity<AppState>,
     input: Entity<InputState>,
     checking: bool,
+    /// Windows only: its account may sign in by itself, whatever email is typed.
+    os_sso: bool,
     _subscription: Subscription,
     _account_change: Subscription,
 }
@@ -38,10 +43,12 @@ impl ColdStartEmailPrompt {
         input.update(cx, |state, cx| state.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let account_change = cx.observe_in(&app, window, Self::on_app_changed);
+        let os_sso = account_context::os_sso_wanted(&app.read(cx).account);
         ColdStartEmailPrompt {
             app,
             input,
             checking: false,
+            os_sso,
             _subscription: subscription,
             _account_change: account_change,
         }
@@ -92,11 +99,45 @@ impl ColdStartEmailPrompt {
         if email.is_empty() {
             return;
         }
+        if cfg!(windows) {
+            self.save_os_sso(cx);
+        }
         self.checking = true;
         cx.notify();
         self.app
             .update(cx, |state, cx| state.submit_cold_start_email(email, cx));
         // The app relaunches once the realm lookup finishes, or asks through `on_app_changed`.
+    }
+}
+
+impl ColdStartEmailPrompt {
+    fn save_os_sso(&self, cx: &App) {
+        let account = &self.app.read(cx).account;
+        if let Err(error) = account_context::set_os_sso_wanted(account, self.os_sso) {
+            app_base::diagnostics::record(format!("os sso: choice not saved: {error}"));
+        }
+    }
+
+    fn os_sso_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .id("cold-start-os-sso")
+            .w(px(FORM_WIDTH))
+            .gap(px(GAP))
+            .items_center()
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme::text_label())
+                    .text_color(theme::text())
+                    .child(tr("settings.general.os_sso")),
+            )
+            .child(switch(self.os_sso))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.os_sso = !this.os_sso;
+                cx.notify();
+            }))
     }
 }
 
@@ -136,6 +177,7 @@ impl Render for ColdStartEmailPrompt {
                     .w(px(FORM_WIDTH))
                     .child(Input::new(&self.input).disabled(checking)),
             )
+            .when(cfg!(windows), |form| form.child(self.os_sso_choice(cx)))
             .child(
                 Button::new("cold-start-email-submit")
                     .primary()

@@ -176,6 +176,7 @@ settings:
     out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
+    captions: "字幕和文字记录"
     server: "服务器"
     teams_and_channels: "团队和频道"
   calendar:
@@ -269,6 +270,8 @@ settings:
     ics_name_placeholder: "节假日"
   general:
     auto_start: 自动启动 Teams
+    os_sso: "使用 Windows 帐户登录"
+    os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
@@ -299,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: "这不是受支持的 Chromium 或 Firefox 系浏览器。"
     sign_in_browser_path_save_failed: "无法保存浏览器选择。"
     sign_in_browser_restart_failed: "无法重启应用以使用新的浏览器。"
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "会话浏览器的自定义 User-Agent（可选）。留空则使用默认值。更改后会重新启动应用。"
+    sign_in_user_agent_placeholder: "默认（自动）"
+    sign_in_user_agent_save: "保存"
+    sign_in_user_agent_reset: "重置"
+    sign_in_user_agent_invalid: "User-Agent 只能包含可打印的 ASCII 字符。"
+    sign_in_user_agent_too_long: "User-Agent 长度不能超过 512 个字符。"
+    sign_in_user_agent_save_failed: "无法保存 User-Agent。"
+    sign_in_user_agent_restart_failed: "无法重新启动应用以应用新的 User-Agent。"
     external_browser: 用于打开链接和登录 Google 的浏览器
     external_browser_detail: 不会更改 Teams 会话浏览器。
     external_browser_system: 系统默认
@@ -423,6 +435,7 @@ settings:
     quick_mentions: "有人提及你的消息"
     quick_drafts: "已开始但未发送的消息"
     quick_saved: "你保存以便稍后查看的消息"
+    quick_reminders: "你设置了提醒的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -433,6 +446,10 @@ settings:
     read_receipts_detail: "让你和对方都能看到彼此何时已读消息。对于已打开的聊天窗口，请关闭后重新打开以使设置生效。"
   calls:
     ringtones: 铃声
+    identify_me_in_captions: "在实时字幕和文字记录中自动识别我的身份"
+    identify_me_in_captions_detail: "你的姓名会显示在实时字幕和文字记录中你所说内容的旁边。关闭后将在整个 Teams 中隐藏你的姓名。"
+    identify_me_loading: "正在从你的 Teams 帐户加载..."
+    identify_me_unavailable: "无法从你的 Teams 帐户读取此设置。"
   about:
     build: "内部版本"
   account:
@@ -572,7 +589,7 @@ sign_out:
   in_call: "你仍在通话中。注销会挂断通话。"
   other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
-  custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
   given_up: "注销未完成。请再次注销以清除剩余数据。"
 quit:
@@ -581,6 +598,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  up_next: "接下来"
+  now: "现在"
   back_to_meeting: 返回会议
   open: 打开
   quit: 退出
@@ -704,6 +723,7 @@ calls:
     echo_test_failed: 无法发起测试通话
     captions_join_failed: 字幕服务无法加入
     caption_language_failed: 无法更改口述语言
+    caption_attribution_save_failed: "无法更新字幕中的发言人识别设置"
     camera_start: "无法启动摄像头：%{detail}"
     camera_restart: "无法重启摄像头：%{detail}"
     sharing_start: "无法开始共享：%{detail}"
@@ -742,8 +762,10 @@ calls:
     camera_setting_failed: 无法更改该摄像头设置
     attendee_settings_failed: 无法更改与会者设置
     invite_person_failed: 无法邀请此人
+    room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
+    meeting_timer_failed: "无法更新会议计时器"
     no_chat: "尚未与此人聊天"
     bad_meeting_id: "请输入邀请中的会议 ID。"
     consult_hung_up: "%{name} 已挂断"
@@ -865,6 +887,10 @@ calls:
     joined_many: "另有 %{count} 人已加入"
     joined_over_99: "另有超过 99 人已加入"
     in_meeting: "正在参加此会议"
+    search_room: "搜索会议室"
+    rooms_failed: "无法加载会议室"
+    rooms_none: "未找到会议室"
+    room_audio_hint: "你的设备将在无音频的情况下加入，由会议室提供麦克风和扬声器。"
   join_dialog:
     title: 使用会议 ID 加入
     meeting_id: 会议 ID
@@ -973,6 +999,23 @@ calls:
     series_no_end: "%{pattern} %{start} 至 %{end} 举行，自 %{date} 起"
     series_all_day_until: "%{pattern}举行，自 %{date} 起，至 %{until}"
     series_all_day_no_end: "%{pattern}举行，自 %{date} 起"
+    print: "打印"
+    print_all_people: "显示所有与会者"
+    print_more: "另外 %{count} 人"
+    print_failed: "无法打开打印页面。"
+  meeting_info:
+    menu: "会议信息"
+    title: "会议信息"
+    close: "关闭会议信息"
+    copied: "已复制到剪贴板"
+    organizer: "组织者：%{name}"
+    join_by_id: "使用会议 ID 加入"
+    dial_in: "通过电话拨入"
+    toll_number: "收费号码"
+    toll_free_number: "免费号码"
+    conference_id: "电话会议 ID"
+    find_local_number: "查找本地号码"
+    no_details: "此会议未包含加入链接或拨入详细信息。"
   model:
     respond: "答复"
     size_small: "小"
@@ -1068,6 +1111,7 @@ calls:
     no_incoming: "没有呼入记录"
     no_outgoing: "没有呼出记录"
     audio_computer: "计算机音频"
+    audio_room: "会议室音频"
     audio_none: "不使用音频"
     reminder_started: "%{clock} · 已开始"
     reminder_live: "%{clock} · 正在进行"
@@ -1129,6 +1173,16 @@ calls:
     record: "自动录制"
     saving: "正在保存…"
     title: "会议选项"
+  timer:
+    menu_item: "计时器"
+    start: "开始"
+    pause: "暂停"
+    resume: "继续"
+    reset: "重置"
+    cancel: "取消计时器"
+    add_1_min: "+1 分钟"
+    add_5_min: "+5 分钟"
+    add_10_min: "+10 分钟"
   organizer:
     admit_all: "全部允许"
     allow_camera: "允许使用摄像头"
@@ -1201,6 +1255,7 @@ calls:
     show_transcript: "显示文字记录"
     size: "大小"
     spoken_language: "口述语言"
+    speaker_name: "发言人姓名"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"
@@ -1420,6 +1475,7 @@ agents:
     new_action: 新操作
     custom_agent: 自定义智能体
     unknown_agent: 未知智能体
+    actions_moved: "已删除智能体的操作现在使用 %{name}。"
     add_action: "+ 添加操作"
     add_agent: "+ 添加智能体"
     agent: "智能体"
@@ -1495,6 +1551,7 @@ auth:
     cannot_reach: "无法连接到 Teams，正在重试"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
+    other_account: "浏览器登录的帐户与此应用不同。切换回原帐户之前不会同步任何内容。"
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
@@ -1633,6 +1690,8 @@ sidebar:
     meetings: 会议聊天
     muted: 已静音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "没有提醒。请在消息的 ... 菜单中使用“提醒我”。"
     mentions: 提及
     drafts: 草稿
     saved: 已保存
@@ -1661,6 +1720,14 @@ sidebar:
     bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
+  edit: "编辑快捷键"
+  press_keys: "输入自定义快捷键"
+  not_set: "未设置"
+  reserved: "此快捷键已保留。请选择其他快捷键。"
+  needs_modifier: "请添加 Ctrl 或 Alt 等按键。"
+  in_use: "已用于：%{name}。保存后将从该处移除。"
+  reset: "重置为默认值"
+  reset_all: "全部重置为默认值"
   search: "按操作或按键搜索"
   empty: "未找到匹配的键盘快捷方式"
   title: 键盘快捷方式
@@ -1682,9 +1749,22 @@ shortcuts:
   group:
     general: 常规
     navigation: 导航
+    calendar: 日历
     composer: 消息和撰写框
     calls: 通话
   label:
+    create_a_new_event: "新建事件"
+    go_to_next_time_period: "转到下一个时间段"
+    go_to_previous_time_period: "转到上一个时间段"
+    go_to_the_next_month: "转到下个月"
+    go_to_the_next_week: "转到下一周"
+    go_to_the_previous_month: "转到上个月"
+    go_to_the_previous_week: "转到上一周"
+    go_to_today: "转到今天"
+    open_day_view: "打开日视图"
+    open_month_view: "打开月视图"
+    open_week_view: "打开周视图"
+    open_work_week_view: "打开工作周视图"
     accept_audio_call: "接听音频来电"
     accept_video_call: "接听视频来电"
     bold: "粗体"
@@ -1934,6 +2014,7 @@ conversation:
     read_only_nothing_sent: "当前为只读模式，未发送任何内容"
     read_only_reaction: "当前为只读模式，未发送表情回应"
     recording_not_deleted: "未删除录制内容：%{reason}"
+    expiration_not_removed: "无法删除过期时间：%{reason}"
     refresh_failed: "无法刷新：%{error}"
     schedule_failed: "无法设置定时发送：%{error}"
     schedule_post_subject: "暂不支持定时发送带主题的帖子"
@@ -1948,6 +2029,7 @@ conversation:
   shared:
     folder_name: "文件夹名称"
     not_uploaded: "未上传 %{name}"
+  too_many_quotes: "一次最多可添加 %{count} 条引用回复。"
   jump_to_newest: "跳转到最新消息"
   select_chat: "选择聊天或频道"
   loading_older: "正在加载更早的消息"
@@ -2150,7 +2232,6 @@ composer:
     blocked_blank: "尚无可定时发送的内容"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_files: "暂不支持定时发送包含图片或文件的消息"
-    blocked_mentions: "暂不支持定时发送包含提及的消息"
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
@@ -2279,6 +2360,13 @@ base:
   taskbar:
     unread_chats: "未读聊天"
 state:
+  reminder:
+    now: "现在"
+    later_today: "今天稍后"
+    tomorrow: "明天"
+    next_week: "下周"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一条消息提醒"
   activity:
     filter:
       all: "全部"
@@ -2764,8 +2852,12 @@ members:
   view_and_add: "查看和添加参与者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
+  edit_reminder: "编辑提醒"
+  remind_me: "提醒我"
+  remove_reminder: "删除提醒"
   agents: "智能体"
   copy_text: "复制文本"
+  copy_blocked: "你的组织或会议组织者不允许在此处复制"
   edit: "编辑"
   manage_actions: "管理操作…"
   mark_unread: "标记为未读"
@@ -2777,6 +2869,7 @@ message_menu:
   unpin: "取消固定"
   unsave: "取消保存此消息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已编辑"
   forwarded: "已转发"
   new: "新消息"
@@ -2819,6 +2912,10 @@ profile_card:
   unknown_person: "未知人员"
   video_call_with: "向 %{name} 发起视频通话"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
+  reminder_upcoming: "即将到来"
+  reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消保存"
   saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"
@@ -2833,6 +2930,7 @@ reactions:
   search_emoji: "搜索表情符号"
   skin_tone_text: "选择肤色。选定后，表情回应和表情符号将使用该肤色。"
 recap:
+  remove_expiration: "删除过期时间"
   attendance: "出席情况"
   audio_only: "仅音频"
   download_docx: "下载 .docx"
@@ -2867,6 +2965,34 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  bulk_delete_body: "所选文件将移至回收站。遇到第一个错误时停止批量操作。"
+  bulk_delete_result: "已删除 %{total} 个所选文件中的 %{count} 个。"
+  bulk_delete_cancelled: "已在提交下一项删除请求之前停止。"
+  bulk_retry_session: "下载会话或目标文件夹已更改。请在库中重新选择文件。"
+  bulk_download: "下载 (%{count})"
+  bulk_limit: "每批最多选择 %{count} 个文件。"
+  bulk_unavailable: "无法安全下载选定的文件。"
+  bulk_download_hint: "保存选定文件，不替换现有文件。 已保存或正在下载的文件将被跳过。"
+  bulk_destination: "选择目标文件夹"
+  bulk_queued: "已将 %{total} 个选定文件中的 %{count} 个加入队列。"
+  sort: "排序"
+  sort_type: "类型"
+  filter_folder: "筛选此文件夹"
+  filter_loaded: "筛选已加载的共享项目"
+  refresh: "刷新文件夹"
+  sort_ascending: "升序"
+  sort_descending: "降序"
+  change_running: "正在应用其他更改，请稍后重试"
+  rename: "重命名"
+  delete_title: "删除“%{name}”？"
+  delete_body: "该项目及文件夹内容将移至回收站。"
+  change_failed: "无法完成库更改。"
+  change_unconfirmed: "无法确认库更改。重试前请检查原始文件夹；如果执行了删除，请同时检查回收站。"
+  rename_hint: "按 Enter 重命名，按 Esc 取消"
+  item_changed: "该项目已更改或无法安全修改。请刷新文件夹。"
+  item_locked: "该项目已锁定。请关闭它或稍后重试。"
+  permission_denied: "你没有修改此项目的权限。"
+  name_conflict: "名称已被使用，或更改与其他操作冲突。"
   copy_links: "复制链接（%{count}）"
   create_hint: "按 Enter 创建，按 Esc 取消"
   empty_library: "暂无文件。可上传文件或将文件拖到这里。"

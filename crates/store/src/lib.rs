@@ -24,6 +24,7 @@ mod outbox;
 mod presence;
 mod proposals;
 mod read_horizons;
+mod reminders;
 mod search;
 mod sidebar;
 mod store;
@@ -53,8 +54,9 @@ pub use models::{
     ChannelMentions, ChannelNotificationLevel, ChannelNotifications, ChannelReadState,
     ChannelRecord, ChannelTabRecord, ChatPreview, ChatRecord, ConversationHit, DraftRecord,
     FolderRecord, ImageRecord, MemberRecord, MessageImportance, MessageRecord, OutboxRecord,
-    OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, SavedRecording, SearchHit, Sidebar,
-    SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME, is_bot_id,
+    OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, ReminderRecord, SavedRecording,
+    SearchHit, Sidebar, SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord, TeamRights,
+    UNKNOWN_USER_NAME, is_bot_id,
 };
 pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};

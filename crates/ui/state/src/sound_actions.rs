@@ -25,6 +25,8 @@ impl AppState {
                 Ok(Ok(settings)) => settings,
                 Ok(Err(error)) => {
                     log::warn!("sound settings not read: {error}");
+                    this.update(cx, |state, _| state.account_settings_failed = true)
+                        .ok();
                     return;
                 }
                 Err(_) => return,

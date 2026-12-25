@@ -17,7 +17,9 @@ use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::channel_unread;
 use crate::views::app_hooks::{UserActive, UserInputHandle};
+use app_ui_kit::copy_guard::{allow, block};
 use chrono::{DateTime, Local, Utc};
+use state::account_context::TeamsContext;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use store::MessageRecord;
@@ -109,6 +111,7 @@ impl ConversationView {
             divider_read: false,
             changed_while_opening: false,
         });
+        self.follow_copy_block(window, cx);
         let state = self.app.read(cx);
         self.opened_offline = state.engine.is_none() && !state.mode.demo;
         self.refresh_agent_runs(cx);
@@ -161,6 +164,58 @@ impl ConversationView {
         self.pointer_on = PointerOn::default();
         app_base::diagnostics::record_if_slow("conversation open", started.elapsed());
     }
+    /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
+    /// about each time it opens.
+    fn follow_copy_block(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.current.as_ref().map(|open| open.selection.clone()) else {
+            return;
+        };
+        let window = window.window_handle().window_id();
+        let id = selection.conversation_id().to_owned();
+        let blocked = teams_core::copy_blocked(&self.app.read(cx).store, &id);
+        self.set_copy_block(blocked, window, cx);
+        let Selection::Chat(chat_id) = selection else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let personal = state.mode.context == TeamsContext::Personal;
+        let one_on_one =
+            (state.sidebar.chats.iter()).any(|chat| chat.id == chat_id && is_one_on_one(chat));
+        let Some(engine) = state.engine.clone().filter(|_| !personal && !one_on_one) else {
+            return;
+        };
+        let answer = runtime::spawn(async move { engine.refresh_copy_block(&chat_id).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(blocked)) = answer.await else {
+                return;
+            };
+            this.update(cx, |view, cx| {
+                let still_open = (view.current.as_ref())
+                    .is_some_and(|open| open.selection.conversation_id() == id);
+                if still_open {
+                    view.set_copy_block(blocked, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_copy_block(&self, blocked: bool, window: WindowId, cx: &mut Context<Self>) {
+        let view = cx.entity_id();
+        if !blocked {
+            return allow(view, cx);
+        }
+        let app = self.app.downgrade();
+        let notice = move |cx: &mut App| {
+            app.update(cx, |state, cx| {
+                state.raise_notice(tr("message_menu.copy_blocked"), None, cx)
+            })
+            .ok();
+        };
+        block(view, window, notice, cx);
+    }
+
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
@@ -218,6 +273,7 @@ impl ConversationView {
     }
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
+            self.shared.cancel_bulk_delete();
             self.stop_typing(cx);
             self.leave_reply_editor(cx);
             self.draft_active = true;
@@ -345,6 +401,7 @@ impl ConversationView {
                         composer.carry_images_into(String::new());
                         composer.set_conversation("", window, cx);
                     });
+                    self.shared.cancel_bulk_delete();
                     self.current = None;
                     self.sync_generation += 1;
                     self.rebuild(true, cx);
@@ -444,7 +501,7 @@ impl ConversationView {
             }
             return;
         }
-        self.pane = ChannelPane::Posts;
+        self.select_pane(ChannelPane::Posts, cx);
         self.channel_details_open = false;
         self.jump_to_target(&selection, message_id, root, cx);
     }
@@ -579,7 +636,7 @@ impl ConversationView {
         if in_channel {
             // A superseded post load must not move us back to the root on completion.
             self.loading_post = None;
-            self.pane = ChannelPane::Posts;
+            self.select_pane(ChannelPane::Posts, cx);
             self.enter_feed_mode();
             self.stop_typing(cx);
             self.enter_thread_mode(row_key.clone(), cx);
@@ -637,7 +694,7 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn show_loading_post(&mut self, message_id: String, cx: &mut Context<Self>) {
-        self.pane = ChannelPane::Posts;
+        self.select_pane(ChannelPane::Posts, cx);
         self.enter_feed_mode();
         self.stop_typing(cx);
         self.enter_thread_mode(message_id.clone(), cx);
@@ -1179,6 +1236,26 @@ impl ConversationView {
             let index = self.rows.borrow().iter().position(|row| row.key() == key)?;
             (top_was_loader && !newest_on_top).then_some(index)
         });
+        // Older posts can also arrive on their own, behind a channel's small first page.
+        let older_anchor = older_anchor.or_else(|| {
+            let scroller = self.scroller.read(cx);
+            let on_loader = matches!(old_rows.first(), Some(Row::LoadOlder))
+                && scroller.top_item() == 0
+                && !scroller.is_following_tail();
+            if reset || newest_on_top || !on_loader {
+                return None;
+            }
+            // Not the first post of before: a reply moves its post to the end of a feed.
+            let known: HashSet<&str> = old_rows.iter().map(Row::key).collect();
+            let rows = self.rows.borrow();
+            let mut messages = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| matches!(row, Row::Message(_) | Row::Post(_)));
+            let (first_index, _) = messages.clone().next()?;
+            let (index, _) = messages.find(|(_, row)| known.contains(row.key()))?;
+            (index > first_index).then_some(index)
+        });
         if reset {
             let marker_index = self
                 .rows
@@ -1291,7 +1368,17 @@ impl ConversationView {
                     if let Some(root) = pinned_thread {
                         engine.open_channel_thread(&conversation_id, &root).await
                     } else {
-                        engine.fetch_newer(&conversation_id).await.map(|_| ())
+                        engine.fetch_newer_for_view(&conversation_id).await?;
+                        // On its own, so the view does not count as loading meanwhile.
+                        runtime::handle().spawn(async move {
+                            if let Err(error) = engine.fill_channel(&conversation_id).await {
+                                app_base::diagnostics::record(&format!(
+                                    "channel: older posts not filled up: {}",
+                                    short_error(&error)
+                                ));
+                            }
+                        });
+                        Ok(())
                     }
                 });
                 cx.spawn(async move |this, cx| {

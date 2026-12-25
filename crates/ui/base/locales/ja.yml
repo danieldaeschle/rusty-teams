@@ -272,6 +272,15 @@ settings:
     sign_in_browser: Teams セッション ブラウザー
     sign_in_browser_detail: "Teams はこのブラウザーの専用プロファイルで動作し、サインイン後は非表示になります。[自動] では、既定のブラウザーが Chromium 系または Firefox 系であればそれを使います。変更するとアプリが再起動します。"
     sign_in_browser_automatic: 自動
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "セッションブラウザーのカスタム User-Agent（任意）。空にすると既定値を使います。変更するとアプリを再起動します。"
+    sign_in_user_agent_placeholder: "既定（自動）"
+    sign_in_user_agent_save: "保存"
+    sign_in_user_agent_reset: "リセット"
+    sign_in_user_agent_invalid: "User-Agent には印字可能な ASCII 文字のみ使用できます。"
+    sign_in_user_agent_too_long: "User-Agent は 512 文字以内にしてください。"
+    sign_in_user_agent_save_failed: "User-Agent を保存できませんでした。"
+    sign_in_user_agent_restart_failed: "新しい User-Agent を適用するためにアプリを再起動できませんでした。"
     external_browser: リンクと Google のサインインを開くブラウザー
     external_browser_detail: Teams セッション ブラウザーは変更されません。
     external_browser_system: システムの既定
@@ -506,7 +515,7 @@ sign_out:
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
   other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
-  custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
+  custom_session: "--database、--endpoint、--chrome-approval のいずれか を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
   given_up: "サインアウトが完了しませんでした。残りを削除するには、もう一度サインアウトしてください。"
 quit:
@@ -515,6 +524,8 @@ quit:
   always_ask: 終了する前に毎回確認する
   hang_up_and_quit: 通話を切断して終了
 tray:
+  up_next: "次の予定"
+  now: "現在"
   back_to_meeting: 会議に戻る
   open: 開く
   quit: 終了
@@ -868,6 +879,10 @@ calls:
     series_no_end: "%{pattern}の %{start} から %{end} に開催 (開始日: %{date})"
     series_all_day_until: "%{pattern}に開催 (開始日: %{date}、終了日: %{until})"
     series_all_day_no_end: "%{pattern}に開催 (開始日: %{date})"
+    print: "印刷"
+    print_all_people: "すべての出席者を表示"
+    print_more: "他 %{count} 人"
+    print_failed: "印刷ページを開けませんでした。"
   model:
     respond: "出欠確認"
     size_small: "小"
@@ -1275,6 +1290,7 @@ agents:
     new_action: 新しいアクション
     custom_agent: カスタム エージェント
     unknown_agent: 不明なエージェント
+    actions_moved: "削除したエージェントのアクションは、今後 %{name} を使用します。"
     add_action: "+ アクションを追加"
     add_agent: "+ エージェントを追加"
     agent: "エージェント"
@@ -1501,6 +1517,14 @@ sidebar:
     bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
+  edit: "ショートカットを編集"
+  press_keys: "カスタム ショートカットを入力"
+  not_set: "未設定"
+  reserved: "このショートカットは予約されています。別のものを選んでください。"
+  needs_modifier: "Ctrl や Alt などのキーを追加してください。"
+  in_use: "既に使用中: %{name}。保存すると、そちらから削除されます。"
+  reset: "既定値にリセット"
+  reset_all: "すべて既定値にリセット"
   search: "操作またはキーで検索"
   empty: "一致するショートカットはありません"
   title: キーボード ショートカット
@@ -1748,6 +1772,7 @@ conversation:
     search_transcript: "トランスクリプトを検索"
   shared:
     folder_name: "フォルダー名"
+  too_many_quotes: "引用返信は一度に %{count} 件まで追加できます。"
   jump_to_newest: "最新に移動"
   select_chat: "チャットまたはチャネルを選択してください"
   loading_older: "以前のメッセージを読み込んでいます"
@@ -1921,7 +1946,6 @@ composer:
     blocked_blank: "スケジュールするものがまだありません"
     blocked_editing: "編集中はスケジュールできません"
     blocked_files: "画像やファイルを含むメッセージはまだスケジュールできません"
-    blocked_mentions: "メンションを含むメッセージはまだスケジュールできません"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
     blocked_read_only: "読み取り専用モード"
@@ -2616,6 +2640,34 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  bulk_delete_body: "選択したファイルはごみ箱に移動されます。最初のエラーで処理を停止します。"
+  bulk_delete_result: "選択した %{total} 件のファイルのうち %{count} 件を削除しました。"
+  bulk_delete_cancelled: "次の削除要求を送信する前に停止しました。"
+  bulk_retry_session: "ダウンロードセッションまたは保存先フォルダーが変更されました。ライブラリでファイルを再選択してください。"
+  bulk_download: "ダウンロード (%{count})"
+  bulk_limit: "一度に最大 %{count} ファイルを選択してください。"
+  bulk_unavailable: "選択したファイルを安全にダウンロードできません。"
+  bulk_download_hint: "既存ファイルを置き換えずに選択したファイルを保存します。 保存済みまたはダウンロード中のファイルはスキップされます。"
+  bulk_destination: "保存先フォルダーを選択"
+  bulk_queued: "選択した %{total} ファイルのうち %{count} 件をキューに追加しました。"
+  sort: "並べ替え"
+  sort_type: "種類"
+  filter_folder: "このフォルダーを絞り込む"
+  filter_loaded: "読み込み済みの共有アイテムを絞り込む"
+  refresh: "フォルダーを更新"
+  sort_ascending: "昇順"
+  sort_descending: "降順"
+  change_running: "別の変更がまだ実行中です。しばらくしてからもう一度お試しください"
+  rename: "名前の変更"
+  delete_title: "「%{name}」を削除しますか？"
+  delete_body: "アイテムとフォルダーの内容はごみ箱に移動されます。"
+  change_failed: "ライブラリの変更を完了できませんでした。"
+  change_unconfirmed: "ライブラリの変更を確認できませんでした。再試行する前に、元のフォルダーと、削除した場合はごみ箱を確認してください。"
+  rename_hint: "Enter で名前を変更、Esc でキャンセル"
+  item_changed: "アイテムが変更されたか、安全に変更できません。フォルダーを更新してください。"
+  item_locked: "アイテムがロックされています。閉じるか、後で再試行してください。"
+  permission_denied: "このアイテムを変更する権限がありません。"
+  name_conflict: "名前が既に使われているか、変更が別の操作と競合しています。"
   create_hint: "Enter で作成、Esc でキャンセル"
   empty_library: "まだファイルはありません。ここにファイルをアップロードするかドロップしてください。"
   empty_messages: "このチャネルではまだファイルやリンクが共有されていません。"

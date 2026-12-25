@@ -1646,7 +1646,7 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
-                follow_roster_consent(s, live, control);
+                follow_roster_consent(s, live, control, timeline);
                 let own_server_muted = s
                     .roster
                     .members()
@@ -1654,6 +1654,9 @@ pub(super) async fn on_callback(
                     .any(|member| member.mri == s.own_mri && member.server_muted);
                 let decision = sync_server_mute(own_server_muted, s.muted, s.server_mute_cleared);
                 s.server_mute_cleared = decision.cleared;
+                if own_server_muted && !server_muted_before {
+                    s.consent.forget_microphone();
+                }
                 if decision.silence_without_signal
                     && let Some(audio) = live.audio.as_ref()
                 {
@@ -1796,7 +1799,7 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ConversationUpdate(body)) => {
-            apply_conversation_update(s, live, control, &body);
+            apply_conversation_update(s, live, control, timeline, &body);
         }
         Ok(CallEvent::LocalParticipantUpdate(body)) => {
             let moved = s
@@ -2088,6 +2091,19 @@ pub(super) async fn on_callback(
                 control.send(CallUpdate::Notice(notice.to_owned()));
             }
         }
+        Ok(CallEvent::UpdateMeetingStatesStatus(body)) => {
+            match s.meeting_timer.handle_status_response(&body) {
+                TimerStatusOutcome::Ignored | TimerStatusOutcome::Confirmed(None) => {}
+                TimerStatusOutcome::Confirmed(Some(state)) => {
+                    control.send(CallUpdate::MeetingTimer(state));
+                }
+                TimerStatusOutcome::Failed { rolled_back } => {
+                    timeline.record("meeting timer rejected", body.to_string());
+                    control.send(CallUpdate::MeetingTimer(rolled_back));
+                    control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+                }
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());
@@ -2098,27 +2114,29 @@ pub(super) async fn on_callback(
 }
 
 /// The user can have consented before a rejoin or on another device.
-fn follow_roster_consent(s: &mut DriveState, live: &Live, control: &CallControl) {
+fn follow_roster_consent(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
     let consented = s.roster.consented_to_recording(&s.own_mri);
     if let Some(required) = s.recording_status.follow_roster_consent(consented) {
-        require_consent(s, live, control, required);
+        require_consent(s, live, control, timeline, required);
     }
 }
 
-fn require_consent(s: &mut DriveState, live: &Live, control: &CallControl, required: bool) {
-    s.consent_pending = required;
-    control.send(CallUpdate::ConsentRequired(required));
+fn require_consent(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    required: bool,
+) {
     if required {
-        // A camera queued to start once media connects would only be refused later.
-        s.start_camera_pending = false;
-        withhold_media(
-            &mut s.muted,
-            live.audio.as_ref().expect("audio set in prepare"),
-            s.software_audio.as_ref(),
-            &s.remote,
-            &mut s.local_video,
-            control,
-        );
+        consent::ask(s, live, control, timeline);
+    } else {
+        consent::withdraw(s, control, timeline);
     }
 }
 
@@ -2128,18 +2146,30 @@ pub(super) fn apply_conversation_update(
     s: &mut DriveState,
     live: &Live,
     control: &CallControl,
+    timeline: &Timeline,
     body: &serde_json::Value,
 ) {
-    if let Some(thread) = chat_thread_id(body)
-        && s.meeting_chat.as_ref() != Some(&thread)
-    {
-        control.send(CallUpdate::MeetingChat(thread.clone()));
-        s.meeting_chat = Some(thread);
+    if let Some((thread, message_id)) = chat_group(body) {
+        if s.meeting_chat.as_ref() != Some(&thread) {
+            control.send(CallUpdate::MeetingChat(thread.clone()));
+            s.meeting_chat = Some(thread.clone());
+            s.meeting_chat_post = None;
+        }
+        if let Some(message_id) = message_id {
+            let next_post = (thread.clone(), message_id.clone());
+            if s.meeting_chat_post.as_ref() != Some(&next_post) {
+                control.send(CallUpdate::MeetingChatPost {
+                    thread_id: thread,
+                    message_id,
+                });
+                s.meeting_chat_post = Some(next_post);
+            }
+        }
     }
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }
-    follow_roster_consent(s, live, control);
+    follow_roster_consent(s, live, control, timeline);
     let change = s.recording_status.apply(body);
     if let Some(on) = change.recording {
         control.send(CallUpdate::Recording(on));
@@ -2156,7 +2186,10 @@ pub(super) fn apply_conversation_update(
         }
     }
     if let Some(required) = change.consent_required {
-        require_consent(s, live, control, required);
+        require_consent(s, live, control, timeline, required);
+    }
+    if let Some(timer) = s.meeting_timer.apply(body) {
+        control.send(CallUpdate::MeetingTimer(timer));
     }
     if !s.main_meeting_sent
         && let Some(main) = breakout::main_meeting_target(body)

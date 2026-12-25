@@ -694,6 +694,7 @@ fn layout_record(
     fallback: &HashMap<String, ChannelNotifications>,
 ) -> TeamLayoutRecord {
     TeamLayoutRecord {
+        copy_blocked: team.copy_blocked,
         team_id: team.group_id.unwrap_or(team.team_id),
         hidden: team.hidden,
         rights: store::TeamRights {
@@ -1047,6 +1048,7 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(false);
         }
         self.store.replace_team_layout(&layout)?;
+        crate::copy_restriction::save_blocked_channels(&self.store, &layout)?;
         self.store.set_meta_time(META_TEAM_LAYOUT_AT, Utc::now())?;
         if self.store.sidebar()?.teams != before {
             let _ = self.events.send(CoreEvent::SidebarChanged);
@@ -1188,6 +1190,7 @@ mod tests {
         let mut threads = channel(None, false);
         threads.threaded = true;
         let team = chatsvc::TeamLayout {
+            copy_blocked: false,
             team_id: "t".into(),
             group_id: None,
             hidden: false,
@@ -1208,6 +1211,7 @@ mod tests {
 
     fn team(team_id: &str) -> TeamLayoutRecord {
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: team_id.into(),
             hidden: false,

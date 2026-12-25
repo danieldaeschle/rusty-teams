@@ -101,6 +101,9 @@ fn shared_entry(item: &Value) -> Option<DriveEntry> {
             .get("folder")
             .map(|folder| folder["childCount"].as_u64().unwrap_or(0)),
         download_url: None,
+        parent_item_id: None,
+        e_tag: None,
+        folder_color: None,
     })
 }
 

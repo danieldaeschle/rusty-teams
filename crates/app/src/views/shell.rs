@@ -39,7 +39,7 @@ use super::shortcuts::{
     OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
     OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk,
     Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand,
-    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, push_to_talk_modifier_held,
+    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -93,6 +93,7 @@ pub fn bind_keys(cx: &mut App) {
             Scope::OutsideMacTextFields,
         ],
     );
+    super::calendar_view::bind_keys(cx);
 }
 
 pub use crate::org_actions::OpenTarget;
@@ -109,6 +110,13 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
     cx.set_global(AppHooks {
+        raise_meeting: |state, cx| {
+            if let Some(windows) = call_windows(cx)
+                && windows.read(cx).app() == state
+            {
+                windows.update(cx, |windows, cx| windows.return_to_call(cx));
+            }
+        },
         pop_out: chat_pop_out::pop_out,
         loaded_orgs: |cx| {
             crate::loaded_orgs::handle(cx)
@@ -691,6 +699,9 @@ impl AppShell {
                 let notifications = cx
                     .new(|cx| NotificationCenter::new(state.clone(), activity.clone(), window, cx));
                 let call_windows = cx.new(|cx| CallWindows::new(state.clone(), window, cx));
+                // Once the notification center listens: reminders that came due while the app
+                // was closed show now, the others wait for their time.
+                state.update(cx, |state, cx| state.arm_reminders(cx));
                 cx.set_global(KeptParts {
                     activities: vec![(state.clone(), activity.clone())],
                     notifications: notifications.clone(),
@@ -988,6 +999,7 @@ impl AppShell {
         calls_open: bool,
         conversation_covered: bool,
         quick_view_covered: bool,
+        calendar_covered: bool,
         cx: &mut Context<Self>,
     ) {
         self.state.update(cx, |state, _| {
@@ -998,6 +1010,9 @@ impl AppShell {
         });
         self.quick_pane.update(cx, |pane, cx| {
             pane.set_covered(quick_view_covered, cx);
+        });
+        self.calendar.update(cx, |calendar, cx| {
+            calendar.set_covered(calendar_covered, cx);
         });
         if self.calendar_shown != calendar_open {
             self.calendar_shown = calendar_open;
@@ -1724,8 +1739,12 @@ impl AppShell {
     }
 
     fn covers_list(&self, window: &mut Window, cx: &mut App) -> bool {
+        in_open_menu(window) || self.covers_calendar(window, cx)
+    }
+
+    /// Usable while the window draws, unlike a look at the open menus.
+    fn covers_calendar(&self, window: &mut Window, cx: &mut App) -> bool {
         self.open_dialogs(cx) > 0
-            || in_open_menu(window)
             || self.rail_flyout
             || self.splash.covers_window()
             || self.email_prompt.is_some()
@@ -1763,6 +1782,13 @@ impl AppShell {
             Some(lightbox) => {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
+            }
+            // The search page can cover it while its tab stays chosen.
+            None if self.sidebar.read(cx).tab() == SidebarTab::Calendar
+                && self.state.read(cx).search_page.is_none() =>
+            {
+                self.calendar
+                    .update(cx, |calendar, cx| calendar.focus(window, cx));
             }
             None => window.focus(&self.focus_handle, cx),
         }
@@ -2051,11 +2077,17 @@ impl Render for AppShell {
             && !search_open
             && self.state.read(cx).join_teams.is_some();
         let team_page_open = manage_team_open || join_team_open;
+        let calendar_covered = !calendar_open || self.covers_calendar(window, cx);
+        // Focus on a view that is no longer drawn would leave the keys without the shell.
+        if self.calendar_shown && !calendar_open && self.calendar.read(cx).has_focus(window) {
+            window.focus(&self.focus_handle, cx);
+        }
         self.sync_shown(
             calendar_open,
             calls_open,
             calendar_open || calls_open || quick_view_open || team_page_open || search_open,
             calendar_open || calls_open || team_page_open || search_open || !quick_view_open,
+            calendar_covered,
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
@@ -2185,7 +2217,7 @@ impl Render for AppShell {
                     .update(cx, |state, cx| state.press_push_to_talk(cx));
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                if event.keystroke.key == "space" {
+                if ends_push_to_talk(&event.keystroke.key) {
                     this.state
                         .update(cx, |state, cx| state.release_push_to_talk(cx));
                 }
@@ -2217,6 +2249,8 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
+                this.calendar
+                    .update(cx, |calendar, cx| calendar.focus(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenAgents, window, cx| {
                 this.close_lightbox(window, cx);

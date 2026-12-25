@@ -2,11 +2,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView};
+use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView, filter_button};
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_filter::{channel_filter_placeholder, channel_unread_pill};
@@ -70,28 +70,14 @@ impl SidebarView {
         } else {
             filter_show_box()
         };
-        div()
-            .id("channel-filter-toggle")
-            .size(px(NEW_CHAT_BUTTON_SIZE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .when(open, |button| button.bg(theme::popup_hover()))
-            .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            .child(icon(
-                IconName::Search,
-                16.,
-                if open {
-                    theme::accent_text()
-                } else {
-                    theme::text_soft()
-                },
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_channel_filter(window, cx)))
+        filter_button(
+            "channel-filter-toggle",
+            IconName::Search,
+            open,
+            label.clone(),
+        )
+        .tooltip(label)
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_channel_filter(window, cx)))
     }
 
     pub(super) fn new_channel_items_button(&self, cx: &mut Context<Self>) -> impl IntoElement {

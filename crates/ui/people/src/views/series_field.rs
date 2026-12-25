@@ -121,7 +121,7 @@ fn join_days(days: &[String]) -> String {
 
 /// Weekdays and months in the middle of a sentence. The catalog has them as they stand alone.
 fn inside_sentence(name: String) -> String {
-    const LOWERCASE: [&str; 8] = ["es", "fr", "it", "nl", "pl", "pt-BR", "sk", "uk"];
+    const LOWERCASE: [&str; 9] = ["es", "fr", "it", "nl", "pl", "pt-BR", "ru", "sk", "uk"];
     match LOWERCASE.contains(&active_language().as_str()) {
         true => name.to_lowercase(),
         false => name,
@@ -157,7 +157,7 @@ fn day_letter(day: Weekday) -> String {
 /// "December 20"
 fn day_of_month(date: NaiveDate) -> String {
     /// The month has another ending after a day here, and the catalog has only one form.
-    const NUMERIC: [&str; 3] = ["pl", "sk", "uk"];
+    const NUMERIC: [&str; 4] = ["pl", "ru", "sk", "uk"];
     if NUMERIC.contains(&active_language().as_str()) {
         return day_month_label(date);
     }

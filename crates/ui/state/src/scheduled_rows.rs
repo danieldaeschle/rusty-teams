@@ -25,13 +25,21 @@ pub fn draft_id_of(key: &str) -> Option<&str> {
     key.strip_prefix(SCHEDULED_KEY_PREFIX)
 }
 
-pub fn scheduled_outgoing(html: &str) -> Outgoing {
+pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
+    let (draft, mentions) = teams_core::scheduled_draft_record(draft)
+        .map(|record| crate::rows::message_draft_with_mentions(&record))
+        .unwrap_or_else(|| {
+            (
+                Draft::from_spans(&html_to_spans(&draft.html)).trimmed(),
+                Vec::new(),
+            )
+        });
     Outgoing {
         banner: None,
-        draft: Draft::from_spans(&html_to_spans(html)).trimmed(),
+        draft,
         subject: None,
-        mentions: Vec::new(),
-        reply: None,
+        mentions,
+        replies: Vec::new(),
         edit: None,
         images: Vec::new(),
         files: Vec::new(),
@@ -111,7 +119,7 @@ fn rows_where(
                 conversation_id.to_owned(),
                 my_user_id.map(str::to_owned),
                 draft.send_at,
-                &scheduled_outgoing(&draft.html),
+                &scheduled_outgoing(draft),
                 Delivery::Scheduled(state),
             );
             row.time = app_base::ui_locale::tr_with(
@@ -141,6 +149,7 @@ mod tests {
             inner_thread_id: thread.to_owned(),
             send_at: now() + Duration::minutes(minutes_ahead),
             html: format!("<p>text {id}</p>"),
+            properties: serde_json::json!({}),
             delivery_state: failed.then(|| "failed".to_owned()),
         }
     }
@@ -223,9 +232,39 @@ mod tests {
 
     #[test]
     fn the_html_of_a_draft_comes_back_as_an_editable_draft() {
-        let outgoing = scheduled_outgoing("<p>hello <b>there</b></p>");
+        let mut item = draft("a", "chat", 30, false);
+        item.html = "<p>hello <b>there</b></p>".to_owned();
+        let outgoing = scheduled_outgoing(&item);
         assert_eq!(outgoing.text(), "hello there");
         assert!(outgoing.draft.to_html().contains("<b>there</b>"));
         assert!(outgoing.edit.is_none() && outgoing.mentions.is_empty());
+    }
+
+    #[test]
+    fn a_draft_with_mentions_renders_and_restores_them_on_edit() {
+        let mut item = draft("m", "chat", 30, false);
+        item.html =
+            r#"<p>hi <span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Ada</span></p>"#
+                .to_owned();
+        item.properties = serde_json::json!({
+            "mentions": r#"[{"@type":"http://schema.skype.com/Mention","itemid":"0","mri":"8:orgid:ada","mentionType":"person","displayName":"Ada"}]"#
+        });
+        let outgoing = scheduled_outgoing(&item);
+        assert_eq!(outgoing.text(), "hi @Ada");
+        assert_eq!(outgoing.mentions.len(), 1);
+        assert_eq!(outgoing.mentions[0].text, "Ada");
+        assert_eq!(
+            outgoing.mentions[0].target,
+            teams_core::MentionTarget::User {
+                user_id: "ada".to_owned()
+            }
+        );
+
+        let shown = rows(&[item], "chat", None);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            shown[0].blocks.first().and_then(|block| block.first_line()),
+            Some("hi @Ada".to_owned())
+        );
     }
 }

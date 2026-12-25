@@ -58,7 +58,7 @@ pub fn seed(store: &Store) {
                 height: None,
             },
             store::AttachmentImage {
-                name: "image-1.png".to_owned(),
+                name: r"C:\Projects\Release 43\Regression summary.png".to_owned(),
                 format: "image/png".to_owned(),
                 bytes: encode_png(&MARA),
                 width: Some(PHOTO_SIZE as u32),

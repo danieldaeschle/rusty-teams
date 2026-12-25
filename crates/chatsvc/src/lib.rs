@@ -16,6 +16,7 @@ pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
+mod copy_restriction;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
@@ -33,6 +34,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
@@ -56,6 +58,7 @@ pub mod team_admin;
 pub mod teams_cdn;
 pub mod tenants;
 pub mod thread_activity;
+pub mod transcript_settings;
 pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
@@ -78,10 +81,11 @@ pub use calendar::{
     CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
     MonthDay, NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply,
     ResponseType, ScheduleItem, ShowAs, all_day_date, apply_event_details, apply_event_schedule,
-    event_update_body, graph_zone, join_info_text, meet_now_join_url, merge_calendar_events,
-    missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
-    parse_calendar_events, parse_created_event, parse_graph_events, reusable_event_text,
-    same_meeting, split_event_body, strip_html, truncate_preview, week_of_month,
+    event_update_body, format_meeting_id, graph_zone, join_info_text, join_info_text_with_details,
+    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
+    new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
+    parse_graph_events, reusable_event_text, same_meeting, series_move_body, split_event_body,
+    strip_html, truncate_preview, week_of_month,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
@@ -98,6 +102,7 @@ pub use chat_settings::{
     NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };
 pub use conversations::{ConversationState, Conversations};
+pub use copy_restriction::copy_blocked;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
@@ -127,6 +132,7 @@ pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
     TopicProblem, topic_problem,
 };
+pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
     ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
@@ -169,6 +175,9 @@ pub use team_admin::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
+pub use transcript_settings::{
+    TranscriptMeetingSettings, TranscriptSettingsClient, parse_transcript_meeting_settings,
+};
 pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,

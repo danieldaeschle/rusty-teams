@@ -164,8 +164,8 @@ pub(crate) mod frames {
     use std::time::Instant;
 
     use calling::{
-        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, MuteCommand, RosterEntry,
-        VideoKey, VideoPicture, call_channel,
+        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, VideoKey,
+        VideoPicture, call_channel,
     };
     use gpui_kit::Entity;
 
@@ -324,10 +324,9 @@ pub(crate) mod frames {
     const CALLS_SPEED_DIAL: &str = "shell/islands/main/calls-speed-dial";
     const PREJOIN_TAGS: &[&str] = &[
         "shell/islands/main/prejoin",
-        "shell/islands/main/prejoin/preview",
-        "shell/islands/main/prejoin/controls",
-        "shell/islands/main/prejoin/devices",
-        "shell/islands/main/prejoin/audio",
+        "shell/islands/main/prejoin/body",
+        "shell/islands/main/prejoin/body/preview",
+        "shell/islands/main/prejoin/body/controls",
         "shell/islands/main/prejoin/actions",
     ];
     const PREJOIN_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_guard%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
@@ -339,12 +338,13 @@ pub(crate) mod frames {
     ];
     const CALL_TRANSCRIPT: &str = "shell/islands/main/call-transcript";
     const PEOPLE_PANEL: &str = "shell/islands/main/call-people";
+    const MEETING_INFO_PANEL: &str = "shell/islands/main/call-meeting-info";
     const SHARE_GUARDED: &[&str] = &[
         "shell/islands/main/call-stage/share-content",
         "shell/islands/main/call-stage/share-content/zoom-chip",
         "shell/islands/main/call-stage/share-strip",
     ];
-    const OVERLAY_PANELS: &[&str] = &[CALL_TRANSCRIPT, PEOPLE_PANEL];
+    const OVERLAY_PANELS: &[&str] = &[CALL_TRANSCRIPT, PEOPLE_PANEL, MEETING_INFO_PANEL];
     /// A side panel too wide for the row floats over the stage and its
     /// banners, never over the toolbar above them.
     const OVERLAY_CHROME: &[&str] = &[
@@ -547,6 +547,7 @@ pub(crate) mod frames {
         Prejoin,
         CallTranscript,
         CallPeople,
+        CallMeetingInfo,
         CallShare,
         CallConsult,
     }
@@ -716,6 +717,7 @@ pub(crate) mod frames {
                 &RECAP_TAB,
                 &RECAP_REGION,
                 &PEOPLE_PANEL,
+                &MEETING_INFO_PANEL,
                 &crate::views::shell::rail_flyout::SHOW_APPS_TAG,
                 &crate::views::shell::rail_flyout::RAIL_FLYOUT_TAG,
             ])
@@ -1298,6 +1300,7 @@ pub(crate) mod frames {
                 Screen::Call,
                 Screen::CallTranscript,
                 Screen::CallPeople,
+                Screen::CallMeetingInfo,
                 Screen::CallShare,
                 Screen::CallConsult,
             ];
@@ -1309,17 +1312,32 @@ pub(crate) mod frames {
                         }
                         (name, false)
                     }
-                    Screen::Call | Screen::CallPeople => {
+                    Screen::Call | Screen::CallPeople | Screen::CallMeetingInfo => {
                         let people_open = matches!(screen, Screen::CallPeople);
+                        let meeting_info_open = matches!(screen, Screen::CallMeetingInfo);
                         visual.update(|_, cx| {
                             app.update(cx, |state, cx| {
                                 let mut call = gallery_call();
                                 call.people_open = people_open;
+                                if meeting_info_open {
+                                    call.meeting_info_open = true;
+                                    call.meeting_info =
+                                        crate::call::MeetingInfo::demo(chrono::Utc::now());
+                                }
                                 state.call = Some(call);
                                 cx.notify();
                             })
                         });
-                        (if people_open { "call-people" } else { "call" }, false)
+                        (
+                            if people_open {
+                                "call-people"
+                            } else if meeting_info_open {
+                                "call-meeting-info"
+                            } else {
+                                "call"
+                            },
+                            false,
+                        )
                     }
                     Screen::Prejoin => {
                         let state = visual.update(|_, cx| cx.global::<AppHandle>().0.clone());
@@ -1388,7 +1406,12 @@ pub(crate) mod frames {
                 };
                 let is_call = matches!(
                     screen_name,
-                    "call" | "call-people" | "call-transcript" | "call-share" | "call-consult"
+                    "call"
+                        | "call-people"
+                        | "call-meeting-info"
+                        | "call-transcript"
+                        | "call-share"
+                        | "call-consult"
                 );
                 let in_call_window = is_call || screen_name == "prejoin";
                 let tags = if in_call_window {
@@ -1424,6 +1447,9 @@ pub(crate) mod frames {
                 }
                 if screen_name == "call-people" {
                     expected.push(PEOPLE_PANEL);
+                }
+                if screen_name == "call-meeting-info" {
+                    expected.push(MEETING_INFO_PANEL);
                 }
                 if screen_name == "call-share" {
                     expected.extend(SHARE_GUARDED);
@@ -2590,7 +2616,12 @@ pub(crate) mod frames {
                 describe(header)
             ));
         }
-        for panel_tag in [CHAT_PANEL_TAG, PEOPLE_PANEL, CALL_TRANSCRIPT] {
+        for panel_tag in [
+            CHAT_PANEL_TAG,
+            PEOPLE_PANEL,
+            MEETING_INFO_PANEL,
+            CALL_TRANSCRIPT,
+        ] {
             let Some(panel) = call_visual.debug_bounds(panel_tag) else {
                 continue;
             };
@@ -2682,18 +2713,11 @@ pub(crate) mod frames {
                             "{at}: stage {stage_width:.1} is narrower than a fifth of {row:.1}"
                         ));
                     }
-                } else if width >= 1280. {
+                } else {
                     found.push(format!(
                         "{at}: panel {} floats over the stage {}",
                         describe(panel),
                         describe(stage)
-                    ));
-                } else if (f32::from(main.right() - panel.right())).abs() > TOLERANCE {
-                    // A floating panel sits flush with the call's right edge.
-                    found.push(format!(
-                        "{at}: floating panel {} is off the call's right edge {}",
-                        describe(panel),
-                        describe(main)
                     ));
                 }
                 end_guard_call(&mut visual, &app);
@@ -3203,11 +3227,10 @@ pub(crate) mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
-    /// Two side panels in a call too narrow to keep them beside the stage
-    /// float over the stage, below the toolbar, flush with the call's right
-    /// edge and side by side.
+    /// Two side panels sit beside the tiles. Only a call too narrow for that
+    /// lays them over the stage, flush with the call's right edge.
     #[gpui_kit::test]
-    fn two_side_panels_float_over_a_narrow_stage(cx: &mut TestAppContext) {
+    fn two_side_panels_cover_the_stage_only_in_a_very_narrow_call(cx: &mut TestAppContext) {
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let mut found = Vec::new();
@@ -3240,9 +3263,10 @@ pub(crate) mod frames {
                     describe(people)
                 ));
             }
-            if !overlaps(chat, stage) || !overlaps(people, stage) {
+            let covers = width < 1000.;
+            if overlaps(chat, stage) != covers || overlaps(people, stage) != covers {
                 found.push(format!(
-                    "{at}: panels {} {} sit beside the stage {}, not over it",
+                    "{at}: panels {} {} against the stage {}, expected over it: {covers}",
                     describe(chat),
                     describe(people),
                     describe(stage)
@@ -3260,7 +3284,7 @@ pub(crate) mod frames {
                     describe(main)
                 ));
             }
-            if call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_some() {
+            if covers && call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_some() {
                 found.push(format!("{at}: floating panels show a resize handle"));
             }
             end_guard_call(&mut visual, &app);
@@ -3337,13 +3361,13 @@ pub(crate) mod frames {
     fn a_narrow_call_window_keeps_the_side_panel_at_its_default(cx: &mut TestAppContext) {
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        let mut call_visual = call_with_chat_panel(&mut visual, &app, 5000, (1000., 700.), false);
+        let mut call_visual = call_with_chat_panel(&mut visual, &app, 5000, (560., 480.), false);
         let panel = call_visual
             .debug_bounds(CHAT_PANEL_TAG)
             .expect("chat panel rendered");
         assert_eq!(f32::from(panel.size.width), SIDE_PANEL_WIDTH);
         assert!(call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_none());
-        let found = call_layout_overlaps(&mut call_visual, "@1000x700");
+        let found = call_layout_overlaps(&mut call_visual, "@560x480");
         assert!(found.is_empty(), "{}", found.join("\n"));
         end_guard_call(&mut visual, &app);
     }
@@ -4454,6 +4478,78 @@ pub(crate) mod frames {
                     "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {inset}"
                 );
             }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[gpui_kit::test]
+    fn settings_user_agent_wraps_buttons_at_narrow_width(cx: &mut TestAppContext) {
+        struct ResetUserAgent;
+        impl Drop for ResetUserAgent {
+            fn drop(&mut self) {
+                crate::settings::set_thread_saved_user_agent(None);
+            }
+        }
+        let _locale = crate::i18n::locale_test_lock();
+        let _reset = ResetUserAgent;
+        crate::settings::set_thread_saved_user_agent(Some(Some(
+            "Mozilla/5.0 Custom/1.0".to_owned(),
+        )));
+
+        for locale in ["en", "fr"] {
+            app_base::ui_locale::apply_locale(locale);
+            let (handle, state) = mount_with(cx, true);
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            visual.simulate_resize(size(px(640.), px(480.)));
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.open_settings(SettingsSection::General, cx)
+                })
+            });
+            collect(&mut visual, Some("settings/general/user-agent-reset"));
+            let row = visual
+                .debug_bounds("settings/general/user-agent-row")
+                .expect("user-agent row");
+            let input = visual
+                .debug_bounds("settings/general/user-agent-input")
+                .expect("user-agent input");
+            let save = visual
+                .debug_bounds("settings/general/user-agent-save")
+                .expect("user-agent save button");
+            let reset = visual
+                .debug_bounds("settings/general/user-agent-reset")
+                .expect("user-agent reset button");
+            let input_width = f32::from(input.size.width);
+            assert!(
+                input_width >= 160.,
+                "{locale}: user-agent input squeezed to {input_width}px in row {}",
+                describe(row)
+            );
+            assert!(
+                save.top() >= input.bottom() - px(1.) && reset.top() >= input.bottom() - px(1.),
+                "{locale}: buttons should wrap below input; input={}, save={}, reset={}",
+                describe(input),
+                describe(save),
+                describe(reset)
+            );
+            for (name, button) in [("save", save), ("reset", reset)] {
+                assert!(
+                    button.left() >= row.left() - px(1.) && button.right() <= row.right() + px(1.),
+                    "{locale}: {name} button {} overflows row {}",
+                    describe(button),
+                    describe(row)
+                );
+            }
+            let separate = save.right() <= reset.left() + px(1.)
+                || reset.right() <= save.left() + px(1.)
+                || save.bottom() <= reset.top() + px(1.)
+                || reset.bottom() <= save.top() + px(1.);
+            assert!(
+                separate,
+                "{locale}: save {} and reset {} overlap",
+                describe(save),
+                describe(reset)
+            );
         }
     }
 
@@ -8208,9 +8304,9 @@ pub(crate) mod frames {
         (call_window, app, sent)
     }
 
-    fn mute_toggles(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
+    fn mute_presses(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
         std::iter::from_fn(|| sent.try_recv().ok())
-            .filter(|command| *command == CallCommand::Mute(MuteCommand::Toggle))
+            .filter(|command| matches!(command, CallCommand::Mute(_)))
             .count()
     }
 
@@ -8231,7 +8327,7 @@ pub(crate) mod frames {
             collect(&mut call_window, None);
         }
         assert_eq!(
-            mute_toggles(&mut sent),
+            mute_presses(&mut sent),
             3,
             "one click and two presses of Space"
         );
@@ -8255,7 +8351,7 @@ pub(crate) mod frames {
                 keystroke: key("space"),
             },
         );
-        assert_eq!(mute_toggles(&mut sent), 1, "only the click toggles");
+        assert_eq!(mute_presses(&mut sent), 1, "only the click toggles");
     }
 
     /// When the focused mic stops taking focus, the call shortcuts keep working.

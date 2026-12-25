@@ -25,6 +25,7 @@ use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
+use state::account_context::TeamsContext;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProposalStatus {
@@ -43,6 +44,8 @@ pub struct Thumbnail {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProposalPicture {
     pub name: String,
+    /// Where the app read it. None when the agent sent the bytes itself.
+    pub path: Option<String>,
     pub bytes: Arc<Vec<u8>>,
     pub thumbnail: Option<Thumbnail>,
 }
@@ -81,6 +84,7 @@ pub struct AgentApi {
     demo: bool,
     announced_meetings: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
+    personal_messages: bridge::PersonalMessages,
 }
 
 struct AgentApiHandle(Entity<AgentApi>);
@@ -194,6 +198,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         demo,
         announced_meetings: HashSet::new(),
         revision_watchers: HashMap::new(),
+        personal_messages: bridge::PersonalMessages::from_now(),
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -216,11 +221,26 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     engine_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady => engine_ready(&app, cx),
+        AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
     })
     .detach();
+}
+
+fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
+    if app.read(cx).mode.context != TeamsContext::Personal {
+        return;
+    }
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    api.update(cx, |api, _| {
+        let my_id = mcp::TeamsSource::me_id(api.source.as_ref());
+        api.personal_messages
+            .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
+    });
 }
 
 fn engine_ready(app: &Entity<AppState>, cx: &mut App) {

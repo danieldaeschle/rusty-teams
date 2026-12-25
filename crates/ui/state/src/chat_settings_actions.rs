@@ -143,6 +143,8 @@ impl AppState {
                 Ok(Ok(document)) => document,
                 Ok(Err(error)) => {
                     log::warn!("chat settings not read: {error}");
+                    this.update(cx, |state, _| state.account_settings_failed = true)
+                        .ok();
                     return;
                 }
                 Err(_) => return,

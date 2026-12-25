@@ -21,6 +21,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         team_id: &str,
         channel_id: &str,
+        first_page: usize,
     ) -> Result<Delta> {
         let previous = self.store.sync_state(channel_id)?.unwrap_or_default();
         if let Some(link) = previous.delta_link.clone() {
@@ -42,14 +43,27 @@ impl<R: Remote> SyncEngine<R> {
                 Err(_) => {}
             }
         }
-        self.refresh_channel_first_page(team_id, channel_id).await
+        // With posts cached this page stands in for the delta: a small one would leave a larger gap
+        // below it while the delta keeps failing.
+        let page_size = if previous.newest_seen.is_none() {
+            first_page
+        } else {
+            self.config.page_size
+        };
+        self.refresh_channel_first_page(team_id, channel_id, page_size)
+            .await
     }
 
-    async fn refresh_channel_first_page(&self, team_id: &str, channel_id: &str) -> Result<Delta> {
+    async fn refresh_channel_first_page(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        page_size: usize,
+    ) -> Result<Delta> {
         let started_at = Utc::now();
         let page = self
             .remote
-            .channel_messages(team_id, channel_id, self.config.page_size)
+            .channel_messages(team_id, channel_id, page_size)
             .await?;
         let next_link = page.next_link.clone();
         let mut records = thread_records(channel_id, &page.items);
@@ -225,7 +239,7 @@ impl<R: Remote> SyncEngine<R> {
         let page = self.remote.channel_messages_at(cursor).await?;
         let mut records = thread_records(channel_id, &page.items);
         self.apply_chat_emotions(channel_id, &mut records).await;
-        self.ingest(channel_id, records.clone())?;
+        self.ingest_with(channel_id, records.clone(), true, false)?;
         let page_oldest = records.iter().map(|record| record.created_at).min();
         // A link back to the same page would be asked for again and again.
         let next_link = page.next_link.filter(|link| link != cursor);
