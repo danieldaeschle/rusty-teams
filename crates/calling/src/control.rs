@@ -228,6 +228,11 @@ pub enum CallUpdate {
         outcome: std::result::Result<u16, String>,
     },
     MeetingChat(String),
+    /// Channel post anchor paired with its conversation thread from `activeModalities.groupChat`.
+    MeetingChatPost {
+        thread_id: String,
+        message_id: String,
+    },
     MeetingTenant(String),
     Notice(String),
 }
