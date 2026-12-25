@@ -170,6 +170,12 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let binary = directory.join("claude");
         std::fs::write(&binary, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(resolve_program(binary.to_str().unwrap()).is_none());
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         assert_eq!(
             resolve_program(binary.to_str().unwrap()).as_deref(),
             Some(binary.as_path())

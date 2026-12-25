@@ -2570,11 +2570,9 @@ impl NotificationCenter {
                     .update(cx, |state, cx| state.decline_ring(ring_id, cx));
             }
             DesktopKey::Ring(ring_id) if action_id == action::ACCEPT_AUDIO => {
-                self.queue_desktop_close(DesktopKey::Ring(ring_id));
                 self.accept_ring(ring_id, calling::AcceptMode::Audio, cx);
             }
             DesktopKey::Ring(ring_id) if action_id == action::ACCEPT_VIDEO => {
-                self.queue_desktop_close(DesktopKey::Ring(ring_id));
                 self.accept_ring(ring_id, calling::AcceptMode::Video, cx);
             }
             DesktopKey::Meeting(toast_id)
