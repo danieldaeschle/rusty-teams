@@ -176,6 +176,7 @@ settings:
     out_of_office: "MIMO KANCELÁRIE"
     people: "ĽUDIA"
     ringtones: "VYZVÁŇACIE TÓNY"
+    captions: "TITULKY A PREPISY"
     server: "SERVER"
     teams_and_channels: "TÍMY A KANÁLY"
   calendar:
@@ -433,6 +434,10 @@ settings:
     read_receipts_detail: "Umožnite ostatným zistiť, kedy ste si prečítali ich správy, a zistite, kedy si prečítali vaše. Aby sa nastavenie v chatoch prejavilo, zatvorte a znova otvorte ich okná."
   calls:
     ringtones: Vyzváňacie tóny
+    identify_me_in_captions: "Automaticky ma identifikovať v živých titulkoch a prepisoch"
+    identify_me_in_captions_detail: "Vaše meno sa zobrazuje vedľa toho, čo hovoríte v živých titulkoch a prepisoch. Vypnutím skryjete svoje meno v Teams."
+    identify_me_loading: "Načítava sa z vášho účtu Teams..."
+    identify_me_unavailable: "Nepodarilo sa načítať toto nastavenie z vášho účtu Teams."
   about:
     build: "Zostavenie"
   account:
@@ -704,6 +709,7 @@ calls:
     echo_test_failed: Testovací hovor sa nepodarilo spustiť
     captions_join_failed: Služba titulkov sa nemohla pripojiť
     caption_language_failed: Nepodarilo sa zmeniť hovorený jazyk
+    caption_attribution_save_failed: "Nepodarilo sa aktualizovať identifikáciu rečníka v titulkoch"
     camera_start: "Kameru sa nepodarilo spustiť: %{detail}"
     camera_restart: "Kameru sa nepodarilo reštartovať: %{detail}"
     sharing_start: "Zdieľanie sa nepodarilo spustiť: %{detail}"
@@ -1207,6 +1213,7 @@ calls:
     show_transcript: "Zobraziť prepis"
     size: "Veľkosť"
     spoken_language: "Hovorený jazyk"
+    speaker_name: "Meno rečníka"
     stop_detail: "Súbor sa uloží do OneDrivu organizátora a odkaz sa zobrazí v chate schôdze."
   stage:
     bring_back: "Obnoviť"

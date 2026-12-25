@@ -176,6 +176,7 @@ settings:
     out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
+    captions: "NAPISY I TRANSKRYPCJE"
     server: "SERWER"
     teams_and_channels: "ZESPOŁY I KANAŁY"
   calendar:
@@ -433,6 +434,10 @@ settings:
     read_receipts_detail: "Informuj innych, kiedy widzisz ich wiadomości, i sprawdzaj, kiedy oni zobaczą Twoje. Zamknij i otwórz ponownie okna czatów, aby ustawienie zaczęło w nich działać."
   calls:
     ringtones: Dzwonki
+    identify_me_in_captions: "Automatycznie identyfikuj mnie w napisach na żywo i transkrypcjach"
+    identify_me_in_captions_detail: "Twoje imię i nazwisko pojawia się obok Twoich wypowiedzi w napisach na żywo i transkrypcjach. Wyłącz, aby ukryć swoje imię i nazwisko w Teams."
+    identify_me_loading: "Ładowanie z Twojego konta Teams..."
+    identify_me_unavailable: "Nie udało się odczytać tego ustawienia z Twojego konta Teams."
   about:
     build: "Kompilacja"
   account:
@@ -704,6 +709,7 @@ calls:
     echo_test_failed: Nie udało się rozpocząć połączenia testowego
     captions_join_failed: Usługa napisów nie mogła dołączyć
     caption_language_failed: Nie udało się zmienić języka mówionego
+    caption_attribution_save_failed: "Nie udało się zaktualizować identyfikacji mówcy w napisach"
     camera_start: "Nie udało się uruchomić kamery: %{detail}"
     camera_restart: "Nie udało się ponownie uruchomić kamery: %{detail}"
     sharing_start: "Nie udało się rozpocząć udostępniania: %{detail}"
@@ -1207,6 +1213,7 @@ calls:
     show_transcript: "Pokaż transkrypcję"
     size: "Rozmiar"
     spoken_language: "Język mówiony"
+    speaker_name: "Nazwa mówcy"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
   stage:
     bring_back: "Przywróć"
