@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
-use session::{Method, Scope};
+use session::{Method, Request, Scope};
 
 use crate::client::Graph;
 use crate::error::{Error, Result};
@@ -20,6 +20,8 @@ pub struct DriveEntry {
     pub modified_by: Option<String>,
     pub child_count: Option<u64>,
     pub download_url: Option<String>,
+    pub parent_item_id: Option<String>,
+    pub e_tag: Option<String>,
 }
 
 impl DriveEntry {
@@ -31,6 +33,19 @@ impl DriveEntry {
         if self.drive_id.is_empty() {
             self.drive_id.push_str(drive_id);
         }
+    }
+
+    /// Only actual children with a specific version can be mutated, not linked aliases or the root.
+    pub fn can_modify_in(&self, parent: &DriveFolder) -> bool {
+        !self.id.is_empty()
+            && !parent.item_id.is_empty()
+            && !parent.drive_id.is_empty()
+            && self.id != parent.item_id
+            && self.drive_id == parent.drive_id
+            && self.parent_item_id.as_deref() == Some(parent.item_id.as_str())
+            && self.e_tag.as_deref().is_some_and(|tag| {
+                !tag.trim().is_empty() && tag.trim() != "*" && !tag.contains(['\r', '\n'])
+            })
     }
 
     pub fn folder(&self) -> DriveFolder {
@@ -56,6 +71,8 @@ struct RawEntry {
     #[serde(default, rename = "@microsoft.graph.downloadUrl")]
     download_url: Option<String>,
     parent_reference: Option<RawParent>,
+    e_tag: Option<String>,
+    remote_item: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +98,7 @@ struct RawFolder {
 #[serde(rename_all = "camelCase")]
 struct RawParent {
     drive_id: Option<String>,
+    id: Option<String>,
 }
 
 impl From<RawEntry> for DriveEntry {
@@ -91,6 +109,15 @@ impl From<RawEntry> for DriveEntry {
                 .or(actor.application)
                 .and_then(|identity| identity.display_name)
         });
+        let parent_item_id = raw
+            .parent_reference
+            .as_ref()
+            .and_then(|parent| parent.id.clone());
+        let e_tag = if raw.remote_item.is_none() {
+            raw.e_tag
+        } else {
+            None
+        };
         DriveEntry {
             drive_id: raw
                 .parent_reference
@@ -104,11 +131,63 @@ impl From<RawEntry> for DriveEntry {
             modified_by,
             child_count: raw.folder.map(|folder| folder.child_count),
             download_url: raw.download_url.filter(|url| !url.is_empty()),
+            parent_item_id,
+            e_tag,
         }
     }
 }
 
+fn mutation_request(
+    parent: &DriveFolder,
+    entry: &DriveEntry,
+    name: Option<&str>,
+) -> Result<Request> {
+    if !entry.can_modify_in(parent) {
+        return Err(Error::LibraryItemChanged);
+    }
+    let body = name.map(|name| json!({"name": name}));
+    Ok(Request {
+        method: if body.is_some() {
+            Method::Patch
+        } else {
+            Method::Delete
+        },
+        body,
+        headers: vec![(
+            "If-Match".into(),
+            entry.e_tag.clone().ok_or(Error::LibraryItemChanged)?,
+        )],
+        ..Request::get(urls::drive_item(&parent.drive_id, &entry.id))
+    })
+}
+
+fn same_library_version(parent: &DriveFolder, listed: &DriveEntry, current: &DriveEntry) -> bool {
+    listed.can_modify_in(parent)
+        && current.can_modify_in(parent)
+        && current.id == listed.id
+        && current.name == listed.name
+        && current.e_tag == listed.e_tag
+}
+
 impl Graph {
+    /// Graph DELETE of a driveItem sends it to the SharePoint recycle bin.
+    /// PATCH updates only the name. Never use a path or a wildcard version for a mutation.
+    pub async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<()> {
+        let request = mutation_request(parent, entry, name)?;
+        let scope = Scope::graph(FILES_SCOPE);
+        let current: DriveEntry = serde_json::from_value(self.get(&request.url, &scope).await?)?;
+        if !same_library_version(parent, entry, &current) {
+            return Err(Error::LibraryItemChanged);
+        }
+        self.session().send(request, &scope).await?;
+        Ok(())
+    }
+
     pub async fn channel_files_root(&self, team_id: &str, channel_id: &str) -> Result<DriveEntry> {
         let body = self
             .get(
@@ -166,6 +245,99 @@ mod tests {
 
     fn page(body: serde_json::Value) -> Page<DriveEntry> {
         Page::parse(body, Scope::graph(FILES_SCOPE)).unwrap()
+    }
+
+    fn listed_item() -> (DriveFolder, DriveEntry) {
+        let parent = DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "parent".into(),
+        };
+        let entry = serde_json::from_value(json!({
+            "id": "item", "name": "Report.docx", "eTag": "\"version\"",
+            "parentReference": { "driveId": "drive", "id": "parent" }
+        }))
+        .unwrap();
+        (parent, entry)
+    }
+
+    #[test]
+    fn library_rename_and_delete_use_the_exact_item_and_listed_version() {
+        let (parent, entry) = listed_item();
+        let rename = mutation_request(&parent, &entry, Some("Revised.docx")).unwrap();
+        let delete = mutation_request(&parent, &entry, None).unwrap();
+        assert_eq!(rename.method, Method::Patch);
+        assert_eq!(delete.method, Method::Delete);
+        assert_eq!(rename.body, Some(json!({"name": "Revised.docx"})));
+        assert!(delete.body.is_none());
+        for request in [rename, delete] {
+            assert_eq!(request.url, urls::drive_item("drive", "item"));
+            assert_eq!(
+                request.headers,
+                vec![("If-Match".into(), "\"version\"".into())]
+            );
+            assert!(!request.anonymous);
+        }
+    }
+
+    #[test]
+    fn library_mutation_rejects_root_links_foreign_parents_and_missing_versions() {
+        let (parent, entry) = listed_item();
+        for (field, value) in [
+            ("id", json!("parent")),
+            (
+                "parentReference",
+                json!({"driveId": "other", "id": "parent"}),
+            ),
+            (
+                "parentReference",
+                json!({"driveId": "drive", "id": "other"}),
+            ),
+            ("parentReference", json!({"driveId": "drive"})),
+            ("eTag", json!(null)),
+            ("eTag", json!("*")),
+            ("remoteItem", json!({"id": "linked"})),
+        ] {
+            let mut raw = json!({
+                "id": entry.id, "name": entry.name, "eTag": entry.e_tag,
+                "parentReference": {"driveId": "drive", "id": "parent"}
+            });
+            raw[field] = value;
+            let unsafe_entry: DriveEntry = serde_json::from_value(raw).unwrap();
+            assert!(
+                mutation_request(&parent, &unsafe_entry, None).is_err(),
+                "{field}"
+            );
+            assert!(
+                mutation_request(&parent, &unsafe_entry, Some("Name")).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn library_mutation_does_not_use_a_new_or_moved_version_after_confirmation() {
+        let (parent, entry) = listed_item();
+        assert!(same_library_version(&parent, &entry, &entry));
+        for current in [
+            DriveEntry {
+                e_tag: Some("new".into()),
+                ..entry.clone()
+            },
+            DriveEntry {
+                name: "Other.docx".into(),
+                ..entry.clone()
+            },
+            DriveEntry {
+                parent_item_id: Some("elsewhere".into()),
+                ..entry.clone()
+            },
+            DriveEntry {
+                id: "replacement".into(),
+                ..entry.clone()
+            },
+        ] {
+            assert!(!same_library_version(&parent, &entry, &current));
+        }
     }
 
     #[test]

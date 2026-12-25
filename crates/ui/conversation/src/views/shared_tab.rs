@@ -50,6 +50,10 @@ pub enum SharedCommand {
     OpenInBrowser(usize),
     Download(usize),
     CopyLink(usize),
+    Rename(usize, u64),
+    Delete(usize, u64),
+    ConfirmDelete(u64),
+    CancelDelete(u64),
     SelectFile(usize, bool),
     SelectAllFiles(bool),
     CopySelectedLinks,
@@ -74,6 +78,10 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub new_folder: Option<&'a Entity<InputState>>,
+    pub renaming: bool,
+    pub delete_confirmation: Option<&'a str>,
+    pub writable: bool,
+    pub generation: u64,
     pub status: Option<&'a str>,
     pub download_states: Vec<Option<DownloadState>>,
 }
@@ -263,6 +271,7 @@ fn entry_row(
     entry: &DriveEntry,
     selected: bool,
     download: Option<String>,
+    mutation_generation: Option<u64>,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
@@ -338,11 +347,26 @@ fn entry_row(
                     SharedCommand::Download(index),
                 ))
             };
-            popup.item(item(
+            let popup = popup.item(item(
                 tr("common.copy_link"),
                 IconName::Link,
                 SharedCommand::CopyLink(index),
-            ))
+            ));
+            if let Some(generation) = mutation_generation {
+                popup
+                    .item(item(
+                        tr("shared_tab.rename"),
+                        IconName::Pencil,
+                        SharedCommand::Rename(index, generation),
+                    ))
+                    .item(item(
+                        tr("common.delete"),
+                        IconName::Trash,
+                        SharedCommand::Delete(index, generation),
+                    ))
+            } else {
+                popup
+            }
         })
 }
 
@@ -402,7 +426,7 @@ fn centered_note(text: String) -> Div {
     centered().child(div().min_w_0().child(text))
 }
 
-fn new_folder_row(input: &Entity<InputState>) -> Div {
+fn new_folder_row(input: &Entity<InputState>, renaming: bool) -> Div {
     h_flex()
         .w_full()
         .flex_none()
@@ -410,7 +434,15 @@ fn new_folder_row(input: &Entity<InputState>) -> Div {
         .pb(px(8.))
         .gap(px(8.))
         .items_center()
-        .child(icon(IconName::Folder, 18., theme::accent_text()))
+        .child(icon(
+            if renaming {
+                IconName::Pencil
+            } else {
+                IconName::Folder
+            },
+            18.,
+            theme::accent_text(),
+        ))
         .child(
             div()
                 .w(px(NEW_FOLDER_WIDTH))
@@ -428,7 +460,11 @@ fn new_folder_row(input: &Entity<InputState>) -> Div {
             div()
                 .text_size(theme::text_caption())
                 .text_color(theme::text_faint())
-                .child(tr("shared_tab.create_hint")),
+                .child(tr(if renaming {
+                    "shared_tab.rename_hint"
+                } else {
+                    "shared_tab.create_hint"
+                })),
         )
 }
 
@@ -535,14 +571,59 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     .download_states
                     .get(index)
                     .and_then(|state| download_label(state.as_ref()));
-                entry_row(index, entry, view.selected.contains(&index), download, run)
+                let generation = (view.writable
+                    && view
+                        .path
+                        .is_some_and(|path| entry.can_modify_in(path.current())))
+                .then_some(view.generation);
+                entry_row(
+                    index,
+                    entry,
+                    view.selected.contains(&index),
+                    download,
+                    generation,
+                    run,
+                )
             }))
             .into_any_element(),
     };
     v_flex()
         .size_full()
         .child(header(SharedScope::Library, true, toolbar, run))
-        .children(view.new_folder.map(new_folder_row))
+        .children(
+            view.new_folder
+                .map(|input| new_folder_row(input, view.renaming)),
+        )
+        .children(view.delete_confirmation.map(|text| {
+            let confirm = run.clone();
+            let cancel = run.clone();
+            let generation = view.generation;
+            v_flex()
+                .px(px(SIDE_PADDING))
+                .pb(px(8.))
+                .gap(px(8.))
+                .child(div().text_size(theme::text_label()).child(text.to_owned()))
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("library-cancel-delete")
+                                .label(tr("common.cancel"))
+                                .on_click(move |_, window, cx| {
+                                    cancel(SharedCommand::CancelDelete(generation), window, cx)
+                                }),
+                        )
+                        .child(
+                            Button::new("library-confirm-delete")
+                                .danger()
+                                .label(tr("common.delete"))
+                                .disabled(!view.writable)
+                                .on_click(move |_, window, cx| {
+                                    confirm(SharedCommand::ConfirmDelete(generation), window, cx)
+                                }),
+                        ),
+                )
+        }))
         .children(view.status.map(|status| {
             div()
                 .px(px(SIDE_PADDING))
