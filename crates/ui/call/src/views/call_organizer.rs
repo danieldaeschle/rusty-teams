@@ -16,7 +16,6 @@ use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
-use super::call_timer::open_timer_setup;
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
 use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
@@ -631,7 +630,9 @@ fn meeting_items(
         popup = popup.item(
             PopupMenuItem::new(tr("calls.timer.menu_item"))
                 .icon(IconName::Timer)
-                .on_click(move |_, window, cx| open_timer_setup(&timer_app, window, cx)),
+                .on_click(move |_, _, cx| {
+                    timer_app.update(cx, |state, cx| state.set_meeting_timer_setup(true, cx))
+                }),
         );
     }
     let popup = popup.item(

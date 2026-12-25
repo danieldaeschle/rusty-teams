@@ -83,7 +83,10 @@ pub struct ActiveCall {
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
     pub timer_draft_ms: u64,
-    pub timer_chime_sequence: Option<u64>,
+    /// The time and its popover show while somebody sets the timer.
+    pub timer_setup_open: bool,
+    /// The timer seen counting down here: only then its end plays the chime.
+    pub timer_counting: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,7 +183,8 @@ impl ActiveCall {
             push_to_talk: PushToTalk::default(),
             report: None,
             timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
-            timer_chime_sequence: None,
+            timer_setup_open: false,
+            timer_counting: None,
         }
     }
 

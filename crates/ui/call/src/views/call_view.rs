@@ -35,7 +35,7 @@ use super::call_organizer::{
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
-use super::call_timer::meeting_timer_bar;
+use super::call_timer::meeting_timer_line;
 use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, on_tool_click,
     split_chevron, tool_face, tool_trigger,
@@ -1700,7 +1700,7 @@ pub fn render_call_view(
         .debug_selector(|| "shell/islands/main/call-banners".into())
         .w_full()
         .flex_none()
-        .children(meeting_timer_bar(app, model))
+        .children(meeting_timer_line(app, call, model))
         .children(lobby_banner(app, model, call.lobby_list_open))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))

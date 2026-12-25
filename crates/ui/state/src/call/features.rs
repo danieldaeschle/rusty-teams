@@ -188,18 +188,18 @@ impl AppState {
         self.send_call_command(CallCommand::OpenWhiteboard { title });
     }
 
-    pub fn adjust_meeting_timer_draft(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
-        const MINUTE_STEP_MS: u64 = 60_000;
-        let Some(call) = self.call.as_mut() else {
-            return;
-        };
-        let next = if delta_ms >= 0 {
-            call.timer_draft_ms.saturating_add(delta_ms as u64)
-        } else {
-            call.timer_draft_ms.saturating_sub(delta_ms.unsigned_abs())
-        };
-        call.timer_draft_ms = next.clamp(MINUTE_STEP_MS, calling::MAX_TIMER_DURATION_MS);
-        cx.notify();
+    pub fn set_meeting_timer_draft(&mut self, duration_ms: u64, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.timer_draft_ms = duration_ms.min(calling::MAX_TIMER_DURATION_MS);
+            cx.notify();
+        }
+    }
+
+    pub fn set_meeting_timer_setup(&mut self, open: bool, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.timer_setup_open = open && call.model.can_edit_meeting_timer();
+            cx.notify();
+        }
     }
 
     pub fn start_meeting_timer(&mut self, cx: &mut Context<Self>) {
@@ -208,16 +208,24 @@ impl AppState {
             .as_ref()
             .filter(|call| call.model.can_edit_meeting_timer())
             .map(|call| call.timer_draft_ms)
+            .filter(|duration_ms| *duration_ms >= calling::MIN_TIMER_DURATION_MS)
         else {
             return;
         };
+        self.set_meeting_timer_setup(false, cx);
         self.send_call_command(CallCommand::MeetingTimer(
             calling::MeetingTimerAction::Start { duration_ms },
         ));
         cx.notify();
     }
 
-    pub fn toggle_meeting_timer_pause(&mut self, cx: &mut Context<Self>) {
+    /// The first button of the timer: starts the set time, pauses it or goes on.
+    pub fn run_or_pause_meeting_timer(&mut self, cx: &mut Context<Self>) {
+        let has_timer = |call: &crate::call::ActiveCall| call.model.meeting_timer.is_some();
+        if !self.call.as_ref().is_some_and(has_timer) {
+            self.start_meeting_timer(cx);
+            return;
+        }
         let Some(action) = self
             .call
             .as_ref()
@@ -257,22 +265,24 @@ impl AppState {
         }
     }
 
-    /// Plays the meeting reminder chime once when a running countdown crosses zero.
-    /// Does not re-chime if a timer was already in overtime when resumed or joined late.
+    /// Plays the chime when a timer seen counting down here reaches zero. Somebody who joins, or
+    /// resumes it, after that hears nothing.
     pub fn check_meeting_timer_chime(&mut self, now_ms: i64, cx: &mut Context<Self>) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        let Some(timer) = call.model.meeting_timer.as_ref() else {
-            call.timer_chime_sequence = None;
+        let running = call
+            .model
+            .meeting_timer
+            .as_ref()
+            .filter(|timer| timer.status == calling::TimerStatus::InProgress);
+        let Some(timer) = running else {
+            call.timer_counting = None;
             return;
         };
-        if timer.status == calling::TimerStatus::InProgress
-            && timer.remaining_duration_ms > 0
-            && timer.remaining_ms(now_ms) <= 0
-            && call.timer_chime_sequence != Some(timer.sequence_number)
-        {
-            call.timer_chime_sequence = Some(timer.sequence_number);
+        if timer.remaining_ms(now_ms) > 0 {
+            call.timer_counting = Some(timer.sequence_number);
+        } else if call.timer_counting.take() == Some(timer.sequence_number) {
             cx.emit(AppEvent::CallTone(
                 chatsvc::sounds::CallTone::MeetingReminder,
             ));
@@ -476,23 +486,46 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn meeting_timer_draft_stays_on_whole_minute_bounds(cx: &mut TestAppContext) {
+    fn the_timer_starts_with_the_set_time_and_closes_its_setup(cx: &mut TestAppContext) {
         let app = connected_meeting_app(cx);
         app.update(cx, |state, cx| {
-            assert_eq!(
-                state.call.as_ref().unwrap().timer_draft_ms,
-                calling::DEFAULT_TIMER_DURATION_MS
+            state.set_meeting_timer_setup(true, cx);
+            state.set_meeting_timer_draft(9_000_000, cx);
+            let call = state.call.as_ref().unwrap();
+            assert_eq!(call.timer_draft_ms, calling::MAX_TIMER_DURATION_MS);
+            state.set_meeting_timer_draft(0, cx);
+            state.start_meeting_timer(cx);
+            assert!(
+                state.call.as_ref().unwrap().timer_setup_open,
+                "0:00 cannot start"
             );
-            state.adjust_meeting_timer_draft(-600_000, cx);
-            assert_eq!(state.call.as_ref().unwrap().timer_draft_ms, 60_000);
-            state.adjust_meeting_timer_draft(60_000, cx);
-            assert_eq!(state.call.as_ref().unwrap().timer_draft_ms, 120_000);
-            state.adjust_meeting_timer_draft(9_000_000, cx);
-            assert_eq!(
-                state.call.as_ref().unwrap().timer_draft_ms,
-                calling::MAX_TIMER_DURATION_MS
-            );
+            state.set_meeting_timer_draft(90_000, cx);
+            state.start_meeting_timer(cx);
+            assert!(!state.call.as_ref().unwrap().timer_setup_open);
         });
+    }
+
+    #[gpui_kit::test]
+    fn joining_after_the_end_plays_no_chime(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        let chimes = Rc::new(RefCell::new(0usize));
+        let heard = chimes.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                *heard.borrow_mut() += usize::from(matches!(event, AppEvent::CallTone(_)));
+            })
+            .detach();
+        });
+        let start_ms = 1_000_000i64;
+        let duration_ms = 60_000;
+        let ended = MeetingTimerAction::Start { duration_ms };
+        app.update(cx, |state, cx| {
+            state.call.as_mut().unwrap().model.meeting_timer =
+                calling::meeting_timer::apply_action(None, ended, 1, start_ms);
+            state.check_meeting_timer_chime(start_ms + 300_000, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*chimes.borrow(), 0);
     }
 
     #[gpui_kit::test]

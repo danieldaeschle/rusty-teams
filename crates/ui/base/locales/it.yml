@@ -1124,14 +1124,11 @@ calls:
     title: Opzioni della riunione
   timer:
     menu_item: "Timer"
-    title: "Timer"
     start: "Avvia"
     pause: "Pausa"
     resume: "Riprendi"
     reset: "Reimposta"
     cancel: "Annulla timer"
-    paused: "In pausa"
-    over_time: "Tempo scaduto"
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"

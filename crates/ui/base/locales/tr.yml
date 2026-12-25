@@ -1124,14 +1124,11 @@ calls:
     title: Toplantı seçenekleri
   timer:
     menu_item: "Zamanlayıcı"
-    title: "Zamanlayıcı"
     start: "Başlat"
     pause: "Duraklat"
     resume: "Devam et"
     reset: "Sıfırla"
     cancel: "Zamanlayıcıyı iptal et"
-    paused: "Duraklatıldı"
-    over_time: "Süre doldu"
     add_1_min: "+1 dk"
     add_5_min: "+5 dk"
     add_10_min: "+10 dk"

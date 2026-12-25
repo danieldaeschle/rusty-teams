@@ -286,14 +286,6 @@ pub fn update_meeting_states_body(
     })
 }
 
-#[derive(Debug, Clone)]
-struct PendingTimerUpdate {
-    operation_id: String,
-    sequence_number: u64,
-    previous_sequence: u64,
-    previous_state: Option<MeetingTimerState>,
-}
-
 /// Result of handling a `/conversation/updateMeetingStatesStatus/` callback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimerStatusOutcome {
@@ -308,7 +300,12 @@ pub enum TimerStatusOutcome {
 pub struct MeetingTimerWatcher {
     sequence_number: u64,
     current: Option<MeetingTimerState>,
-    pending: Option<PendingTimerUpdate>,
+    /// What the server has: a refused change goes back to it, also when more changes were sent
+    /// on top of the refused one.
+    confirmed_sequence: u64,
+    confirmed: Option<MeetingTimerState>,
+    /// Sent changes without an answer, by operation, oldest first.
+    pending: Vec<(String, MeetingTimerState)>,
 }
 
 impl MeetingTimerWatcher {
@@ -321,12 +318,7 @@ impl MeetingTimerWatcher {
     }
 
     pub fn record_local(&mut self, operation_id: String, state: MeetingTimerState) {
-        self.pending = Some(PendingTimerUpdate {
-            operation_id,
-            sequence_number: state.sequence_number,
-            previous_sequence: self.sequence_number,
-            previous_state: self.current.clone(),
-        });
+        self.pending.push((operation_id, state.clone()));
         self.sequence_number = self.sequence_number.max(state.sequence_number);
         self.current = Some(state);
     }
@@ -359,23 +351,24 @@ impl MeetingTimerWatcher {
             return TimerStatusOutcome::Ignored;
         }
         let operation_id = body.get("operationId").and_then(Value::as_str);
-        let matches_pending = self
+        let answered = self
             .pending
-            .as_ref()
-            .is_some_and(|pending| operation_id.is_none_or(|id| id == pending.operation_id));
+            .iter()
+            .position(|(pending, _)| operation_id.is_none_or(|id| id == pending));
+        let Some(answered) = answered else {
+            return TimerStatusOutcome::Ignored;
+        };
+        let (_, state) = self.pending.remove(answered);
         if failed {
-            let rolled_back = if matches_pending {
-                let pending = self.pending.take().expect("checked above");
-                self.sequence_number = pending.previous_sequence;
-                self.current = pending.previous_state.clone();
-                pending.previous_state.unwrap_or_default()
-            } else {
-                self.current.clone().unwrap_or_default()
+            self.sequence_number = self.confirmed_sequence;
+            self.current = self.confirmed.clone();
+            return TimerStatusOutcome::Failed {
+                rolled_back: self.confirmed.clone().unwrap_or_default(),
             };
-            return TimerStatusOutcome::Failed { rolled_back };
         }
-        if matches_pending {
-            self.pending = None;
+        if state.sequence_number >= self.confirmed_sequence {
+            self.confirmed_sequence = state.sequence_number;
+            self.confirmed = Some(state);
         }
         TimerStatusOutcome::Confirmed
     }
@@ -391,13 +384,10 @@ impl MeetingTimerWatcher {
         }
         let parsed = parse_timer_entry(timer_entry, sequence)?;
         self.sequence_number = sequence;
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| sequence >= pending.sequence_number)
-        {
-            self.pending = None;
-        }
+        self.confirmed_sequence = sequence;
+        self.confirmed = Some(parsed.clone());
+        self.pending
+            .retain(|(_, state)| state.sequence_number > sequence);
         let previous = self.current.replace(parsed.clone());
         let changed = match previous {
             Some(ref old) => old != &parsed,
@@ -750,6 +740,49 @@ mod tests {
         ));
         assert!(watcher.current().is_none());
         assert_eq!(watcher.next_sequence(), 1);
+    }
+
+    #[test]
+    fn two_refused_changes_go_back_to_what_the_server_has() {
+        let mut watcher = MeetingTimerWatcher::default();
+        let now = 1_000_000i64;
+        let duration_ms = 120_000;
+        let answer = |operation: &str, code: u16| {
+            json!({
+                "operationId": operation,
+                "updateMeetingStatesResponse": [
+                    {"meetingStateName": "timer", "transactionEnd": {"code": code}}
+                ]
+            })
+        };
+        let mut send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
+            let next =
+                apply_action(watcher.current(), action, watcher.next_sequence(), now).unwrap();
+            watcher.record_local(operation.to_owned(), next);
+        };
+        send(
+            &mut watcher,
+            "start",
+            MeetingTimerAction::Start { duration_ms },
+        );
+        assert_eq!(
+            watcher.handle_status_response(&answer("start", 200)),
+            TimerStatusOutcome::Confirmed
+        );
+        send(&mut watcher, "pause", MeetingTimerAction::Pause);
+        send(&mut watcher, "reset", MeetingTimerAction::Reset);
+        for operation in ["pause", "reset"] {
+            assert!(matches!(
+                watcher.handle_status_response(&answer(operation, 403)),
+                TimerStatusOutcome::Failed { rolled_back }
+                    if rolled_back.status == TimerStatus::InProgress
+            ));
+        }
+        assert_eq!(watcher.next_sequence(), 2);
+        assert_eq!(
+            watcher.handle_status_response(&answer("somebody-else", 403)),
+            TimerStatusOutcome::Ignored
+        );
     }
 
     #[test]
