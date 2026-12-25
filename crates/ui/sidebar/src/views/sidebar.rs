@@ -7,7 +7,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{
+    Icon, Selectable as _, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{
@@ -367,6 +369,18 @@ fn lists_channels(tab: SidebarTab, state: &AppState) -> bool {
         SidebarTab::Chats => state.combined_chat_view(),
         _ => false,
     }
+}
+
+/// The filter button above a list. The same kind of button as its neighbours, so that they
+/// all react to the pointer alike.
+fn filter_button(id: &'static str, glyph: IconName, active: bool, label: String) -> Button {
+    Button::new(id)
+        .icon(Icon::new(glyph).when(active, |icon| icon.text_color(theme::accent_text())))
+        .ghost()
+        .size(px(NEW_CHAT_BUTTON_SIZE))
+        .rounded(px(8.))
+        .selected(active)
+        .accessibility_label(label)
 }
 
 fn list_menu_button(id: &'static str) -> Button {
