@@ -78,11 +78,11 @@ impl GuestSignInTracker {
     /// Only settle when the recovering org owns the active sign-in (or no guest sign-in is active).
     fn settle_for(&mut self, tenant_id: Option<&str>) -> bool {
         match tenant_id {
-            Some(tid) => {
+            Some(tenant_id) => {
                 if self
                     .active
                     .as_ref()
-                    .is_some_and(|attempt| attempt.tenant_id == tid)
+                    .is_some_and(|attempt| attempt.tenant_id == tenant_id)
                 {
                     self.active = None;
                     true
