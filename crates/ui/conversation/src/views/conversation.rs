@@ -48,6 +48,8 @@ mod copilot_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
+pub use header::BACK_TO_CHANNEL_TAG;
+#[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
@@ -146,6 +148,7 @@ const HEADER_PADDING: f32 = 20.;
 const HEADER_GAP: f32 = 12.;
 const HEADER_COMPACT_GAP: f32 = 4.;
 const POP_IN_BUTTON_SIZE: f32 = 32.;
+const HEADER_LEAD_SIZE: f32 = 36.;
 const TABS_INLINE_MIN_WIDTH: f32 = 560.;
 const FIND_MIN_TIMELINE_WIDTH: f32 = 360.;
 const TABS_ROW_HEIGHT: f32 = 36.;
@@ -380,6 +383,9 @@ pub struct ConversationView {
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
+    header_title_width: Cell<f32>,
+    /// How wide the buttons of each conversation's header were drawn.
+    header_buttons_width: RefCell<HashMap<String, Rc<Cell<f32>>>>,
     header_fit: header_fit::HeaderFit,
     /// The header offers "Back to meeting" instead of Join.
     header_in_meeting: Cell<bool>,
@@ -1106,6 +1112,8 @@ impl ConversationView {
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
+            header_title_width: Cell::default(),
+            header_buttons_width: RefCell::default(),
             header_fit: header_fit::HeaderFit::default(),
             header_in_meeting: Cell::default(),
             header_has_copilot: Cell::default(),
@@ -2341,6 +2349,7 @@ impl Render for ConversationView {
             // The meeting panel has its own header and stays on the meeting's post.
             Some(_) if self.pinned_thread.is_some() => root,
             Some(current) => {
+                self.note_header(window, cx);
                 let tab_bar = self
                     .render_tab_bar(window, cx)
                     .or_else(|| self.render_chat_tab_bar(window, cx));

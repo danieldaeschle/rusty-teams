@@ -120,7 +120,7 @@ impl SharedState {
 }
 
 impl ConversationView {
-    fn channel_id(&self) -> Option<String> {
+    pub(super) fn channel_id(&self) -> Option<String> {
         match &self.current.as_ref()?.selection {
             Selection::Channel(channel_id) => Some(channel_id.clone()),
             Selection::Chat(_) => None,
@@ -169,6 +169,14 @@ impl ConversationView {
     /// What the first tab and the line under the channel name call the posts.
     pub(super) fn posts_label(&self, cx: &App) -> String {
         posts_label_of(self.channel_kind(cx))
+    }
+
+    /// What the tabs need beside the title. `None` for a chat that can still fold its buttons.
+    pub(super) fn tabs_min_width(&self) -> Option<f32> {
+        if self.foldable_chat_id().is_some() && !self.header_overflows() {
+            return None;
+        }
+        Some(self.header_fit.folded_tabs_width())
     }
 
     pub(super) fn render_tab_bar(

@@ -148,6 +148,15 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn details_label(&self) -> String {
+        let (open, close) = self.details_labels();
+        if self.channel_details_open {
+            close
+        } else {
+            open
+        }
+    }
+
     pub(super) fn channel_find_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.details_channel_id()?;
         Some(
@@ -165,7 +174,6 @@ impl ConversationView {
     pub(super) fn channel_details_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.details_conversation_id()?;
         let open = self.channel_details_open;
-        let (open_label, close_label) = self.details_labels();
         Some(
             Button::new("channel-details-toggle")
                 .debug_selector(|| CHANNEL_DETAILS_BUTTON.into())
@@ -177,7 +185,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(if open { close_label } else { open_label })
+                .tooltip(self.details_label())
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx)))
                 .into_any_element(),
         )

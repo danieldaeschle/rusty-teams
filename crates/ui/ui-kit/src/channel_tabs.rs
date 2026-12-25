@@ -23,7 +23,7 @@ const OVERFLOW_WIDTH: f32 = 44.;
 /// What added tabs need at least: the "+N" button they fold into.
 pub const FOLDED_TABS_WIDTH: f32 = TAB_GAP + OVERFLOW_WIDTH;
 const EXTERNAL_ARROW: &str = "\u{2197}";
-const TITLE_CHAR_WIDTH: f32 = 8.;
+pub const TITLE_TEXT_SIZE: f32 = 15.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
 
 pub const CHAT_SHARED_TAB_TAG: &str = "shell/islands/main/chat-shared-tab";
@@ -66,10 +66,6 @@ fn label_width(label: &str, external: bool) -> f32 {
     label.chars().count() as f32 * CHAR_WIDTH
         + 2. * TAB_PADDING
         + if external { ARROW_WIDTH } else { 0. }
-}
-
-pub fn header_title_width(title: &str) -> f32 {
-    (title.chars().count() as f32 * TITLE_CHAR_WIDTH).min(HEADER_TITLE_MAX_WIDTH)
 }
 
 /// `built_in` are the labels of the tabs that always show.
@@ -313,10 +309,7 @@ pub fn render_chat_bar(
 mod tests {
     use store::ChannelTabRecord;
 
-    use super::{
-        HEADER_TITLE_MAX_WIDTH, TabAction, fallback_tab_link, header_title_width, tab_action,
-        visible_tab_count,
-    };
+    use super::{TabAction, fallback_tab_link, tab_action, visible_tab_count};
 
     fn tab(name: &str, open_url: Option<&str>) -> ChannelTabRecord {
         ChannelTabRecord {
@@ -367,12 +360,6 @@ mod tests {
             fallback_tab_link(&tab("Board", None), "19:c@thread.tacv2"),
             "https://teams.microsoft.com/l/channel/19:c@thread.tacv2/tab%3A%3Atab-1?label=Board"
         );
-    }
-
-    #[test]
-    fn long_header_titles_are_capped() {
-        assert_eq!(header_title_width("General"), 56.);
-        assert_eq!(header_title_width(&"x".repeat(80)), HEADER_TITLE_MAX_WIDTH);
     }
 
     fn built_in() -> [String; 2] {

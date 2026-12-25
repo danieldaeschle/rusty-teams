@@ -5,7 +5,6 @@ use std::rc::Rc;
 use gpui_kit::*;
 
 use super::{HEADER_GAP, HEADER_PADDING};
-use crate::views::channel_tabs::header_title_width;
 
 /// The title keeps at least this much room before the chat header folds its buttons into the
 /// More menu. A shorter title keeps its own width.
@@ -37,25 +36,28 @@ pub(super) struct HeaderFit {
 impl HeaderFit {
     /// Width the header of `chat_id` needs to show every button, or `None` before it was drawn
     /// in full once.
-    pub(super) fn needed_width(&self, chat_id: &str, title: &str) -> Option<f32> {
+    pub(super) fn needed_width(&self, chat_id: &str, title_width: f32) -> Option<f32> {
         if self.measuring.borrow().as_deref() == Some(chat_id) && self.content_end.get() > 0. {
             let content = self.content_end.get() - self.header_left.get() + HEADER_PADDING;
-            let tabs = self.tabs.get() + self.folded_tabs.get();
-            let tab_slack = (self.tabs_slot.get() - tabs).max(0.);
-            let extras = match self.title_extras.get() {
-                width if width > 0. => width + TITLE_EXTRAS_GAP,
-                _ => 0.,
-            };
+            let tab_slack = (self.tabs_slot.get() - self.folded_tabs_width()).max(0.);
             self.needed.borrow_mut().insert(
                 chat_id.to_owned(),
-                content - self.title.get() - tab_slack + extras,
+                content - self.title.get() - tab_slack + self.title_extras_room(),
             );
         }
-        let title_room = header_title_width(title).min(TITLE_MIN_WIDTH);
+        let title_room = title_width.min(TITLE_MIN_WIDTH);
         self.needed
             .borrow()
             .get(chat_id)
             .map(|without_title| without_title + title_room)
+    }
+
+    /// The room of the badge and the rename button beside the title.
+    pub(super) fn title_extras_room(&self) -> f32 {
+        match self.title_extras.get() {
+            width if width > 0. => width + TITLE_EXTRAS_GAP,
+            _ => 0.,
+        }
     }
 
     /// Marks the coming measurements as belonging to `chat_id`. True when that is a change, so
@@ -70,15 +72,17 @@ impl HeaderFit {
         true
     }
 
-    /// Forgets the parts this frame does not draw. Their recorders do not run, so a value from
-    /// another chat or an earlier layout would otherwise stay. The tabs are drawn either way.
-    pub(super) fn drawing(&self, inline_tabs: bool, title_extras: bool) {
+    /// Forgets the slot of the tabs when this frame does not draw it beside the title. Its recorder
+    /// does not run then, so a value from an earlier layout would stay.
+    pub(super) fn drawing(&self, inline_tabs: bool) {
         if !inline_tabs {
             self.tabs_slot.set(0.);
         }
-        if !title_extras {
-            self.title_extras.set(0.);
-        }
+    }
+
+    /// True when the title had extras until now, so the caller draws once more without their room.
+    pub(super) fn drawing_title_extras(&self, title_extras: bool) -> bool {
+        !title_extras && self.title_extras.replace(0.) > 0.
     }
 
     /// `folded` is the room the added tabs need when they are all in their menu.
@@ -86,11 +90,15 @@ impl HeaderFit {
         self.folded_tabs.set(folded);
     }
 
+    /// The width of the tabs with the added ones in their menu.
+    pub(super) fn folded_tabs_width(&self) -> f32 {
+        self.tabs.get() + self.folded_tabs.get()
+    }
+
     /// How narrow the tabs can get by folding the added ones, `None` when there is none to fold:
     /// without it the tabs drawn for a wider window would keep their room from the title.
     pub(super) fn folded_width(&self) -> Option<f32> {
-        let folded = self.folded_tabs.get();
-        (folded > 0.).then(|| self.tabs.get() + folded)
+        (self.folded_tabs.get() > 0.).then(|| self.folded_tabs_width())
     }
 
     pub(super) fn tab_room(&self) -> f32 {
@@ -155,7 +163,8 @@ fn record(cell: &Rc<Cell<f32>>, measure: fn(Bounds<Pixels>) -> f32) -> impl Into
 mod tests {
     use super::{HEADER_PADDING, HeaderFit, TITLE_EXTRAS_GAP, TITLE_MIN_WIDTH};
 
-    const LONG_TITLE: &str = "Release planning for the next quarter";
+    const LONG_TITLE: f32 = 300.;
+    const SHORT_TITLE: f32 = 27.;
 
     fn drawn(fit: &HeaderFit, chat_id: &str, title: f32, tabs_slot: f32, tabs: f32, end: f32) {
         fit.measure(chat_id);
@@ -202,7 +211,7 @@ mod tests {
         let fit = HeaderFit::default();
         drawn(&fit, "chat", 0., 0., 0., 600.);
         let long = fit.needed_width("chat", LONG_TITLE).expect("measured");
-        let short = fit.needed_width("chat", "Ann").expect("measured");
+        let short = fit.needed_width("chat", SHORT_TITLE).expect("measured");
         assert!(short < long, "{short} is not below {long}");
     }
 
@@ -211,7 +220,7 @@ mod tests {
         let fit = HeaderFit::default();
         drawn(&fit, "wide", 200., 400., 150., 900.);
         drawn(&fit, "group", 0., 400., 150., 700.);
-        fit.drawing(false, false);
+        fit.drawing(false);
         let content = 700. - 100. + HEADER_PADDING;
         assert_eq!(
             fit.needed_width("group", LONG_TITLE),
@@ -226,13 +235,13 @@ mod tests {
         fit.title_extras.set(28.);
         let content = 600. - 100. + HEADER_PADDING;
         assert_eq!(
-            fit.needed_width("group", "Ann"),
-            Some(content + 28. + TITLE_EXTRAS_GAP + super::header_title_width("Ann"))
+            fit.needed_width("group", SHORT_TITLE),
+            Some(content + 28. + TITLE_EXTRAS_GAP + SHORT_TITLE)
         );
-        fit.drawing(true, false);
+        fit.drawing_title_extras(false);
         assert_eq!(
-            fit.needed_width("group", "Ann"),
-            Some(content + super::header_title_width("Ann"))
+            fit.needed_width("group", SHORT_TITLE),
+            Some(content + SHORT_TITLE)
         );
     }
 
