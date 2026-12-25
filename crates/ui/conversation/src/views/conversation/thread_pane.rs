@@ -11,6 +11,7 @@ use crate::app_state::Selection;
 use crate::i18n::tr;
 use crate::rows::{Row, reply_excerpt};
 use crate::theme;
+use crate::views::widgets::icon;
 
 pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
 pub(super) const PANE_HEADER_DIVIDER: &str = "shell/islands/main/thread-pane/header-divider";
@@ -300,15 +301,30 @@ impl ConversationView {
             .gap(px(8.))
             .items_center()
             .justify_between()
+            // "Threads > Title", as in Teams: only the title gives way when the pane is narrow.
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .gap(px(4.))
+                    .items_center()
                     .text_size(theme::text_label())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(self.pane_title(cx)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(theme::text_muted())
+                            .child(tr("conversation.thread_pane.threads")),
+                    )
+                    .child(icon(IconName::ChevronRight, 12., theme::text_faint()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(self.pane_title(cx)),
+                    ),
             )
             .child(
                 Button::new("thread-pane-close")

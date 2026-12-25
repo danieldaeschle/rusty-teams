@@ -1944,6 +1944,7 @@ conversation:
     back: Zurück
     pinned_post: Angehefteter Beitrag
   thread_pane:
+    threads: "Threads"
     new: "Neuer Thread"
     send_to: "Senden an: nur Thread"
     close: "Thread schliessen"

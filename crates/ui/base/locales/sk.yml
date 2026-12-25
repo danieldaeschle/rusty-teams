@@ -1944,6 +1944,7 @@ conversation:
     back: Späť
     pinned_post: Pripnutý príspevok
   thread_pane:
+    threads: "Vlákna"
     new: "Nové vlákno"
     send_to: "Odoslať do: iba vlákno"
     close: "Zavrieť vlákno"

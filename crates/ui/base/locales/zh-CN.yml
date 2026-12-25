@@ -1944,6 +1944,7 @@ conversation:
     back: 返回
     pinned_post: 已固定的帖子
   thread_pane:
+    threads: "会话"
     new: "新会话"
     send_to: "发送到：仅会话"
     close: "关闭会话"

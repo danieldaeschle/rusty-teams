@@ -1944,6 +1944,7 @@ conversation:
     back: Retour
     pinned_post: Message épinglé
   thread_pane:
+    threads: "Fils"
     new: "Nouveau fil"
     send_to: "Envoyer à : fil uniquement"
     close: "Fermer le fil"

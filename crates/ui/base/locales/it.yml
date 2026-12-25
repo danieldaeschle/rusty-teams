@@ -1944,6 +1944,7 @@ conversation:
     back: Indietro
     pinned_post: Post fissato
   thread_pane:
+    threads: "Thread"
     new: "Nuovo thread"
     send_to: "Invia a: solo thread"
     close: "Chiudi thread"

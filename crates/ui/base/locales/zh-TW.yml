@@ -1944,6 +1944,7 @@ conversation:
     back: 返回
     pinned_post: 已釘選貼文
   thread_pane:
+    threads: "討論串"
     new: "新討論串"
     send_to: "傳送至：僅討論串"
     close: "關閉討論串"

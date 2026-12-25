@@ -1944,6 +1944,7 @@ conversation:
     back: Назад
     pinned_post: Закрепленная публикация
   thread_pane:
+    threads: "Цепочки"
     new: "Новая цепочка"
     send_to: "Отправить в: только цепочка"
     close: "Закрыть цепочку"

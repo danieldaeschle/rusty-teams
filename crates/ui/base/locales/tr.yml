@@ -1944,6 +1944,7 @@ conversation:
     back: Geri
     pinned_post: Sabitlenmiş gönderi
   thread_pane:
+    threads: "Konular"
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
     close: "Konuyu kapat"

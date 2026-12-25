@@ -1944,6 +1944,7 @@ conversation:
     back: رجوع
     pinned_post: منشور مثبّت
   thread_pane:
+    threads: "الخيوط"
     new: "خيط جديد"
     send_to: "إرسال إلى: الخيط فقط"
     close: "إغلاق الخيط"

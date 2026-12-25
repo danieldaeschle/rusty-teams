@@ -1944,6 +1944,7 @@ conversation:
     back: Назад
     pinned_post: Закріплений допис
   thread_pane:
+    threads: "Гілки"
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
     close: "Закрити гілку"
