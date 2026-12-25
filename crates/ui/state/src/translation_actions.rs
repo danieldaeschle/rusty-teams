@@ -124,9 +124,12 @@ impl AppState {
                         state.apply_regional_format();
                         state.save_translation_settings();
                     }
-                    Err(error) => app_base::diagnostics::record(format!(
-                        "translation settings: read failed: {error}"
-                    )),
+                    Err(error) => {
+                        state.account_settings_failed = true;
+                        app_base::diagnostics::record(format!(
+                            "translation settings: read failed: {error}"
+                        ));
+                    }
                 }
                 if let Some(languages) = languages.filter(|languages| !languages.is_empty()) {
                     state.translation.languages = languages;
