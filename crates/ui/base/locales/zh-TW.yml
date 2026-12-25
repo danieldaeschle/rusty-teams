@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "國定假日"
   general:
     auto_start: 自動啟動 Teams
+    os_sso: "使用 Windows 帳戶登入"
+    os_sso_detail: "關閉後，Microsoft 會詢問要使用哪個帳戶。從下次登入起生效"
     open_in_background: 在背景中開啟應用程式
     reopen_last_view: "重新開啟上次停留的位置"
     reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
@@ -1940,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "唯讀模式：未傳送任何內容"
     read_only_reaction: "唯讀模式：未傳送心情回應"
     recording_not_deleted: "未刪除錄製內容：%{reason}"
+    expiration_not_removed: "無法移除到期日：%{reason}"
     refresh_failed: "無法重新整理：%{error}"
     schedule_failed: "無法排程：%{error}"
     schedule_post_subject: "目前尚未支援排程含有主旨的貼文"
@@ -2840,6 +2843,7 @@ reactions:
   search_emoji: "搜尋表情符號"
   skin_tone_text: "選擇膚色。選擇後，心情回應與表情符號都會套用此膚色。"
 recap:
+  remove_expiration: "移除到期日"
   attendance: "出席紀錄"
   audio_only: "僅限音訊"
   download_docx: "下載 .docx"

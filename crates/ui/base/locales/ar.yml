@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "العطلات"
   general:
     auto_start: بدء Teams تلقائياً
+    os_sso: "تسجيل الدخول بحساب Windows"
+    os_sso_detail: "عند الإيقاف، يسأل Microsoft عن الحساب المطلوب استخدامه. يسري من تسجيل الدخول التالي"
     open_in_background: فتح التطبيق في الخلفية
     reopen_last_view: "إعادة الفتح من حيث توقفت"
     reopen_last_view_detail: "يفتح آخر دردشة أو قناة أو عرض عند بدء التطبيق. عند التعطيل يبدأ على الدردشة. ينطبق على هذه المنظمة فقط"
@@ -1940,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "وضع القراءة فقط: لم يتم إرسال أي شيء"
     read_only_reaction: "وضع القراءة فقط: لم يتم إرسال التفاعل"
     recording_not_deleted: "لم يتم حذف التسجيل: %{reason}"
+    expiration_not_removed: "تعذرت إزالة انتهاء الصلاحية: %{reason}"
     refresh_failed: "تعذّر التحديث: %{error}"
     schedule_failed: "تعذّر الجدولة: %{error}"
     schedule_post_subject: "لا يمكن جدولة منشور بعنوان بعد"
@@ -2840,6 +2843,7 @@ reactions:
   search_emoji: "بحث عن إيموجي"
   skin_tone_text: "اختر لون بشرة. بعد الاختيار، ستظهر ردود الفعل والإيموجي بهذا اللون."
 recap:
+  remove_expiration: "إزالة انتهاء الصلاحية"
   attendance: "الحضور"
   audio_only: "صوت فقط"
   download_docx: "تنزيل .docx"

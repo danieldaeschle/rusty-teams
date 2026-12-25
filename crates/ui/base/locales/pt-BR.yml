@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Feriados"
   general:
     auto_start: Iniciar o Teams automaticamente
+    os_sso: "Entrar com a conta do Windows"
+    os_sso_detail: "Desativado: a Microsoft pergunta qual conta usar. Vale a partir do próximo login"
     open_in_background: Abrir aplicativo em segundo plano
     reopen_last_view: "Continuar de onde parou"
     reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat. Vale apenas para esta organização"
@@ -1940,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Modo somente leitura: nada foi enviado"
     read_only_reaction: "Modo somente leitura: reação não enviada"
     recording_not_deleted: "Gravação não excluída: %{reason}"
+    expiration_not_removed: "Não foi possível remover a expiração: %{reason}"
     refresh_failed: "Não foi possível atualizar: %{error}"
     schedule_failed: "Não foi possível agendar: %{error}"
     schedule_post_subject: "Ainda não é possível agendar uma postagem com assunto"
@@ -2840,6 +2843,7 @@ reactions:
   search_emoji: "Pesquisar emojis"
   skin_tone_text: "Escolha um tom de pele. Após a seleção, as reações e os emojis aparecerão com esse tom de pele."
 recap:
+  remove_expiration: "Remover expiração"
   attendance: "Presença"
   audio_only: "Somente áudio"
   download_docx: "Baixar .docx"

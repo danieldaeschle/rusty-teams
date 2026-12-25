@@ -54,6 +54,7 @@ pub enum RecapCommand {
     Play,
     Download(RecapDownload),
     AskDelete,
+    KeepForever,
     Retry,
 }
 
@@ -233,6 +234,7 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
                     })
                     .child(expiry_label(days))
             });
+            let can_keep = view.can_delete && days.is_some() && details.expiry_url.is_some();
             h_flex()
                 .gap(px(16.))
                 .items_start()
@@ -242,6 +244,15 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
                         .gap(px(8.))
                         .items_start()
                         .children(expiry)
+                        .when(can_keep, |column| {
+                            column.child(action(
+                                "recap-keep",
+                                tr("recap.remove_expiration"),
+                                IconName::Clock,
+                                RecapCommand::KeepForever,
+                                run,
+                            ))
+                        })
                         .child(action(
                             "recap-play",
                             tr("recap.play"),

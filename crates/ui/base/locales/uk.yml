@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Свята"
   general:
     auto_start: Автоматично запускати Teams
+    os_sso: "Входити з обліковим записом Windows"
+    os_sso_detail: "Вимкнено: Microsoft запитує, який обліковий запис використати. Діє з наступного входу"
     open_in_background: Відкривати застосунок у фоновому режимі
     reopen_last_view: "Відкривати там, де ви зупинилися"
     reopen_last_view_detail: "Під час запуску відкриває останній чат, канал або вигляд. Якщо вимкнено, відкривається «Чат». Діє лише для цієї організації"
@@ -1940,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Режим лише читання: нічого не надіслано"
     read_only_reaction: "Режим лише читання: реакцію не надіслано"
     recording_not_deleted: "Запис не видалено: %{reason}"
+    expiration_not_removed: "Не вдалося видалити термін дії: %{reason}"
     refresh_failed: "Не вдалося оновити: %{error}"
     schedule_failed: "Не вдалося запланувати: %{error}"
     schedule_post_subject: "Поки що не можна запланувати допис із темою"
@@ -2840,6 +2843,7 @@ reactions:
   search_emoji: "Пошук емодзі"
   skin_tone_text: "Виберіть відтінок шкіри. Після вибору реакції та емодзі показуватимуться з цим відтінком."
 recap:
+  remove_expiration: "Видалити термін дії"
   attendance: "Присутність"
   audio_only: "Лише аудіо"
   download_docx: "Завантажити .docx"

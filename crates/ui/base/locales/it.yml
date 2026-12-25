@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: Festività
   general:
     auto_start: Avvia automaticamente Teams
+    os_sso: "Accedi con l'account Windows"
+    os_sso_detail: "Disattivato: Microsoft chiede quale account usare. Vale dal prossimo accesso"
     open_in_background: "Apri l'applicazione in background"
     reopen_last_view: Riprendi da dove avevi lasciato
     reopen_last_view_detail: "Apre l'ultima chat, l'ultimo canale o l'ultima visualizzazione all'avvio dell'app. Se disattivato, l'app si apre su Chat. Vale solo per questa organizzazione"
@@ -1940,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Modalità di sola lettura: non è stato inviato nulla"
     read_only_reaction: "Modalità di sola lettura: reazione non inviata"
     recording_not_deleted: "Registrazione non eliminata: %{reason}"
+    expiration_not_removed: "Impossibile rimuovere la scadenza: %{reason}"
     refresh_failed: "Impossibile aggiornare: %{error}"
     schedule_failed: "Impossibile pianificare: %{error}"
     schedule_post_subject: Non è ancora possibile pianificare un post con un oggetto
@@ -2840,6 +2843,7 @@ reactions:
   search_emoji: Cerca emoji
   skin_tone_text: "Scegli una tonalità della pelle. Dopo la selezione, le reazioni e le emoji appariranno con questa tonalità."
 recap:
+  remove_expiration: "Rimuovi scadenza"
   attendance: Partecipazione
   audio_only: Solo audio
   download_docx: Scarica .docx

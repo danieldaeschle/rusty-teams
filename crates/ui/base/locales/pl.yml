@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Święta"
   general:
     auto_start: Automatycznie uruchamiaj Teams
+    os_sso: "Loguj się kontem systemu Windows"
+    os_sso_detail: "Wyłączone: Microsoft pyta, którego konta użyć. Dotyczy następnego logowania"
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
     reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
@@ -1940,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Tryb tylko do odczytu: nic nie zostało wysłane"
     read_only_reaction: "Tryb tylko do odczytu: reakcja nie została wysłana"
     recording_not_deleted: "Nie usunięto nagrania: %{reason}"
+    expiration_not_removed: "Nie można usunąć wygaśnięcia: %{reason}"
     refresh_failed: "Nie udało się odświeżyć: %{error}"
     schedule_failed: "Nie udało się zaplanować: %{error}"
     schedule_post_subject: "Nie można jeszcze zaplanować wpisu z tematem"
@@ -2840,6 +2843,7 @@ reactions:
   search_emoji: "Szukaj emoji"
   skin_tone_text: "Wybierz odcień skóry. Po wybraniu reakcje i emoji będą wyświetlane w tym odcieniu."
 recap:
+  remove_expiration: "Usuń wygaśnięcie"
   attendance: "Obecność"
   audio_only: "Tylko dźwięk"
   download_docx: "Pobierz .docx"
