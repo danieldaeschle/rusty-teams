@@ -157,6 +157,9 @@ impl LocalSink {
         let Some((hub, key, gate)) = &mut self.self_view else {
             return;
         };
+        if *key == VideoKey::LocalCamera && !hub.self_view_enabled() {
+            return;
+        }
         if gate.admit(Instant::now())
             && let Some(mut picture) = picture_from_i420(frame.buffer, key.max_width())
         {

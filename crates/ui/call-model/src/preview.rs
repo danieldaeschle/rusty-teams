@@ -63,11 +63,15 @@ pub struct CameraPreview {
     failure: Arc<Mutex<Option<String>>>,
     counted: (Instant, u64),
     fps: Option<f32>,
+    last_tick: Instant,
+    last_failure: Option<String>,
+    last_background_failed: bool,
 }
 
 impl CameraPreview {
     pub fn new() -> (Self, UnboundedReceiver<CallUpdate>) {
         let (sender, receiver) = unbounded_channel();
+        let now = Instant::now();
         let preview = CameraPreview {
             hub: VideoHub::new(sender),
             pictures: CallPictures::default(),
@@ -77,8 +81,11 @@ impl CameraPreview {
             binding: Arc::default(),
             frames: Arc::new(AtomicU64::new(0)),
             failure: Arc::new(Mutex::new(None)),
-            counted: (Instant::now(), 0),
+            counted: (now, 0),
             fps: None,
+            last_tick: now,
+            last_failure: None,
+            last_background_failed: false,
         };
         (preview, receiver)
     }
@@ -277,17 +284,37 @@ impl CameraPreview {
         self.fps
     }
 
-    pub fn tick(&mut self, now: Instant) {
-        let total = self.frames.load(Ordering::Relaxed);
-        let (since, previous) = self.counted;
-        let elapsed = now.saturating_duration_since(since);
-        if elapsed < FPS_WINDOW {
-            return;
+    /// Updates the measured preview frame rate once [`FPS_WINDOW`] has elapsed and checks for
+    /// stale frame expiry or asynchronous camera/background failures. Returns `true` only when
+    /// something displayed by the preview UI changed, so callers can avoid idle redraws.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let previous_tick = std::mem::replace(&mut self.last_tick, now);
+        let stale_changed = self.pictures.has_newly_stale(previous_tick, now);
+        let failure = self.failure();
+        let failure_changed = failure != self.last_failure;
+        if failure_changed {
+            self.last_failure = failure;
         }
-        self.fps = self
-            .capturing()
-            .then(|| frames_per_second(total.saturating_sub(previous), elapsed));
-        self.counted = (now, total);
+        let background_failed = self.background_failed();
+        let background_changed = background_failed != self.last_background_failed;
+        if background_changed {
+            self.last_background_failed = background_failed;
+        }
+        let capturing = self.capturing();
+        let mut fps_changed = false;
+        if capturing || self.fps.is_some() {
+            let total = self.frames.load(Ordering::Relaxed);
+            let (since, previous) = self.counted;
+            let elapsed = now.saturating_duration_since(since);
+            if elapsed >= FPS_WINDOW {
+                let previous_shown = self.fps.map(|fps| format!("{fps:.0}"));
+                self.fps =
+                    capturing.then(|| frames_per_second(total.saturating_sub(previous), elapsed));
+                self.counted = (now, total);
+                fps_changed = self.fps.map(|fps| format!("{fps:.0}")) != previous_shown;
+            }
+        }
+        fps_changed || stale_changed || failure_changed || background_changed
     }
 
     pub fn stop(&mut self, cx: &mut App) {
@@ -516,8 +543,14 @@ mod tests {
 
     #[test]
     fn a_preview_without_a_camera_reports_no_frames() {
-        let (preview, _receiver) = CameraPreview::new();
+        let (mut preview, _receiver) = CameraPreview::new();
         assert_eq!(preview.fps(), None);
         assert!(preview.image(Instant::now()).is_none());
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(!preview.tick(later));
+        // An asynchronous camera failure triggers exactly one tick redraw.
+        *preview.failure.lock().unwrap() = Some("camera disconnected".into());
+        assert!(preview.tick(later + Duration::from_millis(500)));
+        assert!(!preview.tick(later + Duration::from_secs(1)));
     }
 }
