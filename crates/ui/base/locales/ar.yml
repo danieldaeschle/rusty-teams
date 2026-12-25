@@ -302,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: هذا ليس متصفحًا مدعومًا مبنيًا على Chromium أو Firefox.
     sign_in_browser_path_save_failed: تعذّر حفظ اختيار المتصفح.
     sign_in_browser_restart_failed: تعذّرت إعادة تشغيل التطبيق لاستخدام المتصفح الجديد.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent مخصّص اختياري لمتصفح الجلسة. اتركه فارغاً لاستخدام الافتراضي. يؤدي تغييره إلى إعادة تشغيل التطبيق."
+    sign_in_user_agent_placeholder: "الافتراضي (تلقائي)"
+    sign_in_user_agent_save: "حفظ"
+    sign_in_user_agent_reset: "إعادة تعيين"
+    sign_in_user_agent_invalid: "يمكن أن يحتوي User-Agent على أحرف ASCII قابلة للطباعة فقط."
+    sign_in_user_agent_too_long: "يجب ألا يتجاوز طول User-Agent 512 حرفاً."
+    sign_in_user_agent_save_failed: "تعذّر حفظ User-Agent."
+    sign_in_user_agent_restart_failed: "تعذّرت إعادة تشغيل التطبيق لاستخدام User-Agent الجديد."
     external_browser: افتح الروابط وتسجيل الدخول لجوجل بـ
     external_browser_detail: لا يغيّر متصفح جلسة Teams.
     external_browser_system: الافتراضي للنظام

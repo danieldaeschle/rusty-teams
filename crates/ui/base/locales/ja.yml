@@ -272,6 +272,15 @@ settings:
     sign_in_browser: Teams セッション ブラウザー
     sign_in_browser_detail: "Teams はこのブラウザーの専用プロファイルで動作し、サインイン後は非表示になります。[自動] では、既定のブラウザーが Chromium 系または Firefox 系であればそれを使います。変更するとアプリが再起動します。"
     sign_in_browser_automatic: 自動
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "セッションブラウザーのカスタム User-Agent（任意）。空にすると既定値を使います。変更するとアプリを再起動します。"
+    sign_in_user_agent_placeholder: "既定（自動）"
+    sign_in_user_agent_save: "保存"
+    sign_in_user_agent_reset: "リセット"
+    sign_in_user_agent_invalid: "User-Agent には印字可能な ASCII 文字のみ使用できます。"
+    sign_in_user_agent_too_long: "User-Agent は 512 文字以内にしてください。"
+    sign_in_user_agent_save_failed: "User-Agent を保存できませんでした。"
+    sign_in_user_agent_restart_failed: "新しい User-Agent を適用するためにアプリを再起動できませんでした。"
     external_browser: リンクと Google のサインインを開くブラウザー
     external_browser_detail: Teams セッション ブラウザーは変更されません。
     external_browser_system: システムの既定

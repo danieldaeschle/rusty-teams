@@ -302,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Bu desteklenen bir Chromium veya Firefox tabanlı tarayıcı değil.
     sign_in_browser_path_save_failed: Tarayıcı seçimi kaydedilemedi.
     sign_in_browser_restart_failed: Yeni tarayıcıyı kullanmak için uygulama yeniden başlatılamadı.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Oturum tarayıcısı için isteğe bağlı özel User-Agent. Varsayılanı kullanmak için boş bırakın. Değiştirmek uygulamayı yeniden başlatır."
+    sign_in_user_agent_placeholder: "Varsayılan (otomatik)"
+    sign_in_user_agent_save: "Kaydet"
+    sign_in_user_agent_reset: "Sıfırla"
+    sign_in_user_agent_invalid: "User-Agent yalnızca yazdırılabilir ASCII karakterleri içerebilir."
+    sign_in_user_agent_too_long: "User-Agent en fazla 512 karakter olmalıdır."
+    sign_in_user_agent_save_failed: "User-Agent kaydedilemedi."
+    sign_in_user_agent_restart_failed: "Yeni User-Agent değerini kullanmak için uygulama yeniden başlatılamadı."
     external_browser: Bağlantıları ve Google oturum açmayı şununla aç
     external_browser_detail: Teams oturum tarayıcısını değiştirmez.
     external_browser_system: Sistem varsayılanı

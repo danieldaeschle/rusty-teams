@@ -302,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: 지원되는 Chromium 또는 Firefox 기반 브라우저가 아닙니다.
     sign_in_browser_path_save_failed: 브라우저 선택을 저장하지 못했습니다.
     sign_in_browser_restart_failed: 새 브라우저를 사용하려고 앱을 다시 시작하지 못했습니다.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "세션 브라우저용 선택적 사용자 지정 User-Agent입니다. 비워 두면 기본값을 사용합니다. 변경하면 앱이 다시 시작됩니다."
+    sign_in_user_agent_placeholder: "기본값(자동)"
+    sign_in_user_agent_save: "저장"
+    sign_in_user_agent_reset: "재설정"
+    sign_in_user_agent_invalid: "User-Agent에는 인쇄 가능한 ASCII 문자만 포함할 수 있습니다."
+    sign_in_user_agent_too_long: "User-Agent는 512자 이하여야 합니다."
+    sign_in_user_agent_save_failed: "User-Agent를 저장할 수 없습니다."
+    sign_in_user_agent_restart_failed: "새 User-Agent를 적용하기 위해 앱을 다시 시작할 수 없습니다."
     external_browser: "링크 및 Google 로그인을 열 브라우저"
     external_browser_detail: "Teams 세션 브라우저는 바뀌지 않습니다."
     external_browser_system: "시스템 기본값"

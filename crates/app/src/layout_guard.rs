@@ -4456,6 +4456,78 @@ pub(crate) mod frames {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[gpui_kit::test]
+    fn settings_user_agent_wraps_buttons_at_narrow_width(cx: &mut TestAppContext) {
+        struct ResetUserAgent;
+        impl Drop for ResetUserAgent {
+            fn drop(&mut self) {
+                crate::settings::set_thread_saved_user_agent(None);
+            }
+        }
+        let _locale = crate::i18n::locale_test_lock();
+        let _reset = ResetUserAgent;
+        crate::settings::set_thread_saved_user_agent(Some(Some(
+            "Mozilla/5.0 Custom/1.0".to_owned(),
+        )));
+
+        for locale in ["en", "fr"] {
+            app_base::ui_locale::apply_locale(locale);
+            let (handle, state) = mount_with(cx, true);
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            visual.simulate_resize(size(px(640.), px(480.)));
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.open_settings(SettingsSection::General, cx)
+                })
+            });
+            collect(&mut visual, Some("settings/general/user-agent-reset"));
+            let row = visual
+                .debug_bounds("settings/general/user-agent-row")
+                .expect("user-agent row");
+            let input = visual
+                .debug_bounds("settings/general/user-agent-input")
+                .expect("user-agent input");
+            let save = visual
+                .debug_bounds("settings/general/user-agent-save")
+                .expect("user-agent save button");
+            let reset = visual
+                .debug_bounds("settings/general/user-agent-reset")
+                .expect("user-agent reset button");
+            let input_width = f32::from(input.size.width);
+            assert!(
+                input_width >= 160.,
+                "{locale}: user-agent input squeezed to {input_width}px in row {}",
+                describe(row)
+            );
+            assert!(
+                save.top() >= input.bottom() - px(1.) && reset.top() >= input.bottom() - px(1.),
+                "{locale}: buttons should wrap below input; input={}, save={}, reset={}",
+                describe(input),
+                describe(save),
+                describe(reset)
+            );
+            for (name, button) in [("save", save), ("reset", reset)] {
+                assert!(
+                    button.left() >= row.left() - px(1.) && button.right() <= row.right() + px(1.),
+                    "{locale}: {name} button {} overflows row {}",
+                    describe(button),
+                    describe(row)
+                );
+            }
+            let separate = save.right() <= reset.left() + px(1.)
+                || reset.right() <= save.left() + px(1.)
+                || save.bottom() <= reset.top() + px(1.)
+                || reset.bottom() <= save.top() + px(1.);
+            assert!(
+                separate,
+                "{locale}: save {} and reset {} overlap",
+                describe(save),
+                describe(reset)
+            );
+        }
+    }
+
     #[gpui_kit::test]
     fn downloads_dialog_shows_progress_saved_and_failed_rows(cx: &mut TestAppContext) {
         use crate::downloads::DownloadKey;

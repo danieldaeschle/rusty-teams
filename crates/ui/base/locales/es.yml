@@ -213,6 +213,15 @@ settings:
     sign_in_browser: Navegador de la sesión de Teams
     sign_in_browser_detail: Teams se ejecuta en un perfil propio de este navegador, oculto tras el inicio de sesión. Automático usa tu navegador predeterminado si está basado en Chromium o en Firefox. Cambiarlo reinicia la aplicación.
     sign_in_browser_automatic: Automático
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizado opcional para el navegador de sesión. Déjalo vacío para usar el predeterminado. Cambiarlo reinicia la aplicación."
+    sign_in_user_agent_placeholder: "Predeterminado (automático)"
+    sign_in_user_agent_save: "Guardar"
+    sign_in_user_agent_reset: "Restablecer"
+    sign_in_user_agent_invalid: "El User-Agent solo puede contener caracteres ASCII imprimibles."
+    sign_in_user_agent_too_long: "El User-Agent debe tener 512 caracteres o menos."
+    sign_in_user_agent_save_failed: "No se pudo guardar el User-Agent."
+    sign_in_user_agent_restart_failed: "No se pudo reiniciar la aplicación para usar el nuevo User-Agent."
     external_browser: Abrir enlaces y el inicio de sesión de Google con
     external_browser_detail: No cambia el navegador de la sesión de Teams.
     external_browser_system: Predeterminado del sistema

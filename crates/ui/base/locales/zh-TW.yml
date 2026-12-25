@@ -302,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: 這不是支援的 Chromium 或 Firefox 瀏覽器。
     sign_in_browser_path_save_failed: 無法儲存瀏覽器選擇。
     sign_in_browser_restart_failed: 無法重新啟動應用程式以使用新瀏覽器。
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "工作階段瀏覽器的自訂 User-Agent（選填）。留空則使用預設值。變更後會重新啟動應用程式。"
+    sign_in_user_agent_placeholder: "預設（自動）"
+    sign_in_user_agent_save: "儲存"
+    sign_in_user_agent_reset: "重設"
+    sign_in_user_agent_invalid: "User-Agent 只能包含可列印的 ASCII 字元。"
+    sign_in_user_agent_too_long: "User-Agent 長度不能超過 512 個字元。"
+    sign_in_user_agent_save_failed: "無法儲存 User-Agent。"
+    sign_in_user_agent_restart_failed: "無法重新啟動應用程式以套用新的 User-Agent。"
     external_browser: 開啟連結與 Google 登入的瀏覽器
     external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
     external_browser_system: 系統預設

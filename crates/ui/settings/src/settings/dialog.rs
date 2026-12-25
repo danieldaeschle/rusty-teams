@@ -185,7 +185,7 @@ impl SettingsDialog {
         if section == SettingsSection::General {
             match &self.sign_in_browser {
                 // A drive can come back or go away while Settings is open.
-                Some(form) => form.update(cx, |form, cx| form.refresh_availability(cx)),
+                Some(form) => form.update(cx, |form, cx| form.refresh_availability(window, cx)),
                 None => {
                     self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
                 }
