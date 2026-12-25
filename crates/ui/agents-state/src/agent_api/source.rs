@@ -231,7 +231,11 @@ impl TeamsSource for AppSource {
                     Err(error) if !error.is_missing_thread() => {
                         result = Err(SourceError::Failed(error.to_string()));
                     }
-                    _ => {}
+                    // The app can have closed before it loaded a channel's older posts.
+                    Ok(_) => {
+                        let _ = engine.fill_channel(&conversation_id).await;
+                    }
+                    Err(_) => {}
                 }
             }
             result

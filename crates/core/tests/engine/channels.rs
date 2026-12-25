@@ -741,3 +741,107 @@ async fn folders_linked_to_a_channel_show_next_to_its_own_files() {
         "a folder that does not open is left out"
     );
 }
+
+/// A channel never read before, with `posts` posts on the server in pages of 20.
+async fn unread_channel(fake: &Arc<Fake>, posts: u32) -> SyncEngine<Handle> {
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    *fake.channel_pages.lock().unwrap() = (1..=posts)
+        .rev()
+        .map(dated_post)
+        .collect::<Vec<_>>()
+        .chunks(20)
+        .map(<[Message]>::to_vec)
+        .collect();
+    let engine = engine_with(fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine
+}
+
+#[tokio::test]
+async fn an_opened_channel_shows_a_small_page_first_and_fills_up_behind_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    let cached = || engine.store().message_count(CHANNEL).unwrap();
+
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [20]);
+    assert_eq!(cached(), 20);
+
+    // Agents and the local search see at least the 50 posts a full page has.
+    engine.fill_channel(CHANNEL).await.unwrap();
+    assert_eq!(cached(), 60);
+
+    // Scrolling up goes on from there, without a gap, until the start.
+    while !engine.load_older(CHANNEL).await.unwrap().is_empty() {}
+    assert_eq!(cached(), 90);
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [20]);
+}
+
+#[tokio::test]
+async fn filling_up_a_short_channel_stops_at_its_start() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 25).await;
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    engine.fill_channel(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 25);
+}
+
+#[tokio::test]
+async fn a_channel_read_without_a_view_and_a_chat_ask_for_a_full_page() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [50]);
+
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    fake.newest_page_sizes.lock().unwrap().clear();
+    engine.fetch_newer_for_view(CHAT).await.unwrap();
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [50]);
+}
+
+#[tokio::test]
+async fn a_failed_delta_of_a_cached_channel_asks_for_a_full_page() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    // Once with the link kept, once with a link that is no longer valid.
+    for status in [503, 410] {
+        *fake.delta_error_status.lock().unwrap() = Some(status);
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    }
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [20, 50, 50]);
+}
+
+#[tokio::test]
+async fn a_fill_goes_on_over_pages_with_few_posts_up_to_a_limit() {
+    for (posts_per_page, expected) in [(10, 50), (5, 30)] {
+        let fake = Arc::new(Fake::default());
+        let engine = unread_channel(&fake, 90).await;
+        let posts: Vec<_> = fake.channel_pages.lock().unwrap().concat();
+        *fake.channel_pages.lock().unwrap() = posts
+            .chunks(posts_per_page)
+            .map(<[Message]>::to_vec)
+            .collect();
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+        engine.fill_channel(CHANNEL).await.unwrap();
+        assert_eq!(engine.store().post_count(CHANNEL).unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    let cached = || engine.store().post_count(CHANNEL).unwrap();
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    assert_eq!(cached(), 20);
+
+    // The app was closed before the fill ran.
+    for _ in 0..2 {
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+        engine.fill_channel(CHANNEL).await.unwrap();
+        assert_eq!(cached(), 60);
+    }
+}
