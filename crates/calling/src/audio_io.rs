@@ -108,23 +108,18 @@ impl AudioSetup {
                     factory.set_adm_recording_enabled(false);
                 }
             }
-        }
-        // Called once the microphone track exists. Selecting the speakers before that is undone by
-        // the voice engine's init, which then opens them a second time.
-        let select_speaker = || {
             // A shared ADM can still point at the parked meeting's explicit speaker.
             if has_output
                 && (*output != DeviceChoice::SystemDefault || factory.platform_adm_ref_count() > 1)
             {
                 devices::select_output(factory, output);
             }
-        };
+        }
         if has_input {
             // WebRTC cancels the echo; its own noise suppression and gain control stay off, because
             // the capture hook (`noise_stage`) runs both. Two noise suppressors in a row take the
             // treble and consonants out of speech.
             let track = factory.create_device_audio_track_with_options("microphone", false, false);
-            select_speaker();
             return AudioSetup {
                 factory: factory.clone(),
                 track,
@@ -157,7 +152,6 @@ impl AudioSetup {
             SOURCE_QUEUE_MS,
         );
         let track = factory.create_audio_track("microphone", source.clone());
-        select_speaker();
         let running = Arc::new(AtomicBool::new(true));
         let task = tokio::spawn(feed_frames(source, generator, running.clone()));
         AudioSetup {

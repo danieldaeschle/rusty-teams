@@ -1,5 +1,4 @@
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
 
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -401,53 +400,14 @@ fn pause_for_endpoint_retry() {
     }
 }
 
-/// PulseAudio's capture stream stays in "creating" for its whole 9s wait if a second
-/// `StartRecording` arrives before the first one is ready. One open is enough.
-const CAPTURE_SETTLE: Duration = Duration::from_secs(2);
-
-static CAPTURE_STARTED: Mutex<Option<(Instant, AudioDevice)>> = Mutex::new(None);
-
-fn last_capture() -> std::sync::MutexGuard<'static, Option<(Instant, AudioDevice)>> {
-    CAPTURE_STARTED
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-}
-
-/// Whether `device` was opened a moment ago. Another device is always opened at once.
-fn capture_still_settling(
-    started: Option<&(Instant, AudioDevice)>,
-    device: &AudioDevice,
-    now: Instant,
-) -> bool {
-    started.is_some_and(|(started, opened)| {
-        opened == device && now.saturating_duration_since(*started) < CAPTURE_SETTLE
-    })
-}
-
 pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
-    // The call records later (`mic_start`). Starting here, while recording is still
-    // off, only to stop and start again once the saved device is applied, is the
-    // 9s PulseAudio timeout.
-    if !factory.adm_recording_enabled() {
-        return factory.set_recording_device(index);
-    }
-    let device = AudioDevice {
-        index,
-        guid: factory.recording_device_guid(index),
-        name: factory.recording_device_name(index),
-    };
-    if cfg!(target_os = "linux")
-        && factory.recording_is_initialized()
-        && capture_still_settling(last_capture().as_ref(), &device, Instant::now())
-    {
-        return true;
-    }
-    if factory.recording_is_initialized() {
-        factory.stop_recording();
-    }
+    factory.stop_recording();
     let selected = factory.set_recording_device(index);
+    if !factory.adm_recording_enabled() {
+        // The call records later or through its own capture, so nothing starts here.
+        return selected;
+    }
     let started = factory.init_recording() && factory.start_recording();
-    *last_capture() = (selected && started).then(|| (Instant::now(), device));
     #[cfg(windows)]
     let started = if selected && !started {
         // Bluetooth headsets (HFP/A2DP profile switch) can momentarily reject Init/StartRecording.
@@ -473,15 +433,8 @@ pub fn select_output(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> 
 }
 
 pub fn select_output_index(factory: &PeerConnectionFactory, index: u16) -> bool {
-    if !factory.adm_playout_enabled() {
-        return factory.set_playout_device(index);
-    }
     start_playout_with_retry(|| {
-        // Playout that has not started yet has nothing to tear down. Stopping it anyway makes the
-        // voice engine's own init open the speakers a second time.
-        if factory.playout_is_initialized() {
-            factory.stop_playout();
-        }
+        factory.stop_playout();
         let selected = factory.set_playout_device(index);
         let started = factory.init_playout() && factory.start_playout();
         (selected, started)
@@ -510,20 +463,6 @@ mod tests {
             guid: guid.into(),
             name: name.into(),
         }
-    }
-
-    #[test]
-    fn a_capture_that_just_started_is_left_alone_for_two_seconds() {
-        let start = Instant::now();
-        let headset = device(1, "Headset", "headset");
-        let opened = (start, headset.clone());
-        let settling =
-            |device: &AudioDevice, now| capture_still_settling(Some(&opened), device, now);
-        assert!(settling(&headset, start));
-        assert!(settling(&headset, start + Duration::from_millis(1900)));
-        assert!(!settling(&headset, start + CAPTURE_SETTLE));
-        assert!(!settling(&device(2, "Webcam", "webcam"), start));
-        assert!(!capture_still_settling(None, &headset, start));
     }
 
     #[test]
