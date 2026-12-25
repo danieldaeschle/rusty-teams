@@ -2,6 +2,7 @@ pub mod actions;
 pub mod app_hooks;
 pub mod avatar;
 pub mod camera_menu;
+pub mod custom_keys;
 pub mod meeting_options;
 pub mod proposal_parts;
 pub mod shortcuts;

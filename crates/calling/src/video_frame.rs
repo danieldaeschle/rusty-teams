@@ -86,6 +86,7 @@ pub struct VideoHub {
     camera: Mutex<CameraIdentity>,
     frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
     pending: AtomicBool,
+    self_view_enabled: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
 }
 
@@ -95,8 +96,19 @@ impl VideoHub {
             camera: Mutex::default(),
             frames: Mutex::default(),
             pending: AtomicBool::new(false),
+            self_view_enabled: AtomicBool::new(true),
             notify,
         })
+    }
+
+    /// Controls whether the local camera capture thread converts, mirrors, and publishes
+    /// self-view frames to this hub. WebRTC encoding continues regardless.
+    pub fn set_self_view_enabled(&self, enabled: bool) {
+        self.self_view_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn self_view_enabled(&self) -> bool {
+        self.self_view_enabled.load(Ordering::Relaxed)
     }
 
     /// The device behind the self-view, independent of later default changes.

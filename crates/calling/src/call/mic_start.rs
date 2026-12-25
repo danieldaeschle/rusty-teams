@@ -493,7 +493,12 @@ fn go_live(
     );
     if software.is_none() {
         s.factory.set_adm_recording_enabled(true);
-        return devices::select_input(&s.factory, &s.input) && s.factory.recording_is_initialized();
+        let records =
+            devices::select_input(&s.factory, &s.input) && s.factory.recording_is_initialized();
+        if records || !cfg!(windows) {
+            return records;
+        }
+        return record_without_webrtc(s, options, live, control, timeline);
     }
     // Music mode. When our capture fails, this falls back to the device track by itself.
     let on_hold = s.direct_hold(control);
@@ -515,6 +520,54 @@ fn go_live(
     match &s.software_audio {
         Some(audio) => audio.microphone_source.is_some(),
         None => s.factory.adm_recording_enabled() && s.factory.recording_is_initialized(),
+    }
+}
+
+/// Some Windows drivers refuse the format WebRTC asks for (#558). Our own capture lets Windows
+/// convert, so it can still work, with our own echo cancellation.
+fn record_without_webrtc(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) -> bool {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    let Some(audio) = live.audio.as_ref().filter(|audio| audio.uses_devices()) else {
+        return false;
+    };
+    s.factory.stop_recording();
+    s.factory.set_adm_recording_enabled(false);
+    timeline.record(
+        "microphone fallback",
+        "WebRTC cannot record, our own capture tries",
+    );
+    let started = SoftwareAudio::start(
+        &s.factory,
+        options.audio,
+        options.tone_hz,
+        &s.input,
+        SoftwareAudioPlan::microphone(s.mic_settings),
+        true,
+        s.remote_audio.clone(),
+    )
+    .and_then(|software| {
+        hold_computer_sound(s.direct_hold(control), Some(&software));
+        swap_audio_track(&s.current.peer, &software.track).map(|()| software)
+    });
+    match started {
+        Ok(software) => {
+            if let Some(source) = &software.microphone_source {
+                timeline.record("mic capture", source.clone());
+            }
+            audio.set_device_track_failed();
+            s.software_audio = Some(software);
+            true
+        }
+        Err(error) => {
+            timeline.record("microphone fallback failed", error.to_string());
+            false
+        }
     }
 }
 

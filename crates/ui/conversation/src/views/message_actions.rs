@@ -34,6 +34,8 @@ pub const TOOLBAR_THREAD_TAG: &str = "message-toolbar-reply-in-thread";
 const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
+/// The smiley has more room around it in its picture than the other icons.
+const PICKER_ICON: f32 = 18.;
 const QUICK_REACTION_SIZE: f32 = 18.;
 const READ_BY_HEIGHT: f32 = 320.;
 const DELEGATE_ITEM_WIDTH: f32 = 188.;
@@ -212,9 +214,10 @@ fn picker_popover(
 
 pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("add-reaction", &menu.key))
-        .child(symbol("mood", BAR_ICON, theme::text_soft()))
+        .child(symbol("mood", PICKER_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
         .rounded(px(7.))
+        .p_0()
         .size(px(BAR_BUTTON));
     picker_popover(
         menu.reaction_adder(),
@@ -235,6 +238,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
                 .active(theme::popup_hover()),
         )
         .rounded(px(height / 2.))
+        .p_0()
         .h(px(height))
         .w(px(height + ADD_REACTION_EXTRA_WIDTH));
     picker_popover(adder, "pill-reaction-picker", trigger, Anchor::TopLeft)

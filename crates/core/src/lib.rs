@@ -192,15 +192,15 @@ pub use graph::{
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use links::{
-    LinkPreview, first_public_link, is_public_link, link_preview, link_preview_with_attachments,
-    public_links,
+    LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
+    link_preview_with_attachments, public_links,
 };
 pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
     ChatMeeting, MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    meeting_link_in_html, opened_meeting_link, parse_meeting_link,
+    meeting_link_in_html, meetup_join_url, opened_meeting_link, parse_meeting_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};
 pub use message_link::{

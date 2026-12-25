@@ -62,6 +62,7 @@ pub const PROPOSAL_BEFORE_ASKED: &str = "shell/islands/main/proposal-card/before
 pub const PROPOSAL_MORE_BUTTONS: &str = "shell/islands/main/proposal-card/more-buttons";
 pub const PROPOSAL_BEFORE_BUTTONS: &str = "shell/islands/main/proposal-card/before-buttons";
 pub const PROPOSAL_THUMBNAILS: &str = "shell/islands/main/proposal-card/thumbnails";
+pub const PROPOSAL_PICTURE_ROWS: &str = "shell/islands/main/proposal-card/picture-rows";
 pub const PROPOSAL_BUTTON_AREA: &str = "shell/islands/main/proposal-card/button-area";
 pub const PROPOSAL_BUTTONS: &str = "shell/islands/main/proposal-card/buttons";
 
@@ -371,7 +372,7 @@ pub fn outgoing_for(
         draft: Draft::from_markdown(&markdown),
         subject: entry.proposal.subject.clone(),
         mentions: mentions(entry),
-        reply,
+        replies: reply.into_iter().collect(),
         edit: None,
         images,
         files: Vec::new(),
@@ -394,28 +395,103 @@ fn thumbnail_size(dimensions: Option<(u32, u32)>) -> (f32, f32) {
     )
 }
 
-fn thumbnails(pictures: &[ProposalPicture]) -> Div {
+fn thumbnail_box(picture: &ProposalPicture) -> Div {
+    let thumbnail = picture.thumbnail.as_ref();
+    let (width, height) = thumbnail_size(thumbnail.map(|thumbnail| thumbnail.dimensions));
+    div()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .overflow_hidden()
+        .rounded(px(THUMBNAIL_RADIUS))
+        .bg(theme::surface_raised())
+        .children(thumbnail.map(|thumbnail| {
+            img(ImageSource::from(thumbnail.image.clone()))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+        }))
+}
+
+fn picture_row(index: usize, picture: &ProposalPicture, path: &str) -> Div {
+    let file_name = path.rsplit_once(['/', '\\']).map_or(path, |(_, name)| name);
+    let size = crate::format::file_size_label(picture.bytes.len() as u64);
+    let tooltip = path.to_owned();
+    let folder = path
+        .strip_suffix(file_name)
+        .filter(|folder| !folder.is_empty())
+        .map(|folder| {
+            div()
+                .w_full()
+                .truncate()
+                .text_ellipsis_start()
+                .text_size(theme::text_small())
+                .line_height(px(16.))
+                .text_color(theme::text_muted())
+                .child(folder.to_owned())
+        });
     h_flex()
         .w_full()
-        .flex_wrap()
-        .gap(px(CARD_GAP))
-        .debug_selector(|| PROPOSAL_THUMBNAILS.into())
-        .children(pictures.iter().map(|picture| {
-            let thumbnail = picture.thumbnail.as_ref();
-            let (width, height) = thumbnail_size(thumbnail.map(|thumbnail| thumbnail.dimensions));
+        .items_center()
+        .gap(px(8.))
+        .child(thumbnail_box(picture))
+        .child(
             div()
-                .w(px(width))
-                .h(px(height))
+                .id(ElementId::Name(format!("proposal-image-{index}").into()))
+                .min_w_0()
+                .flex_1()
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(theme::text_body())
+                        .line_height(px(BODY_LINE_HEIGHT))
+                        .text_color(theme::text())
+                        .child(file_name.to_owned()),
+                )
+                .children(folder)
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+        )
+        .child(
+            div()
                 .flex_none()
-                .overflow_hidden()
-                .rounded(px(THUMBNAIL_RADIUS))
-                .bg(theme::surface_raised())
-                .children(thumbnail.map(|thumbnail| {
-                    img(ImageSource::from(thumbnail.image.clone()))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                }))
-        }))
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted())
+                .child(size),
+        )
+}
+
+/// Pictures read from a path of this computer. They come first in the card: nothing the agent
+/// writes, such as a long subject or text, may hide them from the user who sends them.
+fn picture_rows(pictures: &[ProposalPicture]) -> Option<Div> {
+    let rows: Vec<Div> = pictures
+        .iter()
+        .enumerate()
+        .filter_map(|(index, picture)| Some(picture_row(index, picture, picture.path.as_deref()?)))
+        .collect();
+    (!rows.is_empty()).then(|| {
+        v_flex()
+            .w_full()
+            .gap(px(CARD_GAP))
+            .debug_selector(|| PROPOSAL_PICTURE_ROWS.into())
+            .children(rows)
+    })
+}
+
+/// Pictures that came with the message itself.
+fn thumbnails(pictures: &[ProposalPicture]) -> Option<Div> {
+    let boxes: Vec<Div> = pictures
+        .iter()
+        .filter(|picture| picture.path.is_none())
+        .map(thumbnail_box)
+        .collect();
+    (!boxes.is_empty()).then(|| {
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap(px(CARD_GAP))
+            .debug_selector(|| PROPOSAL_THUMBNAILS.into())
+            .children(boxes)
+    })
 }
 
 fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Option<String>) {
@@ -616,7 +692,9 @@ pub fn render(
                 .build(window, cx)
             })
         });
-    let images = (!entry.images.is_empty()).then(|| thumbnails(&entry.images));
+    let images = thumbnails(&entry.images);
+    let read_pictures =
+        picture_rows(&entry.images).map(|rows| rows.when(stale, |rows| rows.opacity(0.6)));
     let (asked, allow_chips) = match (!stale && !failed)
         .then(|| free_writing_offer(entry, actions.allow.clone(), cx))
         .flatten()
@@ -632,6 +710,7 @@ pub fn render(
         .w_full()
         .gap(px(CARD_GAP))
         .debug_selector(|| PROPOSAL_CONTENT.into())
+        .children(read_pictures)
         .children(quote)
         .child(draft)
         .children(images);

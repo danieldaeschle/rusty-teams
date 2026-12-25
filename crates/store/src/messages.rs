@@ -703,6 +703,16 @@ impl Store {
         let count: i64 = statement.query_row([conversation_id], |row| row.get(0))?;
         Ok(count as usize)
     }
+
+    /// Cached posts of a channel, without their replies.
+    pub fn post_count(&self, channel_id: &str) -> Result<usize> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1 AND reply_to_id IS NULL",
+        )?;
+        let count: i64 = statement.query_row([channel_id], |row| row.get(0))?;
+        Ok(count as usize)
+    }
 }
 
 /// Whether the stored row (`deleted`, `edited_at` in milliseconds) is a later version than

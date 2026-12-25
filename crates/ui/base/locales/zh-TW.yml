@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "無法將 %{room} 新增至會議"
     spotlight_failed: 無法將該人員設為焦點
     stop_spotlight_failed: 無法停止焦點顯示
+    meeting_timer_failed: "無法更新會議計時器"
     no_chat: "尚未與此人建立聊天"
     bad_meeting_id: "請輸入邀請函中的會議識別碼。"
     consult_hung_up: "%{name} 已掛斷"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起"
     series_all_day_until: "%{pattern}舉行，自 %{date} 起，至 %{until}"
     series_all_day_no_end: "%{pattern}舉行，自 %{date} 起"
+    print: "列印"
+    print_all_people: "顯示所有出席者"
+    print_more: "另外 %{count} 人"
+    print_failed: "無法開啟列印頁面。"
+  meeting_info:
+    menu: "會議資訊"
+    title: "會議資訊"
+    close: "關閉會議資訊"
+    copied: "已複製到剪貼簿"
+    organizer: "主辦人：%{name}"
+    join_by_id: "使用會議識別碼加入"
+    dial_in: "透過電話撥入"
+    toll_number: "付費號碼"
+    toll_free_number: "免付費號碼"
+    conference_id: "電話會議識別碼"
+    find_local_number: "尋找當地號碼"
+    no_details: "此會議未包含加入連結或撥入詳細資訊。"
   model:
     respond: "回覆"
     size_small: "小"
@@ -1155,6 +1173,16 @@ calls:
     record: "自動錄製"
     saving: "儲存中..."
     title: "會議選項"
+  timer:
+    menu_item: "計時器"
+    start: "開始"
+    pause: "暫停"
+    resume: "繼續"
+    reset: "重設"
+    cancel: "取消計時器"
+    add_1_min: "+1 分鐘"
+    add_5_min: "+5 分鐘"
+    add_10_min: "+10 分鐘"
   organizer:
     admit_all: "全部准許"
     allow_camera: "允許攝影機"
@@ -1447,6 +1475,7 @@ agents:
     new_action: 新增動作
     custom_agent: 自訂代理程式
     unknown_agent: 未知的代理程式
+    actions_moved: "已刪除代理程式的動作現在使用 %{name}。"
     add_action: "+ 新增動作"
     add_agent: "+ 新增代理程式"
     agent: "代理程式"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "已新增 Bot"
     user_joined: "使用者已加入"
 shortcuts:
+  edit: "編輯快速鍵"
+  press_keys: "輸入自訂快速鍵"
+  not_set: "未設定"
+  reserved: "此快速鍵已保留。請選擇其他快速鍵。"
+  needs_modifier: "請加入 Ctrl 或 Alt 等按鍵。"
+  in_use: "已用於：%{name}。儲存後將從該處移除。"
+  reset: "重設為預設值"
+  reset_all: "全部重設為預設值"
   search: "依動作或按鍵搜尋"
   empty: "沒有相符的快速鍵"
   title: 鍵盤快速鍵
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: 一般
     navigation: 導覽
+    calendar: 行事曆
     composer: 訊息與撰寫區
     calls: 通話
   label:
+    create_a_new_event: "建立新活動"
+    go_to_next_time_period: "前往下一個時間段"
+    go_to_previous_time_period: "前往上一個時間段"
+    go_to_the_next_month: "前往下個月"
+    go_to_the_next_week: "前往下一週"
+    go_to_the_previous_month: "前往上個月"
+    go_to_the_previous_week: "前往上一週"
+    go_to_today: "前往今天"
+    open_day_view: "開啟日檢視"
+    open_month_view: "開啟月檢視"
+    open_week_view: "開啟週檢視"
+    open_work_week_view: "開啟工作週檢視"
     accept_audio_call: "接聽語音通話"
     accept_video_call: "接聽視訊通話"
     bold: "粗體"
@@ -1979,6 +2029,7 @@ conversation:
   shared:
     folder_name: "資料夾名稱"
     not_uploaded: "未上傳 %{name}"
+  too_many_quotes: "一次最多可新增 %{count} 則引用回覆。"
   jump_to_newest: "跳至最新訊息"
   select_chat: "請選擇一個聊天或頻道"
   loading_older: "正在載入較舊的訊息"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "完成"
   reminder_due: "到期"
+  reminder_upcoming: "即將到來"
+  reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消儲存"
   saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  bulk_delete_body: "選取的檔案將移至資源回收筒。遇到第一個錯誤時停止批次作業。"
+  bulk_delete_result: "已刪除 %{total} 個選取檔案中的 %{count} 個。"
+  bulk_delete_cancelled: "已在送出下一項刪除要求之前停止。"
+  bulk_retry_session: "下載工作階段或目的地資料夾已變更。請在文件庫中重新選取檔案。"
+  bulk_download: "下載 (%{count})"
+  bulk_limit: "每批最多選取 %{count} 個檔案。"
+  bulk_unavailable: "無法安全下載選取的檔案。"
+  bulk_download_hint: "儲存選取的檔案，不取代現有檔案。 已儲存或正在下載的檔案將略過。"
+  bulk_destination: "選擇目的地資料夾"
+  bulk_queued: "已將 %{total} 個選取檔案中的 %{count} 個加入佇列。"
   sort: "排序"
   sort_type: "類型"
   filter_folder: "篩選此資料夾"

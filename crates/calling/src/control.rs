@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::health::CallHealth;
 use crate::hold::HoldState;
 use crate::meeting_options::{MeetingOptions, OptionWrite};
+use crate::meeting_timer::{MeetingTimerAction, MeetingTimerState};
 use crate::mic_processing::MicSettings;
 use crate::mute::MuteCommand;
 use crate::organizer::{MeetingCapability, Modality};
@@ -128,6 +129,7 @@ pub enum CallCommand {
     OpenWhiteboard {
         title: String,
     },
+    MeetingTimer(MeetingTimerAction),
     Hangup,
     EndMeeting,
 }
@@ -236,6 +238,7 @@ pub enum CallUpdate {
         message_id: String,
     },
     MeetingTenant(String),
+    MeetingTimer(MeetingTimerState),
     Notice(String),
 }
 
@@ -328,6 +331,12 @@ impl CallControl {
         while let Ok(command) = self.commands.try_recv() {
             self.seen.push(command);
         }
+    }
+
+    /// Whether the call loop still has commands to run.
+    pub(crate) fn has_waiting(&mut self) -> bool {
+        self.take_waiting();
+        !self.deferred.is_empty() || !self.seen.is_empty()
     }
 
     pub(crate) fn camera_start_waits(&mut self) -> bool {

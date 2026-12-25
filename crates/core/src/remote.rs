@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
@@ -277,6 +278,15 @@ pub trait Remote {
         _name: Option<&str>,
     ) -> Result<()> {
         Err(Error::Unsupported("changing a library item"))
+    }
+
+    async fn delete_library_file_guarded(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Err(Error::Unsupported("deleting library files"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -1319,6 +1329,15 @@ impl Remote for Graph {
         name: Option<&str>,
     ) -> Result<()> {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn delete_library_file_guarded(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {

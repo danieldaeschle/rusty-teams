@@ -134,6 +134,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             .enumerate()
             .map(|(index, bytes)| ProposalPicture {
                 name: format!("image-{index}.png"),
+                path: None,
                 bytes: std::sync::Arc::new(bytes.clone()),
                 thumbnail: None,
             })

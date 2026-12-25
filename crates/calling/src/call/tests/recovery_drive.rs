@@ -9,6 +9,7 @@ const LEG: &str = "https://teams.microsoft.com/original";
 const NEXT_LEG: &str = "https://teams.microsoft.com/successor";
 const NEW_CONTROL: &str = "https://teams.microsoft.com/new-control";
 const NOTIFY: &str = "https://teams.microsoft.com/notify";
+const PUBLISH: &str = "https://teams.microsoft.com/publish";
 const OFFER: &str = "https://teams.microsoft.com/offer";
 const ENDPOINT_STATE: &str = "https://teams.microsoft.com/endpoint-state";
 const LEAVE: &str = "https://teams.microsoft.com/leave";
@@ -21,7 +22,7 @@ struct GatedMd {
 }
 
 #[derive(Default)]
-struct MeetingTab {
+pub(super) struct MeetingTab {
     preview: bool,
     requests: Arc<std::sync::Mutex<Vec<String>>>,
     missed_mute: bool,
@@ -34,6 +35,32 @@ struct MeetingTab {
     stuck_offers: bool,
     /// The server refuses the first of these offers.
     first_offer_fails: bool,
+    /// `meetingDetails` of the join answer.
+    meeting_details: serde_json::Value,
+    /// Runs once while Teams answers the recording consent.
+    pub(super) during_consent: DuringConsent,
+    /// The roster Teams sends after the address of the app changed.
+    pub(super) missed_roster: Option<serde_json::Value>,
+}
+
+pub(super) type DuringConsent = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+impl MeetingTab {
+    pub(super) fn with_details(meeting_details: serde_json::Value) -> Self {
+        Self {
+            meeting_details,
+            ..Default::default()
+        }
+    }
+
+    /// Whether the call told Teams that the microphone is on. It tells Teams in the background.
+    pub(super) async fn heard_unmute(&self) -> bool {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .any(|r| r.contains(ENDPOINT_STATE) && r.contains(r#"isMuted\":false"#))
+    }
 }
 
 impl Transport for MeetingTab {
@@ -50,6 +77,9 @@ impl Transport for MeetingTab {
         let answer_md_link = self.answer_md_link;
         let stuck_offers = self.stuck_offers;
         let mut first_offer_fails = self.first_offer_fails;
+        let meeting_details = self.meeting_details.clone();
+        let during_consent = self.during_consent.clone();
+        let missed_roster = self.missed_roster.clone();
         Box::pin(async move {
             let TabChannel {
                 control,
@@ -119,7 +149,8 @@ impl Transport for MeetingTab {
                     } else if script.contains("/epconv") {
                         json!({
                             "conversationController":"https://teams.microsoft.com/join",
-                            "links":{"notificationLinks":NOTIFY,"updateEndpointState":ENDPOINT_STATE,"leave":LEAVE},
+                            "links":{"notificationLinks":NOTIFY,"updateEndpointState":ENDPOINT_STATE,"leave":LEAVE,"publishState":PUBLISH},
+                            "meetingDetails":meeting_details,
                             "roster":{"sequenceNumber":1,"participants":{"gone":{"state":"active"}}}
                         })
                     } else if preview && script.contains(NOTIFY) {
@@ -129,7 +160,9 @@ impl Transport for MeetingTab {
                         }}})
                     } else if script.contains(NOTIFY) {
                         snapshots += 1;
-                        if missed_mute && snapshots <= 2 {
+                        if let Some(roster) = &missed_roster {
+                            json!({"roster":roster})
+                        } else if missed_mute && snapshots <= 2 {
                             json!({})
                         } else if missed_mute {
                             json!({"roster":{"type":"Delta","sequenceNumber":3,"participants":{
@@ -144,6 +177,11 @@ impl Transport for MeetingTab {
                     } else {
                         json!({})
                     };
+                    if script.contains("consentToRecording")
+                        && let Some(run) = during_consent.lock().unwrap().take()
+                    {
+                        run();
+                    }
                     command.respond(Ok(
                         json!({"result":{"value":{"results":[{"status":200,"body":body}]}}}),
                     ));
@@ -162,7 +200,7 @@ impl Transport for MeetingTab {
     }
 }
 
-fn endpoint(route: &str) -> TrouterEndpoint {
+pub(super) fn endpoint(route: &str) -> TrouterEndpoint {
     TrouterEndpoint {
         endpoint_id: "demo".into(),
         trouter_uri: format!("https://example.test/{route}/unifiedPresenceService"),
@@ -312,13 +350,9 @@ async fn prejoin_reconnect_refreshes_attendance_on_the_same_subscription() {
     assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
 }
 
-async fn run_meeting(outcome: Outcome) {
-    let tab = Arc::new(MeetingTab {
-        missed_mute: outcome == Outcome::MissedMute,
-        ..Default::default()
-    });
+pub(super) async fn demo_engine(tab: Arc<MeetingTab>) -> (CallEngine, impl Sized, impl Sized) {
     let session = Session::with_transport(
-        tab.clone(),
+        tab,
         SessionConfig {
             native_http: false,
             ..Default::default()
@@ -326,7 +360,7 @@ async fn run_meeting(outcome: Outcome) {
     )
     .await
     .unwrap();
-    let (engine, _events, _stop) = CallEngine::with_endpoint(
+    CallEngine::with_endpoint(
         session.clone(),
         session,
         EngineConfig::default(),
@@ -338,15 +372,13 @@ async fn run_meeting(outcome: Outcome) {
         Liveness::default(),
         None,
         crate::signaling::EPCONV_URL,
-    );
-    let mut diagnostics = engine.subscribe_recovery();
-    let options = CallOptions {
+    )
+}
+
+pub(super) fn demo_options() -> CallOptions {
+    CallOptions {
         audio: AudioMode::Silence,
-        video: if outcome == Outcome::DirectStopShare {
-            VideoMode::Pattern
-        } else {
-            VideoMode::Off
-        },
+        video: VideoMode::Off,
         relay_host: "127.0.0.1".into(),
         // The parallel SDP tests use the same native WebRTC thread. A slow
         // offer can time out there; leave room for drive's real retry.
@@ -354,14 +386,31 @@ async fn run_meeting(outcome: Outcome) {
         data_channel: false,
         trace: false,
         ..Default::default()
-    };
-    let plan = Plan::Outgoing(CallSpec::Meeting(MeetingTarget {
+    }
+}
+
+pub(super) fn demo_meeting() -> Plan {
+    Plan::Outgoing(CallSpec::Meeting(MeetingTarget {
         thread_id: "demo".into(),
         message_id: None,
         tenant_id: "tenant".into(),
         organizer_id: "organizer".into(),
         meeting_data: None,
-    }));
+    }))
+}
+
+async fn run_meeting(outcome: Outcome) {
+    let tab = Arc::new(MeetingTab {
+        missed_mute: outcome == Outcome::MissedMute,
+        ..Default::default()
+    });
+    let (engine, _events, _stop) = demo_engine(tab.clone()).await;
+    let mut diagnostics = engine.subscribe_recovery();
+    let mut options = demo_options();
+    if outcome == Outcome::DirectStopShare {
+        options.video = VideoMode::Pattern;
+    }
+    let plan = demo_meeting();
     let (mut handle, mut control) = crate::control::call_channel();
     let mut live = Live::default();
     let mut state = CallState::Connecting;
@@ -377,7 +426,7 @@ async fn run_meeting(outcome: Outcome) {
     let mut stale_original = false;
     let mut delayed_ack = false;
     let mut retry_started = None;
-    let before_tick = |s: &mut setup::DriveState, state: &CallState| {
+    let before_tick = |s: &mut setup::DriveState, state: &CallState, _: &mut CallControl| {
         if finished {
             assert!(
                 outcome != Outcome::LateReplacement,
@@ -1147,7 +1196,7 @@ async fn run_meeting_share_scenario_with_tab(
     let mut cb_tx: Option<mpsc::UnboundedSender<TrouterCallback>> = None;
     let requests = tab.requests.clone();
     let commands = handle.commands.clone();
-    let before_tick = |s: &mut setup::DriveState, _: &CallState| {
+    let before_tick = |s: &mut setup::DriveState, _: &CallState, _: &mut CallControl| {
         while let Ok(update) = handle.updates.try_recv() {
             updates.push(update);
         }

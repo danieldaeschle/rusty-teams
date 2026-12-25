@@ -827,7 +827,13 @@ mod tests {
         assert!(is_running(&name));
         assert_eq!(claim(&name, false, &Launch::default()), Claim::Forwarded);
         unsafe { CloseHandle(squatter) }.unwrap();
-        assert_eq!(claim(&name, false, &Launch::default()), Claim::Forwarded);
+        let last = Launch {
+            commands: vec!["last".to_owned()],
+            hands_on_token: false,
+        };
+        assert_eq!(claim(&name, false, &last), Claim::Forwarded);
+        // Messages arrive in order, so none can reach the next test any more.
+        assert_eq!(wait_for_commands(), ["last"]);
     }
 
     #[test]

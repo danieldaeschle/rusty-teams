@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "Не удалось добавить %{room} к собранию"
     spotlight_failed: Не удалось закрепить видео этого участника
     stop_spotlight_failed: Не удалось отменить закрепление
+    meeting_timer_failed: "Не удалось изменить таймер собрания."
     no_chat: "С этим человеком пока нет чата"
     bad_meeting_id: "Введите идентификатор собрания из приглашения."
     consult_hung_up: "%{name} завершил(а) звонок"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "Повторяется %{pattern}, с %{start} до %{end}, начиная с %{date}"
     series_all_day_until: "Повторяется %{pattern}, с %{date} по %{until}"
     series_all_day_no_end: "Повторяется %{pattern}, начиная с %{date}"
+    print: "Печать"
+    print_all_people: "Показать всех участников"
+    print_more: "+ ещё %{count}"
+    print_failed: "Не удалось открыть страницу печати."
+  meeting_info:
+    menu: "Сведения о собрании"
+    title: "Сведения о собрании"
+    close: "Закрыть сведения о собрании"
+    copied: "Скопировано в буфер обмена"
+    organizer: "Организатор: %{name}"
+    join_by_id: "Присоединиться с использованием идентификатора собрания"
+    dial_in: "Подключиться по телефону"
+    toll_number: "Платный номер"
+    toll_free_number: "Бесплатный номер"
+    conference_id: "Идентификатор телефонной конференции"
+    find_local_number: "Найти локальный номер"
+    no_details: "В это собрание не включены ссылка для подключения и данные для подключения по телефону."
   model:
     respond: "Ответить"
     size_small: "Маленький"
@@ -1155,6 +1173,16 @@ calls:
     record: "Записывать автоматически"
     saving: "Сохранение..."
     title: "Параметры собрания"
+  timer:
+    menu_item: "Таймер"
+    start: "Начать"
+    pause: "Приостановить"
+    resume: "Возобновить"
+    reset: "Сбросить"
+    cancel: "Отменить таймер"
+    add_1_min: "+1 мин"
+    add_5_min: "+5 мин"
+    add_10_min: "+10 мин"
   organizer:
     admit_all: "Допустить всех"
     allow_camera: "Разрешить использовать камеру"
@@ -1447,6 +1475,7 @@ agents:
     new_action: Новое действие
     custom_agent: Пользовательский агент
     unknown_agent: Неизвестный агент
+    actions_moved: "Действия удалённого агента теперь используют %{name}."
     add_action: "+ Добавить действие"
     add_agent: "+ Добавить агента"
     agent: "Агент"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "Бот добавлен"
     user_joined: "Пользователь присоединился"
 shortcuts:
+  edit: "Изменить сочетание клавиш"
+  press_keys: "Введите своё сочетание клавиш"
+  not_set: "Не задано"
+  reserved: "Это сочетание зарезервировано. Выберите другое."
+  needs_modifier: "Добавьте клавишу, например Ctrl или Alt."
+  in_use: "Уже используется для: %{name}. При сохранении оно будет удалено там."
+  reset: "Сбросить по умолчанию"
+  reset_all: "Сбросить все по умолчанию"
   search: "Поиск по действию или сочетанию клавиш"
   empty: "Нет подходящих сочетаний клавиш"
   title: Сочетания клавиш
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: Общие
     navigation: Навигация
+    calendar: Календарь
     composer: Сообщения и поле ввода
     calls: Звонки
   label:
+    create_a_new_event: "Создать событие"
+    go_to_next_time_period: "Перейти к следующему периоду"
+    go_to_previous_time_period: "Перейти к предыдущему периоду"
+    go_to_the_next_month: "Перейти к следующему месяцу"
+    go_to_the_next_week: "Перейти к следующей неделе"
+    go_to_the_previous_month: "Перейти к предыдущему месяцу"
+    go_to_the_previous_week: "Перейти к предыдущей неделе"
+    go_to_today: "Перейти к сегодняшнему дню"
+    open_day_view: "Открыть режим дня"
+    open_month_view: "Открыть режим месяца"
+    open_week_view: "Открыть режим недели"
+    open_work_week_view: "Открыть режим рабочей недели"
     accept_audio_call: "Принять голосовой звонок"
     accept_video_call: "Принять видеозвонок"
     bold: "Полужирный"
@@ -1979,6 +2029,7 @@ conversation:
   shared:
     folder_name: "Имя папки"
     not_uploaded: "Не удалось загрузить %{name}"
+  too_many_quotes: "Одновременно можно добавить не более %{count} цитируемых ответов."
   jump_to_newest: "Перейти к последним"
   select_chat: "Выберите чат или канал"
   loading_older: "Загрузка предыдущих сообщений"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "Завершить"
   reminder_due: "Пора"
+  reminder_upcoming: "Предстоящие"
+  reminder_completed: "Завершено"
   unknown_author: "Неизвестный"
   unsave: "Убрать из сохраненных"
   saved_detail_empty: "Когда вы выберете сохраненное сообщение, оно появится здесь."
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "Не скрывать панель"
   unpin: "Открепить панель"
 shared_tab:
+  bulk_delete_body: "Выбранные файлы будут перемещены в корзину. Операция останавливается при первой ошибке."
+  bulk_delete_result: "Удалено %{count} из %{total} выбранных файлов."
+  bulk_delete_cancelled: "Остановлено до отправки следующего запроса на удаление."
+  bulk_retry_session: "Сеанс скачивания или папка назначения изменились. Выберите файл в библиотеке заново."
+  bulk_download: "Скачать (%{count})"
+  bulk_limit: "Выберите не более %{count} файлов за один раз."
+  bulk_unavailable: "Не удаётся безопасно скачать выбранные файлы."
+  bulk_download_hint: "Сохранить выбранные файлы без замены существующих. Уже сохранённые и скачиваемые файлы будут пропущены."
+  bulk_destination: "Выберите папку для сохранения"
+  bulk_queued: "В очередь добавлено %{count} из %{total} выбранных файлов."
   sort: "Сортировка"
   sort_type: "Тип"
   filter_folder: "Фильтр этой папки"

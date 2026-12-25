@@ -103,11 +103,13 @@ pub enum DemoScene {
     Call,
     Recording,
     Consent,
+    Timer,
     Hold,
     Held,
     Consult,
     MeetingHold,
     MeetingHeld,
+    MeetingInfo,
     Breakout,
     Whiteboard,
     Document,
@@ -130,11 +132,13 @@ impl DemoScene {
             "call" => DemoScene::Call,
             "recording" => DemoScene::Recording,
             "consent" => DemoScene::Consent,
+            "timer" => DemoScene::Timer,
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
             "meeting-hold" => DemoScene::MeetingHold,
             "meeting-held" => DemoScene::MeetingHeld,
+            "meeting-info" => DemoScene::MeetingInfo,
             "breakout" => DemoScene::Breakout,
             "whiteboard" => DemoScene::Whiteboard,
             "document" => DemoScene::Document,
@@ -553,6 +557,18 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
             control.send(CallUpdate::Recording(true));
             control.send(CallUpdate::ConsentRequired(true));
         }
+        DemoScene::Timer => {
+            if let Some(timer) = calling::meeting_timer::apply_action(
+                None,
+                calling::MeetingTimerAction::Start {
+                    duration_ms: calling::DEFAULT_TIMER_DURATION_MS,
+                },
+                1,
+                calling::now_epoch_ms() - 4_000,
+            ) {
+                control.send(CallUpdate::MeetingTimer(timer));
+            }
+        }
         DemoScene::Hold => control.send(CallUpdate::Hold(HoldState::Local)),
         DemoScene::Held => control.send(CallUpdate::Hold(HoldState::Remote)),
         DemoScene::Network => control.send(CallUpdate::Health(poor_network_health())),
@@ -572,6 +588,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Consult
         | DemoScene::MeetingHold
         | DemoScene::MeetingHeld
+        | DemoScene::MeetingInfo
         | DemoScene::Breakout
         | DemoScene::Whiteboard
         | DemoScene::Document
@@ -675,6 +692,19 @@ async fn speak_until_hangup(
     let mut ticks = 0u32;
     let mut share_sound = false;
     let mut capability = MeetingCapability::default();
+    let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
+    if scene == DemoScene::Timer
+        && let Some(timer) = calling::meeting_timer::apply_action(
+            None,
+            calling::MeetingTimerAction::Start {
+                duration_ms: calling::DEFAULT_TIMER_DURATION_MS,
+            },
+            1,
+            calling::now_epoch_ms() - 4_000,
+        )
+    {
+        meeting_timer.record_local("demo".to_owned(), timer);
+    }
     let mut tick = interval(LEVEL_PERIOD);
     loop {
         tokio::select! {
@@ -885,6 +915,17 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
+                Some(CallCommand::MeetingTimer(action)) => {
+                    if let Some(next) = calling::meeting_timer::apply_action(
+                        meeting_timer.current(),
+                        action,
+                        meeting_timer.next_sequence(),
+                        calling::now_epoch_ms(),
+                    ) {
+                        meeting_timer.record_local("demo".to_owned(), next.clone());
+                        control.send(CallUpdate::MeetingTimer(next));
+                    }
+                }
                 Some(CallCommand::RefreshShareSources | CallCommand::ListShareSources) => send_demo_share_sources(&control),
                 Some(
                     CallCommand::StartPortalShare(_)

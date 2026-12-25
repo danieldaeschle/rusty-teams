@@ -1,4 +1,4 @@
-use chrono::{Offset as _, TimeZone as _, Utc};
+use chrono::{NaiveDateTime, Offset as _, TimeZone as _, Utc};
 use chrono_tz::Tz;
 
 /// Resolve a TZID to chrono-tz, including common Windows zone names from Outlook iMIP.
@@ -152,6 +152,16 @@ impl TimeZoneChoice {
     pub fn label(&self) -> String {
         zone_label(self.zone)
     }
+
+    /// The label with the offset the zone has at `moment`, in summer another one than in the list.
+    pub fn label_at(&self, moment: NaiveDateTime) -> String {
+        let offset = self.zone.offset_from_local_datetime(&moment).earliest();
+        let seconds = offset.map_or_else(
+            || standard_offset(self.zone),
+            |offset| offset.fix().local_minus_utc(),
+        );
+        label_with_offset(self.zone, seconds)
+    }
 }
 
 /// The zones from west to east, each place once.
@@ -190,8 +200,12 @@ fn standard_offset(zone: Tz) -> i32 {
 }
 
 fn zone_label(zone: Tz) -> String {
+    label_with_offset(zone, standard_offset(zone))
+}
+
+fn label_with_offset(zone: Tz, seconds: i32) -> String {
     let place = zone.name().rsplit('/').next().unwrap_or_default();
-    let minutes = standard_offset(zone) / 60;
+    let minutes = seconds / 60;
     let sign = if minutes < 0 { '-' } else { '+' };
     let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
     let offset = format!("(UTC{sign}{hours:02}:{rest:02})");
@@ -235,6 +249,20 @@ mod tests {
         once.sort();
         once.dedup();
         assert_eq!(once.len(), labels.len());
+    }
+
+    #[test]
+    fn a_label_beside_a_date_has_the_offset_of_that_day() {
+        let berlin = TimeZoneChoice {
+            name: "W. Europe Standard Time",
+            zone: chrono_tz::Europe::Berlin,
+        };
+        let label = |month| {
+            let day = chrono::NaiveDate::from_ymd_opt(2026, month, 15).unwrap();
+            berlin.label_at(day.and_hms_opt(14, 0, 0).unwrap())
+        };
+        assert_eq!(label(1), "(UTC+01:00) Berlin");
+        assert_eq!(label(7), "(UTC+02:00) Berlin");
     }
 
     #[test]

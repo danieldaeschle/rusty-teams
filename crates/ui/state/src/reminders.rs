@@ -114,6 +114,8 @@ pub fn due_label(at: DateTime<Utc>, now: DateTime<Local>) -> String {
 #[derive(Default)]
 pub struct ReminderSet {
     items: Vec<ReminderRecord>,
+    /// Only since the last look at Teams' list, last completed first. Not cached.
+    completed: Vec<ReminderRecord>,
 }
 
 impl ReminderSet {
@@ -131,6 +133,10 @@ impl ReminderSet {
         &self.items
     }
 
+    pub fn completed(&self) -> &[ReminderRecord] {
+        &self.completed
+    }
+
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -138,7 +144,7 @@ impl ReminderSet {
     pub fn get(&self, conversation_id: &str, message_id: &str) -> Option<&ReminderRecord> {
         self.items
             .iter()
-            .find(|item| item.conversation_id == conversation_id && item.message_id == message_id)
+            .find(|item| same_message(item, conversation_id, message_id))
     }
 
     pub fn replace(&mut self, mut items: Vec<ReminderRecord>) {
@@ -148,6 +154,8 @@ impl ReminderSet {
 
     pub fn upsert(&mut self, record: ReminderRecord) {
         self.remove(&record.conversation_id, &record.message_id);
+        self.completed
+            .retain(|item| !same_message(item, &record.conversation_id, &record.message_id));
         let position = self
             .items
             .iter()
@@ -157,9 +165,10 @@ impl ReminderSet {
     }
 
     pub fn remove(&mut self, conversation_id: &str, message_id: &str) -> Option<ReminderRecord> {
-        let position = self.items.iter().position(|item| {
-            item.conversation_id == conversation_id && item.message_id == message_id
-        })?;
+        let position = self
+            .items
+            .iter()
+            .position(|item| same_message(item, conversation_id, message_id))?;
         Some(self.items.remove(position))
     }
 
@@ -191,33 +200,40 @@ impl ReminderSet {
             .min()
     }
 
-    /// The open reminders Teams listed, as this client keeps them. A reminder keeps its
-    /// shown mark while its due time is unchanged; one first seen when already due counts as
-    /// shown, so a restart or another device does not raise old toasts.
-    pub fn synced(&self, listed: Vec<MessageReminder>, now: DateTime<Utc>) -> Vec<ReminderRecord> {
-        listed
-            .into_iter()
-            .filter(|reminder| reminder.completed_at.is_none())
-            .map(|reminder| {
-                let known = self.get(&reminder.conversation_id, &reminder.message_id);
-                let notified = match known {
-                    Some(known) if known.remind_at == reminder.due_at => known.notified,
-                    _ => reminder.due_at <= now,
-                };
-                ReminderRecord {
-                    root_id: (reminder.root_id != reminder.message_id).then_some(reminder.root_id),
-                    created_at: known.map_or(now, |known| known.created_at),
-                    conversation_id: reminder.conversation_id,
-                    message_id: reminder.message_id,
-                    author_id: reminder.author_id,
-                    author_name: reminder.author_name,
-                    preview: reminder.preview,
-                    remind_at: reminder.due_at,
-                    notified,
-                }
-            })
-            .collect()
+    /// Teams' list: open reminders and completed ones. A reminder keeps its shown mark while its
+    /// due time is unchanged; one first seen when already due counts as shown, so a restart or
+    /// another device does not raise old toasts.
+    pub fn synced(&self, listed: Vec<MessageReminder>, now: DateTime<Utc>) -> ReminderSet {
+        let mut set = ReminderSet::default();
+        for reminder in listed {
+            let known = self.get(&reminder.conversation_id, &reminder.message_id);
+            let notified = match known {
+                Some(known) if known.remind_at == reminder.due_at => known.notified,
+                _ => reminder.due_at <= now,
+            };
+            let record = ReminderRecord {
+                root_id: (reminder.root_id != reminder.message_id).then_some(reminder.root_id),
+                created_at: known.map_or(now, |known| known.created_at),
+                conversation_id: reminder.conversation_id,
+                message_id: reminder.message_id,
+                author_id: reminder.author_id,
+                author_name: reminder.author_name,
+                preview: reminder.preview,
+                remind_at: reminder.due_at,
+                notified,
+            };
+            match reminder.completed_at {
+                Some(_) => set.completed.push(record),
+                None => set.items.push(record),
+            }
+        }
+        set.items.sort_by_key(|item| item.remind_at);
+        set
     }
+}
+
+fn same_message(item: &ReminderRecord, conversation_id: &str, message_id: &str) -> bool {
+    item.conversation_id == conversation_id && item.message_id == message_id
 }
 
 fn sleep_until(at: DateTime<Utc>, now: DateTime<Utc>) -> Duration {
@@ -270,11 +286,11 @@ impl AppState {
                     if stale {
                         return;
                     }
-                    let items = state.reminders.synced(listed, Utc::now());
-                    if let Err(error) = state.store.replace_reminders(&items) {
+                    let synced = state.reminders.synced(listed, Utc::now());
+                    if let Err(error) = state.store.replace_reminders(synced.items()) {
                         log::warn!("reminders not cached: {error}");
                     }
-                    state.reminders.replace(items);
+                    state.reminders = synced;
                     state.reminders_changed(cx);
                 })
                 .ok();
@@ -344,7 +360,7 @@ impl AppState {
         self.end_reminder(conversation_id, message_id, ReminderChange::Delete, cx);
     }
 
-    /// Teams' Complete in the Reminders view: Teams moves it to Completed, this client drops it.
+    /// Teams' Complete in the Reminders view: it moves to Completed.
     pub fn complete_reminder(
         &mut self,
         conversation_id: &str,
@@ -367,6 +383,9 @@ impl AppState {
         let Some(entry) = self.drop_reminder(conversation_id, message_id, cx) else {
             return;
         };
+        if change == ReminderChange::Complete {
+            self.reminders.completed.insert(0, entry.clone());
+        }
         let Some(engine) = engine_or_demo else {
             return;
         };
@@ -648,6 +667,7 @@ mod tests {
             now,
         );
         let marks: Vec<_> = synced
+            .items()
             .iter()
             .map(|item| (item.message_id.as_str(), item.notified))
             .collect();
@@ -655,11 +675,13 @@ mod tests {
             marks,
             [
                 ("shown", true),
-                ("moved", false),
                 ("elsewhere", true),
-                ("upcoming", false)
+                ("upcoming", false),
+                ("moved", false),
             ]
         );
-        assert!(synced.iter().all(|item| item.root_id.is_none()));
+        assert!(synced.items().iter().all(|item| item.root_id.is_none()));
+        assert_eq!(synced.completed().len(), 1);
+        assert_eq!(synced.completed()[0].message_id, "done");
     }
 }

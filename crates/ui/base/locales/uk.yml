@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "Не вдалося додати %{room} до наради"
     spotlight_failed: Не вдалося виділити цю людину
     stop_spotlight_failed: Не вдалося зняти виділення
+    meeting_timer_failed: "Не вдалося оновити таймер наради"
     no_chat: "Чату з цією людиною ще немає"
     bad_meeting_id: "Введіть ідентифікатор наради із запрошення."
     consult_hung_up: "%{name}: виклик завершено"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "Відбувається %{pattern}, з %{start} до %{end}, початок %{date}"
     series_all_day_until: "Відбувається %{pattern}, початок %{date}, завершення %{until}"
     series_all_day_no_end: "Відбувається %{pattern}, початок %{date}"
+    print: "Друк"
+    print_all_people: "Показати всіх учасників"
+    print_more: "+ ще %{count}"
+    print_failed: "Не вдалося відкрити сторінку друку."
+  meeting_info:
+    menu: "Відомості про нараду"
+    title: "Відомості про нараду"
+    close: "Закрити відомості про нараду"
+    copied: "Скопійовано до буфера обміну"
+    organizer: "Організатор: %{name}"
+    join_by_id: "Приєднатися за ідентифікатором наради"
+    dial_in: "Підключитися телефоном"
+    toll_number: "Платний номер"
+    toll_free_number: "Безкоштовний номер"
+    conference_id: "Ідентифікатор телефонної конференції"
+    find_local_number: "Знайти місцевий номер"
+    no_details: "До цієї наради не додано посилання для приєднання чи даних телефонного підключення."
   model:
     respond: "Відповісти"
     size_small: "Малий"
@@ -1155,6 +1173,16 @@ calls:
     record: "Записувати автоматично"
     saving: "Збереження..."
     title: "Параметри наради"
+  timer:
+    menu_item: "Таймер"
+    start: "Почати"
+    pause: "Пауза"
+    resume: "Продовжити"
+    reset: "Скинути"
+    cancel: "Скасувати таймер"
+    add_1_min: "+1 хв"
+    add_5_min: "+5 хв"
+    add_10_min: "+10 хв"
   organizer:
     admit_all: "Впустити всіх"
     allow_camera: "Дозволити камеру"
@@ -1447,6 +1475,7 @@ agents:
     new_action: Нова дія
     custom_agent: Власний агент
     unknown_agent: Невідомий агент
+    actions_moved: "Дії видаленого агента тепер використовують %{name}."
     add_action: "+ Додати дію"
     add_agent: "+ Додати агента"
     agent: "Агент"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "Бота додано"
     user_joined: "Користувач приєднався"
 shortcuts:
+  edit: "Змінити сполучення клавіш"
+  press_keys: "Введіть власне сполучення клавіш"
+  not_set: "Не задано"
+  reserved: "Це сполучення зарезервовано. Виберіть інше."
+  needs_modifier: "Додайте клавішу, наприклад Ctrl або Alt."
+  in_use: "Уже використовується для: %{name}. Після збереження його буде там видалено."
+  reset: "Скинути до типового"
+  reset_all: "Скинути всі до типових"
   search: "Пошук за дією або клавішами"
   empty: "Немає відповідних комбінацій клавіш"
   title: Комбінації клавіш
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: Загальні
     navigation: Навігація
+    calendar: Календар
     composer: Повідомлення та поле введення
     calls: Виклики
   label:
+    create_a_new_event: "Створити нову подію"
+    go_to_next_time_period: "Перейти до наступного періоду"
+    go_to_previous_time_period: "Перейти до попереднього періоду"
+    go_to_the_next_month: "Перейти до наступного місяця"
+    go_to_the_next_week: "Перейти до наступного тижня"
+    go_to_the_previous_month: "Перейти до попереднього місяця"
+    go_to_the_previous_week: "Перейти до попереднього тижня"
+    go_to_today: "Перейти до сьогодні"
+    open_day_view: "Відкрити подання дня"
+    open_month_view: "Відкрити подання місяця"
+    open_week_view: "Відкрити подання тижня"
+    open_work_week_view: "Відкрити подання робочого тижня"
     accept_audio_call: "Прийняти аудіовиклик"
     accept_video_call: "Прийняти відеовиклик"
     bold: "Жирний"
@@ -1979,6 +2029,7 @@ conversation:
   shared:
     folder_name: "Назва папки"
     not_uploaded: "%{name} не вивантажено"
+  too_many_quotes: "Одночасно можна додати не більше ніж %{count} цитованих відповідей."
   jump_to_newest: "Перейти до найновіших"
   select_chat: "Виберіть чат або канал"
   loading_older: "Завантаження старіших повідомлень"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "Завершити"
   reminder_due: "Час настав"
+  reminder_upcoming: "Майбутні"
+  reminder_completed: "Завершено"
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
   saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  bulk_delete_body: "Вибрані файли буде переміщено до кошика. Операція зупиняється після першої помилки."
+  bulk_delete_result: "Видалено %{count} із %{total} вибраних файлів."
+  bulk_delete_cancelled: "Зупинено до надсилання наступного запиту на видалення."
+  bulk_retry_session: "Сеанс завантаження або папка призначення змінилися. Виберіть файл у бібліотеці знову."
+  bulk_download: "Завантажити (%{count})"
+  bulk_limit: "Виберіть не більше %{count} файлів за один раз."
+  bulk_unavailable: "Не вдалося безпечно завантажити вибрані файли."
+  bulk_download_hint: "Зберегти вибрані файли без заміни наявних. Збережені або активні завантаження пропускаються."
+  bulk_destination: "Виберіть папку призначення"
+  bulk_queued: "Додано до черги %{count} з %{total} вибраних файлів."
   sort: "Сортувати"
   sort_type: "Тип"
   filter_folder: "Фільтрувати цю папку"

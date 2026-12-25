@@ -1,6 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Instant;
 
 use gpui_kit::component::WindowExt as _;
@@ -14,12 +18,13 @@ use teams_core::{DriveEntry, DriveFolder};
 use super::ConversationView;
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
+use crate::backend::Engine;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
     file_card, library_file, library_name_matches, shared_items, sorted_entries,
     visible_library_indices,
 };
-use crate::downloads::DownloadKey;
+use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
@@ -30,13 +35,34 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    LibraryView, Listing, MessagesView, SharedCommand, SharedRun, SharedScope, render_library,
-    render_messages,
+    LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand, SharedRun, SharedScope,
+    render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
 const ITEM_SCAN_LIMIT: usize = 5000;
+
+struct BulkDeleteCancellation {
+    flag: Arc<AtomicBool>,
+    engine: Weak<Engine>,
+}
+
+impl Drop for BulkDeleteCancellation {
+    fn drop(&mut self) {
+        self.flag.store(true, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+struct BulkDeletePlan {
+    conversation: String,
+    folder: DriveFolder,
+    generation: u64,
+    files: Vec<DriveEntry>,
+    demo: bool,
+    engine: Option<Weak<Engine>>,
+}
 
 pub(super) struct SharedState {
     scope: SharedScope,
@@ -51,9 +77,12 @@ pub(super) struct SharedState {
     new_folder_open: bool,
     rename_entry: Option<DriveEntry>,
     mutation_running: Option<u64>,
+    bulk_delete_cancel: Option<BulkDeleteCancellation>,
+    bulk_delete_progress: Option<(usize, usize)>,
     uploads_running: usize,
     creations_running: usize,
     pub(super) items: Vec<SharedItem>,
+    message_generation: u64,
     listed_at: Option<Instant>,
 }
 
@@ -72,15 +101,32 @@ impl Default for SharedState {
             new_folder_open: false,
             rename_entry: None,
             mutation_running: None,
+            bulk_delete_cancel: None,
+            bulk_delete_progress: None,
             uploads_running: 0,
             creations_running: 0,
             items: Vec::new(),
+            message_generation: 0,
             listed_at: None,
         }
     }
 }
 
 impl SharedState {
+    pub(super) fn cancel_bulk_delete(&mut self) {
+        self.bulk_delete_cancel = None;
+        self.bulk_delete_progress = None;
+    }
+
+    pub(super) fn cover_bulk_delete_context(&mut self) {
+        self.cancel_bulk_delete();
+        // An open confirmation may predate the cover even if no batch is
+        // running yet. Invalidate its generation without stranding a load.
+        if matches!(&self.listing, Listing::Ready(_)) {
+            self.generation += 1;
+        }
+    }
+
     fn clear_edit(&mut self) {
         self.new_folder_open = false;
         self.rename_entry = None;
@@ -130,6 +176,20 @@ impl SharedState {
                 .is_none_or(|path| path.current() == parent)
     }
 
+    /// Complete the batch even if the Shared pane is not currently visible.
+    /// A matching cached folder (including a different channel alias) needs a
+    /// reload; an unresolved root load may contain pre-deletion data.
+    fn finish_bulk_delete(&mut self, operation: u64, parent: &DriveFolder) -> bool {
+        if self.mutation_running != Some(operation) {
+            return false;
+        }
+        self.cancel_bulk_delete();
+        self.mutation_running = None;
+        self.path
+            .as_ref()
+            .is_none_or(|path| path.current() == parent)
+    }
+
     fn visible_indices(&self) -> Vec<usize> {
         match &self.listing {
             Listing::Ready(entries) => visible_library_indices(entries, &self.query, self.sort),
@@ -141,7 +201,9 @@ impl SharedState {
         if query == self.query {
             return;
         }
+        self.cancel_bulk_delete();
         self.query = query;
+        self.message_generation += 1;
         self.selected.clear();
         self.clear_edit();
         // Never invalidate a pending listing just for a local presentation change.
@@ -155,7 +217,9 @@ impl SharedState {
         // Closing the search only broadens the current listing. Keep a draft
         // in the separate name input; navigation and scope changes clear it.
         if !self.query.is_empty() {
+            self.cancel_bulk_delete();
             self.query.clear();
+            self.message_generation += 1;
             self.selected.clear();
             if matches!(&self.listing, Listing::Ready(_)) {
                 self.generation += 1;
@@ -167,11 +231,35 @@ impl SharedState {
         if self.sort == sort {
             return;
         }
+        self.cancel_bulk_delete();
         self.sort = sort;
         self.clear_edit();
         if matches!(&self.listing, Listing::Ready(_)) {
             self.generation += 1;
         }
+    }
+
+    fn set_items(&mut self, items: Vec<SharedItem>) {
+        if self.items != items {
+            self.items = items;
+            self.message_generation += 1;
+        }
+    }
+
+    fn set_filter(&mut self, filter: MessageFilter) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.message_generation += 1;
+        }
+    }
+
+    fn message_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
+        if self.scope != SharedScope::Messages || generation != self.message_generation {
+            return None;
+        }
+        self.items
+            .get(index)
+            .filter(|item| item.matches_query(self.filter, &self.query))
     }
 
     fn listed_entry(&self, index: usize, generation: u64) -> Option<&DriveEntry> {
@@ -204,6 +292,7 @@ impl SharedState {
     }
 
     fn select_file(&mut self, index: usize, checked: bool) {
+        self.cancel_bulk_delete();
         let Listing::Ready(entries) = &self.listing else {
             return;
         };
@@ -219,6 +308,7 @@ impl SharedState {
     }
 
     fn select_all_files(&mut self, checked: bool) {
+        self.cancel_bulk_delete();
         self.selected.clear();
         if checked && let Listing::Ready(entries) = &self.listing {
             self.selected = self
@@ -242,6 +332,54 @@ impl SharedState {
             listing: Listing::Ready(entries),
             ..Default::default()
         }
+    }
+
+    fn selected_files(&self, generation: u64) -> Option<Vec<DriveEntry>> {
+        if self.selected.is_empty() || self.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+            return None;
+        }
+        let parent = self.path.as_ref()?.current();
+        let mut identities = HashSet::new();
+        let mut urls = HashSet::new();
+        let mut files = Vec::with_capacity(self.selected.len());
+        for index in self
+            .visible_indices()
+            .into_iter()
+            .filter(|index| self.selected.contains(index))
+        {
+            let entry = self.listed_entry(index, generation)?;
+            // This batch is files-only in the currently listed folder, not a
+            // recursive or cross-drive download. Fail rather than pick the wrong item.
+            if entry.is_folder()
+                || entry.drive_id != parent.drive_id
+                || entry.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+                || entry.drive_id.is_empty()
+                || entry.id.is_empty()
+                || entry.web_url.trim().is_empty()
+                || !identities.insert((entry.drive_id.clone(), entry.id.clone()))
+                || !urls.insert(entry.web_url.clone())
+            {
+                return None;
+            }
+            files.push(entry.clone());
+        }
+        (files.len() == self.selected.len()).then_some(files)
+    }
+
+    fn selected_mutable_files(&self, generation: u64) -> Option<Vec<DriveEntry>> {
+        if self.selected.is_empty() || self.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+            return None;
+        }
+        let mut identities = HashSet::new();
+        let mut files = Vec::with_capacity(self.selected.len());
+        for index in &self.selected {
+            let entry = self.mutable_entry(*index, generation)?;
+            if entry.is_folder() || !identities.insert((entry.drive_id.clone(), entry.id.clone())) {
+                return None;
+            }
+            files.push(entry);
+        }
+        Some(files)
     }
 
     fn selected_links(&self) -> Option<String> {
@@ -286,6 +424,7 @@ impl ConversationView {
         self.tab_links.clear();
         self.shared = SharedState {
             generation: self.shared.generation + 1,
+            message_generation: self.shared.message_generation + 1,
             mutation_running: self.shared.mutation_running,
             uploads_running: self.shared.uploads_running,
             creations_running: self.shared.creations_running,
@@ -424,7 +563,9 @@ impl ConversationView {
         if self.pane == pane {
             return;
         }
+        self.shared.cancel_bulk_delete();
         self.pane = pane;
+        self.shared.message_generation += 1;
         self.shared.close_search();
         self.shared.selected.clear();
         self.shared.clear_edit();
@@ -453,7 +594,7 @@ impl ConversationView {
         let records = store
             .messages(&conversation_id, None, ITEM_SCAN_LIMIT)
             .unwrap_or_default();
-        self.shared.items = shared_items(&records);
+        self.shared.set_items(shared_items(&records));
     }
 
     fn download_library_entry(
@@ -525,17 +666,42 @@ impl ConversationView {
         let downloads = &state.downloads;
         match self.shared.scope {
             SharedScope::Library => {
-                let status = (self.shared.uploads_running > 0).then(|| {
-                    crate::i18n::tr_with(
-                        "conversation.notice.uploading",
-                        &[("count", &self.shared.uploads_running.to_string())],
-                    )
-                });
+                let status = self
+                    .shared
+                    .bulk_delete_progress
+                    .map(|(count, total)| {
+                        tr_with(
+                            "shared_tab.bulk_delete_result",
+                            &[("count", &count.to_string()), ("total", &total.to_string())],
+                        )
+                    })
+                    .or_else(|| {
+                        (self.shared.uploads_running > 0).then(|| {
+                            crate::i18n::tr_with(
+                                "conversation.notice.uploading",
+                                &[("count", &self.shared.uploads_running.to_string())],
+                            )
+                        })
+                    });
                 render_library(
                     LibraryView {
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
                         selected: &self.shared.selected,
+                        bulk_delete_operation: self
+                            .shared
+                            .bulk_delete_cancel
+                            .as_ref()
+                            .and(self.shared.mutation_running),
+                        can_delete_selected: self.library_mutation_allowed(cx)
+                            && self
+                                .shared
+                                .selected_mutable_files(self.shared.generation)
+                                .is_some(),
+                        can_download_selected: self
+                            .shared
+                            .selected_files(self.shared.generation)
+                            .is_some(),
                         query: &self.shared.query,
                         sort: self.shared.sort,
                         search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -556,6 +722,7 @@ impl ConversationView {
             SharedScope::Messages => render_messages(
                 MessagesView {
                     items: &self.shared.items,
+                    generation: self.shared.message_generation,
                     filter: self.shared.filter,
                     query: &self.shared.query,
                     search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -577,6 +744,8 @@ impl ConversationView {
         match command {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
+                    self.shared.cancel_bulk_delete();
+                    self.shared.message_generation += 1;
                     self.shared.close_search();
                     self.shared.selected.clear();
                     self.shared.clear_edit();
@@ -591,7 +760,7 @@ impl ConversationView {
                 cx.notify();
             }
             SharedCommand::Filter(filter) => {
-                self.shared.filter = filter;
+                self.shared.set_filter(filter);
                 cx.notify();
             }
             SharedCommand::ToggleSearch => self.toggle_shared_search(window, cx),
@@ -637,6 +806,21 @@ impl ConversationView {
                     self.app.update(cx, |state, cx| {
                         state.raise_notice(tr("common.copied"), None, cx)
                     });
+                }
+            }
+            SharedCommand::DownloadSelected(generation) => {
+                self.download_selected(generation, cx);
+            }
+            SharedCommand::DeleteSelected(generation) => {
+                if let Some(plan) = self.bulk_delete_plan(generation, cx) {
+                    self.close_new_folder(cx);
+                    confirm_bulk_delete(cx.entity(), plan, window, cx);
+                }
+            }
+            SharedCommand::CancelBulkDelete(operation) => {
+                if self.shared.mutation_running == Some(operation) {
+                    self.shared.cancel_bulk_delete();
+                    cx.notify();
                 }
             }
             SharedCommand::Open(index, generation) => {
@@ -707,6 +891,34 @@ impl ConversationView {
                     app_base::open_link::open_url(cx, path.current_web_url());
                 }
             }
+            SharedCommand::MessageItem(index, generation, action) => {
+                if !self.shared_active() {
+                    return;
+                }
+                let Some(item) = self.shared.message_item(index, generation) else {
+                    return;
+                };
+                match action {
+                    MessageItemAction::CopyLink => {
+                        if let Some(url) = item.copy_url()
+                            && !app_ui_kit::copy_guard::refused(cx)
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+                            self.app.update(cx, |state, cx| {
+                                state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
+                            });
+                        }
+                    }
+                    // Use the existing open/jump behavior, after validating
+                    // the exact visible message row, as opposed to a stale index.
+                    MessageItemAction::Open => {
+                        self.run_shared(SharedCommand::OpenItem(index), window, cx);
+                    }
+                    MessageItemAction::JumpToPost => {
+                        self.run_shared(SharedCommand::JumpToPost(index), window, cx);
+                    }
+                }
+            }
             SharedCommand::OpenItem(index) => {
                 let Some(item) = self.shared.items.get(index).cloned() else {
                     return;
@@ -746,6 +958,121 @@ impl ConversationView {
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }
+    }
+
+    fn download_selected(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.current_library_generation(generation) {
+            return;
+        }
+        let Some(files) = self.shared.selected_files(generation) else {
+            self.show_notice(&tr("shared_tab.bulk_unavailable"), cx);
+            return;
+        };
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        let (demo, ask) = {
+            let state = self.app.read(cx);
+            (state.mode.demo, downloads::load_ask_where(&state.store))
+        };
+        if !ask {
+            let directory = if demo {
+                downloads::demo_directory()
+            } else {
+                downloads::downloads_directory()
+            };
+            if std::fs::create_dir_all(&directory).is_err() {
+                self.show_notice(&tr("shared_tab.bulk_unavailable"), cx);
+                return;
+            }
+            self.queue_selected_downloads(&conversation, generation, files, directory, cx);
+            return;
+        }
+        // One destination for the batch, never a sequence of Save As dialogs.
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr("shared_tab.bulk_destination").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            if paths.len() != 1 {
+                return;
+            }
+            let directory = paths.remove(0);
+            this.update(cx, |this, cx| {
+                if directory.is_dir() {
+                    this.queue_selected_downloads(&conversation, generation, files, directory, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn queue_selected_downloads(
+        &mut self,
+        conversation: &str,
+        generation: u64,
+        files: Vec<DriveEntry>,
+        directory: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        // A delayed directory picker may return after navigation/selection changed.
+        if self.conversation_id().as_deref() != Some(conversation)
+            || !self.current_library_generation(generation)
+            || self.shared.selected_files(generation).as_ref() != Some(&files)
+        {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+            });
+            return;
+        }
+        let Some(destination) = downloads::BulkDestination::confirm(&directory) else {
+            self.show_notice(&tr("shared_tab.bulk_unavailable"), cx);
+            return;
+        };
+        let targets =
+            downloads::bulk_targets(&directory, files.iter().map(|file| file.name.as_str()));
+        let count = files.len();
+        let started = self.app.update(cx, |state, cx| {
+            let mut started = 0;
+            for (file, target) in files.into_iter().zip(targets) {
+                let key = DownloadKey::new(conversation, LIBRARY_KEY, &file.web_url);
+                // Resolve each selected item afresh by drive/item identity, rather
+                // than relying on a previously cached preauthorized download URL.
+                let source = DownloadSource::Library(library_file(&file, None, Instant::now()));
+                if state.start_bulk_download(
+                    key,
+                    file_card(&file),
+                    source,
+                    target,
+                    destination.clone(),
+                    cx,
+                ) {
+                    started += 1;
+                }
+            }
+            state.raise_notice(
+                tr_with(
+                    "shared_tab.bulk_queued",
+                    &[
+                        ("count", &started.to_string()),
+                        ("total", &count.to_string()),
+                    ],
+                ),
+                None,
+                cx,
+            );
+            started
+        });
+        if started > 0 {
+            self.shared.selected.clear();
+        }
+        cx.notify();
     }
 
     fn toggle_shared_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -821,6 +1148,7 @@ impl ConversationView {
     }
 
     fn load_library(&mut self, cx: &mut Context<Self>) {
+        self.shared.cancel_bulk_delete();
         let Some(channel_id) = self.channel_id() else {
             return;
         };
@@ -1065,6 +1393,220 @@ impl ConversationView {
             && self.shared.uploads_running == 0
             && self.shared.creations_running == 0
             && matches!(&self.shared.listing, Listing::Ready(_))
+    }
+
+    fn bulk_delete_plan(&self, generation: u64, cx: &App) -> Option<BulkDeletePlan> {
+        if self.covered || !self.library_mutation_allowed(cx) {
+            return None;
+        }
+        let state = self.app.read(cx);
+        if !state.mode.demo && state.engine.is_none() {
+            return None;
+        }
+        Some(BulkDeletePlan {
+            conversation: self.conversation_id()?,
+            folder: self.shared.path.as_ref()?.current().clone(),
+            generation,
+            files: self.shared.selected_mutable_files(generation)?,
+            demo: state.mode.demo,
+            engine: state.engine.as_ref().map(Arc::downgrade),
+        })
+    }
+
+    pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        let Some(batch) = self.shared.bulk_delete_cancel.as_ref() else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let same_engine = state.engine.as_ref().is_some_and(|current| {
+            batch
+                .engine
+                .upgrade()
+                .is_some_and(|previous| Arc::ptr_eq(&previous, current))
+        });
+        if !same_engine || state.mode.read_only || state.mode.demo {
+            self.shared.cancel_bulk_delete();
+        }
+    }
+
+    fn bulk_delete_context_matches(&self, plan: &BulkDeletePlan, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        !self.covered
+            && state.shown
+            && self.conversation_id().as_deref() == Some(plan.conversation.as_str())
+            && self.shared_active()
+            && self.shared.scope == SharedScope::Library
+            && self
+                .shared
+                .path
+                .as_ref()
+                .is_some_and(|path| path.current() == &plan.folder)
+            && !state.mode.read_only
+            && state.mode.demo == plan.demo
+            && match (&plan.engine, &state.engine) {
+                (Some(previous), Some(current)) => previous
+                    .upgrade()
+                    .is_some_and(|previous| Arc::ptr_eq(&previous, current)),
+                (None, None) => plan.demo,
+                _ => false,
+            }
+    }
+
+    fn bulk_delete_report(
+        &mut self,
+        confirmed: usize,
+        total: usize,
+        stopped: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let result = tr_with(
+            "shared_tab.bulk_delete_result",
+            &[
+                ("count", &confirmed.to_string()),
+                ("total", &total.to_string()),
+            ],
+        );
+        let result = match stopped {
+            Some(reason) => format!("{result} {reason}"),
+            None => result,
+        };
+        self.app
+            .update(cx, |state, cx| state.raise_notice(result, None, cx));
+    }
+
+    fn start_bulk_delete(&mut self, plan: BulkDeletePlan, cx: &mut Context<Self>) {
+        if !self.bulk_delete_context_matches(&plan, cx)
+            || !self.library_mutation_allowed(cx)
+            || self.shared.selected_mutable_files(plan.generation).as_ref() != Some(&plan.files)
+        {
+            self.show_notice(&tr("shared_tab.item_changed"), cx);
+            return;
+        }
+        let total = plan.files.len();
+        if plan.demo {
+            let mut confirmed = 0;
+            let mut stopped = None;
+            for entry in &plan.files {
+                if !self
+                    .demo_library
+                    .children(&plan.folder.item_id)
+                    .iter()
+                    .any(|current| current == entry && !current.is_folder())
+                {
+                    stopped = Some(tr("shared_tab.item_changed"));
+                    break;
+                }
+                if !self
+                    .demo_library
+                    .delete_item(&plan.folder.item_id, &entry.id)
+                {
+                    stopped = Some(tr("shared_tab.change_failed"));
+                    break;
+                }
+                confirmed += 1;
+            }
+            self.bulk_delete_report(confirmed, total, stopped, cx);
+            self.load_library(cx);
+            return;
+        }
+        let Some(engine) = plan.engine.as_ref().and_then(Weak::upgrade) else {
+            self.show_notice(&tr("conversation.notice.not_connected"), cx);
+            return;
+        };
+        self.shared.generation += 1;
+        let operation = self.shared.generation;
+        self.shared.mutation_running = Some(operation);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.shared.bulk_delete_cancel = Some(BulkDeleteCancellation {
+            flag: cancelled.clone(),
+            engine: Arc::downgrade(&engine),
+        });
+        self.shared.bulk_delete_progress = Some((0, total));
+        self.shared.selected.clear();
+        self.shared.clear_edit();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut confirmed = 0;
+            let mut stopped = None;
+            for entry in &plan.files {
+                let active = this
+                    .update(cx, |this, cx| {
+                        this.shared.mutation_running == Some(operation)
+                            && this.shared.generation == operation
+                            && this.bulk_delete_context_matches(&plan, cx)
+                            && !cancelled.load(Ordering::Acquire)
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    stopped = Some(tr("shared_tab.bulk_delete_cancelled"));
+                    break;
+                }
+                let (engine, folder, entry, cancelled) = (
+                    engine.clone(),
+                    plan.folder.clone(),
+                    entry.clone(),
+                    cancelled.clone(),
+                );
+                let receiver = runtime::spawn(async move {
+                    engine
+                        .delete_library_file_guarded(&folder, &entry, &cancelled)
+                        .await
+                });
+                match receiver.await {
+                    Ok(Ok(true)) => {
+                        confirmed += 1;
+                        this.update(cx, |this, cx| {
+                            if this.shared.mutation_running == Some(operation)
+                                && this.shared.bulk_delete_cancel.is_some()
+                                && this.bulk_delete_context_matches(&plan, cx)
+                            {
+                                this.shared.bulk_delete_progress = Some((confirmed, total));
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }
+                    Ok(Ok(false)) => {
+                        stopped = Some(tr("shared_tab.bulk_delete_cancelled"));
+                        break;
+                    }
+                    Ok(Err(error)) => {
+                        stopped = Some(library_mutation_error(&error));
+                        break;
+                    }
+                    Err(_) => {
+                        stopped = Some(tr("shared_tab.change_unconfirmed"));
+                        break;
+                    }
+                }
+            }
+            this.update(cx, |this, cx| {
+                if this.shared.mutation_running != Some(operation) {
+                    return;
+                }
+                let refresh = this.shared.finish_bulk_delete(operation, &plan.folder);
+                // Don't deliver an old account's result into a different session.
+                let same_session = this
+                    .app
+                    .read(cx)
+                    .engine
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &engine));
+                if same_session {
+                    this.bulk_delete_report(confirmed, total, stopped, cx);
+                }
+                if same_session && refresh && this.channel_id().is_some() {
+                    // The user may be in Messages (or another pane) while a
+                    // submitted DELETE settles. Refresh the cached library
+                    // without changing the current pane or Messages filter.
+                    this.load_library(cx);
+                } else {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn change_library_item(
@@ -1317,6 +1859,34 @@ fn confirm_delete(
     });
 }
 
+fn confirm_bulk_delete(
+    view: Entity<ConversationView>,
+    plan: BulkDeletePlan,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = format!("{} ({})?", tr("common.delete"), plan.files.len());
+    let body = tr("shared_tab.bulk_delete_body");
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, plan) = (view.clone(), plan.clone());
+        let cancel = Button::new("library-cancel-bulk-delete")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let confirm = Button::new("library-confirm-bulk-delete")
+            .label(tr("common.delete"))
+            .danger()
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                view.update(cx, |view, cx| view.start_bulk_delete(plan.clone(), cx));
+            });
+        alert
+            .title(title.clone())
+            .description(body.clone())
+            .footer(DialogFooter::new().child(cancel).child(confirm))
+            .on_ok(|_, _, _| false)
+    });
+}
+
 fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
 }
@@ -1344,6 +1914,9 @@ fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
             }
         }
         teams_core::Error::Graph(graph::Error::LibraryItemChanged) => "shared_tab.item_changed",
+        teams_core::Error::Graph(graph::Error::LibraryMutationUnconfirmed) => {
+            "shared_tab.change_unconfirmed"
+        }
         _ => "shared_tab.change_failed",
     }
 }
@@ -1362,6 +1935,48 @@ mod tests {
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
 
+    #[test]
+    fn shared_message_actions_reject_stale_hidden_and_replaced_rows() {
+        use super::{MessageFilter, SharedContent, SharedItem, SharedScope};
+        let item = |id: &str, url: &str| SharedItem {
+            message_id: id.into(),
+            author: "Test".into(),
+            post_label: String::new(),
+            created_at: chrono::Utc::now(),
+            content: SharedContent::Link(url.into()),
+        };
+        let mut state = SharedState {
+            scope: SharedScope::Messages,
+            ..Default::default()
+        };
+        let first = item("one", "https://example.com/first");
+        let second = item("two", "https://example.com/second");
+        state.set_items(vec![first.clone(), second.clone()]);
+        let initial = state.message_generation;
+        assert_eq!(state.message_item(0, initial), Some(&first));
+        state.set_items(vec![first.clone(), second.clone()]);
+        assert_eq!(state.message_generation, initial);
+        state.set_query("second".into());
+        assert!(state.message_item(0, initial).is_none());
+        let filtered = state.message_generation;
+        assert!(state.message_item(0, filtered).is_none());
+        assert_eq!(state.message_item(1, filtered), Some(&second));
+        state.set_filter(MessageFilter::Files);
+        assert!(state.message_item(1, filtered).is_none());
+        assert!(state.message_item(1, state.message_generation).is_none());
+        state.set_filter(MessageFilter::All);
+        state.close_search();
+        let before_refresh = state.message_generation;
+        state.set_items(vec![second.clone(), first.clone()]);
+        assert!(state.message_item(0, before_refresh).is_none());
+        assert_eq!(
+            state.message_item(0, state.message_generation),
+            Some(&second)
+        );
+        state.scope = SharedScope::Library;
+        assert!(state.message_item(0, state.message_generation).is_none());
+    }
+
     fn library() -> SharedState {
         let mut demo = DemoLibrary::default();
         let root = demo.root("channel", "General");
@@ -1369,6 +1984,256 @@ mod tests {
             listing: Listing::Ready(sorted_entries(demo.children(&root.id))),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn bulk_delete_selection_requires_exact_current_writable_files() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut entries = demo.children(&root.id);
+        let file = entries.iter().find(|e| !e.is_folder()).unwrap().clone();
+        let folder = entries.iter().find(|e| e.is_folder()).unwrap().clone();
+        entries = vec![file.clone(), folder];
+        let mut state = SharedState {
+            listing: Listing::Ready(entries),
+            path: Some(super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: root.folder(),
+                web_url: root.web_url.clone(),
+            })),
+            ..Default::default()
+        };
+        state.selected.insert(0);
+        assert_eq!(state.selected_mutable_files(0), Some(vec![file.clone()]));
+        state.selected.insert(1);
+        assert!(state.selected_mutable_files(0).is_none());
+        state.selected.remove(&1);
+        state.set_query("not-a-match".into());
+        state.selected.insert(0);
+        assert!(state.selected_mutable_files(state.generation).is_none());
+        state.close_search();
+        state.selected.insert(0);
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        entries[0].e_tag = None;
+        assert!(state.selected_mutable_files(state.generation).is_none());
+    }
+
+    #[test]
+    fn bulk_delete_context_changes_cancel_the_pending_batch() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let mut state = library();
+        let token = Arc::new(AtomicBool::new(false));
+        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+            flag: token.clone(),
+            engine: super::Weak::new(),
+        });
+        state.set_query("changed".into());
+        assert!(token.load(Ordering::Acquire));
+        let next = Arc::new(AtomicBool::new(false));
+        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+            flag: next.clone(),
+            engine: super::Weak::new(),
+        });
+        drop(state);
+        assert!(next.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn bulk_delete_completion_refreshes_cached_folder_without_clearing_messages_filter() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let parent = root.folder();
+        let mut state = SharedState {
+            scope: super::SharedScope::Messages,
+            query: "message filter".into(),
+            path: Some(super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: parent.clone(),
+                web_url: root.web_url.clone(),
+            })),
+            mutation_running: Some(42),
+            ..Default::default()
+        };
+        assert!(!state.finish_bulk_delete(41, &parent));
+        assert_eq!(state.mutation_running, Some(42));
+        assert!(
+            state.finish_bulk_delete(42, &parent),
+            "matching cached folder must refresh off-pane"
+        );
+        assert_eq!(state.scope, super::SharedScope::Messages);
+        assert_eq!(state.query, "message filter");
+        assert!(state.mutation_running.is_none());
+        state.mutation_running = Some(43);
+        state.path = None;
+        assert!(
+            state.finish_bulk_delete(43, &parent),
+            "pending root load must be invalidated"
+        );
+        state.mutation_running = Some(44);
+        let other = demo.root("other", "Other");
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: other.name.clone(),
+            folder: other.folder(),
+            web_url: other.web_url.clone(),
+        }));
+        assert!(!state.finish_bulk_delete(44, &parent));
+        assert_eq!(state.query, "message filter");
+    }
+
+    #[gpui_kit::test]
+    fn bulk_delete_leaving_selection_or_engine_event_cancels_pending_token(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView};
+        use crate::app_state::{AppEvent, AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let token = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: token.clone(),
+                    engine: super::Weak::new(),
+                });
+                let app = view.app.clone();
+                app.update(cx, |state, _| state.selection = None);
+                view.on_app_event(&app, &AppEvent::Selection, window, cx);
+                assert!(token.load(Ordering::Acquire));
+
+                let next = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: next.clone(),
+                    engine: super::Weak::new(),
+                });
+                view.enter_draft(window, cx);
+                assert!(next.load(Ordering::Acquire));
+
+                let changed = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: changed.clone(),
+                    engine: super::Weak::new(),
+                });
+                view.on_app_event(&app, &AppEvent::EngineReady, window, cx);
+                assert!(changed.load(Ordering::Acquire));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn bulk_delete_demo_rejects_stale_selection_then_deletes_only_confirmed_files(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(entries) = &view.shared.listing else {
+                    panic!("demo listing is not ready")
+                };
+                let selected: Vec<_> = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| !entry.is_folder())
+                    .take(3)
+                    .map(|(index, _)| index)
+                    .collect();
+                assert_eq!(selected.len(), 3);
+                let original = entries.clone();
+                view.shared.select_file(selected[0], true);
+                view.shared.select_file(selected[1], true);
+                let stale = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                // Another selection of the same size is not the confirmed selection.
+                view.shared.select_file(selected[1], false);
+                view.shared.select_file(selected[2], true);
+                view.start_bulk_delete(stale, cx);
+                let Listing::Ready(after_stale) = &view.shared.listing else {
+                    panic!("demo listing is not ready")
+                };
+                assert_eq!(after_stale, &original);
+                let pre_cover = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                view.set_covered(true, cx);
+                view.set_covered(false, cx);
+                view.start_bulk_delete(pre_cover, cx);
+                let Listing::Ready(after_cover) = &view.shared.listing else {
+                    panic!("demo listing is not ready");
+                };
+                assert_eq!(after_cover, &original);
+                let valid = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                let deleted_ids: Vec<_> =
+                    valid.files.iter().map(|entry| entry.id.clone()).collect();
+                view.start_bulk_delete(valid, cx);
+                let Listing::Ready(after_delete) = &view.shared.listing else {
+                    panic!("demo listing is not ready")
+                };
+                assert_eq!(after_delete.len(), original.len() - 2);
+                for entry in &original {
+                    assert_eq!(
+                        after_delete.iter().any(|current| current.id == entry.id),
+                        !deleted_ids.contains(&entry.id)
+                    );
+                }
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -1609,6 +2474,75 @@ mod tests {
         assert!(state.return_from_changed_folder(&folder.folder()));
         assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
         assert!(!state.return_from_changed_folder(&folder.folder()));
+    }
+
+    #[test]
+    fn bulk_selection_requires_exact_current_file_identities_and_generation() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut state = library();
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: root.name.clone(),
+            folder: root.folder(),
+            web_url: root.web_url.clone(),
+        }));
+        state.select_all_files(true);
+        let generation = state.generation;
+        let selected = state.selected_files(generation).unwrap();
+        assert!(selected.len() > 1);
+        assert!(
+            selected.iter().all(|entry| !entry.is_folder()
+                && entry.parent_item_id.as_deref() == Some(root.id.as_str()))
+        );
+        state.set_sort(super::LibrarySort {
+            descending: true,
+            ..Default::default()
+        });
+        assert!(state.selected_files(generation).is_none());
+        let reordered = state.selected_files(state.generation).unwrap();
+        let ids = |files: &[DriveEntry]| {
+            files
+                .iter()
+                .map(|entry| entry.id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(ids(&selected), ids(&reordered));
+        state.set_query("not-in-demo".into());
+        assert!(state.selected_files(state.generation).is_none());
+    }
+
+    #[test]
+    fn bulk_selection_refuses_folder_and_cross_drive_or_duplicate_identity() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut state = library();
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: root.name.clone(),
+            folder: root.folder(),
+            web_url: root.web_url.clone(),
+        }));
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        let folder = entries.iter().position(DriveEntry::is_folder).unwrap();
+        state.selected.insert(folder);
+        assert!(state.selected_files(state.generation).is_none());
+        state.selected.clear();
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        let first = entries.iter().position(|entry| !entry.is_folder()).unwrap();
+        entries[first].drive_id = "different-drive".into();
+        state.selected.insert(first);
+        assert!(state.selected_files(state.generation).is_none());
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        entries[first].drive_id = root.drive_id.clone();
+        let duplicate = entries[first].clone();
+        entries.push(duplicate);
+        state.selected.insert(entries.len() - 1);
+        assert!(state.selected_files(state.generation).is_none());
     }
 
     #[test]

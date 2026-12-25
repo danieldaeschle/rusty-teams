@@ -414,6 +414,12 @@ impl SessionEvents {
                 }
                 #[cfg(windows)]
                 if let Some(browser) = &browser
+                    && let BackendEvent::LiveRetry(retry) = &event
+                {
+                    browser.reconnect_after_sign_in(retry.clone());
+                }
+                #[cfg(windows)]
+                if let Some(browser) = &browser
                     && matches!(
                         event,
                         BackendEvent::Connection(crate::backend::ConnectionState::Online)

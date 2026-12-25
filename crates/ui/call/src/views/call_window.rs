@@ -13,7 +13,7 @@ use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, push_to_talk_modifier_held,
+    ToggleCallShare, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
@@ -432,7 +432,7 @@ impl Render for CallWindowView {
                 }
             })
             .on_key_up(move |event: &KeyUpEvent, _, cx| {
-                if event.keystroke.key == "space" {
+                if ends_push_to_talk(&event.keystroke.key) {
                     release_app.update(cx, |state, cx| state.release_push_to_talk(cx));
                 }
             })

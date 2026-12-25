@@ -50,6 +50,8 @@ pub struct RecapActions {
     pub open_recording: RowAction,
     pub transcript: RowAction,
     pub share: RowAction,
+    /// Only for the person whose recording it is.
+    pub remove_expiration: RowAction,
 }
 
 fn notice_icon(icon: CallIcon) -> (&'static str, Hsla) {
@@ -204,6 +206,7 @@ fn recording_thumbnail(
     index: usize,
     directory: &Directory,
     open: RowAction,
+    remove_expiration: RowAction,
 ) -> Div {
     v_flex()
         .w(px(THUMB_WIDTH))
@@ -250,6 +253,23 @@ fn recording_thumbnail(
                     tr_with("calls.recap.expires_many", &[("count", &days.to_string())])
                 })
         }))
+        .children(
+            recording
+                .expires_in_days
+                .and(remove_expiration)
+                .map(|remove| {
+                    div()
+                        .id(ElementId::Name(format!("recap-keep-{index}").into()))
+                        .pb(px(EXPIRY_LINE - EXPIRY_SIZE - 6.))
+                        .text_center()
+                        .text_size(px(EXPIRY_SIZE))
+                        .text_color(theme::accent_text())
+                        .cursor_pointer()
+                        .hover(|link| link.underline())
+                        .on_click(move |_, _, cx| remove(cx))
+                        .child(tr("recap.remove_expiration"))
+                }),
+        )
 }
 
 fn recap_card(
@@ -263,6 +283,7 @@ fn recap_card(
         open_recording,
         transcript,
         share,
+        remove_expiration,
     } = actions;
     v_flex()
         .debug_selector(|| RECAP_CARD_TAG.into())
@@ -306,6 +327,7 @@ fn recap_card(
                     index,
                     directory,
                     open_recording,
+                    remove_expiration,
                 )),
         )
 }

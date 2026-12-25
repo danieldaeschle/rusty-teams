@@ -7,6 +7,7 @@ use crate::browser_control::BrowserControl;
 
 const GUEST_SIGN_IN_MAX_TRIES: u8 = 2;
 const GUEST_SIGN_IN_OPENING_GRACE: Duration = Duration::from_secs(5);
+const RECONNECT_AFTER_SIGN_IN: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(6)];
 
 pub(crate) fn is_valid_tenant_id(tenant_id: &str) -> bool {
     !tenant_id.is_empty()
@@ -151,6 +152,19 @@ impl BrowserControl for WebViewSignIn {
                 false
             }
         }
+    }
+
+    fn reconnect_after_sign_in(&self, retry: Arc<tokio::sync::Notify>) {
+        let mut watch = self.transport.sign_in_watch();
+        app_base::runtime::handle().spawn(async move {
+            while watch.signed_in().await {
+                // Teams web still fetches its tokens when the page is back.
+                for wait in RECONNECT_AFTER_SIGN_IN {
+                    tokio::time::sleep(wait).await;
+                    retry.notify_one();
+                }
+            }
+        });
     }
 
     fn login_settled(&self) {

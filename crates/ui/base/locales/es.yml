@@ -654,6 +654,10 @@ calls:
     series_no_end: "Se repite %{pattern} de %{start} a %{end}, desde el %{date}"
     series_all_day_until: "Se repite %{pattern}, desde el %{date} hasta el %{until}"
     series_all_day_no_end: "Se repite %{pattern}, desde el %{date}"
+    print: "Imprimir"
+    print_all_people: "Mostrar todos los asistentes"
+    print_more: "+%{count} más"
+    print_failed: "No se pudo abrir la página de impresión."
 calendar:
   peek:
     all_day: Todo el día
@@ -813,6 +817,7 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+    actions_moved: "Las acciones del agente eliminado ahora usan %{name}."
   toast:
     open_chat: Abrir chat
     review: Revisar
@@ -929,6 +934,14 @@ sidebar:
     drafts_empty: No hay borradores. Los mensajes que empiezas y no envías aparecen aquí.
     saved_empty: No hay mensajes guardados. Usa Guardar mensaje en el menú ... de un mensaje.
 shortcuts:
+  edit: "Editar atajo"
+  press_keys: "Escribe un atajo personalizado"
+  not_set: "Sin asignar"
+  reserved: "Este atajo está reservado. Elige otro."
+  needs_modifier: "Añade una tecla como Ctrl o Alt."
+  in_use: "Ya se usa para: %{name}. Si guardas, se quitará de ahí."
+  reset: "Restablecer valor predeterminado"
+  reset_all: "Restablecer todos"
   search: "Buscar por acción o teclas"
   empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
@@ -972,6 +985,16 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
+  bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
+  bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
+  bulk_retry_session: "La sesión de descarga o la carpeta de destino ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
+  bulk_download: "Descargar (%{count})"
+  bulk_limit: "Selecciona como máximo %{count} archivos por lote."
+  bulk_unavailable: "No se pueden descargar de forma segura los archivos seleccionados."
+  bulk_download_hint: "Guardar los archivos seleccionados sin reemplazar los existentes. Se omiten las descargas ya guardadas o en curso."
+  bulk_destination: "Elegir una carpeta de destino"
+  bulk_queued: "%{count} de %{total} archivos seleccionados en cola."
   sort: "Ordenar"
   sort_type: "Tipo"
   filter_folder: "Filtrar esta carpeta"

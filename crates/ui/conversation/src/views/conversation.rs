@@ -875,6 +875,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
+        if self
+            .app
+            .update(cx, |state, cx| {
+                state.retry_bulk_download(&key, Some(&source), cx)
+            })
+            .is_some()
+        {
+            return;
+        }
         let current = self.app.read(cx).downloads.state(&key).cloned();
         match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
@@ -1216,6 +1225,7 @@ impl ConversationView {
         }
         self.covered = covered;
         if covered {
+            self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
             // Called from AppShell::render: marking read updates the app state, so not inside it.
@@ -1302,6 +1312,7 @@ impl ConversationView {
                 match selection {
                     Some(selection) => self.open(selection, window, cx),
                     None => {
+                        self.shared.cancel_bulk_delete();
                         self.current = None;
                         self.rebuild(true, cx);
                     }
@@ -1326,6 +1337,7 @@ impl ConversationView {
             AppEvent::Jump if self.pinned || self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
+                self.cancel_bulk_delete_if_session_changed(cx);
                 self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
@@ -1334,6 +1346,7 @@ impl ConversationView {
                 }
                 self.start_fetch(cx);
             }
+            AppEvent::EngineReady => self.cancel_bulk_delete_if_session_changed(cx),
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);
                 cx.notify();
@@ -1352,7 +1365,6 @@ impl ConversationView {
             | AppEvent::StatusMessage
             | AppEvent::SyncProgress
             | AppEvent::Calendar(_)
-            | AppEvent::EngineReady
             | AppEvent::Caption(_)
             | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)
@@ -3045,6 +3057,35 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn older_rows_that_arrive_on_their_own_keep_the_first_message_in_place(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _) = long_cached_chat(cx);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.scroller.update(cx, |scroller, cx| {
+                    scroller.stop_following();
+                    assert!(scroller.scroll_to_item(0, cx));
+                });
+                let first_message = |view: &ConversationView| {
+                    let rows = view.rows.borrow();
+                    let index = rows.iter().position(|row| matches!(row, Row::Message(_)));
+                    index.map(|index| rows[index].key().to_owned()).unwrap()
+                };
+                assert!(matches!(view.rows.borrow().first(), Some(Row::LoadOlder)));
+                let before = first_message(view);
+
+                view.current.as_mut().unwrap().loaded_limit += 40;
+                view.rebuild(false, cx);
+
+                assert_ne!(first_message(view), before);
+                let top = view.scroller.read(cx).top_item();
+                assert_eq!(view.rows.borrow()[top].key(), before);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_jump_to_an_older_message_waits_for_the_opened_rows(cx: &mut TestAppContext) {
         let (view, chat_id, _) = long_cached_chat(cx);
         let app = cx.update(|cx| view.read(cx).app.clone());
@@ -4594,7 +4635,7 @@ mod tests {
             let (_, reopened) = open("meet-1", cx);
             let composer = reopened.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
-            assert_eq!(composer.reply_target_id(), Some("meet-1-r1"));
+            assert!(composer.quotes("meet-1-r1"));
 
             // Simulate a stored quote whose message belongs to a different post.
             let mut draft = store
@@ -4606,7 +4647,7 @@ mod tests {
             let (_, restored) = open("t1", cx);
             let composer = restored.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
-            assert_eq!(composer.reply_target_id(), None);
+            assert!(!composer.has_replies());
         });
     }
 
@@ -4673,6 +4714,77 @@ mod tests {
             loaded + super::OLDER_CACHED_ROWS,
             "End should fetch one page without chasing the loader"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_to_the_top_post_does_not_take_an_oldest_first_feed_along(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let start = store.messages(channel, None, 1).unwrap()[0].created_at;
+        let record = |id: String, seconds: i64, reply_to: Option<&str>| store::MessageRecord {
+            conversation_id: channel.into(),
+            message_id: id,
+            reply_to_id: reply_to.map(str::to_owned),
+            sender_id: Some("user-demo".into()),
+            sender_name: Some("Demo".into()),
+            created_at: start + chrono::Duration::seconds(seconds),
+            body_html: "<p>Message</p>".into(),
+            links_json: "[]".into(),
+            attachments_json: "[]".into(),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            ..Default::default()
+        };
+        let posts: Vec<_> = (1..=super::CHANNEL_OPEN_LIMIT as i64 + 5)
+            .map(|index| record(format!("post-{index}"), index, None))
+            .collect();
+        store.upsert_messages(&posts).unwrap();
+        let (view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (view, app)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx)
+            });
+        });
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.scroller.update(cx, |scroller, cx| {
+                    scroller.stop_following();
+                    assert!(scroller.scroll_to_item(0, cx));
+                });
+                assert!(matches!(view.rows.borrow()[0], Row::LoadOlder));
+                let (top_post, next_post) = {
+                    let rows = view.rows.borrow();
+                    (rows[1].key().to_owned(), rows[2].key().to_owned())
+                };
+                store
+                    .upsert_messages(&[record("reply".into(), 1000, Some(&top_post))])
+                    .unwrap();
+
+                // Brings the older cached posts along as well.
+                view.rebuild(false, cx);
+
+                assert_eq!(view.rows.borrow().last().unwrap().key(), top_post);
+                let top = view.scroller.read(cx).top_item();
+                assert_eq!(view.rows.borrow()[top].key(), next_post);
+            });
+        });
     }
 
     #[gpui_kit::test]

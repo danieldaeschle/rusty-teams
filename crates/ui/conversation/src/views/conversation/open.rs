@@ -273,6 +273,7 @@ impl ConversationView {
     }
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
+            self.shared.cancel_bulk_delete();
             self.stop_typing(cx);
             self.leave_reply_editor(cx);
             self.draft_active = true;
@@ -400,6 +401,7 @@ impl ConversationView {
                         composer.carry_images_into(String::new());
                         composer.set_conversation("", window, cx);
                     });
+                    self.shared.cancel_bulk_delete();
                     self.current = None;
                     self.sync_generation += 1;
                     self.rebuild(true, cx);
@@ -1234,6 +1236,26 @@ impl ConversationView {
             let index = self.rows.borrow().iter().position(|row| row.key() == key)?;
             (top_was_loader && !newest_on_top).then_some(index)
         });
+        // Older posts can also arrive on their own, behind a channel's small first page.
+        let older_anchor = older_anchor.or_else(|| {
+            let scroller = self.scroller.read(cx);
+            let on_loader = matches!(old_rows.first(), Some(Row::LoadOlder))
+                && scroller.top_item() == 0
+                && !scroller.is_following_tail();
+            if reset || newest_on_top || !on_loader {
+                return None;
+            }
+            // Not the first post of before: a reply moves its post to the end of a feed.
+            let known: HashSet<&str> = old_rows.iter().map(Row::key).collect();
+            let rows = self.rows.borrow();
+            let mut messages = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| matches!(row, Row::Message(_) | Row::Post(_)));
+            let (first_index, _) = messages.clone().next()?;
+            let (index, _) = messages.find(|(_, row)| known.contains(row.key()))?;
+            (index > first_index).then_some(index)
+        });
         if reset {
             let marker_index = self
                 .rows
@@ -1346,7 +1368,17 @@ impl ConversationView {
                     if let Some(root) = pinned_thread {
                         engine.open_channel_thread(&conversation_id, &root).await
                     } else {
-                        engine.fetch_newer(&conversation_id).await.map(|_| ())
+                        engine.fetch_newer_for_view(&conversation_id).await?;
+                        // On its own, so the view does not count as loading meanwhile.
+                        runtime::handle().spawn(async move {
+                            if let Err(error) = engine.fill_channel(&conversation_id).await {
+                                app_base::diagnostics::record(&format!(
+                                    "channel: older posts not filled up: {}",
+                                    short_error(&error)
+                                ));
+                            }
+                        });
+                        Ok(())
                     }
                 });
                 cx.spawn(async move |this, cx| {

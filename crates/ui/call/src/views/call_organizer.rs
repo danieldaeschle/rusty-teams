@@ -606,8 +606,16 @@ fn meeting_items(
     app: &Entity<AppState>,
     model: &CallModel,
 ) -> PopupMenu {
-    let (mute_app, captions_app, board_app) = (app.clone(), app.clone(), app.clone());
+    let (mute_app, captions_app, board_app, info_app) =
+        (app.clone(), app.clone(), app.clone(), app.clone());
     let captions_on = model.captions_on();
+    popup = popup.item(
+        PopupMenuItem::new(tr("calls.meeting_info.menu"))
+            .icon(IconName::Info)
+            .on_click(move |_, _, cx| {
+                info_app.update(cx, |state, cx| state.toggle_call_meeting_info(cx))
+            }),
+    );
     if model.organizes_meeting() {
         popup = popup.item(
             PopupMenuItem::new(tr("calls.people.mute_all"))
@@ -622,6 +630,16 @@ fn meeting_items(
                 .icon(IconName::Frame)
                 .on_click(move |_, _, cx| {
                     board_app.update(cx, |state, cx| state.open_call_whiteboard(cx))
+                }),
+        );
+    }
+    if model.can_edit_meeting_timer() {
+        let timer_app = app.clone();
+        popup = popup.item(
+            PopupMenuItem::new(tr("calls.timer.menu_item"))
+                .icon(IconName::Timer)
+                .on_click(move |_, _, cx| {
+                    timer_app.update(cx, |state, cx| state.set_meeting_timer_setup(true, cx))
                 }),
         );
     }

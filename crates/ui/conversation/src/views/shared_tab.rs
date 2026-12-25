@@ -24,7 +24,7 @@ use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
     grouped_items, size_label, visible_library_indices,
 };
-use crate::downloads::{DownloadState, percent_label};
+use crate::downloads::{DownloadState, MAX_BULK_DOWNLOAD_FILES, percent_label};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -40,6 +40,13 @@ const NEW_FOLDER_WIDTH: f32 = 220.;
 pub enum SharedScope {
     Library,
     Messages,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageItemAction {
+    Open,
+    CopyLink,
+    JumpToPost,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,12 +66,16 @@ pub enum SharedCommand {
     SelectFile(usize, bool, u64),
     SelectAllFiles(bool, u64),
     CopySelectedLinks(u64),
+    DownloadSelected(u64),
+    DeleteSelected(u64),
+    CancelBulkDelete(u64),
     Retry,
     ToggleNewFolder,
     Upload,
     OpenSharePoint,
     OpenItem(usize),
     JumpToPost(usize),
+    MessageItem(usize, u64, MessageItemAction),
 }
 
 pub type SharedRun = Rc<dyn Fn(SharedCommand, &mut Window, &mut App)>;
@@ -79,6 +90,9 @@ pub struct LibraryView<'a> {
     pub path: Option<&'a LibraryPath>,
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
+    pub can_download_selected: bool,
+    pub can_delete_selected: bool,
+    pub bulk_delete_operation: Option<u64>,
     pub query: &'a str,
     pub sort: LibrarySort,
     pub search: Option<&'a Entity<InputState>>,
@@ -93,6 +107,7 @@ pub struct LibraryView<'a> {
 
 pub struct MessagesView<'a> {
     pub items: &'a [SharedItem],
+    pub generation: u64,
     pub filter: MessageFilter,
     pub query: &'a str,
     pub search: Option<&'a Entity<InputState>>,
@@ -763,6 +778,8 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
     let toolbar = view.path.map(|path| {
         if !view.selected.is_empty() {
             let copy = run.clone();
+            let download = run.clone();
+            let delete = run.clone();
             let generation = view.generation;
             let can_copy = view.selected.iter().all(|&index| {
                 entries
@@ -783,6 +800,53 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .disabled(!can_copy)
                         .on_click(move |_, window, cx| {
                             copy(SharedCommand::CopySelectedLinks(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-download-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Download)
+                        .label(tr_with(
+                            "shared_tab.bulk_download",
+                            &[("count", &view.selected.len().to_string())],
+                        ))
+                        .tooltip(if view.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+                            tr_with(
+                                "shared_tab.bulk_limit",
+                                &[("count", &MAX_BULK_DOWNLOAD_FILES.to_string())],
+                            )
+                        } else if !view.can_download_selected {
+                            tr("shared_tab.bulk_unavailable")
+                        } else {
+                            tr("shared_tab.bulk_download_hint")
+                        })
+                        .disabled(!view.can_download_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            download(SharedCommand::DownloadSelected(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-delete-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Trash)
+                        .label(format!("{} ({})", tr("common.delete"), view.selected.len()))
+                        .tooltip(if view.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+                            tr_with(
+                                "shared_tab.bulk_limit",
+                                &[("count", &MAX_BULK_DOWNLOAD_FILES.to_string())],
+                            )
+                        } else if !view.can_delete_selected {
+                            tr("shared_tab.item_changed")
+                        } else {
+                            tr("shared_tab.bulk_delete_body")
+                        })
+                        .disabled(!view.can_delete_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            delete(SharedCommand::DeleteSelected(generation), window, cx)
                         }),
                 )
                 .child(tool_button(
@@ -815,6 +879,15 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     tr("common.upload"),
                     IconName::Upload,
                     SharedCommand::Upload,
+                    run,
+                ))
+            })
+            .when_some(view.bulk_delete_operation, |bar, operation| {
+                bar.child(tool_button(
+                    "library-cancel-bulk-delete-running",
+                    tr("common.cancel"),
+                    IconName::X,
+                    SharedCommand::CancelBulkDelete(operation),
                     run,
                 ))
             })
@@ -910,14 +983,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         .into_any_element()
 }
 
-fn chip(
-    id: &'static str,
-    label: String,
-    active: bool,
-    command: SharedCommand,
-    run: &SharedRun,
-) -> Stateful<Div> {
-    let run = run.clone();
+pub(super) fn filter_chip(id: impl Into<ElementId>, label: String, active: bool) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(12.))
@@ -935,8 +1001,18 @@ fn chip(
         } else {
             theme::text_soft()
         })
-        .on_click(move |_, window, cx| run(command, window, cx))
         .child(label)
+}
+
+fn chip(
+    id: &'static str,
+    label: String,
+    active: bool,
+    command: SharedCommand,
+    run: &SharedRun,
+) -> Stateful<Div> {
+    let run = run.clone();
+    filter_chip(id, label, active).on_click(move |_, window, cx| run(command, window, cx))
 }
 
 fn chips(filter: MessageFilter, run: &SharedRun) -> AnyElement {
@@ -981,13 +1057,62 @@ fn item_badge(item: &SharedItem) -> Div {
     }
 }
 
+fn message_row_menu(
+    popup: PopupMenu,
+    index: usize,
+    generation: u64,
+    can_copy: bool,
+    run: &SharedRun,
+) -> PopupMenu {
+    let item = |label: String, glyph: IconName, action: MessageItemAction| {
+        let run = run.clone();
+        PopupMenuItem::new(label)
+            .icon(menu_icon(glyph))
+            .on_click(move |_, window, cx| {
+                run(
+                    SharedCommand::MessageItem(index, generation, action),
+                    window,
+                    cx,
+                )
+            })
+    };
+    let popup = popup.item(item(
+        tr("common.open"),
+        IconName::ExternalLink,
+        MessageItemAction::Open,
+    ));
+    let popup = if can_copy {
+        popup.item(item(
+            tr("common.copy_link"),
+            IconName::Link,
+            MessageItemAction::CopyLink,
+        ))
+    } else {
+        popup
+    };
+    popup.item(item(
+        tr("search_page.go_to_message"),
+        IconName::MessageSquare,
+        MessageItemAction::JumpToPost,
+    ))
+}
+
 pub fn item_row(
     index: usize,
     item: &SharedItem,
     download: Option<String>,
+    generation: Option<u64>,
     run: &SharedRun,
-) -> Stateful<Div> {
+) -> AnyElement {
     let (open_run, post_run) = (run.clone(), run.clone());
+    let open = generation.map_or(SharedCommand::OpenItem(index), |generation| {
+        SharedCommand::MessageItem(index, generation, MessageItemAction::Open)
+    });
+    let jump = generation.map_or(SharedCommand::JumpToPost(index), |generation| {
+        SharedCommand::MessageItem(index, generation, MessageItemAction::JumpToPost)
+    });
+    let (menu_run, more_run) = (run.clone(), run.clone());
+    let can_copy = item.copy_url().is_some();
     // A file sent without text has no excerpt, so the jump link needs a label of its own.
     let post = if item.post_label.is_empty() {
         tr("state.reply_excerpt.message")
@@ -1007,11 +1132,11 @@ pub fn item_row(
                 .hover(|post| post.text_color(theme::accent_text()))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    post_run(SharedCommand::JumpToPost(index), window, cx)
+                    post_run(jump, window, cx)
                 })
                 .child(post),
         );
-    h_flex()
+    let row = h_flex()
         .id(ElementId::NamedInteger("shared-item".into(), index as u64))
         .w_full()
         .flex_none()
@@ -1021,7 +1146,7 @@ pub fn item_row(
         .items_center()
         .cursor_pointer()
         .hover(|row| row.bg(theme::row_hover()))
-        .on_click(move |_, window, cx| open_run(SharedCommand::OpenItem(index), window, cx))
+        .on_click(move |_, window, cx| open_run(open, window, cx))
         .child(item_badge(item))
         .child(
             v_flex()
@@ -1042,7 +1167,38 @@ pub fn item_row(
                 .text_size(theme::text_caption())
                 .text_color(theme::accent_text())
                 .child(label)
-        }))
+        }));
+    if let Some(generation) = generation {
+        row.child(
+            div()
+                .id(("shared-item-more-cell", index))
+                .flex_none()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new(("shared-item-more", index))
+                        .icon(IconName::Ellipsis)
+                        .ghost()
+                        .size(px(28.))
+                        .rounded(px(7.))
+                        .tooltip(tr("card.more_actions"))
+                        .accessibility_label(format!(
+                            "{}: {}",
+                            tr("card.more_actions"),
+                            item.name()
+                        ))
+                        .tab_stop(true)
+                        .dropdown_menu(move |popup, _, _| {
+                            message_row_menu(popup, index, generation, can_copy, &more_run)
+                        }),
+                ),
+        )
+        .context_menu(move |popup, _, _| {
+            message_row_menu(popup, index, generation, can_copy, &menu_run)
+        })
+        .into_any_element()
+    } else {
+        row.into_any_element()
+    }
 }
 
 pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
@@ -1086,7 +1242,13 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                             .download_states
                             .get(index)
                             .and_then(|state| download_label(state.as_ref()));
-                        item_row(index, &view.items[index], download, run)
+                        item_row(
+                            index,
+                            &view.items[index],
+                            download,
+                            Some(view.generation),
+                            run,
+                        )
                     }))
             }))
             .into_any_element()
@@ -1232,6 +1394,66 @@ mod tests {
             cx,
             "down down down down enter",
             SharedCommand::Delete(0, 42),
+        );
+    }
+    struct MessageRowHarness {
+        item: crate::channel_files::SharedItem,
+        commands: Rc<RefCell<Vec<SharedCommand>>>,
+    }
+
+    impl Render for MessageRowHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let commands = self.commands.clone();
+            let run: SharedRun = Rc::new(move |command, _, _| commands.borrow_mut().push(command));
+            div().size_full().tab_group().child(super::item_row(
+                0,
+                &self.item,
+                None,
+                Some(42),
+                &run,
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn shared_message_more_actions_copy_link_is_keyboard_reachable(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let commands = commands.clone();
+            move |_, _| MessageRowHarness {
+                item: crate::channel_files::SharedItem {
+                    content: crate::channel_files::SharedContent::Link(
+                        "https://example.com/test".into(),
+                    ),
+                    author: "Test".into(),
+                    post_label: "Source".into(),
+                    message_id: "message".into(),
+                    created_at: chrono::Utc::now(),
+                },
+                commands,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            commands.borrow().is_empty(),
+            "opening the menu must not also open the message item"
+        );
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        assert_eq!(
+            &*commands.borrow(),
+            &[SharedCommand::MessageItem(
+                0,
+                42,
+                super::MessageItemAction::CopyLink
+            )]
         );
     }
 }

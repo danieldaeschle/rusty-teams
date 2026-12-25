@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "Nepodarilo sa pridať %{room} do schôdze"
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
+    meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
     no_chat: "S touto osobou zatiaľ nemáte chat"
     bad_meeting_id: "Zadajte ID schôdzky z pozvánky."
     consult_hung_up: "%{name} ukončil hovor"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "Koná sa %{pattern}, od %{start} do %{end}, začiatok %{date}"
     series_all_day_until: "Koná sa %{pattern}, začiatok %{date}, koniec %{until}"
     series_all_day_no_end: "Koná sa %{pattern}, začiatok %{date}"
+    print: "Tlačiť"
+    print_all_people: "Zobraziť všetkých účastníkov"
+    print_more: "+%{count} ďalších"
+    print_failed: "Stránku na tlač sa nepodarilo otvoriť."
+  meeting_info:
+    menu: "Informácie o schôdzi"
+    title: "Informácie o schôdzi"
+    close: "Zavrieť informácie o schôdzi"
+    copied: "Skopírované do schránky"
+    organizer: "Organizátor: %{name}"
+    join_by_id: "Pripojiť sa pomocou ID schôdzky"
+    dial_in: "Pripojiť sa telefonicky"
+    toll_number: "Spoplatnené číslo"
+    toll_free_number: "Bezplatné číslo"
+    conference_id: "ID telefonickej konferencie"
+    find_local_number: "Nájsť miestne číslo"
+    no_details: "K tejto schôdzi nebol priložený žiadny odkaz ani telefónne údaje."
   model:
     respond: "Odpovedať"
     size_small: "Malé"
@@ -1155,6 +1173,16 @@ calls:
     record: "Automaticky nahrávať"
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
+  timer:
+    menu_item: "Časovač"
+    start: "Spustiť"
+    pause: "Pozastaviť"
+    resume: "Pokračovať"
+    reset: "Obnoviť"
+    cancel: "Zrušiť časovač"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Pustiť všetkých"
     allow_camera: "Povoliť kameru"
@@ -1447,6 +1475,7 @@ agents:
     new_action: Nová akcia
     custom_agent: Vlastný agent
     unknown_agent: Neznámy agent
+    actions_moved: "Akcie odstráneného agenta teraz používajú %{name}."
     add_action: "+ Pridať akciu"
     add_agent: "+ Pridať agenta"
     agent: "Agent"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "Bot bol pridaný"
     user_joined: "Používateľ sa pripojil"
 shortcuts:
+  edit: "Upraviť skratku"
+  press_keys: "Zadajte vlastnú skratku"
+  not_set: "Nenastavené"
+  reserved: "Táto skratka je vyhradená. Vyberte inú."
+  needs_modifier: "Pridajte kláves, napríklad Ctrl alebo Alt."
+  in_use: "Už sa používa pre: %{name}. Po uložení sa tam odstráni."
+  reset: "Obnoviť predvolené"
+  reset_all: "Obnoviť všetky predvolené"
   search: "Hľadať podľa akcie alebo klávesov"
   empty: "Nenašli sa žiadne zodpovedajúce klávesové skratky"
   title: Klávesové skratky
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: Všeobecné
     navigation: Navigácia
+    calendar: Kalendár
     composer: Správy a editor
     calls: Hovory
   label:
+    create_a_new_event: "Vytvoriť novú udalosť"
+    go_to_next_time_period: "Prejsť na ďalšie obdobie"
+    go_to_previous_time_period: "Prejsť na predchádzajúce obdobie"
+    go_to_the_next_month: "Prejsť na ďalší mesiac"
+    go_to_the_next_week: "Prejsť na ďalší týždeň"
+    go_to_the_previous_month: "Prejsť na predchádzajúci mesiac"
+    go_to_the_previous_week: "Prejsť na predchádzajúci týždeň"
+    go_to_today: "Prejsť na dnešok"
+    open_day_view: "Otvoriť zobrazenie dňa"
+    open_month_view: "Otvoriť zobrazenie mesiaca"
+    open_week_view: "Otvoriť zobrazenie týždňa"
+    open_work_week_view: "Otvoriť zobrazenie pracovného týždňa"
     accept_audio_call: "Prijať hlasový hovor"
     accept_video_call: "Prijať videohovor"
     bold: "Tučné"
@@ -1979,6 +2029,7 @@ conversation:
   shared:
     folder_name: "Názov priečinka"
     not_uploaded: "%{name} nebol nahraný"
+  too_many_quotes: "Naraz možno pridať najviac %{count} citovaných odpovedí."
   jump_to_newest: "Prejsť na najnovšie"
   select_chat: "Vyberte chat alebo kanál"
   loading_older: "Načítavajú sa staršie správy"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "Dokončiť"
   reminder_due: "Splatné"
+  reminder_upcoming: "Nadchádzajúce"
+  reminder_completed: "Dokončené"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
   saved_detail_empty: "Keď vyberiete uloženú správu z chatu, zobrazí sa tu."
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  bulk_delete_body: "Vybrané súbory sa presunú do koša. Operácia sa zastaví pri prvej chybe."
+  bulk_delete_result: "Odstránených %{count} z %{total} vybraných súborov."
+  bulk_delete_cancelled: "Zastavené pred odoslaním ďalšej požiadavky na odstránenie."
+  bulk_retry_session: "Relácia sťahovania alebo cieľový priečinok sa zmenili. Vyberte súbor v knižnici znova."
+  bulk_download: "Stiahnuť (%{count})"
+  bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."
+  bulk_unavailable: "Vybrané súbory nemožno bezpečne stiahnuť."
+  bulk_download_hint: "Uložiť vybrané súbory bez nahradenia existujúcich. Uložené alebo prebiehajúce sťahovania sa preskočia."
+  bulk_destination: "Vyberte cieľový priečinok"
+  bulk_queued: "Do frontu bolo pridaných %{count} z %{total} vybraných súborov."
   sort: "Zoradiť"
   sort_type: "Typ"
   filter_folder: "Filtrovať tento priečinok"

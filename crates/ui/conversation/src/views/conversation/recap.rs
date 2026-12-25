@@ -642,12 +642,36 @@ impl ConversationView {
     }
 
     fn remove_expiration(&mut self, cx: &mut Context<Self>) {
-        let (Some(occurrence), Some(details)) = (
+        if let (Some(occurrence), Some(details)) = (
             self.selected_occurrence(),
             self.recap.details.ready().cloned(),
-        ) else {
-            return;
-        };
+        ) {
+            self.keep_recording(occurrence, Some(details), cx);
+        }
+    }
+
+    /// "Remove expiration" on the recap card of a call, which has no Recap tab.
+    pub(super) fn keep_call_recording(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        let listed = self.occurrences().iter().cloned();
+        let state = self.app.read(cx);
+        let recordings = self
+            .conversation_id()
+            .and_then(|id| state.store.saved_recordings(&id, None).ok())
+            .unwrap_or_default();
+        let occurrence = listed
+            .chain(recordings.into_iter().map(occurrence_of_call))
+            .find(|occurrence| occurrence.message_id == message_id);
+        if let Some(occurrence) = occurrence {
+            self.keep_recording(occurrence, None, cx);
+        }
+    }
+
+    fn keep_recording(
+        &mut self,
+        occurrence: Occurrence,
+        details: Option<RecordingDetails>,
+        cx: &mut Context<Self>,
+    ) {
         let state = self.app.read(cx);
         if state.mode.demo {
             return self.finish_remove_expiration(&occurrence, Ok(()), cx);
@@ -655,10 +679,14 @@ impl ConversationView {
         let Some(engine) = state.engine.clone() else {
             return;
         };
+        let asked = occurrence.clone();
         let receiver = runtime::spawn(async move {
-            Recap::new(engine.remote().session())
-                .remove_expiration(&details)
-                .await
+            let recap = Recap::new(engine.remote().session());
+            let details = match details {
+                Some(details) => details,
+                None => recap.details(&asked).await?,
+            };
+            recap.remove_expiration(&details).await
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {

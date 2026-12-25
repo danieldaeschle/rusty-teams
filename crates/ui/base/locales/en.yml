@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "Could not add %{room} to the meeting"
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
+    meeting_timer_failed: "Could not update the meeting timer"
     no_chat: "No chat with this person yet"
     bad_meeting_id: "Enter the meeting ID from the invitation."
     consult_hung_up: "%{name} hung up"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "Occurs %{pattern} from %{start} to %{end} effective %{date}"
     series_all_day_until: "Occurs %{pattern} effective %{date} until %{until}"
     series_all_day_no_end: "Occurs %{pattern} effective %{date}"
+    print: "Print"
+    print_all_people: "Show all attendees"
+    print_more: "+%{count} more"
+    print_failed: "The print page could not be opened."
+  meeting_info:
+    menu: "Meeting info"
+    title: "Meeting info"
+    close: "Close meeting info"
+    copied: "Copied to clipboard"
+    organizer: "Organizer: %{name}"
+    join_by_id: "Join with a meeting ID"
+    dial_in: "Dial in by phone"
+    toll_number: "Toll number"
+    toll_free_number: "Toll-free number"
+    conference_id: "Phone conference ID"
+    find_local_number: "Find a local number"
+    no_details: "No join link or dial-in details were included with this meeting."
   model:
     respond: "Respond"
     size_small: "Small"
@@ -1155,6 +1173,16 @@ calls:
     record: "Record automatically"
     saving: "Saving..."
     title: "Meeting options"
+  timer:
+    menu_item: "Timer"
+    start: "Start"
+    pause: "Pause"
+    resume: "Resume"
+    reset: "Reset"
+    cancel: "Cancel timer"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Admit all"
     allow_camera: "Allow camera"
@@ -1447,6 +1475,7 @@ agents:
     new_action: New action
     custom_agent: Custom agent
     unknown_agent: Unknown agent
+    actions_moved: "The deleted agent's actions now use %{name}."
     add_action: "+ Add action"
     add_agent: "+ Add agent"
     agent: "Agent"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "Bot added"
     user_joined: "User joined"
 shortcuts:
+  edit: "Edit shortcut"
+  press_keys: "Type a custom shortcut"
+  not_set: "Not set"
+  reserved: "This shortcut is reserved. Choose another one."
+  needs_modifier: "Add a key such as Ctrl or Alt."
+  in_use: "Already used for: %{name}. If you save, it is removed there."
+  reset: "Reset to default"
+  reset_all: "Reset all to default"
   search: "Search by action or keys"
   empty: "No matching shortcuts"
   title: Keyboard shortcuts
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: General
     navigation: Navigation
+    calendar: Calendar
     composer: Messages and composer
     calls: Calls
   label:
+    create_a_new_event: "Create a new event"
+    go_to_next_time_period: "Go to next time period"
+    go_to_previous_time_period: "Go to previous time period"
+    go_to_the_next_month: "Go to the next month"
+    go_to_the_next_week: "Go to the next week"
+    go_to_the_previous_month: "Go to the previous month"
+    go_to_the_previous_week: "Go to the previous week"
+    go_to_today: "Go to today"
+    open_day_view: "Open Day view"
+    open_month_view: "Open Month view"
+    open_week_view: "Open Week view"
+    open_work_week_view: "Open Work week view"
     accept_audio_call: "Accept audio call"
     accept_video_call: "Accept video call"
     bold: "Bold"
@@ -1981,6 +2031,7 @@ conversation:
     not_uploaded: "%{name} not uploaded"
   jump_to_newest: "Jump to newest"
   select_chat: "Select a chat or channel"
+  too_many_quotes: "Up to %{count} quoted replies can be added at a time."
   loading_older: "Loading older messages"
   loading_newer: "Loading newer messages"
   beginning: "This is the beginning of the conversation"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "Complete"
   reminder_due: "Due"
+  reminder_upcoming: "Upcoming"
+  reminder_completed: "Completed"
   unknown_author: "Unknown"
   unsave: "Unsave"
   saved_detail_empty: "When you select a saved chat message, it'll show up here."
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  bulk_delete_body: "The selected files will be moved to the recycle bin. The batch stops at the first error."
+  bulk_delete_result: "Deleted %{count} of %{total} selected files."
+  bulk_delete_cancelled: "Stopped before submitting another file."
+  bulk_retry_session: "The download session or destination folder changed. Select the file again in the library."
+  bulk_download: "Download (%{count})"
+  bulk_limit: "Select at most %{count} files in one batch."
+  bulk_unavailable: "The selected files cannot be downloaded safely."
+  bulk_download_hint: "Save selected files without replacing existing files. Already saved or running downloads are skipped."
+  bulk_destination: "Choose a destination folder"
+  bulk_queued: "Queued %{count} of %{total} selected files."
   sort: "Sort"
   sort_type: "Type"
   filter_folder: "Filter this folder"

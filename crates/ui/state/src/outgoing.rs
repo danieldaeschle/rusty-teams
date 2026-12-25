@@ -42,6 +42,9 @@ pub struct ReplyPreview {
     pub excerpt: String,
 }
 
+/// How many messages one message can quote, as in Teams.
+pub const MAX_REPLIES: usize = 5;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditPreview {
     pub message_id: String,
@@ -56,7 +59,8 @@ pub struct Outgoing {
     pub draft: Draft,
     pub subject: Option<String>,
     pub mentions: Vec<MentionInput>,
-    pub reply: Option<ReplyPreview>,
+    /// The quoted messages, in the order they were added.
+    pub replies: Vec<ReplyPreview>,
     pub edit: Option<EditPreview>,
     pub images: Vec<OutgoingImage>,
     pub files: Vec<OutgoingFile>,

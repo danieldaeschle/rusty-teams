@@ -478,7 +478,9 @@ pub(super) fn refresh_devices(
         live.audio.as_ref(),
     );
     // Hold dropped the computer-sound bridge, which may also have run music mode.
-    if ((resuming || input_changed) && s.software_audio.is_some())
+    // WebRTC selects nothing when it cannot record, so then the list says whether to start over.
+    let own_input_changed = audio.device_track_failed() && previous.inputs != s.device_lists.inputs;
+    if ((resuming || input_changed || own_input_changed) && s.software_audio.is_some())
         || (resuming && wanted.is_some() && !s.mic.pending())
     {
         let on_hold = s.direct_hold(control);

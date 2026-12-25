@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
+    meeting_timer_failed: "无法更新会议计时器"
     no_chat: "尚未与此人聊天"
     bad_meeting_id: "请输入邀请中的会议 ID。"
     consult_hung_up: "%{name} 已挂断"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "%{pattern} %{start} 至 %{end} 举行，自 %{date} 起"
     series_all_day_until: "%{pattern}举行，自 %{date} 起，至 %{until}"
     series_all_day_no_end: "%{pattern}举行，自 %{date} 起"
+    print: "打印"
+    print_all_people: "显示所有与会者"
+    print_more: "另外 %{count} 人"
+    print_failed: "无法打开打印页面。"
+  meeting_info:
+    menu: "会议信息"
+    title: "会议信息"
+    close: "关闭会议信息"
+    copied: "已复制到剪贴板"
+    organizer: "组织者：%{name}"
+    join_by_id: "使用会议 ID 加入"
+    dial_in: "通过电话拨入"
+    toll_number: "收费号码"
+    toll_free_number: "免费号码"
+    conference_id: "电话会议 ID"
+    find_local_number: "查找本地号码"
+    no_details: "此会议未包含加入链接或拨入详细信息。"
   model:
     respond: "答复"
     size_small: "小"
@@ -1155,6 +1173,16 @@ calls:
     record: "自动录制"
     saving: "正在保存…"
     title: "会议选项"
+  timer:
+    menu_item: "计时器"
+    start: "开始"
+    pause: "暂停"
+    resume: "继续"
+    reset: "重置"
+    cancel: "取消计时器"
+    add_1_min: "+1 分钟"
+    add_5_min: "+5 分钟"
+    add_10_min: "+10 分钟"
   organizer:
     admit_all: "全部允许"
     allow_camera: "允许使用摄像头"
@@ -1447,6 +1475,7 @@ agents:
     new_action: 新操作
     custom_agent: 自定义智能体
     unknown_agent: 未知智能体
+    actions_moved: "已删除智能体的操作现在使用 %{name}。"
     add_action: "+ 添加操作"
     add_agent: "+ 添加智能体"
     agent: "智能体"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
+  edit: "编辑快捷键"
+  press_keys: "输入自定义快捷键"
+  not_set: "未设置"
+  reserved: "此快捷键已保留。请选择其他快捷键。"
+  needs_modifier: "请添加 Ctrl 或 Alt 等按键。"
+  in_use: "已用于：%{name}。保存后将从该处移除。"
+  reset: "重置为默认值"
+  reset_all: "全部重置为默认值"
   search: "按操作或按键搜索"
   empty: "未找到匹配的键盘快捷方式"
   title: 键盘快捷方式
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: 常规
     navigation: 导航
+    calendar: 日历
     composer: 消息和撰写框
     calls: 通话
   label:
+    create_a_new_event: "新建事件"
+    go_to_next_time_period: "转到下一个时间段"
+    go_to_previous_time_period: "转到上一个时间段"
+    go_to_the_next_month: "转到下个月"
+    go_to_the_next_week: "转到下一周"
+    go_to_the_previous_month: "转到上个月"
+    go_to_the_previous_week: "转到上一周"
+    go_to_today: "转到今天"
+    open_day_view: "打开日视图"
+    open_month_view: "打开月视图"
+    open_week_view: "打开周视图"
+    open_work_week_view: "打开工作周视图"
     accept_audio_call: "接听音频来电"
     accept_video_call: "接听视频来电"
     bold: "粗体"
@@ -1979,6 +2029,7 @@ conversation:
   shared:
     folder_name: "文件夹名称"
     not_uploaded: "未上传 %{name}"
+  too_many_quotes: "一次最多可添加 %{count} 条引用回复。"
   jump_to_newest: "跳转到最新消息"
   select_chat: "选择聊天或频道"
   loading_older: "正在加载更早的消息"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "完成"
   reminder_due: "到期"
+  reminder_upcoming: "即将到来"
+  reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消保存"
   saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  bulk_delete_body: "所选文件将移至回收站。遇到第一个错误时停止批量操作。"
+  bulk_delete_result: "已删除 %{total} 个所选文件中的 %{count} 个。"
+  bulk_delete_cancelled: "已在提交下一项删除请求之前停止。"
+  bulk_retry_session: "下载会话或目标文件夹已更改。请在库中重新选择文件。"
+  bulk_download: "下载 (%{count})"
+  bulk_limit: "每批最多选择 %{count} 个文件。"
+  bulk_unavailable: "无法安全下载选定的文件。"
+  bulk_download_hint: "保存选定文件，不替换现有文件。 已保存或正在下载的文件将被跳过。"
+  bulk_destination: "选择目标文件夹"
+  bulk_queued: "已将 %{total} 个选定文件中的 %{count} 个加入队列。"
   sort: "排序"
   sort_type: "类型"
   filter_folder: "筛选此文件夹"

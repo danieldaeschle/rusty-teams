@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "تعذّرت إضافة %{room} إلى الاجتماع"
     spotlight_failed: "تعذّر إبراز هذا الشخص"
     stop_spotlight_failed: تعذّر إيقاف الإبراز
+    meeting_timer_failed: "تعذّر تحديث مؤقت الاجتماع"
     no_chat: "لا توجد محادثة مع هذا الشخص بعد"
     bad_meeting_id: "أدخل معرّف الاجتماع من الدعوة."
     consult_hung_up: "%{name} أغلق المكالمة"
@@ -998,6 +999,23 @@ calls:
     series_no_end: "يتكرر %{pattern} من %{start} إلى %{end} ابتداءً من %{date}"
     series_all_day_until: "يتكرر %{pattern} ابتداءً من %{date} حتى %{until}"
     series_all_day_no_end: "يتكرر %{pattern} ابتداءً من %{date}"
+    print: "طباعة"
+    print_all_people: "إظهار جميع الحضور"
+    print_more: "+%{count} آخرون"
+    print_failed: "تعذّر فتح صفحة الطباعة."
+  meeting_info:
+    menu: "معلومات الاجتماع"
+    title: "معلومات الاجتماع"
+    close: "إغلاق معلومات الاجتماع"
+    copied: "تم النسخ إلى الحافظة"
+    organizer: "المنظّم: %{name}"
+    join_by_id: "الانضمام باستخدام معرّف الاجتماع"
+    dial_in: "الاتصال الهاتفي"
+    toll_number: "رقم مدفوع"
+    toll_free_number: "رقم مجاني"
+    conference_id: "معرّف المؤتمر الهاتفي"
+    find_local_number: "البحث عن رقم محلي"
+    no_details: "لم يتم تضمين رابط انضمام أو تفاصيل اتصال هاتفي مع هذا الاجتماع."
   model:
     respond: "رد"
     size_small: "صغير"
@@ -1155,6 +1173,16 @@ calls:
     record: "تسجيل تلقائي"
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
+  timer:
+    menu_item: "المؤقت"
+    start: "بدء"
+    pause: "إيقاف مؤقت"
+    resume: "استئناف"
+    reset: "إعادة تعيين"
+    cancel: "إلغاء المؤقت"
+    add_1_min: "+1 د"
+    add_5_min: "+5 د"
+    add_10_min: "+10 د"
   organizer:
     admit_all: "السماح للجميع"
     allow_camera: "السماح بالكاميرا"
@@ -1447,6 +1475,7 @@ agents:
     new_action: إجراء جديد
     custom_agent: وكيل مخصص
     unknown_agent: وكيل غير معروف
+    actions_moved: "إجراءات الوكيل المحذوف تستخدم الآن %{name}."
     add_action: "+ إضافة إجراء"
     add_agent: "+ إضافة وكيل"
     agent: "وكيل"
@@ -1691,6 +1720,14 @@ sidebar:
     bot_added: "تمت إضافة روبوت"
     user_joined: "انضم مستخدم"
 shortcuts:
+  edit: "تحرير الاختصار"
+  press_keys: "اكتب اختصارًا مخصصًا"
+  not_set: "غير معيّن"
+  reserved: "هذا الاختصار محجوز. اختر اختصارًا آخر."
+  needs_modifier: "أضف مفتاحًا مثل Ctrl أو Alt."
+  in_use: "مستخدم بالفعل لـ: %{name}. إذا حفظت، فستتم إزالته من هناك."
+  reset: "إعادة التعيين إلى الافتراضي"
+  reset_all: "إعادة تعيين الكل إلى الافتراضي"
   search: "البحث حسب الإجراء أو المفاتيح"
   empty: "لا توجد اختصارات مطابقة"
   title: اختصارات لوحة المفاتيح
@@ -1712,9 +1749,22 @@ shortcuts:
   group:
     general: عام
     navigation: التنقل
+    calendar: التقويم
     composer: الرسائل والمحرر
     calls: المكالمات
   label:
+    create_a_new_event: "إنشاء حدث جديد"
+    go_to_next_time_period: "الانتقال إلى الفترة الزمنية التالية"
+    go_to_previous_time_period: "الانتقال إلى الفترة الزمنية السابقة"
+    go_to_the_next_month: "الانتقال إلى الشهر التالي"
+    go_to_the_next_week: "الانتقال إلى الأسبوع التالي"
+    go_to_the_previous_month: "الانتقال إلى الشهر السابق"
+    go_to_the_previous_week: "الانتقال إلى الأسبوع السابق"
+    go_to_today: "الانتقال إلى اليوم"
+    open_day_view: "فتح عرض اليوم"
+    open_month_view: "فتح عرض الشهر"
+    open_week_view: "فتح عرض الأسبوع"
+    open_work_week_view: "فتح عرض أسبوع العمل"
     accept_audio_call: "قبول مكالمة صوتية"
     accept_video_call: "قبول مكالمة فيديو"
     bold: "عريض"
@@ -1981,6 +2031,7 @@ conversation:
     not_uploaded: "لم يتم رفع %{name}"
   jump_to_newest: "الانتقال إلى الأحدث"
   select_chat: "اختر محادثة أو قناة"
+  too_many_quotes: "يمكن إضافة ما يصل إلى %{count} من الردود المقتبسة في المرة الواحدة."
   loading_older: "جارٍ تحميل الرسائل الأقدم"
   loading_newer: "جارٍ تحميل الرسائل الأحدث"
   beginning: "هذه بداية المحادثة"
@@ -2863,6 +2914,8 @@ profile_card:
 quick_view:
   complete: "إكمال"
   reminder_due: "مستحق"
+  reminder_upcoming: "القادمة"
+  reminder_completed: "مكتملة"
   unknown_author: "غير معروف"
   unsave: "إلغاء الحفظ"
   saved_detail_empty: "عند تحديد رسالة دردشة محفوظة، ستظهر هنا."
@@ -2912,6 +2965,16 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  bulk_delete_body: "سيتم نقل الملفات المحددة إلى سلة المحذوفات. تتوقف العملية عند أول خطأ."
+  bulk_delete_result: "تم حذف %{count} من أصل %{total} ملفًا محددًا."
+  bulk_delete_cancelled: "تم الإيقاف قبل إرسال طلب حذف آخر."
+  bulk_retry_session: "تغيرت جلسة التنزيل أو مجلد الوجهة. حدد الملف في المكتبة مرة أخرى."
+  bulk_download: "تنزيل (%{count})"
+  bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."
+  bulk_unavailable: "يتعذر تنزيل الملفات المحددة بأمان."
+  bulk_download_hint: "احفظ الملفات المحددة دون استبدال الملفات الموجودة. يتم تخطي التنزيلات المحفوظة أو الجارية."
+  bulk_destination: "اختر مجلد الوجهة"
+  bulk_queued: "تمت إضافة %{count} من %{total} ملفات محددة إلى قائمة الانتظار."
   sort: "فرز"
   sort_type: "النوع"
   filter_folder: "تصفية هذا المجلد"

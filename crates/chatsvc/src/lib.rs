@@ -81,10 +81,11 @@ pub use calendar::{
     CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
     MonthDay, NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply,
     ResponseType, ScheduleItem, ShowAs, all_day_date, apply_event_details, apply_event_schedule,
-    event_update_body, graph_zone, join_info_text, meet_now_join_url, merge_calendar_events,
-    missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
-    parse_calendar_events, parse_created_event, parse_graph_events, reusable_event_text,
-    same_meeting, split_event_body, strip_html, truncate_preview, week_of_month,
+    event_update_body, format_meeting_id, graph_zone, join_info_text, join_info_text_with_details,
+    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
+    new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
+    parse_graph_events, reusable_event_text, same_meeting, series_move_body, split_event_body,
+    strip_html, truncate_preview, week_of_month,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
