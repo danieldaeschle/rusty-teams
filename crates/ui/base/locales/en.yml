@@ -734,6 +734,7 @@ calls:
     invite_person_failed: Could not invite that person
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
+    meeting_timer_failed: "Could not update the meeting timer"
     no_chat: "No chat with this person yet"
     bad_meeting_id: "Enter the meeting ID from the invitation."
     consult_hung_up: "%{name} hung up"
@@ -1093,6 +1094,19 @@ calls:
     record: "Record automatically"
     saving: "Saving..."
     title: "Meeting options"
+  timer:
+    menu_item: "Timer"
+    title: "Timer"
+    start: "Start"
+    pause: "Pause"
+    resume: "Resume"
+    reset: "Reset"
+    cancel: "Cancel timer"
+    paused: "Paused"
+    over_time: "Over time"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Admit all"
     allow_camera: "Allow camera"

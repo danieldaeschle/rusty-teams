@@ -7,6 +7,7 @@ use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
+use crate::meeting_timer::{self, MeetingTimerState};
 use crate::organizer::{self, Invitee, Target};
 use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
 use crate::recording::{self, Consent, RecordingCommand, StartDetails};
@@ -980,6 +981,31 @@ impl Signaling {
         self.send("POST add (invite)", Method::Post, url, Some(body))
             .await
             .map(|response| response.status)
+    }
+
+    pub async fn update_meeting_timer(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        state: &MeetingTimerState,
+        callbacks: &CallbackLinks,
+    ) -> Result<String> {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let status_url = callbacks.conversation("updateMeetingStatesStatus");
+        let body = meeting_timer::update_meeting_states_body(
+            from.wire(),
+            state,
+            &status_url,
+            &operation_id,
+        );
+        self.send(
+            "POST updateMeetingStates",
+            Method::Post,
+            conversation.link("updateMeetingStates")?,
+            Some(body),
+        )
+        .await?;
+        Ok(operation_id)
     }
 
     pub async fn add_caption_bot(

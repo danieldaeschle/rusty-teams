@@ -16,6 +16,7 @@ use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
+use super::call_timer::open_timer_setup;
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
 use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
@@ -623,6 +624,14 @@ fn meeting_items(
                 .on_click(move |_, _, cx| {
                     board_app.update(cx, |state, cx| state.open_call_whiteboard(cx))
                 }),
+        );
+    }
+    if model.can_edit_meeting_timer() {
+        let timer_app = app.clone();
+        popup = popup.item(
+            PopupMenuItem::new(tr("calls.timer.menu_item"))
+                .icon(IconName::Timer)
+                .on_click(move |_, window, cx| open_timer_setup(&timer_app, window, cx)),
         );
     }
     let popup = popup.item(

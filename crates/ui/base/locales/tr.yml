@@ -734,6 +734,7 @@ calls:
     invite_person_failed: Bu kişi davet edilemedi
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
+    meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
     no_chat: Bu kişiyle henüz sohbet yok
     bad_meeting_id: Davetteki toplantı kimliğini girin.
     consult_hung_up: "%{name} aramayı kapattı"
@@ -1093,6 +1094,19 @@ calls:
     record: Otomatik kaydet
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
+  timer:
+    menu_item: "Zamanlayıcı"
+    title: "Zamanlayıcı"
+    start: "Başlat"
+    pause: "Duraklat"
+    resume: "Devam et"
+    reset: "Sıfırla"
+    cancel: "Zamanlayıcıyı iptal et"
+    paused: "Duraklatıldı"
+    over_time: "Süre doldu"
+    add_1_min: "+1 dk"
+    add_5_min: "+5 dk"
+    add_10_min: "+10 dk"
   organizer:
     admit_all: Tümünü kabul et
     allow_camera: Kameraya izin ver

@@ -101,6 +101,7 @@ pub(super) struct DriveState {
     pub(super) recording_plan: RecordingPlan,
     pub(super) recording_audio_only: bool,
     pub(super) recording_status: RecordingStatus,
+    pub(super) meeting_timer: crate::meeting_timer::MeetingTimerWatcher,
     pub(super) bot_pending: bool,
     pub(super) admit_notices: AdmitNotices,
     pub(super) consent_pending: bool,
@@ -1011,6 +1012,7 @@ pub(super) async fn prepare(
     let mut recording_plan = RecordingPlan::default();
     let mut recording_audio_only = false;
     let mut recording_status = RecordingStatus::default();
+    let meeting_timer = crate::meeting_timer::MeetingTimerWatcher::default();
     let mut bot_pending = false;
     let mut consent_pending = false;
     let mut room_watcher = RoomWatcher::default();
@@ -1137,6 +1139,7 @@ pub(super) async fn prepare(
         recording_plan,
         recording_audio_only,
         recording_status,
+        meeting_timer,
         bot_pending,
         admit_notices: AdmitNotices::default(),
         consent_pending,

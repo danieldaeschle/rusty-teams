@@ -734,6 +734,7 @@ calls:
     invite_person_failed: Não foi possível convidar essa pessoa
     spotlight_failed: Não foi possível destacar essa pessoa
     stop_spotlight_failed: Não foi possível parar o destaque
+    meeting_timer_failed: "Não foi possível atualizar o temporizador da reunião"
     no_chat: "Ainda não há chat com esta pessoa"
     bad_meeting_id: "Insira o ID da reunião que está no convite."
     consult_hung_up: "%{name} desligou"
@@ -1093,6 +1094,19 @@ calls:
     record: "Gravar automaticamente"
     saving: "Salvando..."
     title: "Opções de reunião"
+  timer:
+    menu_item: "Temporizador"
+    title: "Temporizador"
+    start: "Iniciar"
+    pause: "Pausar"
+    resume: "Retomar"
+    reset: "Redefinir"
+    cancel: "Cancelar temporizador"
+    paused: "Pausado"
+    over_time: "Tempo esgotado"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Admitir todos"
     allow_camera: "Permitir câmera"

@@ -734,6 +734,7 @@ calls:
     invite_person_failed: Túto osobu sa nepodarilo pozvať
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
+    meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
     no_chat: "S touto osobou zatiaľ nemáte chat"
     bad_meeting_id: "Zadajte ID schôdzky z pozvánky."
     consult_hung_up: "%{name} ukončil hovor"
@@ -1093,6 +1094,19 @@ calls:
     record: "Automaticky nahrávať"
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
+  timer:
+    menu_item: "Časovač"
+    title: "Časovač"
+    start: "Spustiť"
+    pause: "Pozastaviť"
+    resume: "Pokračovať"
+    reset: "Obnoviť"
+    cancel: "Zrušiť časovač"
+    paused: "Pozastavené"
+    over_time: "Čas vypršal"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Pustiť všetkých"
     allow_camera: "Povoliť kameru"

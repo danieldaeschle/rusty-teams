@@ -734,6 +734,7 @@ calls:
     invite_person_failed: Diese Person konnte nicht eingeladen werden
     spotlight_failed: Diese Person konnte nicht hervorgehoben werden
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
+    meeting_timer_failed: "Besprechungs-Timer konnte nicht aktualisiert werden"
     no_chat: "Noch kein Chat mit dieser Person"
     bad_meeting_id: "Geben Sie die Besprechungs-ID aus der Einladung ein."
     consult_hung_up: "%{name} hat aufgelegt"
@@ -1093,6 +1094,19 @@ calls:
     record: "Automatisch aufzeichnen"
     saving: "Wird gespeichert..."
     title: "Besprechungsoptionen"
+  timer:
+    menu_item: "Timer"
+    title: "Timer"
+    start: "Starten"
+    pause: "Pausieren"
+    resume: "Fortsetzen"
+    reset: "Zurücksetzen"
+    cancel: "Timer abbrechen"
+    paused: "Pausiert"
+    over_time: "Zeit abgelaufen"
+    add_1_min: "+1 Min."
+    add_5_min: "+5 Min."
+    add_10_min: "+10 Min."
   organizer:
     admit_all: "Alle zulassen"
     allow_camera: "Kamera zulassen"

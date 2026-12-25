@@ -2087,6 +2087,15 @@ pub(super) async fn on_callback(
                 control.send(CallUpdate::Notice(notice.to_owned()));
             }
         }
+        Ok(CallEvent::UpdateMeetingStatesStatus(body)) => {
+            if let TimerStatusOutcome::Failed { rolled_back } =
+                s.meeting_timer.handle_status_response(&body)
+            {
+                timeline.record("meeting timer rejected", body.to_string());
+                control.send(CallUpdate::MeetingTimer(rolled_back));
+                control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());
@@ -2143,6 +2152,9 @@ pub(super) fn apply_conversation_update(
                 control,
             );
         }
+    }
+    if let Some(timer) = s.meeting_timer.apply(body) {
+        control.send(CallUpdate::MeetingTimer(timer));
     }
     if !s.main_meeting_sent
         && let Some(main) = breakout::main_meeting_target(body)

@@ -734,6 +734,7 @@ calls:
     invite_person_failed: "Impossible d'inviter cette personne"
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
+    meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
     no_chat: "Pas encore de conversation avec cette personne"
     bad_meeting_id: "Saisissez l'ID de réunion figurant dans l'invitation."
     consult_hung_up: "%{name} a raccroché"
@@ -1093,6 +1094,19 @@ calls:
     record: "Enregistrer automatiquement"
     saving: "Enregistrement..."
     title: "Options de la réunion"
+  timer:
+    menu_item: "Minuteur"
+    title: "Minuteur"
+    start: "Démarrer"
+    pause: "Pause"
+    resume: "Reprendre"
+    reset: "Réinitialiser"
+    cancel: "Annuler le minuteur"
+    paused: "En pause"
+    over_time: "Temps dépassé"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Tout admettre"
     allow_camera: "Autoriser la caméra"

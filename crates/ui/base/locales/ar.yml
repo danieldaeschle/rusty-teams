@@ -734,6 +734,7 @@ calls:
     invite_person_failed: "تعذّرت دعوة هذا الشخص"
     spotlight_failed: "تعذّر إبراز هذا الشخص"
     stop_spotlight_failed: تعذّر إيقاف الإبراز
+    meeting_timer_failed: "تعذّر تحديث مؤقت الاجتماع"
     no_chat: "لا توجد محادثة مع هذا الشخص بعد"
     bad_meeting_id: "أدخل معرّف الاجتماع من الدعوة."
     consult_hung_up: "%{name} أغلق المكالمة"
@@ -1093,6 +1094,19 @@ calls:
     record: "تسجيل تلقائي"
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
+  timer:
+    menu_item: "المؤقت"
+    title: "المؤقت"
+    start: "بدء"
+    pause: "إيقاف مؤقت"
+    resume: "استئناف"
+    reset: "إعادة تعيين"
+    cancel: "إلغاء المؤقت"
+    paused: "متوقف مؤقتاً"
+    over_time: "انتهى الوقت"
+    add_1_min: "+1 د"
+    add_5_min: "+5 د"
+    add_10_min: "+10 د"
   organizer:
     admit_all: "السماح للجميع"
     allow_camera: "السماح بالكاميرا"

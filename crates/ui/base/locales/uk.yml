@@ -734,6 +734,7 @@ calls:
     invite_person_failed: Не вдалося запросити цю людину
     spotlight_failed: Не вдалося виділити цю людину
     stop_spotlight_failed: Не вдалося зняти виділення
+    meeting_timer_failed: "Не вдалося оновити таймер наради"
     no_chat: "Чату з цією людиною ще немає"
     bad_meeting_id: "Введіть ідентифікатор наради із запрошення."
     consult_hung_up: "%{name}: виклик завершено"
@@ -1093,6 +1094,19 @@ calls:
     record: "Записувати автоматично"
     saving: "Збереження..."
     title: "Параметри наради"
+  timer:
+    menu_item: "Таймер"
+    title: "Таймер"
+    start: "Почати"
+    pause: "Пауза"
+    resume: "Продовжити"
+    reset: "Скинути"
+    cancel: "Скасувати таймер"
+    paused: "На паузі"
+    over_time: "Час вичерпано"
+    add_1_min: "+1 хв"
+    add_5_min: "+5 хв"
+    add_10_min: "+10 хв"
   organizer:
     admit_all: "Впустити всіх"
     allow_camera: "Дозволити камеру"
