@@ -133,7 +133,8 @@ impl Urgent {
                 shared.muted = *muted;
                 if shared.mutes_waiting == 0 {
                     shared.expected_muted = *muted;
-                } else if shared.expected_muted != *muted {
+                } else if shared.expected_muted != *muted || shared.shown_muted == *muted {
+                    // `take` has already told the app, which counts one report per mute.
                     return;
                 }
                 shared.shown_muted = *muted;
@@ -411,6 +412,39 @@ mod tests {
         assert!(!urgent.lock().expected_muted);
         urgent.report(CallUpdate::Muted(true));
         assert!(!silent(&urgent.take(toggle())));
+    }
+
+    #[test]
+    fn the_app_hears_once_of_every_mute() {
+        let (urgent, mut updates) = urgent();
+        urgent.report(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        let _ = updates.try_recv();
+        let mut heard = || {
+            std::iter::from_fn(|| updates.try_recv().ok())
+                .map(|update| match update {
+                    CallUpdate::Muted(muted) => muted,
+                    other => panic!("not a mute: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mute = || CallCommand::Mute(MuteCommand::Mute);
+        let (first, second) = (urgent.take(mute()), urgent.take(mute()));
+        for waiting in [first, second] {
+            urgent.report(CallUpdate::Muted(true));
+            drop(waiting);
+        }
+        assert_eq!(heard(), [true, true]);
+
+        let unmute = urgent.take(CallCommand::Mute(MuteCommand::Unmute));
+        urgent.report(CallUpdate::Muted(false));
+        drop(unmute);
+        assert_eq!(heard(), [false]);
+
+        // A mute by the organizer waits for nothing.
+        urgent.report(CallUpdate::Muted(true));
+        assert_eq!(heard(), [true]);
     }
 
     #[test]
