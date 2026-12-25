@@ -59,6 +59,32 @@ pub fn can_move_series(event: &CalendarEvent, start: DateTime<Utc>) -> bool {
     event.series_master_id.is_some() && day(event.start) == day(start)
 }
 
+/// An occurrence at `start`'s time of day on its own date, in the zone the event was written in: there
+/// the series keeps its time across clock changes. Outlook also writes "UTC" for events of other
+/// zones, so then the computer's zone is the better guess.
+fn series_times(
+    zone: Option<&str>,
+    occurrence: (DateTime<Utc>, DateTime<Utc>),
+    start: DateTime<Utc>,
+) -> (DateTime<Utc>, DateTime<Utc>) {
+    fn in_zone(
+        zone: &impl TimeZone,
+        (from, to): (DateTime<Utc>, DateTime<Utc>),
+        start: DateTime<Utc>,
+    ) -> (DateTime<Utc>, DateTime<Utc>) {
+        let date = from.with_timezone(zone).date_naive();
+        let new = utc_of(zone, date, start.with_timezone(zone).time()).unwrap_or(from);
+        (new, new + (to - from))
+    }
+    let written_in = zone
+        .filter(|zone| !zone.eq_ignore_ascii_case("utc"))
+        .and_then(chatsvc::ical::resolve_tzid);
+    match written_in {
+        Some(zone) => in_zone(&zone, occurrence, start),
+        None => in_zone(&Local, occurrence, start),
+    }
+}
+
 /// The iCalUId of an occurrence is the one of its series, so looking it up would find the series.
 fn lookup_uid(event: &CalendarEvent) -> Option<String> {
     let occurrence = event.series || event.series_master_id.is_some();
@@ -171,8 +197,12 @@ impl CalendarState {
     pub fn can_move_event(&self, event: &CalendarEvent) -> bool {
         !self.mode.read_only
             && can_edit(event, &Local)
-            // A move still on its way would drop a second one without a word.
-            && !self.calendar_changes_in_flight.contains(&event.object_id)
+            // A move still on its way would drop a second one without a word. The series counts
+            // too: another week can have loaded other occurrences of it meanwhile.
+            && ![Some(&event.object_id), event.series_master_id.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|id| self.calendar_changes_in_flight.contains(id))
             && self.calendar_week.events.contains(event)
     }
 
@@ -202,27 +232,30 @@ impl CalendarState {
             }
         }
         // As for the other changes: one at a time per event, so answers cannot cross.
-        if before
+        let locked: Vec<String> = before
             .iter()
-            .any(|(id, ..)| self.calendar_changes_in_flight.contains(id))
+            .map(|(id, ..)| id.clone())
+            .chain(master.clone())
+            .collect();
+        if locked
+            .iter()
+            .any(|id| self.calendar_changes_in_flight.contains(id))
         {
             return;
         }
-        // A series takes the target's time of day on each occurrence's own date.
-        let time = start.with_timezone(&Local).time();
+        self.calendar_changes_in_flight.extend(locked.clone());
+        let zone = event.time_zone.as_deref();
         let after: Vec<_> = before
             .iter()
             .map(|(id, from, to)| {
-                let new = match master {
-                    Some(_) => utc_of(&Local, from.with_timezone(&Local).date_naive(), time),
-                    None => Some(start),
-                }
-                .unwrap_or(*from);
-                (id.clone(), new, new + (*to - *from))
+                let (from, to) = match master {
+                    Some(_) => series_times(zone, (*from, *to), start),
+                    None => (start, start + (*to - *from)),
+                };
+                (id.clone(), from, to)
             })
             .collect();
         for (id, from, to) in &after {
-            self.calendar_changes_in_flight.insert(id.clone());
             self.set_event_times(id, *from, *to, cx);
         }
         let saved = app.update(cx, |app, cx| match master {
@@ -232,7 +265,7 @@ impl CalendarState {
         cx.spawn(async move |this, cx| {
             let outcome = saved.await.unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |state, cx| {
-                for (id, ..) in &before {
+                for id in &locked {
                     state.calendar_change_ended(id);
                 }
                 if let Err(error) = outcome {
@@ -395,6 +428,35 @@ mod tests {
             ..event
         };
         assert!(!can_move_series(&lone, later));
+    }
+
+    #[test]
+    fn a_series_keeps_its_time_in_its_own_zone_across_a_clock_change() {
+        let utc = |month, day, hour| Utc.with_ymd_and_hms(2026, month, day, hour, 0, 0).unwrap();
+        // 10:00 in Berlin, before and after the clocks went forward; dragged to 11:00.
+        let dropped = utc(3, 30, 9);
+        let berlin = Some("W. Europe Standard Time");
+        let sunday_before = (utc(3, 28, 9), utc(3, 28, 10));
+        assert_eq!(
+            series_times(berlin, sunday_before, dropped),
+            (utc(3, 28, 10), utc(3, 28, 11))
+        );
+        let monday_after = (utc(3, 30, 8), utc(3, 30, 9));
+        assert_eq!(series_times(berlin, monday_after, dropped).0, dropped);
+    }
+
+    #[gpui_kit::test]
+    fn a_second_move_of_a_series_waits_for_the_first(cx: &mut TestAppContext) {
+        let (monday, next_week) = (own_occurrence("monday", 14), own_occurrence("later", 21));
+        let (_app, calendar) = loaded(&[monday.clone()], Mode::default(), cx);
+        calendar.update(cx, |state, cx| {
+            let to = monday.start + chrono::Duration::hours(1);
+            state.move_calendar_event(&monday, to, true, cx);
+            state.calendar_week.events = vec![next_week.clone()];
+            assert!(!state.can_move_event(&next_week));
+        });
+        cx.run_until_parked();
+        calendar.read_with(cx, |state, _| assert!(state.can_move_event(&next_week)));
     }
 
     #[gpui_kit::test]

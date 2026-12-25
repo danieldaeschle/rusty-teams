@@ -784,13 +784,14 @@ pub fn series_move_body(master: &Value, from: DateTime<Utc>, to: DateTime<Utc>) 
     if read.end <= read.start || to.date() != from.with_timezone(&zone).date_naive() {
         return None;
     }
-    let new = read
-        .start
-        .with_timezone(&zone)
-        .date_naive()
-        .and_time(to.time());
+    // On the clock, not elapsed: the master itself can cross a clock change.
+    let (start, end) = (
+        read.start.with_timezone(&zone).naive_local(),
+        read.end.with_timezone(&zone).naive_local(),
+    );
+    let new = start.date().and_time(to.time());
     let time = |local: NaiveDateTime| json!({"dateTime": local.format(GRAPH_TIME_FORMAT).to_string(), "timeZone": name});
-    Some(json!({"start": time(new), "end": time(new + (read.end - read.start))}))
+    Some(json!({"start": time(new), "end": time(new + (end - start))}))
 }
 
 pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
@@ -1586,6 +1587,15 @@ mod tests {
             })
         );
         assert_eq!(series_move_body(&master, at(16, 14), at(16, 23)), None);
+        // 01:30 to 03:30 on the night the clocks go forward: one hour passes, the meeting takes two.
+        let master = json!({
+            "originalStartTimeZone": "W. Europe Standard Time",
+            "start": {"dateTime": "2026-03-29T00:30:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-03-29T01:30:00.0000000", "timeZone": "UTC"},
+        });
+        let moved = series_move_body(&master, at(16, 1), at(16, 3)).unwrap();
+        assert_eq!(moved["start"]["dateTime"], "2026-03-29T04:00:00");
+        assert_eq!(moved["end"]["dateTime"], "2026-03-29T06:00:00");
     }
 
     #[test]

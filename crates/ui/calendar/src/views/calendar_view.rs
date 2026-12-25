@@ -534,7 +534,7 @@ impl CalendarView {
         let Some(start) = drag.new_start() else {
             return;
         };
-        if drag.event.series || drag.event.series_master_id.is_some() {
+        if is_occurrence(&drag.event) || invites_others(&drag.event) {
             ask_what_to_move(self.calendar.clone(), drag.event, start, window, cx);
         } else {
             self.calendar.update(cx, |state, cx| {
@@ -1539,7 +1539,29 @@ fn record_column(
     .size_full()
 }
 
-/// An occurrence of a series moves alone or, when it stays on its day, with the whole series.
+fn moved_to(event: &CalendarEvent, start: DateTime<Utc>) -> String {
+    let local = |moment: DateTime<Utc>| moment.with_timezone(&Local);
+    let (from, to) = (local(start), local(start + (event.end - event.start)));
+    format!(
+        "{}, {} - {}",
+        format::weekday_date_label(from.date_naive()),
+        format::clock_label(&from),
+        format::clock_label(&to)
+    )
+}
+
+fn is_occurrence(event: &CalendarEvent) -> bool {
+    event.series || event.series_master_id.is_some()
+}
+
+/// Outlook tells everybody who is invited about the new time. The Teams calendar lists a meeting
+/// without its people, so any online meeting counts.
+fn invites_others(event: &CalendarEvent) -> bool {
+    event.online || !event.attendees.is_empty() || event.response_counts.is_some()
+}
+
+/// A slip of the mouse must not tell others about a new time. An occurrence of a series moves alone
+/// or, when it stays on its day, with the whole series.
 fn ask_what_to_move(
     calendar: Entity<CalendarState>,
     event: CalendarEvent,
@@ -1564,14 +1586,15 @@ fn ask_what_to_move(
             .on_click(|_, window, cx| window.close_dialog(cx));
         let series = can_move_series(&event, start)
             .then(|| choice("calendar-move-series", "calendar.peek.entire_series", true));
-        let occurrence = choice(
-            "calendar-move-occurrence",
-            "calendar.peek.this_occurrence",
-            false,
-        )
-        .primary();
+        let label = if is_occurrence(&event) {
+            "calendar.peek.this_occurrence"
+        } else {
+            "calls.meeting.send_update"
+        };
+        let occurrence = choice("calendar-move-occurrence", label, false).primary();
         alert
             .title(event_title(&event))
+            .description(moved_to(&event, start))
             .footer(
                 DialogFooter::new()
                     .child(cancel)
