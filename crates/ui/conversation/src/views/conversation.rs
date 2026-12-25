@@ -1362,6 +1362,7 @@ impl ConversationView {
             | AppEvent::MeetingChime
             | AppEvent::CallTone(_)
             | AppEvent::SoundSettings
+            | AppEvent::RailOrder
             | AppEvent::FollowedStatus { .. }
             | AppEvent::OrgMessage(_)
             | AppEvent::Spellcheck

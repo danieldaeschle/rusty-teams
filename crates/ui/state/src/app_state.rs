@@ -180,6 +180,7 @@ pub enum AppEvent {
     CallTone(chatsvc::sounds::CallTone),
     SoundSettings,
     ChatSettings,
+    RailOrder,
     FollowedStatus {
         user_id: String,
         text: String,
@@ -605,6 +606,35 @@ impl AppState {
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppEvent::Refresh);
         cx.notify();
+    }
+
+    pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
+        if self.orgs.active_guest().is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let read = crate::runtime::spawn(async move { engine.refresh_app_bar_order().await });
+        cx.spawn(async move |this, cx| {
+            let changed = match read.await {
+                Ok(Ok(Some(_))) => true,
+                Ok(Ok(None)) => false,
+                Ok(Err(error)) => {
+                    log::warn!("app bar order not read: {error}");
+                    return;
+                }
+                Err(_) => return,
+            };
+            if changed {
+                this.update(cx, |_, cx| {
+                    cx.emit(AppEvent::RailOrder);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
@@ -3094,6 +3124,7 @@ impl AppState {
                 self.refresh_copilot_licence(cx);
                 self.refresh_sound_settings(cx);
                 self.refresh_chat_settings(cx);
+                self.refresh_app_bar_order(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();
