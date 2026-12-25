@@ -1736,9 +1736,22 @@ shortcuts:
   group:
     general: "일반"
     navigation: "탐색"
+    calendar: 일정
     composer: "메시지 및 작성 상자"
     calls: "통화"
   label:
+    create_a_new_event: "새 일정 만들기"
+    go_to_next_time_period: "다음 기간으로 이동"
+    go_to_previous_time_period: "이전 기간으로 이동"
+    go_to_the_next_month: "다음 달로 이동"
+    go_to_the_next_week: "다음 주로 이동"
+    go_to_the_previous_month: "이전 달로 이동"
+    go_to_the_previous_week: "이전 주로 이동"
+    go_to_today: "오늘로 이동"
+    open_day_view: "일 보기 열기"
+    open_month_view: "월 보기 열기"
+    open_week_view: "주 보기 열기"
+    open_work_week_view: "작업 주 보기 열기"
     accept_audio_call: "오디오 통화 수락"
     accept_video_call: "화상 통화 수락"
     bold: "굵게"

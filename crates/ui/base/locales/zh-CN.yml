@@ -1736,9 +1736,22 @@ shortcuts:
   group:
     general: 常规
     navigation: 导航
+    calendar: 日历
     composer: 消息和撰写框
     calls: 通话
   label:
+    create_a_new_event: "新建事件"
+    go_to_next_time_period: "转到下一个时间段"
+    go_to_previous_time_period: "转到上一个时间段"
+    go_to_the_next_month: "转到下个月"
+    go_to_the_next_week: "转到下一周"
+    go_to_the_previous_month: "转到上个月"
+    go_to_the_previous_week: "转到上一周"
+    go_to_today: "转到今天"
+    open_day_view: "打开日视图"
+    open_month_view: "打开月视图"
+    open_week_view: "打开周视图"
+    open_work_week_view: "打开工作周视图"
     accept_audio_call: "接听音频来电"
     accept_video_call: "接听视频来电"
     bold: "粗体"

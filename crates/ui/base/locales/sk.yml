@@ -1736,9 +1736,22 @@ shortcuts:
   group:
     general: Všeobecné
     navigation: Navigácia
+    calendar: Kalendár
     composer: Správy a editor
     calls: Hovory
   label:
+    create_a_new_event: "Vytvoriť novú udalosť"
+    go_to_next_time_period: "Prejsť na ďalšie obdobie"
+    go_to_previous_time_period: "Prejsť na predchádzajúce obdobie"
+    go_to_the_next_month: "Prejsť na ďalší mesiac"
+    go_to_the_next_week: "Prejsť na ďalší týždeň"
+    go_to_the_previous_month: "Prejsť na predchádzajúci mesiac"
+    go_to_the_previous_week: "Prejsť na predchádzajúci týždeň"
+    go_to_today: "Prejsť na dnešok"
+    open_day_view: "Otvoriť zobrazenie dňa"
+    open_month_view: "Otvoriť zobrazenie mesiaca"
+    open_week_view: "Otvoriť zobrazenie týždňa"
+    open_work_week_view: "Otvoriť zobrazenie pracovného týždňa"
     accept_audio_call: "Prijať hlasový hovor"
     accept_video_call: "Prijať videohovor"
     bold: "Tučné"

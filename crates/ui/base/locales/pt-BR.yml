@@ -1736,9 +1736,22 @@ shortcuts:
   group:
     general: Geral
     navigation: Navegação
+    calendar: Calendário
     composer: Mensagens e composição
     calls: Chamadas
   label:
+    create_a_new_event: "Criar um novo evento"
+    go_to_next_time_period: "Ir para o próximo período"
+    go_to_previous_time_period: "Ir para o período anterior"
+    go_to_the_next_month: "Ir para o próximo mês"
+    go_to_the_next_week: "Ir para a próxima semana"
+    go_to_the_previous_month: "Ir para o mês anterior"
+    go_to_the_previous_week: "Ir para a semana anterior"
+    go_to_today: "Ir para hoje"
+    open_day_view: "Abrir visualização de Dia"
+    open_month_view: "Abrir visualização de Mês"
+    open_week_view: "Abrir visualização de Semana"
+    open_work_week_view: "Abrir visualização de Semana útil"
     accept_audio_call: "Aceitar chamada de áudio"
     accept_video_call: "Aceitar chamada com vídeo"
     bold: "Negrito"

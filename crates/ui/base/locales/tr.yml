@@ -1736,9 +1736,22 @@ shortcuts:
   group:
     general: Genel
     navigation: Gezinme
+    calendar: Takvim
     composer: İletiler ve yazma kutusu
     calls: Aramalar
   label:
+    create_a_new_event: "Yeni etkinlik oluştur"
+    go_to_next_time_period: "Sonraki zaman dilimine git"
+    go_to_previous_time_period: "Önceki zaman dilimine git"
+    go_to_the_next_month: "Sonraki aya git"
+    go_to_the_next_week: "Sonraki haftaya git"
+    go_to_the_previous_month: "Önceki aya git"
+    go_to_the_previous_week: "Önceki haftaya git"
+    go_to_today: "Bugüne git"
+    open_day_view: "Gün görünümünü aç"
+    open_month_view: "Ay görünümünü aç"
+    open_week_view: "Hafta görünümünü aç"
+    open_work_week_view: "Çalışma haftası görünümünü aç"
     accept_audio_call: Sesli aramayı kabul et
     accept_video_call: Görüntülü aramayı kabul et
     bold: Kalın

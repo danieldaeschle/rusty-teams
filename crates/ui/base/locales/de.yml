@@ -1736,9 +1736,22 @@ shortcuts:
   group:
     general: Allgemein
     navigation: Navigation
+    calendar: Kalender
     composer: Nachrichten und Editor
     calls: Anrufe
   label:
+    create_a_new_event: "Neues Ereignis erstellen"
+    go_to_next_time_period: "Zum nächsten Zeitraum wechseln"
+    go_to_previous_time_period: "Zum vorherigen Zeitraum wechseln"
+    go_to_the_next_month: "Zum nächsten Monat wechseln"
+    go_to_the_next_week: "Zur nächsten Woche wechseln"
+    go_to_the_previous_month: "Zum vorherigen Monat wechseln"
+    go_to_the_previous_week: "Zur vorherigen Woche wechseln"
+    go_to_today: "Zu Heute wechseln"
+    open_day_view: "Tagesansicht öffnen"
+    open_month_view: "Monatsansicht öffnen"
+    open_week_view: "Wochenansicht öffnen"
+    open_work_week_view: "Arbeitswochenansicht öffnen"
     accept_audio_call: "Audioanruf annehmen"
     accept_video_call: "Videoanruf annehmen"
     bold: "Fett"
