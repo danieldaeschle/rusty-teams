@@ -428,15 +428,28 @@ impl MeetingTimerWatcher {
             None => find_key(body, TIMER_STATE_KEY)?,
         };
         let sequence = timer_entry["sequenceNumber"].as_u64().unwrap_or_default();
-        if self.current.is_some() && sequence < self.sequence_number {
+        let below_own_change = self.current.is_some() && sequence < self.sequence_number;
+        if below_own_change && sequence <= self.confirmed_sequence {
             return None;
         }
         let parsed = parse_timer_entry(timer_entry, sequence)?;
-        self.sequence_number = sequence;
         self.confirmed_sequence = sequence;
         self.confirmed = Some(parsed.clone());
-        self.pending
-            .retain(|change| change.state.sequence_number > sequence);
+        if below_own_change {
+            // Somebody else's change, while newer ones of this user are on their way: it shows
+            // once those are refused, or now when they were taken back.
+            if self
+                .pending
+                .iter()
+                .any(|change| !change.taken_back && change.state.sequence_number > sequence)
+            {
+                return None;
+            }
+        } else {
+            self.sequence_number = sequence;
+            self.pending
+                .retain(|change| change.state.sequence_number > sequence);
+        }
         let previous = self.current.replace(parsed.clone());
         let changed = match previous {
             Some(ref old) => old != &parsed,
@@ -874,6 +887,56 @@ mod tests {
                 assert!(cancelled(&watcher), "{operation} brought the timer back");
             }
             assert_eq!(watcher.next_sequence(), 5);
+        }
+    }
+
+    #[test]
+    fn a_change_of_somebody_else_is_kept_while_own_changes_are_on_their_way() {
+        let now = 1_000_000i64;
+        let refused = |operation: &str| {
+            json!({
+                "operationId": operation,
+                "updateMeetingStatesResponse": [
+                    {"meetingStateName": "timer", "transactionEnd": {"code": 409}}
+                ]
+            })
+        };
+        let start = |sequence, duration_ms| {
+            apply_action(
+                None,
+                MeetingTimerAction::Start { duration_ms },
+                sequence,
+                now,
+            )
+            .unwrap()
+        };
+        let from_server = |state: &MeetingTimerState| {
+            json!({"meetingStates": {"timer": {
+                "value": {"data": state.wire_data_json()},
+                "sequenceNumber": state.sequence_number,
+            }}})
+        };
+        let duration =
+            |watcher: &MeetingTimerWatcher| watcher.current().unwrap().original_duration_ms;
+        for arrives_after_first_refusal in [false, true] {
+            let mut watcher = MeetingTimerWatcher::default();
+            watcher.apply(&from_server(&start(1, 60_000)));
+            watcher.record_local("own-2".to_owned(), start(2, 120_000));
+            watcher.record_local("own-3".to_owned(), start(3, 180_000));
+            let theirs = from_server(&start(2, 240_000));
+            if arrives_after_first_refusal {
+                watcher.handle_status_response(&refused("own-2"));
+                assert_eq!(duration(&watcher), 60_000);
+                assert!(watcher.apply(&theirs).is_some());
+            } else {
+                assert_eq!(watcher.apply(&theirs), None);
+                assert_eq!(duration(&watcher), 180_000);
+                watcher.handle_status_response(&refused("own-2"));
+            }
+            assert_eq!(duration(&watcher), 240_000);
+            watcher.handle_status_response(&refused("own-3"));
+            assert_eq!(duration(&watcher), 240_000);
+            assert_eq!(watcher.next_sequence(), 3);
         }
     }
 
