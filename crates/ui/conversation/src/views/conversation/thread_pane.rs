@@ -17,7 +17,6 @@ pub(super) const PANE_HEADER_DIVIDER: &str = "shell/islands/main/thread-pane/hea
 pub const THREAD_PANE_HANDLE_TAG: &str = "shell/islands/main/thread-pane/handle";
 pub const THREAD_PANE_WIDTH: f32 = 360.;
 pub const THREAD_PANE_MIN_WIDTH: f32 = 280.;
-pub const THREAD_PANE_MAX_WIDTH: f32 = 640.;
 /// Narrower than the pane plus this, the pane covers the posts instead of squeezing them.
 const MIN_TIMELINE_WIDTH: f32 = 360.;
 /// The grip on the pane's left edge, wider than the line it draws.
@@ -27,12 +26,11 @@ const META_THREAD_PANE_WIDTH: &str = "ui.thread_pane_width";
 /// A drag of the pane's left edge in progress.
 pub(super) struct PaneResize;
 
-/// The width the pane may have when the posts and the pane share `row_width`.
+/// The width the pane may have when the posts and the pane share `row_width`: all of it but
+/// the room the posts keep. There is no other limit, so a big window gives a wide pane.
 pub(super) fn fit_pane_width(wanted: f32, row_width: f32) -> f32 {
-    let widest = THREAD_PANE_MAX_WIDTH.min(row_width - MIN_TIMELINE_WIDTH);
-    wanted
-        .round()
-        .clamp(THREAD_PANE_MIN_WIDTH, widest.max(THREAD_PANE_MIN_WIDTH))
+    let widest = (row_width - MIN_TIMELINE_WIDTH).max(THREAD_PANE_MIN_WIDTH);
+    wanted.round().clamp(THREAD_PANE_MIN_WIDTH, widest)
 }
 
 /// The width the user chose last time, or the default.
@@ -43,9 +41,7 @@ pub(super) fn stored_pane_width(store: &store::Store) -> f32 {
         .flatten()
         .and_then(|value| value.parse::<f32>().ok())
         .filter(|width| width.is_finite())
-        .map_or(THREAD_PANE_WIDTH, |width| {
-            width.clamp(THREAD_PANE_MIN_WIDTH, THREAD_PANE_MAX_WIDTH)
-        })
+        .map_or(THREAD_PANE_WIDTH, |width| width.max(THREAD_PANE_MIN_WIDTH))
 }
 const HEADER_HEIGHT: f32 = 48.;
 const HEADER_PADDING: f32 = 16.;
@@ -440,9 +436,18 @@ mod tests {
 
     #[test]
     fn the_pane_width_keeps_to_its_limits_and_leaves_the_posts_room() {
-        use super::{THREAD_PANE_MAX_WIDTH, THREAD_PANE_MIN_WIDTH, fit_pane_width};
+        use super::{THREAD_PANE_MIN_WIDTH, fit_pane_width};
         assert_eq!(fit_pane_width(450.4, 1000.), 450.);
-        assert_eq!(fit_pane_width(900., 1400.), THREAD_PANE_MAX_WIDTH);
+        assert_eq!(
+            fit_pane_width(900., 1400.),
+            900.,
+            "a big window allows a wide pane"
+        );
+        assert_eq!(
+            fit_pane_width(2000., 1400.),
+            1040.,
+            "up to what the posts leave"
+        );
         assert_eq!(fit_pane_width(900., 800.), 440., "the posts keep 360");
         assert_eq!(fit_pane_width(10., 1000.), THREAD_PANE_MIN_WIDTH);
         assert_eq!(

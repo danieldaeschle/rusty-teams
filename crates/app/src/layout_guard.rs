@@ -6680,10 +6680,7 @@ pub(crate) mod frames {
         // The posts keep their room, and the pane its minimum.
         drag(&mut visual, -2000.);
         let widest = width(&mut visual);
-        assert!(
-            (widest - 640_f32.min(main - 360.)).abs() <= 1.5,
-            "widest {widest}"
-        );
+        assert!((widest - (main - 360.)).abs() <= 1.5, "widest {widest}");
         drag(&mut visual, 2000.);
         assert!((width(&mut visual) - 280.).abs() <= 1.5);
         let main_after = visual.debug_bounds(MAIN).expect("main island");
