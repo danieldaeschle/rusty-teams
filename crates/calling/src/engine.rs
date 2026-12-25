@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chatsvc::sounds::RingtoneCallType;
 use chatsvc::{
     CallbackReplier, Confirmed, InstanceNames, Liveness, Realtime, RealtimeConfig, RealtimeEvent,
     StatusEvent, TrouterCallback, TrouterEndpoint,
@@ -159,6 +160,7 @@ pub struct IncomingRing {
     pub video: bool,
     pub is_group: bool,
     pub subject: Option<String>,
+    pub call_type: RingtoneCallType,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -927,6 +929,7 @@ async fn ring_task(
         video: notification.video,
         is_group: notification.is_multi_party,
         subject: notification.subject.clone(),
+        call_type: notification.call_type,
     }));
     ring_wait_loop(
         engine,
@@ -1239,6 +1242,7 @@ mod tests {
             thread_id: None,
             message_id: None,
             video: false,
+            call_type: RingtoneCallType::Regular,
         }
     }
 
