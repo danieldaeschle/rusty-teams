@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
@@ -65,6 +65,7 @@ use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
 use app_desktop::{notify::wake, notify::wake::Waker};
+use chatsvc::sounds::RingtoneCallType;
 
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
@@ -165,7 +166,7 @@ pub struct NotificationCenter {
     opening: HashSet<u64>,
     call_windows: HashMap<CallToast, OpenWindow>,
     call_opening: HashSet<CallToast>,
-    ring_tone: Option<SoundHandle>,
+    ring_tone: Option<(RingtoneCallType, SoundHandle)>,
     ringback: Option<SoundHandle>,
     reconnecting: Option<SoundHandle>,
     preview: Option<SoundHandle>,
@@ -667,11 +668,16 @@ impl NotificationCenter {
         let chosen = [
             sounds.notification_sound_type.file_name(),
             sounds.urgent_sound_type.file_name(),
-            sounds.ringtones.regular.file_name(),
             Ringtone::Beep.file_name(),
         ];
+        let ringtones: BTreeSet<&'static str> = RingtoneCallType::ALL
+            .into_iter()
+            .map(|call_type| sounds.ringtones.get(call_type).file_name())
+            .collect();
+        let ringtones: Vec<&'static str> = ringtones.into_iter().collect();
         let call_tones = CallTone::ALL.map(CallTone::file_name);
         sound_cache::prefetch(&chosen, cx);
+        sound_cache::prefetch(&ringtones, cx);
         sound_cache::prefetch(&call_tones, cx);
     }
 
@@ -1788,22 +1794,20 @@ impl NotificationCenter {
             self.ring_tone = None;
             return;
         }
-        if self.ring_tone.is_some() {
-            return;
-        }
-        let environment = self.environment("", cx);
-        let native_call = self.calls.read(cx).call.is_some();
         let call_type = (self.home.read(cx).rings.ringing().next())
             .map(|entry| entry.ring.call_type)
             .unwrap_or_default();
+        if (self.ring_tone.as_ref()).is_some_and(|(playing, _)| *playing == call_type) {
+            return;
+        }
+        self.ring_tone = None;
+        let environment = self.environment("", cx);
+        let native_call = self.calls.read(cx).call.is_some();
         let ringtone = ringtone_for(&self.settings, call_type, native_call, environment.busy());
         if let Some(ringtone) = ringtone {
             let second_ringer = load_second_ringer(&self.home.read(cx).store);
-            self.ring_tone = Some(sound_cache::start_ring(
-                ringtone.file_name(),
-                second_ringer,
-                cx,
-            ));
+            let sound = sound_cache::start_ring(ringtone.file_name(), second_ringer, cx);
+            self.ring_tone = Some((call_type, sound));
         }
     }
 
