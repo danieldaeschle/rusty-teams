@@ -17,7 +17,7 @@ const STORAGE_LOCATION: &str = "Recordings";
 const VIDEO_MODE: &str = "Normal";
 const AUDIO_ONLY_MODE: &str = "AudioOnly";
 const FILE_SUFFIX: &str = "Meeting Recording";
-const CONSENT_STATE: &str = "consentToRecording";
+pub(crate) const CONSENT_STATE: &str = "consentToRecording";
 const DENY_STATE: &str = "denyConsentToRecording";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,6 +38,8 @@ pub struct RecordingStatus {
     active: bool,
     transcribing: bool,
     consent_required: bool,
+    consent_given: bool,
+    consent_in_roster: bool,
     sequence: u64,
     transcription_sequence: u64,
 }
@@ -53,6 +55,20 @@ impl RecordingStatus {
 
     pub fn consent_required(&self) -> bool {
         self.consent_required
+    }
+
+    /// Covers the running recording until the roster shows the consent.
+    pub fn give_consent(&mut self) {
+        self.consent_given = true;
+        self.consent_required = false;
+    }
+
+    /// The roster decides about later recordings, as in Teams.
+    pub fn follow_roster_consent(&mut self, consented: bool) {
+        self.consent_in_roster = consented;
+        if consented {
+            self.consent_required = false;
+        }
     }
 
     fn newer_state(body: &Value, key: &str, last_sequence: &mut u64) -> Option<bool> {
@@ -82,12 +98,15 @@ impl RecordingStatus {
             self.transcribing = current;
             change.transcription = Some(current);
         }
-        if let Some(required) = find_key(body, CONSENT_DETAILS)
+        if let Some(asked) = find_key(body, CONSENT_DETAILS)
             .and_then(|details| details["consentActivelyRequired"].as_bool())
-            && required != self.consent_required
         {
-            self.consent_required = required;
-            change.consent_required = Some(required);
+            self.consent_given &= asked;
+            let required = asked && !self.consent_given && !self.consent_in_roster;
+            if required != self.consent_required {
+                self.consent_required = required;
+                change.consent_required = Some(required);
+            }
         }
         change
     }
@@ -333,6 +352,29 @@ mod tests {
         assert!(status.consent_required());
         assert!(status.apply(&consent(true)).is_empty());
         assert_eq!(status.apply(&consent(false)).consent_required, Some(false));
+    }
+
+    #[test]
+    fn a_second_recording_does_not_ask_again_after_the_consent() {
+        let mut status = RecordingStatus::default();
+        assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+        status.give_consent();
+        assert!(!status.consent_required());
+        assert!(status.apply(&consent(true)).is_empty());
+        status.follow_roster_consent(true);
+        assert!(status.apply(&consent(false)).is_empty());
+        assert!(status.apply(&consent(true)).is_empty());
+    }
+
+    #[test]
+    fn a_consent_that_teams_dropped_is_asked_for_again() {
+        let mut status = RecordingStatus::default();
+        status.apply(&consent(true));
+        status.give_consent();
+        status.follow_roster_consent(true);
+        status.follow_roster_consent(false);
+        assert!(status.apply(&consent(false)).is_empty());
+        assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
     }
 
     #[test]

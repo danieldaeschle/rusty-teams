@@ -1580,6 +1580,7 @@ pub(super) async fn on_command(
             {
                 Ok(_) => {
                     s.consent_pending = false;
+                    s.recording_status.give_consent();
                     control.send(CallUpdate::ConsentRequired(false));
                 }
                 Err(error) => {
