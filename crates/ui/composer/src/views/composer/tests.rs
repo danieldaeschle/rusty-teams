@@ -705,6 +705,20 @@ mod keys {
                 .collect();
             assert_eq!(targets, expected, "{answer}");
         }
+
+        // Emptied while the answer was on its way.
+        load(&mut typist, &draft);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_answer("@Bo, please check.", cx);
+                composer
+                    .input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                composer.replace_with_rewrite(window, cx);
+            })
+        });
+        assert_eq!(typist.outgoing().mentions.len(), 1);
     }
 
     #[gpui_kit::test]

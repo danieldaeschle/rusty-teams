@@ -69,6 +69,8 @@ impl RewritePanel {
 
 struct RewriteResult {
     action: ComposeAction,
+    /// Of the text that was sent: the message box can change before the answer is used.
+    mentions: Vec<MentionInput>,
     answer: RewriteAnswer,
 }
 
@@ -190,6 +192,7 @@ impl Composer {
         if let Some(refusal) = refusal {
             self.rewrite.result = Some(RewriteResult {
                 action,
+                mentions: Vec::new(),
                 answer: RewriteAnswer::Failed(refusal),
             });
             cx.notify();
@@ -197,6 +200,7 @@ impl Composer {
         }
         self.rewrite.result = Some(RewriteResult {
             action: action.clone(),
+            mentions: self.compose(cx).mentions,
             answer: RewriteAnswer::Waiting,
         });
         cx.notify();
@@ -271,14 +275,16 @@ impl Composer {
         .detach();
     }
 
-    fn replace_with_rewrite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(RewriteAnswer::Ready(draft)) =
-            self.rewrite.result.as_ref().map(|result| &result.answer)
+    pub(super) fn replace_with_rewrite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(RewriteResult {
+            answer: RewriteAnswer::Ready(draft),
+            mentions,
+            ..
+        }) = self.rewrite.result.take()
         else {
             return;
         };
-        let draft = draft.clone();
-        let mentions = mentions_in(&draft, self.compose(cx).mentions);
+        let mentions = mentions_in(&draft, mentions);
         self.close_rewrite();
         self.mention_inputs.clear();
         let content = self.with_mention_tokens(
@@ -696,16 +702,22 @@ fn demo_rewrite(text: &str) -> String {
 
 #[cfg(test)]
 impl Composer {
+    /// The answer to the text now in the box.
+    pub(super) fn set_answer(&mut self, answer: &str, cx: &mut Context<Self>) {
+        self.rewrite.result = Some(RewriteResult {
+            action: ComposeAction::Rewrite,
+            mentions: self.compose(cx).mentions,
+            answer: RewriteAnswer::Ready(Draft::from_markdown(answer)),
+        });
+    }
+
     pub(super) fn replace_with_answer(
         &mut self,
         answer: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.rewrite.result = Some(RewriteResult {
-            action: ComposeAction::Rewrite,
-            answer: RewriteAnswer::Ready(Draft::from_markdown(answer)),
-        });
+        self.set_answer(answer, cx);
         self.replace_with_rewrite(window, cx);
     }
 }
