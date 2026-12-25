@@ -176,6 +176,7 @@ settings:
     out_of_office: "خارج المكتب"
     people: "الأشخاص"
     ringtones: "نغمات الرنين"
+    captions: "التسميات التوضيحية والنصوص"
     server: "الخادم"
     teams_and_channels: "الفِرق والقنوات"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: هذا ليس متصفحًا مدعومًا مبنيًا على Chromium أو Firefox.
     sign_in_browser_path_save_failed: تعذّر حفظ اختيار المتصفح.
     sign_in_browser_restart_failed: تعذّرت إعادة تشغيل التطبيق لاستخدام المتصفح الجديد.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent مخصّص اختياري لمتصفح الجلسة. اتركه فارغاً لاستخدام الافتراضي. يؤدي تغييره إلى إعادة تشغيل التطبيق."
+    sign_in_user_agent_placeholder: "الافتراضي (تلقائي)"
+    sign_in_user_agent_save: "حفظ"
+    sign_in_user_agent_reset: "إعادة تعيين"
+    sign_in_user_agent_invalid: "يمكن أن يحتوي User-Agent على أحرف ASCII قابلة للطباعة فقط."
+    sign_in_user_agent_too_long: "يجب ألا يتجاوز طول User-Agent 512 حرفاً."
+    sign_in_user_agent_save_failed: "تعذّر حفظ User-Agent."
+    sign_in_user_agent_restart_failed: "تعذّرت إعادة تشغيل التطبيق لاستخدام User-Agent الجديد."
     external_browser: افتح الروابط وتسجيل الدخول لجوجل بـ
     external_browser_detail: لا يغيّر متصفح جلسة Teams.
     external_browser_system: الافتراضي للنظام
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "أبلغ الناس عندما ترى رسائلهم واعرف متى يرون رسائلك. أغلق وأعد فتح أي نوافذ دردشة لتطبيق الإعداد في تلك الدردشات."
   calls:
     ringtones: نغمات الرنين
+    identify_me_in_captions: "تحديد هويتي تلقائيًا في التسميات التوضيحية المباشرة والنصوص"
+    identify_me_in_captions_detail: "يظهر اسمك بجانب ما تقوله في التسميات التوضيحية المباشرة والنصوص. أوقف التشغيل لإخفاء اسمك في Teams."
+    identify_me_loading: "جارٍ التحميل من حساب Teams الخاص بك..."
+    identify_me_unavailable: "تعذّر قراءة هذا الإعداد من حساب Teams الخاص بك."
   about:
     build: "الإصدار"
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: اسأل دائمًا قبل الإنهاء
   hang_up_and_quit: إنهاء المكالمة وإنهاء التطبيق
 tray:
+  up_next: "التالي"
+  now: "الآن"
   back_to_meeting: العودة إلى الاجتماع
   open: فتح
   quit: إنهاء
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: تعذّر بدء مكالمة الاختبار
     captions_join_failed: تعذّر انضمام خدمة التسميات التوضيحية
     caption_language_failed: تعذّر تغيير اللغة المنطوقة
+    caption_attribution_save_failed: "تعذّر تحديث تحديد هوية المتحدث في التسميات التوضيحية"
     camera_start: "تعذّر بدء الكاميرا: %{detail}"
     camera_restart: "تعذّر إعادة تشغيل الكاميرا: %{detail}"
     sharing_start: "تعذّر بدء المشاركة: %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "تعذّرت إضافة %{room} إلى الاجتماع"
     spotlight_failed: "تعذّر إبراز هذا الشخص"
     stop_spotlight_failed: تعذّر إيقاف الإبراز
+    meeting_timer_failed: "تعذّر تحديث مؤقت الاجتماع"
     no_chat: "لا توجد محادثة مع هذا الشخص بعد"
     bad_meeting_id: "أدخل معرّف الاجتماع من الدعوة."
     consult_hung_up: "%{name} أغلق المكالمة"
@@ -1151,6 +1169,16 @@ calls:
     record: "تسجيل تلقائي"
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
+  timer:
+    menu_item: "المؤقت"
+    start: "بدء"
+    pause: "إيقاف مؤقت"
+    resume: "استئناف"
+    reset: "إعادة تعيين"
+    cancel: "إلغاء المؤقت"
+    add_1_min: "+1 د"
+    add_5_min: "+5 د"
+    add_10_min: "+10 د"
   organizer:
     admit_all: "السماح للجميع"
     allow_camera: "السماح بالكاميرا"
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: "إظهار النص"
     size: "الحجم"
     spoken_language: "اللغة المنطوقة"
+    speaker_name: "اسم المتحدث"
     stop_detail: "يتم حفظ الملف في OneDrive الخاص بالمنظم ويصل الرابط في محادثة الاجتماع."
   stage:
     bring_back: "إعادة"
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  bulk_retry_session: "تغيرت جلسة التنزيل. حدد الملف في المكتبة مرة أخرى."
+  bulk_download: "تنزيل (%{count})"
+  bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."
+  bulk_unavailable: "يتعذر تنزيل الملفات المحددة بأمان."
+  bulk_download_hint: "احفظ الملفات المحددة دون استبدال الملفات الموجودة. يتم تخطي التنزيلات المحفوظة أو الجارية."
+  bulk_destination: "اختر مجلد الوجهة"
+  bulk_queued: "تمت إضافة %{count} من %{total} ملفات محددة إلى قائمة الانتظار."
+  sort: "فرز"
+  sort_type: "النوع"
+  filter_folder: "تصفية هذا المجلد"
+  filter_loaded: "تصفية العناصر المشتركة المحملة"
+  refresh: "تحديث المجلد"
+  sort_ascending: "تصاعدي"
+  sort_descending: "تنازلي"
+  change_running: "تغيير آخر قيد التنفيذ، حاول مرة أخرى بعد لحظات"
+  rename: "إعادة تسمية"
+  delete_title: "هل تريد حذف \"%{name}\"؟"
+  delete_body: "سينتقل العنصر وكل محتويات المجلد إلى سلة المحذوفات."
+  change_failed: "تعذر إكمال التغيير في المكتبة."
+  change_unconfirmed: "تعذر تأكيد تغيير المكتبة. تحقق من المجلد الأصلي ومن سلة المحذوفات عند الحذف قبل إعادة المحاولة."
+  rename_hint: "اضغط Enter لإعادة التسمية وEsc للإلغاء"
+  item_changed: "تغير العنصر أو لا يمكن تعديله بأمان. حدّث المجلد."
+  item_locked: "العنصر مقفل. أغلقه أو حاول مرة أخرى لاحقًا."
+  permission_denied: "ليس لديك إذن بتعديل هذا العنصر."
+  name_conflict: "الاسم مستخدم بالفعل أو يتعارض التغيير مع عملية أخرى."
   copy_links: "نسخ الروابط (%{count})"
   create_hint: "Enter للإنشاء، Esc للإلغاء"
   empty_library: "لا توجد ملفات بعد. ارفع أو اسحب الملفات هنا."

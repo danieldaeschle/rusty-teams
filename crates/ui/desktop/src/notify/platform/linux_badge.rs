@@ -8,23 +8,40 @@ use zbus::{Connection, fdo::DBusProxy, zvariant::Value};
 
 use app_base::linux_desktop::DESKTOP_ID;
 
-pub struct LauncherBadge(watch::Sender<usize>);
+mod quicklist;
+use quicklist::{Menu, Quicklist};
+
+pub struct LauncherBadge {
+    counts: watch::Sender<usize>,
+    meetings: watch::Sender<Menu>,
+}
 
 impl LauncherBadge {
     pub fn start(initial: usize) -> Self {
-        let (sender, receiver) = watch::channel(initial);
+        let (counts, receiver) = watch::channel(initial);
+        let (meetings, menus) = watch::channel(Menu::default());
         let id = std::env::var("FLATPAK_ID").ok().filter(|id| !id.is_empty());
         let uri = launcher_uri(id.as_deref(), store::account::process().name());
         app_base::runtime::handle().spawn(async move {
-            if let Err(error) = publish(&uri, receiver).await {
+            if let Err(error) = publish(&uri, receiver, menus).await {
                 log::debug!("launcher badge unavailable: {error}");
             }
         });
-        Self(sender)
+        Self { counts, meetings }
+    }
+
+    pub fn set_meetings(&self, menu: Menu) {
+        self.meetings.send_if_modified(|old| {
+            if *old == menu {
+                return false;
+            }
+            *old = menu;
+            true
+        });
     }
 
     pub fn set_count(&self, count: usize) {
-        self.0.send_if_modified(|previous| {
+        self.counts.send_if_modified(|previous| {
             if *previous == count {
                 return false;
             }
@@ -46,8 +63,15 @@ fn properties(count: usize) -> HashMap<&'static str, Value<'static>> {
     ])
 }
 
-async fn publish(uri: &str, mut counts: watch::Receiver<usize>) -> zbus::Result<()> {
+async fn publish(
+    uri: &str,
+    mut counts: watch::Receiver<usize>,
+    mut menus: watch::Receiver<Menu>,
+) -> zbus::Result<()> {
     let connection = Connection::session().await?;
+    // Ubuntu Dock looks up the menu on the sender of the badge signal.
+    let initial = menus.borrow_and_update().clone();
+    let menu = Quicklist::install(&connection, initial).await;
     let bus = DBusProxy::new(&connection).await?;
     // The dock can start after us or restart without the unread count changing.
     let mut owners = bus
@@ -56,17 +80,28 @@ async fn publish(uri: &str, mut counts: watch::Receiver<usize>) -> zbus::Result<
         .ok();
     loop {
         let count = *counts.borrow_and_update();
+        let mut update = properties(count);
+        if menu.is_some() {
+            update.insert("quicklist", Value::ObjectPath(quicklist::PATH));
+        }
         connection
             .emit_signal(
                 None::<()>,
                 "/com/canonical/Unity/LauncherEntry",
                 "com.canonical.Unity.LauncherEntry",
                 "Update",
-                &(uri, properties(count)),
+                &(uri, update),
             )
             .await?;
         tokio::select! {
             result = counts.changed() => if result.is_err() { break },
+            result = menus.changed() => {
+                if result.is_err() { break }
+                if let Some(menu) = &menu {
+                    let latest = menus.borrow_and_update().clone();
+                    Quicklist::replace(menu, latest).await;
+                }
+            },
             // Some session buses allow updates but restrict name monitoring.
             Some(_) = async { owners.as_mut()?.next().await } => {},
         }
@@ -97,7 +132,10 @@ mod tests {
     #[test]
     fn counts_above_nine_still_update_and_zero_hides_the_badge() {
         let (sender, mut receiver) = watch::channel(10);
-        let badge = LauncherBadge(sender);
+        let badge = LauncherBadge {
+            counts: sender,
+            meetings: watch::channel(Menu::default()).0,
+        };
         badge.set_count(10);
         assert!(!receiver.has_changed().unwrap());
         badge.set_count(11);

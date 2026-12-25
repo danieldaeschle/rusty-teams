@@ -875,6 +875,13 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
+        if self
+            .app
+            .update(cx, |state, cx| state.retry_bulk_download(&key, cx))
+            .is_some()
+        {
+            return;
+        }
         let current = self.app.read(cx).downloads.state(&key).cloned();
         match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
@@ -2583,14 +2590,20 @@ impl Render for ConversationView {
                             .child(panel)
                     })),
             )
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
+                    cx.stop_propagation();
+                } else if this.close_shared_search_on_escape(window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.draft_active {
+                // A marked filter can finish its IME cancellation and bubble
+                // Escape. Do not let it cancel an unrelated library edit.
+                if this.shared_search_has_focus(window, cx) {
+                    cx.stop_propagation();
+                } else if this.draft_active {
                     if this.draft.read(cx).has_focus(window, cx) {
                         this.draft.update(cx, |draft, cx| draft.escape(cx));
                     }
@@ -3604,6 +3617,9 @@ mod tests {
                 modified_by: Some("Mara Lindqvist".into()),
                 child_count: None,
                 download_url: None,
+                parent_item_id: None,
+                e_tag: None,
+                folder_color: None,
             }]);
         });
         let open = |cx: &mut TestAppContext, name: &str, message_key: &str| {

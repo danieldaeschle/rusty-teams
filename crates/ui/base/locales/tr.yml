@@ -176,6 +176,7 @@ settings:
     out_of_office: "OFİS DIŞINDA"
     people: KİŞİLER
     ringtones: ZİL SESLERİ
+    captions: "ALTYAZILAR VE DÖKÜMLER"
     server: SUNUCU
     teams_and_channels: EKİPLER VE KANALLAR
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Bu desteklenen bir Chromium veya Firefox tabanlı tarayıcı değil.
     sign_in_browser_path_save_failed: Tarayıcı seçimi kaydedilemedi.
     sign_in_browser_restart_failed: Yeni tarayıcıyı kullanmak için uygulama yeniden başlatılamadı.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Oturum tarayıcısı için isteğe bağlı özel User-Agent. Varsayılanı kullanmak için boş bırakın. Değiştirmek uygulamayı yeniden başlatır."
+    sign_in_user_agent_placeholder: "Varsayılan (otomatik)"
+    sign_in_user_agent_save: "Kaydet"
+    sign_in_user_agent_reset: "Sıfırla"
+    sign_in_user_agent_invalid: "User-Agent yalnızca yazdırılabilir ASCII karakterleri içerebilir."
+    sign_in_user_agent_too_long: "User-Agent en fazla 512 karakter olmalıdır."
+    sign_in_user_agent_save_failed: "User-Agent kaydedilemedi."
+    sign_in_user_agent_restart_failed: "Yeni User-Agent değerini kullanmak için uygulama yeniden başlatılamadı."
     external_browser: Bağlantıları ve Google oturum açmayı şununla aç
     external_browser_detail: Teams oturum tarayıcısını değiştirmez.
     external_browser_system: Sistem varsayılanı
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
   calls:
     ringtones: Zil sesleri
+    identify_me_in_captions: "Canlı altyazılarda ve dökümlerde beni otomatik olarak tanımla"
+    identify_me_in_captions_detail: "Canlı altyazılarda ve dökümlerde söylediklerinizin yanında adınız görünür. Teams genelinde adınızı gizlemek için kapatın."
+    identify_me_loading: "Teams hesabınızdan yükleniyor..."
+    identify_me_unavailable: "Bu ayar Teams hesabınızdan okunamadı."
   about:
     build: Derleme
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: Çıkmadan önce her zaman sor
   hang_up_and_quit: Aramayı bitir ve çık
 tray:
+  up_next: "Sıradaki"
+  now: "Şimdi"
   back_to_meeting: Toplantıya geri dön
   open: Aç
   quit: Çık
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: Test araması başlatılamadı
     captions_join_failed: Altyazı hizmeti katılamadı
     caption_language_failed: Konuşma dili değiştirilemedi
+    caption_attribution_save_failed: "Altyazılarda konuşmacı kimliği güncellenemedi"
     camera_start: "Kamera başlatılamadı: %{detail}"
     camera_restart: "Kamera yeniden başlatılamadı: %{detail}"
     sharing_start: "Paylaşım başlatılamadı: %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "%{room} toplantıya eklenemedi"
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
+    meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
     no_chat: Bu kişiyle henüz sohbet yok
     bad_meeting_id: Davetteki toplantı kimliğini girin.
     consult_hung_up: "%{name} aramayı kapattı"
@@ -1151,6 +1169,16 @@ calls:
     record: Otomatik kaydet
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
+  timer:
+    menu_item: "Zamanlayıcı"
+    start: "Başlat"
+    pause: "Duraklat"
+    resume: "Devam et"
+    reset: "Sıfırla"
+    cancel: "Zamanlayıcıyı iptal et"
+    add_1_min: "+1 dk"
+    add_5_min: "+5 dk"
+    add_10_min: "+10 dk"
   organizer:
     admit_all: Tümünü kabul et
     allow_camera: Kameraya izin ver
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: Dökümü göster
     size: Boyut
     spoken_language: Konuşma dili
+    speaker_name: "Konuşmacı adı"
     stop_detail: Dosya düzenleyenin OneDrive'ına kaydedilir ve bağlantı toplantı sohbetine gelir.
   stage:
     bring_back: Geri getir
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  bulk_retry_session: "İndirme oturumu değişti. Dosyayı kitaplıktan yeniden seçin."
+  bulk_download: "İndir (%{count})"
+  bulk_limit: "Bir seferde en fazla %{count} dosya seçin."
+  bulk_unavailable: "Seçilen dosyalar güvenli bir şekilde indirilemiyor."
+  bulk_download_hint: "Mevcut dosyaları değiştirmeden seçilen dosyaları kaydedin. Kaydedilmiş veya devam eden indirmeler atlanır."
+  bulk_destination: "Hedef klasör seçin"
+  bulk_queued: "Seçilen %{total} dosyanın %{count} tanesi kuyruğa alındı."
+  sort: "Sırala"
+  sort_type: "Tür"
+  filter_folder: "Bu klasörü filtrele"
+  filter_loaded: "Yüklenen paylaşılan öğeleri filtrele"
+  refresh: "Klasörü yenile"
+  sort_ascending: "Artan"
+  sort_descending: "Azalan"
+  change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
+  rename: "Yeniden adlandır"
+  delete_title: "“%{name}” silinsin mi?"
+  delete_body: "Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
+  change_failed: "Kitaplık değişikliği tamamlanamadı."
+  change_unconfirmed: "Kitaplık değişikliği doğrulanamadı. Yeniden denemeden önce özgün klasörü, silme işlemi yaptıysanız geri dönüşüm kutusunu kontrol edin."
+  rename_hint: "Yeniden adlandırmak için Enter, iptal için Esc"
+  item_changed: "Öğe değişti veya güvenli şekilde değiştirilemiyor. Klasörü yenileyin."
+  item_locked: "Öğe kilitli. Kapatın veya daha sonra yeniden deneyin."
+  permission_denied: "Bu öğeyi değiştirme izniniz yok."
+  name_conflict: "Ad zaten kullanılıyor veya değişiklik başka bir işlemle çakışıyor."
   copy_links: "Bağlantıları kopyala (%{count})"
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.

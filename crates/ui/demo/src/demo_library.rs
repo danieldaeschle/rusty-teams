@@ -52,6 +52,8 @@ impl DemoLibrary {
                                 .get(&entry.id)
                                 .map_or(0, |inner| inner.len() as u64)
                         }),
+                        parent_item_id: Some(folder_id.to_owned()),
+                        e_tag: Some("demo-version".into()),
                         ..entry.clone()
                     })
                     .collect()
@@ -94,6 +96,47 @@ impl DemoLibrary {
         entry
     }
 
+    pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        if entries
+            .iter()
+            .any(|entry| entry.id != item_id && entry.name.eq_ignore_ascii_case(name))
+        {
+            return false;
+        }
+        let Some(entry) = entries.iter_mut().find(|entry| entry.id == item_id) else {
+            return false;
+        };
+        entry.name = name.to_owned();
+        entry.web_url = format!("{DEMO_SITE}/{item_id}/{name}");
+        entry.modified_at = Some(Utc::now());
+        true
+    }
+
+    pub fn delete_item(&mut self, parent_id: &str, item_id: &str) -> bool {
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        let Some(index) = entries.iter().position(|entry| entry.id == item_id) else {
+            return false;
+        };
+        let entry = entries.remove(index);
+        if entry.is_folder() {
+            self.remove_subtree(&entry.id);
+        }
+        true
+    }
+
+    fn remove_subtree(&mut self, id: &str) {
+        if let Some(children) = self.children.remove(id) {
+            for entry in children.into_iter().filter(DriveEntry::is_folder) {
+                self.remove_subtree(&entry.id);
+            }
+        }
+    }
+
     fn new_id(&mut self, parent_id: &str) -> String {
         self.next_id += 1;
         format!("{parent_id}-{}", self.next_id)
@@ -111,6 +154,9 @@ impl DemoLibrary {
             modified_by: Some(AUTHORS[id.len() % AUTHORS.len()].to_owned()),
             child_count,
             download_url: None,
+            parent_item_id: None,
+            e_tag: None,
+            folder_color: None,
         }
     }
 
@@ -118,8 +164,10 @@ impl DemoLibrary {
         let specs = format!("{root_id}-specs");
         let notes = format!("{root_id}-notes");
         let year = format!("{specs}-2026");
-        let spec_folder = self.entry(&specs, "Specs", Some(0), 0);
-        let note_folder = self.entry(&notes, "Meeting notes", Some(0), 0);
+        let mut spec_folder = self.entry(&specs, "Specs", Some(0), 0);
+        spec_folder.folder_color = Some(5);
+        let mut note_folder = self.entry(&notes, "Meeting notes", Some(0), 0);
+        note_folder.folder_color = Some(10);
         let year_folder = self.entry(&year, "2026", Some(0), 0);
         let files = |library: &Self, parent: &str, list: &[(&str, u64)]| -> Vec<DriveEntry> {
             list.iter()
@@ -142,6 +190,54 @@ impl DemoLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_color_demo_has_two_distinct_existing_colors_and_plain_files() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let entries = demo.children(&root.id);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "Specs" && e.folder_color == Some(5))
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "Meeting notes" && e.folder_color == Some(10))
+        );
+        assert!(
+            entries
+                .iter()
+                .filter(|e| !e.is_folder())
+                .all(|e| e.folder_color.is_none())
+        );
+    }
+
+    #[test]
+    fn library_rename_preserves_id_and_delete_removes_only_the_selected_subtree() {
+        let mut library = DemoLibrary::default();
+        let root = library.root("channel", "General");
+        let folder = library
+            .children(&root.id)
+            .into_iter()
+            .find(DriveEntry::is_folder)
+            .unwrap();
+        let children = library.children(&folder.id);
+        assert!(!children.is_empty());
+        assert!(library.rename_item(&root.id, &folder.id, "Renamed"));
+        assert!(
+            library
+                .children(&root.id)
+                .iter()
+                .any(|entry| entry.id == folder.id && entry.name == "Renamed")
+        );
+        assert_eq!(library.children(&folder.id), children);
+        assert!(!library.delete_item(&root.id, &root.id));
+        assert!(library.delete_item(&root.id, &folder.id));
+        assert!(library.children(&folder.id).is_empty());
+        assert!(!library.children(&root.id).is_empty());
+    }
 
     #[test]
     fn the_demo_library_has_folders_files_and_a_nested_folder() {

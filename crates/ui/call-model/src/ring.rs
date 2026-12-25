@@ -163,6 +163,7 @@ mod tests {
             video,
             is_group: false,
             subject: None,
+            call_type: Default::default(),
         }
     }
 

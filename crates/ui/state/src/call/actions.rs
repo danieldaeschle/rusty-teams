@@ -795,6 +795,7 @@ impl AppState {
                         if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) {
                             state.list_share_sources_while_empty();
                         }
+                        state.check_meeting_timer_chime(calling::now_epoch_ms(), cx);
                         state.tick_call_layout(cx);
                         CallMedia::changed(&state.call_media, cx);
                     }

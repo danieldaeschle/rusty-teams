@@ -93,6 +93,10 @@ impl TeamsSource for AppSource {
         extras
     }
 
+    fn receipts_shown(&self) -> bool {
+        (teams_core::stored_chat_settings(&self.store).settings()).read_receipts
+    }
+
     fn refresh_receipts<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, ()> {
         Box::pin(async move {
             let engine = self.engine()?;

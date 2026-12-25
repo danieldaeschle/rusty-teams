@@ -176,6 +176,7 @@ settings:
     out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
+    captions: "LEGENDAS E TRANSCRIÇÕES"
     server: "SERVIDOR"
     teams_and_channels: "EQUIPES E CANAIS"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Este não é um navegador compatível baseado em Chromium ou Firefox.
     sign_in_browser_path_save_failed: Não foi possível salvar a escolha do navegador.
     sign_in_browser_restart_failed: Não foi possível reiniciar o app para usar o novo navegador.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizado opcional para o navegador da sessão. Deixe em branco para usar o padrão. Alterar reinicia o aplicativo."
+    sign_in_user_agent_placeholder: "Padrão (automático)"
+    sign_in_user_agent_save: "Salvar"
+    sign_in_user_agent_reset: "Redefinir"
+    sign_in_user_agent_invalid: "O User-Agent pode conter apenas caracteres ASCII imprimíveis."
+    sign_in_user_agent_too_long: "O User-Agent deve ter no máximo 512 caracteres."
+    sign_in_user_agent_save_failed: "Não foi possível salvar o User-Agent."
+    sign_in_user_agent_restart_failed: "Não foi possível reiniciar o aplicativo para usar o novo User-Agent."
     external_browser: Abrir links e login do Google com
     external_browser_detail: Não altera o navegador da sessão do Teams.
     external_browser_system: Padrão do sistema
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "Informe às pessoas quando você viu as mensagens delas e saiba quando elas viram as suas. Feche e reabra as janelas de chat para que a configuração entre em vigor nesses chats."
   calls:
     ringtones: Toques
+    identify_me_in_captions: "Identificar-me automaticamente em legendas ao vivo e transcrições"
+    identify_me_in_captions_detail: "Seu nome aparece ao lado do que você diz nas legendas ao vivo e transcrições. Desative para ocultar seu nome no Teams."
+    identify_me_loading: "Carregando da sua conta do Teams..."
+    identify_me_unavailable: "Não foi possível ler esta configuração da sua conta do Teams."
   about:
     build: "Compilação"
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: Sempre perguntar antes de sair
   hang_up_and_quit: Desligar e sair
 tray:
+  up_next: "A seguir"
+  now: "Agora"
   back_to_meeting: Voltar à reunião
   open: Abrir
   quit: Sair
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: A chamada de teste não pôde ser iniciada
     captions_join_failed: O serviço de legendas não conseguiu entrar
     caption_language_failed: Não foi possível alterar o idioma falado
+    caption_attribution_save_failed: "Não foi possível atualizar a identificação nas legendas"
     camera_start: "Não foi possível iniciar a câmera: %{detail}"
     camera_restart: "Não foi possível reiniciar a câmera: %{detail}"
     sharing_start: "Não foi possível iniciar o compartilhamento: %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "Não foi possível adicionar %{room} à reunião"
     spotlight_failed: Não foi possível destacar essa pessoa
     stop_spotlight_failed: Não foi possível parar o destaque
+    meeting_timer_failed: "Não foi possível atualizar o temporizador da reunião"
     no_chat: "Ainda não há chat com esta pessoa"
     bad_meeting_id: "Insira o ID da reunião que está no convite."
     consult_hung_up: "%{name} desligou"
@@ -1151,6 +1169,16 @@ calls:
     record: "Gravar automaticamente"
     saving: "Salvando..."
     title: "Opções de reunião"
+  timer:
+    menu_item: "Temporizador"
+    start: "Iniciar"
+    pause: "Pausar"
+    resume: "Retomar"
+    reset: "Redefinir"
+    cancel: "Cancelar temporizador"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Admitir todos"
     allow_camera: "Permitir câmera"
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: "Mostrar transcrição"
     size: "Tamanho"
     spoken_language: "Idioma falado"
+    speaker_name: "Nome do locutor"
     stop_detail: "O arquivo é salvo no OneDrive do organizador e o link chega no chat da reunião."
   stage:
     bring_back: "Trazer de volta"
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  bulk_retry_session: "A sessão de download mudou. Selecione o arquivo novamente na biblioteca."
+  bulk_download: "Baixar (%{count})"
+  bulk_limit: "Selecione no máximo %{count} arquivos por lote."
+  bulk_unavailable: "Não é possível baixar os arquivos selecionados com segurança."
+  bulk_download_hint: "Salvar os arquivos selecionados sem substituir os existentes. Downloads já salvos ou em andamento são ignorados."
+  bulk_destination: "Escolher uma pasta de destino"
+  bulk_queued: "%{count} de %{total} arquivos selecionados na fila."
+  sort: "Ordenar"
+  sort_type: "Tipo"
+  filter_folder: "Filtrar esta pasta"
+  filter_loaded: "Filtrar itens compartilhados carregados"
+  refresh: "Atualizar pasta"
+  sort_ascending: "Crescente"
+  sort_descending: "Decrescente"
+  change_running: "Outra alteração ainda está em andamento, tente novamente em instantes"
+  rename: "Renomear"
+  delete_title: "Excluir “%{name}”?"
+  delete_body: "O item e o conteúdo da pasta serão movidos para a lixeira."
+  change_failed: "Não foi possível concluir a alteração na biblioteca."
+  change_unconfirmed: "Não foi possível confirmar a alteração na biblioteca. Antes de tentar novamente, verifique a pasta original e, em caso de exclusão, a lixeira."
+  rename_hint: "Enter para renomear, Esc para cancelar"
+  item_changed: "O item foi alterado ou não pode ser modificado com segurança. Atualize a pasta."
+  item_locked: "O item está bloqueado. Feche-o ou tente novamente mais tarde."
+  permission_denied: "Você não tem permissão para alterar este item."
+  name_conflict: "O nome já está em uso ou a alteração está em conflito com outra operação."
   copy_links: "Copiar links (%{count})"
   create_hint: "Enter para criar, Esc para cancelar"
   empty_library: "Nenhum arquivo ainda. Carregue ou solte arquivos aqui."

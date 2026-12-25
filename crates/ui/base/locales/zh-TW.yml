@@ -176,6 +176,7 @@ settings:
     out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
+    captions: "字幕與逐字稿"
     server: "伺服器"
     teams_and_channels: "團隊與頻道"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: 這不是支援的 Chromium 或 Firefox 瀏覽器。
     sign_in_browser_path_save_failed: 無法儲存瀏覽器選擇。
     sign_in_browser_restart_failed: 無法重新啟動應用程式以使用新瀏覽器。
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "工作階段瀏覽器的自訂 User-Agent（選填）。留空則使用預設值。變更後會重新啟動應用程式。"
+    sign_in_user_agent_placeholder: "預設（自動）"
+    sign_in_user_agent_save: "儲存"
+    sign_in_user_agent_reset: "重設"
+    sign_in_user_agent_invalid: "User-Agent 只能包含可列印的 ASCII 字元。"
+    sign_in_user_agent_too_long: "User-Agent 長度不能超過 512 個字元。"
+    sign_in_user_agent_save_failed: "無法儲存 User-Agent。"
+    sign_in_user_agent_restart_failed: "無法重新啟動應用程式以套用新的 User-Agent。"
     external_browser: 開啟連結與 Google 登入的瀏覽器
     external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
     external_browser_system: 系統預設
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "讓對方知道您已查看他們的訊息，也讓您知道對方何時已讀。請關閉並重新開啟聊天視窗以套用設定。"
   calls:
     ringtones: 鈴聲
+    identify_me_in_captions: "在即時字幕與逐字稿中自動識別我的身分"
+    identify_me_in_captions_detail: "您的姓名會顯示在即時字幕與逐字稿中您所說內容的旁邊。關閉後將在整個 Teams 中隱藏您的姓名。"
+    identify_me_loading: "正在從您的 Teams 帳戶載入..."
+    identify_me_unavailable: "無法從您的 Teams 帳戶讀取此設定。"
   about:
     build: "建置版本"
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: 結束前一律詢問
   hang_up_and_quit: 掛斷並結束
 tray:
+  up_next: "接下來"
+  now: "現在"
   back_to_meeting: 返回會議
   open: 開啟
   quit: 結束
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: 無法啟動測試通話
     captions_join_failed: 字幕服務無法加入
     caption_language_failed: 無法變更口說語言
+    caption_attribution_save_failed: "無法更新字幕中的發言者識別設定"
     camera_start: "攝影機無法啟動：%{detail}"
     camera_restart: "攝影機無法重新啟動：%{detail}"
     sharing_start: "無法開始分享：%{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "無法將 %{room} 新增至會議"
     spotlight_failed: 無法將該人員設為焦點
     stop_spotlight_failed: 無法停止焦點顯示
+    meeting_timer_failed: "無法更新會議計時器"
     no_chat: "尚未與此人建立聊天"
     bad_meeting_id: "請輸入邀請函中的會議識別碼。"
     consult_hung_up: "%{name} 已掛斷"
@@ -1151,6 +1169,16 @@ calls:
     record: "自動錄製"
     saving: "儲存中..."
     title: "會議選項"
+  timer:
+    menu_item: "計時器"
+    start: "開始"
+    pause: "暫停"
+    resume: "繼續"
+    reset: "重設"
+    cancel: "取消計時器"
+    add_1_min: "+1 分鐘"
+    add_5_min: "+5 分鐘"
+    add_10_min: "+10 分鐘"
   organizer:
     admit_all: "全部准許"
     allow_camera: "允許攝影機"
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: "顯示逐字稿"
     size: "大小"
     spoken_language: "口說語言"
+    speaker_name: "發言者姓名"
     stop_detail: "檔案已儲存至主辦人的 OneDrive，連結會張貼在會議聊天中。"
   stage:
     bring_back: "移回視窗"
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  bulk_retry_session: "下載工作階段已變更。請在文件庫中重新選取檔案。"
+  bulk_download: "下載 (%{count})"
+  bulk_limit: "每批最多選取 %{count} 個檔案。"
+  bulk_unavailable: "無法安全下載選取的檔案。"
+  bulk_download_hint: "儲存選取的檔案，不取代現有檔案。 已儲存或正在下載的檔案將略過。"
+  bulk_destination: "選擇目的地資料夾"
+  bulk_queued: "已將 %{total} 個選取檔案中的 %{count} 個加入佇列。"
+  sort: "排序"
+  sort_type: "類型"
+  filter_folder: "篩選此資料夾"
+  filter_loaded: "篩選已載入的共享項目"
+  refresh: "重新整理資料夾"
+  sort_ascending: "遞增"
+  sort_descending: "遞減"
+  change_running: "仍有另一項變更進行中，請稍後再試"
+  rename: "重新命名"
+  delete_title: "刪除「%{name}」？"
+  delete_body: "此項目與資料夾內容將移至資源回收筒。"
+  change_failed: "無法完成文件庫變更。"
+  change_unconfirmed: "無法確認文件庫變更。重試前請檢查原始資料夾，若執行了刪除，也請檢查資源回收筒。"
+  rename_hint: "按 Enter 重新命名，按 Esc 取消"
+  item_changed: "項目已變更或無法安全修改。請重新整理資料夾。"
+  item_locked: "項目已鎖定。請關閉後再試，或稍後重試。"
+  permission_denied: "你沒有變更此項目的權限。"
+  name_conflict: "名稱已在使用中，或變更與其他操作衝突。"
   copy_links: "複製連結 (%{count})"
   create_hint: "按 Enter 建立，按 Esc 取消"
   empty_library: "尚無檔案。請上傳或將檔案拖放到這裡。"

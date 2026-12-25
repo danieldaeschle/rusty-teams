@@ -176,6 +176,7 @@ settings:
     out_of_office: "OUT OF OFFICE"
     people: "PEOPLE"
     ringtones: "RINGTONES"
+    captions: "CAPTIONS AND TRANSCRIPTS"
     server: "SERVER"
     teams_and_channels: "TEAMS AND CHANNELS"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: This is not a supported Chromium- or Firefox-based browser.
     sign_in_browser_path_save_failed: Could not save the browser choice.
     sign_in_browser_restart_failed: Could not restart the app to use the new browser.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Optional custom User-Agent for the session browser. Leave empty to use the default. Changing it restarts the app."
+    sign_in_user_agent_placeholder: "Default (automatic)"
+    sign_in_user_agent_save: "Save"
+    sign_in_user_agent_reset: "Reset"
+    sign_in_user_agent_invalid: "User-Agent can only contain printable ASCII characters."
+    sign_in_user_agent_too_long: "User-Agent must be 512 characters or fewer."
+    sign_in_user_agent_save_failed: "Could not save the User-Agent."
+    sign_in_user_agent_restart_failed: "Could not restart the app to use the new User-Agent."
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
     external_browser_system: System default
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "Let people know when you've seen their messages and know when they've seen yours. Close and reopen any chat windows for the setting to take effect in those chats."
   calls:
     ringtones: Ringtones
+    identify_me_in_captions: "Automatically identify me in live captions and transcripts"
+    identify_me_in_captions_detail: "Your name appears next to what you say in live captions and transcripts. Turn off to hide your name across Teams."
+    identify_me_loading: "Loading from your Teams account..."
+    identify_me_unavailable: "Couldn't read this setting from your Teams account."
   about:
     build: "Build"
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: Always ask before quitting
   hang_up_and_quit: Hang up and quit
 tray:
+  up_next: "Up next"
+  now: "Now"
   back_to_meeting: Back to meeting
   open: Open
   quit: Quit
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: The test call could not start
     captions_join_failed: The captions service could not join
     caption_language_failed: Could not change the spoken language
+    caption_attribution_save_failed: "Could not update speaker identification in captions"
     camera_start: "Camera could not start: %{detail}"
     camera_restart: "Camera could not restart: %{detail}"
     sharing_start: "Sharing could not start: %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "Could not add %{room} to the meeting"
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
+    meeting_timer_failed: "Could not update the meeting timer"
     no_chat: "No chat with this person yet"
     bad_meeting_id: "Enter the meeting ID from the invitation."
     consult_hung_up: "%{name} hung up"
@@ -1151,6 +1169,16 @@ calls:
     record: "Record automatically"
     saving: "Saving..."
     title: "Meeting options"
+  timer:
+    menu_item: "Timer"
+    start: "Start"
+    pause: "Pause"
+    resume: "Resume"
+    reset: "Reset"
+    cancel: "Cancel timer"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Admit all"
     allow_camera: "Allow camera"
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: "Show transcript"
     size: "Size"
     spoken_language: "Spoken language"
+    speaker_name: "Speaker name"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
   stage:
     bring_back: "Bring back"
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  bulk_retry_session: "The download session changed. Select the file again in the library."
+  bulk_download: "Download (%{count})"
+  bulk_limit: "Select at most %{count} files in one batch."
+  bulk_unavailable: "The selected files cannot be downloaded safely."
+  bulk_download_hint: "Save selected files without replacing existing files. Already saved or running downloads are skipped."
+  bulk_destination: "Choose a destination folder"
+  bulk_queued: "Queued %{count} of %{total} selected files."
+  sort: "Sort"
+  sort_type: "Type"
+  filter_folder: "Filter this folder"
+  filter_loaded: "Filter loaded shared items"
+  refresh: "Refresh folder"
+  sort_ascending: "Ascending"
+  sort_descending: "Descending"
+  change_running: "Another change is still running, try again in a moment"
+  rename: "Rename"
+  delete_title: "Delete \"%{name}\"?"
+  delete_body: "The item and any folder contents will go to the recycle bin."
+  change_failed: "The library change could not be completed."
+  change_unconfirmed: "The library change could not be confirmed. Check the original folder and, if deleting, the recycle bin before retrying."
+  rename_hint: "Enter to rename, Esc to cancel"
+  item_changed: "The item has changed or cannot be modified safely. Refresh the folder."
+  item_locked: "The item is locked. Close it or try again later."
+  permission_denied: "You do not have permission to change this item."
+  name_conflict: "The name is already in use or the change conflicts with another operation."
   copy_links: "Copy links (%{count})"
   create_hint: "Enter to create, Esc to cancel"
   empty_library: "No files yet. Upload or drop files here."

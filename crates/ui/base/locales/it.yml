@@ -176,6 +176,7 @@ settings:
     out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
+    captions: "SOTTOTITOLI E TRASCRIZIONI"
     server: SERVER
     teams_and_channels: TEAM E CANALI
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Questo non è un browser basato su Chromium o Firefox supportato.
     sign_in_browser_path_save_failed: Impossibile salvare la scelta del browser.
     sign_in_browser_restart_failed: Impossibile riavviare l'app per usare il nuovo browser.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizzato facoltativo per il browser di sessione. Lascia vuoto per usare il valore predefinito. La modifica riavvia l’app."
+    sign_in_user_agent_placeholder: "Predefinito (automatico)"
+    sign_in_user_agent_save: "Salva"
+    sign_in_user_agent_reset: "Ripristina"
+    sign_in_user_agent_invalid: "Lo User-Agent può contenere solo caratteri ASCII stampabili."
+    sign_in_user_agent_too_long: "Lo User-Agent deve contenere al massimo 512 caratteri."
+    sign_in_user_agent_save_failed: "Impossibile salvare lo User-Agent."
+    sign_in_user_agent_restart_failed: "Impossibile riavviare l’app per usare il nuovo User-Agent."
     external_browser: Apri collegamenti e accesso a Google con
     external_browser_detail: Non modifica il browser della sessione di Teams.
     external_browser_system: Predefinito di sistema
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "Consenti agli altri di sapere quando hai visualizzato i loro messaggi e scopri quando hanno visualizzato i tuoi. Chiudi e riapri le finestre di chat affinché l'impostazione abbia effetto in tali chat."
   calls:
     ringtones: Suonerie
+    identify_me_in_captions: "Identificami automaticamente nei sottotitoli in tempo reale e nelle trascrizioni"
+    identify_me_in_captions_detail: "Il tuo nome appare accanto a ciò che dici nei sottotitoli in tempo reale e nelle trascrizioni. Disattiva per nascondere il tuo nome in Teams."
+    identify_me_loading: "Caricamento dal tuo account Teams..."
+    identify_me_unavailable: "Impossibile leggere questa impostazione dal tuo account Teams."
   about:
     build: Build
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: Chiedi sempre prima di uscire
   hang_up_and_quit: Termina la chiamata ed esci
 tray:
+  up_next: "A seguire"
+  now: "Ora"
   back_to_meeting: Torna alla riunione
   open: Apri
   quit: Esci
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: Impossibile avviare la chiamata di prova
     captions_join_failed: Il servizio dei sottotitoli non è riuscito a partecipare
     caption_language_failed: Impossibile modificare la lingua parlata
+    caption_attribution_save_failed: "Impossibile aggiornare l'identificazione nei sottotitoli"
     camera_start: "Impossibile avviare la fotocamera: %{detail}"
     camera_restart: "Impossibile riavviare la fotocamera: %{detail}"
     sharing_start: "Impossibile avviare la condivisione: %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "Impossibile aggiungere %{room} alla riunione"
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
+    meeting_timer_failed: "Impossibile aggiornare il timer della riunione"
     no_chat: Ancora nessuna chat con questa persona
     bad_meeting_id: "Immetti l'ID riunione indicato nell'invito."
     consult_hung_up: "%{name} ha riagganciato"
@@ -1151,6 +1169,16 @@ calls:
     record: Registra automaticamente
     saving: Salvataggio in corso...
     title: Opzioni della riunione
+  timer:
+    menu_item: "Timer"
+    start: "Avvia"
+    pause: "Pausa"
+    resume: "Riprendi"
+    reset: "Reimposta"
+    cancel: "Annulla timer"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: Ammetti tutti
     allow_camera: Consenti fotocamera
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: Mostra trascrizione
     size: Dimensione
     spoken_language: Lingua parlata
+    speaker_name: "Nome del relatore"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
   stage:
     bring_back: Ripristina
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  bulk_retry_session: "La sessione di download è cambiata. Seleziona nuovamente il file nella raccolta."
+  bulk_download: "Scarica (%{count})"
+  bulk_limit: "Seleziona al massimo %{count} file per gruppo."
+  bulk_unavailable: "Impossibile scaricare in modo sicuro i file selezionati."
+  bulk_download_hint: "Salva i file selezionati senza sostituire quelli esistenti. I download già salvati o in corso vengono ignorati."
+  bulk_destination: "Scegli una cartella di destinazione"
+  bulk_queued: "%{count} di %{total} file selezionati in coda."
+  sort: "Ordina"
+  sort_type: "Tipo"
+  filter_folder: "Filtra questa cartella"
+  filter_loaded: "Filtra gli elementi condivisi caricati"
+  refresh: "Aggiorna cartella"
+  sort_ascending: "Crescente"
+  sort_descending: "Decrescente"
+  change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
+  rename: "Rinomina"
+  delete_title: "Eliminare «%{name}»?"
+  delete_body: "L’elemento e il contenuto della cartella verranno spostati nel cestino."
+  change_failed: "Impossibile completare la modifica della raccolta."
+  change_unconfirmed: "Impossibile confermare la modifica della raccolta. Prima di riprovare, controlla la cartella originale e, in caso di eliminazione, il cestino."
+  rename_hint: "Invio per rinominare, Esc per annullare"
+  item_changed: "L’elemento è cambiato o non può essere modificato in sicurezza. Aggiorna la cartella."
+  item_locked: "L’elemento è bloccato. Chiudilo o riprova più tardi."
+  permission_denied: "Non hai l’autorizzazione per modificare questo elemento."
+  name_conflict: "Il nome è già in uso o la modifica è in conflitto con un’altra operazione."
   copy_links: "Copia collegamenti (%{count})"
   create_hint: "Invio per creare, Esc per annullare"
   empty_library: Ancora nessun file. Carica o trascina i file qui.

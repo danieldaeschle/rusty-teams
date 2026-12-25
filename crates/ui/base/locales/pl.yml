@@ -176,6 +176,7 @@ settings:
     out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
+    captions: "NAPISY I TRANSKRYPCJE"
     server: "SERWER"
     teams_and_channels: "ZESPOŁY I KANAŁY"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: To nie jest obsługiwana przeglądarka oparta na Chromium lub Firefoksie.
     sign_in_browser_path_save_failed: Nie udało się zapisać wyboru przeglądarki.
     sign_in_browser_restart_failed: Nie udało się ponownie uruchomić aplikacji, aby użyć nowej przeglądarki.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Opcjonalny własny User-Agent dla przeglądarki sesji. Pozostaw puste, aby użyć domyślnego. Zmiana uruchomi aplikację ponownie."
+    sign_in_user_agent_placeholder: "Domyślny (automatycznie)"
+    sign_in_user_agent_save: "Zapisz"
+    sign_in_user_agent_reset: "Resetuj"
+    sign_in_user_agent_invalid: "User-Agent może zawierać wyłącznie drukowalne znaki ASCII."
+    sign_in_user_agent_too_long: "User-Agent może mieć maksymalnie 512 znaków."
+    sign_in_user_agent_save_failed: "Nie udało się zapisać User-Agent."
+    sign_in_user_agent_restart_failed: "Nie udało się ponownie uruchomić aplikacji, aby użyć nowego User-Agent."
     external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "Informuj innych, kiedy widzisz ich wiadomości, i sprawdzaj, kiedy oni zobaczą Twoje. Zamknij i otwórz ponownie okna czatów, aby ustawienie zaczęło w nich działać."
   calls:
     ringtones: Dzwonki
+    identify_me_in_captions: "Automatycznie identyfikuj mnie w napisach na żywo i transkrypcjach"
+    identify_me_in_captions_detail: "Twoje imię i nazwisko pojawia się obok Twoich wypowiedzi w napisach na żywo i transkrypcjach. Wyłącz, aby ukryć swoje imię i nazwisko w Teams."
+    identify_me_loading: "Ładowanie z Twojego konta Teams..."
+    identify_me_unavailable: "Nie udało się odczytać tego ustawienia z Twojego konta Teams."
   about:
     build: "Kompilacja"
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  up_next: "Następne"
+  now: "Teraz"
   back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: Nie udało się rozpocząć połączenia testowego
     captions_join_failed: Usługa napisów nie mogła dołączyć
     caption_language_failed: Nie udało się zmienić języka mówionego
+    caption_attribution_save_failed: "Nie udało się zaktualizować identyfikacji mówcy w napisach"
     camera_start: "Nie udało się uruchomić kamery: %{detail}"
     camera_restart: "Nie udało się ponownie uruchomić kamery: %{detail}"
     sharing_start: "Nie udało się rozpocząć udostępniania: %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "Nie udało się dodać %{room} do spotkania"
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
+    meeting_timer_failed: "Nie udało się zaktualizować timera spotkania"
     no_chat: "Nie masz jeszcze czatu z tą osobą"
     bad_meeting_id: "Wpisz identyfikator spotkania z zaproszenia."
     consult_hung_up: "%{name} rozłączył(a) się"
@@ -1151,6 +1169,16 @@ calls:
     record: "Nagrywaj automatycznie"
     saving: "Zapisywanie..."
     title: "Opcje spotkania"
+  timer:
+    menu_item: "Timer"
+    start: "Rozpocznij"
+    pause: "Wstrzymaj"
+    resume: "Wznów"
+    reset: "Resetuj"
+    cancel: "Anuluj timer"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Wpuść wszystkich"
     allow_camera: "Zezwól na kamerę"
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: "Pokaż transkrypcję"
     size: "Rozmiar"
     spoken_language: "Język mówiony"
+    speaker_name: "Nazwa mówcy"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
   stage:
     bring_back: "Przywróć"
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  bulk_retry_session: "Sesja pobierania uległa zmianie. Wybierz plik ponownie w bibliotece."
+  bulk_download: "Pobierz (%{count})"
+  bulk_limit: "Wybierz maksymalnie %{count} plików w jednej partii."
+  bulk_unavailable: "Nie można bezpiecznie pobrać wybranych plików."
+  bulk_download_hint: "Zapisz wybrane pliki bez zastępowania istniejących. Zapisane lub trwające pobrania są pomijane."
+  bulk_destination: "Wybierz folder docelowy"
+  bulk_queued: "Dodano do kolejki %{count} z %{total} wybranych plików."
+  sort: "Sortuj"
+  sort_type: "Typ"
+  filter_folder: "Filtruj ten folder"
+  filter_loaded: "Filtruj załadowane udostępnione elementy"
+  refresh: "Odśwież folder"
+  sort_ascending: "Rosnąco"
+  sort_descending: "Malejąco"
+  change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
+  rename: "Zmień nazwę"
+  delete_title: "Usunąć „%{name}”?"
+  delete_body: "Element i zawartość folderu trafią do kosza."
+  change_failed: "Nie udało się zmienić biblioteki."
+  change_unconfirmed: "Nie udało się potwierdzić zmiany w bibliotece. Przed ponowną próbą sprawdź oryginalny folder, a w przypadku usunięcia także kosz."
+  rename_hint: "Enter, aby zmienić nazwę, Esc, aby anulować"
+  item_changed: "Element uległ zmianie lub nie można go bezpiecznie zmodyfikować. Odśwież folder."
+  item_locked: "Element jest zablokowany. Zamknij go lub spróbuj ponownie później."
+  permission_denied: "Nie masz uprawnień do zmiany tego elementu."
+  name_conflict: "Nazwa jest już w użyciu lub zmiana koliduje z inną operacją."
   copy_links: "Kopiuj linki (%{count})"
   create_hint: "Enter, aby utworzyć, Esc, aby anulować"
   empty_library: "Brak plików. Przekaż albo upuść pliki tutaj."

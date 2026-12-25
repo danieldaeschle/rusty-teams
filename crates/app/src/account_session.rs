@@ -414,30 +414,46 @@ impl SessionEvents {
                 }
                 #[cfg(windows)]
                 if let Some(browser) = &browser
-                    && !guest
-                    && !waits_for_call
+                    && let BackendEvent::LiveRetry(retry) = &event
                 {
-                    match &event {
-                        BackendEvent::Connection(
-                            crate::backend::ConnectionState::LoginRequired,
-                        ) => {
-                            let refused = state.read_with(cx, |state, _| {
-                                matches!(
-                                    state.connection,
-                                    crate::backend::ConnectionState::UnsupportedAccount
-                                )
-                            });
-                            if !refused {
-                                browser.open_login_window(false);
-                            }
+                    browser.reconnect_after_sign_in(retry.clone());
+                }
+                #[cfg(windows)]
+                if let Some(browser) = &browser
+                    && matches!(
+                        event,
+                        BackendEvent::Connection(crate::backend::ConnectionState::Online)
+                    )
+                {
+                    if guest {
+                        if let Some(tenant_id) = state.read_with(cx, |state, _| {
+                            state.org().map(|org| org.id.clone())
+                        }) {
+                            browser.login_settled_for(Some(&tenant_id));
                         }
-                        BackendEvent::Connection(crate::backend::ConnectionState::Online) => {
-                            browser.login_settled();
-                        }
-                        _ => {}
+                    } else {
+                        browser.login_settled_for(None);
                     }
                 }
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(windows)]
+                if let Some(browser) = &browser
+                    && !guest
+                    && !waits_for_call
+                    && let BackendEvent::Connection(
+                        crate::backend::ConnectionState::LoginRequired,
+                    ) = &event
+                {
+                    let refused = state.read_with(cx, |state, _| {
+                        matches!(
+                            state.connection,
+                            crate::backend::ConnectionState::UnsupportedAccount
+                        )
+                    });
+                    if !refused {
+                        browser.open_login_window(false);
+                    }
+                }
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
                     && !state.read_with(cx, |state, _| state.in_call())

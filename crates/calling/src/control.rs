@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::health::CallHealth;
 use crate::hold::HoldState;
 use crate::meeting_options::{MeetingOptions, OptionWrite};
+use crate::meeting_timer::{MeetingTimerAction, MeetingTimerState};
 use crate::mic_processing::MicSettings;
 use crate::mute::MuteCommand;
 use crate::organizer::{MeetingCapability, Modality};
@@ -128,6 +129,7 @@ pub enum CallCommand {
     OpenWhiteboard {
         title: String,
     },
+    MeetingTimer(MeetingTimerAction),
     Hangup,
     EndMeeting,
 }
@@ -236,6 +238,7 @@ pub enum CallUpdate {
         message_id: String,
     },
     MeetingTenant(String),
+    MeetingTimer(MeetingTimerState),
     Notice(String),
 }
 

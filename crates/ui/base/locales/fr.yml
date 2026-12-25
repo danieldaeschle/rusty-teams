@@ -176,6 +176,7 @@ settings:
     out_of_office: "ABSENT DU BUREAU"
     people: "PERSONNES"
     ringtones: "SONNERIES"
+    captions: "SOUS-TITRES ET TRANSCRIPTIONS"
     server: "SERVEUR"
     teams_and_channels: "ÉQUIPES ET CANAUX"
   calendar:
@@ -301,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: Ce n'est pas un navigateur basé sur Chromium ou Firefox pris en charge.
     sign_in_browser_path_save_failed: Impossible d'enregistrer le choix du navigateur.
     sign_in_browser_restart_failed: Impossible de redémarrer l'application pour utiliser le nouveau navigateur.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personnalisé facultatif pour le navigateur de session. Laissez vide pour utiliser la valeur par défaut. Le modifier redémarre l’application."
+    sign_in_user_agent_placeholder: "Par défaut (automatique)"
+    sign_in_user_agent_save: "Enregistrer"
+    sign_in_user_agent_reset: "Réinitialiser"
+    sign_in_user_agent_invalid: "Le User-Agent ne peut contenir que des caractères ASCII imprimables."
+    sign_in_user_agent_too_long: "Le User-Agent doit contenir au maximum 512 caractères."
+    sign_in_user_agent_save_failed: "Impossible d’enregistrer le User-Agent."
+    sign_in_user_agent_restart_failed: "Impossible de redémarrer l’application pour utiliser le nouveau User-Agent."
     external_browser: Ouvrir les liens et la connexion Google avec
     external_browser_detail: Ne change pas le navigateur de la session Teams.
     external_browser_system: Valeur par défaut du système
@@ -436,6 +446,10 @@ settings:
     read_receipts_detail: "Indiquez aux autres quand vous avez vu leurs messages et sachez quand ils ont vu les vôtres. Fermez puis rouvrez les fenêtres de conversation pour que le paramètre s'applique à ces conversations."
   calls:
     ringtones: Sonneries
+    identify_me_in_captions: "M'identifier automatiquement dans les sous-titres en direct et les transcriptions"
+    identify_me_in_captions_detail: "Votre nom apparaît à côté de vos propos dans les sous-titres en direct et les transcriptions. Désactivez pour masquer votre nom dans Teams."
+    identify_me_loading: "Chargement depuis votre compte Teams..."
+    identify_me_unavailable: "Impossible de lire ce paramètre depuis votre compte Teams."
   about:
     build: "Version de compilation"
   account:
@@ -584,6 +598,8 @@ quit:
   always_ask: Toujours demander avant de quitter
   hang_up_and_quit: Raccrocher et quitter
 tray:
+  up_next: "À suivre"
+  now: "Maintenant"
   back_to_meeting: Revenir à la réunion
   open: Ouvrir
   quit: Quitter
@@ -707,6 +723,7 @@ calls:
     echo_test_failed: "Impossible de démarrer l'appel test"
     captions_join_failed: "Le service de sous-titres n'a pas pu rejoindre l'appel"
     caption_language_failed: Impossible de changer la langue parlée
+    caption_attribution_save_failed: "Impossible de mettre à jour l'identification dans les sous-titres"
     camera_start: "Impossible de démarrer la caméra : %{detail}"
     camera_restart: "Impossible de redémarrer la caméra : %{detail}"
     sharing_start: "Impossible de démarrer le partage : %{detail}"
@@ -748,6 +765,7 @@ calls:
     room_invite_failed: "Impossible d'ajouter %{room} à la réunion"
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
+    meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
     no_chat: "Pas encore de conversation avec cette personne"
     bad_meeting_id: "Saisissez l'ID de réunion figurant dans l'invitation."
     consult_hung_up: "%{name} a raccroché"
@@ -1151,6 +1169,16 @@ calls:
     record: "Enregistrer automatiquement"
     saving: "Enregistrement..."
     title: "Options de la réunion"
+  timer:
+    menu_item: "Minuteur"
+    start: "Démarrer"
+    pause: "Pause"
+    resume: "Reprendre"
+    reset: "Réinitialiser"
+    cancel: "Annuler le minuteur"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Tout admettre"
     allow_camera: "Autoriser la caméra"
@@ -1223,6 +1251,7 @@ calls:
     show_transcript: "Afficher la transcription"
     size: "Taille"
     spoken_language: "Langue parlée"
+    speaker_name: "Nom de l'intervenant"
     stop_detail: "Le fichier est enregistré dans le OneDrive de l'organisateur et le lien arrive dans la conversation de la réunion."
   stage:
     bring_back: "Rétablir"
@@ -2907,6 +2936,31 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  bulk_retry_session: "La session de téléchargement a changé. Sélectionnez de nouveau le fichier dans la bibliothèque."
+  bulk_download: "Télécharger (%{count})"
+  bulk_limit: "Sélectionnez au maximum %{count} fichiers par lot."
+  bulk_unavailable: "Impossible de télécharger les fichiers sélectionnés en toute sécurité."
+  bulk_download_hint: "Enregistrer les fichiers sélectionnés sans remplacer les fichiers existants. Les fichiers déjà enregistrés ou en cours de téléchargement sont ignorés."
+  bulk_destination: "Choisir un dossier de destination"
+  bulk_queued: "%{count} fichiers sur %{total} ajoutés à la file de téléchargement."
+  sort: "Tri"
+  sort_type: "Type"
+  filter_folder: "Filtrer ce dossier"
+  filter_loaded: "Filtrer les éléments partagés chargés"
+  refresh: "Actualiser le dossier"
+  sort_ascending: "Croissant"
+  sort_descending: "Décroissant"
+  change_running: "Une autre modification est encore en cours, réessayez dans un instant"
+  rename: "Renommer"
+  delete_title: "Supprimer « %{name} » ?"
+  delete_body: "L’élément et le contenu du dossier seront placés dans la corbeille."
+  change_failed: "Impossible de modifier la bibliothèque."
+  change_unconfirmed: "Le résultat de la modification est incertain. Vérifiez le dossier d’origine et, en cas de suppression, la corbeille avant de réessayer."
+  rename_hint: "Entrée pour renommer, Échap pour annuler"
+  item_changed: "L’élément a changé ou ne peut pas être modifié en toute sécurité. Actualisez le dossier."
+  item_locked: "L’élément est verrouillé. Fermez-le ou réessayez plus tard."
+  permission_denied: "Vous n’avez pas l’autorisation de modifier cet élément."
+  name_conflict: "Le nom est déjà utilisé ou la modification est en conflit avec une autre opération."
   copy_links: "Copier les liens (%{count})"
   create_hint: "Entrée pour créer, Échap pour annuler"
   empty_library: "Aucun fichier pour le moment. Importez ou déposez des fichiers ici."

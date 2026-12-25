@@ -633,6 +633,16 @@ fn meeting_items(
                 }),
         );
     }
+    if model.can_edit_meeting_timer() {
+        let timer_app = app.clone();
+        popup = popup.item(
+            PopupMenuItem::new(tr("calls.timer.menu_item"))
+                .icon(IconName::Timer)
+                .on_click(move |_, _, cx| {
+                    timer_app.update(cx, |state, cx| state.set_meeting_timer_setup(true, cx))
+                }),
+        );
+    }
     let popup = popup.item(
         PopupMenuItem::new(if captions_on {
             tr("calls.organizer.captions_off")
