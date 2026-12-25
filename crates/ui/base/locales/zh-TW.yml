@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  bulk_retry_session: "下載工作階段已變更。請在文件庫中重新選取檔案。"
+  bulk_download: "下載 (%{count})"
+  bulk_limit: "每批最多選取 %{count} 個檔案。"
+  bulk_unavailable: "無法安全下載選取的檔案。"
+  bulk_download_hint: "儲存選取的檔案，不取代現有檔案。 已儲存或正在下載的檔案將略過。"
+  bulk_destination: "選擇目的地資料夾"
+  bulk_queued: "已將 %{total} 個選取檔案中的 %{count} 個加入佇列。"
   sort: "排序"
   sort_type: "類型"
   filter_folder: "篩選此資料夾"

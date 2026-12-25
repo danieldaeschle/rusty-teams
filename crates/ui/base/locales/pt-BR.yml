@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  bulk_retry_session: "A sessão de download mudou. Selecione o arquivo novamente na biblioteca."
+  bulk_download: "Baixar (%{count})"
+  bulk_limit: "Selecione no máximo %{count} arquivos por lote."
+  bulk_unavailable: "Não é possível baixar os arquivos selecionados com segurança."
+  bulk_download_hint: "Salvar os arquivos selecionados sem substituir os existentes. Downloads já salvos ou em andamento são ignorados."
+  bulk_destination: "Escolher uma pasta de destino"
+  bulk_queued: "%{count} de %{total} arquivos selecionados na fila."
   sort: "Ordenar"
   sort_type: "Tipo"
   filter_folder: "Filtrar esta pasta"

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -19,7 +19,7 @@ use crate::channel_files::{
     file_card, library_file, library_name_matches, shared_items, sorted_entries,
     visible_library_indices,
 };
-use crate::downloads::DownloadKey;
+use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
@@ -242,6 +242,38 @@ impl SharedState {
             listing: Listing::Ready(entries),
             ..Default::default()
         }
+    }
+
+    fn selected_files(&self, generation: u64) -> Option<Vec<DriveEntry>> {
+        if self.selected.is_empty() || self.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+            return None;
+        }
+        let parent = self.path.as_ref()?.current();
+        let mut identities = HashSet::new();
+        let mut urls = HashSet::new();
+        let mut files = Vec::with_capacity(self.selected.len());
+        for index in self
+            .visible_indices()
+            .into_iter()
+            .filter(|index| self.selected.contains(index))
+        {
+            let entry = self.listed_entry(index, generation)?;
+            // This batch is files-only in the currently listed folder, not a
+            // recursive or cross-drive download. Fail rather than pick the wrong item.
+            if entry.is_folder()
+                || entry.drive_id != parent.drive_id
+                || entry.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+                || entry.drive_id.is_empty()
+                || entry.id.is_empty()
+                || entry.web_url.trim().is_empty()
+                || !identities.insert((entry.drive_id.clone(), entry.id.clone()))
+                || !urls.insert(entry.web_url.clone())
+            {
+                return None;
+            }
+            files.push(entry.clone());
+        }
+        (files.len() == self.selected.len()).then_some(files)
     }
 
     fn selected_links(&self) -> Option<String> {
@@ -536,6 +568,10 @@ impl ConversationView {
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
                         selected: &self.shared.selected,
+                        can_download_selected: self
+                            .shared
+                            .selected_files(self.shared.generation)
+                            .is_some(),
                         query: &self.shared.query,
                         sort: self.shared.sort,
                         search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -638,6 +674,9 @@ impl ConversationView {
                         state.raise_notice(tr("common.copied"), None, cx)
                     });
                 }
+            }
+            SharedCommand::DownloadSelected(generation) => {
+                self.download_selected(generation, cx);
             }
             SharedCommand::Open(index, generation) => {
                 let Some(entry) = self.library_entry(index, generation) else {
@@ -746,6 +785,106 @@ impl ConversationView {
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }
+    }
+
+    fn download_selected(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.current_library_generation(generation) {
+            return;
+        }
+        let Some(files) = self.shared.selected_files(generation) else {
+            self.show_notice(&tr("shared_tab.bulk_unavailable"), cx);
+            return;
+        };
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        let (demo, ask) = {
+            let state = self.app.read(cx);
+            (state.mode.demo, downloads::load_ask_where(&state.store))
+        };
+        if !ask {
+            let directory = if demo {
+                downloads::demo_directory()
+            } else {
+                downloads::downloads_directory()
+            };
+            self.queue_selected_downloads(&conversation, generation, files, directory, cx);
+            return;
+        }
+        // One destination for the batch, never a sequence of Save As dialogs.
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr("shared_tab.bulk_destination").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            if paths.len() != 1 {
+                return;
+            }
+            let directory = paths.remove(0);
+            this.update(cx, |this, cx| {
+                if directory.is_dir() {
+                    this.queue_selected_downloads(&conversation, generation, files, directory, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn queue_selected_downloads(
+        &mut self,
+        conversation: &str,
+        generation: u64,
+        files: Vec<DriveEntry>,
+        directory: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        // A delayed directory picker may return after navigation/selection changed.
+        if self.conversation_id().as_deref() != Some(conversation)
+            || !self.current_library_generation(generation)
+            || self.shared.selected_files(generation).as_ref() != Some(&files)
+        {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+            });
+            return;
+        }
+        let targets =
+            downloads::bulk_targets(&directory, files.iter().map(|file| file.name.as_str()));
+        let count = files.len();
+        let started = self.app.update(cx, |state, cx| {
+            let mut started = 0;
+            for (file, target) in files.into_iter().zip(targets) {
+                let key = DownloadKey::new(conversation, LIBRARY_KEY, &file.web_url);
+                // Resolve each selected item afresh by drive/item identity, rather
+                // than relying on a previously cached preauthorized download URL.
+                let source = DownloadSource::Library(library_file(&file, None, Instant::now()));
+                if state.start_bulk_download(key, file_card(&file), source, target, cx) {
+                    started += 1;
+                }
+            }
+            state.raise_notice(
+                tr_with(
+                    "shared_tab.bulk_queued",
+                    &[
+                        ("count", &started.to_string()),
+                        ("total", &count.to_string()),
+                    ],
+                ),
+                None,
+                cx,
+            );
+            started
+        });
+        if started > 0 {
+            self.shared.selected.clear();
+        }
+        cx.notify();
     }
 
     fn toggle_shared_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1609,6 +1748,75 @@ mod tests {
         assert!(state.return_from_changed_folder(&folder.folder()));
         assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
         assert!(!state.return_from_changed_folder(&folder.folder()));
+    }
+
+    #[test]
+    fn bulk_selection_requires_exact_current_file_identities_and_generation() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut state = library();
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: root.name.clone(),
+            folder: root.folder(),
+            web_url: root.web_url.clone(),
+        }));
+        state.select_all_files(true);
+        let generation = state.generation;
+        let selected = state.selected_files(generation).unwrap();
+        assert!(selected.len() > 1);
+        assert!(
+            selected.iter().all(|entry| !entry.is_folder()
+                && entry.parent_item_id.as_deref() == Some(root.id.as_str()))
+        );
+        state.set_sort(super::LibrarySort {
+            descending: true,
+            ..Default::default()
+        });
+        assert!(state.selected_files(generation).is_none());
+        let reordered = state.selected_files(state.generation).unwrap();
+        let ids = |files: &[DriveEntry]| {
+            files
+                .iter()
+                .map(|entry| entry.id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(ids(&selected), ids(&reordered));
+        state.set_query("not-in-demo".into());
+        assert!(state.selected_files(state.generation).is_none());
+    }
+
+    #[test]
+    fn bulk_selection_refuses_folder_and_cross_drive_or_duplicate_identity() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut state = library();
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: root.name.clone(),
+            folder: root.folder(),
+            web_url: root.web_url.clone(),
+        }));
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        let folder = entries.iter().position(DriveEntry::is_folder).unwrap();
+        state.selected.insert(folder);
+        assert!(state.selected_files(state.generation).is_none());
+        state.selected.clear();
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        let first = entries.iter().position(|entry| !entry.is_folder()).unwrap();
+        entries[first].drive_id = "different-drive".into();
+        state.selected.insert(first);
+        assert!(state.selected_files(state.generation).is_none());
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        entries[first].drive_id = root.drive_id.clone();
+        let duplicate = entries[first].clone();
+        entries.push(duplicate);
+        state.selected.insert(entries.len() - 1);
+        assert!(state.selected_files(state.generation).is_none());
     }
 
     #[test]

@@ -972,6 +972,13 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  bulk_retry_session: "La sesión de descarga ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
+  bulk_download: "Descargar (%{count})"
+  bulk_limit: "Selecciona como máximo %{count} archivos por lote."
+  bulk_unavailable: "No se pueden descargar de forma segura los archivos seleccionados."
+  bulk_download_hint: "Guardar los archivos seleccionados sin reemplazar los existentes. Se omiten las descargas ya guardadas o en curso."
+  bulk_destination: "Elegir una carpeta de destino"
+  bulk_queued: "%{count} de %{total} archivos seleccionados en cola."
   sort: "Ordenar"
   sort_type: "Tipo"
   filter_folder: "Filtrar esta carpeta"

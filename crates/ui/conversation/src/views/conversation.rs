@@ -875,6 +875,13 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
+        if self
+            .app
+            .update(cx, |state, cx| state.retry_bulk_download(&key, cx))
+            .is_some()
+        {
+            return;
+        }
         let current = self.app.read(cx).downloads.state(&key).cloned();
         match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}

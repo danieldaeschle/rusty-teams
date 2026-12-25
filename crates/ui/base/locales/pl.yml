@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  bulk_retry_session: "Sesja pobierania uległa zmianie. Wybierz plik ponownie w bibliotece."
+  bulk_download: "Pobierz (%{count})"
+  bulk_limit: "Wybierz maksymalnie %{count} plików w jednej partii."
+  bulk_unavailable: "Nie można bezpiecznie pobrać wybranych plików."
+  bulk_download_hint: "Zapisz wybrane pliki bez zastępowania istniejących. Zapisane lub trwające pobrania są pomijane."
+  bulk_destination: "Wybierz folder docelowy"
+  bulk_queued: "Dodano do kolejki %{count} z %{total} wybranych plików."
   sort: "Sortuj"
   sort_type: "Typ"
   filter_folder: "Filtruj ten folder"

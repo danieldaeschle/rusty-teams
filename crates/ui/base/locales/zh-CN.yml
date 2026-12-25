@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  bulk_retry_session: "下载会话已更改。请在库中重新选择文件。"
+  bulk_download: "下载 (%{count})"
+  bulk_limit: "每批最多选择 %{count} 个文件。"
+  bulk_unavailable: "无法安全下载选定的文件。"
+  bulk_download_hint: "保存选定文件，不替换现有文件。 已保存或正在下载的文件将被跳过。"
+  bulk_destination: "选择目标文件夹"
+  bulk_queued: "已将 %{total} 个选定文件中的 %{count} 个加入队列。"
   sort: "排序"
   sort_type: "类型"
   filter_folder: "筛选此文件夹"

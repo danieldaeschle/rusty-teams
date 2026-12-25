@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  bulk_retry_session: "La session de téléchargement a changé. Sélectionnez de nouveau le fichier dans la bibliothèque."
+  bulk_download: "Télécharger (%{count})"
+  bulk_limit: "Sélectionnez au maximum %{count} fichiers par lot."
+  bulk_unavailable: "Impossible de télécharger les fichiers sélectionnés en toute sécurité."
+  bulk_download_hint: "Enregistrer les fichiers sélectionnés sans remplacer les fichiers existants. Les fichiers déjà enregistrés ou en cours de téléchargement sont ignorés."
+  bulk_destination: "Choisir un dossier de destination"
+  bulk_queued: "%{count} fichiers sur %{total} ajoutés à la file de téléchargement."
   sort: "Tri"
   sort_type: "Type"
   filter_folder: "Filtrer ce dossier"

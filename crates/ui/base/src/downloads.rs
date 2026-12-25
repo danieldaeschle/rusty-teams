@@ -17,6 +17,8 @@ const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
 /// Finished entries kept in memory and in the saved history; active downloads are never pruned.
 pub const MAX_HISTORY_ENTRIES: usize = 50;
+/// Keep a batch within the number of completed items the downloads list retains.
+pub const MAX_BULK_DOWNLOAD_FILES: usize = MAX_HISTORY_ENTRIES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
@@ -130,6 +132,11 @@ pub fn click_action(state: Option<&DownloadState>) -> ClickAction {
         Some(DownloadState::Saved(path)) => ClickAction::Reveal(path.clone()),
         Some(DownloadState::Saving(_)) => ClickAction::Ignore,
     }
+}
+
+/// A bulk action must not discard a previously successful download's history.
+pub fn bulk_download_should_start(state: Option<&DownloadState>) -> bool {
+    matches!(state, None | Some(DownloadState::Failed(_)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -732,6 +739,32 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
         .expect("the numbering never runs out")
 }
 
+/// Choose distinct safe targets in selection order without creating files.
+/// PartFile still claims a free name at completion to handle filesystem races.
+pub fn bulk_targets<'a>(
+    directory: &Path,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Vec<PathBuf> {
+    let mut reserved = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            let safe = safe_file_name(name);
+            let candidate = (0usize..)
+                .map(|number| numbered_name(&safe, number))
+                .find(|candidate| {
+                    // Be conservative even on case-sensitive filesystems. A dangling
+                    // symlink is taken too; PartFile will additionally protect the final claim.
+                    !reserved.contains(&candidate.to_lowercase())
+                        && std::fs::symlink_metadata(directory.join(candidate)).is_err()
+                })
+                .expect("the numbering never runs out");
+            reserved.insert(candidate.to_lowercase());
+            directory.join(candidate)
+        })
+        .collect()
+}
+
 fn target_directory(path: &Path) -> &Path {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -789,11 +822,18 @@ impl PartFile {
     }
 
     pub fn finish_from(self, source_url: Option<&str>) -> std::io::Result<PathBuf> {
-        self.finish_with_mark(|path| mark_internet(path, source_url))
+        self.finish_with_mark(false, |path| mark_internet(path, source_url))
+    }
+
+    /// Bulk saves never replace anything, even when another process writes a
+    /// chosen name while the download is finishing.
+    pub fn finish_bulk_from(self, source_url: Option<&str>) -> std::io::Result<PathBuf> {
+        self.finish_with_mark(true, |path| mark_internet(path, source_url))
     }
 
     fn finish_with_mark(
         mut self,
+        no_clobber: bool,
         mark: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<PathBuf> {
         self.file.flush()?;
@@ -816,7 +856,8 @@ impl PartFile {
         let target = extended_target.as_path();
         #[cfg(not(windows))]
         let target = self.target.as_path();
-        if let Some(replacement) = &self.replacement
+        if !no_clobber
+            && let Some(replacement) = &self.replacement
             && file_identity(target).as_ref() == Some(&replacement.identity)
         {
             // MoveFileEx cannot replace a file while another handle to it is open, so release the
@@ -830,6 +871,18 @@ impl PartFile {
         for number in 0usize.. {
             let numbered = numbered_os_name(file_name, number);
             let candidate = target.with_file_name(&numbered);
+            if no_clobber {
+                // Use the tempfile no-replace primitive instead of creating a
+                // placeholder and then doing an unconditional overwrite.
+                match self.file.persist_noclobber(&candidate) {
+                    Ok(_) => return Ok(self.target.with_file_name(numbered)),
+                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        self.file = error.file;
+                        continue;
+                    }
+                    Err(error) => return Err(error.error),
+                }
+            }
             // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
@@ -913,6 +966,12 @@ pub fn write_demo_file(
     part.finish()
 }
 
+pub fn write_demo_bulk_file(target: &Path) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_at(target, None)?;
+    part.write(DEMO_CONTENT)?;
+    part.finish_bulk_from(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,7 +983,7 @@ mod tests {
         let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"download").unwrap();
         let path = part
-            .finish_with_mark(|_| {
+            .finish_with_mark(false, |_| {
                 Err(std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
                     "metadata unsupported",
@@ -1313,6 +1372,72 @@ mod tests {
             explorer_select_argument(Path::new("C:\\Users\\me\\Downloads\\a b.pdf")),
             "/select,\"C:\\Users\\me\\Downloads\\a b.pdf\""
         );
+    }
+
+    #[test]
+    fn bulk_selection_skips_saved_and_running_downloads() {
+        assert!(bulk_download_should_start(None));
+        assert!(bulk_download_should_start(Some(&DownloadState::Failed(
+            "offline".into()
+        ))));
+        assert!(!bulk_download_should_start(Some(&DownloadState::Saving(0))));
+        assert!(!bulk_download_should_start(Some(&DownloadState::Saved(
+            PathBuf::from("existing.txt")
+        ))));
+    }
+
+    #[test]
+    fn bulk_publication_preserves_preexisting_and_concurrent_targets() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("report.txt");
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
+        first.write(b"one").unwrap();
+        second.write(b"two").unwrap();
+        std::fs::write(&target, b"existing").unwrap();
+        let first_path = first.finish_bulk_from(None).unwrap();
+        let second_path = second.finish_bulk_from(None).unwrap();
+        assert_eq!(first_path, directory.path().join("report (1).txt"));
+        assert_eq!(second_path, directory.path().join("report (2).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+        assert_eq!(std::fs::read(first_path).unwrap(), b"one");
+        assert_eq!(std::fs::read(second_path).unwrap(), b"two");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn bulk_targets_are_distinct_safe_and_never_choose_existing_names() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("Report.pdf"), b"original").unwrap();
+        let paths = bulk_targets(
+            directory.path(),
+            [
+                "Report.pdf",
+                "Report.pdf",
+                "report (1).pdf",
+                "../bad.txt",
+                "CON",
+            ],
+        );
+        assert_eq!(paths[0], directory.path().join("Report (1).pdf"));
+        assert_eq!(paths[1], directory.path().join("Report (2).pdf"));
+        for path in &paths {
+            assert_eq!(path.parent(), Some(directory.path()));
+        }
+        assert_eq!(
+            paths
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().to_lowercase())
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            paths.len()
+        );
+        assert_eq!(paths[4], directory.path().join("_CON"));
+        assert_eq!(
+            std::fs::read(directory.path().join("Report.pdf")).unwrap(),
+            b"original"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]
