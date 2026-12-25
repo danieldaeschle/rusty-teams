@@ -236,6 +236,44 @@ impl SharedItem {
         }
     }
 
+    /// The original URL from the message only: never generate a sharing link
+    /// or copy a Graph-resolved, preauthenticated download URL.
+    pub fn copy_url(&self) -> Option<&str> {
+        let raw = match &self.content {
+            SharedContent::Link(url) => url.as_str(),
+            SharedContent::File(card) => card.open_url.as_str(),
+        };
+        let parsed = url::Url::parse(raw).ok()?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.port().is_some()
+            || raw.trim() != raw
+            || raw.contains('\\')
+            || raw.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let allowed = match &self.content {
+            SharedContent::Link(_) => teams_core::is_public_link(raw),
+            SharedContent::File(_) => {
+                let host = parsed.host_str()?;
+                parsed.scheme() == "https"
+                    && raw
+                        .get(..8)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+                    && ["sharepoint.com", "onedrive.com", "1drv.ms"]
+                        .iter()
+                        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+            }
+        };
+        allowed.then_some(raw)
+    }
+
+    pub fn matches_query(&self, filter: MessageFilter, query: &str) -> bool {
+        self.matches(filter)
+            && store::folded_name(self.name()).contains(&store::folded_name(query.trim()))
+    }
+
     fn matches(&self, filter: MessageFilter) -> bool {
         matches!(
             (filter, &self.content),
@@ -348,6 +386,54 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn shared_message_copy_uses_original_safe_reference_only() {
+        let item = |content| SharedItem {
+            content,
+            author: "Test".into(),
+            post_label: String::new(),
+            message_id: "message".into(),
+            created_at: Utc::now(),
+        };
+        let link = item(SharedContent::Link("https://example.com/a?q=1".into()));
+        assert_eq!(link.copy_url(), Some("https://example.com/a?q=1"));
+        assert!(link.matches_query(MessageFilter::Links, "EXAMPLE"));
+        assert!(!link.matches_query(MessageFilter::Files, "EXAMPLE"));
+        for bad in [
+            "https://user:pass@example.com/a",
+            "https://example.com:8443/a",
+            "https://example.com/\nother",
+            "javascript:alert(1)",
+            "https://localhost/a",
+            "https://tenant.sharepoint.com/a",
+        ] {
+            assert!(
+                item(SharedContent::Link(bad.into())).copy_url().is_none(),
+                "{bad}"
+            );
+        }
+        let file = |url: &str| {
+            item(SharedContent::File(FileCard {
+                kind: teams_core::FileKind::Word,
+                name: "Report.docx".into(),
+                content_type: None,
+                size: None,
+                open_url: url.into(),
+            }))
+        };
+        let original = "https://tenant.sharepoint.com/:w:/r/sites/test/Report.docx";
+        assert_eq!(file(original).copy_url(), Some(original));
+        for bad in [
+            "http://tenant.sharepoint.com/Report.docx",
+            "https://tenant.sharepoint.com.evil.example/Report.docx",
+            "https://evilsharepoint.com/Report.docx",
+            "https://user@tenant.sharepoint.com/Report.docx",
+            "https://graph.microsoft.com/v1.0/me/drive/content",
+        ] {
+            assert!(file(bad).copy_url().is_none(), "{bad}");
+        }
+    }
 
     fn folder(id: &str) -> DriveFolder {
         DriveFolder {
