@@ -152,6 +152,8 @@ settings:
     third_party: "Повідомлення третіх осіб"
     third_party_detail: "Ліцензії коду, шрифтів і зображень у цій програмі"
   caption:
+    app_bar: "ПАНЕЛЬ ПРОГРАМ"
+    quick_views: "ШВИДКИЙ ПЕРЕГЛЯД"
     system: СИСТЕМА
     browser: БРАУЗЕР
     compose_box: ПОЛЕ ВВЕДЕННЯ
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Вимкнено: лише «Нове повідомлення»"
     team_mentions: "@Згадки команди"
   appearance:
+    app_bar_auto_collapse: "Автоматично згортати панель програм"
+    app_bar_auto_collapse_detail: "Панель програм згортається після вибору програми. Її відкриває кнопка меню вгорі ліворуч."
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: Показувати дії з повідомленням після клацання правою кнопкою
     meeting_section: "Показувати чати нарад в окремому розділі"
     muted_section: Показувати елементи з вимкненим звуком в окремому розділі
+    quick_mentions: "Повідомлення, у яких вас згадують"
+    quick_drafts: "Повідомлення, які ви почали й не надіслали"
+    quick_saved: "Повідомлення, збережені на потім"
     enter_to: "Клавіша Enter під час написання повідомлення:"
     markdown: Форматувати повідомлення за допомогою Markdown
     markdown_detail: "Використовуйте мову розмітки Markdown, щоб задати структуру й вигляд повідомлень. Форматування застосується, щойно ви надішлете повідомлення. Коли це ввімкнено, меню параметрів форматування не показується."
@@ -845,6 +852,7 @@ calls:
     view: "Вигляд"
   prejoin:
     camera_off: Камеру вимкнено
+    default_camera: "Типова камера"
     default_device: Типовий пристрій
     starting_camera: Увімкнення камери...
     camera_failed: "Не вдалося увімкнути камеру: %{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "Умістити в кадр"
     hide_for_me: "Приховати для мене"
     hold: "Поставити на утримання"
+    lobby_view: "Показати"
     lobby_many: "Людей у фойє: %{count}"
     lobby_one: "1 людина чекає у фойє"
     make_attendee: "Зробити учасником"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "Синхронізація %{done} з %{total}"
   pinned: Закріплені
   quick_views: Швидкий перегляд
+  show_quick_view: "Показувати"
+  quick_view_always: "Завжди показувати"
+  quick_view_unread: "Коли є непрочитані"
+  quick_view_hide: "Приховати"
   teams: Команди
   proposal_from: "Пропозиція від %{agent}"
   show_message_previews: Показувати попередній перегляд повідомлень
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "Видалити розділ «%{name}»?"
   delete_section_detail: Чати з нього повернуться до розділу «Чати».
   new_channel: Новий канал
+  join_team: "Приєднатися до команди"
   new_message: Нове повідомлення
   new_items: Нові елементи
   notifications: Сповіщення
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "Ще не підключено"
     members_failed: "Не вдалося завантажити учасників. Спробуйте пізніше."
+    not_added: "Кількість людей, яких не вдалося додати: %{count}"
+    last_owner: "Команда повинна мати принаймні одного власника. Спочатку зробіть власником когось іншого."
+    change_failed: "Сталася помилка. Спробуйте ще раз."
   card:
     not_connected: "Не підключено"
     read_only: "Режим лише читання"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "Переглянути інші повідомлення для"
   placeholder: "Пошук людей, повідомлень, файлів тощо"
   unknown_sender: "Невідомо"
+join_team:
+  loading: "Завантаження команд..."
+  discover: "Огляд"
+  search: "Пошук команд"
+  search_results: "Результати пошуку"
+  teams_for_you: "Команди для вас"
+  with_code: "Приєднатися до команди за кодом"
+  enter_code: "Введіть код"
+  code_failed: "Не вдалося приєднатися до команди за цим кодом. Перевірте код або спробуйте інший."
+  join: "Приєднатися до команди"
+  joining: "Приєднання..."
+  joined: "Ви приєдналися"
+  failed: "Сталася помилка. Спробуйте приєднатися до команди пізніше."
+  public: "Загальнодоступна"
+  load_failed: "Не вдалося завантажити команди. Спробуйте пізніше."
+  none_suggested: "Зараз немає загальнодоступних команд, які можна запропонувати."
+  no_match: "Нічого не знайдено."
 team_page:
+  add_member: "Додати учасника"
+  add_to_team: "Додати учасників до %{team}"
   loading: "Завантаження учасників..."
   member: "Учасник"
   members: "Учасники"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "Власник"
   owners: "Власники"
   search_placeholder: "Пошук учасників"
+  guest: "Гість"
+  remove: "Вилучити: %{name}"
 title_bar:
   back: "Назад"
   demo: "Демо"

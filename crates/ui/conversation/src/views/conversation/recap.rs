@@ -15,6 +15,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::ConversationView;
+use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection};
 use crate::channel_files::SharedContent;
 use crate::demo_recap;
@@ -37,7 +38,7 @@ pub(super) fn search_input(
     window: &mut Window,
     cx: &mut Context<ConversationView>,
 ) -> Entity<InputState> {
-    cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)))
+    localized_input(|| tr(SEARCH_PLACEHOLDER), window, cx)
 }
 
 /// What a meeting chat's cached recording events looked like when its occurrences were listed

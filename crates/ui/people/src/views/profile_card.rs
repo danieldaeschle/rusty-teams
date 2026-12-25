@@ -930,7 +930,9 @@ impl Render for ProfileCard {
                 card.track_focus(&self.focus_handle)
             })
             .when(self.anchor.is_none(), |card| {
-                card.capture_any_mouse_down(|_, window, _| window.prevent_default())
+                // A tooltip is drawn outside the window's root and takes no font from it.
+                card.font_family(theme::font_family())
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
             })
             .w(px(CARD_WIDTH))
             .p(px(CARD_PADDING))

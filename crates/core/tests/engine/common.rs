@@ -161,6 +161,8 @@ pub(crate) struct Fake {
     pub(crate) user_app_calls: Mutex<usize>,
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
+    pub(crate) app_bar_pinned: Mutex<Vec<chatsvc::PinnedApp>>,
+    pub(crate) app_bar_pinned_fail: Mutex<bool>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
     pub(crate) bot_profiles_fail: Mutex<bool>,
     pub(crate) apps_fail: Mutex<bool>,
@@ -301,7 +303,26 @@ impl chatsvc::messages::MessageTransport for &Handle {
     }
 }
 
+pub(crate) fn drive_folder(id: &str, drive_id: &str, name: &str) -> graph::DriveEntry {
+    serde_json::from_value(json!({
+        "id": id, "name": name, "webUrl": format!("https://contoso.sharepoint.com/{id}"),
+        "parentReference": {"driveId": drive_id}, "folder": {"childCount": 3},
+    }))
+    .unwrap()
+}
+
 impl Remote for Handle {
+    async fn list_children(&self, folder: &graph::DriveFolder) -> Result<Vec<graph::DriveEntry>> {
+        Ok(vec![drive_folder("own", &folder.drive_id, "Homework")])
+    }
+
+    async fn drive_entry_by_url(&self, web_url: &str) -> Result<graph::DriveEntry> {
+        if web_url.ends_with("/Gone") {
+            return Err(Error::Unsupported("a folder that is gone"));
+        }
+        Ok(drive_folder("linked", "drive-2", "root"))
+    }
+
     async fn server_suggestions(
         &self,
         identity: &substrate_search::SearchIdentity,
@@ -1394,6 +1415,13 @@ impl Remote for Handle {
             return Err(teams_core::Error::Unsupported("user apps"));
         }
         Ok(self.user_apps.lock().unwrap().clone())
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<chatsvc::PinnedApp>> {
+        if *self.app_bar_pinned_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("app bar pinned apps"));
+        }
+        Ok(self.app_bar_pinned.lock().unwrap().clone())
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {

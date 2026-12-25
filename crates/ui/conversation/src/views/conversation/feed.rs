@@ -204,7 +204,7 @@ impl ConversationView {
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(self.app.clone(), window, cx).inline();
             composer.set_conversation(conversation_id, window, cx);
-            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+            composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx);
             composer
         });
         ReplyEditor {

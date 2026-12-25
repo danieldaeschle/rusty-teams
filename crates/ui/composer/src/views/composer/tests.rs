@@ -662,6 +662,66 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_rewritten_text_keeps_the_mentions_it_still_names(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let draft = app_widgets::views::proposal_parts::sample_entry(
+            "@Ann ask @Ann Lee and @Bo",
+            &[("u1", "Ann"), ("u2", "Ann Lee"), ("u3", "Bo")],
+            &[],
+        );
+        let cases = [
+            (
+                "@Bo, **please** ask @Ann Lee. Thanks, @Ann!",
+                "<p>@Bo, <b>please</b> ask @Ann Lee. Thanks, @Ann!</p>",
+                vec![("u3", "Bo"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            (
+                "@Ann, please ask Ann Lee.",
+                "<p>@Ann, please ask Ann Lee.</p>",
+                vec![("u1", "Ann")],
+            ),
+            (
+                "@Ann Lee, please check. Thanks, @Ann Lee and @Ann",
+                "<p>@Ann Lee, please check. Thanks, @Ann Lee and @Ann</p>",
+                vec![("u2", "Ann Lee"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            ("Please ask.", "<p>Please ask.</p>", vec![]),
+        ];
+        for (answer, html, named) in cases {
+            load(&mut typist, &draft);
+            let composer = typist.composer.clone();
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.replace_with_answer(answer, window, cx)
+                })
+            });
+            let outgoing = typist.outgoing();
+            assert_eq!(outgoing.html(), html);
+            let (_, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            let targets: Vec<_> = mentions.into_iter().map(|mention| mention.target).collect();
+            let expected: Vec<_> = named
+                .into_iter()
+                .map(|(id, name)| teams_core::MentionInput::user(id, name).target)
+                .collect();
+            assert_eq!(targets, expected, "{answer}");
+        }
+
+        // Emptied while the answer was on its way.
+        load(&mut typist, &draft);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_answer("@Bo, please check.", cx);
+                composer
+                    .input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                composer.replace_with_rewrite(window, cx);
+            })
+        });
+        assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = app_widgets::views::proposal_parts::sample_entry(
@@ -1492,6 +1552,62 @@ mod keys {
                 .update(|cx| composer.read(cx).emoji_popup.is_none())
         );
         assert_eq!(typist.value(), ":daumen");
+    }
+
+    #[gpui_kit::test]
+    fn the_placeholder_follows_the_language_in_every_place(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.type_text("half a message");
+        let composer = typist.composer.clone();
+        let mut shown_in = |language| {
+            let mut shown = String::new();
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|window, cx| {
+                let input = composer.read(cx).input.read(cx);
+                shown = input.presentation().placeholder().to_string();
+                assert_eq!(input.value().as_ref(), "half a message");
+                composer.update(cx, |composer, cx| {
+                    composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
+                });
+            });
+            shown
+        };
+        assert_eq!(shown_in("de"), "Nachricht eingeben");
+        // From here on it is the reply box of a post.
+        assert_eq!(shown_in("en"), "Reply in thread");
+        assert_eq!(shown_in("de"), "Im Thread antworten");
+        shown_in("en");
+    }
+
+    #[gpui_kit::test]
+    fn an_open_announcement_follows_the_language(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.toggle_announcement(window, cx));
+        });
+        for language in ["de", "en"] {
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|_, cx| {
+                let headline = &composer.read(cx).announcement.as_ref().unwrap().headline;
+                let shown = headline.read(cx).presentation().placeholder().to_string();
+                assert_eq!(shown, tr("composer.post.headline"));
+                let subject = composer.read(cx).subject_placeholder();
+                assert_eq!(subject, tr("composer.post.subheading"));
+            });
+        }
     }
 
     #[gpui_kit::test]

@@ -639,7 +639,12 @@ struct BubbleExtras {
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
-    run.map(|run| div().py(px(2.)).child(run_chip(&run, theme::row_hover())))
+    run.map(|run| {
+        div()
+            .max_w_full()
+            .py(px(2.))
+            .child(run_chip(&run, theme::row_hover()))
+    })
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.

@@ -571,6 +571,7 @@ calls:
     add_image: Añadir imagen...
   prejoin:
     camera_off: La cámara está apagada
+    default_camera: "Cámara predeterminada"
     default_device: Dispositivo predeterminado
     starting_camera: Iniciando la cámara...
     camera_failed: "No se ha podido iniciar la cámara: %{detail}"

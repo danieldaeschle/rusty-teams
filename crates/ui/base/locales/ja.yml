@@ -768,6 +768,7 @@ calls:
     view: "表示"
   prejoin:
     camera_off: カメラはオフです
+    default_camera: "既定のカメラ"
     default_device: 既定のデバイス
     starting_camera: カメラを起動しています...
     camera_failed: "カメラを開始できませんでした: %{detail}"
@@ -1027,6 +1028,7 @@ calls:
     fit_frame: "フレームに合わせる"
     hide_for_me: "自分に対して非表示"
     hold: "保留"
+    lobby_view: "表示"
     lobby_many: "%{count} 人がロビーで待機しています"
     lobby_one: "1 人がロビーで待機しています"
     make_attendee: "出席者にする"

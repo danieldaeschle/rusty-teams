@@ -20,6 +20,7 @@ use super::call_extras::quality_items;
 use super::call_view::{device_items, round_control};
 use super::camera_menu::{CameraMenu, background_items, demo_devices};
 use crate::app_state::AppState;
+use crate::call::device_name::device_name;
 use crate::call::prejoin::PrejoinMic;
 use crate::call::{
     AudioChoice, BackgroundPick, CallModel, CameraPreview, JoinOptions, PendingJoin,
@@ -127,10 +128,7 @@ fn label_of(entries: &[DeviceEntry], choice: &DeviceChoice) -> String {
     entries
         .iter()
         .find(|entry| &entry.choice == choice)
-        .map_or_else(
-            || tr("calls.prejoin.default_device"),
-            |entry| entry.label.clone(),
-        )
+        .map_or_else(|| tr("calls.prejoin.default_device"), device_name)
 }
 
 impl PrejoinView {

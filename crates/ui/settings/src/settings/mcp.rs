@@ -13,6 +13,7 @@ use gpui_kit::*;
 use mcp::install::{InstallReport, InstallState, Location, Target};
 use mcp::{Access, AgentPolicy};
 
+use crate::active_locale::localized_input;
 use crate::agent_api::{self, ServerStatus};
 use crate::app_state::AppState;
 use crate::data::is_one_on_one;
@@ -222,8 +223,7 @@ impl McpView {
         port_input.update(cx, |input, cx| {
             input.set_value(port.to_string(), window, cx)
         });
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("common.search")));
+        let search_input = localized_input(|| tr("common.search"), window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(&port_input, window, Self::on_port_event),
             cx.subscribe_in(&search_input, window, |_, _, event, _, cx| {

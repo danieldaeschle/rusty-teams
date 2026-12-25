@@ -182,6 +182,12 @@ pub(super) async fn on_stats(
         .is_multiple_of(TICKS_PER_SECOND * VIDEO_RECEIVE_LOG_SECONDS)
     {
         let router = s.video.router();
+        if let Some(line) = s
+            .video_receive_log
+            .missing(&router.used_mids(), &snapshot.video_decodes)
+        {
+            timeline.record("video missing", line);
+        }
         if let Some(line) = s.video_receive_log.line(
             &snapshot.video_decodes,
             f64::from(VIDEO_RECEIVE_LOG_SECONDS),

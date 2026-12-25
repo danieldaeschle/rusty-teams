@@ -49,6 +49,7 @@ use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
+use crate::call::device_name::device_name;
 use crate::call::side_panel::{
     dragged_side_panel_width, side_panel_resizable, side_panel_width, side_panels_inline,
 };
@@ -102,6 +103,7 @@ const HEADER_GAP: f32 = 12.;
 const RETURN_MAIN_CHAR_WIDTH: f32 = 8.;
 /// The button's padding and border around its label.
 const RETURN_MAIN_PADDING: f32 = 24.;
+const FOCUS_RING_ROOM: f32 = 4.;
 const LEAVE_RADIUS: f32 = 6.;
 const CHAT_HEADER_HEIGHT: f32 = 48.;
 const REACTION_RISE: f32 = 24.;
@@ -1246,7 +1248,7 @@ pub(super) fn device_items(
         .map(|entry| {
             let pick = pick.clone();
             let choice = entry.choice.clone();
-            PopupMenuItem::new(entry.label)
+            PopupMenuItem::new(device_name(&entry))
                 .checked(&entry.choice == selected)
                 .on_click(move |_, _, cx| pick(choice.clone(), cx))
         })
@@ -1570,6 +1572,18 @@ fn folded_controls(
     }
 }
 
+/// For controls that can't fold any further. Badges, which stick out of the row, are folded by
+/// then, and the added room keeps focus rings whole.
+fn cut_where_the_room_ends(controls: Div) -> Div {
+    controls
+        .flex_shrink(1.)
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .px(px(FOCUS_RING_ROOM))
+        .mx(px(-FOCUS_RING_ROOM))
+}
+
 pub fn render_call_view(
     app: &Entity<AppState>,
     state: &AppState,
@@ -1617,10 +1631,10 @@ pub fn render_call_view(
         .children(recording_chip(model))
         .children(lock_chip(model))
         .children(room_chip(model));
+    // Never narrower than Leave: first the title gives up its room, then the controls are cut.
     let end_group = h_flex()
         .flex_1()
         .flex_basis(px(0.))
-        .min_w_0()
         .justify_end()
         .gap(px(GROUP_GAP))
         .items_center()
@@ -1687,8 +1701,12 @@ pub fn render_call_view(
         .items_center()
         .child(devices)
         .child(group_divider())
-        .when(shows_reactions || shows_chat || shows_people, |row| {
-            row.child(panels_and_reactions).child(group_divider())
+        .map(|row| {
+            if shows_reactions || shows_chat || shows_people {
+                row.child(panels_and_reactions).child(group_divider())
+            } else {
+                cut_where_the_room_ends(row)
+            }
         })
         .child(stage_and_more);
     let header = header.child(title_group).child(controls).child(end_group);

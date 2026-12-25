@@ -1812,6 +1812,320 @@ pub(crate) mod frames {
         }
     }
 
+    /// At 640 px, or 800 px where the "Write with Copilot" button shows, in every language.
+    #[gpui_kit::test]
+    fn rows_of_a_narrow_chat_end_inside_it(cx: &mut TestAppContext) {
+        use crate::agents::{
+            DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, FAILED_RUN_TAG, RUN_CHIP_TAG,
+        };
+        use crate::views::composer::rewrite::{
+            ADJUST_CHIP_TAG, ADJUST_MENU_TAG, REWRITE_BUTTON_TAG, REWRITE_CLOSE_TAG,
+        };
+        const NARROW: f32 = 640.;
+        const COPILOT: f32 = 800.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let chat = Selection::Chat(PROPOSAL_CHAT.to_owned());
+        visual.update(|_, cx| app.update(cx, |state, cx| state.select(chat.clone(), cx)));
+        // The button "Open session" shows by default on Windows only.
+        let set_open_session = |visual: &mut VisualTestContext, command: &str| {
+            visual.update(|_, cx| {
+                let runs = cx.global::<crate::agents::AgentRunsHandle>().0.clone();
+                runs.update(cx, |runs, cx| {
+                    runs.update_settings(
+                        |settings| settings.agents[0].open_session_command = command.into(),
+                        cx,
+                    )
+                });
+            });
+        };
+        set_open_session(&mut visual, "");
+        collect(&mut visual, None);
+        let failed = visual.debug_bounds(FAILED_RUN_TAG).expect("the failed run");
+        let dismiss = visual.debug_bounds(FAILED_RUN_DISMISS_TAG).expect("its x");
+        assert_eq!(failed.center().y, dismiss.center().y, "one line");
+        set_open_session(&mut visual, "open {session_id}");
+        let show = |visual: &mut VisualTestContext, selection: Selection, width: f32| {
+            visual.simulate_resize(size(px(width), px(800.)));
+            visual.update(|_, cx| app.update(cx, |state, cx| state.select(selection, cx)));
+        };
+        let ends_inside = |visual: &mut VisualTestContext, tag: &'static str, locale: &str| {
+            collect(visual, Some(tag));
+            let main = visual.debug_bounds("shell/islands/main").expect("main");
+            let row = visual.debug_bounds(tag).expect("the row");
+            assert!(
+                row.right() <= main.right(),
+                "{locale}: {tag} {} ends outside {}",
+                describe(row),
+                describe(main)
+            );
+            row
+        };
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            show(
+                &mut visual,
+                Selection::Channel("demo-channel-1-2".to_owned()),
+                NARROW,
+            );
+            ends_inside(&mut visual, THREAD_FOOTER_TAG, locale);
+            show(&mut visual, chat.clone(), NARROW);
+            for tag in [DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG] {
+                ends_inside(&mut visual, tag, locale);
+            }
+            let failed = ends_inside(&mut visual, FAILED_RUN_TAG, locale);
+            let dismiss = ends_inside(&mut visual, FAILED_RUN_DISMISS_TAG, locale);
+            let below = failed.bottom() - dismiss.bottom();
+            assert!(below < px(8.), "{locale}: {below:?} left empty below");
+
+            show(&mut visual, chat.clone(), COPILOT);
+            let button = ends_inside(&mut visual, REWRITE_BUTTON_TAG, locale);
+            visual.simulate_click(button.center(), Default::default());
+            let adjust = ends_inside(&mut visual, ADJUST_CHIP_TAG, locale);
+            let close = ends_inside(&mut visual, REWRITE_CLOSE_TAG, locale);
+            assert!(!adjust.intersects(&close), "{locale}");
+            visual.simulate_click(adjust.center(), Default::default());
+            let menu = ends_inside(&mut visual, ADJUST_MENU_TAG, locale);
+            assert!(menu.bottom() <= adjust.top(), "{locale}");
+            visual.simulate_keystrokes("escape");
+            collect(&mut visual, None);
+            assert!(visual.debug_bounds(REWRITE_CLOSE_TAG).is_none(), "{locale}");
+        }
+    }
+
+    /// Opens a channel, or the conversation of `(post, reply)` in it.
+    fn show_channel(
+        app: &Entity<AppState>,
+        channel: &str,
+        conversation: Option<(&str, &str)>,
+        visual: &mut VisualTestContext,
+    ) {
+        let selection = Selection::Channel(channel.to_owned());
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| match conversation {
+                None => state.select(selection, cx),
+                Some((root, reply)) => state.jump_to(
+                    crate::app_state::MessageJump {
+                        selection,
+                        message_id: reply.to_owned(),
+                        root_message_id: Some(root.to_owned()),
+                    },
+                    cx,
+                ),
+            })
+        });
+        visual.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_narrow_channel_header_gives_up_only_what_does_not_fit(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHANNEL_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        use gpui_kit::test::TestWindowExt as _;
+        const MENU_ROWS_SCANNED: usize = 12;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        app_base::ui_locale::apply_locale("de");
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(640.), px(800.)));
+        let mut title_left = |channel, conversation| {
+            show_channel(&app, channel, conversation, &mut visual);
+            collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+            let main = visual.debug_bounds("shell/islands/main").expect("main");
+            let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
+            f32::from(title.left() - main.left())
+        };
+        // Beside the picture, and at the padding when the buttons of a meeting take its room.
+        assert_eq!(title_left("demo-channel-1-2", None), 68.);
+        assert_eq!(title_left("demo-channel-1-1", None), 20.);
+
+        title_left("demo-channel-1-2", Some(("i1", "i1r1")));
+        assert!(visual.debug_bounds(CHANNEL_DETAILS_BUTTON).is_none());
+        visual.update(|window, cx| window.click(CHANNEL_HEADER_MORE_TAG, cx));
+        visual.run_until_parked();
+        let details = crate::i18n::tr("conversation.details.open_channel");
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let menu = window.within("popup-menu");
+            let mut rows = (0..MENU_ROWS_SCANNED).filter_map(|index| menu.try_find(index));
+            assert!(rows.any(|row| row.label() == Some(details.as_str())));
+        });
+    }
+
+    fn header_name_width(name: &'static str, window: &gpui_kit::Window) -> f32 {
+        use app_ui_kit::channel_tabs::TITLE_TEXT_SIZE;
+        let mut style = window.text_style();
+        style.font_weight = gpui_kit::FontWeight::SEMIBOLD;
+        let run = style.to_run(name.len());
+        let line = window
+            .text_system()
+            .shape_line(name.into(), px(TITLE_TEXT_SIZE), &[run], None);
+        f32::from(line.width)
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_header_keeps_its_name_beside_the_tabs(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHANNEL_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        use crate::views::conversation::{BACK_TO_CHANNEL_TAG, HEADER_TITLE_MIN_WIDTH};
+        const HEADER_PADDING: f32 = 20.;
+        // "General" with a meeting, "Incidents" with many tabs, and a conversation in both.
+        let places = [
+            ("demo-channel-1-1", "General", None),
+            ("demo-channel-1-1", "General", Some(("t1", "t1r1"))),
+            ("demo-channel-1-2", "Incidents", None),
+            ("demo-channel-1-2", "Incidents", Some(("i1", "i1r1"))),
+        ];
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            for (channel, name, conversation) in places {
+                let whole = visual
+                    .update(|window, _| header_name_width(name, window))
+                    .min(HEADER_TITLE_MIN_WIDTH);
+                show_channel(&app, channel, conversation, &mut visual);
+                let mut title_width = |width: f32| {
+                    visual.simulate_resize(size(px(width), px(800.)));
+                    collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                    let main = visual.debug_bounds("shell/islands/main").expect("main");
+                    let more = visual.debug_bounds(CHANNEL_HEADER_MORE_TAG).expect("More");
+                    assert!(
+                        (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                        "{locale} {channel} {conversation:?} at {width} px: More {} in {}",
+                        describe(more),
+                        describe(main)
+                    );
+                    let back = visual.debug_bounds(BACK_TO_CHANNEL_TAG);
+                    assert_eq!(back.is_some(), conversation.is_some(), "{channel}");
+                    let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
+                    f32::from(title.size.width)
+                };
+                for width in [640., 760., 880., 1000.] {
+                    let shown = title_width(width);
+                    assert!(
+                        shown >= whole - TOLERANCE,
+                        "{locale} {channel} {conversation:?} at {width} px: the name has {shown} of {whole} px"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_meeting_chat_keeps_its_name_beside_recap_and_added_tabs(cx: &mut TestAppContext) {
+        use crate::views::conversation::HEADER_TITLE_MIN_WIDTH;
+        use crate::views::conversation::chat_header_actions::CHAT_HEADER_TITLE_TAG;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, _| {
+                let tabs = state.chat_tabs[MEMBERS_CHAT].clone();
+                state.chat_tabs.insert(RECAP_MEETING_CHAT.to_owned(), tabs);
+            })
+        });
+        let whole = visual
+            .update(|window, _| header_name_width("Daily standup", window))
+            .min(HEADER_TITLE_MIN_WIDTH);
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            for width in [1400., 1040., 1010., 980., 950., 900.] {
+                visual.simulate_resize(size(px(width), px(800.)));
+                // Coming from a group, whose title has a rename button.
+                for chat in [MEMBERS_CHAT, RECAP_MEETING_CHAT] {
+                    let selection = Selection::Chat(chat.to_owned());
+                    visual.update(|_, cx| app.update(cx, |state, cx| state.select(selection, cx)));
+                    visual.run_until_parked();
+                }
+                collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
+                assert!(
+                    f32::from(title.size.width) >= whole - TOLERANCE,
+                    "{locale} at {width} px: the name has {} of {whole} px",
+                    title.size.width
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_chat_with_tabs_below_its_title_stops_drawing(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        use app_ui_kit::channel_tabs::CHAT_SHARED_TAB_TAG;
+        const IDLE_CHAT: &str = "demo-chat-jonas";
+        const FRAMES: usize = 20;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        // Wide enough for every button, too narrow for the tabs beside the title.
+        visual.simulate_resize(size(px(930.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(IDLE_CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+        let mut asked_for = Vec::new();
+        for _ in 0..FRAMES {
+            asked_for.push(visual.update(|window, cx| window.simulate_next_frame(cx)));
+            visual.run_until_parked();
+        }
+        let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
+        let tab = visual.debug_bounds(CHAT_SHARED_TAB_TAG).expect("tab");
+        assert!(tab.top() > title.bottom(), "the tabs are beside the title");
+        assert!(
+            visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some(),
+            "the buttons are folded"
+        );
+        assert_eq!(
+            asked_for.last(),
+            Some(&0),
+            "frames asked for: {asked_for:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_folded_chat_header_opens_again_in_a_shorter_language(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        const WIDE: f32 = 1600.;
+        const STEP: f32 = 20.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        let mut shows_every_button = |locale: &str, width: f32| {
+            app_base::ui_locale::apply_locale(locale);
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+            visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some()
+        };
+        // The narrowest window that still shows every button in English.
+        let mut fits = WIDE;
+        while shows_every_button("en", fits - STEP) {
+            fits -= STEP;
+        }
+        assert!(shows_every_button("de", WIDE));
+        assert!(!shows_every_button("de", fits));
+        assert!(shows_every_button("en", fits));
+    }
+
     #[gpui_kit::test]
     fn a_chat_header_without_copilot_gives_its_room_back(cx: &mut TestAppContext) {
         use crate::views::conversation::chat_header_actions::{
@@ -7267,6 +7581,64 @@ pub(crate) mod frames {
             banner_buttons_stay_inside(&mut call_window, locale);
             end_guard_call(&mut visual, &app);
         }
+    }
+
+    fn control_bounds(window: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn leave_stays_clear_of_the_controls_in_the_narrowest_call_window(cx: &mut TestAppContext) {
+        use crate::views::call_window::CALL_WINDOW_MIN_SIZE;
+        // The narrowest window has room for these at 200 % and 150 %.
+        const ZOOMED: [f32; 2] = [280., 374.];
+        // In wide fonts "More" can lose its end at 560 px while somebody shares.
+        const CLICKABLE: f32 = 24.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            // Somebody who shares adds "Pop out" to the controls.
+            for sharer in [None, Some("8:orgid:guard-1".to_owned())] {
+                let mut call = gallery_call();
+                call.model.can_end_meeting = true;
+                call.model.screen_sharer = sharer.clone();
+                call.model
+                    .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
+                        key: "0".into(),
+                        name: "Guard Camera".into(),
+                        dshow_alias: None,
+                    }]));
+                visual.update(|_, cx| app.update(cx, |state, _| state.call = Some(call)));
+                let mut call_window = call_window_context(&mut visual);
+                let narrow = [CALL_WINDOW_MIN_SIZE.0, 600., 640., 700., 760.];
+                for width in ZOOMED.into_iter().chain(narrow) {
+                    call_window.simulate_resize(size(px(width), px(CALL_WINDOW_MIN_SIZE.1)));
+                    collect(&mut call_window, Some(CALL_LEAVE));
+                    let at = format!("{locale} at {width} px, sharer {}", sharer.is_some());
+                    found.extend(call_layout_overlaps(&mut call_window, &at));
+                    let header = row(&mut call_window, CALL_HEADER);
+                    let leave_menu = control_bounds(&mut call_window, "call-leave-menu");
+                    if !contains(header, leave_menu) {
+                        found.push(format!("{at}: Leave menu {}", describe(leave_menu)));
+                    }
+                    let controls = row(&mut call_window, CALL_CONTROLS);
+                    let more = control_bounds(&mut call_window, "call-more");
+                    let more_shown = f32::from(controls.right() - more.left());
+                    if width >= CALL_WINDOW_MIN_SIZE.0 && more_shown < CLICKABLE {
+                        found.push(format!("{at}: More {}", describe(more)));
+                    }
+                }
+                end_guard_call(&mut visual, &app);
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
     /// The chat can take four fifths of the call, which leaves the banners a narrow column.

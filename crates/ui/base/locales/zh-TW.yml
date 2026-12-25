@@ -152,6 +152,8 @@ settings:
     third_party: "第三方通知"
     third_party_detail: "此應用程式中程式碼、字型和圖片的授權"
   caption:
+    app_bar: "應用程式列"
+    quick_views: "快速檢視"
     system: 系統
     browser: 瀏覽器
     compose_box: 撰寫方塊
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
   appearance:
+    app_bar_auto_collapse: "自動摺疊應用程式列"
+    app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
@@ -416,6 +420,9 @@ settings:
     message_actions: 按右鍵時顯示訊息動作
     meeting_section: "在獨立區段顯示會議聊天"
     muted_section: 在獨立區段顯示已靜音的項目
+    quick_mentions: "有人提及您的訊息"
+    quick_drafts: "已開始但未傳送的訊息"
+    quick_saved: "您儲存供稍後查看的訊息"
     enter_to: "撰寫訊息時，按下 Enter 鍵"
     markdown: 使用 Markdown 格式化訊息
     markdown_detail: "使用 Markdown 語法定義訊息結構與樣式，傳送後即會套用格式。開啟時不會顯示格式設定選項選單。"
@@ -845,6 +852,7 @@ calls:
     view: "檢視"
   prejoin:
     camera_off: 您的攝影機已關閉
+    default_camera: "預設攝影機"
     default_device: 預設裝置
     starting_camera: 正在啟動攝影機...
     camera_failed: "攝影機無法啟動：%{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "符合畫面比例"
     hide_for_me: "為我隱藏"
     hold: "保留"
+    lobby_view: "檢視"
     lobby_many: "有 %{count} 人正在大廳等候"
     lobby_one: "有 1 人正在大廳等候"
     make_attendee: "設為出席者"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已釘選
   quick_views: 快速檢視
+  show_quick_view: "顯示"
+  quick_view_always: "一律顯示"
+  quick_view_unread: "有未讀時"
+  quick_view_hide: "隱藏"
   teams: 團隊
   proposal_from: "來自 %{agent} 的提案"
   show_message_previews: 顯示訊息預覽
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
   new_channel: 新增頻道
+  join_team: "加入團隊"
   new_message: 新訊息
   new_items: 新項目
   notifications: 通知
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "尚未連線"
     members_failed: "無法載入成員，請稍後再試。"
+    not_added: "無法新增的人數：%{count}"
+    last_owner: "團隊至少需要一位擁有者。請先將其他人設為擁有者。"
+    change_failed: "發生問題，請再試一次。"
   card:
     not_connected: "尚未連線"
     read_only: "唯讀模式"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "查看關於下列內容的其他訊息"
   placeholder: "尋找人員、訊息、檔案等等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在載入團隊..."
+  discover: "探索"
+  search: "搜尋團隊"
+  search_results: "搜尋結果"
+  teams_for_you: "為您推薦的團隊"
+  with_code: "使用代碼加入團隊"
+  enter_code: "輸入代碼"
+  code_failed: "無法使用該代碼加入團隊。請檢查代碼或嘗試其他代碼。"
+  join: "加入團隊"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "發生問題。請稍後再嘗試加入團隊。"
+  public: "公用"
+  load_failed: "無法載入團隊。請稍後再試。"
+  none_suggested: "目前沒有可推薦的公用團隊。"
+  no_match: "找不到相符的項目。"
 team_page:
+  add_member: "新增成員"
+  add_to_team: "將成員新增至 %{team}"
   loading: "正在載入成員..."
   member: "成員"
   members: "成員"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "擁有者"
   owners: "擁有者"
   search_placeholder: "搜尋成員"
+  guest: "來賓"
+  remove: "移除 %{name}"
 title_bar:
   back: "上一頁"
   demo: "示範"

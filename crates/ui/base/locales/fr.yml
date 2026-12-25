@@ -152,6 +152,8 @@ settings:
     third_party: "Avis de tiers"
     third_party_detail: "Les licences du code, des polices et des images de cette application"
   caption:
+    app_bar: "BARRE D'APPLICATIONS"
+    quick_views: "AFFICHAGES RAPIDES"
     system: SYSTÈME
     browser: NAVIGATEUR
     compose_box: ZONE DE RÉDACTION
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Désactivé : seulement « Nouveau message »"
     team_mentions: "@mentions d'équipe"
   appearance:
+    app_bar_auto_collapse: "Réduire automatiquement la barre d'applications"
+    app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: Afficher les actions du message au clic droit
     meeting_section: "Afficher les conversations de réunion dans leur propre section"
     muted_section: Afficher les éléments en sourdine dans leur propre section
+    quick_mentions: "Les messages où quelqu'un vous mentionne"
+    quick_drafts: "Les messages commencés et non envoyés"
+    quick_saved: "Les messages enregistrés pour plus tard"
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
     markdown: Mettre en forme les messages avec Markdown
     markdown_detail: "Utilisez le langage Markdown pour définir la structure et l'apparence des messages. La mise en forme s'applique lorsque vous envoyez le message. Lorsque cette option est activée, le menu des options de mise en forme n'est pas visible."
@@ -845,6 +852,7 @@ calls:
     view: "Affichage"
   prejoin:
     camera_off: Votre caméra est éteinte
+    default_camera: "Caméra par défaut"
     default_device: Appareil par défaut
     starting_camera: Démarrage de la caméra…
     camera_failed: "Impossible de démarrer la caméra : %{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "Ajuster au cadre"
     hide_for_me: "Masquer pour moi"
     hold: "Mettre en attente"
+    lobby_view: "Afficher"
     lobby_many: "%{count} personnes attendent dans la salle d'attente"
     lobby_one: "1 personne attend dans la salle d'attente"
     make_attendee: "Définir comme participant"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "Synchronisation : %{done} sur %{total}"
   pinned: Épinglés
   quick_views: Affichages rapides
+  show_quick_view: "Afficher"
+  quick_view_always: "Toujours afficher"
+  quick_view_unread: "Si non lu"
+  quick_view_hide: "Masquer"
   teams: Teams
   proposal_from: "Proposition de %{agent}"
   show_message_previews: Afficher les aperçus des messages
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
   new_channel: Nouveau canal
+  join_team: "Rejoindre une équipe"
   new_message: Nouveau message
   new_items: Nouveaux éléments
   notifications: Notifications
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "Pas encore connecté"
     members_failed: "Impossible de charger les membres. Réessayez plus tard."
+    not_added: "Personnes qui n'ont pas pu être ajoutées : %{count}"
+    last_owner: "Une équipe doit avoir au moins un propriétaire. Nommez d'abord une autre personne propriétaire."
+    change_failed: "Une erreur s'est produite. Réessayez."
   card:
     not_connected: "Non connecté"
     read_only: "Mode lecture seule"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "Afficher plus de messages pour"
   placeholder: "Rechercher des personnes, des messages, des fichiers, etc."
   unknown_sender: "Inconnu"
+join_team:
+  loading: "Chargement des équipes..."
+  discover: "Découvrir"
+  search: "Rechercher des équipes"
+  search_results: "Résultats de la recherche"
+  teams_for_you: "Équipes pour vous"
+  with_code: "Rejoindre une équipe avec un code"
+  enter_code: "Entrer le code"
+  code_failed: "Impossible de rejoindre l'équipe avec ce code. Vérifiez-le ou essayez-en un autre."
+  join: "Rejoindre l'équipe"
+  joining: "Adhésion en cours..."
+  joined: "Rejointe"
+  failed: "Une erreur s'est produite. Essayez de rejoindre l'équipe plus tard."
+  public: "Publique"
+  load_failed: "Impossible de charger les équipes. Réessayez plus tard."
+  none_suggested: "Aucune équipe publique à suggérer pour le moment."
+  no_match: "Aucun résultat trouvé."
 team_page:
+  add_member: "Ajouter un membre"
+  add_to_team: "Ajouter des membres à %{team}"
   loading: "Chargement des membres..."
   member: "Membre"
   members: "Membres"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "Propriétaire"
   owners: "Propriétaires"
   search_placeholder: "Rechercher des membres"
+  guest: "Invité"
+  remove: "Supprimer %{name}"
 title_bar:
   back: "Précédent"
   demo: "Démo"

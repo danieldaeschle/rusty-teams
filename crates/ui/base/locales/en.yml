@@ -152,6 +152,8 @@ settings:
     third_party: "Third party notice"
     third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    app_bar: "APP BAR"
+    quick_views: "QUICK VIEWS"
     system: SYSTEM
     browser: BROWSER
     compose_box: COMPOSE BOX
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Off: only \"New message\""
     team_mentions: "Team @mentions"
   appearance:
+    app_bar_auto_collapse: "Auto collapse app bar"
+    app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: Show message actions on right click
     meeting_section: "Show meeting chats in their own section"
     muted_section: Show muted items in their own section
+    quick_mentions: "Messages where somebody mentions you"
+    quick_drafts: "Messages you started and did not send"
+    quick_saved: "Messages you saved for later"
     enter_to: "When writing a message, press Enter to"
     markdown: Format messages using mark-down
     markdown_detail: "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible."
@@ -845,6 +852,7 @@ calls:
     view: "View"
   prejoin:
     camera_off: Your camera is off
+    default_camera: "Default camera"
     default_device: Default device
     starting_camera: Starting camera...
     camera_failed: "Camera could not start: %{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "Fit to frame"
     hide_for_me: "Hide for me"
     hold: "Hold"
+    lobby_view: "View"
     lobby_many: "%{count} people are waiting in the lobby"
     lobby_one: "1 person is waiting in the lobby"
     make_attendee: "Make attendee"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "Syncing %{done} of %{total}"
   pinned: Pinned
   quick_views: Quick views
+  show_quick_view: "Show"
+  quick_view_always: "Show always"
+  quick_view_unread: "When unread"
+  quick_view_hide: "Hide"
   teams: Teams
   proposal_from: "Proposal from %{agent}"
   show_message_previews: Show message previews
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
   new_channel: New channel
+  join_team: "Join team"
   new_message: New message
   new_items: New items
   notifications: Notifications
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "Not connected yet"
     members_failed: "Couldn't load the members. Try again later."
+    not_added: "People who couldn't be added: %{count}"
+    last_owner: "A team needs at least one owner. Make someone else an owner first."
+    change_failed: "Something went wrong. Please try again."
   card:
     not_connected: "Not connected"
     read_only: "Read-only mode"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "See more messages for"
   placeholder: "Look for people, messages, files and more"
   unknown_sender: "Unknown"
+join_team:
+  loading: "Loading teams..."
+  discover: "Discover"
+  search: "Search teams"
+  search_results: "Search results"
+  teams_for_you: "Teams for you"
+  with_code: "Join a team with a code"
+  enter_code: "Enter code"
+  code_failed: "Couldn't join this team with that code. Double-check the code or try another one."
+  join: "Join team"
+  joining: "Joining..."
+  joined: "Joined"
+  failed: "Something didn't work. Please try joining the team later."
+  public: "Public"
+  load_failed: "Couldn't load the teams. Try again later."
+  none_suggested: "There are no public teams to suggest right now."
+  no_match: "We didn't find any matches."
 team_page:
+  add_member: "Add member"
+  add_to_team: "Add members to %{team}"
   loading: "Loading members..."
   member: "Member"
   members: "Members"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "Owner"
   owners: "Owners"
   search_placeholder: "Search for members"
+  guest: "Guest"
+  remove: "Remove %{name}"
 title_bar:
   back: "Back"
   demo: "Demo"

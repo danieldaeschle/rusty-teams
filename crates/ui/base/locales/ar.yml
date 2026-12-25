@@ -152,6 +152,8 @@ settings:
     third_party: "إشعار الجهة الخارجية"
     third_party_detail: "تراخيص الشيفرة والخطوط والصور في هذا التطبيق"
   caption:
+    app_bar: "شريط التطبيقات"
+    quick_views: "عروض سريعة"
     system: النظام
     browser: المتصفح
     compose_box: "مربع الكتابة"
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"
   appearance:
+    app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
+    app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
     meeting_section: "عرض محادثات الاجتماعات في قسم خاص بها"
     muted_section: عرض العناصر المكتومة في قسم خاص بها
+    quick_mentions: "الرسائل التي يذكرك فيها أحدهم"
+    quick_drafts: "الرسائل التي بدأتها ولم ترسلها"
+    quick_saved: "الرسائل التي حفظتها لوقت لاحق"
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
     markdown: "تنسيق الرسائل باستخدام Markdown"
     markdown_detail: "استخدم لغة mark-down لتحديد هيكل ومظهر الرسائل. سيصبح تنسيقك ساري المفعول بمجرد إرسال رسالتك. عند تفعيل هذا، لن تكون قائمة خيارات التنسيق مرئية."
@@ -845,6 +852,7 @@ calls:
     view: "عرض"
   prejoin:
     camera_off: كاميرتك معطلة
+    default_camera: "الكاميرا الافتراضية"
     default_device: الجهاز الافتراضي
     starting_camera: بدء الكاميرا...
     camera_failed: "تعذّر بدء الكاميرا: %{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "ملاءمة للإطار"
     hide_for_me: "إخفاء لديّ فقط"
     hold: "وضع في الانتظار"
+    lobby_view: "عرض"
     lobby_many: "عدد المنتظرين في ساحة الانتظار: %{count}"
     lobby_one: "شخص واحد ينتظر في ساحة الانتظار"
     make_attendee: "تحويل إلى حاضر"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "مزامنة %{done} من %{total}"
   pinned: مثبّتة
   quick_views: عروض سريعة
+  show_quick_view: "إظهار"
+  quick_view_always: "الإظهار دائمًا"
+  quick_view_unread: "عند وجود غير مقروء"
+  quick_view_hide: "إخفاء"
   teams: الفرق
   proposal_from: "اقتراح من %{agent}"
   show_message_previews: إظهار معاينات الرسائل
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
   new_channel: قناة جديدة
+  join_team: "الانضمام إلى فريق"
   new_message: رسالة جديدة
   new_items: عناصر جديدة
   notifications: الإشعارات
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "غير متصل بعد"
     members_failed: "تعذر تحميل الأعضاء. حاول مرة أخرى لاحقاً."
+    not_added: "عدد الأشخاص الذين تعذرت إضافتهم: %{count}"
+    last_owner: "يحتاج الفريق إلى مالك واحد على الأقل. عيّن شخصًا آخر مالكًا أولاً."
+    change_failed: "حدث خطأ. حاول مرة أخرى."
   card:
     not_connected: "غير متصل"
     read_only: "وضع القراءة فقط"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "عرض المزيد من الرسائل لـ"
   placeholder: "البحث عن الأشخاص والرسائل والملفات والمزيد"
   unknown_sender: "غير معروف"
+join_team:
+  loading: "جارٍ تحميل الفرق..."
+  discover: "استكشاف"
+  search: "البحث عن الفرق"
+  search_results: "نتائج البحث"
+  teams_for_you: "فرق مقترحة لك"
+  with_code: "الانضمام إلى فريق باستخدام رمز"
+  enter_code: "أدخل الرمز"
+  code_failed: "تعذر الانضمام إلى الفريق بهذا الرمز. تحقق من الرمز أو جرّب رمزًا آخر."
+  join: "الانضمام إلى الفريق"
+  joining: "جارٍ الانضمام..."
+  joined: "تم الانضمام"
+  failed: "حدث خطأ. حاول الانضمام إلى الفريق لاحقًا."
+  public: "عام"
+  load_failed: "تعذر تحميل الفرق. حاول مرة أخرى لاحقًا."
+  none_suggested: "لا توجد فرق عامة لاقتراحها الآن."
+  no_match: "لم يتم العثور على نتائج."
 team_page:
+  add_member: "إضافة عضو"
+  add_to_team: "إضافة أعضاء إلى %{team}"
   loading: "جارٍ تحميل الأعضاء..."
   member: "عضو"
   members: "أعضاء"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "المالك"
   owners: "المالكون"
   search_placeholder: "ابحث عن الأعضاء"
+  guest: "ضيف"
+  remove: "إزالة %{name}"
 title_bar:
   back: "رجوع"
   demo: "عرض توضيحي"

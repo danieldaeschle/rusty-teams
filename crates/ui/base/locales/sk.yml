@@ -152,6 +152,8 @@ settings:
     third_party: "Upozornenie tretej strany"
     third_party_detail: "Licencie kódu, písiem a obrázkov v tejto aplikácii"
   caption:
+    app_bar: "PANEL APLIKÁCIÍ"
+    quick_views: "RÝCHLE ZOBRAZENIA"
     system: SYSTÉM
     browser: PREHLIADAČ
     compose_box: POLE SPRÁVY
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"
   appearance:
+    app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
+    app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: Zobraziť akcie správy po kliknutí pravým tlačidlom
     meeting_section: "Zobrazovať chaty schôdzí v samostatnej sekcii"
     muted_section: Zobrazovať stíšené položky v samostatnej sekcii
+    quick_mentions: "Správy, v ktorých vás niekto spomína"
+    quick_drafts: "Správy, ktoré ste začali a neodoslali"
+    quick_saved: "Správy, ktoré ste si uložili na neskôr"
     enter_to: "Pri písaní správy stlačením klávesu Enter"
     markdown: Formátovať správy pomocou Markdownu
     markdown_detail: "Pomocou jazyka Markdown môžete určiť štruktúru a vzhľad správ. Formátovanie sa použije po odoslaní správy. Keď je táto možnosť zapnutá, ponuka možností formátovania nebude viditeľná."
@@ -845,6 +852,7 @@ calls:
     view: "Zobraziť"
   prejoin:
     camera_off: Kamera je vypnutá
+    default_camera: "Predvolená kamera"
     default_device: Predvolené zariadenie
     starting_camera: Kamera sa spúšťa...
     camera_failed: "Kameru sa nepodarilo spustiť: %{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "Prispôsobiť záberu"
     hide_for_me: "Skryť pre mňa"
     hold: "Podržať"
+    lobby_view: "Zobraziť"
     lobby_many: "V čakárni čaká %{count} ľudí"
     lobby_one: "V čakárni čaká 1 osoba"
     make_attendee: "Zmeniť na účastníka"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "Synchronizácia %{done} z %{total}"
   pinned: Pripnuté
   quick_views: Rýchle zobrazenia
+  show_quick_view: "Zobraziť"
+  quick_view_always: "Vždy zobraziť"
+  quick_view_unread: "Pri neprečítaných"
+  quick_view_hide: "Skryť"
   teams: Teams
   proposal_from: "Návrh od agenta %{agent}"
   show_message_previews: Zobrazovať ukážky správ
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.
   new_channel: Nový kanál
+  join_team: "Pripojiť sa k tímu"
   new_message: Nová správa
   new_items: Nové položky
   notifications: Upozornenia
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "Zatiaľ nepripojené"
     members_failed: "Nepodarilo sa načítať členov. Skúste to znova neskôr."
+    not_added: "Počet ľudí, ktorých sa nepodarilo pridať: %{count}"
+    last_owner: "Tím musí mať aspoň jedného vlastníka. Najprv nastavte za vlastníka niekoho iného."
+    change_failed: "Niečo sa pokazilo. Skúste to znova."
   card:
     not_connected: "Nepripojené"
     read_only: "Režim iba na čítanie"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "Zobraziť ďalšie správy pre"
   placeholder: "Vyhľadajte ľudí, správy, súbory a ďalšie položky"
   unknown_sender: "Neznáme"
+join_team:
+  loading: "Načítavajú sa tímy..."
+  discover: "Objavovať"
+  search: "Hľadať tímy"
+  search_results: "Výsledky hľadania"
+  teams_for_you: "Tímy pre vás"
+  with_code: "Pripojiť sa k tímu pomocou kódu"
+  enter_code: "Zadajte kód"
+  code_failed: "K tímu sa s týmto kódom nepodarilo pripojiť. Skontrolujte kód alebo skúste iný."
+  join: "Pripojiť sa k tímu"
+  joining: "Pripája sa..."
+  joined: "Pripojené"
+  failed: "Niečo sa pokazilo. Skúste sa k tímu pripojiť neskôr."
+  public: "Verejný"
+  load_failed: "Tímy sa nepodarilo načítať. Skúste to neskôr."
+  none_suggested: "Momentálne nie sú žiadne verejné tímy, ktoré by sme navrhli."
+  no_match: "Nenašli sa žiadne výsledky."
 team_page:
+  add_member: "Pridať člena"
+  add_to_team: "Pridať členov do tímu %{team}"
   loading: "Načítavajú sa členovia..."
   member: "Člen"
   members: "Členovia"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "Vlastník"
   owners: "Vlastníci"
   search_placeholder: "Hľadať členov"
+  guest: "Hosť"
+  remove: "Odstrániť: %{name}"
 title_bar:
   back: "Späť"
   demo: "Ukážka"

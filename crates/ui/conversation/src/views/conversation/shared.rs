@@ -9,6 +9,7 @@ use store::ChannelTabRecord;
 use teams_core::{DriveEntry, DriveFolder};
 
 use super::ConversationView;
+use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, MessageFilter, SharedContent, SharedItem, file_card,
@@ -119,7 +120,7 @@ impl SharedState {
 }
 
 impl ConversationView {
-    fn channel_id(&self) -> Option<String> {
+    pub(super) fn channel_id(&self) -> Option<String> {
         match &self.current.as_ref()?.selection {
             Selection::Channel(channel_id) => Some(channel_id.clone()),
             Selection::Chat(_) => None,
@@ -168,6 +169,14 @@ impl ConversationView {
     /// What the first tab and the line under the channel name call the posts.
     pub(super) fn posts_label(&self, cx: &App) -> String {
         posts_label_of(self.channel_kind(cx))
+    }
+
+    /// What the tabs need beside the title. `None` for a chat that can still fold its buttons.
+    pub(super) fn tabs_min_width(&self) -> Option<f32> {
+        if self.foldable_chat_id().is_some() && !self.header_overflows() {
+            return None;
+        }
+        Some(self.header_fit.folded_tabs_width())
     }
 
     pub(super) fn render_tab_bar(
@@ -543,6 +552,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
+        let at_root = self
+            .shared
+            .path
+            .as_ref()
+            .is_none_or(|path| path.crumbs().len() == 1);
         if demo {
             self.load_demo_library(&channel_id, folder.is_none());
             return;
@@ -561,7 +575,13 @@ impl ConversationView {
                     (Some(root), target)
                 }
             };
-            let entries = engine.library_children(&target).await?;
+            let entries = if at_root {
+                engine
+                    .channel_library_children(&channel_id, &target)
+                    .await?
+            } else {
+                engine.library_children(&target).await?
+            };
             Ok::<_, teams_core::Error>((root, entries))
         });
         cx.spawn(async move |this, cx| {
@@ -634,8 +654,7 @@ impl ConversationView {
         let input = match &self.new_folder_input {
             Some(input) => input.clone(),
             None => {
-                let input = cx
-                    .new(|cx| InputState::new(window, cx).placeholder(tr(NEW_FOLDER_PLACEHOLDER)));
+                let input = localized_input(|| tr(NEW_FOLDER_PLACEHOLDER), window, cx);
                 let subscription = cx.subscribe_in(&input, window, Self::on_new_folder_event);
                 self._subscriptions.push(subscription);
                 self.new_folder_input = Some(input.clone());

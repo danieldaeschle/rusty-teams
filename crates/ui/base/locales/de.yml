@@ -152,6 +152,8 @@ settings:
     third_party: "Hinweis zu Drittanbietern"
     third_party_detail: "Die Lizenzen von Code, Schriften und Bildern in dieser App"
   caption:
+    app_bar: "APP-LEISTE"
+    quick_views: "SCHNELLANSICHTEN"
     system: SYSTEM
     browser: BROWSER
     compose_box: EINGABEFELD
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Aus: nur «Neue Nachricht»"
     team_mentions: "@Erwähnungen im Team"
   appearance:
+    app_bar_auto_collapse: "App-Leiste automatisch einklappen"
+    app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
@@ -416,6 +420,9 @@ settings:
     message_actions: Nachrichtenaktionen per Rechtsklick anzeigen
     meeting_section: "Besprechungschats in eigenem Abschnitt anzeigen"
     muted_section: Stummgeschaltete Einträge in eigenem Abschnitt anzeigen
+    quick_mentions: "Nachrichten, in denen Sie erwähnt werden"
+    quick_drafts: "Nachrichten, die Sie begonnen und nicht gesendet haben"
+    quick_saved: "Nachrichten, die Sie für später gespeichert haben"
     enter_to: Beim Schreiben einer Nachricht führt Eingabetaste zu
     markdown: Nachrichten mit Mark-down formatieren
     markdown_detail: "Verwenden Sie Mark-down, um Struktur und Darstellung von Nachrichten festzulegen. Die Formatierung gilt nach dem Senden. Ist diese Option aktiv, ist das Formatierungsmenü ausgeblendet."
@@ -845,6 +852,7 @@ calls:
     view: "Ansicht"
   prejoin:
     camera_off: Ihre Kamera ist aus
+    default_camera: "Standardkamera"
     default_device: Standardgerät
     starting_camera: Kamera wird gestartet...
     camera_failed: "Kamera konnte nicht starten: %{detail}"
@@ -1146,6 +1154,7 @@ calls:
     fit_frame: "An Rahmen anpassen"
     hide_for_me: "Für mich ausblenden"
     hold: "Halten"
+    lobby_view: "Anzeigen"
     lobby_many: "%{count} Personen warten im Warteraum"
     lobby_one: "1 Person wartet im Warteraum"
     make_attendee: "Zu Teilnehmer machen"
@@ -1574,6 +1583,10 @@ sidebar:
   syncing: "%{done} von %{total} synchronisiert"
   pinned: Angepinnt
   quick_views: Schnellansichten
+  show_quick_view: "Anzeigen"
+  quick_view_always: "Immer anzeigen"
+  quick_view_unread: "Bei Ungelesenem"
+  quick_view_hide: "Ausblenden"
   teams: Teams
   proposal_from: "Vorschlag von %{agent}"
   show_message_previews: Nachrichtenvorschauen anzeigen
@@ -1584,7 +1597,7 @@ sidebar:
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen
   new_chat: Neuer Chat
-  new_chat_shortcut: Neuer Chat (Strg+N)
+  new_chat_shortcut: Neuer Chat (Ctrl+N)
   more_options: Weitere Optionen
   draft: Entwurf
   draft_prefix: "Entwurf:"
@@ -1606,6 +1619,7 @@ sidebar:
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
   new_channel: Neuer Kanal
+  join_team: "Team beitreten"
   new_message: Neue Nachricht
   new_items: Neue Elemente
   notifications: Benachrichtigungen
@@ -1621,7 +1635,7 @@ sidebar:
     clear_text: Filtertext löschen
     show_box: Filterfeld anzeigen
     close_box: Filterfeld schliessen
-    show_shortcut: "%{label} (Strg+Umschalt+F)"
+    show_shortcut: "%{label} (Ctrl+Umschalt+F)"
     unread: Ungelesen
   pill:
     unread: Ungelesen
@@ -2551,6 +2565,9 @@ state:
   team:
     not_connected: "Noch nicht verbunden"
     members_failed: "Die Mitglieder konnten nicht geladen werden. Versuchen Sie es später erneut."
+    not_added: "Personen, die nicht hinzugefügt werden konnten: %{count}"
+    last_owner: "Ein Team braucht mindestens einen Besitzer. Machen Sie zuerst eine andere Person zum Besitzer."
+    change_failed: "Das hat nicht funktioniert. Versuchen Sie es noch einmal."
   card:
     not_connected: "Nicht verbunden"
     read_only: "Schreibgeschützter Modus"
@@ -2899,7 +2916,26 @@ switcher:
   more_messages_for: "Weitere Nachrichten anzeigen für"
   placeholder: "Suchen nach Personen, Nachrichten, Dateien und mehr"
   unknown_sender: "Unbekannt"
+join_team:
+  loading: "Teams werden geladen..."
+  discover: "Entdecken"
+  search: "Teams suchen"
+  search_results: "Suchergebnisse"
+  teams_for_you: "Teams für Sie"
+  with_code: "Einem Team mit einem Code beitreten"
+  enter_code: "Code eingeben"
+  code_failed: "Mit diesem Code können Sie dem Team nicht beitreten. Prüfen Sie den Code oder versuchen Sie einen anderen."
+  join: "Team beitreten"
+  joining: "Beitritt läuft..."
+  joined: "Beigetreten"
+  failed: "Das hat nicht funktioniert. Versuchen Sie später noch einmal, dem Team beizutreten."
+  public: "Öffentlich"
+  load_failed: "Die Teams konnten nicht geladen werden. Versuchen Sie es später erneut."
+  none_suggested: "Im Moment gibt es keine öffentlichen Teams, die wir vorschlagen können."
+  no_match: "Keine Treffer gefunden."
 team_page:
+  add_member: "Mitglied hinzufügen"
+  add_to_team: "Mitglieder zu %{team} hinzufügen"
   loading: "Mitglieder werden geladen..."
   member: "Mitglied"
   members: "Mitglieder"
@@ -2909,6 +2945,8 @@ team_page:
   owner: "Besitzer"
   owners: "Besitzer"
   search_placeholder: "Mitglieder suchen"
+  guest: "Gast"
+  remove: "%{name} entfernen"
 title_bar:
   back: "Zurück"
   demo: "Demo"

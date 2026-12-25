@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use browser::{BrowserPathError, InstalledBrowser, SignInBrowser};
 
+use crate::active_locale::localized_input;
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
@@ -55,10 +56,11 @@ impl SignInBrowserForm {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = SignInBrowser::load();
         let saved_custom = custom_program(&saved);
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr("settings.general.sign_in_browser_path_placeholder"))
-        });
+        let input = localized_input(
+            || tr("settings.general.sign_in_browser_path_placeholder"),
+            window,
+            cx,
+        );
         if let Some(path) = &saved_custom {
             let text = path.to_string_lossy().into_owned();
             input.update(cx, |input, cx| input.set_value(text, window, cx));

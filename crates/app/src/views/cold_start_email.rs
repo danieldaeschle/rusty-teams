@@ -15,6 +15,7 @@ use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
 
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
+use crate::active_locale::localized_input;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
@@ -33,8 +34,7 @@ pub struct ColdStartEmailPrompt {
 
 impl ColdStartEmailPrompt {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr("auth.email_prompt.placeholder")));
+        let input = localized_input(|| tr("auth.email_prompt.placeholder"), window, cx);
         input.update(cx, |state, cx| state.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let account_change = cx.observe_in(&app, window, Self::on_app_changed);

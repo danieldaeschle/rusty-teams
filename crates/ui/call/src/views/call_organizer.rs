@@ -167,7 +167,7 @@ pub fn lobby_banner(
                                     .rounded_full()
                                     .child(pill(
                                         "call-lobby-view-face",
-                                        tr("calls.chrome.view"),
+                                        tr("calls.organizer.lobby_view"),
                                         false,
                                     )),
                             )
