@@ -3,6 +3,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use store::ChannelTabRecord;
@@ -43,7 +46,6 @@ pub(super) struct SharedState {
     generation: u64,
     new_folder_open: bool,
     rename_entry: Option<DriveEntry>,
-    pending_delete: Option<DriveEntry>,
     mutation_running: Option<u64>,
     uploads_running: usize,
     creations_running: usize,
@@ -62,7 +64,6 @@ impl Default for SharedState {
             generation: 0,
             new_folder_open: false,
             rename_entry: None,
-            pending_delete: None,
             mutation_running: None,
             uploads_running: 0,
             creations_running: 0,
@@ -76,7 +77,6 @@ impl SharedState {
     fn clear_edit(&mut self) {
         self.new_folder_open = false;
         self.rename_entry = None;
-        self.pending_delete = None;
     }
 
     fn return_from_changed_folder(&mut self, changed: &DriveFolder) -> bool {
@@ -452,11 +452,6 @@ impl ConversationView {
                         &[("count", &self.shared.uploads_running.to_string())],
                     )
                 });
-                let delete_confirmation = self
-                    .shared
-                    .pending_delete
-                    .as_ref()
-                    .map(|entry| tr_with("shared_tab.delete_one", &[("name", &entry.name)]));
                 render_library(
                     LibraryView {
                         path: self.shared.path.as_ref(),
@@ -467,7 +462,6 @@ impl ConversationView {
                             .as_ref()
                             .filter(|_| self.shared.new_folder_open),
                         renaming: self.shared.rename_entry.is_some(),
-                        delete_confirmation: delete_confirmation.as_deref(),
                         writable: self.library_mutation_allowed(cx),
                         can_write: !state.mode.read_only && self.shared.mutation_running.is_none(),
                         generation: self.shared.generation,
@@ -593,24 +587,8 @@ impl ConversationView {
                 if self.library_mutation_allowed(cx)
                     && let Some(entry) = self.shared.mutable_entry(index, generation)
                 {
-                    self.shared.clear_edit();
-                    self.shared.generation += 1;
-                    self.shared.pending_delete = Some(entry);
-                    cx.notify();
-                }
-            }
-            SharedCommand::ConfirmDelete(generation) => {
-                if generation == self.shared.generation
-                    && self.library_mutation_allowed(cx)
-                    && let Some(entry) = self.shared.pending_delete.take()
-                {
-                    self.change_library_item(entry, None, cx);
-                }
-            }
-            SharedCommand::CancelDelete(generation) => {
-                if generation == self.shared.generation {
-                    self.shared.pending_delete = None;
-                    cx.notify();
+                    self.close_new_folder(cx);
+                    confirm_delete(cx.entity(), entry, window, cx);
                 }
             }
             SharedCommand::Retry => self.load_library(cx),
@@ -788,7 +766,7 @@ impl ConversationView {
         self.shared.clear_edit();
         let name = entry
             .as_ref()
-            .map(|entry| entry.name.clone())
+            .map(|entry| split_extension(entry).0.to_owned())
             .unwrap_or_default();
         self.shared.rename_entry = entry;
         let input = match &self.new_folder_input {
@@ -822,7 +800,7 @@ impl ConversationView {
     }
 
     pub(super) fn close_new_folder(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.shared.new_folder_open && self.shared.pending_delete.is_none() {
+        if !self.shared.new_folder_open {
             return false;
         }
         self.shared.clear_edit();
@@ -852,6 +830,7 @@ impl ConversationView {
             if !self.library_mutation_allowed(cx) {
                 return;
             }
+            let name = format!("{name}{}", split_extension(&entry).1);
             if name == entry.name {
                 self.shared.clear_edit();
                 cx.notify();
@@ -914,15 +893,15 @@ impl ConversationView {
         name: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.library_mutation_allowed(cx) {
-            return;
-        }
-        let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
+        let folder = self.shared.path.as_ref().map(|path| path.current().clone());
+        let Some(folder) = folder
+            .filter(|folder| self.library_mutation_allowed(cx) && entry.can_modify_in(folder))
+        else {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+            });
             return;
         };
-        if !entry.can_modify_in(&folder) {
-            return;
-        }
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
@@ -1013,7 +992,6 @@ impl ConversationView {
         let Some(target) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
             return;
         };
-        let generation = self.shared.generation;
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1023,12 +1001,11 @@ impl ConversationView {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 this.update(cx, |this, cx| {
-                    let still_current = this.shared.generation == generation
-                        && this
-                            .shared
-                            .path
-                            .as_ref()
-                            .is_some_and(|path| path.current() == &target);
+                    let still_current = this
+                        .shared
+                        .path
+                        .as_ref()
+                        .is_some_and(|path| path.current() == &target);
                     if still_current {
                         this.upload_paths(paths, cx);
                     } else {
@@ -1122,6 +1099,44 @@ impl ConversationView {
     }
 }
 
+/// A file keeps its extension when it is renamed, as in Teams: without it nothing opens the file.
+fn split_extension(entry: &DriveEntry) -> (&str, &str) {
+    match entry.name.rfind('.') {
+        Some(dot) if dot > 0 && !entry.is_folder() => entry.name.split_at(dot),
+        _ => (&entry.name, ""),
+    }
+}
+
+fn confirm_delete(
+    view: Entity<ConversationView>,
+    entry: DriveEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = tr_with("shared_tab.delete_title", &[("name", &entry.name)]);
+    let body = tr("shared_tab.delete_body");
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, entry) = (view.clone(), entry.clone());
+        let cancel = Button::new("library-cancel-delete")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let confirm = Button::new("library-confirm-delete")
+            .label(tr("common.delete"))
+            .danger()
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                view.update(cx, |view, cx| {
+                    view.change_library_item(entry.clone(), None, cx)
+                });
+            });
+        alert
+            .title(title.clone())
+            .description(body.clone())
+            .footer(DialogFooter::new().child(cancel).child(confirm))
+            .on_ok(|_, _, _| false)
+    });
+}
+
 fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
 }
@@ -1194,11 +1209,9 @@ mod tests {
         assert_eq!(state.mutable_entry(0, 0), Some(entry.clone()));
         state.generation += 1;
         assert!(state.mutable_entry(0, 0).is_none());
-        state.pending_delete = Some(entry.clone());
         state.rename_entry = Some(entry);
         state.new_folder_open = true;
         state.clear_edit();
-        assert!(state.pending_delete.is_none());
         assert!(state.rename_entry.is_none());
         assert!(!state.new_folder_open);
         state.mutation_running = Some(state.generation);
@@ -1209,6 +1222,28 @@ mod tests {
         state.uploads_running = 0;
         state.creations_running = 1;
         assert!(state.mutable_entry(0, state.generation).is_none());
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_its_extension() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut entry = demo
+            .children(&root.id)
+            .into_iter()
+            .find(|entry| !entry.is_folder())
+            .unwrap();
+        for (name, stem, extension) in [
+            ("Plan.v2.docx", "Plan.v2", ".docx"),
+            ("README", "README", ""),
+            (".gitignore", ".gitignore", ""),
+        ] {
+            entry.name = name.into();
+            assert_eq!(super::split_extension(&entry), (stem, extension));
+        }
+        entry.name = "Release 1.2".into();
+        entry.child_count = Some(0);
+        assert_eq!(super::split_extension(&entry), ("Release 1.2", ""));
     }
 
     #[test]

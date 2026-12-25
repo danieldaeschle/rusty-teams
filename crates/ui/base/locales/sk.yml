@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Stále prebieha iná zmena. Skúste to znova o chvíľu."
   rename: "Premenovať"
-  delete_one: "Odstrániť „%{name}“? Položka a obsah priečinka sa presunú do koša."
+  delete_title: "Odstrániť „%{name}“?"
+  delete_body: "Položka a obsah priečinka sa presunú do koša."
   change_failed: "Zmenu knižnice sa nepodarilo dokončiť."
   change_unconfirmed: "Zmenu knižnice sa nepodarilo potvrdiť. Pred opakovaním skontrolujte pôvodný priečinok a pri odstránení aj kôš."
   rename_hint: "Enter na premenovanie, Esc na zrušenie"

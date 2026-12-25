@@ -963,7 +963,8 @@ regional:
 shared_tab:
   change_running: "Otro cambio sigue en curso, inténtalo dentro de un momento"
   rename: "Cambiar nombre"
-  delete_one: "¿Eliminar «%{name}»? El elemento y el contenido de la carpeta irán a la papelera."
+  delete_title: "¿Eliminar «%{name}»?"
+  delete_body: "El elemento y el contenido de la carpeta irán a la papelera."
   change_failed: "No se pudo completar el cambio en la biblioteca."
   change_unconfirmed: "No se pudo confirmar el cambio en la biblioteca. Comprueba la carpeta original y, si eliminaste algo, la papelera de reciclaje antes de volver a intentarlo."
   rename_hint: "Intro para cambiar el nombre, Esc para cancelar"

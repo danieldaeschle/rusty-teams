@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
   rename: "Rinomina"
-  delete_one: "Eliminare «%{name}»? L’elemento e il contenuto della cartella verranno spostati nel cestino."
+  delete_title: "Eliminare «%{name}»?"
+  delete_body: "L’elemento e il contenuto della cartella verranno spostati nel cestino."
   change_failed: "Impossibile completare la modifica della raccolta."
   change_unconfirmed: "Impossibile confermare la modifica della raccolta. Prima di riprovare, controlla la cartella originale e, in caso di eliminazione, il cestino."
   rename_hint: "Invio per rinominare, Esc per annullare"

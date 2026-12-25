@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Une autre modification est encore en cours, réessayez dans un instant"
   rename: "Renommer"
-  delete_one: "Supprimer « %{name} » ? L’élément et le contenu du dossier seront placés dans la corbeille."
+  delete_title: "Supprimer « %{name} » ?"
+  delete_body: "L’élément et le contenu du dossier seront placés dans la corbeille."
   change_failed: "Impossible de modifier la bibliothèque."
   change_unconfirmed: "Le résultat de la modification est incertain. Vérifiez le dossier d’origine et, en cas de suppression, la corbeille avant de réessayer."
   rename_hint: "Entrée pour renommer, Échap pour annuler"

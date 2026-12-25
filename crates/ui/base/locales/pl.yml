@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
   rename: "Zmień nazwę"
-  delete_one: "Usunąć „%{name}”? Element i zawartość folderu trafią do kosza."
+  delete_title: "Usunąć „%{name}”?"
+  delete_body: "Element i zawartość folderu trafią do kosza."
   change_failed: "Nie udało się zmienić biblioteki."
   change_unconfirmed: "Nie udało się potwierdzić zmiany w bibliotece. Przed ponowną próbą sprawdź oryginalny folder, a w przypadku usunięcia także kosz."
   rename_hint: "Enter, aby zmienić nazwę, Esc, aby anulować"

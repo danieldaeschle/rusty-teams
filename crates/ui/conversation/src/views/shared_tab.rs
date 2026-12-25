@@ -52,8 +52,6 @@ pub enum SharedCommand {
     CopyLink(usize),
     Rename(usize, u64),
     Delete(usize, u64),
-    ConfirmDelete(u64),
-    CancelDelete(u64),
     SelectFile(usize, bool),
     SelectAllFiles(bool),
     CopySelectedLinks,
@@ -79,7 +77,6 @@ pub struct LibraryView<'a> {
     pub selected: &'a BTreeSet<usize>,
     pub new_folder: Option<&'a Entity<InputState>>,
     pub renaming: bool,
-    pub delete_confirmation: Option<&'a str>,
     pub writable: bool,
     pub can_write: bool,
     pub generation: u64,
@@ -628,36 +625,6 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             view.new_folder
                 .map(|input| new_folder_row(input, view.renaming)),
         )
-        .children(view.delete_confirmation.map(|text| {
-            let confirm = run.clone();
-            let cancel = run.clone();
-            let generation = view.generation;
-            v_flex()
-                .px(px(SIDE_PADDING))
-                .pb(px(8.))
-                .gap(px(8.))
-                .child(div().text_size(theme::text_label()).child(text.to_owned()))
-                .child(
-                    h_flex()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("library-cancel-delete")
-                                .label(tr("common.cancel"))
-                                .on_click(move |_, window, cx| {
-                                    cancel(SharedCommand::CancelDelete(generation), window, cx)
-                                }),
-                        )
-                        .child(
-                            Button::new("library-confirm-delete")
-                                .danger()
-                                .label(tr("common.delete"))
-                                .disabled(!view.writable)
-                                .on_click(move |_, window, cx| {
-                                    confirm(SharedCommand::ConfirmDelete(generation), window, cx)
-                                }),
-                        ),
-                )
-        }))
         .children(view.status.map(|status| {
             div()
                 .px(px(SIDE_PADDING))

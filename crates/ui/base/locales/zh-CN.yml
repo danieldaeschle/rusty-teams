@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "正在应用其他更改，请稍后重试"
   rename: "重命名"
-  delete_one: "删除“%{name}”？该项目及文件夹内容将移至回收站。"
+  delete_title: "删除“%{name}”？"
+  delete_body: "该项目及文件夹内容将移至回收站。"
   change_failed: "无法完成库更改。"
   change_unconfirmed: "无法确认库更改。重试前请检查原始文件夹；如果执行了删除，请同时检查回收站。"
   rename_hint: "按 Enter 重命名，按 Esc 取消"

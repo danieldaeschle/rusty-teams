@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Outra alteração ainda está em andamento, tente novamente em instantes"
   rename: "Renomear"
-  delete_one: "Excluir “%{name}”? O item e o conteúdo da pasta serão movidos para a lixeira."
+  delete_title: "Excluir “%{name}”?"
+  delete_body: "O item e o conteúdo da pasta serão movidos para a lixeira."
   change_failed: "Não foi possível concluir a alteração na biblioteca."
   change_unconfirmed: "Não foi possível confirmar a alteração na biblioteca. Antes de tentar novamente, verifique a pasta original e, em caso de exclusão, a lixeira."
   rename_hint: "Enter para renomear, Esc para cancelar"

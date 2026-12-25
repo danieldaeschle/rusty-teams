@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Một thay đổi khác vẫn đang được thực hiện, hãy thử lại sau giây lát"
   rename: "Đổi tên"
-  delete_one: "Xóa “%{name}”? Mục này và nội dung thư mục sẽ được chuyển vào thùng rác."
+  delete_title: "Xóa “%{name}”?"
+  delete_body: "Mục này và nội dung thư mục sẽ được chuyển vào thùng rác."
   change_failed: "Không thể hoàn tất thay đổi trong thư viện."
   change_unconfirmed: "Không thể xác nhận thay đổi trong thư viện. Hãy kiểm tra thư mục ban đầu và thùng rác nếu đã xóa trước khi thử lại."
   rename_hint: "Enter để đổi tên, Esc để hủy"

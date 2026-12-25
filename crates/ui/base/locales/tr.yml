@@ -2903,7 +2903,8 @@ share_bar:
 shared_tab:
   change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
   rename: "Yeniden adlandır"
-  delete_one: "“%{name}” silinsin mi? Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
+  delete_title: "“%{name}” silinsin mi?"
+  delete_body: "Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
   change_failed: "Kitaplık değişikliği tamamlanamadı."
   change_unconfirmed: "Kitaplık değişikliği doğrulanamadı. Yeniden denemeden önce özgün klasörü, silme işlemi yaptıysanız geri dönüşüm kutusunu kontrol edin."
   rename_hint: "Yeniden adlandırmak için Enter, iptal için Esc"

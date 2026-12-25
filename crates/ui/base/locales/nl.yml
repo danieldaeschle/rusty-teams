@@ -953,7 +953,8 @@ regional:
 shared_tab:
   change_running: "Er loopt nog een andere wijziging, probeer het zo opnieuw"
   rename: "Naam wijzigen"
-  delete_one: "‘%{name}’ verwijderen? Het item en de mapinhoud gaan naar de prullenbak."
+  delete_title: "‘%{name}’ verwijderen?"
+  delete_body: "Het item en de mapinhoud gaan naar de prullenbak."
   change_failed: "De bibliotheekwijziging kon niet worden voltooid."
   change_unconfirmed: "De bibliotheekwijziging kon niet worden bevestigd. Controleer de oorspronkelijke map en bij verwijdering de prullenbak voordat je het opnieuw probeert."
   rename_hint: "Enter om de naam te wijzigen, Esc om te annuleren"
