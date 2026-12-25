@@ -4,9 +4,10 @@ use gpui_kit::*;
 use teams_core::{ChatSection, ChatSettingChange};
 
 use super::account::{DENSITY, ENTER_KEY, Labeled, account_select, label_of};
-use crate::app_state::AppState;
+use crate::app_state::{AppState, QuickView};
 use crate::chat_settings_actions::{ChannelPostOrder, StatusIcons};
 use crate::i18n::tr;
+use crate::quick_view_display::QuickViewDisplay;
 use crate::theme;
 use crate::views::settings_rows::{Choice, caption, control_row, select, toggle_row};
 
@@ -47,6 +48,31 @@ fn labeled_choices<T: PartialEq + Copy + 'static>(
             })
         })
         .collect()
+}
+
+fn quick_view_row(app: &Entity<AppState>, view: QuickView, current: QuickViewDisplay) -> Div {
+    let (id, detail) = match view {
+        QuickView::Mentions => ("settings-quick-mentions", "settings.chats.quick_mentions"),
+        QuickView::Drafts => ("settings-quick-drafts", "settings.chats.quick_drafts"),
+        QuickView::Saved => ("settings-quick-saved", "settings.chats.quick_saved"),
+    };
+    let choices = view
+        .displays()
+        .iter()
+        .map(|display| {
+            let (app, display) = (app.clone(), *display);
+            Choice::new(display.label(), display == current, move |cx| {
+                app.update(cx, |state, cx| {
+                    state.set_quick_view_display(view, display, cx)
+                })
+            })
+        })
+        .collect();
+    control_row(
+        view.title(),
+        tr(detail),
+        select(id, current.label(), false, choices),
+    )
 }
 
 fn status_icons_row(app: &Entity<AppState>, current: StatusIcons) -> Div {
@@ -98,6 +124,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         })
     });
     let settings = state.account_chat_settings();
+    let quick_view_displays = state.quick_view_displays;
     let markdown_mode = state.markdown_mode;
     let actions_on_right_click = state.actions_on_right_click;
     let channel_post_order = state.channel_post_order;
@@ -154,6 +181,10 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             }),
         )
         .children(own_section_rows)
+        .child(caption(tr("sidebar.quick_views")))
+        .children(
+            QuickView::ALL.map(|view| quick_view_row(app, view, quick_view_displays.of(view))),
+        )
         .child(caption(tr("settings.caption.chats")))
         .child(account_select(
             app,

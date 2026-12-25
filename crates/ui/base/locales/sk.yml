@@ -416,6 +416,9 @@ settings:
     message_actions: Zobraziť akcie správy po kliknutí pravým tlačidlom
     meeting_section: "Zobrazovať chaty schôdzí v samostatnej sekcii"
     muted_section: Zobrazovať stíšené položky v samostatnej sekcii
+    quick_mentions: "Správy, v ktorých vás niekto spomína"
+    quick_drafts: "Správy, ktoré ste začali a neodoslali"
+    quick_saved: "Správy, ktoré ste si uložili na neskôr"
     enter_to: "Pri písaní správy stlačením klávesu Enter"
     markdown: Formátovať správy pomocou Markdownu
     markdown_detail: "Pomocou jazyka Markdown môžete určiť štruktúru a vzhľad správ. Formátovanie sa použije po odoslaní správy. Keď je táto možnosť zapnutá, ponuka možností formátovania nebude viditeľná."
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "Synchronizácia %{done} z %{total}"
   pinned: Pripnuté
   quick_views: Rýchle zobrazenia
+  show_quick_view: "Zobraziť"
+  quick_view_always: "Vždy zobraziť"
+  quick_view_unread: "Pri neprečítaných"
+  quick_view_hide: "Skryť"
   teams: Teams
   proposal_from: "Návrh od agenta %{agent}"
   show_message_previews: Zobrazovať ukážky správ

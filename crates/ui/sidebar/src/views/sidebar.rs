@@ -43,6 +43,7 @@ use crate::format;
 use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
+use crate::quick_view_display::QuickViewDisplay;
 use crate::settings_section::SettingsSection;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
@@ -310,6 +311,35 @@ fn drop_target(section: &Section) -> Option<Option<String>> {
         matches!(section.kind, SectionKind::Favorites | SectionKind::Folder)
             .then(|| section.id.clone()),
     )
+}
+
+fn quick_view_menu(
+    popup: PopupMenu,
+    state: &Entity<AppState>,
+    view: QuickView,
+    cx: &App,
+) -> PopupMenu {
+    let current = state.read(cx).quick_view_displays.of(view);
+    let item = |display: QuickViewDisplay| {
+        let state = state.clone();
+        PopupMenuItem::new(display.label()).on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| {
+                state.set_quick_view_display(view, display, cx)
+            })
+        })
+    };
+    let shown = view
+        .displays()
+        .iter()
+        .copied()
+        .filter(|display| *display != QuickViewDisplay::Hidden);
+    shown
+        .fold(
+            popup.label(tr("sidebar.show_quick_view")),
+            |popup, display| popup.item(item(display).checked(display == current)),
+        )
+        .separator()
+        .item(item(QuickViewDisplay::Hidden))
 }
 
 fn new_section_item(state: &Entity<AppState>, read_only: bool) -> PopupMenuItem {
@@ -1255,14 +1285,28 @@ impl SidebarView {
             .context_menu(move |popup, _, _| section_menu(popup, &menu_state, &menu))
     }
 
-    fn quick_views_section(&self, cx: &mut Context<Self>) -> (Div, f32) {
-        let (collapsed, open_view) = {
-            let state = self.state.read(cx);
-            (
-                state.collapsed.contains(QUICK_VIEWS_SECTION_ID),
-                state.quick_view,
-            )
-        };
+    /// `None` while the user hides every quick view.
+    fn quick_views_section(&self, cx: &mut Context<Self>) -> Option<(Div, f32)> {
+        let activity = self.activity_panel.read(cx).activity();
+        let unread_mention = activity
+            .read(cx)
+            .feed()
+            .unread_entries()
+            .any(|entry| entry.kind == crate::activity::feed::Kind::Mention);
+        let state = self.state.read(cx);
+        let collapsed = state.collapsed.contains(QUICK_VIEWS_SECTION_ID);
+        let open_view = state.quick_view;
+        let views: Vec<_> = QUICK_VIEWS
+            .into_iter()
+            .filter(|(view, _)| {
+                let unread = *view == QuickView::Mentions && unread_mention;
+                let open = open_view == Some(*view);
+                state.quick_view_displays.shows(*view, unread, open)
+            })
+            .collect();
+        if views.is_empty() {
+            return None;
+        }
         let mut header = h_flex()
             .id(QUICK_VIEWS_SECTION_ID)
             .h(px(SECTION_HEIGHT))
@@ -1293,7 +1337,7 @@ impl SidebarView {
                     .child(tr("sidebar.quick_views")),
             );
         if collapsed {
-            for (view, glyph) in QUICK_VIEWS {
+            for (view, glyph) in views.iter().copied() {
                 header =
                     header.child(self.quick_view_shortcut(view, glyph, open_view == Some(view)));
             }
@@ -1306,13 +1350,13 @@ impl SidebarView {
         let mut section = v_flex().w_full().child(header);
         let mut height = SECTION_GAP + SECTION_HEIGHT;
         if !collapsed {
-            for (view, glyph) in QUICK_VIEWS {
+            for (view, glyph) in views.iter().copied() {
                 section =
                     section.child(self.quick_view_row(view, glyph, open_view == Some(view), cx));
                 height += QUICK_ROW_HEIGHT;
             }
         }
-        (section, height)
+        Some((section, height))
     }
 
     fn quick_view_shortcut(
@@ -1346,7 +1390,8 @@ impl SidebarView {
         glyph: &'static str,
         selected: bool,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement {
+        let menu_state = self.state.clone();
         h_flex()
             .id(quick_view_button_id(view))
             .debug_selector(move || quick_view_selector(view))
@@ -1371,6 +1416,7 @@ impl SidebarView {
                 this.state
                     .update(cx, |state, cx| state.open_quick_view(view, cx));
             }))
+            .context_menu(move |popup, _, cx| quick_view_menu(popup, &menu_state, view, cx))
     }
 
     fn see_more_row(&self, section: &Section, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1752,8 +1798,9 @@ impl SidebarView {
             list = list.child(self.draft_row());
             y += ROW_HEIGHT;
         }
-        if !self.chat_filter.is_active() {
-            let (quick_views, quick_height) = self.quick_views_section(cx);
+        if !self.chat_filter.is_active()
+            && let Some((quick_views, quick_height)) = self.quick_views_section(cx)
+        {
             list = list.child(quick_views);
             y += quick_height;
         }

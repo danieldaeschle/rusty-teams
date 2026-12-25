@@ -416,6 +416,9 @@ settings:
     message_actions: İleti eylemlerini sağ tıklamada göster
     meeting_section: "Toplantı sohbetlerini kendi bölümlerinde göster"
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster
+    quick_mentions: "Birinin sizden bahsettiği iletiler"
+    quick_drafts: "Başlayıp göndermediğiniz iletiler"
+    quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "Eşitleniyor: %{done} / %{total}"
   pinned: Sabitlenmiş
   quick_views: Hızlı görünümler
+  show_quick_view: "Göster"
+  quick_view_always: "Her zaman göster"
+  quick_view_unread: "Okunmamış olduğunda"
+  quick_view_hide: "Gizle"
   teams: Ekipler
   proposal_from: "%{agent} önerisi"
   show_message_previews: İleti önizlemelerini göster

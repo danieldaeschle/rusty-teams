@@ -416,6 +416,9 @@ settings:
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
     meeting_section: "عرض محادثات الاجتماعات في قسم خاص بها"
     muted_section: عرض العناصر المكتومة في قسم خاص بها
+    quick_mentions: "الرسائل التي يذكرك فيها أحدهم"
+    quick_drafts: "الرسائل التي بدأتها ولم ترسلها"
+    quick_saved: "الرسائل التي حفظتها لوقت لاحق"
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
     markdown: "تنسيق الرسائل باستخدام Markdown"
     markdown_detail: "استخدم لغة mark-down لتحديد هيكل ومظهر الرسائل. سيصبح تنسيقك ساري المفعول بمجرد إرسال رسالتك. عند تفعيل هذا، لن تكون قائمة خيارات التنسيق مرئية."
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "مزامنة %{done} من %{total}"
   pinned: مثبّتة
   quick_views: عروض سريعة
+  show_quick_view: "إظهار"
+  quick_view_always: "الإظهار دائمًا"
+  quick_view_unread: "عند وجود غير مقروء"
+  quick_view_hide: "إخفاء"
   teams: الفرق
   proposal_from: "اقتراح من %{agent}"
   show_message_previews: إظهار معاينات الرسائل

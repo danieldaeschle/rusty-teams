@@ -416,6 +416,9 @@ settings:
     message_actions: Mostra le azioni sui messaggi con il clic destro
     meeting_section: "Mostra le chat delle riunioni in una sezione separata"
     muted_section: Mostra gli elementi disattivati in una sezione separata
+    quick_mentions: "Messaggi in cui qualcuno ti menziona"
+    quick_drafts: "Messaggi iniziati e non inviati"
+    quick_saved: "Messaggi salvati per dopo"
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
     markdown: Formatta i messaggi con Markdown
     markdown_detail: "Usa il linguaggio Markdown per definire la struttura e l'aspetto dei messaggi. La formattazione verrà applicata dopo l'invio del messaggio. Quando questa opzione è attiva, il menu delle opzioni di formattazione non è visibile."
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "Sincronizzazione %{done} di %{total}"
   pinned: Fissati
   quick_views: Visualizzazioni rapide
+  show_quick_view: "Mostra"
+  quick_view_always: "Mostra sempre"
+  quick_view_unread: "Se ci sono elementi non letti"
+  quick_view_hide: "Nascondi"
   teams: Team
   proposal_from: "Proposta da %{agent}"
   show_message_previews: Mostra anteprime dei messaggi

@@ -6,6 +6,7 @@ use teams_core::{
 };
 
 use crate::app_state::{AppEvent, AppState};
+use crate::quick_view_display::QuickViewDisplays;
 use crate::rows::Receipt;
 use crate::runtime;
 
@@ -214,12 +215,14 @@ impl AppState {
             self.actions_on_right_click,
             self.channel_post_order,
             self.status_icons,
+            self.quick_view_displays,
         );
         let stored = (
             stored_markdown_mode(&self.store),
             stored_actions_on_right_click(&self.store),
             stored_channel_post_order(&self.store),
             stored_status_icons(&self.store),
+            QuickViewDisplays::stored(&self.store),
         );
         if current != stored {
             (
@@ -227,6 +230,7 @@ impl AppState {
                 self.actions_on_right_click,
                 self.channel_post_order,
                 self.status_icons,
+                self.quick_view_displays,
             ) = stored;
             // An open chat has to work out its receipts again.
             cx.emit(AppEvent::ChatSettings);

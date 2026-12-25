@@ -416,6 +416,9 @@ settings:
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
     meeting_section: "Pokazuj czaty spotkań we własnej sekcji"
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
+    quick_mentions: "Wiadomości, w których ktoś o Tobie wspomina"
+    quick_drafts: "Wiadomości rozpoczęte i niewysłane"
+    quick_saved: "Wiadomości zapisane na później"
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
     markdown_detail: "Używaj języka Markdown do określania struktury i wyglądu wiadomości. Formatowanie zostanie zastosowane po wysłaniu wiadomości. Gdy ta opcja jest włączona, menu opcji formatowania nie jest widoczne."
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "Synchronizacja %{done} z %{total}"
   pinned: Przypięte
   quick_views: Szybkie widoki
+  show_quick_view: "Pokaż"
+  quick_view_always: "Zawsze pokazuj"
+  quick_view_unread: "Gdy są nieprzeczytane"
+  quick_view_hide: "Ukryj"
   teams: Zespoły
   proposal_from: "Propozycja od: %{agent}"
   show_message_previews: Pokazuj podglądy wiadomości

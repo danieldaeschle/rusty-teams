@@ -416,6 +416,9 @@ settings:
     message_actions: Afficher les actions du message au clic droit
     meeting_section: "Afficher les conversations de réunion dans leur propre section"
     muted_section: Afficher les éléments en sourdine dans leur propre section
+    quick_mentions: "Les messages où quelqu'un vous mentionne"
+    quick_drafts: "Les messages commencés et non envoyés"
+    quick_saved: "Les messages enregistrés pour plus tard"
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
     markdown: Mettre en forme les messages avec Markdown
     markdown_detail: "Utilisez le langage Markdown pour définir la structure et l'apparence des messages. La mise en forme s'applique lorsque vous envoyez le message. Lorsque cette option est activée, le menu des options de mise en forme n'est pas visible."
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "Synchronisation : %{done} sur %{total}"
   pinned: Épinglés
   quick_views: Affichages rapides
+  show_quick_view: "Afficher"
+  quick_view_always: "Toujours afficher"
+  quick_view_unread: "Si non lu"
+  quick_view_hide: "Masquer"
   teams: Teams
   proposal_from: "Proposition de %{agent}"
   show_message_previews: Afficher les aperçus des messages

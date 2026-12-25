@@ -416,6 +416,9 @@ settings:
     message_actions: Nachrichtenaktionen per Rechtsklick anzeigen
     meeting_section: "Besprechungschats in eigenem Abschnitt anzeigen"
     muted_section: Stummgeschaltete Einträge in eigenem Abschnitt anzeigen
+    quick_mentions: "Nachrichten, in denen Sie erwähnt werden"
+    quick_drafts: "Nachrichten, die Sie begonnen und nicht gesendet haben"
+    quick_saved: "Nachrichten, die Sie für später gespeichert haben"
     enter_to: Beim Schreiben einer Nachricht führt Eingabetaste zu
     markdown: Nachrichten mit Mark-down formatieren
     markdown_detail: "Verwenden Sie Mark-down, um Struktur und Darstellung von Nachrichten festzulegen. Die Formatierung gilt nach dem Senden. Ist diese Option aktiv, ist das Formatierungsmenü ausgeblendet."
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "%{done} von %{total} synchronisiert"
   pinned: Angepinnt
   quick_views: Schnellansichten
+  show_quick_view: "Anzeigen"
+  quick_view_always: "Immer anzeigen"
+  quick_view_unread: "Bei Ungelesenem"
+  quick_view_hide: "Ausblenden"
   teams: Teams
   proposal_from: "Vorschlag von %{agent}"
   show_message_previews: Nachrichtenvorschauen anzeigen

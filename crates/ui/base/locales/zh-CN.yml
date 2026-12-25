@@ -416,6 +416,9 @@ settings:
     message_actions: 右键单击时显示消息操作
     meeting_section: "在单独的分区中显示会议聊天"
     muted_section: 在单独的分区中显示已静音的项目
+    quick_mentions: "有人提及你的消息"
+    quick_drafts: "已开始但未发送的消息"
+    quick_saved: "你保存以便稍后查看的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -1565,6 +1568,10 @@ sidebar:
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已固定
   quick_views: 快速视图
+  show_quick_view: "显示"
+  quick_view_always: "始终显示"
+  quick_view_unread: "有未读时"
+  quick_view_hide: "隐藏"
   teams: 团队
   proposal_from: "来自 %{agent} 的建议"
   show_message_previews: 显示消息预览
