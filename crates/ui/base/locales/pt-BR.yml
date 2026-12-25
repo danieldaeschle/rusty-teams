@@ -999,6 +999,19 @@ calls:
     series_no_end: "Ocorre %{pattern}, das %{start} às %{end}, a partir de %{date}"
     series_all_day_until: "Ocorre %{pattern}, de %{date} até %{until}"
     series_all_day_no_end: "Ocorre %{pattern}, a partir de %{date}"
+  meeting_info:
+    menu: "Informações da reunião"
+    title: "Informações da reunião"
+    close: "Fechar informações da reunião"
+    copied: "Copiado para a área de transferência"
+    organizer: "Organizador: %{name}"
+    join_by_id: "Entrar com um ID de reunião"
+    dial_in: "Discar por telefone"
+    toll_number: "Número tarifado"
+    toll_free_number: "Número gratuito"
+    conference_id: "ID da conferência telefônica"
+    find_local_number: "Encontrar um número local"
+    no_details: "Nenhum link de entrada ou dado de discagem foi incluído nesta reunião."
   model:
     respond: "Responder"
     size_small: "Pequeno"
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "Bot adicionado"
     user_joined: "Usuário entrou"
 shortcuts:
+  edit: "Editar atalho"
+  press_keys: "Digite um atalho personalizado"
+  not_set: "Não definido"
+  reserved: "Este atalho é reservado. Escolha outro."
+  needs_modifier: "Adicione uma tecla como Ctrl ou Alt."
+  in_use: "Já usado para: %{name}. Se você salvar, ele será removido de lá."
+  reset: "Restaurar padrão"
+  reset_all: "Restaurar todos os padrões"
   search: "Pesquisar por ação ou teclas"
   empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: Geral
     navigation: Navegação
+    calendar: Calendário
     composer: Mensagens e composição
     calls: Chamadas
   label:
+    create_a_new_event: "Criar um novo evento"
+    go_to_next_time_period: "Ir para o próximo período"
+    go_to_previous_time_period: "Ir para o período anterior"
+    go_to_the_next_month: "Ir para o próximo mês"
+    go_to_the_next_week: "Ir para a próxima semana"
+    go_to_the_previous_month: "Ir para o mês anterior"
+    go_to_the_previous_week: "Ir para a semana anterior"
+    go_to_today: "Ir para hoje"
+    open_day_view: "Abrir visualização de Dia"
+    open_month_view: "Abrir visualização de Mês"
+    open_week_view: "Abrir visualização de Semana"
+    open_work_week_view: "Abrir visualização de Semana útil"
     accept_audio_call: "Aceitar chamada de áudio"
     accept_video_call: "Aceitar chamada com vídeo"
     bold: "Negrito"
@@ -1990,6 +2024,7 @@ conversation:
   shared:
     folder_name: "Nome da pasta"
     not_uploaded: "%{name}: não carregado"
+  too_many_quotes: "É possível adicionar até %{count} respostas citadas por vez."
   jump_to_newest: "Ir para o mais recente"
   select_chat: "Selecione um chat ou canal"
   loading_older: "Carregando mensagens mais antigas"
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Concluir"
   reminder_due: "Vencido"
+  reminder_upcoming: "Próximos"
+  reminder_completed: "Concluído"
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
-  bulk_retry_session: "A sessão de download mudou. Selecione o arquivo novamente na biblioteca."
+  bulk_retry_session: "A sessão de download ou a pasta de destino mudou. Selecione o arquivo novamente na biblioteca."
   bulk_download: "Baixar (%{count})"
   bulk_limit: "Selecione no máximo %{count} arquivos por lote."
   bulk_unavailable: "Não é possível baixar os arquivos selecionados com segurança."

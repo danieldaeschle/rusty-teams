@@ -264,9 +264,11 @@ impl ConversationView {
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
             self.open_thread(root_id, window, cx);
-            if quote.is_some() {
-                self.composer
-                    .update(cx, |composer, cx| composer.set_reply(quote, cx));
+            if let Some(quote) = quote {
+                let added = self
+                    .composer
+                    .update(cx, |composer, cx| composer.add_reply(quote, cx));
+                self.note_added_reply(added, cx);
             }
             return;
         }
@@ -283,12 +285,20 @@ impl ConversationView {
             self.reply_editor = Some((key, editor));
         }
         if let Some(composer) = self.reply_composer().cloned() {
-            composer.update(cx, |composer, cx| {
-                if quote.is_some() || !newly_opened {
-                    composer.set_reply(quote, cx);
-                }
+            let added = composer.update(cx, |composer, cx| {
+                let added = match quote {
+                    Some(quote) => composer.add_reply(quote, cx),
+                    None => {
+                        if !newly_opened {
+                            composer.retain_replies(|_| false, cx);
+                        }
+                        true
+                    }
+                };
                 composer.focus(window, cx);
+                added
             });
+            self.note_added_reply(added, cx);
         }
         self.remeasure_post(root_id, cx);
     }

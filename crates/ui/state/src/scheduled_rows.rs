@@ -39,7 +39,7 @@ pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
         draft,
         subject: None,
         mentions,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images: Vec::new(),
         files: Vec::new(),

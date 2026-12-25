@@ -919,6 +919,14 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  edit: "Sneltoets bewerken"
+  press_keys: "Typ een aangepaste sneltoets"
+  not_set: "Niet ingesteld"
+  reserved: "Deze sneltoets is gereserveerd. Kies een andere."
+  needs_modifier: "Voeg een toets toe, zoals Ctrl of Alt."
+  in_use: "Al in gebruik voor: %{name}. Als je opslaat, wordt de sneltoets daar verwijderd."
+  reset: "Standaard herstellen"
+  reset_all: "Alles naar standaard herstellen"
   search: "Zoeken op actie of toetsen"
   empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
@@ -962,7 +970,7 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
-  bulk_retry_session: "De downloadsessie is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
+  bulk_retry_session: "De downloadsessie of de doelmap is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
   bulk_download: "Downloaden (%{count})"
   bulk_limit: "Selecteer maximaal %{count} bestanden per batch."
   bulk_unavailable: "De geselecteerde bestanden kunnen niet veilig worden gedownload."

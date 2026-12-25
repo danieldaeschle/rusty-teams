@@ -139,6 +139,7 @@ pub struct MeetingJoin {
     pub title: String,
     pub organizer: bool,
     pub conversation_id: Option<String>,
+    pub join_url: Option<String>,
     pub demo: DemoMeeting,
 }
 
@@ -431,9 +432,19 @@ impl AppState {
             self.call_video_quality = quality;
             super::actions::save_video_quality(&self.store, quality);
         }
+        let join_url = join.join_url.clone();
         self.begin_call_with_camera(handle, model, join.conversation_id, preview_bound, cx);
+        let info = self.build_meeting_info(
+            join_url.as_deref(),
+            Some(&join.target),
+            self.call
+                .as_ref()
+                .and_then(|call| call.conversation_id.as_deref()),
+        );
         if let Some(call) = self.call.as_mut() {
             call.meeting_target = Some(join.target);
+            call.explicit_join_url = join_url;
+            call.meeting_info = info;
             if options.audio == AudioChoice::RoomAudio
                 && let Some(room) = &options.room
             {

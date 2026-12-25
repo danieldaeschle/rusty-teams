@@ -999,6 +999,19 @@ calls:
     series_no_end: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}"
     series_all_day_until: "Yineleme: %{pattern}, başlangıç %{date}, bitiş %{until}"
     series_all_day_no_end: "Yineleme: %{pattern}, başlangıç %{date}"
+  meeting_info:
+    menu: "Toplantı bilgileri"
+    title: "Toplantı bilgileri"
+    close: "Toplantı bilgilerini kapat"
+    copied: "Panoya kopyalandı"
+    organizer: "Düzenleyen: %{name}"
+    join_by_id: "Toplantı kimliğiyle katıl"
+    dial_in: "Telefonla katıl"
+    toll_number: "Ücretli numara"
+    toll_free_number: "Ücretsiz numara"
+    conference_id: "Telefon konferans kimliği"
+    find_local_number: "Yerel numara bul"
+    no_details: "Bu toplantıya katılım bağlantısı veya telefonla arama bilgisi eklenmemiş."
   model:
     respond: Yanıtla
     size_small: Küçük
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "Bot eklendi"
     user_joined: Kullanıcı katıldı
 shortcuts:
+  edit: "Kısayolu düzenle"
+  press_keys: "Özel bir kısayol yazın"
+  not_set: "Ayarlanmadı"
+  reserved: "Bu kısayol ayrılmış. Başka bir tane seçin."
+  needs_modifier: "Ctrl veya Alt gibi bir tuş ekleyin."
+  in_use: "Zaten şunun için kullanılıyor: %{name}. Kaydederseniz oradan kaldırılır."
+  reset: "Varsayılana sıfırla"
+  reset_all: "Tümünü varsayılana sıfırla"
   search: Eylem veya tuşlarla ara
   empty: Eşleşen kısayol yok
   title: Klavye kısayolları
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: Genel
     navigation: Gezinme
+    calendar: Takvim
     composer: İletiler ve yazma kutusu
     calls: Aramalar
   label:
+    create_a_new_event: "Yeni etkinlik oluştur"
+    go_to_next_time_period: "Sonraki zaman dilimine git"
+    go_to_previous_time_period: "Önceki zaman dilimine git"
+    go_to_the_next_month: "Sonraki aya git"
+    go_to_the_next_week: "Sonraki haftaya git"
+    go_to_the_previous_month: "Önceki aya git"
+    go_to_the_previous_week: "Önceki haftaya git"
+    go_to_today: "Bugüne git"
+    open_day_view: "Gün görünümünü aç"
+    open_month_view: "Ay görünümünü aç"
+    open_week_view: "Hafta görünümünü aç"
+    open_work_week_view: "Çalışma haftası görünümünü aç"
     accept_audio_call: Sesli aramayı kabul et
     accept_video_call: Görüntülü aramayı kabul et
     bold: Kalın
@@ -1990,6 +2024,7 @@ conversation:
   shared:
     folder_name: Klasör adı
     not_uploaded: "Yüklenemedi: %{name}"
+  too_many_quotes: "Aynı anda en fazla %{count} alıntılı yanıt eklenebilir."
   jump_to_newest: En yeniye git
   select_chat: Bir sohbet veya kanal seçin
   loading_older: Eski iletiler yükleniyor
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Tamamla"
   reminder_due: "Zamanı geldi"
+  reminder_upcoming: "Yaklaşan"
+  reminder_completed: "Tamamlandı"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
   saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
-  bulk_retry_session: "İndirme oturumu değişti. Dosyayı kitaplıktan yeniden seçin."
+  bulk_retry_session: "İndirme oturumu veya hedef klasör değişti. Dosyayı kitaplıktan yeniden seçin."
   bulk_download: "İndir (%{count})"
   bulk_limit: "Bir seferde en fazla %{count} dosya seçin."
   bulk_unavailable: "Seçilen dosyalar güvenli bir şekilde indirilemiyor."

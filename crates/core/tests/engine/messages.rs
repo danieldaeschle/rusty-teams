@@ -726,6 +726,33 @@ async fn chat_reply_quotes_and_channel_reply_uses_the_thread_root() {
     assert!(engine.reply_to("unknown", "m1", "x").await.is_err());
 }
 #[tokio::test]
+async fn one_message_quotes_several_others_in_order() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .reply_in_thread_with_extras(
+            CHAT,
+            &["m0002", "m0001"],
+            None,
+            "<p>both</p>",
+            &[],
+            &MessageExtras::default(),
+        )
+        .await
+        .unwrap();
+    let (_, html, _, properties) = fake.chatsvc_posts.lock().unwrap()[0].clone();
+    assert_eq!(html.matches("<blockquote").count(), 2);
+    assert!(html.find("m0002") < html.find("m0001"));
+    assert!(html.ends_with("</blockquote><p>both</p>"));
+    let quoted: serde_json::Value =
+        serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
+    assert_eq!(quoted[0]["messageId"], "m0002");
+    assert_eq!(quoted[1]["messageId"], "m0001");
+}
+
+#[tokio::test]
 async fn can_edit_and_delete_need_an_own_live_chat_message() {
     let fake = Arc::new(Fake::default());
     let mut own = message(1, 1, "<p>mine</p>");

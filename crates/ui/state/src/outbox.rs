@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
 use crate::notice::short_error;
-use crate::outgoing::Outgoing;
+use crate::outgoing::{Outgoing, ReplyPreview};
 use crate::personal_sync::my_display_name;
 use crate::runtime;
 use crate::stored_outgoing::{decode, encode};
@@ -75,12 +75,17 @@ pub async fn deliver(
     let extras = outgoing.extras();
     let html = outgoing.html();
     let mentions = &outgoing.mentions;
-    let record = match (target, &outgoing.reply) {
-        (_, Some(reply)) => {
+    let quoted: Vec<&str> = outgoing
+        .replies
+        .iter()
+        .map(|reply| reply.message_id.as_str())
+        .collect();
+    let record = match (target, quoted.is_empty()) {
+        (_, false) => {
             engine
                 .reply_in_thread_with_extras(
                     conversation_id,
-                    &reply.message_id,
+                    &quoted,
                     thread_root_id,
                     &html,
                     mentions,
@@ -88,12 +93,12 @@ pub async fn deliver(
                 )
                 .await
         }
-        (OutboxTarget::Flat, None) => {
+        (OutboxTarget::Flat, true) => {
             engine
                 .send_message_with_extras(conversation_id, &html, None, mentions, &extras)
                 .await
         }
-        (OutboxTarget::Post, None) => match &outgoing.banner {
+        (OutboxTarget::Post, true) => match &outgoing.banner {
             Some(banner) => {
                 let posted = engine
                     .post_announcement(
@@ -127,7 +132,7 @@ pub async fn deliver(
                     .await
             }
         },
-        (OutboxTarget::Thread, None) => {
+        (OutboxTarget::Thread, true) => {
             engine
                 .send_message_with_extras(conversation_id, &html, thread_root_id, mentions, &extras)
                 .await
@@ -411,31 +416,43 @@ fn with_personal_quote(
     outgoing: &Outgoing,
     body: String,
 ) -> String {
-    let Some(reply) = outgoing.reply.as_ref() else {
-        return body;
-    };
-    let original = store
-        .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
-        .ok()
-        .and_then(|mut messages| messages.remove(&reply.message_id));
-    let blockquote = quote_html(&QuoteInfo {
-        message_id: reply.message_id.clone(),
-        preview: reply.excerpt.clone(),
-        sender_name: original
-            .as_ref()
-            .and_then(|message| message.sender_name.clone())
-            .or_else(|| Some(reply.author.clone())),
-    });
-    format!("{blockquote}{body}")
+    let blockquotes: String = outgoing
+        .replies
+        .iter()
+        .map(|reply| {
+            let original = quoted_original(store, record, reply);
+            quote_html(&QuoteInfo {
+                message_id: reply.message_id.clone(),
+                preview: reply.excerpt.clone(),
+                sender_name: original
+                    .and_then(|message| message.sender_name)
+                    .or_else(|| Some(reply.author.clone())),
+            })
+        })
+        .collect();
+    format!("{blockquotes}{body}")
+}
+
+fn quoted_original(
+    store: &Store,
+    record: &OutboxRecord,
+    reply: &ReplyPreview,
+) -> Option<MessageRecord> {
+    store
+        .messages_by_id(
+            &record.conversation_id,
+            std::slice::from_ref(&reply.message_id),
+        )
+        .ok()?
+        .remove(&reply.message_id)
 }
 
 fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> Value {
-    let quoted: Vec<Value> = match outgoing.reply.as_ref() {
-        Some(reply) => {
-            let original = store
-                .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
-                .ok()
-                .and_then(|mut messages| messages.remove(&reply.message_id));
+    let quoted: Vec<Value> = outgoing
+        .replies
+        .iter()
+        .map(|reply| {
+            let original = quoted_original(store, record, reply);
             let sender = original
                 .as_ref()
                 .and_then(|message| message.sender_id.as_deref())
@@ -444,10 +461,9 @@ fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &
             let time = original
                 .map(|message| message.created_at.timestamp_millis())
                 .unwrap_or_else(|| Utc::now().timestamp_millis());
-            vec![json!({"messageId": reply.message_id, "sender": sender, "time": time})]
-        }
-        None => Vec::new(),
-    };
+            json!({"messageId": reply.message_id, "sender": sender, "time": time})
+        })
+        .collect();
     json!({
         "importance": outgoing.importance.stored(),
         "links": outgoing
@@ -893,7 +909,7 @@ mod tests {
     use teams_core::Draft;
 
     use super::*;
-    use crate::outgoing::{InlineImage, OutgoingFile, OutgoingImage, ReplyPreview};
+    use crate::outgoing::{InlineImage, OutgoingFile, OutgoingImage};
 
     fn message(sender: &str, second: u32, html: &str) -> MessageRecord {
         MessageRecord {
@@ -935,11 +951,11 @@ mod tests {
             draft: Draft::plain("a \u{FFFC} b \u{FFFC}"),
             subject: None,
             mentions: Vec::new(),
-            reply: Some(ReplyPreview {
+            replies: vec![ReplyPreview {
                 message_id: "1".to_owned(),
                 author: "Ada".to_owned(),
                 excerpt: "earlier".to_owned(),
-            }),
+            }],
             edit: None,
             images: vec![image(vec![1]), image(vec![2])],
             files: Vec::new(),
@@ -1083,7 +1099,7 @@ mod tests {
         let mut outgoing = reply_with_images();
         outgoing.draft = Draft::plain("");
         outgoing.images.clear();
-        outgoing.reply = None;
+        outgoing.replies.clear();
         outgoing.files.push(OutgoingFile {
             name: "report.pdf".into(),
             size: 10,

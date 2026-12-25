@@ -999,6 +999,19 @@ calls:
     series_no_end: "Koná sa %{pattern}, od %{start} do %{end}, začiatok %{date}"
     series_all_day_until: "Koná sa %{pattern}, začiatok %{date}, koniec %{until}"
     series_all_day_no_end: "Koná sa %{pattern}, začiatok %{date}"
+  meeting_info:
+    menu: "Informácie o schôdzi"
+    title: "Informácie o schôdzi"
+    close: "Zavrieť informácie o schôdzi"
+    copied: "Skopírované do schránky"
+    organizer: "Organizátor: %{name}"
+    join_by_id: "Pripojiť sa pomocou ID schôdzky"
+    dial_in: "Pripojiť sa telefonicky"
+    toll_number: "Spoplatnené číslo"
+    toll_free_number: "Bezplatné číslo"
+    conference_id: "ID telefonickej konferencie"
+    find_local_number: "Nájsť miestne číslo"
+    no_details: "K tejto schôdzi nebol priložený žiadny odkaz ani telefónne údaje."
   model:
     respond: "Odpovedať"
     size_small: "Malé"
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "Bot bol pridaný"
     user_joined: "Používateľ sa pripojil"
 shortcuts:
+  edit: "Upraviť skratku"
+  press_keys: "Zadajte vlastnú skratku"
+  not_set: "Nenastavené"
+  reserved: "Táto skratka je vyhradená. Vyberte inú."
+  needs_modifier: "Pridajte kláves, napríklad Ctrl alebo Alt."
+  in_use: "Už sa používa pre: %{name}. Po uložení sa tam odstráni."
+  reset: "Obnoviť predvolené"
+  reset_all: "Obnoviť všetky predvolené"
   search: "Hľadať podľa akcie alebo klávesov"
   empty: "Nenašli sa žiadne zodpovedajúce klávesové skratky"
   title: Klávesové skratky
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: Všeobecné
     navigation: Navigácia
+    calendar: Kalendár
     composer: Správy a editor
     calls: Hovory
   label:
+    create_a_new_event: "Vytvoriť novú udalosť"
+    go_to_next_time_period: "Prejsť na ďalšie obdobie"
+    go_to_previous_time_period: "Prejsť na predchádzajúce obdobie"
+    go_to_the_next_month: "Prejsť na ďalší mesiac"
+    go_to_the_next_week: "Prejsť na ďalší týždeň"
+    go_to_the_previous_month: "Prejsť na predchádzajúci mesiac"
+    go_to_the_previous_week: "Prejsť na predchádzajúci týždeň"
+    go_to_today: "Prejsť na dnešok"
+    open_day_view: "Otvoriť zobrazenie dňa"
+    open_month_view: "Otvoriť zobrazenie mesiaca"
+    open_week_view: "Otvoriť zobrazenie týždňa"
+    open_work_week_view: "Otvoriť zobrazenie pracovného týždňa"
     accept_audio_call: "Prijať hlasový hovor"
     accept_video_call: "Prijať videohovor"
     bold: "Tučné"
@@ -1990,6 +2024,7 @@ conversation:
   shared:
     folder_name: "Názov priečinka"
     not_uploaded: "%{name} nebol nahraný"
+  too_many_quotes: "Naraz možno pridať najviac %{count} citovaných odpovedí."
   jump_to_newest: "Prejsť na najnovšie"
   select_chat: "Vyberte chat alebo kanál"
   loading_older: "Načítavajú sa staršie správy"
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Dokončiť"
   reminder_due: "Splatné"
+  reminder_upcoming: "Nadchádzajúce"
+  reminder_completed: "Dokončené"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
   saved_detail_empty: "Keď vyberiete uloženú správu z chatu, zobrazí sa tu."
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
-  bulk_retry_session: "Relácia sťahovania sa zmenila. Vyberte súbor v knižnici znova."
+  bulk_retry_session: "Relácia sťahovania alebo cieľový priečinok sa zmenili. Vyberte súbor v knižnici znova."
   bulk_download: "Stiahnuť (%{count})"
   bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."
   bulk_unavailable: "Vybrané súbory nemožno bezpečne stiahnuť."

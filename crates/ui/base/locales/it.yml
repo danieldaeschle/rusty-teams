@@ -999,6 +999,19 @@ calls:
     series_no_end: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date}"
     series_all_day_until: "Si ripete %{pattern}, dal %{date} al %{until}"
     series_all_day_no_end: "Si ripete %{pattern}, dal %{date}"
+  meeting_info:
+    menu: "Informazioni sulla riunione"
+    title: "Informazioni sulla riunione"
+    close: "Chiudi informazioni sulla riunione"
+    copied: "Copiato negli appunti"
+    organizer: "Organizzatore: %{name}"
+    join_by_id: "Partecipa con un ID riunione"
+    dial_in: "Partecipa telefonicamente"
+    toll_number: "Numero a pagamento"
+    toll_free_number: "Numero verde"
+    conference_id: "ID conferenza telefonica"
+    find_local_number: "Trova un numero locale"
+    no_details: "Nessun link di partecipazione o numero telefonico incluso in questa riunione."
   model:
     respond: Rispondi
     size_small: Piccola
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "Bot aggiunto"
     user_joined: Un utente si è unito
 shortcuts:
+  edit: "Modifica scorciatoia"
+  press_keys: "Digita una scorciatoia personalizzata"
+  not_set: "Non impostata"
+  reserved: "Questa scorciatoia è riservata. Scegline un'altra."
+  needs_modifier: "Aggiungi un tasto come Ctrl o Alt."
+  in_use: "Già usata per: %{name}. Se salvi, viene rimossa da lì."
+  reset: "Ripristina predefinita"
+  reset_all: "Ripristina tutte le predefinite"
   search: Cerca per azione o tasti
   empty: Nessuna scorciatoia trovata
   title: Tasti di scelta rapida
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: Generale
     navigation: Navigazione
+    calendar: Calendario
     composer: Messaggi e casella di composizione
     calls: Chiamate
   label:
+    create_a_new_event: "Crea un nuovo evento"
+    go_to_next_time_period: "Vai al periodo successivo"
+    go_to_previous_time_period: "Vai al periodo precedente"
+    go_to_the_next_month: "Vai al mese successivo"
+    go_to_the_next_week: "Vai alla settimana successiva"
+    go_to_the_previous_month: "Vai al mese precedente"
+    go_to_the_previous_week: "Vai alla settimana precedente"
+    go_to_today: "Vai a oggi"
+    open_day_view: "Apri visualizzazione Giorno"
+    open_month_view: "Apri visualizzazione Mese"
+    open_week_view: "Apri visualizzazione Settimana"
+    open_work_week_view: "Apri visualizzazione Settimana lavorativa"
     accept_audio_call: Accetta chiamata audio
     accept_video_call: Accetta videochiamata
     bold: Grassetto
@@ -1990,6 +2024,7 @@ conversation:
   shared:
     folder_name: Nome cartella
     not_uploaded: "%{name} non caricato"
+  too_many_quotes: "È possibile aggiungere fino a %{count} risposte citate alla volta."
   jump_to_newest: Vai ai più recenti
   select_chat: Seleziona una chat o un canale
   loading_older: Caricamento dei messaggi meno recenti
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Completa"
   reminder_due: "Scaduto"
+  reminder_upcoming: "Imminenti"
+  reminder_completed: "Completati"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
-  bulk_retry_session: "La sessione di download è cambiata. Seleziona nuovamente il file nella raccolta."
+  bulk_retry_session: "La sessione di download o la cartella di destinazione è cambiata. Seleziona nuovamente il file nella raccolta."
   bulk_download: "Scarica (%{count})"
   bulk_limit: "Seleziona al massimo %{count} file per gruppo."
   bulk_unavailable: "Impossibile scaricare in modo sicuro i file selezionati."

@@ -1512,6 +1512,14 @@ sidebar:
     bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
+  edit: "ショートカットを編集"
+  press_keys: "カスタム ショートカットを入力"
+  not_set: "未設定"
+  reserved: "このショートカットは予約されています。別のものを選んでください。"
+  needs_modifier: "Ctrl や Alt などのキーを追加してください。"
+  in_use: "既に使用中: %{name}。保存すると、そちらから削除されます。"
+  reset: "既定値にリセット"
+  reset_all: "すべて既定値にリセット"
   search: "操作またはキーで検索"
   empty: "一致するショートカットはありません"
   title: キーボード ショートカット
@@ -1759,6 +1767,7 @@ conversation:
     search_transcript: "トランスクリプトを検索"
   shared:
     folder_name: "フォルダー名"
+  too_many_quotes: "引用返信は一度に %{count} 件まで追加できます。"
   jump_to_newest: "最新に移動"
   select_chat: "チャットまたはチャネルを選択してください"
   loading_older: "以前のメッセージを読み込んでいます"
@@ -2626,7 +2635,7 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
-  bulk_retry_session: "ダウンロードセッションが変更されました。ライブラリでファイルを再選択してください。"
+  bulk_retry_session: "ダウンロードセッションまたは保存先フォルダーが変更されました。ライブラリでファイルを再選択してください。"
   bulk_download: "ダウンロード (%{count})"
   bulk_limit: "一度に最大 %{count} ファイルを選択してください。"
   bulk_unavailable: "選択したファイルを安全にダウンロードできません。"

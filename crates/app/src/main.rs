@@ -513,6 +513,7 @@ fn main() {
             theme::apply(cx);
             #[cfg(target_os = "macos")]
             app_menu::bind_keys(cx);
+            views::custom_keys::load(&store);
             bind_keys(cx);
             keyboard_layout::follow_layout_changes(cx);
             let mut events = None;

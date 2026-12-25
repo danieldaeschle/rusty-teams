@@ -999,6 +999,19 @@ calls:
     series_no_end: "Odbywa się %{pattern}, od %{start} do %{end}, początek %{date}"
     series_all_day_until: "Odbywa się %{pattern}, początek %{date}, koniec %{until}"
     series_all_day_no_end: "Odbywa się %{pattern}, początek %{date}"
+  meeting_info:
+    menu: "Informacje o spotkaniu"
+    title: "Informacje o spotkaniu"
+    close: "Zamknij informacje o spotkaniu"
+    copied: "Skopiowano do schowka"
+    organizer: "Organizator: %{name}"
+    join_by_id: "Dołącz za pomocą identyfikatora spotkania"
+    dial_in: "Połącz się telefonicznie"
+    toll_number: "Numer płatny"
+    toll_free_number: "Numer bezpłatny"
+    conference_id: "Identyfikator konferencji telefonicznej"
+    find_local_number: "Znajdź numer lokalny"
+    no_details: "To spotkanie nie zawiera linku do dołączenia ani danych połączenia telefonicznego."
   model:
     respond: "Odpowiedz"
     size_small: "Mały"
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "Dodano bota"
     user_joined: "Użytkownik dołączył"
 shortcuts:
+  edit: "Edytuj skrót"
+  press_keys: "Wpisz własny skrót"
+  not_set: "Nie ustawiono"
+  reserved: "Ten skrót jest zarezerwowany. Wybierz inny."
+  needs_modifier: "Dodaj klawisz, na przykład Ctrl lub Alt."
+  in_use: "Już używany dla: %{name}. Po zapisaniu zostanie tam usunięty."
+  reset: "Przywróć domyślny"
+  reset_all: "Przywróć wszystkie domyślne"
   search: "Szukaj według akcji lub klawiszy"
   empty: "Brak pasujących skrótów"
   title: Skróty klawiaturowe
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: Ogólne
     navigation: Nawigacja
+    calendar: Kalendarz
     composer: Wiadomości i pole tworzenia
     calls: Połączenia
   label:
+    create_a_new_event: "Utwórz nowe wydarzenie"
+    go_to_next_time_period: "Przejdź do następnego okresu"
+    go_to_previous_time_period: "Przejdź do poprzedniego okresu"
+    go_to_the_next_month: "Przejdź do następnego miesiąca"
+    go_to_the_next_week: "Przejdź do następnego tygodnia"
+    go_to_the_previous_month: "Przejdź do poprzedniego miesiąca"
+    go_to_the_previous_week: "Przejdź do poprzedniego tygodnia"
+    go_to_today: "Przejdź do dzisiaj"
+    open_day_view: "Otwórz widok dnia"
+    open_month_view: "Otwórz widok miesiąca"
+    open_week_view: "Otwórz widok tygodnia"
+    open_work_week_view: "Otwórz widok tygodnia roboczego"
     accept_audio_call: "Odbierz połączenie audio"
     accept_video_call: "Odbierz połączenie wideo"
     bold: "Pogrubienie"
@@ -1990,6 +2024,7 @@ conversation:
   shared:
     folder_name: "Nazwa folderu"
     not_uploaded: "Nie przekazano: %{name}"
+  too_many_quotes: "Jednocześnie można dodać maksymalnie %{count} cytowanych odpowiedzi."
   jump_to_newest: "Przejdź do najnowszych"
   select_chat: "Wybierz czat lub kanał"
   loading_older: "Wczytywanie starszych wiadomości"
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Zakończ"
   reminder_due: "Termin"
+  reminder_upcoming: "Nadchodzące"
+  reminder_completed: "Ukończone"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
-  bulk_retry_session: "Sesja pobierania uległa zmianie. Wybierz plik ponownie w bibliotece."
+  bulk_retry_session: "Sesja pobierania lub folder docelowy uległy zmianie. Wybierz plik ponownie w bibliotece."
   bulk_download: "Pobierz (%{count})"
   bulk_limit: "Wybierz maksymalnie %{count} plików w jednej partii."
   bulk_unavailable: "Nie można bezpiecznie pobrać wybranych plików."

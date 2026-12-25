@@ -36,6 +36,7 @@ impl AppState {
                     target,
                     title: screen.title,
                     breakout: None,
+                    explicit_join_url: screen.explicit_join_url,
                 },
                 cx,
             ),
@@ -149,6 +150,7 @@ impl AppState {
                 target,
                 title,
                 breakout: None,
+                explicit_join_url: None,
             },
             cx,
         );
@@ -168,6 +170,7 @@ impl AppState {
                     organizer_id: "demo-me".to_owned(),
                     meeting_data: None,
                 }),
+                explicit_join_url: None,
                 group_room: false,
                 peer: None,
             },
@@ -177,6 +180,7 @@ impl AppState {
                 title: "Mara Lindqvist".to_owned(),
                 conversation_id: Some("demo-chat-mara".to_owned()),
                 meeting_target: None,
+                explicit_join_url: None,
                 group_room: false,
                 peer: Some(super::end_screen::EndPeer {
                     user_id: Some("demo-mara".to_owned()),

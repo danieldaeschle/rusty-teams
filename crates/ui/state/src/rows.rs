@@ -2598,7 +2598,7 @@ mod tests {
             draft: teams_core::Draft::plain(text),
             subject: None,
             mentions: Vec::new(),
-            reply: None,
+            replies: Vec::new(),
             edit: None,
             images: Vec::new(),
             files: Vec::new(),

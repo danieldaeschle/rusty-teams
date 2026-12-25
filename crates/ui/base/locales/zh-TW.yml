@@ -999,6 +999,19 @@ calls:
     series_no_end: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起"
     series_all_day_until: "%{pattern}舉行，自 %{date} 起，至 %{until}"
     series_all_day_no_end: "%{pattern}舉行，自 %{date} 起"
+  meeting_info:
+    menu: "會議資訊"
+    title: "會議資訊"
+    close: "關閉會議資訊"
+    copied: "已複製到剪貼簿"
+    organizer: "主辦人：%{name}"
+    join_by_id: "使用會議識別碼加入"
+    dial_in: "透過電話撥入"
+    toll_number: "付費號碼"
+    toll_free_number: "免付費號碼"
+    conference_id: "電話會議識別碼"
+    find_local_number: "尋找當地號碼"
+    no_details: "此會議未包含加入連結或撥入詳細資訊。"
   model:
     respond: "回覆"
     size_small: "小"
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "已新增 Bot"
     user_joined: "使用者已加入"
 shortcuts:
+  edit: "編輯快速鍵"
+  press_keys: "輸入自訂快速鍵"
+  not_set: "未設定"
+  reserved: "此快速鍵已保留。請選擇其他快速鍵。"
+  needs_modifier: "請加入 Ctrl 或 Alt 等按鍵。"
+  in_use: "已用於：%{name}。儲存後將從該處移除。"
+  reset: "重設為預設值"
+  reset_all: "全部重設為預設值"
   search: "依動作或按鍵搜尋"
   empty: "沒有相符的快速鍵"
   title: 鍵盤快速鍵
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: 一般
     navigation: 導覽
+    calendar: 行事曆
     composer: 訊息與撰寫區
     calls: 通話
   label:
+    create_a_new_event: "建立新活動"
+    go_to_next_time_period: "前往下一個時間段"
+    go_to_previous_time_period: "前往上一個時間段"
+    go_to_the_next_month: "前往下個月"
+    go_to_the_next_week: "前往下一週"
+    go_to_the_previous_month: "前往上個月"
+    go_to_the_previous_week: "前往上一週"
+    go_to_today: "前往今天"
+    open_day_view: "開啟日檢視"
+    open_month_view: "開啟月檢視"
+    open_week_view: "開啟週檢視"
+    open_work_week_view: "開啟工作週檢視"
     accept_audio_call: "接聽語音通話"
     accept_video_call: "接聽視訊通話"
     bold: "粗體"
@@ -1990,6 +2024,7 @@ conversation:
   shared:
     folder_name: "資料夾名稱"
     not_uploaded: "未上傳 %{name}"
+  too_many_quotes: "一次最多可新增 %{count} 則引用回覆。"
   jump_to_newest: "跳至最新訊息"
   select_chat: "請選擇一個聊天或頻道"
   loading_older: "正在載入較舊的訊息"
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "完成"
   reminder_due: "到期"
+  reminder_upcoming: "即將到來"
+  reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消儲存"
   saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
-  bulk_retry_session: "下載工作階段已變更。請在文件庫中重新選取檔案。"
+  bulk_retry_session: "下載工作階段或目的地資料夾已變更。請在文件庫中重新選取檔案。"
   bulk_download: "下載 (%{count})"
   bulk_limit: "每批最多選取 %{count} 個檔案。"
   bulk_unavailable: "無法安全下載選取的檔案。"

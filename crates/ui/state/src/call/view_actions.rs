@@ -155,8 +155,11 @@ impl AppState {
             && call.model.effective_layout() == CallLayout::Content;
         // Keep local self-view publishing when a second pre-join screen or mini-window may read
         // it; skip conversion, mirroring, and upload when hidden on the main call stage.
-        let wants_self_view =
-            !call.viewing || prejoin_open || (!call.model.view.hide_me && !content_hides_self);
+        let on_the_stage = call.model.focus().is_some_and(|focus| focus.own);
+        let wants_self_view = !call.viewing
+            || prejoin_open
+            || on_the_stage
+            || (!call.model.view.hide_me && !content_hides_self);
         call.video.set_self_view_enabled(wants_self_view);
         let wants = video_wants(
             &call.model,

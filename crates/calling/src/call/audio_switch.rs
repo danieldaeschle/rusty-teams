@@ -249,6 +249,11 @@ pub(super) fn software_wanted(
         sharing_sound,
         audio.is_some_and(AudioSetup::uses_devices),
     )
+    .or_else(|| {
+        audio
+            .is_some_and(AudioSetup::device_track_failed)
+            .then(|| SoftwareAudioPlan::microphone(mic_settings))
+    })
 }
 
 /// Hold has already disabled both tracks. Replace the stopped bridge without

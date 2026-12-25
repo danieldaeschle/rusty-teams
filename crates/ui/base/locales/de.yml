@@ -999,6 +999,19 @@ calls:
     series_no_end: "Findet %{pattern} von %{start} bis %{end} statt, ab %{date}"
     series_all_day_until: "Findet %{pattern} statt, ab %{date} bis %{until}"
     series_all_day_no_end: "Findet %{pattern} statt, ab %{date}"
+  meeting_info:
+    menu: "Besprechungsinfo"
+    title: "Besprechungsinfo"
+    close: "Besprechungsinfo schliessen"
+    copied: "In die Zwischenablage kopiert"
+    organizer: "Organisator: %{name}"
+    join_by_id: "Mit einer Besprechungs-ID teilnehmen"
+    dial_in: "Telefonisch einwählen"
+    toll_number: "Gebührenpflichtige Nummer"
+    toll_free_number: "Gebührenfreie Nummer"
+    conference_id: "Telefonkonferenz-ID"
+    find_local_number: "Lokale Rufnummer suchen"
+    no_details: "Für diese Besprechung wurden kein Teilnahmelink und keine Einwahldaten angegeben."
   model:
     respond: "Antworten"
     size_small: "Klein"
@@ -1702,6 +1715,14 @@ sidebar:
     bot_added: "Bot hinzugefügt"
     user_joined: "Benutzer beigetreten"
 shortcuts:
+  edit: "Tastenkürzel bearbeiten"
+  press_keys: "Eigenes Tastenkürzel drücken"
+  not_set: "Nicht festgelegt"
+  reserved: "Dieses Tastenkürzel ist reserviert. Wählen Sie ein anderes."
+  needs_modifier: "Fügen Sie eine Taste wie Ctrl oder Alt hinzu."
+  in_use: "Wird bereits verwendet für: %{name}. Beim Speichern wird es dort entfernt."
+  reset: "Auf Standard zurücksetzen"
+  reset_all: "Alle auf Standard zurücksetzen"
   search: "Aktion oder Tastenkombination suchen"
   empty: "Keine passenden Tastenkombinationen"
   title: Tastenkürzel
@@ -1723,9 +1744,22 @@ shortcuts:
   group:
     general: Allgemein
     navigation: Navigation
+    calendar: Kalender
     composer: Nachrichten und Editor
     calls: Anrufe
   label:
+    create_a_new_event: "Neues Ereignis erstellen"
+    go_to_next_time_period: "Zum nächsten Zeitraum wechseln"
+    go_to_previous_time_period: "Zum vorherigen Zeitraum wechseln"
+    go_to_the_next_month: "Zum nächsten Monat wechseln"
+    go_to_the_next_week: "Zur nächsten Woche wechseln"
+    go_to_the_previous_month: "Zum vorherigen Monat wechseln"
+    go_to_the_previous_week: "Zur vorherigen Woche wechseln"
+    go_to_today: "Zu Heute wechseln"
+    open_day_view: "Tagesansicht öffnen"
+    open_month_view: "Monatsansicht öffnen"
+    open_week_view: "Wochenansicht öffnen"
+    open_work_week_view: "Arbeitswochenansicht öffnen"
     accept_audio_call: "Audioanruf annehmen"
     accept_video_call: "Videoanruf annehmen"
     bold: "Fett"
@@ -1992,6 +2026,7 @@ conversation:
     not_uploaded: "%{name} nicht hochgeladen"
   jump_to_newest: "Zum Neuesten springen"
   select_chat: "Wählen Sie einen Chat oder Kanal aus"
+  too_many_quotes: "Es können maximal %{count} zitierte Antworten gleichzeitig hinzugefügt werden."
   loading_older: "Ältere Nachrichten werden geladen"
   loading_newer: "Neuere Nachrichten werden geladen"
   beginning: "Dies ist der Anfang der Unterhaltung"
@@ -2874,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Erledigt"
   reminder_due: "Fällig"
+  reminder_upcoming: "Anstehend"
+  reminder_completed: "Abgeschlossen"
   unknown_author: "Unbekannt"
   unsave: "Speichern aufheben"
   saved_detail_empty: "Wenn Sie eine gespeicherte Chatnachricht auswählen, wird sie hier angezeigt."
@@ -2923,7 +2960,7 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
-  bulk_retry_session: "Die Download-Sitzung hat sich geändert. Wählen Sie die Datei erneut in der Bibliothek aus."
+  bulk_retry_session: "Die Download-Sitzung oder der Zielordner hat sich geändert. Wählen Sie die Datei erneut in der Bibliothek aus."
   bulk_download: "Herunterladen (%{count})"
   bulk_limit: "Wählen Sie höchstens %{count} Dateien pro Stapel aus."
   bulk_unavailable: "Die ausgewählten Dateien können nicht sicher heruntergeladen werden."
