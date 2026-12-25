@@ -164,7 +164,10 @@ impl ConversationView {
         let Some(pane) = self.thread_pane.take() else {
             return false;
         };
-        pane.view.update(cx, |view, cx| view.save_draft_now(cx));
+        pane.view.update(cx, |view, cx| {
+            view.save_draft_now(cx);
+            view.stop_typing(cx);
+        });
         cx.notify();
         true
     }
@@ -345,7 +348,7 @@ impl ConversationView {
         cx.defer(move |cx| {
             cx.with_window(this.entity_id(), |window, cx| {
                 this.update(cx, |this, cx| {
-                    this.open_thread_pane(root_id.clone(), false, window, cx);
+                    this.open_thread_pane(root_id.clone(), true, window, cx);
                     if let Some(pane) = this.thread_pane.as_ref().map(|pane| pane.view.clone()) {
                         pane.update(cx, |pane, cx| {
                             pane.reveal_in_pane(root_id, target_id, refresh, cx)
@@ -798,6 +801,47 @@ mod tests {
                 );
                 assert!(!loaded);
                 assert_eq!(text(&pane, cx).as_deref(), Some("my own words"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_tells_when_the_closed_thread_has_a_draft(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(root.clone(), window, cx);
+                let pane = view
+                    .thread_pane
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .read(cx)
+                    .composer
+                    .clone();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("my own words", window, cx)
+                });
+                view.close_thread_pane(Some(window), cx);
+                let loaded = view.load_draft(
+                    "an answer",
+                    &[],
+                    (Vec::new(), &[]),
+                    (Some(reply.as_str()), None),
+                    window,
+                    cx,
+                );
+                assert!(!loaded);
+                let raised = view
+                    .app
+                    .read(cx)
+                    .notice
+                    .as_ref()
+                    .map(|notice| notice.text.clone());
+                assert_eq!(raised, Some(tr("proposal.composer_busy")));
             });
         })
         .unwrap();

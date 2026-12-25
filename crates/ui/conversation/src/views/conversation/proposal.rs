@@ -392,7 +392,17 @@ impl ConversationView {
             && let Some(root) = &root
         {
             if self.channel_kind(cx) == ChannelKind::Threads {
-                // The answer to a thread is written in the pane, which may hold a draft already.
+                // The answer to a thread is written in the pane, which may hold a draft already,
+                // also while it is closed.
+                if self.pane_root() != Some(root.as_str()) {
+                    let key = format!(
+                        "{};messageid={root}",
+                        self.conversation_id().unwrap_or_default()
+                    );
+                    if self.app.read(cx).store.draft(&key).ok().flatten().is_some() {
+                        return Err(tr("proposal.composer_busy"));
+                    }
+                }
                 self.pane_root()
                     .filter(|open| open == root)
                     .and_then(|_| self.pane_composer(cx))
@@ -494,7 +504,10 @@ impl ConversationView {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ if in_pane => match self.pane_composer(cx) {
                 Some(pane) if pane.read(cx).is_empty(cx) => pane,
-                _ => return false,
+                _ => {
+                    self.show_notice(&tr("proposal.composer_busy"), cx);
+                    return false;
+                }
             },
             _ => self.composer.clone(),
         };

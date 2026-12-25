@@ -2583,8 +2583,19 @@ impl Render for ConversationView {
                     None => column.child(runway(
                         v_flex()
                             .w_full()
-                            .children(self.render_absence_notice(cx))
-                            .children(self.render_proposal_card(free_writing_floats, window, cx))
+                            // The channel beside it shows them, and the pane has no say over them.
+                            .children(
+                                (!self.in_pane)
+                                    .then(|| self.render_absence_notice(cx))
+                                    .flatten(),
+                            )
+                            .children(
+                                (!self.in_pane)
+                                    .then(|| {
+                                        self.render_proposal_card(free_writing_floats, window, cx)
+                                    })
+                                    .flatten(),
+                            )
                             .children(self.render_pane_send_to())
                             .child(self.composer.clone()),
                         comfy,
