@@ -2681,18 +2681,11 @@ pub(crate) mod frames {
                             "{at}: stage {stage_width:.1} is narrower than a fifth of {row:.1}"
                         ));
                     }
-                } else if width >= 1280. {
+                } else {
                     found.push(format!(
                         "{at}: panel {} floats over the stage {}",
                         describe(panel),
                         describe(stage)
-                    ));
-                } else if (f32::from(main.right() - panel.right())).abs() > TOLERANCE {
-                    // A floating panel sits flush with the call's right edge.
-                    found.push(format!(
-                        "{at}: floating panel {} is off the call's right edge {}",
-                        describe(panel),
-                        describe(main)
                     ));
                 }
                 end_guard_call(&mut visual, &app);
@@ -3202,11 +3195,10 @@ pub(crate) mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
-    /// Two side panels in a call too narrow to keep them beside the stage
-    /// float over the stage, below the toolbar, flush with the call's right
-    /// edge and side by side.
+    /// Two side panels sit beside the tiles. Only a call too narrow for that
+    /// lays them over the stage, flush with the call's right edge.
     #[gpui_kit::test]
-    fn two_side_panels_float_over_a_narrow_stage(cx: &mut TestAppContext) {
+    fn two_side_panels_cover_the_stage_only_in_a_very_narrow_call(cx: &mut TestAppContext) {
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let mut found = Vec::new();
@@ -3239,9 +3231,10 @@ pub(crate) mod frames {
                     describe(people)
                 ));
             }
-            if !overlaps(chat, stage) || !overlaps(people, stage) {
+            let covers = width < 1000.;
+            if overlaps(chat, stage) != covers || overlaps(people, stage) != covers {
                 found.push(format!(
-                    "{at}: panels {} {} sit beside the stage {}, not over it",
+                    "{at}: panels {} {} against the stage {}, expected over it: {covers}",
                     describe(chat),
                     describe(people),
                     describe(stage)
@@ -3259,7 +3252,7 @@ pub(crate) mod frames {
                     describe(main)
                 ));
             }
-            if call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_some() {
+            if covers && call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_some() {
                 found.push(format!("{at}: floating panels show a resize handle"));
             }
             end_guard_call(&mut visual, &app);
@@ -3336,13 +3329,13 @@ pub(crate) mod frames {
     fn a_narrow_call_window_keeps_the_side_panel_at_its_default(cx: &mut TestAppContext) {
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        let mut call_visual = call_with_chat_panel(&mut visual, &app, 5000, (1000., 700.), false);
+        let mut call_visual = call_with_chat_panel(&mut visual, &app, 5000, (560., 480.), false);
         let panel = call_visual
             .debug_bounds(CHAT_PANEL_TAG)
             .expect("chat panel rendered");
         assert_eq!(f32::from(panel.size.width), SIDE_PANEL_WIDTH);
         assert!(call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_none());
-        let found = call_layout_overlaps(&mut call_visual, "@1000x700");
+        let found = call_layout_overlaps(&mut call_visual, "@560x480");
         assert!(found.is_empty(), "{}", found.join("\n"));
         end_guard_call(&mut visual, &app);
     }
