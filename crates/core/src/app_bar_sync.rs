@@ -172,11 +172,17 @@ impl<R: Remote> SyncEngine<R> {
                 .zip(&pinned)
                 .all(|(left, right)| left.app_id == right.app_id);
         if unchanged {
-            self.store.set_meta(META_ACCOUNT_ORDER, &desired_text)?;
+            let account = rail_keys_from_pinned(&pinned).join(",");
+            if !account.is_empty() {
+                self.store.set_meta(META_ACCOUNT_ORDER, &account)?;
+            }
             return Ok(false);
         }
         self.remote.save_app_bar_pinned(&updated).await?;
-        self.store.set_meta(META_ACCOUNT_ORDER, &desired_text)?;
+        let account = rail_keys_from_pinned(&updated).join(",");
+        if !account.is_empty() {
+            self.store.set_meta(META_ACCOUNT_ORDER, &account)?;
+        }
         Ok(true)
     }
 }

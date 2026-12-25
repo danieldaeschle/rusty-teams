@@ -310,11 +310,6 @@ impl RailView {
         }
         self.order = order;
         let text = order_text(&self.order);
-        let _ = self
-            .state
-            .read(cx)
-            .store
-            .set_meta(teams_core::META_RAIL_ORDER, &text);
         self.state
             .update(cx, |state, cx| state.save_app_bar_order(text, cx));
         cx.notify();

@@ -443,6 +443,8 @@ pub struct AppState {
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
     app_bar_save_task: Option<Task<()>>,
+    app_bar_save_in_flight: bool,
+    app_bar_save_pending: Option<String>,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -639,6 +641,9 @@ impl AppState {
     }
 
     pub fn save_app_bar_order(&mut self, order: String, cx: &mut Context<Self>) {
+        if let Err(error) = self.store.set_meta(teams_core::META_RAIL_ORDER, &order) {
+            log::warn!("app bar order not saved locally: {error}");
+        }
         if self.orgs.active_guest().is_some() || self.engine.is_none() {
             return;
         }
@@ -646,19 +651,36 @@ impl AppState {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(400))
                 .await;
-            let engine = this
-                .read_with(cx, |state, _| state.engine.clone())
-                .ok()
-                .flatten();
-            let Some(engine) = engine else {
-                return;
-            };
-            let write =
-                crate::runtime::spawn(async move { engine.save_app_bar_order(&order).await });
+            let _ = this.update(cx, |state, cx| state.flush_app_bar_order(order, cx));
+        }));
+    }
+
+    fn flush_app_bar_order(&mut self, order: String, cx: &mut Context<Self>) {
+        if self.orgs.active_guest().is_some() {
+            self.app_bar_save_pending = None;
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.app_bar_save_in_flight {
+            self.app_bar_save_pending = Some(order);
+            return;
+        }
+        self.app_bar_save_in_flight = true;
+        let write = crate::runtime::spawn(async move { engine.save_app_bar_order(&order).await });
+        cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = write.await {
                 log::warn!("app bar order not saved: {error}");
             }
-        }));
+            let _ = this.update(cx, |state, cx| {
+                state.app_bar_save_in_flight = false;
+                if let Some(next) = state.app_bar_save_pending.take() {
+                    state.flush_app_bar_order(next, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
@@ -817,6 +839,8 @@ impl AppState {
             out_of_office_timer_target: None,
             out_of_office_timer: None,
             app_bar_save_task: None,
+            app_bar_save_in_flight: false,
+            app_bar_save_pending: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),
