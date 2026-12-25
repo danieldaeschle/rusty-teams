@@ -12,6 +12,11 @@ pub trait BrowserControl: Send + Sync {
     /// Shows the Microsoft sign-in window. `force` may open it again after the user closed it.
     fn open_login_window(&self, force: bool);
 
+    /// Opens the sign-in window for a refused guest organization (`?tenantId=<tenant_id>`).
+    fn request_guest_sign_in(&self, _tenant_id: &str) -> bool {
+        false
+    }
+
     /// The session is online again, so the next automatic sign-in prompt may show the window.
     /// Default no-op: Linux and macOS track that in the managed browser host.
     fn login_settled(&self) {}

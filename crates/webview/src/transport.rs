@@ -42,6 +42,10 @@ pub(crate) enum UiRequest {
     ShowLogin {
         force: bool,
     },
+    /// Shows the sign-in window navigated to a specific guest tenant (`?tenantId=...`).
+    ShowLoginForTenant {
+        tenant_id: String,
+    },
     /// The session is online again: the next automatic `ShowLogin` may show the window.
     LoginSettled,
     OpenDialog {
@@ -113,6 +117,13 @@ impl WebViewTransport {
     /// Shows the WebView2 sign-in window. See [`UiRequest::ShowLogin`].
     pub fn show_login(&self, force: bool) {
         let _ = self.send(UiRequest::ShowLogin { force });
+    }
+
+    /// Shows the WebView2 sign-in window navigated to a guest tenant.
+    pub fn show_login_for_tenant(&self, tenant_id: &str) {
+        let _ = self.send(UiRequest::ShowLoginForTenant {
+            tenant_id: tenant_id.to_owned(),
+        });
     }
 
     /// Lets the next automatic sign-in prompt show the window again.
@@ -480,6 +491,11 @@ mod tests {
         assert!(matches!(
             ui.requests.try_recv(),
             Ok(UiRequest::LoginSettled)
+        ));
+        ui.transport.show_login_for_tenant("guest-tenant-1");
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::ShowLoginForTenant { tenant_id }) if tenant_id == "guest-tenant-1"
         ));
     }
 
