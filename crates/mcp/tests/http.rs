@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -3890,4 +3891,97 @@ async fn an_agent_takes_back_only_a_reaction_the_user_has() {
             emoji: "\u{1F44D}".to_owned()
         }
     );
+}
+
+#[tokio::test]
+async fn wait_for_event_quiet_seconds_batches_messages_using_receipt_time() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let cursor = json_of(&start)["next"].as_u64().unwrap();
+
+    let hub = harness.hub.clone();
+    let old_server_time = Utc::now() - chrono::Duration::hours(1);
+    let wait_started = tokio::time::Instant::now();
+    let emitter = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.message_arrived(
+            ALLOWED_CHAT,
+            "q1",
+            false,
+            old_server_time,
+            Some("Anna".to_owned()),
+            "first",
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.message_arrived(
+            ALLOWED_CHAT,
+            "q2",
+            false,
+            old_server_time,
+            Some("Anna".to_owned()),
+            "second",
+        );
+    });
+
+    let (is_error, body) = call(
+        &client,
+        "wait_for_event",
+        json!({"timeout_seconds": 5, "since": cursor, "quiet_seconds": 1}),
+    )
+    .await;
+    emitter.await.unwrap();
+    let elapsed = wait_started.elapsed();
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["message_id"], "q1");
+    assert_eq!(events[1]["message_id"], "q2");
+    assert!(body["next"].as_u64().unwrap() > cursor);
+    assert!(
+        elapsed >= Duration::from_millis(1300),
+        "expected quiet wait anchored on receipt time, elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn wait_for_event_quiet_seconds_timeout_keeps_cursor() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let cursor = json_of(&start)["next"].as_u64().unwrap();
+
+    harness.hub.message_arrived(
+        ALLOWED_CHAT,
+        "qt1",
+        false,
+        Utc::now(),
+        Some("Anna".to_owned()),
+        "waiting",
+    );
+
+    let (is_error, body) = call(
+        &client,
+        "wait_for_event",
+        json!({"timeout_seconds": 1, "since": cursor, "quiet_seconds": 2}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    assert_eq!(body["events"], json!([]));
+    assert_eq!(body["next"].as_u64().unwrap(), cursor);
+
+    let (is_error, body) = call(
+        &client,
+        "wait_for_event",
+        json!({"timeout_seconds": 5, "since": cursor, "quiet_seconds": 2}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["message_id"], "qt1");
+    assert!(body["next"].as_u64().unwrap() > cursor);
 }
