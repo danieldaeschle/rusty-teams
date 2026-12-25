@@ -172,7 +172,7 @@ impl ConversationView {
             ..RecapState::default()
         };
         if !self.is_meeting_chat(cx) {
-            return;
+            return self.load_expiry_of_calls(cx);
         }
         let Some(conversation_id) = self.conversation_id() else {
             return;
@@ -251,6 +251,28 @@ impl ConversationView {
             .ok();
         })
         .detach();
+    }
+
+    /// Outside a meeting chat there is no list of occurrences: the recordings of its calls are read
+    /// from the cached messages.
+    fn load_expiry_of_calls(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let app = self.app.read(cx);
+        let personal = app.mode.context == state::account_context::TeamsContext::Personal;
+        if app.mode.demo || personal {
+            return;
+        }
+        self.recap.expiry_days = expiry_days(&cached_expiry(app, &conversation_id), Utc::now());
+        let recordings = app.store.saved_recordings(&conversation_id, None);
+        let occurrences: Vec<Occurrence> = recordings
+            .unwrap_or_default()
+            .into_iter()
+            .take(EXPIRY_OCCURRENCES)
+            .map(occurrence_of_call)
+            .collect();
+        self.load_expiry(&occurrences, cx);
     }
 
     /// The chat's recording lines and recap cards say when a recording expires; the value comes
@@ -798,6 +820,18 @@ fn cached_expiry(state: &AppState, conversation_id: &str) -> HashMap<String, Dat
         .flatten()
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
+}
+
+fn occurrence_of_call(recording: store::SavedRecording) -> Occurrence {
+    Occurrence {
+        message_id: recording.message_id,
+        started_at: Some(recording.created_at),
+        recording_url: recording.url,
+        recording_name: recording.name,
+        duration_seconds: recording.duration_seconds,
+        organizer_id: None,
+        audio_only: false,
+    }
 }
 
 fn expiry_days(
