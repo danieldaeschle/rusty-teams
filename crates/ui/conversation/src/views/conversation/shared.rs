@@ -151,7 +151,15 @@ impl SharedState {
 
     fn close_search(&mut self) {
         self.search = None;
-        self.set_query(String::new());
+        // Closing the search only broadens the current listing. Keep a draft
+        // in the separate name input; navigation and scope changes clear it.
+        if !self.query.is_empty() {
+            self.query.clear();
+            self.selected.clear();
+            if matches!(&self.listing, Listing::Ready(_)) {
+                self.generation += 1;
+            }
+        }
     }
 
     fn set_sort(&mut self, sort: LibrarySort) {
@@ -1365,7 +1373,7 @@ mod tests {
     #[gpui_kit::test]
     fn shared_filter_escape_preserves_an_unrelated_folder_edit(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt as _;
-        use gpui_kit::{AppContext as _, EntityInputHandler as _, Focusable as _, WindowOptions};
+        use gpui_kit::{AppContext as _, EntityInputHandler as _, WindowOptions};
         use std::sync::Arc;
         use store::Store;
 
@@ -1397,9 +1405,19 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.select_pane(ChannelPane::Shared, cx);
                 assert!(view.shared_active());
+                view.toggle_shared_search(window, cx);
+                let search = view.shared.search.as_ref().unwrap().0.clone();
+                search.update(cx, |input, cx| input.set_value("Roadmap", window, cx));
+                view.shared.set_query("Roadmap".into());
                 view.toggle_new_folder(window, cx);
                 assert!(view.shared.new_folder_open);
-                view.toggle_shared_search(window, cx);
+                view.new_folder_input
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |input, cx| {
+                        input.set_value("Unsubmitted draft", window, cx);
+                    });
+                search.update(cx, |input, cx| input.focus(window, cx));
             });
             window.render_frame(cx);
             let input = view.read(cx).shared.search.as_ref().unwrap().0.clone();
@@ -1417,9 +1435,20 @@ mod tests {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
             window.press("escape", cx);
             window.render_frame(cx);
-            assert!(view.read(cx).shared.search.is_none());
-            assert!(view.read(cx).shared.new_folder_open);
-            assert!(view.read(cx).focus_handle.is_focused(window));
+            let view = view.read(cx);
+            assert!(view.shared.search.is_none());
+            assert!(view.shared.query.is_empty());
+            assert!(view.shared.new_folder_open);
+            assert_eq!(
+                view.new_folder_input
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+                "Unsubmitted draft"
+            );
+            assert!(view.focus_handle.is_focused(window));
         })
         .unwrap();
     }
