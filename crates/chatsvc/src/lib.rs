@@ -1,6 +1,7 @@
 pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
+pub mod app_bar;
 mod authz;
 pub mod bot_profiles;
 pub mod caldav;
@@ -66,6 +67,7 @@ pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,
 };
 pub use activity_mentions::{MentionActivity, MentionKind, mentions_of};
+pub use app_bar::{AppBarClient, PinnedApp, rail_keys_from_pinned};
 pub use bot_profiles::{BotProfile, BotProfiles, parse_bot_profiles};
 pub use caldav::{
     CalDavClient, CalDavEvent, ListedCalendar, discover as discover_caldav, href_from_object_id,

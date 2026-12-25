@@ -7,9 +7,9 @@ use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
 };
 use chatsvc::{
-    ActivityFeed, ActivitySnapshot, AppConsumptionHorizon, ChatNotificationMode,
+    ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
-    DesktopNotifications, UserSettings, parse_app_consumption_horizon,
+    DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ConversationRef,
@@ -630,6 +630,10 @@ pub trait Remote {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Err(Error::Unsupported("app bar pinned apps"))
     }
 
     async fn save_chat_setting(&self, _change: ChatSettingChange) -> Result<ChatSettingsDocument> {
@@ -1723,6 +1727,10 @@ impl Remote for Graph {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session()).read().await?)
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session()).pinned_apps().await?)
     }
 
     async fn save_chat_setting(&self, change: ChatSettingChange) -> Result<ChatSettingsDocument> {

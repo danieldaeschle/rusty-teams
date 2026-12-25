@@ -260,8 +260,12 @@ impl RailView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut observations = vec![
-            cx.subscribe(&state, |_, _, event: &AppEvent, cx| {
-                if rail_event(event) {
+            cx.subscribe(&state, |rail, state, event: &AppEvent, cx| {
+                if matches!(event, AppEvent::RailOrder) {
+                    let saved = state.read(cx).store.meta(ORDER_META_KEY).ok().flatten();
+                    rail.order = order_from(&saved.unwrap_or_default());
+                    cx.notify();
+                } else if rail_event(event) {
                     cx.notify();
                 }
             }),

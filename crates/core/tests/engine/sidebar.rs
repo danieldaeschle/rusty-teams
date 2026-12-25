@@ -2344,3 +2344,71 @@ async fn a_muted_chat_stays_muted_when_the_next_states_cannot_be_read() {
     engine.refresh_sidebar().await.unwrap();
     assert!(engine.store().chat(CHAT).unwrap().unwrap().muted);
 }
+
+#[tokio::test]
+async fn app_bar_order_syncs_from_teams_and_keeps_agents_local_place() {
+    use chatsvc::app_bar::{
+        ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, TEAMS_APP_ID,
+    };
+
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = vec![
+        chatsvc::PinnedApp {
+            app_id: CALLS_APP_ID.to_owned(),
+            order: 1,
+        },
+        chatsvc::PinnedApp {
+            app_id: ACTIVITY_APP_ID.to_owned(),
+            order: 2,
+        },
+        chatsvc::PinnedApp {
+            app_id: CHAT_APP_ID.to_owned(),
+            order: 3,
+        },
+        chatsvc::PinnedApp {
+            app_id: TEAMS_APP_ID.to_owned(),
+            order: 4,
+        },
+        chatsvc::PinnedApp {
+            app_id: CALENDAR_APP_ID.to_owned(),
+            order: 5,
+        },
+    ];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine
+        .store()
+        .set_meta(
+            teams_core::META_RAIL_ORDER,
+            "activity,agents,chat,teams,calendar,calls",
+        )
+        .unwrap();
+
+    let updated = engine.refresh_app_bar_order().await.unwrap();
+    assert_eq!(
+        updated.as_deref(),
+        Some("calls,agents,activity,chat,teams,calendar")
+    );
+    assert_eq!(
+        engine
+            .store()
+            .meta(teams_core::META_RAIL_ORDER)
+            .unwrap()
+            .as_deref(),
+        Some("calls,agents,activity,chat,teams,calendar")
+    );
+
+    // Repeating the same sync is a no-op.
+    assert_eq!(engine.refresh_app_bar_order().await.unwrap(), None);
+
+    // A failing lookup keeps the stored order intact.
+    *fake.app_bar_pinned_fail.lock().unwrap() = true;
+    assert!(engine.refresh_app_bar_order().await.is_err());
+    assert_eq!(
+        engine
+            .store()
+            .meta(teams_core::META_RAIL_ORDER)
+            .unwrap()
+            .as_deref(),
+        Some("calls,agents,activity,chat,teams,calendar")
+    );
+}
