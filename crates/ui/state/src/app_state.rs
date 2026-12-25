@@ -1727,7 +1727,9 @@ impl AppState {
                                 .nth(1)
                                 .and_then(|rest| rest.split('/').next())
                                 .unwrap_or_default();
-                            log::warn!("image from {host} not loaded: {failure}");
+                            // The failure can carry the whole address of a shared file.
+                            let reason = failure.split(" (http").next().unwrap_or_default();
+                            log::warn!("image from {host} not loaded: {reason}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // Redraw the failed-image placeholder.
