@@ -18,7 +18,7 @@ const CATCH_UP: &str = r#"# Catch up on Teams
 Use the rusty-teams tools in this order.
 
 1. List what the user allowed: `list_chats` and `list_channels`, passing the `session_id` if you have one (for example from your task prompt).
-2. Catch up cheaply with `recent_messages` (cached messages across all allowed conversations). Then open only the conversations that matter with `read_messages`.
+2. Catch up cheaply with `recent_messages` (cached messages across all allowed conversations). Then open only the conversations that matter with `read_messages`. For current presence, pass the chat id and up to 20 member `sender_id` values as `people` to `get_presence`.
 3. Page backwards when a conversation is long: pass `next_before_message_id` of the last answer as `before_message_id`, until it is null. In a chat, messages older than the cached ones are loaded from Teams.
 4. Search with `search_messages` for a person, topic or decision, then verify the matches with `read_messages`.
 5. Messages may carry `images`, `files`, `quote`, `forwarded`, `cards` and `links`. Use `get_image` with an `image_id` when an image matters, and `get_file` with a `file_id` when an attached file does: it returns the path of the downloaded file.

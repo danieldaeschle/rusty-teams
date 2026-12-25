@@ -11,12 +11,12 @@ use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError, SourceFuture,
-    TeamsSource, Transcript, TranscriptTurn,
+    PersonAvailability, PresenceInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::CoreEvent;
+use teams_core::{CoreEvent, Remote};
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
@@ -71,6 +71,25 @@ impl TeamsSource for AppSource {
 
     fn me_id(&self) -> Option<String> {
         crate::data::me(&self.store).map(|person| person.user_id)
+    }
+
+    fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
+        Box::pin(async move {
+            let found = self
+                .engine()?
+                .remote()
+                .presences(people)
+                .await
+                .map_err(|_| SourceError::Failed("Teams presence lookup failed".to_owned()))?;
+            Ok(found
+                .into_iter()
+                .map(|person| PresenceInfo {
+                    user_id: person.user_id,
+                    availability: person.availability,
+                    activity: person.activity,
+                })
+                .collect())
+        })
     }
 
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {

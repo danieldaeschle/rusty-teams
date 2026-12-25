@@ -9,8 +9,8 @@ use mcp::{
     Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
     FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee,
     MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome,
-    PersonAvailability, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
-    ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo,
+    SavedFile, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -87,6 +87,19 @@ impl TeamsSource for FakeSource {
 
     fn me_id(&self) -> Option<String> {
         Some("user-me".to_owned())
+    }
+
+    fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
+        assert_eq!(people, ["user-ada", "user-bob"]);
+        Box::pin(async {
+            Ok(["user-ada", "unrequested"]
+                .map(|id| PresenceInfo {
+                    user_id: id.to_owned(),
+                    availability: "Busy".to_owned(),
+                    activity: Some("InACall".to_owned()),
+                })
+                .to_vec())
+        })
     }
 
     fn receipts_shown(&self) -> bool {
@@ -918,6 +931,7 @@ async fn lists_all_tools_and_marks_reads_read_only() {
             "find_availability",
             "get_file",
             "get_image",
+            "get_presence",
             "get_transcript",
             "list_channels",
             "list_chats",
@@ -1274,6 +1288,44 @@ async fn rejects_missing_token_bad_host_and_serves_healthz() {
     stream.read_to_string(&mut response).await.unwrap();
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.ends_with("ok"), "{response}");
+}
+
+#[tokio::test]
+async fn get_presence_only_returns_requested_members_of_an_allowed_chat() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let (error, body) = call(
+        &client,
+        "get_presence",
+        json!({
+            "conversation_id": ALLOWED_CHAT, "people": ["user-ada", "user-bob"]
+        }),
+    )
+    .await;
+    assert!(!error, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({
+            "people": [{"user_id":"user-ada", "availability":"Busy", "activity":"InACall"}]
+        })
+    );
+    for (chat, people, reason) in [
+        (HIDDEN_CHAT, vec!["user-ada"], "not allowed"),
+        (CHANNEL, vec!["user-ada"], "not allowed"),
+        (ALLOWED_CHAT, vec!["user-ada", "outsider"], "members"),
+        (ALLOWED_CHAT, vec![], "1 to 20"),
+        (ALLOWED_CHAT, vec!["user-ada"; 21], "1 to 20"),
+    ] {
+        let (error, body) = call(
+            &client,
+            "get_presence",
+            json!({
+                "conversation_id": chat, "people": people
+            }),
+        )
+        .await;
+        assert!(error && body.contains(reason), "{body}");
+    }
 }
 
 #[tokio::test]
