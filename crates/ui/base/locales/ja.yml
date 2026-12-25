@@ -2615,6 +2615,7 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  change_running: "別の変更がまだ実行中です。しばらくしてからもう一度お試しください"
   rename: "名前の変更"
   delete_one: "「%{name}」を削除しますか？アイテムとフォルダーの内容はごみ箱に移動されます。"
   change_failed: "ライブラリの変更を完了できませんでした。"

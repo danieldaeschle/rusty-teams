@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
   rename: "Rinomina"
   delete_one: "Eliminare «%{name}»? L’elemento e il contenuto della cartella verranno spostati nel cestino."
   change_failed: "Impossibile completare la modifica della raccolta."

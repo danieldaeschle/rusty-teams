@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  change_running: "仍有另一項變更進行中，請稍後再試"
   rename: "重新命名"
   delete_one: "刪除「%{name}」？此項目與資料夾內容將移至資源回收筒。"
   change_failed: "無法完成文件庫變更。"

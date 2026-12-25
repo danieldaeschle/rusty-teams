@@ -951,6 +951,7 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  change_running: "Er loopt nog een andere wijziging, probeer het zo opnieuw"
   rename: "Naam wijzigen"
   delete_one: "‘%{name}’ verwijderen? Het item en de mapinhoud gaan naar de prullenbak."
   change_failed: "De bibliotheekwijziging kon niet worden voltooid."

@@ -81,7 +81,7 @@ pub struct LibraryView<'a> {
     pub renaming: bool,
     pub delete_confirmation: Option<&'a str>,
     pub writable: bool,
-    pub can_create: bool,
+    pub can_write: bool,
     pub generation: u64,
     pub status: Option<&'a str>,
     pub download_states: Vec<Option<DownloadState>>,
@@ -514,7 +514,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             .gap(px(4.))
             .items_center()
             .child(crumb_trail(path, run))
-            .when(view.can_create, |bar| {
+            .when(view.can_write, |bar| {
                 bar.child(tool_button(
                     "library-new-folder",
                     tr("shared_tab.new_folder"),
@@ -523,13 +523,15 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     run,
                 ))
             })
-            .child(tool_button(
-                "library-upload",
-                tr("common.upload"),
-                IconName::Upload,
-                SharedCommand::Upload,
-                run,
-            ))
+            .when(view.can_write, |bar| {
+                bar.child(tool_button(
+                    "library-upload",
+                    tr("common.upload"),
+                    IconName::Upload,
+                    SharedCommand::Upload,
+                    run,
+                ))
+            })
             .child(tool_button(
                 "library-open-sharepoint",
                 tr("shared_tab.open_sharepoint"),

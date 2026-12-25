@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  change_running: "Outra alteração ainda está em andamento, tente novamente em instantes"
   rename: "Renomear"
   delete_one: "Excluir “%{name}”? O item e o conteúdo da pasta serão movidos para a lixeira."
   change_failed: "Não foi possível concluir a alteração na biblioteca."

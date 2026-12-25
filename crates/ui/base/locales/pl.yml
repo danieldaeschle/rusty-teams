@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
   rename: "Zmień nazwę"
   delete_one: "Usunąć „%{name}”? Element i zawartość folderu trafią do kosza."
   change_failed: "Nie udało się zmienić biblioteki."

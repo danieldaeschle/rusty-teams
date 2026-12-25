@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  change_running: "Eine andere Änderung läuft noch, versuchen Sie es gleich erneut"
   rename: "Umbenennen"
   delete_one: "«%{name}» löschen? Das Element und allfällige Ordnerinhalte werden in den Papierkorb verschoben."
   change_failed: "Die Änderung in der Bibliothek konnte nicht abgeschlossen werden."

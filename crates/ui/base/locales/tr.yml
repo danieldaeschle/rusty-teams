@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
   rename: "Yeniden adlandır"
   delete_one: "“%{name}” silinsin mi? Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
   change_failed: "Kitaplık değişikliği tamamlanamadı."

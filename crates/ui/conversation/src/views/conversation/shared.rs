@@ -46,6 +46,7 @@ pub(super) struct SharedState {
     pending_delete: Option<DriveEntry>,
     mutation_running: Option<u64>,
     uploads_running: usize,
+    creations_running: usize,
     pub(super) items: Vec<SharedItem>,
     listed_at: Option<Instant>,
 }
@@ -64,6 +65,7 @@ impl Default for SharedState {
             pending_delete: None,
             mutation_running: None,
             uploads_running: 0,
+            creations_running: 0,
             items: Vec::new(),
             listed_at: None,
         }
@@ -100,6 +102,7 @@ impl SharedState {
         if generation != self.generation
             || self.mutation_running.is_some()
             || self.uploads_running > 0
+            || self.creations_running > 0
         {
             return None;
         }
@@ -191,6 +194,8 @@ impl ConversationView {
         self.shared = SharedState {
             generation: self.shared.generation + 1,
             mutation_running: self.shared.mutation_running,
+            uploads_running: self.shared.uploads_running,
+            creations_running: self.shared.creations_running,
             ..SharedState::default()
         };
         if self.channel_details_open {
@@ -443,7 +448,7 @@ impl ConversationView {
                         renaming: self.shared.rename_entry.is_some(),
                         delete_confirmation: delete_confirmation.as_deref(),
                         writable: self.library_mutation_allowed(cx),
-                        can_create: !state.mode.read_only && self.shared.mutation_running.is_none(),
+                        can_write: !state.mode.read_only && self.shared.mutation_running.is_none(),
                         generation: self.shared.generation,
                         status: status.as_deref(),
                         download_states: self.library_download_states(downloads),
@@ -846,6 +851,8 @@ impl ConversationView {
         let Some(engine) = engine else {
             return;
         };
+        self.shared.creations_running += 1;
+        cx.notify();
         let target = parent.clone();
         let receiver =
             runtime::spawn(async move { engine.create_library_folder(&target, &name).await });
@@ -856,6 +863,7 @@ impl ConversationView {
                 Err(error) => Err(short_error(&error)),
             };
             this.update(cx, |this, cx| {
+                this.shared.creations_running = this.shared.creations_running.saturating_sub(1);
                 this.finish_change(
                     &parent,
                     outcome,
@@ -875,6 +883,7 @@ impl ConversationView {
             && !self.app.read(cx).mode.read_only
             && self.shared.mutation_running.is_none()
             && self.shared.uploads_running == 0
+            && self.shared.creations_running == 0
             && matches!(&self.shared.listing, Listing::Ready(_))
     }
 
@@ -887,9 +896,6 @@ impl ConversationView {
         if !self.library_mutation_allowed(cx) {
             return;
         }
-        let Some(channel) = self.channel_id() else {
-            return;
-        };
         let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
             return;
         };
@@ -935,7 +941,6 @@ impl ConversationView {
                 Err(_) => Err(tr("shared_tab.change_failed")),
             };
             this.update(cx, |this, cx| {
-                let same_channel = this.channel_id().as_deref() == Some(channel.as_str());
                 let owns_operation = this.shared.mutation_running == Some(operation);
                 if owns_operation {
                     this.shared.mutation_running = None;
@@ -948,12 +953,10 @@ impl ConversationView {
                 // subtree to its parent, even if the outcome is uncertain; a breadcrumb
                 // or cached listing from before the operation is no longer authoritative.
                 let inside_changed_folder = owns_operation
-                    && same_channel
                     && changed_folder
                         .as_ref()
                         .is_some_and(|changed| this.shared.return_from_changed_folder(changed));
                 let same_folder = owns_operation
-                    && same_channel
                     && this
                         .shared
                         .path
@@ -993,6 +996,13 @@ impl ConversationView {
     }
 
     fn pick_upload(&mut self, cx: &mut Context<Self>) {
+        if self.shared.mutation_running.is_some() || self.app.read(cx).mode.read_only {
+            return;
+        }
+        let Some(target) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
+            return;
+        };
+        let generation = self.shared.generation;
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1001,14 +1011,47 @@ impl ConversationView {
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
-                this.update(cx, |this, cx| this.upload_paths(paths, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    let still_current = this.shared.generation == generation
+                        && this
+                            .shared
+                            .path
+                            .as_ref()
+                            .is_some_and(|path| path.current() == &target);
+                    if still_current {
+                        this.upload_paths(paths, cx);
+                    } else {
+                        this.app.update(cx, |state, cx| {
+                            state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+                        });
+                    }
+                })
+                .ok();
             }
         })
         .detach();
     }
 
     pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.shared.mutation_running.is_some() {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.change_running"), None, cx)
+            });
+            return;
+        }
+        if self.app.read(cx).mode.read_only {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(
+                    tr("conversation.notice.read_only_nothing_changed"),
+                    None,
+                    cx,
+                )
+            });
+            return;
+        }
+        if self.pane != ChannelPane::Shared || self.shared.scope != SharedScope::Library {
+            return;
+        }
         let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
             return;
         };
@@ -1144,6 +1187,12 @@ mod tests {
         assert!(state.rename_entry.is_none());
         assert!(!state.new_folder_open);
         state.mutation_running = Some(state.generation);
+        assert!(state.mutable_entry(0, state.generation).is_none());
+        state.mutation_running = None;
+        state.uploads_running = 1;
+        assert!(state.mutable_entry(0, state.generation).is_none());
+        state.uploads_running = 0;
+        state.creations_running = 1;
         assert!(state.mutable_entry(0, state.generation).is_none());
     }
 

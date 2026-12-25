@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  change_running: "Một thay đổi khác vẫn đang được thực hiện, hãy thử lại sau giây lát"
   rename: "Đổi tên"
   delete_one: "Xóa “%{name}”? Mục này và nội dung thư mục sẽ được chuyển vào thùng rác."
   change_failed: "Không thể hoàn tất thay đổi trong thư viện."

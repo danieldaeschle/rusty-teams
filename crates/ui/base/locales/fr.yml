@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  change_running: "Une autre modification est encore en cours, réessayez dans un instant"
   rename: "Renommer"
   delete_one: "Supprimer « %{name} » ? L’élément et le contenu du dossier seront placés dans la corbeille."
   change_failed: "Impossible de modifier la bibliothèque."

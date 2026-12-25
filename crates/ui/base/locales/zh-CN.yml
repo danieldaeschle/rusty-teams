@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  change_running: "正在应用其他更改，请稍后重试"
   rename: "重命名"
   delete_one: "删除“%{name}”？该项目及文件夹内容将移至回收站。"
   change_failed: "无法完成库更改。"

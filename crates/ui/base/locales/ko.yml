@@ -2877,6 +2877,7 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
+  change_running: "다른 변경 작업이 아직 진행 중입니다. 잠시 후 다시 시도하세요"
   rename: "이름 바꾸기"
   delete_one: "\"%{name}\"을(를) 삭제할까요? 항목과 폴더의 내용이 휴지통으로 이동합니다."
   change_failed: "라이브러리 변경을 완료할 수 없습니다."
