@@ -342,16 +342,29 @@ impl AppState {
         if let Some(call) = &self.call {
             if call.model.kind == CallKind::Test {
                 self.return_to_call(cx);
-            } else {
-                self.refuse_second_call(cx);
+                return;
             }
-            return;
+            if !self.can_join_another_meeting() {
+                self.refuse_second_call(cx);
+                return;
+            }
         }
-        let Some(handle) = self.place_call(CallSpec::Echo, DemoCall::Test, CameraStart::Off, cx)
-        else {
-            return;
+        let pending = super::meeting_switch::PendingOutgoing {
+            spec: CallSpec::Echo,
+            demo: DemoCall::Test,
+            camera: CameraStart::Off,
+            model: CallModel::test(),
+            conversation_id: None,
+            user_ids: Vec::new(),
+            demo_video: false,
         };
-        self.begin_call(handle, CallModel::test(), None, cx);
+        if self.call.is_some() {
+            if self.can_place_call(cx) {
+                self.hold_for_outgoing(pending, cx);
+            }
+        } else {
+            self.connect_outgoing(pending, cx);
+        }
     }
 
     pub fn start_chat_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
@@ -371,10 +384,12 @@ impl AppState {
         if let Some(call) = &self.call {
             if call.chat_thread() == Some(conversation_id) {
                 self.return_to_call(cx);
-            } else {
-                self.refuse_second_call(cx);
+                return;
             }
-            return;
+            if !self.can_join_another_meeting() {
+                self.refuse_second_call(cx);
+                return;
+            }
         }
         let chat = self
             .sidebar
@@ -438,24 +453,11 @@ impl AppState {
                 .collect(),
             thread_id: conversation_id.to_owned(),
         };
-        let Some(handle) = self.place_call(
-            spec,
-            DemoCall::People(plan.callees.clone()),
-            if with_video {
-                CameraStart::Saved
-            } else {
-                CameraStart::Off
-            },
-            cx,
-        ) else {
-            return;
-        };
         let user_ids = plan
             .callees
             .iter()
             .filter_map(|(mri, _)| mri.strip_prefix(ORGID_PREFIX).map(str::to_owned))
             .collect();
-        self.request_avatars(user_ids, cx);
         let mut model = CallModel::people(&plan.title, &plan.callees);
         model.group_room = room;
         // A group chat stays a group call even when only one other person is left, matching
@@ -463,8 +465,44 @@ impl AppState {
         if group_chat {
             model.kind = CallKind::Group;
         }
-        self.begin_call(handle, model, Some(conversation_id.to_owned()), cx);
-        if with_video && self.mode.demo {
+        let pending = super::meeting_switch::PendingOutgoing {
+            spec,
+            demo: DemoCall::People(plan.callees),
+            camera: if with_video {
+                CameraStart::Saved
+            } else {
+                CameraStart::Off
+            },
+            model,
+            conversation_id: Some(conversation_id.to_owned()),
+            user_ids,
+            demo_video: with_video && self.mode.demo,
+        };
+        if self.call.is_some() {
+            if self.can_place_call(cx) {
+                self.hold_for_outgoing(pending, cx);
+            }
+        } else {
+            self.connect_outgoing(pending, cx);
+        }
+    }
+
+    pub(super) fn connect_outgoing(
+        &mut self,
+        pending: super::meeting_switch::PendingOutgoing,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(handle) = self.place_call(pending.spec, pending.demo, pending.camera, cx) else {
+            return;
+        };
+        if !pending.user_ids.is_empty() {
+            self.request_avatars(pending.user_ids, cx);
+        }
+        if self.call.is_some() {
+            self.park_meeting();
+        }
+        self.begin_call(handle, pending.model, pending.conversation_id, cx);
+        if pending.demo_video {
             self.send_call_command(CallCommand::SetCamera(true));
         }
     }
@@ -520,6 +558,33 @@ impl AppState {
         self.stage_meeting_join(join, cx);
     }
 
+    fn can_place_call(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.call_elsewhere {
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.call_elsewhere"),
+                None,
+                cx,
+            );
+            return false;
+        }
+        if self.mode.demo {
+            return true;
+        }
+        if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
+            return false;
+        }
+        if self.call_launcher.is_none() {
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
+            return false;
+        }
+        true
+    }
+
     pub(super) fn place_call(
         &mut self,
         spec: CallSpec,
@@ -527,12 +592,7 @@ impl AppState {
         camera: CameraStart,
         cx: &mut Context<Self>,
     ) -> Option<CallHandle> {
-        if self.call_elsewhere {
-            self.raise_notice(
-                app_base::ui_locale::tr("calls.notice.call_elsewhere"),
-                None,
-                cx,
-            );
+        if !self.can_place_call(cx) {
             return None;
         }
         if self.mode.demo {
@@ -543,24 +603,9 @@ impl AppState {
             }
             return Some(start_demo_call(demo));
         }
-        if self.mode.read_only {
-            self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
-            return None;
-        }
-        match self.call_launcher.clone() {
-            Some(launcher) => {
-                let concurrent = matches!(spec, CallSpec::Meeting(_)) && self.in_call();
-                Some(launcher.start_when_ready(spec, concurrent, camera))
-            }
-            None => {
-                self.raise_notice(
-                    app_base::ui_locale::tr("calls.notice.not_connected"),
-                    None,
-                    cx,
-                );
-                None
-            }
-        }
+        let launcher = self.call_launcher.clone()?;
+        let concurrent = self.in_call();
+        Some(launcher.start_when_ready(spec, concurrent, camera))
     }
 
     pub(super) fn begin_call(
@@ -1978,7 +2023,12 @@ impl AppState {
         }
     }
 
-    fn push_ring(&mut self, ring: calling::IncomingRing, demo: bool, cx: &mut Context<Self>) {
+    pub(super) fn push_ring(
+        &mut self,
+        ring: calling::IncomingRing,
+        demo: bool,
+        cx: &mut Context<Self>,
+    ) {
         let caller_user_id = ring
             .caller
             .mri
@@ -2104,22 +2154,52 @@ impl AppState {
         let Some(entry) = self.rings.get(ring_id).cloned() else {
             return;
         };
+        if self.call.is_some() {
+            if !self.can_join_another_meeting() {
+                // Keep the running call alive and let the incoming call keep ringing.
+                self.refuse_second_call(cx);
+                return;
+            }
+            if !entry.demo && !self.can_place_call(cx) {
+                return;
+            }
+            self.hold_for_incoming(ring_id, mode, cx);
+            return;
+        }
         if self.call_elsewhere {
             cx.emit(crate::app_state::AppEvent::Org(
                 crate::org_actions::OrgRequest::HangUpElsewhere,
             ));
         }
-        let previous_call_id = self.call.as_ref().map(|call| call.id);
-        if self.call.is_some() {
-            self.leave_call(cx);
-        }
         if let Some(held) = &self.held_call {
             let _ = held.commands.send(CallCommand::Hangup);
         }
+        self.accept_ring_now(ring_id, entry, mode, false, false, cx);
+    }
+
+    pub(super) fn accept_ring_now(
+        &mut self,
+        ring_id: u64,
+        entry: super::ring::RingEntry,
+        mode: AcceptMode,
+        park_previous: bool,
+        was_active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_call_id = self.call.as_ref().map(|call| call.id);
         self.signal_ring(ring_id, RingSignal::Accept, cx);
         let (conversation_id, model) = self.incoming_call_model(&entry);
         if entry.demo {
+            #[cfg(test)]
+            let handle = self
+                .next_demo_call
+                .take()
+                .unwrap_or_else(|| start_demo_call(DemoCall::Incoming(demo_caller())));
+            #[cfg(not(test))]
             let handle = start_demo_call(DemoCall::Incoming(demo_caller()));
+            if park_previous && self.call.is_some() {
+                self.park_meeting();
+            }
             self.begin_call(handle, model, conversation_id, cx);
             if mode == AcceptMode::Video {
                 self.send_call_command(CallCommand::SetCamera(true));
@@ -2127,6 +2207,12 @@ impl AppState {
             return;
         }
         let Some(launcher) = self.call_launcher.clone() else {
+            if park_previous {
+                self.meeting_switch = None;
+                if was_active {
+                    self.send_call_command(CallCommand::Hold(false));
+                }
+            }
             self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.answer_failed"),
                 None,
@@ -2139,15 +2225,33 @@ impl AppState {
             .personal_session
             .is_some()
             .then_some(self.personal_realtime_generation);
-        let receiver =
-            crate::runtime::spawn(async move { launcher.accept_ring(ring_id, mode).await });
+        let receiver = crate::runtime::spawn(async move {
+            launcher.accept_ring(ring_id, mode, park_previous).await
+        });
         cx.spawn(async move |this, cx| {
             let handle = receiver.await.ok().flatten();
             this.update(cx, |state, cx| {
+                let guard_matches = !park_previous
+                    || (state.call.is_none() && state.meeting_switch.is_none())
+                    || matches!(
+                        state.meeting_switch,
+                        Some(super::meeting_switch::MeetingSwitch::Accepting { call_id, .. })
+                            if Some(call_id) == previous_call_id
+                    );
+                if park_previous && state.meeting_switch.is_some() && guard_matches {
+                    state.meeting_switch = None;
+                }
                 let call_unchanged = state.call.is_none()
                     || (previous_call_id.is_some()
-                        && state.call.as_ref().map(|call| call.id) == previous_call_id);
-                let still_current = call_unchanged
+                        && state.call.as_ref().map(|call| call.id) == previous_call_id
+                        && (!park_previous
+                            || state
+                                .call
+                                .as_ref()
+                                .is_some_and(|call| call.model.hold == calling::HoldState::Local)));
+                let still_current = guard_matches
+                    && call_unchanged
+                    && (!park_previous || state.held_call.is_none())
                     && state
                         .call_launcher
                         .as_ref()
@@ -2162,7 +2266,11 @@ impl AppState {
                 }
                 match handle {
                     Some(handle) => {
-                        if let Some(mut old_call) =
+                        if park_previous {
+                            if state.call.is_some() {
+                                state.park_meeting();
+                            }
+                        } else if let Some(mut old_call) =
                             state.call.take_if(|call| Some(call.id) == previous_call_id)
                         {
                             old_call.pictures.clear(cx);
@@ -2178,11 +2286,16 @@ impl AppState {
                         }
                         state.begin_call(handle, model, conversation_id, cx);
                     }
-                    None => state.raise_notice(
-                        app_base::ui_locale::tr("calls.notice.answer_failed"),
-                        None,
-                        cx,
-                    ),
+                    None => {
+                        if park_previous && was_active && state.call.is_some() {
+                            state.send_call_command(CallCommand::Hold(false));
+                        }
+                        state.raise_notice(
+                            app_base::ui_locale::tr("calls.notice.answer_failed"),
+                            None,
+                            cx,
+                        );
+                    }
                 }
             })
             .ok();

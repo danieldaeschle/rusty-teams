@@ -216,6 +216,7 @@ impl AppState {
             .as_ref()
             .is_some_and(|call| call.model.can_transfer() && call.consult.is_none())
             && self.held_call.is_none()
+            && self.meeting_switch.is_none()
     }
 
     pub fn open_transfer_picker(&mut self, picker: AnyView, cx: &mut Context<Self>) {

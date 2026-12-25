@@ -15,7 +15,7 @@ use super::camera_menu::CameraMenu;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{CallKind, CallModel, RecordAction, RecordingChip};
+use crate::call::{CallModel, RecordAction, RecordingChip};
 use crate::theme::{self, ElevatedSurface as _};
 
 const STAGE_RADIUS: f32 = 12.;
@@ -190,10 +190,14 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
 }
 
 pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
-    let held = state
-        .held_call
+    if state
+        .call
         .as_ref()
-        .filter(|call| call.model.kind == CallKind::Meeting)?;
+        .is_some_and(|call| call.consult.is_some())
+    {
+        return None;
+    }
+    let held = state.held_call.as_ref()?;
     let id = held.id;
     let resume = app.clone();
     let leave = app.clone();
@@ -232,7 +236,7 @@ pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<A
                     .child(
                         Button::new("leave-held-meeting")
                             .label(tr("common.leave"))
-                            .disabled(held.pending_leave)
+                            .disabled(held.pending_leave || state.call_switch_in_flight())
                             .on_click(move |_, _, cx| {
                                 leave.update(cx, |state, cx| {
                                     state.leave_held_meeting(id);

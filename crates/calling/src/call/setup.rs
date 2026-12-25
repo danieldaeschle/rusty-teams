@@ -107,6 +107,9 @@ pub(super) struct DriveState {
     pub(super) room_watcher: RoomWatcher,
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
+    /// Local isolation for a non-meeting call parked by `HoldForSwitch`. Survives a failed,
+    /// rejected, or timed-out signaling hold offer until Resume (`Hold(false)`) or peer acceptance.
+    pub(super) switch_held: bool,
     pub(super) meeting_hold: MeetingHold,
     /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
     /// negotiation can run at a time. A meeting has `meeting_hold`.
@@ -279,7 +282,8 @@ impl DriveState {
     /// Our own hold of a direct call, from the click on. Nothing of the user may leave.
     /// A meeting has its own way, `set_meeting_media_hold`.
     pub(super) fn direct_hold(&self, control: &mut CallControl) -> bool {
-        !self.is_meeting && (self.local_hold || self.hold_asked() || control.hold_waits())
+        !self.is_meeting
+            && (self.local_hold || self.switch_held || self.hold_asked() || control.hold_waits())
     }
 
     /// Another negotiation runs, or a reconnect is about to start one.
@@ -1181,6 +1185,7 @@ pub(super) async fn prepare(
         room_watcher,
         main_meeting_sent,
         local_hold,
+        switch_held: false,
         meeting_hold: MeetingHold::default(),
         hold_requested: None,
         shown_hold: HoldState::from_flags(local_hold, remote_hold),
