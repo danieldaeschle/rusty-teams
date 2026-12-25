@@ -351,12 +351,11 @@ impl ConversationView {
                 }
             }
         }
-        let placeholder = {
-            let draft = self.draft.read(cx);
-            composer_placeholder(draft.chips(), &draft.group_name(cx))
-        };
+        let draft = self.draft.read(cx);
+        let (chips, group_name) = (draft.chips().to_vec(), draft.group_name(cx));
+        let placeholder = move || composer_placeholder(&chips, &group_name);
         self.composer.update(cx, |composer, cx| {
-            composer.set_placeholder(&placeholder, window, cx)
+            composer.set_placeholder(placeholder, window, cx)
         });
         cx.notify();
     }

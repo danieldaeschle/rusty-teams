@@ -29,6 +29,7 @@ use super::switcher_server::{
     PersonResult, file_results, in_server_order, merge_messages, my_user_id,
     personal_person_results, server_message_results, server_person_results,
 };
+use crate::active_locale::ActiveLocale;
 use crate::app_state::{AppState, Selection};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
@@ -80,7 +81,7 @@ pub struct SearchPageView {
     session: SearchSession,
     generation: u64,
     scroll: ScrollHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<SwitcherEvent> for SearchPageView {}
@@ -112,7 +113,10 @@ fn more_label(tab: SearchTab) -> Option<String> {
 
 impl SearchPageView {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&app, |this, _, cx| this.follow_page(cx));
+        let subscriptions = [
+            cx.observe(&app, |this, _, cx| this.follow_page(cx)),
+            cx.observe_global::<ActiveLocale>(Self::translate_rows),
+        ];
         let people_index = PeopleIndex::from_state(app.read(cx));
         SearchPageView {
             app,
@@ -132,7 +136,7 @@ impl SearchPageView {
             session: SearchSession::new(),
             generation: 0,
             scroll: ScrollHandle::new(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -221,11 +225,18 @@ impl SearchPageView {
         self.scroll.set_offset(Default::default());
         self.status = Status::Ready;
         cx.notify();
+        if self.search_known(cx) {
+            self.ask_teams(cx);
+        }
+    }
+
+    /// Finds what this computer has. False when there is nothing to search for.
+    fn search_known(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(page) = self.page.clone() else {
-            return;
+            return false;
         };
         if page.query.is_empty() && !self.filters_in_use().is_active() {
-            return;
+            return false;
         }
         if !page.query.is_empty() {
             self.local = self
@@ -233,7 +244,18 @@ impl SearchPageView {
                 .search(&page.query, &self.candidates, usize::MAX);
         }
         self.search_cache(page.query, cx);
-        self.ask_teams(cx);
+        true
+    }
+
+    /// The found rows store dates and titles. The answer of Teams and the scroll position stay.
+    fn translate_rows(&mut self, cx: &mut Context<Self>) {
+        if self.page.is_none() {
+            return;
+        }
+        self.read_conversations(cx);
+        self.add_stored_conversations(cx);
+        self.search_known(cx);
+        cx.notify();
     }
 
     fn search_cache(&mut self, query: String, cx: &mut Context<Self>) {
@@ -1241,6 +1263,40 @@ mod tests {
             assert_eq!(view.status, Status::Failed);
         });
         assert_eq!(shown(cx, SearchTab::Messages).len(), 3, "nothing is lost");
+    }
+
+    #[gpui_kit::test]
+    fn found_messages_follow_the_language(cx: &mut TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+
+        let _guard = crate::i18n::locale_test_lock();
+        let (app, view) = open_page(cx);
+        let old = MessageRecord {
+            created_at: chrono::Utc::now() - chrono::Duration::days(1),
+            ..message("0", "Ann")
+        };
+        app.update(cx, |state, cx| {
+            state.store.upsert_messages(&[old]).unwrap();
+            state.open_search_page("budget", SearchTab::Messages, cx)
+        });
+        cx.run_until_parked();
+        let mut dates_in = |language| {
+            cx.update(|cx| {
+                let store = app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                let messages = view.local_messages.iter();
+                messages
+                    .map(|message| message.date.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let german = dates_in("de");
+        assert_eq!(german.len(), 3);
+        // Yesterday shows as "Mi" or "Wed".
+        assert_ne!(german, dates_in("en"));
     }
 
     #[gpui_kit::test]

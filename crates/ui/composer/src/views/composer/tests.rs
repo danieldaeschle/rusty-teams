@@ -1495,6 +1495,62 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn the_placeholder_follows_the_language_in_every_place(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.type_text("half a message");
+        let composer = typist.composer.clone();
+        let mut shown_in = |language| {
+            let mut shown = String::new();
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|window, cx| {
+                let input = composer.read(cx).input.read(cx);
+                shown = input.presentation().placeholder().to_string();
+                assert_eq!(input.value().as_ref(), "half a message");
+                composer.update(cx, |composer, cx| {
+                    composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
+                });
+            });
+            shown
+        };
+        assert_eq!(shown_in("de"), "Nachricht eingeben");
+        // From here on it is the reply box of a post.
+        assert_eq!(shown_in("en"), "Reply in thread");
+        assert_eq!(shown_in("de"), "Im Thread antworten");
+        shown_in("en");
+    }
+
+    #[gpui_kit::test]
+    fn an_open_announcement_follows_the_language(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.toggle_announcement(window, cx));
+        });
+        for language in ["de", "en"] {
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|_, cx| {
+                let headline = &composer.read(cx).announcement.as_ref().unwrap().headline;
+                let shown = headline.read(cx).presentation().placeholder().to_string();
+                assert_eq!(shown, tr("composer.post.headline"));
+                let subject = composer.read(cx).subject_placeholder();
+                assert_eq!(subject, tr("composer.post.subheading"));
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn an_inserted_emoji_lands_at_the_cursor(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");

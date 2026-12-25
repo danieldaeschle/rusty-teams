@@ -94,6 +94,7 @@ use super::text_viewer::open_text_viewer;
 use super::thread_post::render_thread_post;
 use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
+use crate::active_locale::ActiveLocale;
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
 use crate::card_state::CardScope;
@@ -1006,6 +1007,7 @@ impl ConversationView {
             cx.subscribe_in(&subject, window, Self::on_subject_event),
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
+            cx.observe_global_in::<ActiveLocale>(window, Self::on_language_changed),
             cx.on_app_quit(|this, cx| {
                 if !this.covered || this.composer.read(cx).has_unsaved_draft() {
                     this.composer
@@ -1397,15 +1399,37 @@ impl ConversationView {
                     if !self.has_draft_pending() {
                         self.on_draft_changed(window, cx);
                     }
-                } else if let Some(current) = self.current.as_mut() {
-                    let title = selection_title(&self.app.read(cx).sidebar, &current.selection);
-                    if current.title != title {
-                        current.title = title;
-                        cx.notify();
-                    }
+                } else {
+                    self.refresh_title(cx);
                 }
             }
         }
+    }
+
+    fn refresh_title(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let title = selection_title(&self.app.read(cx).sidebar, &current.selection);
+        if current.title != title {
+            current.title = title;
+            cx.notify();
+        }
+    }
+
+    /// Day lines, receipts and names are stored in the rows. The scroll position stays.
+    fn on_language_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let subject = self.composer.read(cx).subject_placeholder();
+        self.subject
+            .update(cx, |input, cx| input.set_placeholder(subject, window, cx));
+        self.refresh_title(cx);
+        if let Some(conversation_id) = self.pin_conversation_id() {
+            self.update_pin_previews(&conversation_id, cx);
+        }
+        for row in &mut self.pending {
+            row.author = tr("common.you");
+        }
+        self.refresh_rows(cx);
     }
 
     fn on_composer_event(
@@ -2995,6 +3019,52 @@ mod tests {
                     .any(|row| row.key() == "older-100")
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_open_chat_follows_the_language_and_keeps_its_place(cx: &mut TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+
+        let _guard = crate::i18n::locale_test_lock();
+        let (view, ..) = long_cached_chat(cx);
+        view.update(cx, |view, cx| {
+            // A chat without a name shows a translated one.
+            view.app.update(cx, |state, _| state.sidebar.chats.clear());
+            view.scroller.update(cx, |scroller, cx| {
+                assert!(scroller.scroll_to_item(5, cx));
+            });
+        });
+        cx.run_until_parked();
+        let shown_in = |language| {
+            cx.update(|cx| {
+                let store = view.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                let rows = view.rows.borrow();
+                let last_day = rows
+                    .iter()
+                    .flat_map(|row| row.messages())
+                    .filter_map(|message| message.day_header.clone())
+                    .last();
+                let subject = view.subject.read(cx).presentation();
+                let texts = [
+                    last_day.unwrap(),
+                    subject.placeholder().to_string(),
+                    view.current.as_ref().unwrap().title.clone(),
+                ];
+                let top_row = rows[view.scroller.read(cx).top_item()].key().to_owned();
+                (texts, top_row)
+            })
+        };
+        let (english, english_top) = shown_in("en");
+        let (french, french_top) = shown_in("fr");
+        for (french, english) in french.iter().zip(&english) {
+            assert_ne!(french, english);
+        }
+        assert_eq!(french_top, english_top);
+        assert_eq!(shown_in("en"), (english, english_top));
     }
 
     #[gpui_kit::test]

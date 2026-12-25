@@ -1,3 +1,4 @@
+use crate::active_locale::localized_input;
 use crate::i18n::{tr, tr_with};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -39,8 +40,7 @@ pub struct ManageTeamPage {
 
 impl ManageTeamPage {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr("team_page.search_placeholder")));
+        let search = localized_input(|| tr("team_page.search_placeholder"), window, cx);
         let subscriptions = [
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {

@@ -9,6 +9,7 @@ use store::ChannelTabRecord;
 use teams_core::{DriveEntry, DriveFolder};
 
 use super::ConversationView;
+use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, MessageFilter, SharedContent, SharedItem, file_card,
@@ -634,8 +635,7 @@ impl ConversationView {
         let input = match &self.new_folder_input {
             Some(input) => input.clone(),
             None => {
-                let input = cx
-                    .new(|cx| InputState::new(window, cx).placeholder(tr(NEW_FOLDER_PLACEHOLDER)));
+                let input = localized_input(|| tr(NEW_FOLDER_PLACEHOLDER), window, cx);
                 let subscription = cx.subscribe_in(&input, window, Self::on_new_folder_event);
                 self._subscriptions.push(subscription);
                 self.new_folder_input = Some(input.clone());

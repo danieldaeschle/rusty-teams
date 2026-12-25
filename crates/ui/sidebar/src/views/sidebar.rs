@@ -3014,6 +3014,43 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    fn the_filter_box_follows_the_language_and_keeps_its_text(cx: &mut gpui_kit::TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+        use gpui_kit::AppContext as _;
+
+        use crate::activity_center::ActivityCenter;
+        use crate::app_state::AppState;
+        use crate::views::activity_panel::ActivityPanel;
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| gpui_kit::Empty);
+        let input = cx.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Default::default()));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let panel = cx.new(|cx| ActivityPanel::new(app.clone(), activity, cx));
+            let sidebar = cx.new(|cx| super::SidebarView::new(app, panel, None, cx));
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.toggle_filter_box(window, cx);
+                sidebar.filter_input.clone().unwrap()
+            })
+        });
+        cx.update(|window, cx| input.update(cx, |input, cx| input.set_value("mara", window, cx)));
+        let mut shown_in = |language| {
+            cx.update(|_, cx| {
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx)
+            });
+            input.read_with(cx, |input, _| {
+                assert_eq!(input.value().as_ref(), "mara");
+                input.presentation().placeholder().to_string()
+            })
+        };
+        assert_eq!(shown_in("de"), "Nach Person oder Chatname filtern");
+        assert_ne!(shown_in("en"), "Nach Person oder Chatname filtern");
+    }
+
     #[test]
     fn teams_start_expanded() {
         assert!(team_expanded("t1", &HashSet::new()));

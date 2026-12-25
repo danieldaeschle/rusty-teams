@@ -9,6 +9,7 @@ use gpui_kit::*;
 use teams_core::{ComposeAction, ComposeAdjustment, Draft, OBJECT_MARK, TABLE_MARK, html_to_spans};
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
+use crate::active_locale::localized_input;
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -286,8 +287,7 @@ impl Composer {
         self.rewrite.adjust_menu = false;
         self.rewrite.custom_open = true;
         if self.rewrite.custom_input.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(tr(CUSTOM_PLACEHOLDER)));
+            let input = localized_input(|| tr(CUSTOM_PLACEHOLDER), window, cx);
             let subscription = cx.subscribe_in(
                 &input,
                 window,

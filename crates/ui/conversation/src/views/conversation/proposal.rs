@@ -8,6 +8,7 @@ use mcp::{MessageAction, Outcome, ReactionOutcome};
 use teams_core::MentionInput;
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
+use crate::active_locale::localized_input;
 use crate::agent_api::{self, ProposalEntry};
 use crate::agent_direct::files_refusal;
 use crate::i18n::tr;
@@ -218,9 +219,10 @@ impl ConversationView {
             return;
         };
         let agent = agent_api::agent_label(entry.proposal.agent.as_deref());
-        let placeholder =
-            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)]);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let placeholder = move || {
+            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)])
+        };
+        let input = localized_input(placeholder, window, cx);
         input.update(cx, |state, cx| state.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_feedback_event);
         self.feedback = Some(Feedback {

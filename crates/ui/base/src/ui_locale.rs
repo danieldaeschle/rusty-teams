@@ -16,6 +16,14 @@ pub enum LocalePreference {
     Fixed(&'static str),
 }
 
+/// Set again on every language change, so views and state can observe it.
+#[derive(Default)]
+pub struct ActiveLocale {
+    pub preference: LocalePreference,
+}
+
+impl gpui_kit::Global for ActiveLocale {}
+
 impl LocalePreference {
     pub fn key(self) -> &'static str {
         match self {

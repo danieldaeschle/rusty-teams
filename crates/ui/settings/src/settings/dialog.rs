@@ -15,6 +15,7 @@ use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::sign_in_browser_form::SignInBrowserForm;
 use super::{about, appearance, calendar, calls, chats, files, general, notifications};
+use crate::active_locale::localized_input;
 use crate::agents::AgentsSettings;
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -96,8 +97,7 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("settings.search_placeholder")));
+        let search = localized_input(|| tr("settings.search_placeholder"), window, cx);
         let calendar = app_calendar_state::calendar(&app, cx);
         let subscriptions = [
             cx.observe(&calendar, |_, _, cx| cx.notify()),
