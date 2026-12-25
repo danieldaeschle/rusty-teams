@@ -7,6 +7,7 @@ use gpui_kit::Context;
 use super::calendar::GridEvents;
 use super::outlook_reminders::{OutlookReminders, ReminderWrite, WATCH_BEFORE_LEAD_MINUTES};
 use crate::app_state::{AppEvent, AppState};
+use crate::backend::LiveState;
 use crate::data::FolderKind;
 
 pub const LEAD_MINUTES: i64 = 5;
@@ -18,6 +19,8 @@ const LIVE_POLL_SECONDS: i64 = 30;
 const DISCOVERY_BATCH: usize = 6;
 // Recover starts missed during a realtime gap, even after an idle read.
 const REDISCOVER_AFTER: Duration = Duration::minutes(3);
+// While live, Teams pushes a start; every gap starts the discovery over (`rediscover_meetings`).
+const REDISCOVER_WHILE_LIVE: Duration = Duration::minutes(30);
 
 fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
     is_eligible(event)
@@ -390,7 +393,7 @@ impl AppState {
         self.live_channels_at(Utc::now())
     }
 
-    fn live_channels_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
+    pub(super) fn live_channels_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
         let folder_channels: HashSet<_> = self
             .directory
             .folders
@@ -420,15 +423,33 @@ impl AppState {
                 }
             }
         }
+        // Lost pushes are reported once after a connect, and the connection stays up.
+        let again = if matches!(self.live, LiveState::Live | LiveState::MessageLoss) {
+            REDISCOVER_WHILE_LIVE
+        } else {
+            REDISCOVER_AFTER
+        };
         due.retain(|id, _| eligible.contains(id));
         // Unseen channels first, then oldest deadline. Repeated failures at
         // the top of the sidebar must not consume every batch.
         pending.sort_by_key(|(deadline, _)| *deadline);
         for (_, id) in pending.into_iter().take(DISCOVERY_BATCH) {
-            due.insert(id.clone(), now + REDISCOVER_AFTER);
+            due.insert(id.clone(), now + again);
             channels.push(id.clone());
         }
         channels
+    }
+
+    /// Without live updates nothing tells of a new meeting: channels wait no longer than then.
+    pub(crate) fn rediscover_sooner(&mut self, now: DateTime<Utc>) {
+        for due in self.meeting_toasts.discovery_due.values_mut() {
+            *due = (*due).min(now + REDISCOVER_AFTER);
+        }
+    }
+
+    /// Pushes may have been missed: every channel is asked again.
+    pub(crate) fn rediscover_meetings(&mut self) {
+        self.meeting_toasts.discovery_due.clear();
     }
 
     pub(super) fn retry_live_discovery(&mut self, thread: &str) {
@@ -732,6 +753,18 @@ mod tests {
     }
 
     #[test]
+    fn channels_wait_no_longer_once_the_live_updates_stop() {
+        let mut state = with_channels(2);
+        state.live = LiveState::Live;
+        let now = at(9, 0, 0);
+        assert_eq!(state.live_channels_at(now).len(), 2);
+        assert!(state.live_channels_at(now + REDISCOVER_AFTER).is_empty());
+        state.live = LiveState::Reconnecting;
+        state.rediscover_sooner(now);
+        assert_eq!(state.live_channels_at(now + REDISCOVER_AFTER).len(), 2);
+    }
+
+    #[test]
     fn hidden_team_channels_in_chat_folders_share_the_discovery_budget() {
         let mut state = with_channels(9);
         state.sidebar.teams[0].hidden = true;
@@ -750,7 +783,9 @@ mod tests {
                 kind,
                 expanded: None,
                 sort: teams_core::FolderSort::Custom,
+                unread_only: false,
                 conversation_ids: ids.into_iter().map(String::from).collect(),
+                emoji: None,
             });
         }
         assert_eq!(

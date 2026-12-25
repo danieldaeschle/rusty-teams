@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use agents::{AgentAction, Environment};
+use agents::{AgentAction, AgentProfile, Environment};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -47,6 +47,7 @@ pub struct StartDialog {
     app: Entity<AppState>,
     request: StartRequest,
     action: AgentAction,
+    profile: Option<AgentProfile>,
     subtitle: String,
     sender: String,
     quote: String,
@@ -135,12 +136,14 @@ impl StartDialog {
             offers_sessions,
             asks_for_directory,
             scans_external: profile
+                .as_ref()
                 .is_some_and(|profile| profile.output == agents::OutputFormat::ClaudeStreamJson)
                 && offers_sessions,
             run_sessions,
             external_sessions: Vec::new(),
             selected_session: None,
             action,
+            profile,
         };
         dialog.load_external(cx);
         dialog
@@ -331,7 +334,7 @@ impl StartDialog {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(self.subtitle.clone()),
                     ),
@@ -366,7 +369,7 @@ impl StartDialog {
             .py(px(8.))
             .rounded(px(8.))
             .bg(theme::reply_surface())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .line_height(relative(1.4))
             .text_color(theme::text_soft())
             .line_clamp(QUOTE_LINES)
@@ -514,7 +517,7 @@ impl StartDialog {
             .gap(px(6.))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_faint())
                     .child(if self.selected_session.is_some() {
@@ -546,7 +549,7 @@ impl StartDialog {
             .gap(px(4.))
             .items_center()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .hover(|toggle| toggle.text_color(theme::text_soft()))
             .child(icon(
@@ -567,17 +570,17 @@ impl StartDialog {
 
     fn prompt_box(&self, cx: &mut Context<Self>) -> Div {
         let extra = self.input.read(cx).value().trim().to_owned();
-        let prompt = if self.selected_session.is_some() {
-            extra
-        } else {
-            message_context::preview_prompt(
+        let prompt = match &self.profile {
+            Some(profile) if self.selected_session.is_none() => message_context::preview_prompt(
                 self.app.read(cx),
                 &self.action,
+                profile,
                 &self.request.conversation_id,
                 &self.request.message_id,
                 &extra,
             )
-            .unwrap_or_default()
+            .unwrap_or_default(),
+            _ => extra,
         };
         div()
             .w_full()
@@ -620,7 +623,7 @@ impl StartDialog {
                     .cursor_pointer()
                     .bg(theme::surface_raised())
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .child(tr("common.cancel"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(StartDialogEvent::Close))),
             )
@@ -633,7 +636,7 @@ impl StartDialog {
                     .rounded(px(8.))
                     .bg(theme::accent())
                     .text_color(theme::on_accent())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(start_label)
                     .when(blocked, |button| button.opacity(DISABLED_OPACITY))
@@ -690,7 +693,7 @@ impl Render for StartDialog {
                     .when(self.needs_allow, |card| {
                         card.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_soft())
                                 .child(tr("agents.start.chat_invisible")),
                         )

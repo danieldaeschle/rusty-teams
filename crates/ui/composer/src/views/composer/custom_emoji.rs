@@ -37,10 +37,13 @@ impl Composer {
             // even though its image could not be requested at restore time.
             AppEvent::Status if self.app.read(cx).engine.is_some() => {
                 self.request_emoji_images(self.draft.custom_emojis().map(|(_, key)| key), cx);
+                self.request_glyph_pictures(cx);
             }
             AppEvent::Sidebar | AppEvent::Directory => self.follow_files_refusal(window, cx),
             AppEvent::Images(_)
-                if self.emoji_popup.is_some() || self.draft.custom_emojis().next().is_some() =>
+                if self.emoji_popup.is_some()
+                    || self.shows_emoji_pictures(cx)
+                    || self.draft.custom_emojis().next().is_some() =>
             {
                 cx.notify()
             }

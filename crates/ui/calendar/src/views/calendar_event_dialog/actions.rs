@@ -29,8 +29,6 @@ const REMINDER_MINUTES: [u32; 11] = [0, 5, 10, 15, 30, 60, 120, 720, 1440, 2880,
 const WEEK_MINUTES: u32 = 10080;
 const SWATCH_SIZE: f32 = 10.;
 const DIVIDER_HEIGHT: f32 = 20.;
-/// Outlook puts its own part of the invitation, with the join link, below such a line.
-const JOIN_BLOCK_LINE: &str = "__________";
 
 fn confirm_delete(
     calendar: Entity<CalendarState>,
@@ -75,41 +73,6 @@ fn copied_people(attendees: &[EventAttendee], required: bool, me: Option<&str>) 
         .collect()
 }
 
-/// The organizer's own text, line by line. The join link of the old meeting must not go along.
-fn copied_details(html: &str) -> String {
-    let mut lined = html.replace(['\r', '\n'], " ");
-    for (open, close) in [
-        ("<head", "</head>"),
-        ("<style", "</style>"),
-        ("<!--", "-->"),
-    ] {
-        while let Some(from) = lined.find(open) {
-            let to = lined[from..]
-                .find(close)
-                .map_or(lined.len(), |at| from + at + close.len());
-            lined.replace_range(from..to, "");
-        }
-    }
-    for tag in [
-        "<br", "</p>", "</div>", "</li>", "</tr>", "</h1>", "</h2>", "</h3>",
-    ] {
-        lined = lined.replace(tag, &format!("\n{tag}"));
-    }
-    let lines: Vec<String> = lined
-        .lines()
-        .map(chatsvc::strip_html)
-        .take_while(|line| !line.contains(JOIN_BLOCK_LINE) && !line.contains("/meetup-join/"))
-        .collect();
-    let mut text = String::new();
-    for line in lines {
-        if !line.is_empty() || !text.ends_with("\n\n") {
-            text.push_str(&line);
-            text.push('\n');
-        }
-    }
-    text.trim().to_owned()
-}
-
 impl EventPeek {
     fn change(&mut self, change: EventChange, cx: &mut Context<Self>) {
         let event = self.event.clone();
@@ -146,7 +109,8 @@ impl EventPeek {
             meeting.push(self.forward_button(cx));
         }
         meeting.extend(self.duplicate_button(cx));
-        [answers, meeting, self.own_copy_actions(cx)]
+        let file = vec![self.save_file_button(cx)];
+        [answers, meeting, self.own_copy_actions(cx), file]
             .into_iter()
             .filter(|group| !group.is_empty())
             .enumerate()
@@ -248,7 +212,7 @@ impl EventPeek {
                             .event
                             .body_html
                             .as_deref()
-                            .map(copied_details)
+                            .map(chatsvc::reusable_event_text)
                             .unwrap_or_default(),
                     };
                     this.close(cx);
@@ -304,6 +268,42 @@ impl EventPeek {
             actions.extend(self.categories_button(busy, cx));
         }
         actions
+    }
+
+    /// Teams' "Save as .ics".
+    fn save_file_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-save-file")
+            .ghost()
+            .icon(IconName::Download)
+            .tooltip(tr("calendar.actions.save_file"))
+            .on_click(cx.listener(|this, _, _, cx| this.save_file(cx)))
+            .into_any_element()
+    }
+
+    fn save_file(&self, cx: &mut Context<Self>) {
+        let text = chatsvc::ical::event_file(&self.event, &Local, Utc::now());
+        let folder = app_base::downloads::downloads_directory();
+        let name = format!("{}.ics", self.subject_label());
+        let name = app_base::downloads::free_name(&folder, &name);
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        let state = self.state.clone();
+        // The card may be closed before the file is written.
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(path, text) })
+                .await;
+            if let Err(error) = written {
+                state.update(cx, |state, cx| {
+                    let detail = error.to_string();
+                    let text = tr_with("notice.generic_detail", &[("detail", &detail)]);
+                    state.raise_notice(text, None, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn propose_time_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -496,15 +496,7 @@ fn reminder_choices(current: Option<EventReminder>) -> Vec<EventReminder> {
 mod tests {
     use chatsvc::{EventAttendee, EventReminder, ResponseType};
 
-    use super::{REMINDER_MINUTES, copied_details, copied_people, reminder_choices};
-
-    #[test]
-    fn a_copy_keeps_the_text_but_not_the_old_join_link() {
-        let html = "<html><head><style>p { color: red }</style></head><body>\r\n<p>Agenda &amp; goals</p>\
-                    <ul><li>First</li><li>Second</li></ul><div>______________________________</div>\
-                    <a href=\"https://teams.example/meetup-join/1\">Join</a></body></html>";
-        assert_eq!(copied_details(html), "Agenda & goals\nFirst\nSecond");
-    }
+    use super::{REMINDER_MINUTES, copied_people, reminder_choices};
 
     #[test]
     fn a_copy_invites_everyone_but_the_user() {

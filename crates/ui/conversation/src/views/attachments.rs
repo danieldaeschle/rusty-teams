@@ -4,18 +4,21 @@ use crate::views::image_memory::{bounded, preview};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
-use super::widgets::{icon, symbol};
+use super::widgets::{icon, menu_icon, symbol};
+use crate::app_state::open_file;
 use crate::data::Directory;
 use crate::downloads::{self, DownloadState};
 use crate::format;
 use crate::inline_video;
 use crate::remote_image;
+use crate::render::link_menu::fill_link_menu;
 use crate::render::{Block, render_blocks_with_images, render_table, table_images};
 use crate::rows::LocalImage;
 use crate::theme;
@@ -158,7 +161,7 @@ fn image_view(
             .child(icon(IconName::Image, 24., theme::text_muted()))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
                     .child(tr("attachments.loading_image")),
             )
@@ -250,7 +253,7 @@ fn save_button(
     match look.percent {
         Some(percent) => button.child(
             div()
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(downloads::percent_label(percent)),
         ),
@@ -339,6 +342,10 @@ fn file_view(
     let button = actions
         .filter(|_| !card.open_url.is_empty() && card.kind != FileKind::Loop)
         .map(|actions| save_button(state, format!("{id}-save"), index, actions.activate.clone()));
+    let menu_url = card.open_url.clone();
+    let download = actions
+        .filter(|_| card.kind != FileKind::Loop)
+        .map(|actions| actions.activate.clone());
     let preview = file_preview(card, &id, directory);
     let row = h_flex()
         .w_full()
@@ -354,14 +361,14 @@ fn file_view(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text())
                         .child(card.name.clone()),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(file_subtitle(card)),
                 ),
@@ -401,8 +408,20 @@ fn file_view(
                 .as_ref()
                 .is_some_and(|preview| preview(index, window, cx))
             {
-                app_base::open_link::open_url(cx, &url)
+                open_file(&url, cx)
             }
+        })
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .context_menu(move |popup, window, cx| {
+            let popup = fill_link_menu(popup, menu_url.clone(), window, cx);
+            let Some(download) = download.clone() else {
+                return popup;
+            };
+            popup.item(
+                PopupMenuItem::new(tr("image_menu.download"))
+                    .icon(menu_icon(IconName::Download))
+                    .on_click(move |_, _, cx| download(index, cx)),
+            )
         })
         .into_any_element()
 }
@@ -731,6 +750,7 @@ mod tests {
         let table = Block::Table {
             header: false,
             rows: vec![vec![TableCell {
+                place: Default::default(),
                 inline: Default::default(),
                 images: vec!["b".into()],
                 align: Default::default(),

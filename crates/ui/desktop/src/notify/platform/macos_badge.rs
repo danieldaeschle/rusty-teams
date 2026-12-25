@@ -40,13 +40,17 @@ impl Drop for LauncherBadge {
     }
 }
 
+pub fn is_bundled() -> bool {
+    NSBundle::mainBundle().bundleIdentifier().is_some()
+}
+
 /// Run outside an `.app` (`cargo run`), the Dock shows a generic executable icon:
 /// show the app icon instead. A bundled app keeps the icon from its bundle.
 pub fn set_unbundled_dock_icon() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    if NSBundle::mainBundle().bundleIdentifier().is_some() {
+    if is_bundled() {
         return;
     }
     let data = NSData::with_bytes(DOCK_ICON_PNG);

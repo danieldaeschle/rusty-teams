@@ -8,7 +8,7 @@ use chatsvc::{ChannelKind, ChatApp, bot_guid};
 use graph::{MentionTarget, Tag, User};
 use store::is_bot_id;
 
-use crate::engine::{Conversation, META_USER_ID, SyncEngine};
+use crate::engine::{Conversation, MEETING_CHAT_KIND, META_USER_ID, SyncEngine};
 use crate::error::{Error, Result};
 use crate::mentions::MentionInput;
 use crate::receipts::locked;
@@ -155,12 +155,14 @@ impl MentionCandidate {
 pub(crate) struct MentionCache {
     teams: Lookup<Vec<Tag>>,
     channels: Lookup<Roster>,
+    team_apps: Lookup<Vec<ChatApp>>,
 }
 
 #[derive(Default, Clone)]
 struct ChannelSources {
     tags: Vec<Tag>,
     roster: Option<Arc<Roster>>,
+    apps: Vec<ChatApp>,
     complete: bool,
 }
 
@@ -249,6 +251,10 @@ impl DirectoryCache {
     }
 }
 
+fn graph_tag_id(tenant_id: &str, team_id: &str, tag_id: &str) -> String {
+    STANDARD.encode(format!("{tenant_id}##{team_id}##{tag_id}"))
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Directory search, answers are cached in memory for five minutes per query.
     pub async fn search_people(&self, query: &str) -> Result<Vec<User>> {
@@ -287,7 +293,7 @@ impl<R: Remote> SyncEngine<R> {
                 Ok(cards
                     .into_iter()
                     .map(|card| Tag {
-                        id: STANDARD.encode(format!("{tenant}##{team_id}##{}", card.tag_id)),
+                        id: graph_tag_id(&tenant, team_id, &card.tag_id),
                         display_name: card.tag_name,
                         member_count: card.member_count,
                     })
@@ -331,9 +337,10 @@ impl<R: Remote> SyncEngine<R> {
             let deadline = Instant::now() + Duration::from_secs(3);
             let tags = self.team_tags(team_id);
             let roster = self.cached_channel_roster(team_id, conversation_id);
-            tokio::pin!(tags, roster);
-            let (mut have_tags, mut have_roster) = (false, false);
-            while !have_tags || !have_roster {
+            let apps = self.team_bots(team_id);
+            tokio::pin!(tags, roster, apps);
+            let (mut have_tags, mut have_roster, mut have_apps) = (false, false, false);
+            while !have_tags || !have_roster || !have_apps {
                 tokio::select! {
                     biased;
                     result = &mut tags, if !have_tags => {
@@ -343,6 +350,10 @@ impl<R: Remote> SyncEngine<R> {
                     result = &mut roster, if !have_roster => {
                         sources.roster = result;
                         have_roster = true;
+                    }
+                    result = &mut apps, if !have_apps => {
+                        sources.apps = result;
+                        have_apps = true;
                     }
                     _ = tokio::time::sleep_until(deadline), if preview.is_some() => {
                         let rows = self.channel_candidates(team_id, conversation_id, &query, &my_user_id, limit, sources.clone()).await?;
@@ -365,7 +376,7 @@ impl<R: Remote> SyncEngine<R> {
                 .await;
         }
         let apps = self.mentionable_apps(conversation_id).await;
-        let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
+        let everyone = self.everyone_entry(conversation_id)?;
         let mut local_seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
         let mut local_member_names: HashMap<String, String> = HashMap::new();
         let mut bot_member_ids: HashSet<String> = HashSet::new();
@@ -407,12 +418,10 @@ impl<R: Remote> SyncEngine<R> {
                 seen.insert(person.user_id.clone());
             }
         }
-        // Below the members, like Teams, and never cut off by a long member list.
-        let people_limit = limit.saturating_sub(everyone.len());
-        candidates.truncate(people_limit);
-        // Every directory hit goes after these rows: a member hit before Everyone, any other after
-        // it. Rows already full of members and apps leave none of them room, so looking them up
-        // would cost a request on every keystroke for nothing.
+        // Everyone keeps the last row, never cut off by a long member list.
+        let people_limit = limit.saturating_sub(usize::from(everyone.is_some()));
+        // Every directory hit goes after these rows. Rows already full of members and apps leave
+        // none of them room, so looking them up would cost a request on every keystroke for nothing.
         if query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
             && candidates.len() < people_limit
             && let Ok(users) = self.search_people(&query).await
@@ -465,13 +474,10 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             candidates.extend(member_hits);
-            candidates.truncate(people_limit);
-            candidates.extend(everyone);
             candidates.extend(other_hits);
-        } else {
-            candidates.extend(everyone);
         }
-        candidates.truncate(limit);
+        candidates.truncate(people_limit);
+        candidates.extend(everyone);
         Ok(candidates)
     }
 
@@ -481,9 +487,29 @@ impl<R: Remote> SyncEngine<R> {
         if let Ok(Some(record)) = self.store.channel(channel) {
             let _ = tokio::join!(
                 self.team_tags(&record.team_id),
-                self.cached_channel_roster(&record.team_id, channel)
+                self.cached_channel_roster(&record.team_id, channel),
+                self.team_bots(&record.team_id)
             );
         }
+    }
+
+    /// The team's apps with a bot, or none when they cannot be read.
+    async fn team_bots(&self, team: &str) -> Vec<ChatApp> {
+        let apps = lookup(&self.mention_cache.team_apps, team, async {
+            let thread = self
+                .store
+                .verified_team_thread_id(team)?
+                .ok_or(Error::Unsupported("apps of an unknown team"))?;
+            let mut apps = self.remote.team_apps(&thread).await?;
+            apps.retain(|app| !app.bot_ids.is_empty());
+            Ok((apps, MENTION_CACHE_TTL))
+        });
+        apps.await
+            .ok()
+            .flatten()
+            .as_deref()
+            .cloned()
+            .unwrap_or_default()
     }
 
     async fn cached_channel_roster(&self, team: &str, channel: &str) -> Option<Arc<Roster>> {
@@ -564,16 +590,19 @@ impl<R: Remote> SyncEngine<R> {
         ChannelSources {
             tags,
             roster,
+            apps,
             complete,
         }: ChannelSources,
     ) -> Result<Vec<MentionCandidate>> {
-        let mut bots = Vec::new();
+        let mut bots: Vec<_> = apps.iter().filter_map(bot_candidate).collect();
         let mut bot_ids = HashSet::new();
         let mut recent = Vec::new();
         for person in self.local_people(channel)? {
             if !is_bot_id(&person.user_id) {
                 recent.push(MentionCandidate::Person(person));
-            } else if bot_ids.insert(person.user_id.clone()) {
+            } else if bot_ids.insert(person.user_id.clone())
+                && !apps.iter().any(|app| app.has_bot(&person.user_id))
+            {
                 bots.push(MentionCandidate::Bot {
                     bot_id: bot_guid(&person.user_id).to_owned(),
                     app_id: String::new(),
@@ -787,6 +816,54 @@ impl<R: Remote> SyncEngine<R> {
         mentions
     }
 
+    /// An edited channel post goes to the chat service, which has its own team and tag ids.
+    pub(crate) fn with_chatsvc_ids(&self, mentions: &[MentionInput]) -> Result<Vec<MentionInput>> {
+        let mut mentions = mentions.to_vec();
+        for mention in &mut mentions {
+            match &mut mention.target {
+                MentionTarget::Team { team_id } if !team_id.starts_with("19:") => {
+                    if let Some(thread) = self.store.verified_team_thread_id(team_id)? {
+                        *team_id = thread;
+                    }
+                }
+                MentionTarget::Tag { tag_id } => {
+                    if let Some(tag) = crate::teams_quote::chatsvc_tag_id(tag_id) {
+                        *tag_id = tag;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(mentions)
+    }
+
+    /// The way back: a scheduled post that is sent at once goes to Graph.
+    pub async fn with_graph_ids(
+        &self,
+        conversation_id: &str,
+        mentions: &[MentionInput],
+    ) -> Result<Vec<MentionInput>> {
+        let mut mentions = mentions.to_vec();
+        let Some(channel) = self.store.channel(conversation_id)? else {
+            return Ok(mentions);
+        };
+        for mention in &mut mentions {
+            match &mut mention.target {
+                MentionTarget::Team { team_id } if team_id.starts_with("19:") => {
+                    *team_id = channel.team_id.clone();
+                }
+                MentionTarget::Tag { tag_id }
+                    if crate::teams_quote::chatsvc_tag_id(tag_id).is_none() =>
+                {
+                    let tenant = self.my_tenant_id().await?;
+                    *tag_id = graph_tag_id(&tenant, &channel.team_id, tag_id);
+                }
+                _ => {}
+            }
+        }
+        Ok(mentions)
+    }
+
     fn local_people(&self, conversation_id: &str) -> Result<Vec<PersonCandidate>> {
         let member = |user_id: &str, display_name: &str| PersonCandidate {
             user_id: user_id.to_owned(),
@@ -844,11 +921,16 @@ impl<R: Remote> SyncEngine<R> {
             .collect())
     }
 
+    /// Teams offers Everyone in group and meeting chats whatever is typed.
     fn everyone_entry(&self, conversation_id: &str) -> Result<Option<MentionCandidate>> {
         Ok(self
             .store
             .chat(conversation_id)?
-            .filter(|chat| chat.kind.eq_ignore_ascii_case(GROUP_CHAT_KIND))
+            .filter(|chat| {
+                [GROUP_CHAT_KIND, MEETING_CHAT_KIND]
+                    .iter()
+                    .any(|kind| chat.kind.eq_ignore_ascii_case(kind))
+            })
             .map(|chat| MentionCandidate::Everyone { chat_id: chat.id }))
     }
 
@@ -1263,13 +1345,12 @@ mod tests {
     }
 
     #[test]
-    fn everyone_matches_its_name_like_any_candidate() {
-        let everyone = || MentionCandidate::Everyone {
+    fn everyone_matches_only_text_in_its_name() {
+        let everyone = MentionCandidate::Everyone {
             chat_id: "19:g".to_owned(),
         };
-        assert_eq!(ranked([everyone()].into_iter(), "ev").len(), 1);
-        assert_eq!(ranked([everyone()].into_iter(), "").len(), 1);
-        assert!(ranked([everyone()].into_iter(), "ada").is_empty());
+        assert!(everyone.matches("ev") && everyone.matches(""));
+        assert!(!everyone.matches("ada"));
     }
 
     #[test]

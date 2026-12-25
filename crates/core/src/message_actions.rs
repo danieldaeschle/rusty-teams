@@ -1,17 +1,25 @@
 use std::collections::HashMap;
 
 use chatsvc::{
-    CallLogEntry, EventKind, ForwardResult, MessageEvent, PinnedMessage, PostFollowState,
-    SavedMessage,
+    CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
+    PostFollowState, ReminderChange, SavedMessage,
 };
 
+use crate::draft::sent_html;
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
-use crate::markdown::markdown_to_html;
+use crate::folders::tab_record;
 use crate::message_link::{ChannelLinkInput, channel_message_link, chat_message_link};
 use crate::remote::Remote;
 use crate::scheduled::NOTES_CHAT_ID;
+
+/// What is pinned at the top of a conversation. The tabs of a channel come with the team list.
+#[derive(Debug, Clone, Default)]
+pub struct Pinbar {
+    pub messages: Vec<PinnedMessage>,
+    pub tabs: Vec<store::ChannelTabRecord>,
+}
 
 impl<R: Remote> SyncEngine<R> {
     /// `message_ids` holds 1 to 5 ids, oldest first.
@@ -25,7 +33,7 @@ impl<R: Remote> SyncEngine<R> {
         let comment_html = if comment_markdown.is_empty() {
             String::new()
         } else {
-            markdown_to_html(comment_markdown)
+            sent_html(comment_markdown)
         };
         let result = self
             .remote
@@ -89,18 +97,51 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.list_saved().await
     }
 
+    /// `root_id` is the channel root post id, `None` in chats.
+    pub async fn write_message_reminder(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        root_id: Option<&str>,
+        change: ReminderChange,
+    ) -> Result<()> {
+        self.remote
+            .write_message_reminder(
+                conversation_id,
+                root_id.unwrap_or(message_id),
+                message_id,
+                change,
+            )
+            .await
+    }
+
+    pub async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        self.remote.list_message_reminders().await
+    }
+
     pub async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         self.remote.list_call_logs().await
     }
 
-    pub async fn chat_pins(&self, conversation_id: &str) -> Result<Vec<PinnedMessage>> {
+    pub async fn pinbar(&self, conversation_id: &str) -> Result<Pinbar> {
         match self.resolve_stored(conversation_id)? {
-            Conversation::Chat => self.remote.chat_pins(conversation_id).await,
+            Conversation::Chat => {
+                let bar = self.remote.chat_pinbar(conversation_id).await?;
+                Ok(Pinbar {
+                    messages: bar.messages,
+                    tabs: bar.tabs.into_iter().map(tab_record).collect(),
+                })
+            }
             Conversation::Channel { team_id } => {
                 let team_thread_id = self.team_thread_id(&team_id)?;
-                self.remote
+                let messages = self
+                    .remote
                     .channel_pinned_posts(&team_thread_id, conversation_id)
-                    .await
+                    .await?;
+                Ok(Pinbar {
+                    messages,
+                    tabs: Vec::new(),
+                })
             }
         }
     }

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -10,13 +11,14 @@ use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    PersonAvailability, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError, SourceFuture,
+    TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
 use teams_core::CoreEvent;
 
-use super::extras::{image_kind, message_extras};
+use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
 use crate::backend::Engine;
 
@@ -28,6 +30,7 @@ const GUEST_ORG_NO_CALENDAR: &str = "the calendar is not available while a guest
 pub struct AppSource {
     store: Arc<Store>,
     engine: OnceLock<Arc<Engine>>,
+    files_folder: OnceLock<PathBuf>,
 }
 
 impl AppSource {
@@ -35,10 +38,15 @@ impl AppSource {
         AppSource {
             store,
             engine: OnceLock::new(),
+            files_folder: OnceLock::new(),
         }
     }
 
-    pub fn set_engine(&self, engine: Arc<Engine>) -> bool {
+    /// `files_folder`: where `get_file` saves.
+    pub fn set_engine(&self, engine: Arc<Engine>, files_folder: Option<PathBuf>) -> bool {
+        if let Some(folder) = files_folder {
+            let _ = self.files_folder.set(folder);
+        }
         self.engine.set(engine).is_ok()
     }
 
@@ -83,6 +91,41 @@ impl TeamsSource for AppSource {
             }
         }
         extras
+    }
+
+    fn receipts_shown(&self) -> bool {
+        (teams_core::stored_chat_settings(&self.store).settings()).read_receipts
+    }
+
+    fn refresh_receipts<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            engine
+                .refresh_receipts(conversation_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn read_receipt(&self, message: &MessageRecord) -> Option<ReadReceiptInfo> {
+        let engine = self.engine().ok()?;
+        match engine.receipt_state_for(message) {
+            teams_core::ReceiptState::Sent => Some(ReadReceiptInfo::Sent),
+            teams_core::ReceiptState::Read {
+                readers,
+                total_others,
+            } => Some(ReadReceiptInfo::Read {
+                readers: readers
+                    .into_iter()
+                    .map(|reader| ReceiptReaderInfo {
+                        name: reader.name,
+                        at: reader.at.to_rfc3339(),
+                    })
+                    .collect(),
+                total_others,
+            }),
+            teams_core::ReceiptState::Unknown => None,
+        }
     }
 
     fn image_dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
@@ -158,13 +201,52 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn file<'a>(
+        &'a self,
+        message: &'a MessageRecord,
+        file_id: &'a str,
+        max_edge: u32,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let folder = self
+                .files_folder
+                .get()
+                .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?;
+            let (_, card) = attached_files(message)
+                .into_iter()
+                .find(|(id, _)| id.as_deref() == Some(file_id))
+                .ok_or_else(|| SourceError::Failed(format!("unknown file_id {file_id}")))?;
+            super::files::download(engine, &card, folder, max_edge).await
+        })
+    }
+
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
         Box::pin(async move {
             let engine = self.engine()?;
+            let mut result = Ok(());
             for conversation_id in conversation_ids {
-                let _ = engine.fetch_newer(&conversation_id).await;
+                match engine.fetch_newer(&conversation_id).await {
+                    // Teams creates a new chat with its first message.
+                    Err(error) if !error.is_missing_thread() => {
+                        result = Err(SourceError::Failed(error.to_string()));
+                    }
+                    _ => {}
+                }
             }
-            Ok(())
+            result
+        })
+    }
+
+    fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            match self.engine()?.load_older(&conversation_id).await {
+                // Teams creates a new chat with its first message.
+                Err(error) if !error.is_missing_thread() => {
+                    Err(SourceError::Failed(error.to_string()))
+                }
+                _ => Ok(()),
+            }
         })
     }
 

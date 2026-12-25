@@ -173,10 +173,19 @@ fn swallow_mouse_down<E: InteractiveElement>(element: E) -> E {
 }
 
 impl Composer {
+    /// Closes the innermost format menu. False when its toolbar is gone and took the menu along.
+    pub(super) fn close_format_menu(&mut self, cx: &App) -> bool {
+        let shown = self.format_bar_open() || self.post_layout() || self.toolbar_requested(cx);
+        let closed =
+            self.format_popup.take().is_some() || std::mem::take(&mut self.format_overflow);
+        closed && shown
+    }
+
     pub(super) fn toggle_format_popup(&mut self, popup: FormatPopup, cx: &mut Context<Self>) {
         self.table_picker = None;
         self.table_menu = None;
-        self.format_popup = (self.format_popup != Some(popup)).then_some(popup);
+        let open = [self.format_popup, self.menus_at_press.format_popup].contains(&Some(popup));
+        self.format_popup = (!open).then_some(popup);
         if self.format_bar_open() {
             self.toolbar_dismissed = Some(self.selection(cx));
         }
@@ -187,7 +196,7 @@ impl Composer {
         self.table_picker = None;
         self.table_menu = None;
         self.format_popup = None;
-        self.format_overflow = !self.format_overflow;
+        self.format_overflow = !(self.format_overflow || self.menus_at_press.format_overflow);
         cx.notify();
     }
 
@@ -442,7 +451,7 @@ impl Composer {
                 .rounded(px(6.))
                 .flex()
                 .justify_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text())
                 .cursor_pointer()
                 .hover(|row| row.bg(theme::popup_hover())),
@@ -476,7 +485,7 @@ impl Composer {
                     .px(px(MENU_ROW_PADDING_X))
                     .py(px(MENU_ROW_PADDING_Y))
                     .rounded(px(6.))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .when(current, |row| row.font_weight(FontWeight::BOLD))
                     .cursor_pointer()

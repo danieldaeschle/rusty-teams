@@ -51,21 +51,35 @@ notice:
 search_page:
   all: "全部"
   channel: "频道"
+  clear: "清除"
   clear_all: "全部清除"
+  from_day: "开始日期"
+  hide_apps: "隐藏应用和自动程序"
   in: "在"
   messages: "消息"
   more_channels: "更多频道"
   more_files: "更多文件"
   more_group_chats: "更多群组聊天"
+  more_meetings: "更多会议"
+  images: "图片"
+  go_to_message: "转到消息"
   more_messages: "更多消息"
   more_people: "更多人员"
   no_results: "找不到 '%{term}' 的任何结果"
   person: "人员"
+  select_date: "选择日期"
+  to_day: "结束日期"
   type: "类型"
 settings:
+  files:
+    office: "始终在以下位置打开 Word、PowerPoint 和 Excel 文件"
+    office_detail: "适用于此设备。仍可从文件的菜单中在其他位置打开。"
+    desktop_app: "桌面应用"
+    browser: "浏览器"
   search:
     no_results: 未找到相关设置
   nav:
+    files: "文件和链接"
     general: 常规
     notifications: 通知和活动
     appearance: 外观和辅助功能
@@ -138,6 +152,8 @@ settings:
     third_party: "第三方声明"
     third_party_detail: "此应用中的代码、字体和图片的许可证"
   caption:
+    app_bar: "应用栏"
+    quick_views: "快速视图"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框
@@ -160,6 +176,7 @@ settings:
     out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
+    captions: "字幕和文字记录"
     server: "服务器"
     teams_and_channels: "团队和频道"
   calendar:
@@ -253,6 +270,8 @@ settings:
     ics_name_placeholder: "节假日"
   general:
     auto_start: 自动启动 Teams
+    os_sso: "使用 Windows 帐户登录"
+    os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
@@ -283,6 +302,15 @@ settings:
     sign_in_browser_path_unsupported: "这不是受支持的 Chromium 或 Firefox 系浏览器。"
     sign_in_browser_path_save_failed: "无法保存浏览器选择。"
     sign_in_browser_restart_failed: "无法重启应用以使用新的浏览器。"
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "会话浏览器的自定义 User-Agent（可选）。留空则使用默认值。更改后会重新启动应用。"
+    sign_in_user_agent_placeholder: "默认（自动）"
+    sign_in_user_agent_save: "保存"
+    sign_in_user_agent_reset: "重置"
+    sign_in_user_agent_invalid: "User-Agent 只能包含可打印的 ASCII 字符。"
+    sign_in_user_agent_too_long: "User-Agent 长度不能超过 512 个字符。"
+    sign_in_user_agent_save_failed: "无法保存 User-Agent。"
+    sign_in_user_agent_restart_failed: "无法重新启动应用以应用新的 User-Agent。"
     external_browser: 用于打开链接和登录 Google 的浏览器
     external_browser_detail: 不会更改 Teams 会话浏览器。
     external_browser_system: 系统默认
@@ -331,6 +359,9 @@ settings:
     position_detail: 主显示器的角落
     test: 测试通知
     test_detail: 按上述设置显示一条弹出通知
+    system_notifications: 使用系统通知接收消息提醒
+    system_notifications_detail: 请在系统设置中允许通知，然后在下方发送测试通知。
+    unread_badge: 在应用图标上显示未读数
     send_test: 发送测试通知
     notification_sound: 通知声音
     urgent_sound: 紧急通知声音
@@ -347,6 +378,8 @@ settings:
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
   appearance:
+    app_bar_auto_collapse: "自动折叠应用栏"
+    app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
@@ -397,7 +430,12 @@ settings:
     status_icons_teams: "Teams（圆圈对勾和眼睛）"
     status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
+    meeting_section: "在单独的分区中显示会议聊天"
     muted_section: 在单独的分区中显示已静音的项目
+    quick_mentions: "有人提及你的消息"
+    quick_drafts: "已开始但未发送的消息"
+    quick_saved: "你保存以便稍后查看的消息"
+    quick_reminders: "你设置了提醒的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -408,6 +446,10 @@ settings:
     read_receipts_detail: "让你和对方都能看到彼此何时已读消息。对于已打开的聊天窗口，请关闭后重新打开以使设置生效。"
   calls:
     ringtones: 铃声
+    identify_me_in_captions: "在实时字幕和文字记录中自动识别我的身份"
+    identify_me_in_captions_detail: "你的姓名会显示在实时字幕和文字记录中你所说内容的旁边。关闭后将在整个 Teams 中隐藏你的姓名。"
+    identify_me_loading: "正在从你的 Teams 帐户加载..."
+    identify_me_unavailable: "无法从你的 Teams 帐户读取此设置。"
   about:
     build: "内部版本"
   account:
@@ -498,10 +540,8 @@ settings:
 rail:
   activity: 活动
   chat: 聊天
-  chat_short: 聊天
   teams: 团队
   calendar: 日历
-  calendar_short: 日历
   calls: 通话
   agents: 智能体
   shortcut_activity: 打开“活动”
@@ -533,6 +573,7 @@ app_menu:
   zoom_in: 放大
   zoom_out: 缩小
   full_screen: 进入全屏幕
+  exit_full_screen: 退出全屏幕
   close: 关闭
   bring_all_to_front: 前置全部窗口
   help: "%{app} 帮助"
@@ -548,7 +589,7 @@ sign_out:
   in_call: "你仍在通话中。注销会挂断通话。"
   other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
-  custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
   given_up: "注销未完成。请再次注销以清除剩余数据。"
 quit:
@@ -557,6 +598,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  up_next: "接下来"
+  now: "现在"
   back_to_meeting: 返回会议
   open: 打开
   quit: 退出
@@ -564,6 +607,17 @@ tray:
   notifications: 通知
   mute_sound: 静音
 notify:
+  delivery_app: "使用应用内横幅。"
+  delivery_system: "已选择系统通知。请发送测试通知。"
+  delivery_off: "通知已关闭。测试会绕过消息规则。"
+  delivery_bundle: "请打开已安装的 Rusty Teams.app 以使用系统通知。"
+  delivery_denied: "通知被阻止。请在系统设置 → 通知中允许 Rusty Teams。"
+  delivery_accepted: "macOS 已接受通知。专注模式可能会隐藏横幅。"
+  delivery_error: "macOS 未能接受通知。请检查系统设置 → 通知。"
+  badge_test: "应用图标角标"
+  badge_button: "测试角标"
+  badge_running: "测试四秒钟…"
+  badge_detail: "在支持的桌面上显示 1 四秒钟，不改变消息未读状态。"
   mark_read: 标记为已读
   reply: 回复
   decline: 拒绝
@@ -669,6 +723,7 @@ calls:
     echo_test_failed: 无法发起测试通话
     captions_join_failed: 字幕服务无法加入
     caption_language_failed: 无法更改口述语言
+    caption_attribution_save_failed: "无法更新字幕中的发言人识别设置"
     camera_start: "无法启动摄像头：%{detail}"
     camera_restart: "无法重启摄像头：%{detail}"
     sharing_start: "无法开始共享：%{detail}"
@@ -707,6 +762,7 @@ calls:
     camera_setting_failed: 无法更改该摄像头设置
     attendee_settings_failed: 无法更改与会者设置
     invite_person_failed: 无法邀请此人
+    room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
     no_chat: "尚未与此人聊天"
@@ -727,6 +783,7 @@ calls:
     device_disconnected_using: "%{detail} 已断开连接。正在使用 %{detail2}。"
     stop_reason_macos: "macOS 已停止捕获"
     stop_reason_system: "系统已停止捕获"
+    stop_reason_no_picture: "系统未提供画面"
   page:
     title: 通话
     history: 历史记录
@@ -737,6 +794,16 @@ calls:
     call_back: "回拨"
     open_chat: "打开聊天"
     remove_speed_dial: "从快速拨号中移除"
+  share:
+    entire_screen: "整个屏幕"
+    windows: "窗口"
+    screen_n: "屏幕 %{n}"
+    preview: "预览"
+    options: "共享选项"
+    grid_view: "网格视图"
+    list_view: "列表视图"
+    minimize_preview: "缩小预览"
+    expand_preview: "展开预览"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -750,9 +817,7 @@ calls:
     open_chat: 打开聊天
     close_chat: 关闭聊天
     share_entire_screen: 共享整个屏幕
-    share_screen_n: "共享屏幕 %{n}"
     share_window: 共享窗口
-    share_window_ellipsis: 共享窗口…
     computer_sound_on: 计算机声音已开启
     computer_sound_off: 计算机声音已关闭
     sharing_label: "你正在共享：%{label}"
@@ -767,7 +832,7 @@ calls:
     no_windows: 未找到窗口
     lobby_waiting: 正在大厅中等待…
     include_computer_sound: 包括计算机声音
-    optimize_motion: 针对动态画面进行优化
+    optimize_motion: "针对视频播放进行优化"
     show_me_over_content: 在共享内容上显示我
     camera_on_first: 请先开启摄像头
     noise_suppression: 噪音抑制
@@ -807,6 +872,7 @@ calls:
     view: "视图"
   prejoin:
     camera_off: 你的摄像头已关闭
+    default_camera: "默认摄像头"
     default_device: 默认设备
     starting_camera: 正在启动摄像头…
     camera_failed: "无法启动摄像头：%{detail}"
@@ -816,6 +882,14 @@ calls:
     speaker: 扬声器
     join_now: 立即加入
     choose_av: "请选择视频和音频设置，然后加入会议"
+    joined_one: "另有 1 人已加入"
+    joined_many: "另有 %{count} 人已加入"
+    joined_over_99: "另有超过 99 人已加入"
+    in_meeting: "正在参加此会议"
+    search_room: "搜索会议室"
+    rooms_failed: "无法加载会议室"
+    rooms_none: "未找到会议室"
+    room_audio_hint: "你的设备将在无音频的情况下加入，由会议室提供麦克风和扬声器。"
   join_dialog:
     title: 使用会议 ID 加入
     meeting_id: 会议 ID
@@ -829,7 +903,6 @@ calls:
     date: 日期
     start: 开始
     end: 结束
-    repeat: 重复
     details: 详细信息
     details_placeholder: 添加详细信息
     location: "位置"
@@ -842,6 +915,7 @@ calls:
     rooms_none: "未找到会议室。你仍可输入位置。"
     room_available: "可用"
     room_unavailable: "不可用"
+    you_unavailable: "你没有空"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
     optional_people: "可选与会者"
@@ -879,10 +953,51 @@ calls:
     partial_create: "写入日历 %{calendars} 失败，但会议链接已就绪：%{url}"
     caldav_save_only: "会议已保存，但此 CalDAV 日历无法发送邀请：%{url}"
     invites_unsent: "会议已保存，但邀请未发送：%{url}"
-    repeat_never: "不重复"
-    repeat_daily: "每天"
-    repeat_weekdays: "每个工作日"
-    repeat_weekly: "每周"
+    err_repeat_until: "系列不能在第一次会议之前结束。"
+    scheduler: "日程安排"
+    time_zone: "时区"
+    back_to_form: "返回"
+    required_people: "必需与会者"
+    availability: "可用性"
+    suggestions: "时间建议"
+    suggestions_none: "没有适合所有人的时间"
+    suggestion_previous: "上一个建议"
+    suggestion_next: "下一个建议"
+    show_as_unknown: "未知"
+    recurring: "定期"
+    repeat_every: "重复间隔"
+    unit_day: "天"
+    unit_week: "周"
+    unit_month: "个月"
+    unit_year: "年"
+    repeat_until: "直到"
+    repeat_no_end: "选择结束日期"
+    week_first: "第一个"
+    week_second: "第二个"
+    week_third: "第三个"
+    week_fourth: "第四个"
+    week_last: "最后一个"
+    two_days: "%{first}和%{last}"
+    many_days: "%{days}, %{last}"
+    month_day: "%{month}%{day}日"
+    every_day: "每天"
+    every_days: "每 %{count} 天"
+    every_week: "每周 %{days}"
+    every_weeks: "每 %{count} 周的 %{days}"
+    every_month_date: "每月 %{day} 日"
+    every_months_date: "每 %{count} 个月的 %{day} 日"
+    every_month_weekday: "每月%{week}%{weekday}"
+    every_months_weekday: "每 %{count} 个月的%{week}%{weekday}"
+    every_year_date: "每年 %{date}"
+    every_year_weekday: "每年%{month}的%{week}%{weekday}"
+    on_day: "%{day} 日"
+    on_weekday: "%{week}%{weekday}"
+    on_date: "%{date}"
+    on_weekday_of: "%{month}的%{week}%{weekday}"
+    series_until: "%{pattern} %{start} 至 %{end} 举行，自 %{date} 起，至 %{until}"
+    series_no_end: "%{pattern} %{start} 至 %{end} 举行，自 %{date} 起"
+    series_all_day_until: "%{pattern}举行，自 %{date} 起，至 %{until}"
+    series_all_day_no_end: "%{pattern}举行，自 %{date} 起"
   model:
     respond: "答复"
     size_small: "小"
@@ -978,6 +1093,7 @@ calls:
     no_incoming: "没有呼入记录"
     no_outgoing: "没有呼出记录"
     audio_computer: "计算机音频"
+    audio_room: "会议室音频"
     audio_none: "不使用音频"
     reminder_started: "%{clock} · 已开始"
     reminder_live: "%{clock} · 正在进行"
@@ -1053,6 +1169,7 @@ calls:
     fit_frame: "适应画面"
     hide_for_me: "为我隐藏"
     hold: "保持"
+    lobby_view: "查看"
     lobby_many: "有 %{count} 人正在大厅中等待"
     lobby_one: "有 1 人正在大厅中等待"
     make_attendee: "设为与会者"
@@ -1110,6 +1227,7 @@ calls:
     show_transcript: "显示文字记录"
     size: "大小"
     spoken_language: "口述语言"
+    speaker_name: "发言人姓名"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"
@@ -1266,6 +1384,7 @@ calendar:
   dialog:
     request_cancelled: "已取消请求。"
   actions:
+    save_file: "另存为 .ics"
     reminder: "提醒"
     reminder_off: "不提醒我"
     propose_time: "建议新时间"
@@ -1401,14 +1520,15 @@ auth:
     syncing: 正在同步新消息
     opening: "正在打开 %{title}"
     cannot_reach: "无法连接到 Teams，正在重试"
-    personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
+    personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
+    other_account: "浏览器登录的帐户与此应用不同。切换回原帐户之前不会同步任何内容。"
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
     sign_in: 需要登录。请在已打开的浏览器窗口中登录 Teams。
     back_to_org: "返回 %{name}"
-    personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
+    personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
     live_unavailable: 实时更新不可用
     last_synced: "上次同步时间：%{time}"
     sign_in_page: "登录页面：%{host}"
@@ -1477,8 +1597,13 @@ status_menu:
   clear_work_location: 清除工作位置
   build: "内部版本 %{build_id}"
 sidebar:
+  syncing: "正在同步 %{done}/%{total}"
   pinned: 已固定
   quick_views: 快速视图
+  show_quick_view: "显示"
+  quick_view_always: "始终显示"
+  quick_view_unread: "有未读时"
+  quick_view_hide: "隐藏"
   teams: 团队
   proposal_from: "来自 %{agent} 的建议"
   show_message_previews: 显示消息预览
@@ -1503,10 +1628,15 @@ sidebar:
   sort: "排序"
   sort_custom: "自定义"
   sort_most_recent: "最近"
+  view: "视图"
+  view_all: "全部"
+  view_unread_only: "仅未读"
+  see_read: "查看已读"
   delete_section: 删除分区
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
   new_channel: 新建频道
+  join_team: "加入团队"
   new_message: 新建消息
   new_items: 新建
   notifications: 通知
@@ -1531,6 +1661,8 @@ sidebar:
     meetings: 会议聊天
     muted: 已静音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "没有提醒。请在消息的 ... 菜单中使用“提醒我”。"
     mentions: 提及
     drafts: 草稿
     saved: 已保存
@@ -1556,6 +1688,7 @@ sidebar:
     recording_ready: "录制内容已就绪"
     transcript: "文字记录已可用"
     user_added: "已添加用户"
+    bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
   search: "按操作或按键搜索"
@@ -1816,6 +1949,7 @@ conversation:
     load_post_failed: "无法加载帖子：%{error}"
     load_replies_failed: "无法加载所有回复：%{error}"
     message_not_found: "找不到此消息"
+    chat_or_channel_not_found: "找不到该聊天或频道"
     link_unreadable: "此链接不会打开 Teams 消息"
     link_other_org: "该消息位于 %{name}。请切换到 %{name} 后再次打开链接"
     no_access: "无权访问此聊天"
@@ -1830,6 +1964,7 @@ conversation:
     read_only_nothing_sent: "当前为只读模式，未发送任何内容"
     read_only_reaction: "当前为只读模式，未发送表情回应"
     recording_not_deleted: "未删除录制内容：%{reason}"
+    expiration_not_removed: "无法删除过期时间：%{reason}"
     refresh_failed: "无法刷新：%{error}"
     schedule_failed: "无法设置定时发送：%{error}"
     schedule_post_subject: "暂不支持定时发送带主题的帖子"
@@ -2046,7 +2181,6 @@ composer:
     blocked_blank: "尚无可定时发送的内容"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_files: "暂不支持定时发送包含图片或文件的消息"
-    blocked_mentions: "暂不支持定时发送包含提及的消息"
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
@@ -2114,6 +2248,11 @@ fun_picker:
   search_emoji: 搜索表情符号
   search_gifs: 搜索 GIF
   search_stickers: 搜索贴纸
+  edit_sticker: "编辑贴纸"
+  sticker_failed: "无法加载图片"
+  caption: "说明文字"
+  caption_top: "顶部文字"
+  caption_bottom: "底部文字"
   results: 结果
   no_emoji_found: 未找到表情符号
   no_emoji_results: "未找到与“%{query}”匹配的表情符号"
@@ -2170,6 +2309,13 @@ base:
   taskbar:
     unread_chats: "未读聊天"
 state:
+  reminder:
+    now: "现在"
+    later_today: "今天稍后"
+    tomorrow: "明天"
+    next_week: "下周"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一条消息提醒"
   activity:
     filter:
       all: "全部"
@@ -2259,6 +2405,7 @@ state:
   replies:
     count_one: "%{count} 条回复"
     count_other: "%{count} 条回复"
+    last_reply: "最后回复 %{time}"
     from_one: "%{count} 条回复，来自 %{people}"
     from_other: "%{count} 条回复，来自 %{people}"
     two: "%{first} 和 %{second}"
@@ -2284,6 +2431,7 @@ state:
     title_missed: "未接来电"
     title_call_started: "通话已开始"
     title_call_ended: "通话已结束"
+    recap_call_with: "与 %{name} 的通话"
     title_meeting_started: "会议已开始"
     title_meeting_ended: "会议已结束"
     title_recording_started: "录制已开始"
@@ -2322,6 +2470,7 @@ state:
     turn_on_failed: "无法开启通知"
     turn_off_failed: "无法关闭通知"
   presence:
+    last_seen: "上次在线 %{time}"
     notify_when_available: "有空时通知我"
     manage_notifications: "管理状态通知"
     notifications_description: "关注某人的状态，在对方显示为有空或脱机时收到通知。"
@@ -2365,6 +2514,7 @@ state:
     delete: "删除频道"
     add: "添加频道"
     manage_team: "管理团队"
+    leave_team: "退出团队"
     copy_failed: "复制链接失败：%{reason}"
     open_web_failed: "无法打开 Teams 网页版：%{reason}"
     copied_to_clipboard: "已复制到剪贴板"
@@ -2392,6 +2542,8 @@ state:
     name_length: "频道名称最多可包含 50 个字符。"
     delete_failed: "无法删除频道 %{name}。请重试。"
     deleted: "已删除 %{name}"
+    leave_failed: "无法退出团队。"
+    leave_last_owner: "你是团队 %{team} 的最后一位所有者。至少还要有一位所有者，你才能退出该团队。"
   filters:
     more: "更多筛选器"
     fewer: "更少筛选器"
@@ -2439,6 +2591,9 @@ state:
   team:
     not_connected: "尚未连接"
     members_failed: "无法加载成员。请稍后重试。"
+    not_added: "未能添加的人数：%{count}"
+    last_owner: "团队至少需要一位所有者。请先将其他人设为所有者。"
+    change_failed: "出现问题，请重试。"
   card:
     not_connected: "未连接"
     read_only: "只读模式"
@@ -2550,6 +2705,9 @@ channel_dialog:
   delete_private: "确定要删除频道“%{channel}”吗？所有文件和对话都将被删除。"
   delete_standard: "确定要删除频道“%{channel}”吗？所有对话都将被删除。"
   delete_title: "删除频道"
+  leave_title: "确定要退出团队 %{team} 吗？"
+  leave_no: "否"
+  leave_yes: "是"
   description: "说明"
   description_optional: "说明（可选）"
   description_placeholder: "添加说明，帮助他人找到合适的频道"
@@ -2585,6 +2743,8 @@ chat_menu:
   remove_history_title: "要移除聊天记录吗？"
   unmute: "取消静音"
 chat_pop_out:
+  new_window: "在新窗口中打开"
+  new_window_thread: "在新窗口中打开对话"
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"
 emoji_popup:
@@ -2640,8 +2800,13 @@ members:
   remove_title: "要将 %{name} 从对话中移除吗？"
   view_and_add: "查看和添加参与者"
 message_menu:
+  read_by: "%{total} 人中有 %{count} 人已读"
+  edit_reminder: "编辑提醒"
+  remind_me: "提醒我"
+  remove_reminder: "删除提醒"
   agents: "智能体"
   copy_text: "复制文本"
+  copy_blocked: "你的组织或会议组织者不允许在此处复制"
   edit: "编辑"
   manage_actions: "管理操作…"
   mark_unread: "标记为未读"
@@ -2653,6 +2818,7 @@ message_menu:
   unpin: "取消固定"
   unsave: "取消保存此消息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已编辑"
   forwarded: "已转发"
   new: "新消息"
@@ -2695,6 +2861,8 @@ profile_card:
   unknown_person: "未知人员"
   video_call_with: "向 %{name} 发起视频通话"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
   unknown_author: "未知"
   unsave: "取消保存"
   saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"
@@ -2709,6 +2877,7 @@ reactions:
   search_emoji: "搜索表情符号"
   skin_tone_text: "选择肤色。选定后，表情回应和表情符号将使用该肤色。"
 recap:
+  remove_expiration: "删除过期时间"
   attendance: "出席情况"
   audio_only: "仅音频"
   download_docx: "下载 .docx"
@@ -2735,10 +2904,25 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "分区名称"
   rename: "重命名"
+  icon_add_tooltip: "添加分区图标"
+  icon_menu_header: "分区图标"
+  icon_change: "更改图标"
+  icon_remove: "移除图标"
 share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  change_running: "正在应用其他更改，请稍后重试"
+  rename: "重命名"
+  delete_title: "删除“%{name}”？"
+  delete_body: "该项目及文件夹内容将移至回收站。"
+  change_failed: "无法完成库更改。"
+  change_unconfirmed: "无法确认库更改。重试前请检查原始文件夹；如果执行了删除，请同时检查回收站。"
+  rename_hint: "按 Enter 重命名，按 Esc 取消"
+  item_changed: "该项目已更改或无法安全修改。请刷新文件夹。"
+  item_locked: "该项目已锁定。请关闭它或稍后重试。"
+  permission_denied: "你没有修改此项目的权限。"
+  name_conflict: "名称已被使用，或更改与其他操作冲突。"
   copy_links: "复制链接（%{count}）"
   create_hint: "按 Enter 创建，按 Esc 取消"
   empty_library: "暂无文件。可上传文件或将文件拖到这里。"
@@ -2766,6 +2950,7 @@ switcher:
   group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
   group_files: "文件"
   group_group_chats: "群组聊天"
+  group_meetings: "会议"
   group_people: "人员"
   group_recent_messages: "最近的消息"
   group_suggestions: "建议"
@@ -2776,7 +2961,26 @@ switcher:
   more_messages_for: "查看更多消息"
   placeholder: "查找人员、消息、文件等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在加载团队..."
+  discover: "发现"
+  search: "搜索团队"
+  search_results: "搜索结果"
+  teams_for_you: "为你推荐的团队"
+  with_code: "使用代码加入团队"
+  enter_code: "输入代码"
+  code_failed: "无法使用该代码加入团队。请检查代码或尝试其他代码。"
+  join: "加入团队"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "出现问题。请稍后再尝试加入团队。"
+  public: "公共"
+  load_failed: "无法加载团队。请稍后重试。"
+  none_suggested: "目前没有可推荐的公共团队。"
+  no_match: "未找到匹配项。"
 team_page:
+  add_member: "添加成员"
+  add_to_team: "将成员添加到 %{team}"
   loading: "正在加载成员…"
   member: "成员"
   members: "成员"
@@ -2786,6 +2990,8 @@ team_page:
   owner: "所有者"
   owners: "所有者"
   search_placeholder: "搜索成员"
+  guest: "来宾"
+  remove: "移除 %{name}"
 title_bar:
   back: "后退"
   demo: "演示"

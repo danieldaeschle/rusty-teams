@@ -33,7 +33,7 @@ const MARKER_FILE: &str = "sign-out-pending";
 const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 11] = [
+const ACCOUNT_ENTRIES: [&str; 12] = [
     app_base::orgs::ORGS_FILE,
     state::account_context::CONTEXT_FILE,
     "account-context.json.tmp",
@@ -44,16 +44,18 @@ const ACCOUNT_ENTRIES: [&str; 11] = [
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
     crate::views::image_viewer::PERSONAL_PICTURE_FOLDER,
+    crate::agent_api::files::AGENT_FILES_FOLDER,
     // An email typed before must not sign in after both contexts are gone.
     WORK_SIGN_OUT_FILE,
 ];
 /// The entries of [`ACCOUNT_ENTRIES`] that go with the work account alone. `images` is the
 /// picture cache of both contexts: what the personal one had in it loads again.
-const WORK_ENTRIES: [&str; 4] = [
+const WORK_ENTRIES: [&str; 5] = [
     app_base::orgs::ORGS_FILE,
     "images",
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
+    crate::agent_api::files::AGENT_FILES_FOLDER,
 ];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const BOTH_CONTEXTS: &[TeamsContext] = &[TeamsContext::Work, TeamsContext::Personal];
@@ -68,9 +70,6 @@ const SET_ASIDE_EXTENSION: &str = "removing";
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
-/// Start flags that point the app at a session or cache other than the default ones, which a
-/// sign-out does not know how to remove.
-const CUSTOM_SESSION_FLAGS: [&str; 2] = ["--database", "--endpoint"];
 /// How long a sign-out waits for the call to end before it restarts anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
@@ -163,10 +162,12 @@ fn confirm_with(
     });
 }
 
+/// The app runs on a session or cache other than the default ones, which a sign-out does not know
+/// how to remove. With `--chrome-approval` the user's own Chrome keeps the session, so the restart
+/// after a sign-out would sign straight back in.
 fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
-    arguments
-        .into_iter()
-        .any(|argument| CUSTOM_SESSION_FLAGS.contains(&argument.as_str()))
+    crate::parse_arguments(arguments.into_iter().skip(1))
+        .is_ok_and(|arguments| arguments.database.is_some() || arguments.external_browser())
 }
 
 /// Hangs up a running call and waits for it to end, then restarts into the sign-out. With
@@ -1213,6 +1214,7 @@ mod tests {
             "banners",
             "opened-pictures",
             "opened-pictures-personal",
+            "agent-files",
             "sign-out-pending-work",
         ] {
             assert!(is_account_entry(name), "{name}");
@@ -1263,7 +1265,13 @@ mod tests {
             "/tmp/x"
         ])));
         assert!(custom_session(arguments(&["teams", "--endpoint", "x"])));
+        assert!(custom_session(arguments(&["teams", "--chrome-approval"])));
         assert!(!custom_session(arguments(&["teams", "--channels-tab"])));
+        assert!(!custom_session(arguments(&[
+            "teams",
+            "--type",
+            "--chrome-approval"
+        ])));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1352,6 +1360,7 @@ mod tests {
     #[test]
     fn another_work_email_takes_the_files_of_the_work_account_alone() {
         let work = [
+            "agent-files",
             "banners",
             "cache-aaaa-01.sqlite3",
             "cache.sqlite3",

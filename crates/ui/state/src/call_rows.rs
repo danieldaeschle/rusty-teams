@@ -39,7 +39,7 @@ pub struct RecordingCard {
     pub expires_in_days: Option<i64>,
 }
 
-/// The card Teams puts under the "Meeting ended" line of a meeting with a recording.
+/// The card Teams puts under the "Meeting ended" or "Call ended" line of one with a recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecapCard {
     pub title: String,
@@ -263,7 +263,7 @@ impl CallTimeline {
         ended_at: DateTime<Utc>,
         clock: &CallClock,
     ) -> Option<RecapCard> {
-        if ended.phase != CallPhase::Ended || ended.call_type != CallType::Meeting {
+        if ended.phase != CallPhase::Ended {
             return None;
         }
         let saved = self.saved.get(&ended.call_id)?;
@@ -288,6 +288,12 @@ impl CallTimeline {
             .title
             .clone()
             .filter(|title| !title.trim().is_empty())
+            .map(|title| match ended.call_type {
+                CallType::Meeting => title,
+                CallType::Call => {
+                    app_base::ui_locale::tr_with("state.call.recap_call_with", &[("name", &title)])
+                }
+            })
             .or_else(|| saved.event.recording.as_ref()?.title())
             .unwrap_or_else(|| app_base::ui_locale::tr("state.call.meeting"));
         Some(RecapCard {
@@ -710,6 +716,7 @@ mod tests {
             participant_ids: Vec::new(),
             participant_names: Vec::new(),
             recording: None,
+            huddle: false,
         }
     }
 
@@ -867,6 +874,38 @@ mod tests {
             notice_line(shown.last().unwrap()),
             "Recording has been saved to Vera Organizer's OneDrive and will expire in 56 days."
         );
+    }
+
+    #[test]
+    fn a_recorded_call_carries_the_recap_card_too() {
+        let events: Vec<CallEvent> = fixture_records()
+            .iter()
+            .filter_map(teams_core::call_event)
+            .map(|event| CallEvent {
+                call_type: CallType::Call,
+                ..event
+            })
+            .collect();
+        let records = fixture_records();
+        let shown: Vec<Option<CallEvent>> = events.iter().cloned().map(Some).collect();
+        let timeline = CallTimeline::with_records(&shown, &records.iter().collect::<Vec<_>>());
+        let meeting = MeetingInfo {
+            title: Some("Mara Lindqvist".to_owned()),
+            ..MeetingInfo::default()
+        };
+        let clock = CallClock {
+            offset: FixedOffset::east_opt(0).unwrap().into(),
+            today: NaiveDate::from_ymd_opt(2026, 10, 30).unwrap(),
+            meeting: &meeting,
+        };
+        let recaps: Vec<RecapCard> = events
+            .iter()
+            .zip(&records)
+            .filter_map(|(event, record)| timeline.recap(event, record.created_at, &clock))
+            .collect();
+        assert_eq!(recaps.len(), 1);
+        assert_eq!(recaps[0].title, "Call with Mara Lindqvist");
+        assert!(recaps[0].recording.url.is_some());
     }
 
     #[test]

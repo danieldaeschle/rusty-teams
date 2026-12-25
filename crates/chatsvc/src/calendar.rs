@@ -10,13 +10,16 @@ use session::{ApiResponse, Method, Request, Session};
 use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
 
+mod all_day;
 mod availability;
 mod event_change;
 mod merge;
 mod other_calendars;
 mod reminders;
+mod repeat;
 mod schedule;
 
+pub use all_day::all_day_date;
 pub use availability::{BusyTime, PersonSchedule, ScheduleItem, parse_schedules};
 pub use event_change::{EventChange, EventReminder, ProposedTime};
 pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url, same_meeting};
@@ -25,9 +28,11 @@ pub use other_calendars::{
     parse_mailbox_calendars,
 };
 pub use reminders::{Reminder, parse_reminders};
+pub use repeat::{MonthDay, Repeat, week_of_month};
 pub use schedule::{
-    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, event_update_body,
-    new_event_body, new_event_body_with_join, parse_created_event, split_event_body,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Reply, event_update_body, graph_zone,
+    new_event_body, new_event_body_with_join, parse_created_event, reusable_event_text,
+    split_event_body,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
@@ -672,9 +677,10 @@ fn normalize_preview_whitespace(preview: &str) -> String {
 }
 
 pub fn strip_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let shown = schedule::without_hidden_parts(input);
+    let mut out = String::with_capacity(shown.len());
     let mut in_tag = false;
-    for character in input.chars() {
+    for character in shown.chars() {
         match character {
             '<' => {
                 in_tag = true;
@@ -1149,6 +1155,18 @@ mod tests {
             strip_html("<p>O&#8217;Brien &amp;lt;x&amp;gt;</p>"),
             "O’Brien &lt;x&gt;"
         );
+        let outlook = concat!(
+            "<html><head><meta charset=\"utf-8\">",
+            "<style type=\"text/css\" style=\"display:none;\"> P {margin-top:0;} </style></head>",
+            "<body><!-- p.x {color:red} --><style>.b > i {}</style><p>Agenda</p></body></html>",
+        );
+        assert_eq!(strip_html(outlook), "Agenda");
+        assert_eq!(strip_html("<header>Plan</header> a <style>b"), "Plan a b");
+        let style_in_comment = "<!-- <style> --><p>Agenda</p><style>p {}</style>é";
+        assert_eq!(strip_html(style_in_comment), "Agenda é");
+        let uppercase = "<HTML><HEAD>x</HEAD><STYLE>p {}</Style><P>İ Agenda</P></HTML>";
+        assert_eq!(strip_html(uppercase), "İ Agenda");
+        assert_eq!(strip_html("<header>Plan</header></head>"), "Plan");
         assert_eq!(truncate_preview(&"x".repeat(4_100)).chars().count(), 4_001);
     }
 

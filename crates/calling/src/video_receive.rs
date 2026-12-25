@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use libwebrtc::video_stream::native::NativeVideoStream;
@@ -20,6 +20,8 @@ use crate::video_layout::{
 use crate::video_quality::VideoQuality;
 
 const HISTORY_LIMIT: usize = 16;
+const SOURCE_RETRY_AFTER: Duration = Duration::from_secs(5);
+const SOURCE_RETRIES: u8 = 3;
 const REQUEST_LABEL: &str = "POST applyChannelParameters";
 
 #[derive(Default)]
@@ -49,7 +51,7 @@ pub fn spawn_video_pump(
             if !gate.admit(Instant::now()) {
                 continue;
             }
-            let Some(picture) = picture_from_frame(frame, key.max_width()) else {
+            let Some(picture) = picture_from_frame(frame, router.width_for(&key)) else {
                 continue;
             };
             // A frame fetched before the route changed must not land after the switch.
@@ -65,9 +67,43 @@ struct QueuedRequest {
     route_after: Option<VideoKey>,
 }
 
+/// Drops requests that only differ in size from a newer one for the same source on the same slot.
+/// Every change of source is sent, in order: a slot gives up a source before another takes it,
+/// and a stopped share unroutes its line before the next one starts.
+fn merge_resizes(batch: Vec<QueuedRequest>) -> Vec<QueuedRequest> {
+    let mut merged: Vec<QueuedRequest> = Vec::with_capacity(batch.len());
+    for queued in batch {
+        let last_of_slot = merged
+            .iter_mut()
+            .rev()
+            .find(|held| held.request.mid == queued.request.mid);
+        match last_of_slot {
+            Some(held)
+                if held.request.source == queued.request.source
+                    && held.route_after == queued.route_after =>
+            {
+                *held = queued;
+            }
+            _ => merged.push(queued),
+        }
+    }
+    merged
+}
+
+/// The mixer did not take a new source for this line, so its tile gets no picture.
+struct FailedSource {
+    source: Option<u32>,
+    at: Instant,
+    times: u8,
+    asked_again: bool,
+}
+
+type FailedSources = Arc<Mutex<HashMap<String, FailedSource>>>;
+
 /// Sends source requests one at a time so their sequence numbers stay in order.
 pub struct SourceRequester {
     queue: mpsc::UnboundedSender<QueuedRequest>,
+    failed: FailedSources,
     task: JoinHandle<()>,
 }
 
@@ -80,32 +116,53 @@ impl SourceRequester {
         timeline: Timeline,
     ) -> Self {
         let (queue, mut requests) = mpsc::unbounded_channel::<QueuedRequest>();
+        let failed = FailedSources::default();
+        let noted = failed.clone();
         let task = tokio::spawn(async move {
             let mut sequence_number = 0u64;
-            while let Some(queued) = requests.recv().await {
-                sequence_number += 1;
-                let body = queued.request.body(sequence_number);
-                match signaling.post_json(REQUEST_LABEL, &url, body).await {
-                    Ok(()) => timeline.record(
-                        "video source",
-                        format!(
-                            "mid {} source {:?} accepted",
-                            queued.request.mid, queued.request.source
-                        ),
-                    ),
-                    Err(error) => timeline.record("video source failed", error.to_string()),
+            while let Some(first) = requests.recv().await {
+                let mut batch = vec![first];
+                while let Ok(more) = requests.try_recv() {
+                    batch.push(more);
                 }
-                if let Some(key) = queued
-                    .route_after
-                    .as_ref()
-                    .filter(|key| router.key_for(&queued.request.mid).as_ref() != Some(key))
-                {
-                    hub.forget(key);
+                for queued in merge_resizes(batch) {
+                    sequence_number += 1;
+                    let body = queued.request.body(sequence_number);
+                    match signaling.post_json(REQUEST_LABEL, &url, body).await {
+                        Ok(()) => {
+                            noted.lock().unwrap().remove(&queued.request.mid);
+                            timeline.record(
+                                "video source",
+                                format!(
+                                    "mid {} source {:?} accepted",
+                                    queued.request.mid, queued.request.source
+                                ),
+                            );
+                        }
+                        Err(error) => {
+                            timeline.record("video source failed", error.to_string());
+                            // A line that already shows this source only misses its new size.
+                            if router.key_for(&queued.request.mid).is_none() {
+                                note_failure(&noted, &queued.request, Instant::now());
+                            }
+                        }
+                    }
+                    if let Some(key) = queued
+                        .route_after
+                        .as_ref()
+                        .filter(|key| router.key_for(&queued.request.mid).as_ref() != Some(key))
+                    {
+                        hub.forget(key);
+                    }
+                    router.set(&queued.request.mid, queued.route_after);
                 }
-                router.set(&queued.request.mid, queued.route_after);
             }
         });
-        SourceRequester { queue, task }
+        SourceRequester {
+            queue,
+            failed,
+            task,
+        }
     }
 
     fn send(&self, request: SourceRequest, route_after: Option<VideoKey>) {
@@ -114,6 +171,39 @@ impl SourceRequester {
             route_after,
         });
     }
+}
+
+fn note_failure(failed: &FailedSources, request: &SourceRequest, now: Instant) {
+    let mut failed = failed.lock().unwrap();
+    let before = failed
+        .get(&request.mid)
+        .filter(|failure| failure.source == request.source)
+        .map_or(0, |failure| failure.times);
+    failed.insert(
+        request.mid.clone(),
+        FailedSource {
+            source: request.source,
+            at: now,
+            times: before.saturating_add(1),
+            asked_again: false,
+        },
+    );
+}
+
+/// The lines whose request is due again, each once per failure.
+fn lines_to_retry(failed: &FailedSources, now: Instant) -> Vec<String> {
+    let mut failed = failed.lock().unwrap();
+    let due = failed.iter_mut().filter(|(_, failure)| {
+        failure.source.is_some()
+            && !failure.asked_again
+            && failure.times <= SOURCE_RETRIES
+            && now.saturating_duration_since(failure.at) >= SOURCE_RETRY_AFTER
+    });
+    due.map(|(mid, failure)| {
+        failure.asked_again = true;
+        mid.clone()
+    })
+    .collect()
 }
 
 impl Drop for SourceRequester {
@@ -184,13 +274,31 @@ impl VideoReceive {
         }
         self.quality = quality;
         self.refresh_limits = true;
+        self.publish_widths();
         true
     }
 
     pub fn set_wants(&mut self, wants: Vec<VideoWant>) -> bool {
         let changed = self.wants.as_ref() != Some(&wants);
         self.wants = Some(wants);
+        self.publish_widths();
         changed
+    }
+
+    /// Each person's picture is scaled to the drawn tile before it reaches the UI.
+    fn publish_widths(&self) {
+        let widths = self
+            .wants
+            .iter()
+            .flatten()
+            .map(|want| {
+                (
+                    VideoKey::Person(want.mri.clone()),
+                    want.ui_width(self.quality),
+                )
+            })
+            .collect();
+        self.router.set_widths(widths);
     }
 
     pub fn router(&self) -> &VideoRouter {
@@ -208,6 +316,24 @@ impl VideoReceive {
         self.requester = Some(requester);
         self.held.fill(None);
         self.screen_held = None;
+    }
+
+    /// Forgets the sources the mixer refused a while ago, so the next `reselect` asks again.
+    pub fn retry_failed(&mut self, now: Instant) -> bool {
+        let Some(requester) = &self.requester else {
+            return false;
+        };
+        let mids = lines_to_retry(&requester.failed, now);
+        for (slot, held) in self.table.people.iter().zip(&mut self.held) {
+            if mids.contains(&slot.mid) {
+                *held = None;
+            }
+        }
+        let screen = self.table.screen.as_ref();
+        if screen.is_some_and(|slot| mids.contains(&slot.mid)) {
+            self.screen_held = None;
+        }
+        !mids.is_empty()
     }
 
     pub fn is_ready(&self) -> bool {
@@ -282,7 +408,7 @@ impl VideoReceive {
         let Some(requester) = requester else {
             return change;
         };
-        let candidates = if self.incoming_enabled && !self.meeting_held {
+        let mut candidates = if self.incoming_enabled && !self.meeting_held {
             prioritize(
                 roster.video_candidates(&self.own_mri),
                 &self.history,
@@ -291,6 +417,9 @@ impl VideoReceive {
         } else {
             Vec::new()
         };
+        for candidate in &mut candidates {
+            candidate.detail = candidate.detail.capped(self.quality);
+        }
         let next = plan_receive(&self.held, &candidates);
         let current = if self.refresh_limits {
             vec![None; self.held.len()]
@@ -330,6 +459,120 @@ mod tests {
     use super::*;
     use crate::roster::Roster;
     use crate::video_layout::ReceiveSlot;
+
+    #[test]
+    fn a_refused_source_is_asked_for_again_a_few_times() {
+        let failed = FailedSources::default();
+        let request = queued("5", Some(7), TileDetail::Stage).request;
+        let mut now = Instant::now();
+        for _ in 0..SOURCE_RETRIES {
+            note_failure(&failed, &request, now);
+            assert!(lines_to_retry(&failed, now).is_empty(), "not at once");
+            now += SOURCE_RETRY_AFTER;
+            assert_eq!(lines_to_retry(&failed, now), ["5"]);
+            assert!(lines_to_retry(&failed, now).is_empty(), "once per failure");
+        }
+        note_failure(&failed, &request, now);
+        now += SOURCE_RETRY_AFTER;
+        assert!(lines_to_retry(&failed, now).is_empty());
+        // Another person in that tile starts from the beginning.
+        let other = queued("5", Some(8), TileDetail::Stage).request;
+        note_failure(&failed, &other, now);
+        assert_eq!(lines_to_retry(&failed, now + SOURCE_RETRY_AFTER), ["5"]);
+    }
+
+    fn queued(mid: &str, source: Option<u32>, detail: TileDetail) -> QueuedRequest {
+        QueuedRequest {
+            request: SourceRequest {
+                mid: mid.into(),
+                stream_id: 200,
+                source,
+                screen: false,
+                detail,
+                quality: VideoQuality::Auto,
+            },
+            route_after: source.map(|source| VideoKey::Person(format!("8:orgid:p{source}"))),
+        }
+    }
+
+    fn sent(batch: Vec<QueuedRequest>) -> Vec<(String, Option<u32>, TileDetail)> {
+        merge_resizes(batch)
+            .into_iter()
+            .map(|queued| {
+                (
+                    queued.request.mid,
+                    queued.request.source,
+                    queued.request.detail,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_burst_of_resizes_sends_only_the_newest_size_per_slot() {
+        use TileDetail::{Medium, Small, Stage};
+        assert_eq!(
+            sent(vec![
+                queued("2", Some(1), Small),
+                queued("3", Some(2), Small),
+                queued("2", Some(1), Medium),
+                queued("3", Some(2), Medium),
+                queued("2", Some(1), Stage),
+            ]),
+            vec![("2".into(), Some(1), Stage), ("3".into(), Some(2), Medium)]
+        );
+    }
+
+    #[test]
+    fn every_change_of_source_is_sent_in_order() {
+        use TileDetail::Small;
+        // Slot 2 holds 7 and gives it up for 8 before slot 3 takes it.
+        assert_eq!(
+            sent(vec![
+                queued("3", Some(5), Small),
+                queued("2", Some(8), Small),
+                queued("3", None, Small),
+                queued("3", Some(7), Small),
+            ]),
+            vec![
+                ("3".into(), Some(5), Small),
+                ("2".into(), Some(8), Small),
+                ("3".into(), None, Small),
+                ("3".into(), Some(7), Small),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stopped_share_is_sent_before_the_next_one() {
+        let share = |source: Option<u32>| {
+            let mut share = queued("11", source, TileDetail::Stage);
+            share.request.screen = true;
+            share.route_after = source.map(|_| VideoKey::Screen);
+            share
+        };
+        let sources: Vec<Option<u32>> = merge_resizes(vec![share(None), share(Some(22))])
+            .into_iter()
+            .map(|queued| queued.request.source)
+            .collect();
+        assert_eq!(sources, vec![None, Some(22)]);
+    }
+
+    #[test]
+    fn wanted_tiles_set_the_width_of_their_pictures() {
+        let mut receive = VideoReceive::new("8:orgid:me".into(), VideoRouter::default());
+        let person = VideoKey::Person("8:orgid:a".into());
+        receive.set_wants(vec![VideoWant {
+            mri: "8:orgid:a".into(),
+            detail: TileDetail::Stage,
+            width: 1600,
+        }]);
+        assert_eq!(receive.router().width_for(&person), 1280);
+        receive.set_video_quality(VideoQuality::P1080);
+        assert_eq!(receive.router().width_for(&person), 1600);
+        receive.set_wants(Vec::new());
+        assert_eq!(receive.router().width_for(&person), 640);
+    }
 
     #[test]
     fn a_remote_share_is_visible_without_a_subscription_link() {
@@ -410,6 +653,7 @@ mod tests {
         let (queue, mut requests) = mpsc::unbounded_channel::<QueuedRequest>();
         let requester = SourceRequester {
             queue,
+            failed: FailedSources::default(),
             task: tokio::spawn(async {}),
         };
         let mut receive = VideoReceive::new("8:orgid:a".into(), VideoRouter::default());
@@ -445,6 +689,7 @@ mod tests {
             },
             Some(SourceRequester {
                 queue,
+                failed: FailedSources::default(),
                 task: tokio::spawn(async {}),
             }),
         );
@@ -496,6 +741,7 @@ mod tests {
             },
             Some(SourceRequester {
                 queue,
+                failed: FailedSources::default(),
                 task: tokio::spawn(async {}),
             }),
         );
@@ -559,6 +805,7 @@ mod tests {
             },
             Some(SourceRequester {
                 queue,
+                failed: FailedSources::default(),
                 task: tokio::spawn(async {}),
             }),
         );

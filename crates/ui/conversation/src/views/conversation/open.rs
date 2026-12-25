@@ -1,7 +1,7 @@
 use super::*;
 
 use super::super::channel_tabs::ChannelPane;
-use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
+use super::super::jump_highlight::{JUMP_HIGHLIGHT_PERIOD, JumpHighlight};
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
@@ -11,13 +11,15 @@ use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, place_local_rows,
+    diff_keys, forward_sender_ids, latest_day, open_day, place_local_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::channel_unread;
 use crate::views::app_hooks::{UserActive, UserInputHandle};
+use app_ui_kit::copy_guard::{allow, block};
 use chrono::{DateTime, Local, Utc};
+use state::account_context::TeamsContext;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use store::MessageRecord;
@@ -53,6 +55,7 @@ impl ConversationView {
         }
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
+        self.leave_reply_editor(cx);
         let next_conversation_id = selection.conversation_id().to_owned();
         self.composer.update(cx, |composer, cx| {
             composer.leave_conversation(&next_conversation_id, cx)
@@ -108,6 +111,7 @@ impl ConversationView {
             divider_read: false,
             changed_while_opening: false,
         });
+        self.follow_copy_block(window, cx);
         let state = self.app.read(cx);
         self.opened_offline = state.engine.is_none() && !state.mode.demo;
         self.refresh_agent_runs(cx);
@@ -149,7 +153,7 @@ impl ConversationView {
         self.composer.update(cx, |composer, cx| {
             composer.set_conversation(&conversation_id, window, cx);
         });
-        self.sync_reply_composer(window, cx);
+        self.return_to_reply_editor(cx);
         if self.in_feed() {
             window.focus(&self.focus_handle, cx);
         } else if !self.draft_active {
@@ -160,6 +164,58 @@ impl ConversationView {
         self.pointer_on = PointerOn::default();
         app_base::diagnostics::record_if_slow("conversation open", started.elapsed());
     }
+    /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
+    /// about each time it opens.
+    fn follow_copy_block(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.current.as_ref().map(|open| open.selection.clone()) else {
+            return;
+        };
+        let window = window.window_handle().window_id();
+        let id = selection.conversation_id().to_owned();
+        let blocked = teams_core::copy_blocked(&self.app.read(cx).store, &id);
+        self.set_copy_block(blocked, window, cx);
+        let Selection::Chat(chat_id) = selection else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let personal = state.mode.context == TeamsContext::Personal;
+        let one_on_one =
+            (state.sidebar.chats.iter()).any(|chat| chat.id == chat_id && is_one_on_one(chat));
+        let Some(engine) = state.engine.clone().filter(|_| !personal && !one_on_one) else {
+            return;
+        };
+        let answer = runtime::spawn(async move { engine.refresh_copy_block(&chat_id).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(blocked)) = answer.await else {
+                return;
+            };
+            this.update(cx, |view, cx| {
+                let still_open = (view.current.as_ref())
+                    .is_some_and(|open| open.selection.conversation_id() == id);
+                if still_open {
+                    view.set_copy_block(blocked, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_copy_block(&self, blocked: bool, window: WindowId, cx: &mut Context<Self>) {
+        let view = cx.entity_id();
+        if !blocked {
+            return allow(view, cx);
+        }
+        let app = self.app.downgrade();
+        let notice = move |cx: &mut App| {
+            app.update(cx, |state, cx| {
+                state.raise_notice(tr("message_menu.copy_blocked"), None, cx)
+            })
+            .ok();
+        };
+        block(view, window, notice, cx);
+    }
+
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
@@ -218,6 +274,7 @@ impl ConversationView {
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
             self.stop_typing(cx);
+            self.leave_reply_editor(cx);
             self.draft_active = true;
             self.current = None;
             self.clear_pending();
@@ -237,11 +294,15 @@ impl ConversationView {
             self.on_draft_changed(window, cx);
             self.rebuild(true, cx);
         }
-        let people = self
+        let start = self
             .app
-            .update(cx, |state, _| std::mem::take(&mut state.new_chat_people));
-        if !people.is_empty() {
-            let chips = people
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
+        if !start.people.is_empty() || start.text.is_some() {
+            self.drop_link_text(window, cx);
+        }
+        if !start.people.is_empty() {
+            let chips = start
+                .people
                 .into_iter()
                 .filter_map(|person| {
                     Some(Pick {
@@ -253,12 +314,38 @@ impl ConversationView {
                     })
                 })
                 .collect();
-            self.draft
-                .update(cx, |draft, cx| draft.set_chips(chips, cx));
+            self.draft.update(cx, |draft, cx| {
+                draft.set_group_name(start.group_name.as_deref().unwrap_or_default(), window, cx);
+                draft.set_chips(chips, cx);
+            });
+        }
+        if let Some(text) = start.text {
+            // Opens the chat with that person first: it has a compose text of its own.
+            self.on_draft_changed(window, cx);
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_empty(cx) {
+                    composer.set_text(&text, window, cx);
+                    self.link_text = composer.unsent(cx).map(|unsent| unsent.text().to_owned());
+                }
+                composer.focus(window, cx);
+            });
+            cx.notify();
+            return;
         }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
+    }
+    fn drop_link_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.link_text.take() else {
+            return;
+        };
+        self.composer.update(cx, |composer, cx| {
+            let unsent = composer.unsent(cx);
+            if unsent.is_some_and(|unsent| unsent.text() == text) {
+                composer.set_text("", window, cx);
+            }
+        });
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_active = false;
@@ -319,12 +406,11 @@ impl ConversationView {
                 }
             }
         }
-        let placeholder = {
-            let draft = self.draft.read(cx);
-            composer_placeholder(draft.chips(), &draft.group_name(cx))
-        };
+        let draft = self.draft.read(cx);
+        let (chips, group_name) = (draft.chips().to_vec(), draft.group_name(cx));
+        let placeholder = move || composer_placeholder(&chips, &group_name);
         self.composer.update(cx, |composer, cx| {
-            composer.set_placeholder(&placeholder, window, cx)
+            composer.set_placeholder(placeholder, window, cx)
         });
         cx.notify();
     }
@@ -413,7 +499,7 @@ impl ConversationView {
             }
             return;
         }
-        self.pane = ChannelPane::Posts;
+        self.select_pane(ChannelPane::Posts, cx);
         self.channel_details_open = false;
         self.jump_to_target(&selection, message_id, root, cx);
     }
@@ -548,7 +634,7 @@ impl ConversationView {
         if in_channel {
             // A superseded post load must not move us back to the root on completion.
             self.loading_post = None;
-            self.pane = ChannelPane::Posts;
+            self.select_pane(ChannelPane::Posts, cx);
             self.enter_feed_mode();
             self.stop_typing(cx);
             self.enter_thread_mode(row_key.clone(), cx);
@@ -606,7 +692,7 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn show_loading_post(&mut self, message_id: String, cx: &mut Context<Self>) {
-        self.pane = ChannelPane::Posts;
+        self.select_pane(ChannelPane::Posts, cx);
         self.enter_feed_mode();
         self.stop_typing(cx);
         self.enter_thread_mode(message_id.clone(), cx);
@@ -689,19 +775,26 @@ impl ConversationView {
         }
     }
     pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
-        self.highlighted_message = Some(key.clone());
+        self.highlight = Some(JumpHighlight::new(
+            key,
+            self.highlight.as_ref(),
+            Instant::now(),
+        ));
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        // A new jump drops the timer of the one before.
+        self.highlight_end = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(JUMP_HIGHLIGHT_PERIOD).await;
             this.update(cx, |this, cx| {
-                if this.highlighted_message.as_deref() == Some(key.as_str()) {
-                    this.highlighted_message = None;
-                    cx.notify();
-                }
+                this.highlight = None;
+                cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
+    }
+    #[cfg(test)]
+    pub(super) fn highlighted_key(&self) -> Option<&str> {
+        let highlight = self.highlight.as_ref()?;
+        Some(highlight.message_key.as_str())
     }
     /// What [`Self::open`] could not read without a session. Runs before anything marks the
     /// conversation read, so the unread line still finds its place.
@@ -979,6 +1072,7 @@ impl ConversationView {
             missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
+            channel_kind: self.channel_kind(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -1030,6 +1124,7 @@ impl ConversationView {
             current.loaded_count = records.len();
         }
         current.has_older = built.has_older;
+        self.last_feed_shape = (plan.channel_kind, plan.channel_post_order);
         current.more_cached = loaded.more_cached;
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
@@ -1046,9 +1141,17 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local, plan.channel_post_order);
+            place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
-            rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
+            // Without the history nobody knows yet whether today already has its line.
+            let opens_days = !built.placeholders && !local.is_empty();
+            let mut last_day = opens_days.then(|| latest_day(&rows, &context)).flatten();
+            for mut row in local {
+                if opens_days && !matches!(row.delivery, Delivery::Scheduled(_)) {
+                    open_day(&mut last_day, &mut row, &context);
+                }
+                rows.push(Row::Message(Box::new(row)));
+            }
         }
         let (mut receipts, receipt_labels) = self.receipts(&records, cx);
         if self.track_receipt_fades(&mut receipts) {

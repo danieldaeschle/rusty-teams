@@ -257,9 +257,11 @@ pub fn demo_ring() -> IncomingRing {
         ring_id: DEMO_RING_ID,
         caller: Caller { mri, display_name },
         thread_id: Some("demo-chat-mara".to_owned()),
+        message_id: None,
         video: false,
         is_group: false,
         subject: None,
+        call_type: Default::default(),
     }
 }
 
@@ -307,6 +309,23 @@ fn demo_share_sources() -> Vec<ShareSource> {
 fn send_demo_share_sources(control: &CallControl) {
     let sources = demo_share_sources();
     control.send(CallUpdate::ShareSources(sources.clone()));
+    let apps = [
+        ("Firefox", (40, 110, 230)),
+        ("Rusty Teams", (60, 100, 200)),
+        ("Terminal", (90, 90, 90)),
+    ];
+    control.send(CallUpdate::ShareApps(
+        sources
+            .iter()
+            .filter(|source| source.kind == ShareKind::Window)
+            .zip(apps)
+            .map(|(source, (name, (blue, green, red)))| {
+                let name = name.to_owned();
+                let icon = Some(VideoPicture::solid(32, 32, blue, green, red));
+                (source.id, calling::ShareApp { name, icon })
+            })
+            .collect(),
+    ));
     for (index, source) in sources.into_iter().take(DEMO_THUMBNAILS).enumerate() {
         control.send(CallUpdate::ShareThumbnail {
             source,
@@ -734,7 +753,9 @@ async fn speak_until_hangup(
                         control.send(CallUpdate::ShareSound(true));
                     }
                 }
-                Some(CallCommand::StopShare) => control.send(CallUpdate::LocalShare(None)),
+                Some(CallCommand::StopShare | CallCommand::ShareLost(_)) => {
+                    control.send(CallUpdate::LocalShare(None))
+                }
                 Some(CallCommand::SetShareSound(on)) => share_sound = on,
                 Some(CallCommand::SetHand(raised)) => {
                     set_demo_hand(&mut roster, DEMO_OWN_MRI, raised);
@@ -901,7 +922,7 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     }
 }
 
-fn demo_options() -> MeetingOptions {
+pub fn demo_options() -> MeetingOptions {
     let option = |name: &str, value: serde_json::Value| serde_json::json!({"name": name, "currentValue": value});
     MeetingOptions::from_response(&serde_json::json!({"options": [
         option("AutoAdmittedUsers", serde_json::json!("EveryoneInCompany")),
@@ -964,10 +985,11 @@ fn demo_caption(people: &[Person], tick: usize) -> Option<CaptionEntry> {
     let (mri, name) = people.get(speaker % people.len().max(1))?;
     Some(CaptionEntry {
         id: format!("demo-caption-{}", tick / (CAPTION_HOLD_TICKS * 2)),
+        id_source: calling::captions::CaptionIdSource::Utterance,
         user_id: mri.clone(),
         display_name: name.clone(),
         text: words[..shown].join(" "),
-        is_final: shown == words.len(),
+        is_final: Some(shown == words.len()),
     })
 }
 

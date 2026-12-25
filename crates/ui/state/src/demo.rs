@@ -10,7 +10,9 @@ use store::{
     ChannelRecord, ChannelTabRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord,
     Store, TeamLayoutRecord, TeamRecord,
 };
-use teams_core::substrate_search::{SearchFile, SearchText, Suggestions};
+use teams_core::substrate_search::{
+    SearchFile, SearchMessage, SearchPicture, SearchText, Suggestions,
+};
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
@@ -165,6 +167,8 @@ const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     (DEMO_HIDDEN_CHANNEL, mentions(1, 0, 0)),
     ("demo-channel-4-2", mentions(1, 0, 1)),
 ];
+/// The demo channel with the Threads layout: its posts have replies, and some are from the user.
+const DEMO_THREADS_CHANNEL: &str = "demo-channel-1-2";
 const PINNED_CHANNEL: &str = "demo-channel-1-1";
 const PINNED_POST: &str = "t3";
 
@@ -201,6 +205,8 @@ const RELEASE_POST: &str = "demo-release-post";
 const FRENCH_MESSAGE: &str = "m10-fr";
 const SPANISH_MESSAGE: &str = "m11-es";
 const SAVED_MESSAGES: [&str; 2] = ["m4", "m5c"];
+/// A demo message with a "Remind me" set for tomorrow morning.
+const REMINDER_MESSAGE: &str = "m4";
 const FORWARD_ITEMTYPE: &str = "http://schema.skype.com/Forward";
 const FAVORITES_ID: &str = "demo-folder-favorites";
 const CUSTOMERS_FOLDER: &str = "demo-folder-customers";
@@ -562,14 +568,12 @@ pub fn mention_candidates(
                 },
             })
         });
-    let group = demo_chats()
+    let everyone = demo_chats()
         .into_iter()
-        .find(|chat| chat.id == conversation_id && chat.kind == "group");
-    let everyone = group
+        .find(|chat| chat.id == conversation_id && matches!(chat.kind, "group" | "meeting"))
         .map(|chat| MentionCandidate::Everyone {
             chat_id: chat.id.to_owned(),
-        })
-        .filter(|candidate| matches(candidate.display_name()));
+        });
     // As in Teams: `@` alone lists people only, and `@channel` and `@team` always match. The
     // team is offered only in a standard channel.
     let scope: Vec<MentionCandidate> = match demo_channel(conversation_id) {
@@ -725,6 +729,53 @@ pub fn found_files(query: &str) -> Vec<SearchFile> {
     .into_iter()
     .filter(|(name, _)| !query.is_empty() && name.to_lowercase().contains(&query))
     .map(|(name, author)| searchable_file(name, author))
+    .collect()
+}
+
+/// Messages with a picture, for the Images tab of the search.
+pub fn found_picture_messages(query: &str) -> Vec<SearchMessage> {
+    let query = query.to_lowercase();
+    [
+        (
+            STAGING_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Release on staging",
+        ),
+        (
+            CARD_PAGE_URL,
+            "Jonas Ortega",
+            JONAS_ID,
+            "The release page, final version",
+        ),
+        (
+            LINK_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Preview of the release notes",
+        ),
+        (
+            DEMO_CLIP_THUMBNAIL_KEY,
+            "Jonas Ortega",
+            JONAS_ID,
+            "Release demo",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .filter(|(_, (_, _, _, text))| !query.is_empty() && text.to_lowercase().contains(&query))
+    .map(|(index, (url, author, author_id, text))| SearchMessage {
+        conversation_id: RELEASE_CHAT.to_owned(),
+        message_id: PINNED_MESSAGE.to_owned(),
+        sent_at: Some(at(index as i64, 10, 30)),
+        sender_name: Some(author.to_owned()),
+        sender_mri: Some(format!("8:orgid:{author_id}")),
+        preview: text.to_owned(),
+        pictures: vec![SearchPicture::Inline {
+            url: url.to_owned(),
+        }],
+        ..SearchMessage::default()
+    })
     .collect()
 }
 
@@ -1258,6 +1309,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
+    let _ = store.upsert_messages(&threads_channel_messages());
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
     let _ = store.upsert_messages(&meeting_link_messages());
@@ -1313,6 +1365,43 @@ pub fn room_schedules(
         .collect()
 }
 
+/// A day for the Scheduler: meetings that differ from person to person, one calendar unknown.
+pub fn day_lanes(
+    owners: Vec<crate::call::scheduler::LaneOwner>,
+    day: DateTime<Utc>,
+) -> Vec<crate::call::scheduler::Lane> {
+    const DAYS: [&[(i64, i64, &str)]; 4] = [
+        &[(9 * 60, 30, "busy"), (13 * 60, 90, "busy")],
+        &[(8 * 60, 60, "tentative"), (10 * 60, 60, "busy")],
+        &[(11 * 60, 120, "oof"), (15 * 60, 60, "busy")],
+        &[(8 * 60, 9 * 60, "workingElsewhere"), (14 * 60, 45, "busy")],
+    ];
+    owners
+        .into_iter()
+        .enumerate()
+        .map(|(index, owner)| {
+            let entries = DAYS[index % DAYS.len()];
+            let known = !owner.invitee.name.contains('@');
+            crate::call::scheduler::Lane {
+                busy: known.then(|| {
+                    entries
+                        .iter()
+                        .map(|(start, length, status)| {
+                            let start = day + Duration::minutes(*start);
+                            chatsvc::BusyTime {
+                                start,
+                                end: start + Duration::minutes(*length),
+                                status: (*status).to_owned(),
+                            }
+                        })
+                        .collect()
+                }),
+                owner,
+            }
+        })
+        .collect()
+}
+
 fn photo(palette: &Palette) -> AvatarState {
     crate::data::avatar_state_from("image/png", encode_png(palette), false)
 }
@@ -1356,8 +1445,10 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::Favorites,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             // Teams keeps a favorite channel in Favorites next to the chats.
             conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
+            emoji: None,
         },
         FolderInfo {
             id: CUSTOMERS_FOLDER.to_owned(),
@@ -1365,12 +1456,14 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::UserCreated,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids(&[
                 "demo-chat-customer-1",
                 "demo-chat-customer-2",
                 "demo-chat-customer-3",
                 "demo-chat-customer-4",
             ]),
+            emoji: Some("handshake".to_owned()),
         },
         FolderInfo {
             id: ATLAS_FOLDER.to_owned(),
@@ -1379,7 +1472,9 @@ pub fn seed_directory(state: &mut AppState) {
             expanded: None,
             // Sorted by recency; switching to Custom shows the saved order.
             sort: FolderSort::MostRecent,
+            unread_only: false,
             conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
+            emoji: Some(CUSTOM_REACTIONS[1].to_owned()),
         },
         FolderInfo {
             id: TODO_FOLDER.to_owned(),
@@ -1387,7 +1482,9 @@ pub fn seed_directory(state: &mut AppState) {
             kind: FolderKind::UserCreated,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: Vec::new(),
+            emoji: None,
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
@@ -1514,6 +1611,12 @@ fn seed_message_actions(state: &mut AppState) {
             parent_id: None,
         }],
     );
+    let tabs = ["Release checklist", "Retro board", "Lunch poll"];
+    state.chat_tabs.insert(
+        RELEASE_CHAT.to_owned(),
+        tabs.map(|name| demo_tab(RELEASE_CHAT, name, "app", Some("https://apps.example.com/")))
+            .into(),
+    );
     let ids: Vec<String> = SAVED_MESSAGES.iter().map(|id| (*id).to_owned()).collect();
     let records = state
         .store
@@ -1537,6 +1640,29 @@ fn seed_message_actions(state: &mut AppState) {
         })
         .collect();
     state.saved.replace(saved);
+    if let Some(record) = records.get(REMINDER_MESSAGE) {
+        let reminder = store::ReminderRecord {
+            conversation_id: record.conversation_id.clone(),
+            message_id: record.message_id.clone(),
+            root_id: None,
+            author_id: record.sender_id.clone(),
+            author_name: record.sender_name.clone(),
+            preview: crate::rows::reply_excerpt(record),
+            remind_at: crate::reminders::ReminderChoice::Tomorrow.at(chrono::Local::now()),
+            created_at: at(0, 15, 25),
+            notified: false,
+        };
+        state.reminders.replace(vec![reminder]);
+    }
+}
+
+/// Two people have read the own messages of a demo group.
+pub fn read_by(chat_id: &str) -> Option<crate::rows::ReadBy> {
+    let names = ["Mara Lindqvist", "Jonas Ortega"].map(str::to_owned);
+    (chat_id == "demo-chat-release").then(|| crate::rows::ReadBy {
+        names: names.to_vec(),
+        total: 4,
+    })
 }
 
 pub fn forwarded_message(
@@ -1670,6 +1796,7 @@ fn call_event(
         participant_ids: participant_ids.iter().map(|id| (*id).to_owned()).collect(),
         participant_names: Vec::new(),
         recording: None,
+        huddle: false,
     }
 }
 
@@ -2703,9 +2830,11 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
     DEMO_TEAM_ORDER
         .iter()
         .map(|team_id| TeamLayoutRecord {
+            copy_blocked: false,
             rights: store::TeamRights {
                 add_channel: true,
                 add_private_channel: true,
+                leave: true,
                 ..Default::default()
             },
             team_id: (*team_id).to_owned(),
@@ -2715,10 +2844,10 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                 .filter(|channel| channel.team_id == *team_id)
                 .map(|channel| ChannelLayoutRecord {
                     substrate_group_id: None,
-                    threaded: false,
                     channel_id: channel.id.clone(),
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
+                    threaded: channel.id == DEMO_THREADS_CHANNEL,
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()
@@ -2881,6 +3010,127 @@ fn channel_messages() -> Vec<MessageRecord> {
         "Release 43 review",
     ));
     records
+}
+
+/// An incident channel in the Threads layout: each post has replies from several people, and the
+/// user starts and answers some.
+fn threads_channel_messages() -> Vec<MessageRecord> {
+    let channel = DEMO_THREADS_CHANNEL;
+    let me = (DEMO_USER_ID, DEMO_USER_NAME);
+    let mara = (MARA_ID, "Mara Lindqvist");
+    let jonas = (JONAS_ID, "Jonas Ortega");
+    let priya = (PRIYA_ID, "Priya Nair");
+    let lea = (LEA_ID, "Lea Schneider");
+    let post = |id: &str, sender, time, text: &str| {
+        message(
+            channel,
+            id,
+            None,
+            sender,
+            time,
+            &format!("<p>{text}</p>"),
+            "[]",
+            false,
+        )
+    };
+    let reply = |id: &str, root: &str, sender, time, text: &str| {
+        message(
+            channel,
+            id,
+            Some(root),
+            sender,
+            time,
+            &format!("<p>{text}</p>"),
+            "[]",
+            false,
+        )
+    };
+    vec![
+        post(
+            "i1",
+            mara,
+            at(1, 14, 5),
+            "Checkout latency is up since the 14:00 deploy. Looking at the payment service.",
+        ),
+        reply(
+            "i1r1",
+            "i1",
+            jonas,
+            at(1, 14, 12),
+            "Same on my side, p95 doubled.",
+        ),
+        reply(
+            "i1r2",
+            "i1",
+            priya,
+            at(1, 14, 20),
+            "Rolling back to the previous build.",
+        ),
+        reply(
+            "i1r3",
+            "i1",
+            me,
+            at(1, 14, 31),
+            "Thanks, I will update the status page.",
+        ),
+        post(
+            "i2",
+            me,
+            at(1, 15, 2),
+            "Status page is updated. Back to normal?",
+        ),
+        reply(
+            "i2r1",
+            "i2",
+            mara,
+            at(1, 15, 10),
+            "Latency is back under 300 ms.",
+        ),
+        post(
+            "i3",
+            lea,
+            at(0, 9, 15),
+            "Customers report double charges from yesterday. Can someone check the ledger?",
+        ),
+        reply(
+            "i3r1",
+            "i3",
+            priya,
+            at(0, 9, 40),
+            "Found 12 orders, refunding them now.",
+        ),
+        reply(
+            "i3r2",
+            "i3",
+            jonas,
+            at(0, 9, 52),
+            "I will add a duplicate check to the retry.",
+        ),
+        mentioning_me(reply(
+            "i3r3",
+            "i3",
+            lea,
+            at(0, 10, 3),
+            "<at id=\"0\">Dana</at> support has the list of orders.",
+        )),
+        reply(
+            "i3r4",
+            "i3",
+            me,
+            at(0, 10, 20),
+            "Please keep the refund list for the postmortem.",
+        ),
+        mentioning_me(MessageRecord {
+            subject: Some("Postmortem".into()),
+            ..post(
+                "i4",
+                priya,
+                at(0, 11, 30),
+                "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
+            )
+        }),
+        post("i5", me, at(0, 11, 45), "I will bring the timeline."),
+    ]
 }
 
 fn code_post(channel: &str, tobias: (&str, &str)) -> Vec<MessageRecord> {
@@ -3267,6 +3517,16 @@ pub fn user_id_for_address(address: &str) -> Option<&'static str> {
         .map(|(user_id, ..)| *user_id)
 }
 
+pub fn member_for_address(address: &str) -> Option<store::MemberRecord> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, _, _, email)| email.eq_ignore_ascii_case(address))
+        .map(|(user_id, name, ..)| store::MemberRecord {
+            user_id: Some((*user_id).to_owned()),
+            display_name: (*name).to_owned(),
+        })
+}
+
 /// The demo person's email address for a display name, so demo meetings carry one like real ones.
 pub fn address_for_name(name: &str) -> Option<String> {
     PEOPLE_DIRECTORY
@@ -3284,6 +3544,36 @@ pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) 
     }
 }
 
+pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {
+    [
+        (
+            "cycling",
+            "Cycling club",
+            "Rides after work and on weekends",
+        ),
+        ("photo", "Photography", "Pictures, tips and a monthly walk"),
+        (
+            "accessibility",
+            "Accessibility guild",
+            "Make our products work for everyone",
+        ),
+        (
+            "lunch",
+            "Lunch roulette",
+            "Meet somebody new every Thursday",
+        ),
+        ("books", "Book club", ""),
+    ]
+    .into_iter()
+    .filter(|(_, name, _)| name.to_lowercase().contains(&query.to_lowercase()))
+    .map(|(id, name, description)| teams_core::JoinableTeam {
+        group_id: format!("demo-join-{id}"),
+        name: name.to_owned(),
+        description: description.to_owned(),
+    })
+    .collect()
+}
+
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
     std::iter::once((DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL))
         .chain(
@@ -3297,7 +3587,8 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
                 user_id: Some(user_id.to_owned()),
                 name: name.to_owned(),
                 email: Some(email.to_owned()),
-                owner: index == 1 || index == 3,
+                owner: index <= 1 || index == 3,
+                guest: index == 5,
             },
         )
         .collect()
@@ -3306,6 +3597,28 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_demo_channel_uses_the_threads_layout_and_has_replies_from_the_user() {
+        let store = Store::open_in_memory().unwrap();
+        seed(&store);
+        let sidebar = store.sidebar().unwrap();
+        let threaded: Vec<&str> = sidebar
+            .teams
+            .iter()
+            .flat_map(|team| team.threaded_channel_ids.iter().map(String::as_str))
+            .collect();
+        assert_eq!(threaded, [DEMO_THREADS_CHANNEL]);
+        let messages = threads_channel_messages();
+        let replies = |own: bool| {
+            messages
+                .iter()
+                .filter(|message| message.reply_to_id.is_some())
+                .filter(|message| (message.sender_id.as_deref() == Some(DEMO_USER_ID)) == own)
+                .count()
+        };
+        assert!(replies(true) > 0 && replies(false) > 0);
+    }
 
     /// Every demo Activity item that names a message opens one that exists and says what
     /// the item says. A reply item's message quotes the message it answers. A reaction item
@@ -3580,8 +3893,9 @@ mod tests {
     #[test]
     fn mention_candidates_filter_by_name_and_add_scope_in_channels() {
         let chat = mention_candidates("demo-chat-release", "ma", None);
-        assert_eq!(chat.len(), 1);
+        assert_eq!(chat.len(), 2);
         assert_eq!(chat[0].display_name(), "Mara Lindqvist");
+        assert!(matches!(chat[1], MentionCandidate::Everyone { .. }));
         let channel = mention_candidates("demo-channel-1-1", "gen", None);
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         assert!(

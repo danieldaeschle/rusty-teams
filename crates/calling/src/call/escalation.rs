@@ -236,7 +236,6 @@ pub(super) async fn answer_on_new_peer(
     hold: bool,
     camera_on: bool,
     camera: Option<&RtcVideoTrack>,
-    share: Option<&RtcVideoTrack>,
 ) -> Result<(PeerSession, AnsweredMedia)> {
     let session = open_peer(factory, grant, &options.relay_host, false)?;
     // Keep every video mid from the mixer offer (camera, gallery, share).
@@ -254,7 +253,8 @@ pub(super) async fn answer_on_new_peer(
         None,
         video,
         None,
-        share,
+        // The screen follows once this peer has a line for it.
+        None,
         camera_on,
         None,
         true,
@@ -296,7 +296,6 @@ async fn first_replacement_answer_preserves_meeting_hold_only_on_the_wire() {
             include_str!("../../tests/fixtures/teams_p2p_offer.sdp"),
             held,
             false,
-            None,
             None,
         )
         .await
@@ -579,11 +578,12 @@ pub(super) fn watch_cameras(
     }))
 }
 
-pub(super) const SHARE_THUMBNAIL_WINDOWS: usize = 12;
+/// Previews are taken at the same time by this many threads.
+const SHARE_THUMBNAIL_THREADS: usize = 4;
 
-pub(super) const SHARE_THUMBNAIL_WIDTH: u32 = 320;
+pub(super) const SHARE_THUMBNAIL_WIDTH: u32 = 640;
 
-pub(super) const SHARE_THUMBNAIL_HEIGHT: u32 = 180;
+pub(super) const SHARE_THUMBNAIL_HEIGHT: u32 = 360;
 
 pub(super) fn announce_share(control: &CallControl, source: &ShareSource) {
     control.send(CallUpdate::LocalShare(Some(source.clone())));
@@ -593,11 +593,16 @@ pub(super) fn clear_share(control: &CallControl) {
     control.send(CallUpdate::LocalShare(None));
 }
 
+/// Counts the refreshes. A newer one, which also comes when the menu closes, ends the previews of
+/// the one before: on Windows 10 every preview draws a border around its window (#361).
+static SHARE_REFRESH: AtomicU64 = AtomicU64::new(0);
+
 pub(super) fn refresh_share_sources(
     updates: mpsc::UnboundedSender<CallUpdate>,
     mode: VideoMode,
     with_thumbnails: bool,
 ) {
+    let refresh = SHARE_REFRESH.fetch_add(1, Ordering::SeqCst) + 1;
     tokio::spawn(async move {
         let picker = current_share_picker();
         let sources = match mode {
@@ -624,47 +629,50 @@ pub(super) fn refresh_share_sources(
         if picker == SharePicker::Portal || !with_thumbnails {
             return;
         }
-        let wanted: Vec<ShareSource> = sources
-            .iter()
-            .filter(|source| source.kind == ShareKind::Screen)
-            .chain(
-                sources
-                    .iter()
-                    .filter(|source| source.kind == ShareKind::Window)
-                    .take(SHARE_THUMBNAIL_WINDOWS),
-            )
-            .cloned()
-            .collect();
-        for source in wanted {
-            let picture = match mode {
-                VideoMode::Platform => {
-                    let wanted = source.clone();
-                    tokio::task::spawn_blocking(move || {
-                        share_thumbnail(&wanted, SHARE_THUMBNAIL_WIDTH, SHARE_THUMBNAIL_HEIGHT)
-                    })
-                    .await
-                    .ok()
-                    .flatten()
-                }
-                VideoMode::Pattern => Some(VideoPicture::solid(
+        if mode == VideoMode::Pattern {
+            for source in sources {
+                let picture = Arc::new(VideoPicture::solid(
                     SHARE_THUMBNAIL_WIDTH,
                     SHARE_THUMBNAIL_HEIGHT,
                     120,
                     80,
                     40,
-                )),
-                VideoMode::Off => None,
-            };
-            if let Some(picture) = picture
-                && updates
-                    .send(CallUpdate::ShareThumbnail {
-                        source,
-                        picture: Arc::new(picture),
-                    })
-                    .is_err()
-            {
-                return;
+                ));
+                let _ = updates.send(CallUpdate::ShareThumbnail { source, picture });
             }
+            return;
+        }
+        let windows: Vec<u64> = sources
+            .iter()
+            .filter(|source| source.kind == ShareKind::Window)
+            .map(|source| source.id)
+            .collect();
+        let app_updates = updates.clone();
+        tokio::task::spawn_blocking(move || {
+            let apps = crate::share_app::share_apps(&windows);
+            let _ = app_updates.send(CallUpdate::ShareApps(apps));
+        });
+        // Screens come first in the list, then the windows from front to back.
+        let waiting = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
+            sources,
+        )));
+        for _ in 0..SHARE_THUMBNAIL_THREADS {
+            let (waiting, updates) = (waiting.clone(), updates.clone());
+            tokio::task::spawn_blocking(move || {
+                let next = || {
+                    let current = SHARE_REFRESH.load(Ordering::SeqCst) == refresh;
+                    current.then(|| waiting.lock().ok()?.pop_front()).flatten()
+                };
+                share_thumbnails(
+                    next,
+                    SHARE_THUMBNAIL_WIDTH,
+                    SHARE_THUMBNAIL_HEIGHT,
+                    |source, picture| {
+                        let picture = Arc::new(picture);
+                        let _ = updates.send(CallUpdate::ShareThumbnail { source, picture });
+                    },
+                );
+            });
         }
     });
 }
@@ -807,7 +815,8 @@ pub(super) fn defer_to_new_peer(
     }
     match change {
         Change::Camera(true) => {
-            control.send(CallUpdate::Camera(true));
+            // A hold may have stopped the camera since the offer.
+            control.send(CallUpdate::Camera(local_video.camera_on()));
             deferred.push(change);
         }
         Change::Share(_) => deferred.push(change),

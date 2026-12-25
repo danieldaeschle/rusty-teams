@@ -98,11 +98,12 @@ impl ConversationView {
             return;
         }
         self.pin_index = 0;
+        self.reload_channel_tabs(cx);
         self.update_pin_previews(conversation_id, cx);
         cx.notify();
     }
 
-    fn update_pin_previews(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn update_pin_previews(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
         let ids: Vec<String> = state
             .pinned_messages(conversation_id)
@@ -276,6 +277,27 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn set_reminder(
+        &mut self,
+        message_id: &str,
+        remind_at: chrono::DateTime<chrono::Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(conversation_id) = self.conversation_id() {
+            self.app.update(cx, |state, cx| {
+                state.set_reminder(&conversation_id, message_id, remind_at, cx)
+            });
+        }
+    }
+
+    pub(super) fn remove_reminder(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        if let Some(conversation_id) = self.conversation_id() {
+            self.app.update(cx, |state, cx| {
+                state.remove_reminder(&conversation_id, message_id, cx)
+            });
+        }
+    }
+
     pub(super) fn toggle_pinned(
         &mut self,
         message_id: &str,
@@ -300,10 +322,23 @@ impl ConversationView {
         let Selection::Channel(ref channel_id) = self.current.as_ref()?.selection else {
             return None;
         };
+        let me = self
+            .app
+            .read(cx)
+            .directory
+            .me
+            .as_ref()
+            .map(|me| me.user_id.clone());
         let participated = self.rows.borrow().iter().find_map(|row| match row {
-            Row::Post(post) if post.root.key == message_id => {
-                Some(post.messages().any(|message| message.own))
-            }
+            Row::Post(post) if post.root.key == message_id => Some(
+                post.messages().any(|message| message.own)
+                    || post.summary.as_ref().is_some_and(|summary| {
+                        summary
+                            .repliers
+                            .iter()
+                            .any(|replier| replier.sender_id.is_some() && replier.sender_id == me)
+                    }),
+            ),
             _ => None,
         })?;
         let state = self.app.read(cx).post_follow_state(channel_id, message_id);

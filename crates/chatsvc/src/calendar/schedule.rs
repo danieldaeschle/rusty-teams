@@ -1,8 +1,8 @@
-use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::{Calendar, EventReminder, ShowAs, body_html_text};
+use super::{Calendar, EventReminder, Repeat, ShowAs, body_html_text};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
@@ -15,40 +15,6 @@ pub(super) const TIME_ZONE: &str = "UTC";
 const UNNAMED_TIME_ZONE: &str = "Customized Time Zone";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
 pub(super) const NOT_FOUND: u16 = 404;
-const WORK_WEEK: [Weekday; 5] = [
-    Weekday::Mon,
-    Weekday::Tue,
-    Weekday::Wed,
-    Weekday::Thu,
-    Weekday::Fri,
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Repeat {
-    #[default]
-    Never,
-    Daily,
-    Weekdays,
-    Weekly,
-}
-
-impl Repeat {
-    pub const ALL: [Repeat; 4] = [
-        Repeat::Never,
-        Repeat::Daily,
-        Repeat::Weekdays,
-        Repeat::Weekly,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Repeat::Never => "Does not repeat",
-            Repeat::Daily => "Daily",
-            Repeat::Weekdays => "Weekdays",
-            Repeat::Weekly => "Weekly",
-        }
-    }
-}
 
 impl ShowAs {
     /// The choices of the Show as menu.
@@ -89,6 +55,10 @@ pub struct EventOptions {
     /// Outlook category names.
     pub categories: Vec<String>,
     pub private: bool,
+    /// The last day of a series. `None` goes on without an end.
+    pub repeat_until: Option<NaiveDate>,
+    /// IANA name of the zone the user picked for the times, `None` for their own.
+    pub picked_zone: Option<String>,
 }
 
 impl Default for EventOptions {
@@ -99,6 +69,8 @@ impl Default for EventOptions {
             reminder: None,
             categories: Vec::new(),
             private: false,
+            repeat_until: None,
+            picked_zone: None,
         }
     }
 }
@@ -127,6 +99,27 @@ pub struct NewEvent {
 }
 
 impl NewEvent {
+    /// Days `date` is ahead of the date the user picked.
+    fn days_ahead(&self, date: NaiveDate) -> i64 {
+        (date - self.local_start.date()).num_days() + self.day_shift
+    }
+
+    /// The series as it is in a zone where the first meeting is on `start`.
+    pub(crate) fn repeat_from(&self, start: NaiveDate) -> Repeat {
+        self.repeat.shifted(self.days_ahead(start))
+    }
+
+    /// The series and its last day in UTC, for a calendar that gets the times in UTC.
+    pub fn repeat_in_utc(&self) -> (Repeat, Option<NaiveDate>) {
+        let start = self.start.date_naive();
+        (self.repeat_from(start), self.repeat_until_in_utc())
+    }
+
+    pub(crate) fn repeat_until_in_utc(&self) -> Option<NaiveDate> {
+        let shift = chrono::Duration::days(self.days_ahead(self.start.date_naive()));
+        self.options.repeat_until.map(|until| until + shift)
+    }
+
     /// The rooms and the typed place as one line, as Outlook shows them.
     pub fn location_line(&self) -> Option<String> {
         let names: Vec<&str> = self
@@ -163,33 +156,16 @@ impl Reply {
     }
 }
 
-fn shift_weekday(day: Weekday, days: i64) -> Weekday {
-    let index = (i64::from(day.num_days_from_monday()) + days).rem_euclid(7);
-    Weekday::try_from(index as u8).unwrap_or(day)
-}
-
-fn day_name(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Mon => "monday",
-        Weekday::Tue => "tuesday",
-        Weekday::Wed => "wednesday",
-        Weekday::Thu => "thursday",
-        Weekday::Fri => "friday",
-        Weekday::Sat => "saturday",
-        Weekday::Sun => "sunday",
-    }
-}
-
-/// The mailbox zone an all-day event is written in. `None` when the mailbox has none that Graph
-/// takes: the computer's zone is used then.
-pub fn all_day_zone(mailbox_zone: Option<&str>) -> Option<&str> {
+/// The mailbox zone an event is written in. `None` when the mailbox has none that Graph takes: an
+/// all-day event is in the computer's zone then, and any other one in UTC.
+pub fn graph_zone(mailbox_zone: Option<&str>) -> Option<&str> {
     mailbox_zone.filter(|name| *name != UNNAMED_TIME_ZONE)
 }
 
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
     if event.options.all_day {
         // Graph wants midnights. In a zone other than the mailbox's the day would be moved.
-        let time_zone = all_day_zone(event.time_zone_name.as_deref())
+        let time_zone = graph_zone(event.time_zone_name.as_deref())
             .map(str::to_owned)
             .or_else(|| iana_time_zone::get_timezone().ok())
             .unwrap_or_else(|| TIME_ZONE.to_owned());
@@ -198,7 +174,7 @@ fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Val
             "timeZone": time_zone,
         });
     }
-    match &event.time_zone_name {
+    match graph_zone(event.time_zone_name.as_deref()) {
         Some(time_zone_name)
             if event.repeat != Repeat::Never
                 || crate::ical::resolve_tzid(time_zone_name)
@@ -258,31 +234,30 @@ fn set_locations(body: &mut Value, event: &NewEvent) {
     }
 }
 
-fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Value> {
-    let (pattern_type, days): (&str, Vec<Weekday>) = match repeat {
-        Repeat::Never => return None,
-        Repeat::Daily => ("daily", Vec::new()),
-        Repeat::Weekdays => (
-            "weekly",
-            WORK_WEEK
-                .iter()
-                .map(|day| shift_weekday(*day, day_shift))
-                .collect(),
+fn recurrence(event: &NewEvent) -> Option<Value> {
+    // Like the start in `graph_time`: without a zone name the times are in UTC.
+    let in_utc = graph_zone(event.time_zone_name.as_deref()).is_none() && !event.options.all_day;
+    let (start, until) = match in_utc {
+        true => (event.start.date_naive(), event.repeat_until_in_utc()),
+        false => (
+            event.local_start.date(),
+            // The user picked the day on their own calendar, like the first one.
+            event
+                .options
+                .repeat_until
+                .map(|until| until + chrono::Duration::days(event.day_shift)),
         ),
-        Repeat::Weekly => ("weekly", vec![start.weekday()]),
     };
-    let mut pattern = json!({"type": pattern_type, "interval": 1});
-    if !days.is_empty() {
-        pattern["daysOfWeek"] = days.into_iter().map(day_name).collect();
-        pattern["firstDayOfWeek"] = json!("monday");
+    let pattern = event.repeat_from(start).graph_pattern(start)?;
+    let mut range = json!({
+        "type": "noEnd",
+        "startDate": start.format(GRAPH_DATE_FORMAT).to_string(),
+    });
+    if let Some(until) = until {
+        range["type"] = json!("endDate");
+        range["endDate"] = json!(until.format(GRAPH_DATE_FORMAT).to_string());
     }
-    Some(json!({
-        "pattern": pattern,
-        "range": {
-            "type": "noEnd",
-            "startDate": start.format(GRAPH_DATE_FORMAT).to_string(),
-        },
-    }))
+    Some(json!({"pattern": pattern, "range": range}))
 }
 
 fn set_reminder(body: &mut Value, reminder: Option<EventReminder>) {
@@ -317,7 +292,7 @@ fn common_body(event: &NewEvent) -> Value {
     if options.private {
         body["sensitivity"] = json!("private");
     }
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
+    if let Some(recurrence) = recurrence(event) {
         body["recurrence"] = recurrence;
     }
     body
@@ -354,6 +329,9 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
 /// Teams opens and closes the join block of a meeting body with a line of underscores.
 const JOIN_BLOCK_MARKER: &str = "________________";
 
+/// Long enough to be Teams' line and not a separator of the organizer.
+const LONG_LINE: &str = "________________________________";
+
 /// Parts of every Teams link, also inside a Safe Links address and in the government clouds.
 const TEAMS_HOSTS: [&str; 3] = [
     "teams.microsoft.",
@@ -363,6 +341,9 @@ const TEAMS_HOSTS: [&str; 3] = [
 
 /// What sets a join link apart from links to a chat or to the meeting options.
 const JOIN_PATHS: [&str; 3] = ["meetup-join", "/meet/", "%2fmeet%2f"];
+
+/// Part of the long join links, which people don't write into an agenda.
+const FULL_JOIN_PATH: &str = "/meetup-join/";
 
 /// The Teams join links in `html` in order, each from its host on, with the host's position.
 fn join_links(html: &str) -> Vec<(usize, &str)> {
@@ -412,12 +393,38 @@ pub fn split_event_body(html: &str) -> (String, Option<String>) {
         return (html_to_text(&html[..start]), Some(html[start..].to_owned()));
     }
     match unmarked_block(html) {
-        Some(block) => {
-            let line = JOIN_BLOCK_MARKER.repeat(2);
-            (String::new(), Some(format!("<div>{line}</div>{block}")))
-        }
+        Some(block) => (
+            String::new(),
+            Some(format!("<div>{LONG_LINE}</div>{block}")),
+        ),
         None => (text, None),
     }
+}
+
+/// The organizer's own text of an event body for another meeting, which gets its own join link.
+pub fn reusable_event_text(html: &str) -> String {
+    let (text, join_information) = split_event_body(html);
+    if join_information.is_some() && !text.is_empty() {
+        return text;
+    }
+    if let Some(start) = later_block_start(html) {
+        return html_to_text(&html[..start]);
+    }
+    if join_information.is_some() {
+        return String::new();
+    }
+    let own_lines: Vec<&str> = text
+        .lines()
+        .take_while(|line| !line.contains(LONG_LINE) && !line.contains(FULL_JOIN_PATH))
+        .collect();
+    own_lines.join("\n").trim_end().to_owned()
+}
+
+/// Where the join block starts when the organizer's text has join links of its own.
+fn later_block_start(html: &str) -> Option<usize> {
+    join_links(html)
+        .into_iter()
+        .find_map(|(host, _)| marked_block_start(html, host))
 }
 
 /// The content of a body that is only Teams' join block. Without own text Teams leaves out the
@@ -468,6 +475,11 @@ fn ends_with_only(html: &str, block: Option<usize>, link: &str) -> bool {
 /// organizer's own text.
 fn join_block_start(html: &str) -> Option<usize> {
     let (host, _) = *join_links(html).first()?;
+    marked_block_start(html, host)
+}
+
+/// Where the last line of underscores before the join link at `host` starts.
+fn marked_block_start(html: &str, host: usize) -> Option<usize> {
     let line_end = html[..host].rfind(JOIN_BLOCK_MARKER)? + JOIN_BLOCK_MARKER.len();
     let marker = html[..line_end].trim_end_matches('_').len();
     let own_element = html[..marker]
@@ -485,17 +497,68 @@ fn split_bare_join_link(text: &str) -> Option<(&str, &str)> {
     is_join_link.then(|| (own.trim_end(), link))
 }
 
+/// The elements that stand on lines of their own.
+const LINE_TAGS: [&str; 10] = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"];
+
+/// What a page never shows, from the start of each part to its end.
+const HIDDEN_PARTS: [(&str, &str); 3] = [
+    ("<head", "</head>"),
+    ("<style", "</style>"),
+    ("<!--", "-->"),
+];
+
+fn starts_part(html: &str, open: &str) -> bool {
+    html.strip_prefix(open).is_some_and(|rest| {
+        open == "<!--" || rest.starts_with(|next: char| next == '>' || next.is_ascii_whitespace())
+    })
+}
+
+/// Where the hidden part that starts at `start` ends. `lowercase` is the whole text.
+fn hidden_end(
+    lowercase: &str,
+    start: usize,
+    last_closes: &[Option<usize>; HIDDEN_PARTS.len()],
+) -> Option<usize> {
+    let rest = &lowercase[start..];
+    let part = HIDDEN_PARTS
+        .iter()
+        .position(|(open, _)| starts_part(rest, open))?;
+    // Parts that are never closed would each search the rest of a long text.
+    last_closes[part].filter(|last| *last > start)?;
+    let (_, close) = HIDDEN_PARTS[part];
+    Some(start + rest.find(close)? + close.len())
+}
+
+/// `html` without its head, styles and comments.
+pub(super) fn without_hidden_parts(html: &str) -> String {
+    let lowercase = html.to_ascii_lowercase();
+    let last_closes = HIDDEN_PARTS.map(|(_, close)| lowercase.rfind(close));
+    let mut shown = String::with_capacity(html.len());
+    let mut position = 0;
+    while let Some(offset) = html[position..].find('<') {
+        let tag = position + offset;
+        shown.push_str(&html[position..tag]);
+        position = hidden_end(&lowercase, tag, &last_closes).unwrap_or_else(|| {
+            shown.push('<');
+            tag + 1
+        });
+    }
+    shown.push_str(&html[position..]);
+    shown
+}
+
+fn has_open_line(text: &str) -> bool {
+    text.rsplit('\n')
+        .next()
+        .is_some_and(|line| !line.trim().is_empty())
+}
+
 fn html_to_text(html: &str) -> String {
-    let without_head = match (html.find("<head"), html.find("</head>")) {
-        (Some(start), Some(end)) if start < end => {
-            format!("{}{}", &html[..start], &html[end + "</head>".len()..])
-        }
-        _ => html.to_owned(),
-    };
-    let mut text = String::with_capacity(without_head.len());
+    let shown = without_hidden_parts(html);
+    let mut text = String::with_capacity(shown.len());
     let mut tag = String::new();
     let mut in_tag = false;
-    for character in without_head.chars() {
+    for character in shown.chars() {
         match character {
             '<' => {
                 in_tag = true;
@@ -510,8 +573,12 @@ fn html_to_text(html: &str) -> String {
                     .unwrap_or("")
                     .to_ascii_lowercase();
                 let closing = tag.starts_with('/');
-                if name == "br" || (closing && matches!(name.as_str(), "p" | "div" | "li")) {
+                let own_line = LINE_TAGS.contains(&name.as_str());
+                let cell_end = closing && matches!(name.as_str(), "td" | "th");
+                if name == "br" || (own_line && (closing || has_open_line(&text))) {
                     text.push('\n');
+                } else if cell_end && !text.ends_with(char::is_whitespace) {
+                    text.push(' ');
                 }
             }
             _ if in_tag => tag.push(character),
@@ -699,8 +766,7 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
         patch["body"] = json!({"contentType": "html", "content": content});
     }
     if edited.repeat != original.repeat {
-        patch["recurrence"] =
-            recurrence(edited.repeat, edited.local_start, edited.day_shift).unwrap_or(Value::Null);
+        patch["recurrence"] = recurrence(edited).unwrap_or(Value::Null);
     }
     Some(patch)
 }
@@ -1069,10 +1135,10 @@ impl<T: CardTransport> Calendar<T> {
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Weekday};
 
     use super::*;
-    use crate::calendar::Calendar;
+    use crate::calendar::{Calendar, MonthDay};
 
     struct Scripted {
         answers: Mutex<Vec<(u16, Value)>>,
@@ -1383,8 +1449,16 @@ mod tests {
 
     #[test]
     fn summer_and_winter_series_keep_the_same_local_time() {
-        let summer = new_event_body(&zoned(Repeat::Weekly, local(2026, 7, 15, 9, 0), 2));
-        let winter = new_event_body(&zoned(Repeat::Weekly, local(2026, 12, 16, 9, 0), 1));
+        let summer = new_event_body(&zoned(
+            Repeat::weekly_on([Weekday::Wed]),
+            local(2026, 7, 15, 9, 0),
+            2,
+        ));
+        let winter = new_event_body(&zoned(
+            Repeat::weekly_on([Weekday::Wed]),
+            local(2026, 12, 16, 9, 0),
+            1,
+        ));
         assert_eq!(summer["start"]["dateTime"], "2026-07-15T09:00:00");
         assert_eq!(winter["start"]["dateTime"], "2026-12-16T09:00:00");
         for body in [&summer, &winter] {
@@ -1396,7 +1470,11 @@ mod tests {
 
     #[test]
     fn a_local_half_past_midnight_keeps_its_local_weekday_and_start_date() {
-        let body = new_event_body(&zoned(Repeat::Weekly, local(2026, 10, 14, 0, 30), 2));
+        let body = new_event_body(&zoned(
+            Repeat::weekly_on([Weekday::Wed]),
+            local(2026, 10, 14, 0, 30),
+            2,
+        ));
         assert_eq!(body["start"]["dateTime"], "2026-10-14T00:30:00");
         assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-14");
         assert_eq!(
@@ -1406,22 +1484,25 @@ mod tests {
     }
 
     #[test]
-    fn without_a_zone_name_times_stay_utc_but_the_date_is_local() {
-        let event = NewEvent {
-            start: Utc.with_ymd_and_hms(2026, 10, 13, 22, 30, 0).unwrap(),
-            end: Utc.with_ymd_and_hms(2026, 10, 13, 23, 0, 0).unwrap(),
-            local_start: local(2026, 10, 14, 0, 30),
-            local_end: local(2026, 10, 14, 1, 0),
-            ..event(Repeat::Weekly)
-        };
-        let body = new_event_body(&event);
-        assert_eq!(body["start"]["dateTime"], "2026-10-13T22:30:00");
-        assert_eq!(body["start"]["timeZone"], "UTC");
-        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-14");
-        assert_eq!(
-            body["recurrence"]["pattern"]["daysOfWeek"],
-            json!(["wednesday"])
-        );
+    fn without_a_zone_name_the_times_and_the_series_are_in_utc() {
+        for time_zone_name in [None, Some(UNNAMED_TIME_ZONE.to_owned())] {
+            let event = NewEvent {
+                time_zone_name,
+                start: Utc.with_ymd_and_hms(2026, 10, 13, 22, 30, 0).unwrap(),
+                end: Utc.with_ymd_and_hms(2026, 10, 13, 23, 0, 0).unwrap(),
+                local_start: local(2026, 10, 14, 0, 30),
+                local_end: local(2026, 10, 14, 1, 0),
+                ..event(Repeat::weekly_on([Weekday::Wed]))
+            };
+            let body = new_event_body(&event);
+            assert_eq!(body["start"]["dateTime"], "2026-10-13T22:30:00");
+            assert_eq!(body["start"]["timeZone"], "UTC");
+            assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-13");
+            assert_eq!(
+                body["recurrence"]["pattern"]["daysOfWeek"],
+                json!(["tuesday"])
+            );
+        }
     }
 
     #[test]
@@ -1466,18 +1547,56 @@ mod tests {
 
     #[test]
     fn recurrence_maps_to_graph_patterns() {
-        let daily = new_event_body(&event(Repeat::Daily));
+        let daily = new_event_body(&event(Repeat::Daily { every: 1 }));
         assert_eq!(daily["recurrence"]["pattern"]["type"], "daily");
         assert_eq!(daily["recurrence"]["pattern"]["interval"], 1);
         assert_eq!(daily["recurrence"]["range"]["type"], "noEnd");
         assert_eq!(daily["recurrence"]["range"]["startDate"], "2026-10-14");
-        let weekdays = new_event_body(&event(Repeat::Weekdays));
+        let weekdays = new_event_body(&event(Repeat::weekly_on([
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+        ])));
         assert_eq!(weekdays["recurrence"]["pattern"]["type"], "weekly");
         assert_eq!(
             weekdays["recurrence"]["pattern"]["daysOfWeek"],
             json!(["monday", "tuesday", "wednesday", "thursday", "friday"])
         );
-        let weekly = new_event_body(&event(Repeat::Weekly));
+        let monthly = new_event_body(&zoned(
+            Repeat::Monthly {
+                every: 1,
+                on: MonthDay::Date,
+            },
+            local(2026, 10, 14, 9, 0),
+            2,
+        ));
+        assert_eq!(
+            monthly["recurrence"]["pattern"],
+            json!({"type": "absoluteMonthly", "interval": 1, "dayOfMonth": 14})
+        );
+        let yearly = new_event_body(&zoned(
+            Repeat::Yearly { on: MonthDay::Date },
+            local(2026, 10, 14, 9, 0),
+            2,
+        ));
+        assert_eq!(
+            yearly["recurrence"]["pattern"],
+            json!({"type": "absoluteYearly", "interval": 1, "dayOfMonth": 14, "month": 10})
+        );
+        let ending = NewEvent {
+            day_shift: 1,
+            options: EventOptions {
+                repeat_until: NaiveDate::from_ymd_opt(2027, 1, 31),
+                ..EventOptions::default()
+            },
+            ..event(Repeat::Daily { every: 1 })
+        };
+        let range = &new_event_body(&ending)["recurrence"]["range"];
+        assert_eq!(range["type"], "endDate");
+        assert_eq!(range["endDate"], "2027-02-01");
+        let weekly = new_event_body(&event(Repeat::weekly_on([Weekday::Wed])));
         assert_eq!(
             weekly["recurrence"]["pattern"]["daysOfWeek"],
             json!(["wednesday"])
@@ -1713,7 +1832,13 @@ mod tests {
     fn a_meeting_that_starts_to_repeat_gets_its_times_in_the_mailbox_zone() {
         let original = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), 2);
         let weekdays = NewEvent {
-            repeat: Repeat::Weekdays,
+            repeat: Repeat::weekly_on([
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+            ]),
             day_shift: 1,
             ..original.clone()
         };
@@ -1737,7 +1862,7 @@ mod tests {
                 name: "Jonas Ortega".into(),
                 address: "jonas@example.invalid".into(),
             }],
-            repeat: Repeat::Weekly,
+            repeat: Repeat::weekly_on([Weekday::Wed]),
             ..original.clone()
         };
         let server = json!({
@@ -1969,6 +2094,74 @@ mod tests {
         let unclear =
             BLOCK_ONLY_BODY.replace("Microsoft Teams meeting", "Own<br>Microsoft Teams meeting");
         assert_eq!(split_event_body(&unclear).1, None);
+    }
+
+    #[test]
+    fn a_copy_keeps_the_agenda_and_nothing_of_the_old_meeting() {
+        let link = "https://teams.microsoft.com/meet/1?p=x";
+        let block = format!(
+            "<div>{LONG_LINE}</div><a href=\"{link}\">Join</a><br>Passcode: x<div>{LONG_LINE}</div>"
+        );
+        let filtered_block = block.replace("teams.microsoft.com", "filter.example");
+        let parts = "<div>Agenda<br>________________<br>Notes</div>";
+        let parts_text = "Agenda\n________________\nNotes";
+        for (html, copied) in [
+            (BLOCK_ONLY_BODY.to_owned(), ""),
+            (block.clone(), ""),
+            (format!("<p>Agenda</p>{block}"), "Agenda"),
+            (format!("{parts}{block}"), parts_text),
+            (format!("{parts}{filtered_block}"), parts_text),
+            (format!("{parts}{link}"), parts_text),
+            (parts.to_owned(), parts_text),
+            (
+                "<p>Agenda</p>Join: https://teams.example/meetup-join/1".to_owned(),
+                "Agenda",
+            ),
+        ] {
+            assert_eq!(reusable_event_text(&html), copied, "{html}");
+        }
+    }
+
+    #[test]
+    fn a_copy_keeps_the_link_of_another_meeting_in_the_agenda() {
+        let agenda = "<p>First https://teams.microsoft.com/meet/2</p><p>Then us</p>";
+        let block = format!(
+            "<div>{LONG_LINE}</div><a href=\"https://teams.microsoft.com/meet/1\">Join</a>\
+             <a href=\"https://teams.microsoft.com/meetingOptions/?x=1\">Options</a>"
+        );
+        for html in [agenda.to_owned(), format!("{agenda}{block}")] {
+            assert_eq!(
+                reusable_event_text(&html),
+                "First https://teams.microsoft.com/meet/2\nThen us"
+            );
+        }
+    }
+
+    #[test]
+    fn blocks_rows_and_headings_are_lines_and_hidden_parts_are_not_text() {
+        for (html, text) in [
+            (
+                "<head><title>Old</title></head><style>p { color: red }</style><header>Top</header><!-- <p>note</p> --><p>End</p>",
+                "Top\nEnd",
+            ),
+            (
+                "<h1>Agenda &amp; goals</h1>One<h4>Two</h4>Three",
+                "Agenda & goals\nOne\nTwo\nThree",
+            ),
+            (
+                "<table><tr><th>What</th><th>When</th></tr><tr><td>First</td><td>9:00</td></tr></table>",
+                "What When\nFirst 9:00",
+            ),
+            (
+                "<tr><td><p>First</p></td><td><p>9:00</p></td></tr>",
+                "First\n9:00",
+            ),
+            ("<ul><li>First<ul><li>Sub</li></ul></li></ul>", "First\nSub"),
+            ("Agenda<div>Notes</div>", "Agenda\nNotes"),
+            ("<div><p>One</p><p><br></p><p>Two</p></div>", "One\n\nTwo"),
+        ] {
+            assert_eq!(split_event_body(html), (text.to_owned(), None));
+        }
     }
 
     #[test]

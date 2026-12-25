@@ -81,6 +81,7 @@ pub(super) struct DriveState {
     pub(super) host_cpu: std::collections::HashMap<u64, u64>,
     pub(super) segmentation_model: Option<&'static str>,
     pub(super) health_sampler: HealthSampler,
+    pub(super) video_receive_log: super::stats::VideoReceiveLog,
     pub(super) out_level: StreamLevels,
     pub(super) in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
@@ -107,6 +108,14 @@ pub(super) struct DriveState {
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
     pub(super) meeting_hold: MeetingHold,
+    /// The latest Hold or Resume of a direct call that has not gone out yet, because only one
+    /// negotiation can run at a time. A meeting has `meeting_hold`.
+    pub(super) hold_requested: Option<bool>,
+    /// What a direct call last told the user about holds, see `settle_direct_hold`.
+    pub(super) shown_hold: HoldState,
+    /// A Hold stopped the camera and the other side may not know. Cleared once a hold is accepted
+    /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
+    pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
@@ -116,6 +125,7 @@ pub(super) struct DriveState {
     pub(super) same_peer_deadline: Option<Instant>,
     pub(super) same_peer_grace_until: Option<Instant>,
     pub(super) meeting_chat: Option<String>,
+    pub(super) meeting_chat_post: Option<(String, String)>,
     pub(super) start_camera_pending: bool,
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
@@ -250,6 +260,12 @@ impl DriveState {
         !self.audio_disabled && !(self.is_meeting && self.local_hold)
     }
 
+    /// Whether the user hears the other side now. Our own hold of a direct call counts from the
+    /// click on; `playout_enabled` covers a meeting hold.
+    pub(super) fn hears_others(&self, control: &mut CallControl) -> bool {
+        self.playout_enabled() && !self.direct_hold(control)
+    }
+
     pub(super) fn audio_receivers(&self) -> impl Iterator<Item = &RtcAudioTrack> {
         // The audio device is shared. Silence only this meeting's tracks,
         // including the replacement peer while a reconnect is in flight.
@@ -260,12 +276,30 @@ impl DriveState {
         self.remote_audio.iter().chain(replacement)
     }
 
-    /// A hold is on its way to the other side.
+    /// Our own hold of a direct call, from the click on. Nothing of the user may leave.
+    /// A meeting has its own way, `set_meeting_media_hold`.
+    pub(super) fn direct_hold(&self, control: &mut CallControl) -> bool {
+        !self.is_meeting && (self.local_hold || self.hold_asked() || control.hold_waits())
+    }
+
+    /// Another negotiation runs, or a reconnect is about to start one.
+    pub(super) fn negotiation_busy(&self) -> bool {
+        self.same_peer.is_some()
+            || self.glare_resend.is_some()
+            || self.next.is_some()
+            || self.reconnect_deadline.is_some()
+            || self.restart_requested
+            || self.restart_at.is_some()
+    }
+
+    /// A hold is on its way to the other side, or waits to go out.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
-        self.same_peer
-            .as_ref()
-            .is_some_and(|pending| is_hold(&pending.change))
+        self.hold_requested == Some(true)
+            || self
+                .same_peer
+                .as_ref()
+                .is_some_and(|pending| is_hold(&pending.change))
             || self
                 .glare_resend
                 .as_ref()
@@ -557,6 +591,7 @@ pub(super) async fn prepare(
     let mut sending_camera = false;
     let mut media_links: BTreeMap<String, String> = BTreeMap::new();
 
+    let mut incoming_notification_chat: Option<(Option<String>, Option<String>)> = None;
     let conversation = match (spec, incoming_media) {
         (Some(spec), None) => {
             let direct_invite = spec.target().is_one_to_one() && !options.concurrent;
@@ -639,6 +674,13 @@ pub(super) async fn prepare(
             conversation
         }
         (None, Some((notification, attached))) => {
+            // One-to-one pushes can carry the caller's MRI as groupChat.threadId; keep that out
+            // of meeting_chat so people_thread still resolves the 1:1 thread cleanly.
+            let notification_thread = notification.thread_id.clone().filter(|thread| {
+                notification.is_multi_party || thread.trim() != notification.caller.mri
+            });
+            incoming_notification_chat =
+                Some((notification_thread, notification.message_id.clone()));
             let teams_offer = attached
                 .offer_sdp
                 .clone()
@@ -953,6 +995,7 @@ pub(super) async fn prepare(
             options,
             &input,
             muted,
+            false,
             None,
             &current.peer,
             &track,
@@ -989,15 +1032,44 @@ pub(super) async fn prepare(
     let mut bitrate_governor = BitrateGovernor::default();
     let mut same_peer_deadline: Option<Instant> = None;
     let mut same_peer_grace_until: Option<Instant> = None;
-    let mut meeting_chat = conversation.chat_thread.clone();
+    let (mut meeting_chat, mut meeting_chat_post) = match incoming_notification_chat {
+        Some((notification_thread, notification_message)) => {
+            let (thread, message) = crate::signaling::merge_group_chat(
+                conversation.chat_thread.as_deref(),
+                conversation.chat_message_id.as_deref(),
+                notification_thread.as_deref(),
+                notification_message.as_deref(),
+            );
+            let post = thread
+                .as_ref()
+                .zip(message)
+                .map(|(thread_id, message_id)| (thread_id.clone(), message_id));
+            (thread, post)
+        }
+        None => {
+            let post = conversation
+                .chat_thread
+                .as_ref()
+                .zip(conversation.chat_message_id.as_ref())
+                .map(|(thread_id, message_id)| (thread_id.clone(), message_id.clone()));
+            (conversation.chat_thread.clone(), post)
+        }
+    };
     if let Some(thread) = &meeting_chat {
         control.send(CallUpdate::MeetingChat(thread.clone()));
+    }
+    if let Some((thread_id, message_id)) = &meeting_chat_post {
+        control.send(CallUpdate::MeetingChatPost {
+            thread_id: thread_id.clone(),
+            message_id: message_id.clone(),
+        });
     }
     if let Some(target) = &meeting_target {
         control.send(CallUpdate::MeetingTenant(target.tenant_id.clone()));
     }
     if meeting_chat.is_none() {
         meeting_chat = people_thread;
+        meeting_chat_post = None;
     }
     // A failed setup preview leaves the button off, so the video call queues nothing.
     let mut start_camera_pending =
@@ -1083,6 +1155,7 @@ pub(super) async fn prepare(
         host_cpu,
         segmentation_model,
         health_sampler,
+        video_receive_log: Default::default(),
         out_level,
         in_level,
         quality_tracker,
@@ -1109,6 +1182,9 @@ pub(super) async fn prepare(
         main_meeting_sent,
         local_hold,
         meeting_hold: MeetingHold::default(),
+        hold_requested: None,
+        shown_hold: HoldState::from_flags(local_hold, remote_hold),
+        camera_stop_untold: false,
         remote_hold,
         same_peer,
         send_requests,
@@ -1118,6 +1194,7 @@ pub(super) async fn prepare(
         same_peer_deadline,
         same_peer_grace_until,
         meeting_chat,
+        meeting_chat_post,
         start_camera_pending,
         share_pending,
         portal_pending,

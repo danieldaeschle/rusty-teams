@@ -107,11 +107,13 @@ pub(super) fn sync_share_software_audio(
             s.software_audio.as_ref(),
         );
     }
+    let on_hold = s.direct_hold(control);
     sync_software_audio(
         &s.factory,
         options,
         &s.input,
         muted,
+        on_hold,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,

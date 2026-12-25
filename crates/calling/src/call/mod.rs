@@ -10,6 +10,7 @@ mod followed_streams_loopback;
 pub(crate) mod media_ticks;
 mod mic_start;
 mod peer_sdp;
+pub mod prejoin;
 mod prepared;
 mod recovery;
 #[cfg(test)]
@@ -67,7 +68,9 @@ use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
 use crate::camera::{
     CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
 };
-use crate::candidates::{SdpKind, is_udp_relay, negotiated_setup, with_candidates};
+use crate::candidates::{
+    SdpKind, default_route_addresses, is_udp_relay, negotiated_setup, with_candidates,
+};
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
     parse_caption_message,
@@ -119,7 +122,7 @@ use crate::renegotiation::{MediaAction, MediaNegotiator, MediaPath, RejectedOffe
 use crate::roster::{Roster, RosterReport, direct_roster};
 use crate::screen::{
     ShareKind, SharePicker, ShareSource, current_share_picker, list_share_sources,
-    share_sources_for_menu, share_thumbnail,
+    share_sources_for_menu, share_thumbnails,
 };
 use crate::sdp::{
     LineRole, OfferPlan, RemoteOffer, SignaledOffer, from_teams_offer, stream_lines,
@@ -129,7 +132,7 @@ use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
     Answer, Attached, Callee, Conversation, DescriptionsAnswer, Invitation, InviteTarget,
     LeaveReason, MeetingTarget, NegotiationFailure, Participant, Signaling, TenantRouting,
-    chat_thread_id, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
+    chat_group, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
     renegotiation_body,
 };
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
@@ -174,6 +177,7 @@ const CAPTION_START_LIMIT: Duration = Duration::from_secs(40);
 const SEND_CAPABILITIES_LABEL: &str = "POST applyChannelParameters";
 const BLUR_TIMING_EVERY_TICKS: u32 = TICKS_PER_SECOND * 2;
 const HEALTH_EVERY_TICKS: u32 = TICKS_PER_SECOND * crate::diagnostics::STATS_SAMPLE_SECONDS;
+const VIDEO_RECEIVE_LOG_SECONDS: u32 = 30;
 const BOT_PREFIX: &str = "28:";
 const RECORDING_START_LIMIT: Duration = Duration::from_secs(40);
 const SAME_PEER_ANSWER_LIMIT: Duration = Duration::from_secs(40);
@@ -645,6 +649,8 @@ async fn drive(
         #[cfg(test)]
         before_tick(&mut session, state);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
+        commands::settle_share_pause(&mut session, control, timeline);
+        commands::settle_direct_hold(&mut session, control);
         match on_heap(|| {
             signaling_loop::promote_escalation(
                 &mut session,
@@ -675,6 +681,13 @@ async fn drive(
                 commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
             })
             .await
+        {
+            break;
+        }
+        if (session.hold_requested.is_some() || session.camera_stop_untold)
+            && let setup::DriveStep::Stop =
+                on_heap(|| commands::sync_direct_hold(&mut session, live, control, timeline, state))
+                    .await
         {
             break;
         }

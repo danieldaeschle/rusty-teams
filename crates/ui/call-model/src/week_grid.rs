@@ -1,12 +1,12 @@
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
+pub use app_base::month_grid::{MONTH_GRID_DAYS, first_of_month, month_grid_start, week_start};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
-pub const MONTH_GRID_DAYS: i64 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeekBlock {
@@ -71,11 +71,6 @@ impl WeekLayout {
             current
         })
     }
-}
-
-pub fn week_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    let back = (7 + date.weekday().num_days_from_monday() - first_day.num_days_from_monday()) % 7;
-    date - Duration::days(i64::from(back))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -166,14 +161,6 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
                 .collect()
         }
     }
-}
-
-pub fn first_of_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
-}
-
-pub fn month_grid_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    week_start(first_of_month(date), first_day)
 }
 
 /// The grid starts up to six days before the 1st, so a week in is always inside the shown month.
@@ -410,8 +397,8 @@ pub fn all_day_dates<Tz: TimeZone + Copy>(
     zone: Tz,
 ) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
-        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
-        (nearest_midnight(event.start), nearest_midnight(event.end))
+        let date = |midnight| chatsvc::all_day_date(event, midnight, &zone);
+        (date(event.start), date(event.end))
     } else {
         let end = event.end.with_timezone(&zone);
         let end_day = end.date_naive();
@@ -427,6 +414,38 @@ pub fn all_day_dates<Tz: TimeZone + Copy>(
     (start, end.max(start + Duration::days(1)))
 }
 
+/// The minutes from `start` to `end` on the wall clock of `date`, which lasts from `day_start` to
+/// `day_end` in `zone`. `None` when they are on other dates.
+pub fn wall_span<Tz: TimeZone + Copy>(
+    (start, end): (DateTime<Utc>, DateTime<Utc>),
+    date: NaiveDate,
+    (day_start, day_end): (DateTime<Utc>, DateTime<Utc>),
+    zone: Tz,
+) -> Option<(i64, i64)> {
+    if end <= day_start || start >= day_end {
+        return None;
+    }
+    // Strictly before: where a switch skips midnight, the day starts at 01:00, and a
+    // meeting at that instant sits in the 01:00 row.
+    let start_minute = if start < day_start {
+        0
+    } else {
+        wall_minute(start, date, zone)
+    };
+    let end_minute = if end >= day_end {
+        MINUTES_PER_DAY
+    } else {
+        wall_minute(end, date, zone)
+    };
+    // On the day the clock goes back, a meeting across the repeated hour can end
+    // at an earlier wall-clock time than it starts: it keeps its real length.
+    if end_minute > start_minute {
+        return Some((start_minute, end_minute));
+    }
+    let length = (end.min(day_end) - start.max(day_start)).num_minutes();
+    Some((start_minute, (start_minute + length).min(MINUTES_PER_DAY)))
+}
+
 /// The shown days with their all-day events and timed blocks. A block sits at its own time
 /// on the wall clock of `zone`, also on a date on the other side of a daylight saving switch
 /// and on the day of the switch, so it lines up with the hour labels.
@@ -438,7 +457,7 @@ pub fn week_days<Tz: TimeZone + Copy>(
     dates
         .iter()
         .map(|&date| {
-            let (day_start, day_end) = week_range(date, 1, zone);
+            let day = week_range(date, 1, zone);
             let mut all_day = Vec::new();
             let mut spans = Vec::new();
             for (index, event) in events.iter().enumerate() {
@@ -452,34 +471,15 @@ pub fn week_days<Tz: TimeZone + Copy>(
                     }
                     continue;
                 }
-                if event.end <= day_start || event.start >= day_end {
+                let Some((start_minute, end_minute)) =
+                    wall_span((event.start, event.end), date, day, zone)
+                else {
                     continue;
-                }
+                };
                 if is_effective_all_day(event, zone) || lasts_a_day_or_longer(event) {
                     all_day.push(index);
                     continue;
                 }
-                // Strictly before: where a switch skips midnight, the day starts at 01:00, and a
-                // meeting at that instant sits in the 01:00 row.
-                let start_minute = if event.start < day_start {
-                    0
-                } else {
-                    wall_minute(event.start, date, zone)
-                };
-                let end_minute = if event.end >= day_end {
-                    MINUTES_PER_DAY
-                } else {
-                    wall_minute(event.end, date, zone)
-                };
-                // On the day the clock goes back, a meeting across the repeated hour can end
-                // at an earlier wall-clock time than it starts: it keeps its real length.
-                let end_minute = if end_minute > start_minute {
-                    end_minute
-                } else {
-                    let length =
-                        (event.end.min(day_end) - event.start.max(day_start)).num_minutes();
-                    (start_minute + length).min(MINUTES_PER_DAY)
-                };
                 spans.push((index, start_minute, end_minute.max(start_minute + 1)));
             }
             WeekDay {
@@ -1077,6 +1077,19 @@ mod tests {
         holiday.end -= Duration::hours(2);
         holiday.all_day = true;
         assert_eq!(all_day_dates(&holiday, warsaw), (nov(9), nov(10)));
+    }
+
+    #[test]
+    fn a_new_zealand_all_day_event_keeps_its_day() {
+        let auckland = chrono_tz::Pacific::Auckland;
+        let berlin = chrono_tz::Europe::Berlin;
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(13);
+        holiday.end -= Duration::hours(13);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, auckland), (nov(9), nov(10)));
+        holiday.time_zone = Some("New Zealand Standard Time".into());
+        assert_eq!(all_day_dates(&holiday, berlin), (nov(9), nov(10)));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use gpui_kit::Context;
 use teams_core::ScheduledDraft;
 
 use crate::app_state::{AppEvent, AppState};
+use crate::draft_sync::sync_drafts;
 use crate::runtime;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
@@ -72,12 +73,20 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let receiver = runtime::spawn(async move { engine.scheduled_messages().await });
+        let store = self.store.clone();
+        let lock = self.draft_sync.clone();
+        let write = !self.mode.read_only;
+        let receiver = runtime::spawn(async move {
+            let _one_at_a_time = lock.lock().await;
+            sync_drafts(&*engine, &store, write).await
+        });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(drafts)) = receiver.await {
-                this.update(cx, |state, cx| state.apply_scheduled(drafts, cx))
-                    .ok();
-            }
+            let synced = receiver.await;
+            this.update(cx, |state, cx| match synced {
+                Ok(Ok(synced)) => state.drafts_synced(synced, cx),
+                _ => state.retry_draft_sync(cx),
+            })
+            .ok();
         })
         .detach();
     }
@@ -175,6 +184,7 @@ mod tests {
             inner_thread_id: thread.to_owned(),
             send_at: now() + Duration::minutes(minutes_ahead),
             html: String::new(),
+            properties: serde_json::json!({}),
             delivery_state: failed.then(|| "failed".to_owned()),
         }
     }

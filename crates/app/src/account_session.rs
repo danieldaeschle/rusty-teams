@@ -81,10 +81,10 @@ impl AccountSession {
             }
         } else if arguments.personal {
             state::account_context::adopt_personal(&account, "")
-        } else if arguments.endpoint.is_some() {
-            // `--endpoint` drives a browser the app does not manage, so there is no profile of
-            // ours to migrate from: assume work rather than ask for an email an upgrade cannot
-            // answer (ADR 0031).
+        } else if arguments.external_browser() {
+            // `--endpoint` and `--chrome-approval` drive a browser the app does not manage, so
+            // there is no profile of ours to migrate from: assume work rather than ask for an
+            // email an upgrade cannot answer (ADR 0031).
             state::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
             match state::account_context::load_or_detect_existing(&account) {
@@ -105,17 +105,20 @@ impl AccountSession {
         // keeps both: there the personal account is the point, unless the email of one was typed,
         // which can be another than the Windows account.
         #[cfg(windows)]
+        let refused =
+            context == TeamsContext::Work && state::account_context::os_sso_refused(&account);
+        #[cfg(windows)]
         let os_sso = arguments.demo
-            || match context {
-                TeamsContext::Personal => account_context.typed_email().is_none(),
-                TeamsContext::Work => !state::account_context::os_sso_refused(&account),
-            };
+            || state::account_context::os_sso_wanted(&account)
+                && match context {
+                    TeamsContext::Personal => account_context.typed_email().is_none(),
+                    TeamsContext::Work => !refused,
+                };
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
-            && arguments.endpoint.is_none()
-            && !os_sso
-            && context == TeamsContext::Work
+            && !arguments.external_browser()
+            && refused
             && !state::account_context::os_sso_profile_dropped(&account)
         {
             drop_work_profile(&account);
@@ -200,7 +203,7 @@ impl AccountSession {
         }
         let (ui_events, receiver) = mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if arguments.endpoint.is_none() {
+        if !arguments.external_browser() {
             let stale_guest_logins = match &self.start_org {
                 Some(_) => Vec::new(),
                 None => self
@@ -256,6 +259,9 @@ impl AccountSession {
         arguments: &Arguments,
         sign_in_title: String,
     ) -> Arc<dyn session::Transport> {
+        if arguments.chrome_approval {
+            return approval_transport(arguments, self.cached_user());
+        }
         let Some(endpoint) = arguments.endpoint.as_deref() else {
             let webview_folder = match self.context {
                 TeamsContext::Work => WEBVIEW_FOLDER,
@@ -281,21 +287,28 @@ impl AccountSession {
             self.task_dialog_host = Some(transport.clone());
             return transport;
         };
-        Arc::new(session::CdpTransport::new(endpoint))
+        Arc::new(session::CdpTransport::new(endpoint).for_user(self.cached_user()))
     }
 
     #[cfg(not(windows))]
     fn transport(&self, arguments: &Arguments) -> Arc<dyn session::Transport> {
+        if arguments.chrome_approval {
+            return approval_transport(arguments, self.cached_user());
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(browser) = &self.browser {
             return browser.start(self.store.clone());
         }
-        Arc::new(session::CdpTransport::new(
-            arguments
-                .endpoint
-                .as_deref()
-                .unwrap_or(session::DEFAULT_ENDPOINT),
-        ))
+        let endpoint = arguments.endpoint.as_deref();
+        let transport = session::CdpTransport::new(endpoint.unwrap_or(session::DEFAULT_ENDPOINT));
+        Arc::new(transport.for_user(self.cached_user()))
+    }
+
+    /// Whose chats the cache holds. A browser the app does not manage can be signed in as
+    /// somebody else, whose chats must not end up in it.
+    fn cached_user(&self) -> session::ExpectedUser {
+        let store = self.store.clone();
+        Arc::new(move || teams_core::cached_user_id(&store))
     }
 
     /// Unregisters the session's presence endpoint when the app quits.
@@ -461,14 +474,20 @@ pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-pub(crate) fn open_store(path: &Path) -> Store {
+fn open_store(path: &Path) -> Store {
+    open_store_after_restart(path).expect("cache database")
+}
+
+/// The process before a restart may still hold the cache a moment longer, hence the retries. They
+/// do not help when the file itself is broken or from a newer version.
+pub(crate) fn open_store_after_restart(path: &Path) -> store::Result<Store> {
     for _ in 1..STORE_OPEN_ATTEMPTS {
         match Store::open(path) {
-            Ok(store) => return store,
-            Err(_) => std::thread::sleep(STORE_OPEN_INTERVAL),
+            Err(error) if !error.is_permanent() => std::thread::sleep(STORE_OPEN_INTERVAL),
+            opened => return opened,
         }
     }
-    Store::open(path).expect("cache database")
+    Store::open(path)
 }
 
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
@@ -489,6 +508,14 @@ fn drop_work_profile(account: &Account) {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
         state::account_context::mark_os_sso_profile_dropped(account);
     }
+}
+
+fn approval_transport(
+    arguments: &Arguments,
+    user: session::ExpectedUser,
+) -> Arc<dyn session::Transport> {
+    let user_data = arguments.chrome_user_data.clone();
+    Arc::new(session::ApprovalTransport::new(user_data).for_user(user))
 }
 
 #[cfg(test)]

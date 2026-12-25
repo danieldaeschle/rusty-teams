@@ -5,6 +5,9 @@ const SENDER_MRI_FIELD: &str =
     "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String";
 const THREAD_TYPE_FIELD: &str =
     "Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String";
+const FILE_DATA_FIELD: &str = "Extension_SkypeSpaces_ConversationPost_Extension_FileData_String";
+const IMAGE_SOURCE_FIELD: &str = "Extension_SkypeSpaces_ConversationPost_Extension_ImageSrc_String";
+const IMAGE_TYPES: [&str; 7] = ["tiff", "jpg", "gif", "tif", "jpeg", "png", "tga"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageFilter {
@@ -16,6 +19,8 @@ pub enum MessageFilter {
     },
     MentionsMe,
     HasAttachment,
+    /// Pasted into the message or attached.
+    HasImage,
     FromSender {
         mri: String,
     },
@@ -25,17 +30,27 @@ pub enum MessageFilter {
         from: DateTime<Utc>,
         before: DateTime<Utc>,
     },
+    /// Teams asks for this with a header, not in the query text.
+    WithoutApps,
 }
 
 impl MessageFilter {
-    fn kql(&self, user_id: &str) -> String {
-        match self {
+    fn kql(&self, user_id: &str) -> Option<String> {
+        let clause = match self {
+            MessageFilter::WithoutApps => return None,
             MessageFilter::InChat { thread_id } => {
                 format!("clientthreadid:{thread_id} AND NOT ({THREAD_TYPE_FIELD}:(topic OR space))")
             }
             MessageFilter::InChannel { thread_id } => format!("clientthreadid:{thread_id}"),
             MessageFilter::MentionsMe => format!("mentions:{}", user_id.replace('-', "")),
             MessageFilter::HasAttachment => "hasattachment:yes".to_owned(),
+            MessageFilter::HasImage => {
+                let attached = IMAGE_TYPES.map(|kind| format!("{FILE_DATA_FIELD}:{kind}"));
+                format!(
+                    "({} OR {IMAGE_SOURCE_FIELD}:https*im*)",
+                    attached.join(" OR ")
+                )
+            }
             MessageFilter::FromSender { mri } => format!("({SENDER_MRI_FIELD}:{mri})"),
             MessageFilter::ChatsOnly => format!("NOT ({THREAD_TYPE_FIELD}:(topic OR space))"),
             MessageFilter::ChannelsOnly => format!("({THREAD_TYPE_FIELD}:(topic OR space))"),
@@ -43,13 +58,14 @@ impl MessageFilter {
                 let time = |time: &DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
                 format!("sent >= {} AND sent < {}", time(from), time(before))
             }
-        }
+        };
+        Some(clause)
     }
 }
 
 pub fn message_query_string(text: &str, filters: &[MessageFilter], user_id: &str) -> String {
     let mut clauses = vec![NOT_SOFT_DELETED.to_owned()];
-    clauses.extend(filters.iter().map(|filter| filter.kql(user_id)));
+    clauses.extend(filters.iter().filter_map(|filter| filter.kql(user_id)));
     let text = text.trim();
     if !text.is_empty() {
         clauses.push(text.to_owned());

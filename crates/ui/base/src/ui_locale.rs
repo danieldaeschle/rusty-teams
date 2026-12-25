@@ -16,6 +16,14 @@ pub enum LocalePreference {
     Fixed(&'static str),
 }
 
+/// Set again on every language change, so views and state can observe it.
+#[derive(Default)]
+pub struct ActiveLocale {
+    pub preference: LocalePreference,
+}
+
+impl gpui_kit::Global for ActiveLocale {}
+
 impl LocalePreference {
     pub fn key(self) -> &'static str {
         match self {
@@ -224,6 +232,24 @@ pub fn tr_with(key: &str, args: &[(&str, &str)]) -> String {
     rust_i18n::replace_patterns(&tr(key), &patterns, &values)
 }
 
+/// [`tr`] for a text that names a shortcut with Ctrl, which is on Cmd on a Mac.
+pub fn tr_shortcut(key: &str) -> String {
+    platform_keys(&tr(key))
+}
+
+/// A text with the names of the keys that this computer has.
+pub fn platform_keys(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        with_mac_keys(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn with_mac_keys(text: &str) -> String {
+    text.replace("Ctrl", "Cmd").replace("Strg", "Cmd")
+}
+
 /// Separator between an i18n key and a detail payload in `CallUpdate::Notice`.
 pub const NOTICE_DETAIL_SEP: char = '\u{1f}';
 
@@ -390,6 +416,39 @@ mod tests {
         names
     }
 
+    /// The texts that `tr_shortcut` and `platform_keys` change.
+    #[test]
+    fn a_mac_reads_cmd_in_every_language() {
+        const KEYS: [&str; 11] = [
+            "sidebar.new_chat_shortcut",
+            "sidebar.filter.show_shortcut",
+            "composer.format.bold",
+            "composer.format.italic",
+            "composer.format.underline",
+            "composer.format.link",
+            "image_viewer.zoom_in",
+            "image_viewer.zoom_out",
+            "image_viewer.copy_image",
+            "image_viewer.save_as",
+            "settings.account.enter_new_line",
+        ];
+        let catalogs = catalogs();
+        for key in KEYS {
+            assert!(catalogs["en"].contains_key(key), "{key}");
+            for (code, text) in catalogs
+                .iter()
+                .filter_map(|(code, c)| Some((code, c.get(key)?)))
+            {
+                let shown = with_mac_keys(text);
+                assert!(shown.contains("Cmd"), "{code}: {shown}");
+                assert!(
+                    !shown.contains("Ctrl") && !shown.contains("Strg"),
+                    "{code}: {shown}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn calendar_strings_exist_in_english_and_german() {
         const PREFIXES: [&str; 5] = [
@@ -462,7 +521,7 @@ mod tests {
 
     fn literal_tr_keys(source: &str) -> Vec<String> {
         let mut keys = Vec::new();
-        for call in ["tr(", "tr_with(", "tr_args("] {
+        for call in ["tr(", "tr_with(", "tr_args(", "tr_shortcut("] {
             for (start, _) in source.match_indices(call) {
                 let preceded_by_identifier = source[..start]
                     .chars()

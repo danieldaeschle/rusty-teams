@@ -284,6 +284,7 @@ fn caldav_draft(
     let addresses = |people: &[Attendee]| -> Vec<String> {
         people.iter().map(|person| person.address.clone()).collect()
     };
+    let (repeat, repeat_until) = event.repeat_in_utc();
     let mut attendees = addresses(&event.attendees);
     attendees.extend(addresses(&event.rooms));
     let mut draft = crate::caldav_sync::draft_from_meeting(
@@ -293,7 +294,7 @@ fn caldav_draft(
         join_url,
         &attendees,
         !outlook_written,
-        event.repeat,
+        repeat,
     );
     if let Some(uid) = shared_uid {
         draft.uid = uid.to_owned();
@@ -301,6 +302,7 @@ fn caldav_draft(
     draft.location = event.location_line();
     draft.transparent = event.show_as == ShowAs::Free;
     draft.all_day = event.options.all_day;
+    draft.repeat_until = repeat_until;
     draft.private = event.options.private;
     draft.reminder = event.options.reminder;
     if !outlook_written {
@@ -376,6 +378,42 @@ mod tests {
         assert_eq!(
             providers,
             [CalendarProvider::Outlook, CalendarProvider::Google]
+        );
+    }
+
+    /// Monday 1:00 in Tehran is still Sunday in UTC, the zone CalDAV gets the times in.
+    #[test]
+    fn a_caldav_series_repeats_on_the_utc_days() {
+        use chrono::{NaiveDate, TimeZone as _, Weekday};
+        let start = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 20, 21, 30, 0)
+            .unwrap();
+        let local_start = start.naive_utc() + chrono::Duration::minutes(210);
+        let event = NewEvent {
+            subject: "Sync".into(),
+            start,
+            end: start + chrono::Duration::hours(1),
+            local_start,
+            local_end: local_start + chrono::Duration::hours(1),
+            time_zone_name: None,
+            day_shift: 0,
+            attendees: Vec::new(),
+            optional_attendees: Vec::new(),
+            repeat: chatsvc::Repeat::weekly_on([Weekday::Mon, Weekday::Wed]),
+            details: String::new(),
+            show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
+            options: chatsvc::EventOptions {
+                repeat_until: NaiveDate::from_ymd_opt(2027, 1, 4),
+                ..Default::default()
+            },
+        };
+        let ics = chatsvc::build_vevent(&caldav_draft(&event, None, None, false), start);
+        // The last meeting is on January 3 at 21:30 UTC.
+        assert!(
+            ics.contains("RRULE:FREQ=WEEKLY;BYDAY=TU,SU;UNTIL=20270104T093000Z"),
+            "{ics}"
         );
     }
 

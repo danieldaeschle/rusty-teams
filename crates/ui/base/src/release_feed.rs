@@ -29,6 +29,7 @@ fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
     match (os, arch) {
         ("windows", "aarch64") => "-windows-arm64.exe",
         ("windows", _) => "-windows-amd64.exe",
+        ("linux", "aarch64") => "-linux-arm64",
         ("linux", _) => "-linux-amd64",
         _ => "-unsupported",
     }
@@ -40,7 +41,9 @@ const ASSET_SUFFIX: &str = "-windows-arm64.exe";
 const ASSET_SUFFIX: &str = "-windows-amd64.exe";
 #[cfg(windows)]
 const EXECUTABLE_MAGIC: &[u8] = b"MZ";
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const ASSET_SUFFIX: &str = "-linux-arm64";
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 const ASSET_SUFFIX: &str = "-linux-amd64";
 #[cfg(target_os = "linux")]
 const EXECUTABLE_MAGIC: &[u8] = b"\x7fELF";
@@ -153,6 +156,8 @@ pub fn is_prerelease_tag(tag: &str) -> bool {
 }
 
 const RELEASE_PAGE: &str = "https://github.com/danieldaeschle/rusty-teams/releases/tag/";
+const RELEASE_FEED_URL: &str = "https://github.com/danieldaeschle/rusty-teams/releases.atom";
+const RELEASE_DOWNLOADS: &str = "https://github.com/danieldaeschle/rusty-teams/releases/download/";
 
 /// The GitHub page for one tag. Installs that must not replace themselves open this.
 pub fn release_page_url(tag: &str) -> String {
@@ -673,6 +678,90 @@ async fn get(client: &HttpClient, url: &str) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+/// The releases from GitHub's API, or from its website when the API refuses: it allows 60
+/// requests per hour and IP address, which a company network uses up together. The website
+/// gives no notes, and files only for the newest release this app may update to.
+async fn releases(
+    client: &HttpClient,
+    running_tag: &str,
+    include_prereleases: bool,
+) -> Result<Vec<Release>, String> {
+    let refused = match get(client, RELEASES_URL).await {
+        Ok(body) => return serde_json::from_slice(&body).map_err(|error| error.to_string()),
+        Err(error) if error.starts_with("status 403") || error.starts_with("status 429") => error,
+        Err(error) => return Err(error),
+    };
+    let feed = get(client, RELEASE_FEED_URL).await.map_err(|_| refused)?;
+    let mut releases = releases_in_feed(&String::from_utf8_lossy(&feed));
+    let newest =
+        newest_release(running_tag, include_prereleases, &releases).map(|r| r.tag_name.clone());
+    if let Some(release) = releases
+        .iter_mut()
+        .find(|release| Some(&release.tag_name) == newest.as_ref())
+    {
+        release.assets = website_assets(client, &release.tag_name).await?;
+    }
+    Ok(releases)
+}
+
+fn releases_in_feed(feed: &str) -> Vec<Release> {
+    feed.split(&format!("href=\"{RELEASE_PAGE}"))
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|tag| parse_version(tag).is_some())
+        .map(|tag| Release {
+            tag_name: tag.to_owned(),
+            draft: false,
+            prerelease: is_prerelease_tag(tag),
+            assets: Vec::new(),
+            body: None,
+        })
+        .collect()
+}
+
+async fn website_assets(client: &HttpClient, tag: &str) -> Result<Vec<ReleaseAsset>, String> {
+    let address = |name: &str| format!("{RELEASE_DOWNLOADS}{tag}/{name}");
+    let sums = get(client, &address("SHA256SUMS")).await?;
+    let mut assets = Vec::new();
+    for line in String::from_utf8_lossy(&sums).lines() {
+        let Some((digest, name)) = line.split_once("  ") else {
+            continue;
+        };
+        let size = if name.ends_with(ASSET_SUFFIX) {
+            content_length(client, &address(name)).await?
+        } else {
+            0
+        };
+        assets.push(ReleaseAsset {
+            name: name.to_owned(),
+            browser_download_url: address(name),
+            size,
+            digest: Some(format!("{SHA256_PREFIX}{digest}")),
+        });
+    }
+    Ok(assets)
+}
+
+async fn content_length(client: &HttpClient, url: &str) -> Result<u64, String> {
+    let request = Request::head(url)
+        .follow_redirects(RedirectPolicy::FollowAll)
+        .header("Accept-Encoding", "identity")
+        .body(().into())
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .send(request)
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    if !response.status().is_success() {
+        return Err(format!("status {}", response.status()));
+    }
+    response
+        .headers()
+        .get("content-length")
+        .and_then(|length| length.to_str().ok()?.parse().ok())
+        .ok_or_else(|| "release asset has no size".to_owned())
+}
+
 /// Looks for a newer tag, without requiring an asset and without downloading.
 pub fn find_release(
     running_tag: &'static str,
@@ -681,8 +770,7 @@ pub fn find_release(
 ) -> Task<Result<Option<TaggedRelease>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> = serde_json::from_slice(&get(&client, RELEASES_URL).await?)
-            .map_err(|error| error.to_string())?;
+        let releases = releases(&client, running_tag, include_prereleases).await?;
         Ok(
             newest_release(running_tag, include_prereleases, &releases).map(|release| {
                 TaggedRelease {
@@ -703,8 +791,7 @@ pub fn find_update(
 ) -> Task<Result<Option<AvailableUpdate>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> = serde_json::from_slice(&get(&client, RELEASES_URL).await?)
-            .map_err(|error| error.to_string())?;
+        let releases = releases(&client, running_tag, include_prereleases).await?;
         Ok(newest_update(running_tag, include_prereleases, &releases)
             .map(|(release, asset)| AvailableUpdate::of(release, asset)))
     })
@@ -859,6 +946,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_api_falls_back_to_the_website() {
+        let name = format!("rusty-teams-9.1.0{ASSET_SUFFIX}");
+        let served = name.clone();
+        let client: HttpClient = FakeHttpClient::create(move |request| {
+            let url = request.uri().to_string();
+            let page = |tag: &str| format!("<link href=\"{RELEASE_PAGE}{tag}\"/>");
+            let answer = if url == RELEASES_URL {
+                Response::builder().status(403).body(AsyncBody::empty())
+            } else if url == RELEASE_FEED_URL {
+                let feed = [page("v9.2.0-nightly.1"), page("v9.1.0"), page("v0.1.0")].concat();
+                Response::builder().body(feed.into())
+            } else if url.ends_with("/v9.1.0/SHA256SUMS") {
+                Response::builder().body(format!("ab12  {served}\ncd34  {served}.sig\n").into())
+            } else {
+                assert_eq!(request.method().as_str(), "HEAD");
+                assert!(url.ends_with(&format!("/v9.1.0/{served}")), "{url}");
+                Response::builder()
+                    .header("Content-Length", "42")
+                    .body(AsyncBody::empty())
+            };
+            async move { Ok(answer?) }
+        });
+        let releases = releases(&client, "v1.0.0", false).await.unwrap();
+        let (release, asset) = newest_update("v1.0.0", false, &releases).unwrap();
+        assert_eq!(release.tag_name, "v9.1.0");
+        assert_eq!((asset.name.as_str(), asset.size), (name.as_str(), 42));
+        assert_eq!(asset.digest.as_deref(), Some("sha256:ab12"));
+        assert!(signature_asset(release, asset, ".sig").is_some());
+        let nightly = newest_release("v1.0.0", true, &releases).unwrap();
+        assert_eq!(nightly.tag_name, "v9.2.0-nightly.1");
+    }
+
+    #[tokio::test]
     async fn exhausted_retries_keep_the_partial_and_the_error_chain() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("teams.partial");
@@ -907,16 +1027,15 @@ mod tests {
     }
 
     #[test]
-    fn windows_arm_and_amd64_look_for_different_exes() {
-        assert_eq!(asset_suffix_for("windows", "aarch64"), "-windows-arm64.exe");
-        assert_eq!(asset_suffix_for("windows", "x86_64"), "-windows-amd64.exe");
-        assert!(
-            !"rusty-teams-0.5.0-windows-amd64.exe"
-                .ends_with(asset_suffix_for("windows", "aarch64"))
-        );
-        assert!(
-            "rusty-teams-0.5.0-windows-arm64.exe".ends_with(asset_suffix_for("windows", "aarch64"))
-        );
+    fn arm_and_amd64_look_for_different_files() {
+        for (os, arch, asset) in [
+            ("windows", "aarch64", "rusty-teams-0.5.0-windows-arm64.exe"),
+            ("windows", "x86_64", "rusty-teams-0.5.0-windows-amd64.exe"),
+            ("linux", "aarch64", "rusty-teams-0.5.0-linux-arm64"),
+            ("linux", "x86_64", "rusty-teams-0.5.0-linux-amd64"),
+        ] {
+            assert!(asset.ends_with(asset_suffix_for(os, arch)), "{asset}");
+        }
     }
 
     #[test]
@@ -1056,14 +1175,14 @@ mod tests {
         let mut release = release("v0.5.0", false);
         let binary = release.assets.remove(0);
         let tarball = ReleaseAsset {
-            name: "rusty-teams-0.5.0-linux-amd64.tar.gz".to_owned(),
+            name: format!("{}.tar.gz", binary.name),
             ..binary.clone()
         };
         release.assets = vec![tarball.clone()];
         assert!(newest_update("v0.4.0", false, std::slice::from_ref(&release)).is_none());
         release.assets = vec![tarball, binary];
         let (_, asset) = newest_update("v0.4.0", false, std::slice::from_ref(&release)).unwrap();
-        assert_eq!(asset.name, "rusty-teams-0.5.0-linux-amd64");
+        assert_eq!(asset.name, asset_name("v0.5.0"));
     }
 
     #[test]

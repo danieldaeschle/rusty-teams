@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
 use chrono::{DateTime, Duration, Utc};
 use graph::{DriveFolder, Graph, MESSAGE_PAGE_SIZE, Message};
-use store::{ImageFileCache, MessageImportance, MessageRecord, Sidebar, Store, SyncState};
+use store::{
+    ImageFileCache, MessageChanges, MessageImportance, MessageRecord, Sidebar, Store, SyncState,
+};
 use tokio::sync::{OnceCell, broadcast};
 
 use crate::chat_paging::ChatPaging;
@@ -36,6 +38,11 @@ const META_TENANT_ID: &str = "me_home_tenant_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_EMAIL: &str = "me_email";
 const META_UPN: &str = "me_upn";
+
+/// The user whose chats `store` holds; `None` before the first sync.
+pub fn cached_user_id(store: &Store) -> Option<String> {
+    store.meta(META_USER_ID).ok().flatten()
+}
 
 #[derive(Debug, Clone)]
 pub struct SyncConfig {
@@ -175,6 +182,10 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) departure_tries_lock: Mutex<()>,
     pub(crate) mark_all_channels_lock: tokio::sync::Mutex<()>,
     pub(crate) activity: Mutex<crate::activity_sync::ActivityState>,
+    /// The last feed fetch for a tag mention: when it started and what it found. Held while one
+    /// runs, so the lookups share it.
+    pub(crate) tag_mention_fetch:
+        tokio::sync::Mutex<Option<(tokio::time::Instant, Vec<chatsvc::MentionActivity>)>>,
     pub(crate) chat_paging: Mutex<ChatPaging>,
     pub(crate) locally_hidden_lock: Mutex<()>,
     pub(crate) bot_partners: Mutex<crate::bot_partners::BotPartners>,
@@ -245,6 +256,7 @@ impl<R: Remote> SyncEngine<R> {
             departure_tries_lock: Mutex::default(),
             mark_all_channels_lock: tokio::sync::Mutex::new(()),
             activity: Mutex::new(crate::activity_sync::ActivityState::default()),
+            tag_mention_fetch: tokio::sync::Mutex::new(None),
             folder_chat_paging: Mutex::new(chat_paging.clone()),
             chat_paging: Mutex::new(chat_paging),
             locally_hidden_lock: Mutex::new(()),
@@ -636,9 +648,9 @@ impl<R: Remote> SyncEngine<R> {
             self.meeting_activities(conversation_id, covered),
         );
         collected.extend(activities);
-        let delta = self.ingest_with(conversation_id, collected, false, true)?;
-        // Merge with committed paging progress under the same store transaction.
-        self.store.update_sync_state(conversation_id, |latest| {
+        // One write for both: a reader between them would see the new messages with the old
+        // paging state and miss a gap. The state merges with committed paging progress.
+        let update_state = |latest: &mut SyncState, _, _| {
             let overlaps_latest = latest.newest_seen.is_some_and(|latest_known| {
                 (previous.newest_seen.is_some() && reached_known)
                     || ends
@@ -656,7 +668,14 @@ impl<R: Remote> SyncEngine<R> {
                 latest.older_cursor = link;
                 latest.delta_link = None;
             }
-        })?;
+        };
+        let ((), changes) = self.store.upsert_messages_with_sync_state(
+            conversation_id,
+            &collected,
+            false,
+            update_state,
+        )?;
+        let delta = self.ingested(collected, changes, true)?;
         // The timeline can read the cached messages while link previews are still loading.
         self.announce(conversation_id, !delta.is_empty());
         Ok(delta)
@@ -910,7 +929,7 @@ impl<R: Remote> SyncEngine<R> {
     fn ingest_with(
         &self,
         conversation_id: &str,
-        mut records: Vec<MessageRecord>,
+        records: Vec<MessageRecord>,
         keep_newer: bool,
         fill_unknown: bool,
     ) -> Result<Delta> {
@@ -923,6 +942,16 @@ impl<R: Remote> SyncEngine<R> {
                 .all(|record| record.conversation_id == conversation_id)
         );
         let changes = self.store.upsert_message_changes(&records, keep_newer)?;
+        self.ingested(records, changes, fill_unknown)
+    }
+
+    /// What follows the write of `records`.
+    fn ingested(
+        &self,
+        mut records: Vec<MessageRecord>,
+        changes: MessageChanges,
+        fill_unknown: bool,
+    ) -> Result<Delta> {
         records.retain(|record| !changes.kept.contains(&record.message_id));
         self.update_chat_preview(&records, fill_unknown)?;
         Ok(Delta {

@@ -13,6 +13,8 @@ use crate::config::{
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
+const USER_AGENT_FILE: &str = "rusty-teams-sign-in-user-agent";
+pub const MAX_USER_AGENT_LEN: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInBrowser {
@@ -36,8 +38,104 @@ pub enum BrowserPathError {
     Unsupported,
 }
 
+/// Why a custom User-Agent string entered in Settings cannot be saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAgentError {
+    InvalidChars,
+    TooLong,
+}
+
 fn choice_path() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|dirs| dirs.data_dir().join(CHOICE_FILE))
+}
+
+fn user_agent_path() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|dirs| dirs.data_dir().join(USER_AGENT_FILE))
+}
+
+/// Trims a custom User-Agent string and validates that it contains only printable ASCII
+/// (`0x20..=0x7E`), making it safe for HTTP headers, CLI flags, and Firefox's `user.js`.
+/// An empty string clears the override (`Ok(None)`).
+pub fn validate_user_agent(raw: &str) -> Result<Option<String>, UserAgentError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if !trimmed.chars().all(|c| matches!(c, ' '..='~')) {
+        return Err(UserAgentError::InvalidChars);
+    }
+    if trimmed.len() > MAX_USER_AGENT_LEN {
+        return Err(UserAgentError::TooLong);
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+pub fn load_user_agent() -> Option<String> {
+    user_agent_path().and_then(|path| load_user_agent_from(&path))
+}
+
+fn load_user_agent_from(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let limit = (MAX_USER_AGENT_LEN as u64) * 4;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > limit {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    validate_user_agent(&text).ok().flatten()
+}
+
+pub fn save_user_agent(value: Option<&str>) -> std::io::Result<()> {
+    let path = user_agent_path().ok_or_else(|| std::io::Error::other("no data directory"))?;
+    save_user_agent_to(&path, value)
+}
+
+fn save_user_agent_to(path: &Path, value: Option<&str>) -> std::io::Result<()> {
+    let normalized = value
+        .map(validate_user_agent)
+        .transpose()
+        .map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                match error {
+                    UserAgentError::InvalidChars => {
+                        "user agent must contain only printable ASCII characters"
+                    }
+                    UserAgentError::TooLong => "user agent is too long",
+                },
+            )
+        })?
+        .flatten();
+    match normalized {
+        None => match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+        Some(agent) => {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            let temp_path = path.with_file_name(format!(
+                ".{}.tmp",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(USER_AGENT_FILE)
+            ));
+            if let Err(error) = std::fs::write(&temp_path, agent.as_bytes()) {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+            if let Err(error) = std::fs::rename(&temp_path, path) {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+            Ok(())
+        }
+    }
 }
 
 impl SignInBrowser {
@@ -614,6 +712,40 @@ mod tests {
     }
 
     #[test]
+    fn lists_brave_origin_on_macos_after_brave() {
+        let installed = [
+            "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ];
+        let found = installed_in(
+            Platform::Macos,
+            Some(Path::new("/Users/joe")),
+            &[],
+            &OsString::new(),
+            &|path| installed.iter().any(|known| path == Path::new(known)),
+        );
+        let names: Vec<(&str, Engine)> = found
+            .iter()
+            .map(|browser| (browser.name.as_str(), browser.engine))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Brave Browser", Engine::Chromium),
+                ("Brave Origin", Engine::Chromium)
+            ]
+        );
+        assert_eq!(found[1].path, PathBuf::from(installed[0]));
+        // A folder with no Info.plist, so only the executable name can tell the engine.
+        assert_eq!(
+            Engine::classify_executable(Path::new(
+                "/Volumes/External/Brave Origin.app/Contents/MacOS/Brave Origin"
+            )),
+            Some(Engine::Chromium)
+        );
+    }
+
+    #[test]
     fn lists_flatpak_browsers_chromium_first_and_matches_their_desktop_entry() {
         let root = Path::new("/usr/bin");
         let system = Path::new("/var/lib/flatpak/exports/bin");
@@ -848,6 +980,7 @@ mod tests {
             "com.google.Chrome",
             "org.chromium.Chromium",
             "com.brave.Browser",
+            "com.brave.Browser.origin",
             "com.microsoft.edgemac",
             "com.vivaldi.Vivaldi",
         ] {
@@ -909,5 +1042,68 @@ mod tests {
             SignInBrowser::parse("/Applications/Zen.app/Contents/MacOS/zen\n"),
             SignInBrowser::Program(PathBuf::from("/Applications/Zen.app/Contents/MacOS/zen"))
         );
+    }
+
+    #[test]
+    fn validates_custom_user_agents() {
+        assert_eq!(validate_user_agent(""), Ok(None));
+        assert_eq!(validate_user_agent("   \t\n  "), Ok(None));
+        assert_eq!(
+            validate_user_agent("  Mozilla/5.0 Custom/1.0  "),
+            Ok(Some("Mozilla/5.0 Custom/1.0".to_owned()))
+        );
+        for invalid in [
+            "Mozilla/5.0\nEvil: 1",
+            "Mozilla/5.0\r\nX-Test: 1",
+            "Mozilla/5.0\0Evil",
+            "Mozilla/5.0\x7fEvil",
+            "Mozilla/5.0\u{2028}Evil",
+            "Mozilla/5.0\u{202E}Evil",
+            "Mozilla/5.0 日本語",
+        ] {
+            assert_eq!(
+                validate_user_agent(invalid),
+                Err(UserAgentError::InvalidChars),
+                "{invalid:?}"
+            );
+        }
+        let exact = "a".repeat(MAX_USER_AGENT_LEN);
+        assert_eq!(validate_user_agent(&exact), Ok(Some(exact)));
+        let too_long = "a".repeat(MAX_USER_AGENT_LEN + 1);
+        assert_eq!(validate_user_agent(&too_long), Err(UserAgentError::TooLong));
+    }
+
+    #[test]
+    fn saves_loads_and_clears_custom_user_agent() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("nested").join(USER_AGENT_FILE);
+        assert_eq!(load_user_agent_from(&path), None);
+        save_user_agent_to(&path, Some("  Mozilla/5.0 Test/2.0  ")).unwrap();
+        assert_eq!(
+            load_user_agent_from(&path).as_deref(),
+            Some("Mozilla/5.0 Test/2.0")
+        );
+        assert!(save_user_agent_to(&path, Some("bad\nua")).is_err());
+        assert_eq!(
+            load_user_agent_from(&path).as_deref(),
+            Some("Mozilla/5.0 Test/2.0")
+        );
+        // A failed temp-file write leaves the previously saved value intact.
+        let temp_path = path.with_file_name(format!(".{USER_AGENT_FILE}.tmp"));
+        std::fs::create_dir(&temp_path).unwrap();
+        assert!(save_user_agent_to(&path, Some("Mozilla/5.0 Replaced/3.0")).is_err());
+        assert_eq!(
+            load_user_agent_from(&path).as_deref(),
+            Some("Mozilla/5.0 Test/2.0")
+        );
+        std::fs::remove_dir(&temp_path).unwrap();
+        save_user_agent_to(&path, Some("   ")).unwrap();
+        assert!(!path.exists());
+        assert_eq!(load_user_agent_from(&path), None);
+        // Clearing an already-absent file succeeds.
+        save_user_agent_to(&path, None).unwrap();
+        // Oversized persisted files are ignored without loading the whole file.
+        std::fs::write(&path, vec![b' '; MAX_USER_AGENT_LEN * 5]).unwrap();
+        assert_eq!(load_user_agent_from(&path), None);
     }
 }

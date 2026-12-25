@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use chatsvc::{ChannelEdit, ChannelPrivacy, ExistingChannel, Mailbox, NewChannel};
+use chatsvc::{
+    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, LeaveTeamOutcome, Mailbox,
+    NewChannel, TeamMemberChange, TeamMemberOutcome,
+};
 use chrono::{Duration, Utc};
 
 use crate::engine::SyncEngine;
@@ -12,6 +15,9 @@ pub const MAX_CHANNEL_NAME_LENGTH: usize = 50;
 pub const MAX_CHANNEL_DESCRIPTION_LENGTH: usize = 1024;
 const META_DELETED_CHANNELS: &str = "deleted_channels";
 const DELETED_CHANNEL_GRACE_MINUTES: i64 = 60;
+const META_LEFT_TEAMS: &str = "left_teams";
+/// Shorter than for a channel: somebody can add the user again.
+const LEFT_TEAM_GRACE_MINUTES: i64 = 10;
 
 /// Channel ids deleted here with their deletion time in ms; Graph and CSA keep listing them for minutes.
 pub(crate) fn parse_deleted_channels(text: &str) -> HashMap<String, i64> {
@@ -22,10 +28,13 @@ pub(crate) fn recent_deleted_channels(
     deleted: HashMap<String, i64>,
     now_ms: i64,
 ) -> HashMap<String, i64> {
-    let grace_ms = Duration::minutes(DELETED_CHANNEL_GRACE_MINUTES).num_milliseconds();
-    deleted
-        .into_iter()
-        .filter(|(_, deleted_at)| now_ms - deleted_at < grace_ms)
+    recent(deleted, DELETED_CHANNEL_GRACE_MINUTES, now_ms)
+}
+
+fn recent(gone: HashMap<String, i64>, grace_minutes: i64, now_ms: i64) -> HashMap<String, i64> {
+    let grace_ms = Duration::minutes(grace_minutes).num_milliseconds();
+    gone.into_iter()
+        .filter(|(_, gone_at)| now_ms - gone_at < grace_ms)
         .collect()
 }
 
@@ -128,6 +137,95 @@ impl<R: Remote> SyncEngine<R> {
         self.store.remove_channel(channel_id)?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    pub async fn leave_team(&self, team_id: &str) -> Result<LeaveTeamOutcome> {
+        let team_thread_id = self
+            .store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))?;
+        let my_user_id = self.my_user_id().await?;
+        let outcome = self
+            .folder_source()?
+            .leave_team(&team_thread_id, team_id, &my_user_id)
+            .await?;
+        if outcome == LeaveTeamOutcome::Left {
+            let mut left = self.left_team_ids();
+            left.insert(team_id.to_owned(), Utc::now().timestamp_millis());
+            let text = serde_json::to_string(&left).unwrap_or_default();
+            self.store.set_meta(META_LEFT_TEAMS, &text)?;
+            self.store.remove_team(team_id)?;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(outcome)
+    }
+
+    pub async fn change_team_member(
+        &self,
+        team_id: &str,
+        user_id: &str,
+        change: TeamMemberChange,
+    ) -> Result<TeamMemberOutcome> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .change_team_member(&team_thread_id, team_id, user_id, change)
+            .await
+    }
+
+    /// Returns how many of them Teams did not take.
+    pub async fn add_team_members(&self, team_id: &str, user_ids: &[String]) -> Result<usize> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .add_team_members(&team_thread_id, team_id, user_ids)
+            .await
+    }
+
+    pub async fn joinable_teams(&self, query: Option<&str>) -> Result<Vec<JoinableTeam>> {
+        self.folder_source()?.joinable_teams(query).await
+    }
+
+    pub async fn join_team(&self, group_id: &str) -> Result<()> {
+        self.folder_source()?.join_team(group_id).await?;
+        self.show_joined_team(Some(group_id)).await
+    }
+
+    /// The thread of the joined team, which is its General channel too. `None`: unknown code.
+    pub async fn join_team_by_code(&self, code: &str) -> Result<Option<String>> {
+        let Some(joined) = self.folder_source()?.join_team_by_code(code).await? else {
+            return Ok(None);
+        };
+        self.show_joined_team(joined.group_id.as_deref()).await?;
+        Ok(Some(joined.team_thread_id))
+    }
+
+    /// A team left a moment ago is hidden from the list, also after joining it again.
+    async fn show_joined_team(&self, group_id: Option<&str>) -> Result<()> {
+        let mut left = self.left_team_ids();
+        if group_id.is_some_and(|group_id| left.remove(group_id).is_some()) {
+            let text = serde_json::to_string(&left).unwrap_or_default();
+            self.store.set_meta(META_LEFT_TEAMS, &text)?;
+        }
+        if let Err(error) = self.refresh_sidebar_full().await {
+            log::warn!("join team: the list did not refresh: {error}");
+        }
+        Ok(())
+    }
+
+    fn team_thread(&self, team_id: &str) -> Result<String> {
+        self.store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))
+    }
+
+    /// Teams left here a moment ago, which the services still list.
+    pub(crate) fn left_team_ids(&self) -> HashMap<String, i64> {
+        let stored = self.store.meta(META_LEFT_TEAMS).ok().flatten();
+        let left = stored.map(|text| parse_deleted_channels(&text));
+        recent(
+            left.unwrap_or_default(),
+            LEFT_TEAM_GRACE_MINUTES,
+            Utc::now().timestamp_millis(),
+        )
     }
 
     pub(crate) fn deleted_channel_ids(&self) -> HashMap<String, i64> {

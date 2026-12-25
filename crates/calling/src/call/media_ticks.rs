@@ -36,6 +36,7 @@ pub(super) async fn on_stats(
         timeline.record("camera effects failed", "segmentation model did not load");
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
+    commands::retry_share_continue(s, options, live, control, timeline);
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
     if speaking != s.speaking_sources {
@@ -64,6 +65,9 @@ pub(super) async fn on_stats(
     }
     let snapshot = collect_stats(&s.current.peer, &s.layout_plan.screen_share_mids).await;
     s.ticks += 1;
+    if s.video.retry_failed(std::time::Instant::now()) {
+        send_receive_change(control, s.video.reselect(&s.roster));
+    }
     if s.layout == Layout::OneToOne
         && s.negotiator.path() == MediaPath::Direct
         && s.ticks >= s.follow_streams_from_tick
@@ -173,6 +177,24 @@ pub(super) async fn on_stats(
                 crate::host_load::thermal_state(),
             ),
         );
+    }
+    if s.ticks
+        .is_multiple_of(TICKS_PER_SECOND * VIDEO_RECEIVE_LOG_SECONDS)
+    {
+        let router = s.video.router();
+        if let Some(line) = s
+            .video_receive_log
+            .missing(&router.used_mids(), &snapshot.video_decodes)
+        {
+            timeline.record("video missing", line);
+        }
+        if let Some(line) = s.video_receive_log.line(
+            &snapshot.video_decodes,
+            f64::from(VIDEO_RECEIVE_LOG_SECONDS),
+            |mid| router.key_for(mid).map(|key| router.width_for(&key)),
+        ) {
+            timeline.record("video receive", line);
+        }
     }
     if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS) {
         control.send(CallUpdate::Sample(StatsSample {
@@ -379,7 +401,7 @@ pub(super) fn refresh_devices(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
     notification: Option<&[String]>,
 ) -> bool {
@@ -459,11 +481,13 @@ pub(super) fn refresh_devices(
     if ((resuming || input_changed) && s.software_audio.is_some())
         || (resuming && wanted.is_some() && !s.mic.pending())
     {
+        let on_hold = s.direct_hold(control);
         sync_software_audio(
             &s.factory,
             options,
             &s.input,
             resuming || s.muted || s.local_hold,
+            on_hold,
             s.remote_audio.clone(),
             &s.current.peer,
             &s.track,
@@ -671,8 +695,8 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
-            (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
-                .then_some(CancellableOffer::MeetingHold(control)),
+            matches!(resend.change, Change::Hold { .. } | Change::Resume)
+                .then(|| hold_offer(s.is_meeting, control)),
         )
         .await
         {

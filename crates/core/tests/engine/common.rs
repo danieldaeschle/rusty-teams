@@ -82,7 +82,7 @@ pub(crate) fn translated(messages: &[chatsvc::TranslateRequest]) -> Vec<chatsvc:
         })
         .collect()
 }
-pub(crate) type ScheduledCall = (String, String, DateTime<Utc>, String);
+pub(crate) type ScheduledCall = (String, String, serde_json::Value, DateTime<Utc>, String);
 /// A chat picture as sent: chat id, JPEG.
 pub(crate) type SentPicture = (String, Vec<u8>);
 #[derive(Default)]
@@ -90,6 +90,7 @@ pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
     pub(crate) fetchable_chats: Mutex<Vec<Chat>>,
     pub(crate) single_chat_calls: Mutex<usize>,
+    pub(crate) copy_blocked: Mutex<bool>,
     /// Lookup status to answer for a chat id before the fetchable list, such as a generic 403.
     pub(crate) chat_failures: Mutex<HashMap<String, u16>>,
     /// When set, an older chat-list page waits until this is notified.
@@ -161,7 +162,13 @@ pub(crate) struct Fake {
     pub(crate) user_app_calls: Mutex<usize>,
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
+    pub(crate) app_bar_pinned: Mutex<Vec<chatsvc::PinnedApp>>,
+    pub(crate) app_bar_pinned_fail: Mutex<bool>,
+    pub(crate) app_bar_pinned_strict_fail: Mutex<bool>,
+    pub(crate) saved_app_bar_pinned: Mutex<Vec<Vec<chatsvc::PinnedApp>>>,
+    pub(crate) save_app_bar_pinned_fail: Mutex<bool>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
+    pub(crate) bot_profiles_fail: Mutex<bool>,
     pub(crate) apps_fail: Mutex<bool>,
     pub(crate) apps_delay: Mutex<std::time::Duration>,
     /// Only this chat answers with `apps_delay`; `None` delays every chat.
@@ -175,6 +182,8 @@ pub(crate) struct Fake {
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
+    /// Conversations too old for the first page of the states.
+    pub(crate) old_states: Mutex<Vec<String>>,
     pub(crate) notes_placeholder: Mutex<bool>,
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
@@ -194,6 +203,7 @@ pub(crate) struct Fake {
     pub(crate) window_answer: Mutex<Option<chatsvc::MessageWindow>>,
     pub(crate) window_requests: Mutex<Vec<(String, chatsvc::WindowDirection)>>,
     pub(crate) search_identities: Mutex<Vec<substrate_search::SearchIdentity>>,
+    pub(crate) suggested_people: Mutex<Vec<substrate_search::SearchPerson>>,
     pub(crate) omit_member_email: Mutex<bool>,
     pub(crate) delete_status: Mutex<Option<u16>>,
     pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
@@ -214,6 +224,7 @@ pub(crate) struct Fake {
     pub(crate) pause_activity_feed:
         Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     pub(crate) pause_chats_at: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_channels: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -296,7 +307,26 @@ impl chatsvc::messages::MessageTransport for &Handle {
     }
 }
 
+pub(crate) fn drive_folder(id: &str, drive_id: &str, name: &str) -> graph::DriveEntry {
+    serde_json::from_value(json!({
+        "id": id, "name": name, "webUrl": format!("https://contoso.sharepoint.com/{id}"),
+        "parentReference": {"driveId": drive_id}, "folder": {"childCount": 3},
+    }))
+    .unwrap()
+}
+
 impl Remote for Handle {
+    async fn list_children(&self, folder: &graph::DriveFolder) -> Result<Vec<graph::DriveEntry>> {
+        Ok(vec![drive_folder("own", &folder.drive_id, "Homework")])
+    }
+
+    async fn drive_entry_by_url(&self, web_url: &str) -> Result<graph::DriveEntry> {
+        if web_url.ends_with("/Gone") {
+            return Err(Error::Unsupported("a folder that is gone"));
+        }
+        Ok(drive_folder("linked", "drive-2", "root"))
+    }
+
     async fn server_suggestions(
         &self,
         identity: &substrate_search::SearchIdentity,
@@ -308,7 +338,10 @@ impl Remote for Handle {
             .unwrap()
             .push(identity.clone());
         self.record(format!("server_suggestions:{text}"));
-        Ok(substrate_search::Suggestions::default())
+        Ok(substrate_search::Suggestions {
+            people: self.suggested_people.lock().unwrap().clone(),
+            ..Default::default()
+        })
     }
 
     async fn me(&self) -> Result<User> {
@@ -336,6 +369,10 @@ impl Remote for Handle {
         let offset = parts.next().unwrap().parse().unwrap();
         let top = parts.next().unwrap().parse().unwrap();
         Ok(self.chats_from(offset, top))
+    }
+
+    async fn chat_copy_blocked(&self, _: &str) -> Result<bool> {
+        Ok(*self.copy_blocked.lock().unwrap())
     }
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
@@ -423,6 +460,11 @@ impl Remote for Handle {
     }
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
+        let gate = self.pause_channels.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         let failing = self.failing_team.lock().unwrap().clone();
         Ok(team_ids
             .iter()
@@ -910,6 +952,13 @@ impl Remote for Handle {
         Ok(states)
     }
 
+    async fn recent_chat_states(&self) -> Result<Vec<chatsvc::ConversationState>> {
+        let mut states = self.chat_states().await?;
+        let old = self.old_states.lock().unwrap().clone();
+        states.retain(|state| !old.contains(&state.id));
+        Ok(states)
+    }
+
     async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
         self.record(format!("mute {chat_id} {muted}"));
         Ok(())
@@ -1362,6 +1411,10 @@ impl Remote for Handle {
         Ok(self.apps.lock().unwrap().clone())
     }
 
+    async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
+        Ok(self.apps.lock().unwrap().clone())
+    }
+
     async fn user_apps(&self) -> Result<Vec<chatsvc::ChatApp>> {
         *self.user_app_calls.lock().unwrap() += 1;
         let delay = *self.user_apps_delay.lock().unwrap();
@@ -1372,7 +1425,41 @@ impl Remote for Handle {
         Ok(self.user_apps.lock().unwrap().clone())
     }
 
+    async fn app_bar_pinned(&self) -> Result<Vec<chatsvc::PinnedApp>> {
+        if *self.app_bar_pinned_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("app bar pinned apps"));
+        }
+        Ok(self.app_bar_pinned.lock().unwrap().clone())
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<chatsvc::PinnedApp>> {
+        if *self.app_bar_pinned_strict_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("incomplete pinned apps"));
+        }
+        self.app_bar_pinned().await
+    }
+
+    async fn save_app_bar_pinned(&self, apps: &[chatsvc::PinnedApp]) -> Result<()> {
+        if *self.save_app_bar_pinned_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("save app bar pinned apps"));
+        }
+        self.saved_app_bar_pinned
+            .lock()
+            .unwrap()
+            .push(apps.to_vec());
+        *self.app_bar_pinned.lock().unwrap() = apps.to_vec();
+        Ok(())
+    }
+
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {
+        if *self.bot_profiles_fail.lock().unwrap() {
+            return Err(chatsvc::Error::Session(session::Error::api(
+                503,
+                "bot_profiles",
+                serde_json::Value::Null,
+            ))
+            .into());
+        }
         Ok(self.bot_profiles.lock().unwrap().clone())
     }
 
@@ -1380,12 +1467,14 @@ impl Remote for Handle {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<chatsvc::ScheduledDraft> {
         self.scheduled.lock().unwrap().push((
             inner_thread_id.to_owned(),
             html.to_owned(),
+            properties.clone(),
             send_at,
             display_name.to_owned(),
         ));
@@ -1398,6 +1487,7 @@ impl Remote for Handle {
             inner_thread_id: inner_thread_id.to_owned(),
             send_at,
             html: html.to_owned(),
+            properties: properties.clone(),
             delivery_state: None,
         })
     }

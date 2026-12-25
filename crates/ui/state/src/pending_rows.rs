@@ -39,6 +39,7 @@ pub fn pending_row(
         time: app_base::format::clock_label(&created_at.with_timezone(&Local)),
         day_header: None,
         blocks: pending_blocks(outgoing),
+        mentions_me: false,
         jumbo: (outgoing.reply.is_none()
             && outgoing.images.is_empty()
             && outgoing.files.is_empty())

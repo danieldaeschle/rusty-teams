@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::time::{Duration, Instant};
 
 use app_desktop::notify::wake::Waker;
@@ -175,11 +176,20 @@ impl AgentToast {
     }
 }
 
+/// A reply to a channel post goes to the thread of that post, so its card must keep showing it.
+#[derive(Debug, Clone, Default)]
+pub struct Answering {
+    /// Newer posts came meanwhile, on a card of their own or without one.
+    pub newer_posts: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastModel {
     pub id: u64,
     pub conversation_id: String,
     pub message_id: String,
+    /// When the message shown was sent. `None` for a toast that shows no message.
+    pub message_at: Option<DateTime<Utc>>,
     pub kind: ChatKind,
     pub chat_title: String,
     pub sender_id: Option<String>,
@@ -190,6 +200,8 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
+    /// Set from opening the reply field of a channel post until it is closed.
+    pub answering: Option<Answering>,
     pub hovered: bool,
     pub time: String,
     pub queued: bool,
@@ -197,6 +209,8 @@ pub struct ToastModel {
     pub fade: Fade,
     pub agent: Option<AgentToast>,
     pub status_change: bool,
+    /// A local message reminder that came due: no reply, never bundled with new messages.
+    pub reminder: bool,
     pub urgent: bool,
     /// Set for a message of an org the window does not show; clicking switches to that org.
     pub org: Option<app_base::orgs::Org>,
@@ -214,6 +228,21 @@ impl ToastModel {
         self.reply != ReplyState::Closed
     }
 
+    pub fn open_reply(&mut self, now: Instant) {
+        self.reply = ReplyState::Open;
+        self.timer.pause(now);
+        if matches!(self.kind, ChatKind::Channel { .. }) {
+            self.answering.get_or_insert_default();
+        }
+    }
+
+    pub fn close_reply(&mut self) {
+        self.reply = ReplyState::Closed;
+        self.reply_text.clear();
+        self.answering = None;
+        self.hovered = false;
+    }
+
     pub fn opacity(&self, now: Instant) -> f32 {
         self.fade.value(now)
     }
@@ -225,7 +254,9 @@ impl ToastModel {
     pub fn takes_new_messages(&self) -> bool {
         self.agent.is_none()
             && !self.status_change
+            && !self.reminder
             && !self.watched()
+            && self.answering.is_none()
             && !self.dismissed
             && !self.is_leaving()
     }
@@ -268,18 +299,35 @@ impl ToastStack {
         }
     }
 
+    pub fn note_newer_post(&mut self, conversation_id: &str) {
+        self.toasts
+            .iter_mut()
+            .filter(|toast| toast.conversation_id == conversation_id)
+            .filter_map(|toast| toast.answering.as_mut())
+            .for_each(|answering| answering.newer_posts = true);
+    }
+
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
-        if let Some(existing) = self.toasts.iter_mut().find(|toast| {
+        self.note_newer_post(&incoming.conversation_id);
+        // The newest card: an older one of the same channel may have been kept for a reply.
+        if let Some(existing) = self.toasts.iter_mut().rfind(|toast| {
             toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
         }) {
             let became_mention = incoming.mentions_me && !existing.mentions_me;
             existing.count += 1;
             existing.mentions_me |= incoming.mentions_me;
-            existing.message_id = incoming.message_id.clone();
-            existing.sender_id = incoming.sender_id.clone();
-            existing.sender_name = incoming.sender_name.clone();
-            existing.preview = incoming.preview.clone();
-            existing.urgent = incoming.is_urgent();
+            // A tag mention is shown late: it counts, but does not replace a newer message.
+            if existing
+                .message_at
+                .is_none_or(|shown| shown <= incoming.created_at)
+            {
+                existing.message_id = incoming.message_id.clone();
+                existing.message_at = Some(incoming.created_at);
+                existing.sender_id = incoming.sender_id.clone();
+                existing.sender_name = incoming.sender_name.clone();
+                existing.preview = incoming.preview.clone();
+                existing.urgent = incoming.is_urgent();
+            }
             let mention = existing.mentions_me;
             existing.timer.restart(now, mention);
             return PushOutcome {
@@ -294,6 +342,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: incoming.conversation_id.clone(),
             message_id: incoming.message_id.clone(),
+            message_at: Some(incoming.created_at),
             kind: incoming.kind.clone(),
             chat_title: incoming.chat_title.clone(),
             sender_id: incoming.sender_id.clone(),
@@ -304,6 +353,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, incoming.mentions_me),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -311,6 +361,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent: incoming.is_urgent(),
             org: None,
             source: None,
@@ -335,6 +386,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: conversation_id.to_owned(),
             message_id: message_id.to_owned(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: String::new(),
             sender_id: None,
@@ -345,6 +397,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, true),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -352,6 +405,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: Some(agent),
             status_change: false,
+            reminder: false,
             urgent: false,
             org: None,
             source: None,
@@ -373,6 +427,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: conversation_id.to_owned(),
             message_id: String::new(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: name.to_owned(),
             sender_id: Some(user_id.to_owned()),
@@ -383,6 +438,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -390,6 +446,42 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: true,
+            reminder: false,
+            urgent: false,
+            org: None,
+            source: None,
+        });
+        self.next_id
+    }
+
+    /// A message whose local reminder came due, shown like the message it points at.
+    pub fn push_reminder(&mut self, incoming: &Incoming, now: Instant) -> u64 {
+        self.next_id += 1;
+        let queued = self.toasts.len() >= MAX_VISIBLE;
+        self.add(ToastModel {
+            answering: None,
+            message_at: None,
+            id: self.next_id,
+            conversation_id: incoming.conversation_id.clone(),
+            message_id: incoming.message_id.clone(),
+            kind: incoming.kind.clone(),
+            chat_title: incoming.chat_title.clone(),
+            sender_id: incoming.sender_id.clone(),
+            sender_name: incoming.sender_name.clone(),
+            preview: incoming.preview.clone(),
+            mentions_me: false,
+            count: 1,
+            timer: ToastTimer::new(now, true),
+            reply: ReplyState::Closed,
+            reply_text: String::new(),
+            hovered: false,
+            time: String::new(),
+            queued,
+            dismissed: false,
+            fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
+            agent: None,
+            status_change: false,
+            reminder: true,
             urgent: false,
             org: None,
             source: None,
@@ -409,6 +501,7 @@ impl ToastStack {
             id: self.next_id,
             conversation_id: message.conversation_id.clone(),
             message_id: message.message_id.clone(),
+            message_at: None,
             kind: if message.direct {
                 ChatKind::Direct
             } else {
@@ -423,6 +516,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -430,6 +524,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent: false,
             org: Some(message.org.clone()),
             source: None,
@@ -576,6 +671,21 @@ mod tests {
             created_at: chrono::Utc::now(),
             importance: Default::default(),
         }
+    }
+
+    #[test]
+    fn an_older_message_that_comes_late_counts_but_keeps_the_newer_one_shown() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let mut newer = incoming("channel", true);
+        newer.message_id = "newer".into();
+        let mut older = incoming("channel", false);
+        older.message_id = "older".into();
+        older.created_at = newer.created_at - chrono::TimeDelta::seconds(2);
+        let id = stack.push(&newer, now).id;
+        assert!(stack.push(&older, now).bundled);
+        let toast = stack.get_mut(id).unwrap();
+        assert_eq!((toast.message_id.as_str(), toast.count), ("newer", 2));
     }
 
     #[test]
@@ -794,6 +904,46 @@ mod tests {
         assert!(stack.expired(now + Duration::from_secs(60)).is_empty());
     }
 
+    fn channel_post(message_id: &str) -> Incoming {
+        Incoming {
+            message_id: message_id.into(),
+            kind: ChatKind::Channel {
+                team: "Team".into(),
+                channel: "General".into(),
+            },
+            ..incoming("channel", false)
+        }
+    }
+
+    #[test]
+    fn a_new_channel_post_does_not_replace_the_one_being_answered() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let answered = stack.push(&channel_post("first"), now).id;
+        stack.get_mut(answered).unwrap().open_reply(now);
+        let newer = stack.push(&channel_post("second"), now);
+        assert!(!newer.bundled);
+        assert_eq!(stack.push(&channel_post("third"), now).id, newer.id);
+        let toast = stack.get(answered).unwrap();
+        assert_eq!((toast.message_id.as_str(), toast.count), ("first", 1));
+
+        stack.get_mut(answered).unwrap().close_reply();
+        assert_eq!(stack.push(&channel_post("fourth"), now).id, newer.id);
+        assert_eq!(stack.get(newer.id).unwrap().message_id, "fourth");
+    }
+
+    #[test]
+    fn a_chat_being_answered_still_shows_its_newest_message() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let id = stack.push(&incoming("a", false), now).id;
+        stack.get_mut(id).unwrap().open_reply(now);
+        let mut newer = incoming("a", false);
+        newer.message_id = "newer".into();
+        assert!(stack.push(&newer, now).bundled);
+        assert_eq!(stack.get(id).unwrap().message_id, "newer");
+    }
+
     #[test]
     fn remove_conversation_returns_ids() {
         let mut stack = ToastStack::default();
@@ -802,6 +952,18 @@ mod tests {
         stack.push(&incoming("b", false), now);
         assert_eq!(stack.remove_conversation("a"), vec![id]);
         assert_eq!(stack.visible().len(), 1);
+    }
+
+    #[test]
+    fn a_reminder_stands_alone_and_new_messages_get_their_own_toast() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let reminder = stack.push_reminder(&incoming("a", false), now);
+        let message = stack.push(&incoming("a", false), now);
+        assert!(!message.bundled);
+        assert_ne!(message.id, reminder);
+        let shown = stack.get(reminder).unwrap();
+        assert!(shown.reminder && shown.count == 1);
     }
 
     fn agent_toast() -> AgentToast {

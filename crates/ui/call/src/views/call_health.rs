@@ -4,8 +4,8 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
+use super::call_banner::{banner_text, call_banner};
 use super::call_organizer::pill;
-use super::call_view::BANNER_HEIGHT;
 use super::camera_menu::MENU_WIDTH;
 use super::widgets::symbol;
 use crate::app_state::AppState;
@@ -19,7 +19,9 @@ const BAR_GAP: f32 = 2.;
 const INACTIVE_BAR: f32 = 0.3;
 const INDICATOR_HEIGHT: f32 = 28.;
 const POPOVER_PADDING: f32 = 12.;
-const BANNER_TEXT: f32 = 13.;
+pub const HEALTH_BANNER_TAG: &str = "shell/islands/main/call-health-banner";
+pub const HEALTH_ACTION_TAG: &str = "shell/islands/main/call-health-banner/action";
+pub const HEALTH_CLOSE_TAG: &str = "shell/islands/main/call-health-banner/close";
 
 fn dark_text() -> Hsla {
     hsla(0., 0., 0.08, 1.)
@@ -63,7 +65,7 @@ fn signal_bars(level: NetworkLevel) -> Div {
 
 fn section_title(title: String) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(title)
@@ -73,7 +75,7 @@ fn row(label: impl Into<SharedString>, value: String) -> Div {
     h_flex()
         .w_full()
         .justify_between()
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .child(div().text_color(theme::text_muted()).child(label.into()))
         .child(value)
 }
@@ -148,13 +150,13 @@ fn health_popover(model: &CallModel) -> Div {
                 .child(section_title(tr("calls.health.encryption")))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr("calls.health.secured")),
                 )
                 .children(transport.map(|line| {
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(line)
                 })),
@@ -209,44 +211,46 @@ pub fn health_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEle
     };
     let (action_app, close_app) = (app.clone(), app.clone());
     Some(
-        h_flex()
-            .id("call-health-banner")
-            .debug_selector(|| "shell/islands/main/call-health-banner".into())
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::amber())
-            .text_color(dark_text())
-            .text_size(px(BANNER_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(text)
+        call_banner("call-health-banner", theme::amber(), dark_text())
+            .debug_selector(|| HEALTH_BANNER_TAG.into())
+            .child(banner_text(text))
             .child(
-                pill("call-health-action", action_label, true).on_click(move |_, _, cx| {
-                    action_app.update(cx, |state, cx| match banner {
-                        HealthBanner::Network => state.set_call_incoming_video(false, cx),
-                        HealthBanner::Cpu => state.turn_off_call_effects(cx),
-                    })
-                }),
-            )
-            .child(
-                div()
-                    .id("call-health-close")
-                    .size(px(24.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .hover(|button| button.bg(dark_text().opacity(0.12)))
-                    .child(symbol("close", 16., dark_text()))
-                    .on_click(move |_, _, cx| {
-                        close_app.update(cx, |state, cx| state.close_call_health_banner(banner, cx))
-                    }),
+                h_flex()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .child(
+                        pill("call-health-action", action_label, true)
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .debug_selector(|| HEALTH_ACTION_TAG.into())
+                            .on_click(move |_, _, cx| {
+                                action_app.update(cx, |state, cx| match banner {
+                                    HealthBanner::Network => {
+                                        state.set_call_incoming_video(false, cx)
+                                    }
+                                    HealthBanner::Cpu => state.turn_off_call_effects(cx),
+                                })
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("call-health-close")
+                            .debug_selector(|| HEALTH_CLOSE_TAG.into())
+                            .size(px(24.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|button| button.bg(dark_text().opacity(0.12)))
+                            .child(symbol("close", 16., dark_text()))
+                            .on_click(move |_, _, cx| {
+                                close_app.update(cx, |state, cx| {
+                                    state.close_call_health_banner(banner, cx)
+                                })
+                            }),
+                    ),
             )
             .into_any_element(),
     )

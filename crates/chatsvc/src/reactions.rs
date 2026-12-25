@@ -76,6 +76,15 @@ pub fn reaction_key(glyph: &str) -> Option<String> {
     }
 }
 
+/// The keys to try in turn: Teams has two emoji for some glyphs (⌛ is `holdon` and
+/// `231b_hourglassdone`) and may take only one of them as a reaction.
+pub fn reaction_keys_to_send(glyph: &str) -> Vec<String> {
+    match split_tone(glyph).1 {
+        Some(_) => reaction_key(glyph).into_iter().collect(),
+        None => reaction_keys(glyph),
+    }
+}
+
 /// Graph reads a toned reaction back without its tone, so removing one also clears the plain keys.
 pub fn reaction_keys(glyph: &str) -> Vec<String> {
     if custom_emoji(glyph).is_some() {

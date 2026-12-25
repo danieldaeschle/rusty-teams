@@ -1,5 +1,9 @@
+use chrono::{NaiveDate, NaiveTime};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::date_picker::DatePickerState;
+use gpui_kit::component::time_field::{HourCycle, TimeFieldState};
 use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme;
@@ -32,6 +36,43 @@ pub fn filled_icon(name: IconName, size: f32, color: Hsla) -> Icon {
 
 pub fn menu_icon(name: IconName) -> Icon {
     Icon::new(name)
+}
+
+/// A date in the app language and the regional format, in a calendar that starts on the regional
+/// first day.
+pub fn date_field(
+    date: Option<NaiveDate>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<DatePickerState> {
+    cx.new(|cx| {
+        let mut picker = DatePickerState::new(window, cx)
+            .date_formatter(|value| {
+                value
+                    .start()
+                    .map(|start| format::weekday_date_year_label(start.date()))
+                    .unwrap_or_default()
+            })
+            .first_day_of_week(format::regional_first_day());
+        if let Some(date) = date {
+            picker.set_date(date, window, cx);
+        }
+        picker
+    })
+}
+
+/// A time of day on the regional 12- or 24-hour clock.
+pub fn time_field(time: NaiveTime, window: &mut Window, cx: &mut App) -> Entity<TimeFieldState> {
+    let hour_cycle = if format::twelve_hour_clock() {
+        HourCycle::H12
+    } else {
+        HourCycle::H23
+    };
+    cx.new(|cx| {
+        let mut field = TimeFieldState::new(window, cx).hour_cycle(hour_cycle);
+        field.set_time(time, window, cx);
+        field
+    })
 }
 
 /// A menu row with its hint, such as a shortcut, at the right edge.
@@ -217,6 +258,11 @@ pub fn count_badge(count: u32, muted: bool) -> Div {
 }
 
 pub fn page_header(title: &str) -> Div {
+    page_header_with_note(title, None)
+}
+
+/// `note` stands next to the title and gives way first.
+pub fn page_header_with_note(title: &str, note: Option<AnyElement>) -> Div {
     div()
         .h(px(52.))
         .flex()
@@ -227,12 +273,21 @@ pub fn page_header(title: &str) -> Div {
         .pr(px(12.))
         .child(
             div()
+                .flex()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .items_baseline()
+                .gap(px(10.))
                 .text_size(px(16.))
                 .font_weight(FontWeight::BOLD)
-                .child(title.to_owned()),
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(note.is_some(), |title| title.flex_none())
+                        .truncate()
+                        .child(title.to_owned()),
+                )
+                .children(note),
         )
 }
 
@@ -250,5 +305,62 @@ pub fn unread_marker(unread: Unread, muted: bool) -> Option<Div> {
         Unread::Dot if muted => Some(dot(8.).bg(theme::badge_muted())),
         Unread::Dot => Some(dot(8.)),
         Unread::Count(count) => Some(count_badge(count, muted)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
+    use gpui_kit::component::time_field::{TimeField, TimeFieldState};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, TestAppContext,
+        VisualTestContext, Window, WindowOptions, div,
+    };
+
+    use super::{date_field, format, time_field};
+
+    struct Fields(Entity<DatePickerState>, Entity<TimeFieldState>);
+
+    impl Render for Fields {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(DatePicker::new(&self.0))
+                .child(TimeField::new(&self.1))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn date_and_time_fields_read_in_the_regional_format(cx: &mut TestAppContext) {
+        let _english = app_base::ui_locale::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let noon = NaiveDate::from_ymd_opt(2026, 12, 23)
+            .and_then(|date| date.and_hms_opt(12, 0, 0))
+            .unwrap();
+        for (region, date, time) in [
+            ("de-DE", "Wed 23.12.2026", "12:00"),
+            ("en-US", "Wed 12/23/2026", "12:00 PM"),
+        ] {
+            format::set_date_locale(Some(region));
+            let (handle, fields) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let date = date_field(Some(noon.date()), window, cx);
+                    let time = time_field(noon.time(), window, cx);
+                    cx.new(|_| Fields(date, time))
+                })
+                .unwrap()
+            });
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            let (picker, clock) = fields.read_with(&visual, |fields, _| {
+                (fields.0.entity_id(), fields.1.entity_id())
+            });
+            visual.update(|window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.find(("date-picker", picker)).value(), Some(date));
+                assert_eq!(window.find(("time-field", clock)).value(), Some(time));
+            });
+        }
+        format::set_date_locale(None);
     }
 }

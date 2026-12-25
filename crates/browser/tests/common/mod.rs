@@ -23,6 +23,7 @@ pub struct MockState {
     pub attached: Vec<String>,
     pub opened: usize,
     pub hung: bool,
+    pub stay_hung: bool,
     pub ignore_close: bool,
     /// Earlier pages per tab id, before its current URL.
     pub history: std::collections::HashMap<String, Vec<String>>,
@@ -73,7 +74,7 @@ impl MockChrome {
         {
             let mut state = self.state.lock().unwrap();
             state.tabs = numbered(urls);
-            state.hung = false;
+            state.hung = state.stay_hung;
             state.ignore_close = false;
         }
         let state = self.state.clone();
@@ -106,8 +107,16 @@ impl MockChrome {
         state.ignore_close = ignore_close;
     }
 
+    pub fn set_stay_hung(&self, stay_hung: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.stay_hung = stay_hung;
+        state.hung = stay_hung;
+    }
+
     pub fn answer_again(&self) {
-        self.state.lock().unwrap().hung = false;
+        let mut state = self.state.lock().unwrap();
+        state.stay_hung = false;
+        state.hung = false;
     }
 
     pub fn kill_now(&self) {

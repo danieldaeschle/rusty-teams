@@ -96,7 +96,7 @@ impl Composer {
                     cx.stop_propagation();
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.plus_menu = !this.plus_menu;
+                    this.plus_menu = !(this.plus_menu || this.menus_at_press.plus);
                     this.delivery_menu = false;
                     cx.notify();
                 })),
@@ -158,7 +158,7 @@ impl Composer {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(action.label()),
             )

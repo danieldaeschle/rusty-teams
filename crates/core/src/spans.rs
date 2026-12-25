@@ -3,6 +3,7 @@ use scraper::{ElementRef, Html, Node};
 use crate::ams_video::video_thumbnail_url;
 use crate::jumbo::without_repeated_skin_tone;
 use crate::stored::quote_time;
+use crate::table::MergedCell;
 
 mod word_lists;
 
@@ -66,6 +67,7 @@ pub enum Span {
         /// Per column, read from the first row; empty when every column is left-aligned.
         aligns: Vec<Align>,
         rows: Vec<Vec<Vec<Span>>>,
+        merged: Vec<MergedCell>,
     },
     Image {
         hosted_content_url: String,
@@ -375,18 +377,18 @@ fn pixel_attribute(value: Option<&str>) -> Option<u32> {
 
 /// `None` for a table that pastes better as the clipboard's plain text.
 pub(crate) fn pasted_html_to_spans(html: &str) -> Option<Vec<Span>> {
-    let only_cells = starts_inside_table(html);
-    let spans = if only_cells {
-        pasted_fragment_to_spans(&format!("<table>{html}"))
-    } else {
-        pasted_fragment_to_spans(html)
-    };
-    match cell_count(&spans) {
+    Some(pasted_spans(html)).filter(|spans| cell_count(spans) <= MAX_PASTED_CELLS)
+}
+
+pub(crate) fn pasted_spans(html: &str) -> Vec<Span> {
+    if starts_inside_table(html) {
+        let table = pasted_fragment_to_spans(&format!("<table>{html}"));
         // One cell stays part of the sentence it is pasted into.
-        0 | 1 if only_cells => Some(pasted_fragment_to_spans(html)),
-        0..=MAX_PASTED_CELLS => Some(spans),
-        _ => None,
+        if cell_count(&table) > 1 {
+            return table;
+        }
     }
+    pasted_fragment_to_spans(html)
 }
 
 /// Each cell gets its own input, so typing next to a larger table lags.
@@ -777,7 +779,9 @@ fn table(element: ElementRef<'_>) -> Span {
         let align = |cell: &Option<_>| cell.map_or(Align::Left, cell_align);
         cells.iter().map(align).collect()
     });
+    let merged = merged_cells(&rows);
     Span::Table {
+        merged,
         header_rows: rows.iter().take_while(|(header, _)| *header).count(),
         aligns: if aligns.iter().all(|align| *align == Align::Left) {
             Vec::new()
@@ -792,6 +796,44 @@ fn table(element: ElementRef<'_>) -> Span {
             })
             .collect(),
     }
+}
+
+/// The cells over several places, as far as the places they cover are still in `rows`.
+fn merged_cells(rows: &[(bool, PlacedRow<'_>)]) -> Vec<MergedCell> {
+    let width = rows.iter().map(|(_, row)| row.len()).max().unwrap_or(0);
+    let free = |row: usize, column: usize| {
+        column < width
+            && rows
+                .get(row)
+                .is_some_and(|(_, row)| !matches!(row.get(column), Some(Some(_))))
+    };
+    let mut merged: Vec<MergedCell> = Vec::new();
+    for (row, (_, cells)) in rows.iter().enumerate() {
+        for (column, cell) in cells.iter().enumerate() {
+            let Some(cell) = cell else {
+                continue;
+            };
+            let wanted = span_attribute(*cell, "colspan");
+            let columns = (1..wanted.min(width))
+                .take_while(|next| free(row, column + next))
+                .count()
+                + 1;
+            let wanted = span_attribute(*cell, "rowspan");
+            let below = (1..wanted.min(rows.len())).take_while(|next| {
+                (column..column + columns).all(|column| free(row + next, column))
+            });
+            let rows = below.count() + 1;
+            if rows * columns > 1 {
+                merged.push(MergedCell {
+                    row,
+                    column,
+                    rows,
+                    columns,
+                });
+            }
+        }
+    }
+    merged
 }
 
 /// A row's cells in their columns, with `None` where a merged cell covers the place.

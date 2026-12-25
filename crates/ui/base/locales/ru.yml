@@ -1,0 +1,3194 @@
+_version: 1
+meta:
+  native_name: Русский
+common:
+  cancel: Отмена
+  save: Сохранить
+  upload: Загрузить
+  close: Закрыть
+  delete: Удалить
+  ok: OK
+  add: Добавить
+  remove: Удалить
+  join: Войти
+  leave: Покинуть
+  retry: Повторить попытку
+  invite: Пригласить
+  admit: Допустить
+  deny: Отклонить
+  stop: Остановить
+  resume: Возобновить
+  done: Готово
+  send: Отправить
+  sending: Отправка...
+  you: Вы
+  create: Создать
+  attach: Вложить
+  chat: Чат
+  call: Звонок
+  settings: Параметры
+  open: Открыть
+  quit: Выход
+  copy: Копировать
+  copied: Скопировано
+  open_link: Открыть ссылку
+  copy_link: Копировать ссылку
+  open_in: "Открыть в"
+  open_in_app: "Открыть в классическом приложении"
+  open_in_browser: "Открыть в браузере"
+  preview: "Предварительный просмотр"
+  search: "Поиск"
+  unknown: "Неизвестно"
+notice:
+  generic_detail: "Что-то пошло не так: %{detail}"
+  refused_org_no_sign_in: "%{name} запрашивает вход, который Rusty Teams пока не может здесь отобразить, поэтому открыта ваша домашняя организация"
+  refused_org: "Вход в %{name} не завершился, поэтому открыта ваша домашняя организация. Переключитесь на %{name} еще раз, чтобы повторить попытку."
+  personal_reaction_unavailable: "Пока недоступно в личной версии Teams Free: реакция не отправлена"
+  personal_delete_unavailable: "Пока недоступно в личной версии Teams Free: сообщение не удалено"
+  personal_reply_unavailable: "Пока недоступно в личной версии Teams Free: можно отправлять только обычные сообщения чата"
+  personal_library_download_unavailable: "Пока недоступно в личной версии Teams Free: скачивание файлов из библиотеки не поддерживается"
+  personal_link_download_unavailable: "Пока недоступно в личной версии Teams Free: файл по этой ссылке невозможно скачать"
+search_page:
+  all: "Все"
+  channel: "Канал"
+  clear: "Очистить"
+  clear_all: "Очистить все"
+  from_day: "С"
+  hide_apps: "Скрыть приложения и боты"
+  in: "В"
+  messages: "Сообщения"
+  more_channels: "Другие каналы"
+  more_files: "Другие файлы"
+  more_group_chats: "Другие групповые чаты"
+  more_meetings: "Другие собрания"
+  images: "Изображения"
+  go_to_message: "Перейти к сообщению"
+  more_messages: "Другие сообщения"
+  more_people: "Другие пользователи"
+  no_results: "Не удалось найти результаты по запросу «%{term}»"
+  person: "Человек"
+  select_date: "Выберите дату"
+  to_day: "По"
+  type: "Тип"
+settings:
+  files:
+    office: "Всегда открывать файлы Word, PowerPoint и Excel в"
+    office_detail: "Действует на этом устройстве. Отдельный файл можно открыть в другом месте из его меню."
+    desktop_app: "Классическое приложение"
+    browser: "Браузер"
+  search:
+    no_results: Параметры не найдены
+  nav:
+    files: "Файлы и ссылки"
+    general: Общие
+    notifications: Уведомления и действия
+    appearance: Оформление и специальные возможности
+    chats: Чаты и каналы
+    calls: Звонки
+    calendar: Календарь
+    calendar_accounts: Учетные записи календаря
+    devices: Устройства
+    agents: Агенты
+    mcp: MCP
+    help: Справка
+    about: О программе
+    agent_runs: "Запуски агентов"
+  devices:
+    auto_gain: "Автоматически настраивать чувствительность микрофона"
+    noise_suppression: "Подавление шума"
+    noise_suppression_detail: "Убирает фоновый шум с микрофона"
+    off_in_music_mode: "Выключено, пока включен режим музыки"
+    auto_framing: "Автоматическое кадрирование"
+    camera_in_use: "Камера используется текущим звонком"
+    music_mode_detail: "Сохраняет подавление эха, отключает остальное"
+    report: "Сохранять тестовый отчет после каждого звонка"
+    report_detail: "Обезличенный, остается на этом компьютере"
+    no_second_ringer: "Нет"
+    second_ringer: "Дополнительный звонок"
+    second_ringer_detail: "Также звонит здесь, когда вам кто-то звонит"
+    second_ringer_missing: "%{device} (не подключено)"
+    soft_focus_high: "Высокая"
+    soft_focus_low: "Низкая"
+    soft_focus_medium: "Средняя"
+    soft_focus_strength: "Интенсивность мягкого фокуса"
+    test_call_detail: "Эхо-бот — проверяет ваш динамик и микрофон"
+  help:
+    caption_client: КЛИЕНТ
+    caption_paths: ПУТИ
+    caption_packages: ПАКЕТЫ ПОДДЕРЖКИ
+    caption_actions: ПОДДЕРЖКА
+    packages_empty: Пакетов поддержки пока нет
+    copy_path_tooltip: Копировать путь
+    preview_truncated: Показаны первые 256 КБ
+    preview_binary: Этот файл не является обычным текстом, и его нельзя показать здесь.
+    preview_error: Не удалось прочитать этот файл.
+    open_folder_failed: Не удалось открыть эту папку.
+    version: Версия
+    platform: Платформа
+    locale: Язык и часовой пояс
+    signed_in: Выполнен вход
+    "yes": "Да"
+    "no": "Нет"
+    debug_logging: Ведение журнала отладки
+    debug_logging_on_detail: Запись подробных журналов в diagnostics.log — отключите, когда закончите
+    debug_logging_off_detail: Выключено по умолчанию — включите перед воспроизведением ошибки
+    clear_logs: Очистить журналы
+    clear_logs_detail: "Удаляет диагностику, журналы сбоев и дампы звонков на этом компьютере"
+    clear_logs_button: Очистить
+    logs_path: Корень журналов
+    bundles_path: Пакеты поддержки
+    detail: "Создайте локальный пакет поддержки, затем откройте обращение в исходном репозитории GitHub и приложите файлы. Ничего не загружается автоматически."
+    create_bundle: Пакет поддержки
+    create_bundle_detail: Обезличенная диагностика и недавние отчеты о звонках на этом компьютере
+    create_bundle_button: Создать
+    open_issue: Обращение на GitHub
+    open_issue_detail: Открывает danieldaeschle/rusty-teams с заранее заполненным черновиком
+    open_issue_button: Открыть
+    copy_summary: Сводка о клиенте
+    copy_summary_detail: Копирует тот же английский блок, что и в обращении
+    copy_button: Копировать
+    open_logs: Папка журналов
+    open_logs_detail: diagnostics.log и дампы звонков
+    third_party: "Уведомление о сторонних компонентах"
+    third_party_detail: "Лицензии кода, шрифтов и изображений в этом приложении"
+  caption:
+    app_bar: "ПАНЕЛЬ ПРИЛОЖЕНИЯ"
+    quick_views: "ВЫБОРКИ"
+    system: СИСТЕМА
+    browser: БРАУЗЕР
+    compose_box: ПОЛЕ ВВОДА
+    translation: ПЕРЕВОД
+    language: ЯЗЫК
+    regional_format: РЕГИОНАЛЬНЫЙ ФОРМАТ
+    theme: ТЕМА
+    appearance_and_sound: ОФОРМЛЕНИЕ И ЗВУК
+    sound: ЗВУК
+    spellcheck: ПРОВЕРКА ПРАВОПИСАНИЯ
+    access: "ДОСТУП"
+    audio_devices: "ЗВУКОВЫЕ УСТРОЙСТВА"
+    camera: "КАМЕРА"
+    chat: "ЧАТ"
+    chat_list: "СПИСОК ЧАТОВ"
+    chats: "ЧАТЫ"
+    diagnostics: "ДИАГНОСТИКА"
+    install: "УСТАНОВКА"
+    meetings_and_calls: "СОБРАНИЯ И ЗВОНКИ"
+    out_of_office: "НЕТ НА МЕСТЕ"
+    people: "ЛЮДИ"
+    ringtones: "МЕЛОДИИ ЗВОНКА"
+    captions: "СУБТИТРЫ И РАСШИФРОВКИ"
+    server: "СЕРВЕР"
+    teams_and_channels: "КОМАНДЫ И КАНАЛЫ"
+  calendar:
+    section_google: GOOGLE
+    section_caldav: CALDAV
+    section_ics: ICS-ПОДПИСКИ
+    section_home: ГЛАВНЫЙ КАЛЕНДАРЬ
+    section_write: ТАКЖЕ ЗАПИСЫВАТЬ В
+    google_title: Google Календарь
+    google_client_status_title: OAuth-клиент
+    google_client_status_own: Ваш клиент
+    google_client_status_builtin: "Встроенный клиент либо TEAMS_GOOGLE_CLIENT_ID, если он задан"
+    google_client_status_missing: "Клиента пока нет. Сохраните его здесь или используйте сборку со встроенным клиентом."
+    google_client_id: Идентификатор клиента
+    google_client_secret: Секрет клиента
+    google_client_secret_kept: Секрет сохранен. Чтобы он не изменился, оставьте поле пустым.
+    google_client_save: Сохранить
+    google_client_reset: Использовать встроенный клиент
+    google_client_saved: Сохранено. Кнопка «Подключить Google» использует этот клиент.
+    google_client_saved_reconnect: Сохранено. Подключите Google заново. Существующие токены принадлежат предыдущему клиенту.
+    google_client_cleared: Очищено. При подключении снова используется встроенный клиент.
+    google_client_cleared_reconnect: Очищено. Подключите Google заново. Существующие токены принадлежат предыдущему клиенту.
+    google_client_secret_required: Введите секрет клиента. Если секрет уже сохранен, поле можно оставить пустым.
+    google_client_save_failed: Не удалось сохранить клиент Google.
+    google_client_guide_1: "1. Откройте https://console.cloud.google.com/ и выберите проект."
+    google_client_guide_2: "2. Включите Google Calendar API."
+    google_client_guide_3: "3. Google Auth Platform (экран согласия OAuth): «Внешний». Добавьте области calendar и userinfo.email. В разделе «Аудитория» добавьте свою учетную запись Google как тестового пользователя или опубликуйте приложение."
+    google_client_guide_4: "4. Раздел «Клиенты», затем «Создать клиента» (в старых консолях: «Учетные данные», «Идентификатор клиента OAuth»), тип приложения — Desktop. Не задавайте URI перенаправления. Приложение использует http://127.0.0.1 на свободном порту."
+    google_client_guide_5: "5. Вставьте сюда идентификатор и секрет клиента, сохраните, затем выберите «Подключить Google»."
+    caldav_title: Календарь CalDAV
+    caldav_url: URL сервера
+    caldav_username: Имя пользователя
+    caldav_password: Пароль приложения
+    caldav_connect: Подключить CalDAV
+    caldav_hint: "Используйте пароль приложения. Шаблоны подставляют типовой URL для Nextcloud, Fastmail или iCloud."
+    caldav_template_nextcloud: Nextcloud
+    caldav_template_fastmail: Fastmail
+    caldav_template_icloud: iCloud
+    caldav_connected: Учетная запись CalDAV подключена
+    caldav_connect_failed: Не удалось подключить CalDAV
+    caldav_readonly: Только чтение
+    ics_title: ICS-подписка
+    ics_url: URL ICS
+    ics_name: Отображаемое имя
+    ics_connect: Добавить подписку
+    ics_hint: Только чтение. Для праздников или ссылок на общие календари (включая ссылки для общего доступа Proton).
+    ics_connected: ICS-подписка добавлена
+    ics_connect_failed: Не удалось добавить ICS-подписку
+    connect_button: Подключить Google
+    connect_hint: "Открывает браузер для входа. Если Google сообщает, что приложение не проверено, выберите «Дополнительно» и продолжите."
+    finish_in_browser: Завершите вход в своем браузере.
+    open_browser_again: Открыть браузер снова
+    copy_link: Копировать ссылку
+    connected_detail: Подключенные учетные записи отображаются ниже. Отключение удаляет токены с этого устройства.
+    google_account: Учетная запись Google
+    disconnect: Отключить
+    primary: Основной календарь
+    show_in_grid: Показывать в сетке календаря
+    also_write_to: "Также записывать новые собрания в %{name}"
+    outlook_mailbox: Outlook (почтовый ящик Microsoft)
+    dual_write_when_google_home: Также записывать, если главный календарь — не Outlook
+    outlook_home_detail: По умолчанию, если не выбран другой главный календарь
+    no_extra_targets: Нет других календарей для записи
+    connect_then_dual_write: "Подключите другую учетную запись, затем включите двойную запись для календаря выше."
+    section_view: ВИД
+    default_view: Вид по умолчанию
+    default_view_detail: Вид, в котором открывается календарь
+    last_used: Последний использованный
+    work_days: Рабочие дни
+    work_hours: Рабочие часы
+    mailbox_detail: "Сохраняется в вашем почтовом ящике Outlook, как в Teams и Outlook"
+    work_start: Начало
+    work_end: Конец
+    time_scale: Масштаб времени
+    time_scale_detail: Высота строки сетки
+    minutes: "%{count} минут"
+    weekend: Рабочая неделя в нерабочий день
+    weekend_detail: Что показывает «Сегодня» в режиме «Рабочая неделя», когда сегодня нерабочий день
+    weekend_next: Показывать следующую неделю
+    weekend_this: Показывать текущую неделю
+    open_expanded: Открывать сведения о собрании в полном режиме
+    open_expanded_detail: Щелчок по собранию открывает его сразу, без маленькой карточки
+    work_hours_not_saved: Не удалось сохранить рабочие часы в почтовый ящик.
+    connect_in_settings: Подключите Google в разделе «Параметры» › «Календарь»
+    google_label: Google
+    not_in_build: В этой сборке нет Google Calendar.
+    sign_in_start_failed: Не удалось начать вход в Google.
+    sign_in_cancelled: Вход в Google отменен.
+    connected: "Google Calendar подключен (%{email})."
+    picker_connect_hint: Подключите Google в разделе «Параметры» › «Календарь»
+    ics_name_placeholder: "Праздники"
+  general:
+    auto_start: Запускать Teams автоматически
+    os_sso: "Вход с учетной записью Windows"
+    os_sso_detail: "Откл.: Microsoft спрашивает, какую учетную запись использовать. Действует со следующего входа"
+    open_in_background: Открывать приложение в фоновом режиме
+    reopen_last_view: "Открывать место, где вы остановились"
+    reopen_last_view_detail: "Открывает при запуске приложения последний чат, канал или вид. Если выключено, открывается «Чат». Применяется только к этой организации"
+    show_in_tray: Показывать значок в области уведомлений
+    show_in_tray_detail: "В строке меню macOS или в области уведомлений. Без него закрытие окна завершает работу приложения"
+    close_to_tray: "При закрытии оставлять приложение запущенным"
+    close_to_tray_detail: Кнопка X в строке заголовка скрывает окно в область уведомлений
+    confirm_quit_in_call: Спрашивать перед выходом во время звонка
+    confirm_quit_in_call_detail: Спрашивает перед тем, как выход или закрытие окна завершат активный звонок
+    confirm_quit_in_call_detail_macos: "Спрашивает перед тем, как ⌘Q, «Выход» в строке меню или закрытие окна завершат активный звонок"
+    ask_where_to_save: Всегда спрашивать, куда сохранять файлы
+    ask_where_to_save_detail: Показывает диалог сохранения для каждого скачиваемого файла. Если выключено, файлы сохраняются в папку «Загрузки»
+    away_after: Показывать меня как «Нет на месте» через
+    away_after_detail: "Сколько времени без ввода с клавиатуры или мыши проходит до смены статуса на «Нет на месте». Вариант «Никогда» сохраняет статус «В сети», пока приложение запущено, в том числе при заблокированном экране"
+    away_after_never: Никогда
+    sign_in_browser: Браузер сеанса Teams
+    sign_in_browser_detail: "Teams работает в отдельном профиле этого браузера, который скрывается после входа. Вариант «Автоматически» использует браузер по умолчанию, если он основан на Chromium или Firefox. Смена браузера перезапускает приложение."
+    sign_in_browser_port_note: "Этот браузер держит открытый локальный порт отладки, который другие программы на этом компьютере могут использовать для управления вашим сеансом Teams. Браузер на основе Chromium этого не делает."
+    sign_in_browser_automatic: Автоматически
+    sign_in_browser_other: Другой браузер...
+    sign_in_browser_path: Путь к браузеру
+    sign_in_browser_path_detail: "Путь к исполняемому файлу браузера на основе Firefox или Chromium либо к пакету .app на macOS. Используйте для браузера на другом диске или вне сканируемых папок."
+    sign_in_browser_path_placeholder: Путь к исполняемому файлу браузера или пакету .app
+    sign_in_browser_path_use: Использовать этот браузер
+    sign_in_browser_path_empty: Введите путь к браузеру.
+    sign_in_browser_path_not_found: По этому пути браузер не найден.
+    sign_in_browser_path_not_executable: Файл по этому пути нельзя запустить.
+    sign_in_browser_path_unsupported: Это неподдерживаемый браузер на основе Chromium или Firefox.
+    sign_in_browser_path_save_failed: Не удалось сохранить выбранный браузер.
+    sign_in_browser_restart_failed: Не удалось перезапустить приложение для использования нового браузера.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Необязательный собственный User-Agent для браузера сеанса. Оставьте поле пустым, чтобы использовать значение по умолчанию. Изменение перезапускает приложение."
+    sign_in_user_agent_placeholder: "По умолчанию (автоматически)"
+    sign_in_user_agent_save: "Сохранить"
+    sign_in_user_agent_reset: "Сбросить"
+    sign_in_user_agent_invalid: "User-Agent может содержать только печатные символы ASCII."
+    sign_in_user_agent_too_long: "User-Agent не может быть длиннее 512 символов."
+    sign_in_user_agent_save_failed: "Не удалось сохранить User-Agent."
+    sign_in_user_agent_restart_failed: "Не удалось перезапустить приложение для использования нового User-Agent."
+    external_browser: Открывать ссылки и вход в Google через
+    external_browser_detail: Не меняет браузер сеанса Teams.
+    external_browser_system: По умолчанию в системе
+    up_arrow: Поведение клавиши со стрелкой вверх в поле ввода
+    up_arrow_detail: Выберите, что происходит при нажатии стрелки вверх в начале поля ввода.
+    translation_not_loaded: Параметры перевода еще не загружены
+    translation_title: Перевод
+    translate_into: Переводить сообщения на этот язык
+    behavior_title: Как обрабатывать сообщения на других языках
+    behavior_ask: Спрашивать перед переводом
+    behavior_auto: Переводить все сообщения автоматически
+    behavior_never: Никогда не переводить
+    never_translate: Никогда не переводить сообщения на этих языках
+    out_of_office: Нет на месте
+    out_of_office_detail: Настройте автоматические ответы и сообщение об отсутствии на рабочем месте
+    out_of_office_on: Автоматические ответы включены
+    out_of_office_scheduled: "Запланировано: %{start} – %{end}"
+    schedule: Расписание
+    spellcheck: Проверка правописания
+    spellcheck_detail: Подчеркивать слова с ошибками в поле ввода
+    spellcheck_languages: Языки
+    spellcheck_languages_detail: Отсутствующие в системе словари скачиваются с GitHub (wooorm/dictionaries)
+    spellcheck_download_failed: "Не удалось скачать: %{languages}"
+    spellcheck_downloading: "%{language} (загрузка...)"
+  notifications:
+    weekly_pause: "Еженедельная пауза"
+    pause_detail: "Приостанавливать уведомления на этом устройстве в выбранное местное время."
+    pause_days: "Дни начала паузы"
+    pause_start: "Время начала"
+    pause_end: "Время окончания"
+    next_day: "Заканчивается на следующий день"
+    scheduled_now: "Приостановлено по расписанию"
+    end_manual: "Завершить ручную паузу"
+    schedule_error: "Не удалось сохранить еженедельную паузу."
+    turn_off_all: Отключить все уведомления
+    turn_off_all_detail: "Без всплывающих уведомлений, уведомлений рабочего стола, звуков, сигнала звонка, напоминаний о собраниях и мигания панели задач. Индикаторы непрочитанных сообщений остаются"
+    in_app_only: Показывать уведомления только внутри Rusty Teams
+    in_app_only_detail: "Карточки появляются в углу главного окна, без отдельных окон и уведомлений на рабочем столе. Видны только пока окно на экране"
+    flash_taskbar: Мигать панелью задач при получении уведомлений
+    flash_taskbar_detail: "При новых сообщениях, пока вы не откроете окно"
+    play_sounds: Воспроизводить звуки при уведомлениях
+    urgent_sounds: Воспроизводить звуки для срочных уведомлений и уведомлений от приоритетных контактов
+    call_sounds: "Воспроизводить звуки при входящих звонках, запросах на присоединение и уведомлениях о начале собрания"
+    busy_sounds: "Воспроизводить звуки, когда у меня статус «Занят» или я на собрании"
+    hide_in_calls: Скрывать уведомления во время звонков и собраний
+    hide_in_calls_detail: Без всплывающих уведомлений о сообщениях, пока активен звонок
+    position: Положение на экране
+    position_detail: Угол главного экрана
+    test: Тестовое уведомление
+    test_detail: Показывает всплывающее уведомление с приведенными выше параметрами
+    system_notifications: Использовать системные уведомления для сообщений
+    system_notifications_detail: Разрешите уведомления в системных параметрах, затем отправьте тестовое уведомление ниже.
+    unread_badge: Показывать количество непрочитанных на значке приложения
+    send_test: Отправить тестовое уведомление
+    notification_sound: Звук уведомлений
+    urgent_sound: Звук срочных уведомлений
+    chat_messages: Уведомления о сообщениях чата
+    meeting_chats: Уведомления чатов собраний
+    likes_reactions: Отметки «Нравится» и реакции
+    teams_channels: Команды и каналы
+    show_preview: Показывать предварительный просмотр сообщения
+    channel_mentions: "@упоминания канала"
+    everyone_mentions: "@упоминания всех в чате"
+    personal_mentions: "Личные @упоминания"
+    show_preview_detail: "Откл.: только «Новое сообщение»"
+    team_mentions: "@упоминания команды"
+  appearance:
+    app_bar_auto_collapse: "Автоматически сворачивать панель приложений"
+    app_bar_auto_collapse_detail: "Панель приложений сворачивается после выбора приложения. Кнопка меню в левом верхнем углу открывает ее снова."
+    color_scheme: Цветовая схема
+    color_scheme_detail: Цвета, используемые в Rusty Teams
+    color_scheme_detail_custom: "Цвета, используемые в Rusty Teams. Свои схемы добавляйте как файлы .toml в %{path}"
+    theme: Тема
+    theme_detail: Тема, используемая в Teams
+    theme_detail_locked_light: Эта цветовая схема всегда светлая. Высокая контрастность по-прежнему применяется
+    theme_detail_locked_dark: Эта цветовая схема всегда темная. Высокая контрастность по-прежнему применяется
+    theme_follow_os: Как в системе
+    theme_light: Светлая
+    theme_dark: Темная
+    theme_high_contrast: Высокая контрастность
+    font: Шрифт
+    font_detail: Шрифт для Rusty Teams
+    font_teams: Шрифт Teams
+    font_system: Системный шрифт
+    language:
+      title: Язык
+      detail: Язык интерфейса и элементов управления Rusty Teams
+      follow_system: Как в системе
+    region:
+      title: Регион
+      detail: "Формат дат и чисел, в том числе если язык приложения другой"
+      follow_system: "Как в системе (%{region})"
+    clock:
+      title: Формат времени
+      detail: "Время в чатах, календаре и уведомлениях"
+      auto: "Автоматически (%{example})"
+      hours_24: "24-часовой (%{example})"
+      hours_12: "12-часовой (%{example})"
+    first_day:
+      title: Первый день недели
+      detail: "Недели, месяцы и поля выбора даты в календаре начинаются с этого дня"
+      auto: "Автоматически (%{day})"
+  chats:
+    customize_view: "Настроить вид"
+    viewing_chats_channels: "Отображение чатов и каналов"
+    viewing_chats_channels_detail: "Выберите, как чаты, команды и каналы отображаются на боковой панели."
+    combined: "Объединенно"
+    separate: "Раздельно"
+    channel_newest_first: "Сначала новые действия"
+    channel_oldest_first: "Сначала старые"
+    channel_posts: "Публикации канала"
+    channel_posts_detail: "Порядок публикаций в ленте «Публикации» канала"
+    density: Плотность сообщений
+    read_receipts: Уведомления о прочтении
+    status_icons: "Значки статуса сообщений"
+    status_icons_detail: "Как ваши сообщения показывают, что они отправлены и просмотрены"
+    status_icons_teams: "Teams (круг с галочкой и глазом)"
+    status_icons_ticks: "Галочки"
+    message_actions: Показывать действия с сообщением при щелчке правой кнопкой
+    meeting_section: "Показывать чаты собраний в отдельном разделе"
+    muted_section: Показывать чаты с отключенным звуком в отдельном разделе
+    quick_mentions: "Сообщения, где вас упоминают"
+    quick_drafts: "Сообщения, которые вы начали и не отправили"
+    quick_saved: "Сообщения, которые вы сохранили на потом"
+    quick_reminders: "Сообщения, о которых вы просили напомнить"
+    enter_to: "При написании сообщения нажмите Enter, чтобы"
+    markdown: Форматировать сообщения с помощью Markdown
+    markdown_detail: "Используйте язык Markdown, чтобы задать структуру и вид сообщений. Форматирование применится после отправки сообщения. Когда этот параметр включен, меню параметров форматирования не отображается."
+    density_detail: "Уплотнить чаты и видеть больше сообщений"
+    enter_detail: "Этот параметр не применяется, когда активно форматирование сообщений."
+    message_actions_detail: "Реакции и «Дополнительно» появляются при щелчке правой кнопкой по сообщению, а не при наведении на него."
+    read_from_account: "Считывать из вашей учетной записи Teams"
+    read_receipts_detail: "Другие узнают, когда вы увидели их сообщения, а вы — когда они увидели ваши. Чтобы параметр вступил в силу в этих чатах, закройте и заново откройте их окна."
+  calls:
+    ringtones: Мелодии звонка
+    identify_me_in_captions: "Автоматически указывать мое имя в субтитрах и расшифровках"
+    identify_me_in_captions_detail: "Ваше имя отображается рядом с вашими словами в субтитрах и расшифровках. Отключите, чтобы скрыть его во всем Teams."
+    identify_me_loading: "Загрузка из вашей учетной записи Teams..."
+    identify_me_unavailable: "Не удалось прочитать этот параметр из вашей учетной записи Teams."
+  about:
+    build: "Сборка"
+  account:
+    alert_banner: "Показывать в баннере"
+    alert_feed: "Показывать в «Действиях»"
+    alert_feed_banner: "Показывать в «Действиях» и в баннере"
+    density_comfy: "Комфортная"
+    density_compact: "Компактная"
+    enter_new_line: "начать новую строку (чтобы отправить, выберите «Отправить» или используйте Ctrl+Enter)."
+    enter_send: "отправить сообщение"
+    meeting_mute: "Отключить"
+    meeting_mute_detail: "Не отправлять уведомления о собраниях."
+    meeting_mute_until_join: "Отключить, пока я не присоединюсь или не отправлю сообщение"
+    meeting_unmute: "Включить"
+    meeting_unmute_detail: "Отправлять уведомления обо всех собраниях."
+    meeting_until_join_detail: "Отправлять уведомления только если я присоединился к собранию или отправил сообщение."
+    preset_all: "Все действия"
+    preset_all_detail: "Новые сообщения, реакции и все упоминания"
+    preset_custom: "Особые"
+    preset_custom_detail: "Действуют измененные вами параметры."
+    preset_mentions: "Упоминания и ответы"
+    preset_mentions_detail: "Личные упоминания и ответы на ваши сообщения"
+    up_edit: "Изменить последнее сообщение"
+    up_navigate: "Переместить фокус на список сообщений"
+    up_stay: "Остаться в поле ввода"
+  mcp:
+    add_channel: "+ Добавить канал"
+    add_chat: "+ Добавить чат"
+    added: "Добавлено"
+    all: "Все"
+    all_channels: "Все каналы"
+    all_chats: "Все чаты"
+    calendar: "Календарь и собрания"
+    calendar_detail: "Время, названия, организаторы, ссылки для присоединения"
+    calendar_details: "Сведения календаря"
+    calendar_details_detail: "Описания, участники, места и идентификаторы iCal; текст от других людей не является доверенным"
+    calendar_details_needs_calendar: "Сначала включите «Календарь и собрания»"
+    channels: "Каналы"
+    channels_selected: "Выбрано: %{count}"
+    chats: "Чаты"
+    chats_selected: "Выбрано: %{count}, включая чаты собраний"
+    conversation_access: "Доступ к беседам"
+    could_not_start: "Не удалось запустить"
+    install: "Установить"
+    installed: "Установлено"
+    installing: "Установка..."
+    kind_group: "Группа"
+    kind_meeting: "Собрание"
+    meetings: "Организация собраний"
+    meetings_off: "Без проверки: агенты сразу создают собрания и приглашают людей"
+    meetings_on: "Занятость людей, карточка собрания в календаре. Собрание создаете вы"
+    new_token: "Новый"
+    no_channel: "Нет видимых каналов"
+    no_chat: "Нет видимых чатов"
+    none: "Нет"
+    not_installed: "Не установлено"
+    note_direct: "Агенты видят только то, что разрешено здесь. Без проверки они отправляют от вашего имени."
+    note_review: "Агенты видят только то, что разрешено здесь. Они никогда не отправляют — отправляете вы."
+    off: "Выключено — агенты не имеют доступа к Rusty Teams"
+    out_of_date: "Устарело — Обновить"
+    port: "Порт"
+    port_detail: "Подключиться может только этот компьютер"
+    port_in_use: "Порт %{port} занят другой программой. Выберите другой порт, затем снова нажмите «Установить» для каждого агента."
+    port_invalid: "Укажите порт от 1 до 65535. Ничего не сохранено."
+    removing: "Удаление..."
+    review: "Проверка перед отправкой"
+    review_off: "Выключено: агенты сразу отправляют и реагируют от вашего имени"
+    review_on: "Карточка над полем ввода, примечание под сообщением. Решаете вы"
+    running: "Агенты на этом компьютере могут читать и писать"
+    selected: "Выбрано"
+    server: "Сервер MCP"
+    token: "Токен"
+    transcripts: "Расшифровки собраний"
+    transcripts_detail: "Произнесенный текст передается поставщику агента"
+    update: "Обновить"
+    updating: "Обновление..."
+    write: "Отправка сообщений и реакций"
+    write_detail: "Агенты могут отвечать в чатах и каналах выше"
+    wsl_warning: "Агенты WSL не могут подключиться к 127.0.0.1 в Windows. Добавьте networkingMode=mirrored в .wslconfig и выполните wsl --shutdown."
+  search_placeholder: "Найти в параметрах"
+  sound_choice:
+    default: "По умолчанию"
+  ringtone_type:
+    regular: "Звонки для вас"
+    call_group: "Переадресованные звонки"
+    call_queue: "Звонки из очереди звонков"
+    delegate: "Делегированные звонки"
+rail:
+  activity: Действия
+  chat: Чат
+  teams: Teams
+  calendar: Календарь
+  calls: Звонки
+  agents: Агенты
+  shortcut_activity: Открыть «Действия»
+  shortcut_chats: Показать чаты
+  shortcut_channels: Показать каналы
+  shortcut_calendar: Открыть «Календарь»
+  shortcut_calls: Показать звонки
+  shortcut_agents: Открыть «Агенты»
+app_menu:
+  about: "О программе %{app}"
+  settings: Параметры...
+  services: Службы
+  hide: "Скрыть %{app}"
+  hide_others: Скрыть остальные
+  show_main_window: Показать главное окно
+  show_all: Показать все
+  quit: "Выход из %{app}"
+  undo: Отменить
+  redo: Повторить
+  cut: Вырезать
+  copy: Копировать
+  paste: Вставить
+  select_all: Выделить все
+  minimize: Свернуть
+  zoom: Масштаб
+  paste_and_match_style: Вставить и привести к стилю
+  delete: Удалить
+  actual_size: Фактический размер
+  zoom_in: Увеличить
+  zoom_out: Уменьшить
+  full_screen: Перейти в полноэкранный режим
+  exit_full_screen: Выйти из полноэкранного режима
+  close: Закрыть
+  bring_all_to_front: Вывести все на передний план
+  help: "Справка %{app}"
+  collect_support_files: Собрать файлы поддержки
+  check_for_updates: Проверить обновления...
+  menu_edit: "Правка"
+  menu_help: "Справка"
+  menu_view: "Вид"
+  menu_window: "Окно"
+sign_out:
+  title: "Выйти?"
+  body: "%{app} перезапускается и удаляет эту учетную запись с этого устройства: вход, кэшированные чаты, черновики и параметры приложения. Ваши чаты остаются в Teams."
+  in_call: "Вы все еще на звонке. При выходе звонок будет прерван."
+  other_account: "При входе под %{typed} учетная запись %{signed_in} сначала будет удалена с этого устройства."
+  demo: "Выход недоступен в демонстрационном режиме."
+  custom_session: "Выход недоступен, когда приложение запущено с --database, --endpoint или --chrome-approval."
+  incomplete: "Выход не был завершен. Перезапустите приложение, чтобы попробовать снова."
+  given_up: "Выход не был завершен. Выйдите еще раз, чтобы удалить оставшиеся данные."
+quit:
+  title: "Выйти из %{app}?"
+  body: Вы все еще на звонке. При выходе звонок будет прерван.
+  always_ask: Всегда спрашивать перед выходом
+  hang_up_and_quit: Завершить звонок и выйти
+tray:
+  up_next: "Далее"
+  now: "Сейчас"
+  back_to_meeting: Вернуться к собранию
+  open: Открыть
+  quit: Выход
+  do_not_disturb: Не беспокоить
+  notifications: Уведомления
+  mute_sound: Выключить звук
+notify:
+  delivery_app: "Сообщения используют баннеры внутри приложения."
+  delivery_system: "Выбраны системные уведомления. Отправьте тест, чтобы проверить доставку."
+  delivery_off: "Уведомления отключены. Тест отправляется в обход правил сообщений."
+  delivery_bundle: "Откройте установленное приложение Rusty Teams.app, чтобы использовать системные уведомления."
+  delivery_denied: "Уведомления заблокированы. Разрешите их для Rusty Teams в Системных настройках → Уведомления."
+  delivery_accepted: "macOS приняла последнее уведомление. Режим фокусирования может скрывать баннеры."
+  delivery_error: "macOS не смогла принять последнее уведомление. Проверьте Системные настройки → Уведомления."
+  badge_test: "Индикатор на значке приложения"
+  badge_button: "Тест индикатора"
+  badge_running: "Тест в течение четырех секунд..."
+  badge_detail: "Показывает 1 в течение четырех секунд в поддерживаемых настольных системах. Непрочитанные сообщения останутся без изменений."
+  mark_read: Пометить как прочитанное
+  reply: Ответить
+  decline: Отклонить
+  accept: Принять
+  audio: Звук
+  video: Видео
+  join: Присоединиться
+  snooze: Отложить
+  reply_placeholder: Ответить...
+  test_message: "Это тестовое уведомление."
+  mention: Упоминание
+  new_count: "Новых: %{count}"
+  hint_send: отправить
+  hint_new_line: новая строка
+  hint_close: закрыть
+  sent_to: "Отправлено: %{name}"
+  could_not_send: "Не удалось отправить"
+  hide_all: Скрыть все
+  more_waiting: "Еще %{count} в ожидании"
+  agent_done: "Готово"
+  agent_failed: "%{agent} завершился с ошибкой: %{action} для %{sender}"
+  agent_finished: "%{agent} завершился: %{action} для %{sender}"
+  auto_start_failed: "Не удалось изменить автозапуск: %{error}"
+  sent_picture: "Отправлено изображение"
+  ends_current_call: "Принятие завершит текущий звонок"
+install:
+  title: Установить Rusty Teams?
+  body: "Поместить Rusty Teams в %{folder} и добавить в меню приложений?"
+  move: Установить
+  not_now: Не сейчас
+  dont_ask: "Больше не спрашивать"
+  failed: "Не удалось установить: %{detail}"
+  removed: Удалено из меню приложений
+  remove_failed: "Не удалось удалить: %{detail}"
+  menu_title: Меню приложений
+  installed_detail: "Установлено в %{folder}"
+  other_copy_detail: "В %{folder} установлена другая сборка"
+  not_installed_detail: Не установлено. Установка помещает Rusty Teams в меню приложений
+  replace: Заменить этой сборкой
+  remove: Удалить
+  ask_on_start: Предлагать установку при запуске
+  updates_title: Обновления
+  updates_detail: "%{version}. Установленная копия обновляется сама. Другие копии открывают страницу релиза"
+  updates_detail_dev: "%{version}. Эта сборка не проверяет наличие релизов"
+  updates_dev_build: Эта сборка не проверяет наличие релизов
+  check_now: Проверить сейчас
+  update_checking: Проверка обновлений...
+  auto_updates: Обновления
+  auto_updates_detail: Искать новые релизы. Установленная копия обновляется сама; другие копии открывают страницу релиза
+  nightly_updates: "Получать ночные сборки"
+  nightly_updates_detail: "Также предлагать ночные сборки и сборки предварительной версии"
+  nightly_updates_stay_detail: "Остается на этой версии, пока не выйдет более новый стабильный релиз"
+  update_available_title: Доступно обновление
+  update_available_body: "Доступен Rusty Teams %{version}. У вас %{current}."
+  update_now: Обновить
+  update_downloading: "Загрузка %{version}... %{percent}%"
+  hide: Скрыть
+  update_ready_title: Обновление готово
+  update_ready_body: "Версия %{version} загружена. Перезапустите Rusty Teams, чтобы завершить обновление."
+  later: Позже
+  restart_now: Перезапустить сейчас
+  open_release: Открыть релиз
+  up_to_date: Rusty Teams уже последней версии
+  update_failed: "Не удалось проверить обновления: %{detail}"
+  download_failed: "Не удалось загрузить обновление: %{detail}"
+calls:
+  notice:
+    not_connected: Пока нет подключения к Teams
+    already_in_call: "Вы уже на звонке"
+    call_elsewhere: "Вы уже на звонке в другой организации"
+    read_only: Звонки отключены в режиме только для чтения
+    not_callable: Этому чату нельзя позвонить
+    meeting_unavailable: Нельзя присоединиться к этому собранию
+    answer_failed: Не удалось ответить на звонок
+    consult_ended: Консультация завершена
+    response_failed: Не удалось отправить ваш ответ
+    delete_failed: Не удалось удалить собрание
+    delete_read_only: Собрания нельзя удалять в режиме только для чтения.
+    no_meeting_chat: Этот чат собрания недоступен
+    invite_failed: Не удалось добавить этого человека
+    no_peer: К этому звонку нельзя добавить участников
+    missed: Пропущенный звонок
+    not_found: Не удалось найти это собрание
+    meet_now_failed: Не удалось начать собрание
+    consent_first: Сначала примите уведомление о записи
+    on_hold: Сначала возобновите звонок
+    change_running: "Выполняется другое изменение, попробуйте еще раз чуть позже"
+    video_failed: "Не удалось включить видео, звонок продолжится только со звуком"
+    share_queued: Демонстрация начнется через мгновение
+    share_refused: Другая сторона не приняла демонстрацию экрана
+    portal_unavailable: Для демонстрации экрана на этой системе нужен desktop portal
+    share_source_gone: Источник демонстрации больше недоступен
+    files_later: Файлы можно будет добавить, когда чат появится.
+    calendar_load_failed: "Не удалось загрузить ваш календарь."
+    no_calls: Пока нет звонков
+    video_starts_once_connected: Видео включится после подключения звонка
+    call_transferred: Звонок переведен
+    call_transferred_to: "Звонок переведен: %{name}"
+    hand_raised: "Ваша рука поднята"
+    pick_background_picture: "Выберите изображение JPG или PNG"
+    transfer_failed: Перевод не удался
+    recording_join_failed: Служба записи не смогла присоединиться
+    echo_test_failed: Не удалось начать тестовый звонок
+    captions_join_failed: Служба субтитров не смогла присоединиться
+    caption_language_failed: Не удалось изменить язык речи
+    caption_attribution_save_failed: "Не удалось изменить отображение имени в субтитрах"
+    camera_start: "Не удалось запустить камеру: %{detail}"
+    camera_restart: "Не удалось перезапустить камеру: %{detail}"
+    sharing_start: "Не удалось начать демонстрацию: %{detail}"
+    raise_hand_failed: Не удалось поднять руку
+    lower_hand_failed: Не удалось опустить руку
+    lower_that_hand_failed: Не удалось опустить эту руку
+    lower_all_hands_failed: Не удалось опустить все руки
+    confirm_recording_failed: Не удалось подтвердить уведомление о записи
+    hold_failed: Не удалось поставить звонок на удержание
+    resume_failed: Не удалось возобновить звонок
+    transfer_not_allowed: Этот звонок нельзя перевести
+    transfer_call_failed: Не удалось перевести звонок
+    transferring: "Перевод: %{detail}..."
+    whiteboards_meetings_only: Whiteboard доступен только для собраний
+    whiteboard_open_failed: Не удалось открыть Whiteboard
+    reaction_failed: Не удалось отправить реакцию
+    recording_not_started: Запись не началась
+    recording_start_failed: Не удалось начать запись
+    captions_start_failed: Не удалось включить субтитры
+    hold_change_failed: Удержание не выполнено
+    recording_stop_failed: Не удалось остановить запись
+    background_image_failed: Не удалось использовать это фоновое изображение
+    camera_effects_failed: Не удалось включить эффекты камеры. Пока выбран фон, ваше видео остается скрытым.
+    camera_stopped: "Камера остановлена: %{detail}"
+    screen_share_stopped: "Демонстрация экрана остановлена: %{detail}"
+    share_stopped_group_call: "Демонстрация экрана остановлена, когда звонок стал групповым"
+    admit_failed: Не удалось допустить этого человека
+    admit_all_failed: Не удалось допустить всех
+    deny_failed: Не удалось отклонить этого человека
+    remove_participant_failed: Не удалось удалить этого человека
+    mute_participant_failed: Не удалось отключить звук этому участнику
+    mute_all_failed: Не удалось отключить звук у всех участников
+    meeting_lock_failed: Не удалось изменить блокировку собрания
+    change_role_failed: Не удалось изменить эту роль
+    mic_setting_failed: Не удалось изменить этот параметр микрофона
+    camera_setting_failed: Не удалось изменить этот параметр камеры
+    attendee_settings_failed: Не удалось изменить параметры участников
+    invite_person_failed: Не удалось пригласить этого человека
+    room_invite_failed: "Не удалось добавить %{room} к собранию"
+    spotlight_failed: Не удалось закрепить видео этого участника
+    stop_spotlight_failed: Не удалось отменить закрепление
+    no_chat: "С этим человеком пока нет чата"
+    bad_meeting_id: "Введите идентификатор собрания из приглашения."
+    consult_hung_up: "%{name} завершил(а) звонок"
+    moving_main: "Возвращаем вас в основное собрание"
+    moving_room: "Перемещаем вас в %{room}"
+    service_unreachable: "Не удалось подключиться к службе звонков Teams. Проверьте подключение и попробуйте еще раз."
+    sign_in_needed: "Microsoft просит снова войти в учетную запись, прежде чем вы сможете использовать звонки и собрания."
+    captions_no_chat: "У этого звонка нет чата для субтитров и записи"
+    mic_default_fallback: "Не удалось захватить выбранный микрофон при демонстрации звука, используется микрофон по умолчанию"
+    mic_unavailable_sharing: "Не удалось захватить микрофон при демонстрации звука, другие вас не слышат"
+    computer_sound_failed: "Не удалось включить звук компьютера, демонстрация идет без него"
+    mic_processing_failed: "Не удалось запустить обработку микрофона, используется стандартный микрофон"
+    mic_starting: "Ваш микрофон еще запускается, другие вас пока не слышат"
+    mic_start_failed: "Не удалось запустить ваш микрофон, другие вас не слышат. Выключите и снова включите микрофон, чтобы попробовать еще раз, или выберите другой микрофон."
+    device_disconnected: "Устройство отключено: %{detail}."
+    device_disconnected_using: "Устройство отключено: %{detail}. Используется %{detail2}."
+    stop_reason_macos: "macOS остановила захват"
+    stop_reason_system: "система остановила захват"
+    stop_reason_no_picture: "система не передала изображение"
+  page:
+    title: Звонки
+    history: История
+    speed_dial: Быстрый набор
+    speed_dial_empty: Добавьте людей в быстрый набор, чтобы они всегда были под рукой.
+    speed_dial_add: Добавить в быстрый набор
+    pick_one: Выберите одного человека для звонка
+    call_back: "Перезвонить"
+    open_chat: "Открыть чат"
+    remove_speed_dial: "Удалить из быстрого набора"
+  share:
+    entire_screen: "Весь экран"
+    windows: "Окна"
+    screen_n: "Экран %{n}"
+    preview: "Предпросмотр"
+    options: "Параметры демонстрации"
+    grid_view: "Представление сетки"
+    list_view: "Представление списка"
+    minimize_preview: "Свернуть предпросмотр"
+    expand_preview: "Развернуть предпросмотр"
+  chrome:
+    video_call: Видеозвонок
+    audio_call: Голосовой звонок
+    call_options: Параметры звонка
+    meet_now: Начать собрание сейчас
+    stop_sharing: Остановить демонстрацию
+    raise_hand: Поднять руку
+    lower_hand: Опустить руку
+    lower_all_hands: Опустить все руки
+    end_meeting_for_all: Завершить собрание для всех
+    open_chat: Открыть чат
+    close_chat: Закрыть чат
+    share_entire_screen: Демонстрировать весь экран
+    share_window: Демонстрировать окно
+    computer_sound_on: Звук компьютера включен
+    computer_sound_off: Звук компьютера выключен
+    sharing_label: "Вы демонстрируете: %{label}"
+    no_microphone: Микрофон не найден
+    audio_off_meeting: Звук в этом собрании отключен
+    no_camera: Камера не найдена
+    sharing_when_connected: Демонстрация начнется после подключения звонка
+    no_share_sources: Нет экранов или окон, доступных для демонстрации
+    present_instead_title: "Демонстрировать вместо выступающего?"
+    present_instead_detail: "%{name} сейчас демонстрирует. Если вы начнете демонстрацию, текущая демонстрация будет завершена."
+    present_instead_confirm: "Демонстрировать"
+    no_windows: Окна не найдены
+    lobby_waiting: Вы в зале ожидания...
+    include_computer_sound: Включить звук компьютера
+    optimize_motion: "Оптимизировать для воспроизведения видео"
+    show_me_over_content: Показывать меня поверх содержимого
+    camera_on_first: Сначала включите камеру
+    noise_suppression: Подавление шума
+    music_mode: Режим музыки
+    mic_level: Уровень микрофона
+    push_to_talk: Микрофон включен — отпустите %{keys}, чтобы выключить микрофон
+    hand_raised: Поднята рука
+    hand_position: "Рука %{position}"
+    reconnecting: Повторное подключение...
+    microphone: Микрофон
+    speaker: Динамик
+    return_main: Вернуться в главное собрание
+    breakout_room: Переговорная комната
+    on_hold: На удержании
+    you_on_hold: "Вы на удержании"
+    open_in_browser: Открыть в браузере
+    recording_notice: Собрание записывается
+    recording_accept_hint: Ваш микрофон и камера останутся выключенными, пока вы не согласитесь.
+    transfer: Перевести
+    resume_person: "Возобновить %{name}"
+    video_quality: Качество видео
+    auto: Авто
+    effects: Эффекты
+    mirror_video: Зеркалить мое видео
+    auto_framing: Автоматическое кадрирование
+    adjust_brightness: Настроить яркость
+    soft_focus: Мягкий фокус
+    background: Фон
+    background_none: Нет
+    background_blur: Размытие
+    add_image: Добавить изображение...
+    mic: Микрофон
+    camera: Камера
+    share: Поделиться
+    reactions: Реакции
+    open_chat_unread: "Открыть чат (%{count})"
+    view: "Вид"
+  prejoin:
+    camera_off: Ваша камера выключена
+    default_camera: "Камера по умолчанию"
+    default_device: Устройство по умолчанию
+    starting_camera: Запуск камеры...
+    camera_failed: "Не удалось запустить камеру: %{detail}"
+    background: Фон
+    camera: Камера
+    microphone: Микрофон
+    speaker: Динамик
+    join_now: Присоединиться сейчас
+    choose_av: "Выберите параметры видео и звука, затем присоединяйтесь"
+    joined_one: "Присоединился еще 1 участник"
+    joined_many: "Участников присоединилось: %{count}"
+    joined_over_99: "Присоединилось более 99 участников"
+    in_meeting: "В этом собрании"
+    search_room: "Поиск переговорной"
+    rooms_failed: "Не удалось загрузить переговорные"
+    rooms_none: "Переговорные не найдены"
+    room_audio_hint: "Ваше устройство подключится без звука: микрофон и динамики будут у переговорной"
+  join_dialog:
+    title: Присоединиться с использованием идентификатора собрания
+    meeting_id: Идентификатор собрания
+    passcode: Код доступа
+    passcode_placeholder: Код доступа (если он есть в приглашении)
+  meeting:
+    new_title: Новое собрание
+    title_label: Название
+    title_placeholder: Добавьте название
+    people: Участники
+    date: Дата
+    start: Начало
+    end: Конец
+    details: Сведения
+    details_placeholder: Добавьте сведения
+    location: "Место"
+    location_placeholder: "Добавьте переговорную или место"
+    rooms: "Переговорные"
+    rooms_suggested: "Предложения"
+    rooms_browse: "Просмотреть все переговорные"
+    rooms_loading: "Загрузка переговорных..."
+    rooms_failed: "Не удалось загрузить переговорные. Вы по-прежнему можете ввести место."
+    rooms_none: "Переговорные не найдены. Вы по-прежнему можете ввести место."
+    room_available: "Свободна"
+    room_unavailable: "Занята"
+    you_unavailable: "Вы заняты"
+    rooms_series_hint: "Сведения о доступности относятся к первому собранию. Переговорная может отклонить ряд без даты окончания."
+    rooms_not_booked: "Собрание создано, но его не сохранил ни один календарь Outlook, поэтому переговорные могут быть не забронированы. %{url}"
+    optional_people: "Необязательные участники"
+    add_optional: "Добавить необязательного участника"
+    reminder: "Напоминание"
+    reminder_off: "Не напоминать"
+    reminder_at_start: "В момент события"
+    week_before: "За %{count} нед. до"
+    category: "Категория"
+    category_none: "Без категории"
+    private: "Частное"
+    err_calendars: "Не удалось сохранить собрание в %{calendars}."
+    show_as: Показать как
+    show_as_free: Свободно
+    show_as_working_elsewhere: Работа в другом месте
+    show_as_tentative: Под вопросом
+    show_as_busy: Занято
+    show_as_out_of_office: Нет на месте
+    edit_title: Изменить собрание
+    send_update: Отправить обновление
+    err_read_only: "Собрания нельзя планировать в режиме только для чтения."
+    err_edit_read_only: "Собрания нельзя изменять в режиме только для чтения."
+    err_edit_outdated: "Это собрание было изменено в другом месте, или не все его данные удалось прочитать. Откройте его заново либо измените сведения и участников в Outlook."
+    err_title: "Укажите название."
+    err_date: "Выберите дату."
+    err_start: "Такого времени начала не существует."
+    err_end: "Такого времени окончания не существует."
+    err_order: "Окончание должно быть позже начала."
+    err_no_email: "Не найден адрес электронной почты для %{name}."
+    err_ics_delete: "Подписки ICS только для чтения не позволяют удалять события"
+    err_ics_rsvp: "Подписки ICS только для чтения не позволяют отвечать на приглашения"
+    err_other_outlook_delete: "Календари Outlook только для чтения не позволяют удалять события"
+    err_other_outlook_rsvp: "Календари Outlook только для чтения не позволяют отвечать на приглашения"
+    err_cancelled: "Запрос отменен."
+    partial_create: "Ссылка на собрание готова, но не удалось записать его в календари %{calendars}: %{url}"
+    caldav_save_only: "Собрание сохранено, но этот календарь CalDAV не может отправлять приглашения: %{url}"
+    invites_unsent: "Собрание сохранено, но приглашения не были отправлены: %{url}"
+    err_repeat_until: "Ряд не может заканчиваться раньше его первого собрания."
+    scheduler: "Планировщик"
+    time_zone: "Часовой пояс"
+    back_to_form: "Назад"
+    required_people: "Обязательные участники"
+    availability: "Доступность"
+    suggestions: "Варианты времени"
+    suggestions_none: "Ни одно время не подходит всем"
+    suggestion_previous: "Предыдущий вариант"
+    suggestion_next: "Следующий вариант"
+    show_as_unknown: "Неизвестно"
+    recurring: "Повторение"
+    repeat_every: "Интервал повторения"
+    unit_day: "дн."
+    unit_week: "нед."
+    unit_month: "мес."
+    unit_year: "г."
+    repeat_until: "До"
+    repeat_no_end: "Выберите дату окончания"
+    week_first: "1"
+    week_second: "2"
+    week_third: "3"
+    week_fourth: "4"
+    week_last: "последний"
+    two_days: "%{first} и %{last}"
+    many_days: "%{days} и %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "ежедневно"
+    every_days: "раз в %{count} дн."
+    every_week: "еженедельно: %{days}"
+    every_weeks: "раз в %{count} нед.: %{days}"
+    every_month_date: "%{day}-го числа каждого месяца"
+    every_months_date: "%{day}-го числа раз в %{count} мес."
+    every_month_weekday: "ежемесячно: %{weekday} (№ в месяце: %{week})"
+    every_months_weekday: "раз в %{count} мес.: %{weekday} (№ в месяце: %{week})"
+    every_year_date: "ежегодно: %{date}"
+    every_year_weekday: "ежегодно: %{weekday} (№ в месяце %{month}: %{week})"
+    on_day: "%{day}-го числа"
+    on_weekday: "%{weekday} (№ в месяце: %{week})"
+    on_date: "Дата: %{date}"
+    on_weekday_of: "%{weekday} (№ в месяце %{month}: %{week})"
+    series_until: "Повторяется %{pattern}, с %{start} до %{end}, с %{date} по %{until}"
+    series_no_end: "Повторяется %{pattern}, с %{start} до %{end}, начиная с %{date}"
+    series_all_day_until: "Повторяется %{pattern}, с %{date} по %{until}"
+    series_all_day_no_end: "Повторяется %{pattern}, начиная с %{date}"
+  model:
+    respond: "Ответить"
+    size_small: "Маленький"
+    size_medium: "Средний"
+    size_large: "Большой"
+    position_bottom: "Внизу"
+    position_top: "Вверху"
+    layout_gallery: "Галерея"
+    layout_speaker: "Выступающий"
+    layout_content: "Фокус на содержимом"
+    in_this_call: "В этом звонке"
+    in_this_meeting: "В этом собрании"
+    group_organizers: "Организаторы"
+    group_presenters: "Выступающие"
+    group_attendees: "Участники"
+    role_organizer: "Организатор"
+    level_good: "Хорошее"
+    level_poor: "Слабое"
+    level_bad: "Плохое"
+    net_loss: "Потери пакетов"
+    net_round_trip: "Время туда-обратно"
+    net_jitter: "Дрожание"
+    net_sent: "Отправлено"
+    net_received: "Получено"
+    transport: "Транспорт: DTLS-SRTP"
+    transport_cipher: "Транспорт: DTLS-SRTP (%{cipher})"
+    media_direct: "Медиа: прямое подключение к %{name}"
+    media_mixer: "Медиа: через сервер мультимедиа Microsoft"
+    ring_video: "Входящий видеозвонок"
+    ring_group_audio: "Входящий групповой голосовой звонок"
+    ring_audio: "Входящий голосовой звонок"
+    rr_role_recording: "Только организаторы собрания и выступающие могут управлять записью"
+    rr_role_transcription: "Только организаторы собрания и выступающие могут управлять транскрибированием"
+    rr_organizer_off: "Недоступно, так как организатор собрания отключил запись для этого собрания"
+    rr_organizer_only: "Только организатор и соорганизатор собрания могут управлять записью для этого собрания"
+    rr_starting: "Запуск..."
+    rr_external: "Недоступно для участников вне организации организатора"
+    rr_call_policy: "Недоступно для этого звонка согласно политике организации. Обратитесь к ИТ-администратору, чтобы получить доступ."
+    rr_meeting_policy: "Недоступно для этого собрания согласно политике организации. Обратитесь к ИТ-администратору, чтобы получить доступ."
+    rr_org_policy: "Недоступно согласно политике организации. Обратитесь к ИТ-администратору, чтобы получить доступ."
+    rr_capability: "Недоступно в этом собрании"
+    rec_start: "Начать запись"
+    rec_audio_only: "Записать только звук"
+    rec_transcript_only: "Начать только транскрибирование"
+    rec_confirm_both: "Остановить запись и транскрибирование?"
+    rec_confirm_recording: "Остановить запись?"
+    rec_confirm_transcription: "Остановить транскрибирование?"
+    rec_stop: "Остановить запись"
+    rec_stop_transcription: "Остановить транскрибирование"
+    rec_stop_both: "Остановить обе"
+    chip_recording_audio: "Запись звука"
+    chip_recording: "Запись"
+    chip_transcribing: "Транскрибирование"
+    end_removed_meeting: "Вы удалены из собрания"
+    end_removed_call: "Вы удалены из звонка"
+    end_dropped: "Звонок прерван"
+    end_removed_meeting_detail: "Кто-то только что удалил вас из собрания. Вы можете попробовать присоединиться снова."
+    end_removed_call_detail: "Кто-то только что удалил вас из звонка. Вы можете попробовать присоединиться снова."
+    end_dropped_call_detail: "К сожалению, не удалось восстановить звонок. Убедитесь, что у вас есть подключение к интернету, и попробуйте перезвонить."
+    end_dropped_meeting_detail: "К сожалению, не удалось вернуть вас в собрание. Убедитесь, что у вас есть подключение к интернету, и попробуйте присоединиться снова."
+    end_call_back: "Перезвонить"
+    end_rejoin: "Присоединиться снова"
+    dismiss: "Закрыть"
+    test_call: "Тестовый звонок"
+    consult_on_hold: "%{name} на удержании"
+    consult_transferring: "Перевод %{name} на %{target}..."
+    someone: "Кто-то"
+    is_sharing: "%{name} демонстрирует экран"
+    is_sharing_whiteboard: "%{name} демонстрирует Whiteboard"
+    is_sharing_document: "%{name} демонстрирует документ"
+    ringing: "Идет звонок"
+    calling: "Звонок..."
+    left: "Покинул(а)"
+    joining: "Присоединение..."
+    connecting: "Соединение..."
+    call_ended_after: "Звонок завершен, длительность %{elapsed}"
+    call_ended: "Звонок завершен"
+    call_cancelled: "Звонок отменен"
+    call_failed: "Не удалось выполнить звонок: %{message}"
+    unexpected_stop: "Звонок неожиданно прервался"
+    peer_declined: "%{name} отклонил(а) звонок"
+    no_answer: "Нет ответа"
+    peer_unavailable: "%{name} недоступен"
+    meeting: "Собрание"
+    unknown: "Неизвестный"
+    log_missed: "Пропущенный звонок"
+    log_declined: "Отклоненный звонок"
+    log_incoming: "Входящий"
+    log_outgoing: "Исходящий"
+    filter_all: "Все"
+    filter_missed: "Пропущенные"
+    no_missed: "Нет пропущенных звонков"
+    no_incoming: "Нет входящих звонков"
+    no_outgoing: "Нет исходящих звонков"
+    audio_computer: "Звук компьютера"
+    audio_room: "Звук переговорной"
+    audio_none: "Без звука"
+    reminder_started: "%{clock} — началось"
+    reminder_live: "%{clock} — идет сейчас"
+    reminder_now: "%{clock} — начинается сейчас"
+    reminder_soon: "%{clock} — начнется через %{minutes} мин"
+  gallery:
+    maximize: "Развернуть окно собрания"
+    show_more_people: "Показать больше участников"
+    show_speaker_only: "Показать только активного выступающего"
+  health:
+    bitrate: "Исходящая скорость потока"
+    cpu_banner: "Ваш компьютер перегружен. Отключение видеоэффектов может помочь."
+    encryption: "Шифрование"
+    frame_rate: "Исходящая частота кадров"
+    limited_bandwidth: "Пропускная способность"
+    limited_by: "Ограничено"
+    measuring: "Измерение..."
+    network: "Сеть"
+    network_banner: "Ваша сеть нестабильна. Отключение входящего видео может помочь."
+    quality: "Качество"
+    resolution: "Исходящее разрешение"
+    screen_sharing: "Демонстрация экрана"
+    secured: "Защищено с помощью шифрования Teams"
+    title: "Состояние звонка"
+    turn_off_effects: "Отключить эффекты"
+    turn_off_incoming: "Отключить входящее видео"
+    video: "Видео"
+  hold:
+    local_detail: "%{name} не слышит вас, и вы не слышите этого участника."
+    remote_detail: "%{name} поставил(а) звонок на удержание."
+  layout:
+    fullscreen_hint: "Нажмите Esc, чтобы выйти из полноэкранного режима"
+    next_page: "Следующая страница"
+    previous_page: "Предыдущая страница"
+    show_me: "Показать меня"
+    show_without_video: "Показать участников без видео"
+    without_video: "%{count} без видео"
+  mini:
+    back_to_call: "Вернуться к звонку"
+    hide: "Скрыть"
+  options:
+    attendee_camera: "Разрешить участникам использовать камеру"
+    attendee_mic: "Разрешить участникам использовать микрофон"
+    bypass_lobby: "Кто может обходить зал ожидания"
+    chat: "Чат собрания"
+    choice:
+      everyone: "Все"
+      in_meeting_only: "Только участники собрания"
+      off: "Выкл."
+      on: "Вкл."
+      only_me: "Только я"
+      people_i_invite: "Приглашенные мной"
+      people_in_my_org: "Люди из моей организации"
+      people_in_my_org_and_trusted_orgs: "Люди из моей организации и доверенных организаций"
+      people_in_my_org_no_guests: "Люди из моей организации, без гостей"
+    loading: "Загрузка параметров собрания..."
+    presenters: "Кто может выступать"
+    reactions: "Разрешить реакции"
+    record: "Записывать автоматически"
+    saving: "Сохранение..."
+    title: "Параметры собрания"
+  organizer:
+    admit_all: "Допустить всех"
+    allow_camera: "Разрешить использовать камеру"
+    allow_mic: "Разрешить использовать микрофон"
+    captions_failed: "Не удалось запустить автоматические субтитры"
+    captions_off: "Отключить автоматические субтитры"
+    captions_on: "Включить автоматические субтитры"
+    captions_starting: "Запуск автоматических субтитров..."
+    disable_camera: "Выключить камеру"
+    disable_mic: "Отключить микрофон"
+    fill_frame: "Заполнить кадр"
+    fit_frame: "Вписать в кадр"
+    hide_for_me: "Скрыть для меня"
+    hold: "Удержать"
+    lobby_view: "Просмотреть"
+    lobby_many: "Участников в зале ожидания: %{count}"
+    lobby_one: "1 участник в зале ожидания"
+    make_attendee: "Сделать участником"
+    make_presenter: "Сделать выступающим"
+    more: "Еще"
+    mute: "Отключить звук"
+    pin_for_me: "Закрепить для меня"
+    remove_detail: "Этот участник покинет звонок и сможет вернуться, только если присоединится снова."
+    remove_from_meeting: "Удалить из собрания..."
+    remove_title: "Удалить %{name} из собрания?"
+    spotlight: "Закрепить видео"
+    spotlight_all: "Закрепить для всех"
+    stop_spotlight: "Отменить закрепление"
+    transfer_menu: "Перевести..."
+    turn_on_incoming_video: "Включить входящее видео"
+    unpin: "Открепить"
+    whiteboard: "Whiteboard"
+  people:
+    admit_all: "Допустить всех"
+    allow_attendee_camera: "Разрешить участникам использовать камеру"
+    allow_attendee_mic: "Разрешить участникам использовать микрофон"
+    close_list: "Закрыть список участников"
+    disable_attendee_camera: "Отключить камеру для участников"
+    disable_attendee_mic: "Отключить микрофон для участников"
+    hands_count: "Поднятые руки (%{count})"
+    lobby_count: "В зале ожидания (%{count})"
+    lock_meeting: "Заблокировать собрание"
+    locked: "Заблокировано"
+    locked_detail: "Собрание заблокировано. Новые участники не могут присоединиться."
+    lower_all: "Опустить все руки"
+    meeting_options_menu: "Параметры собрания..."
+    more: "Еще"
+    mute_all: "Отключить все микрофоны"
+    people_count: "Участники (%{count})"
+    ringing: "Идет звонок"
+    show: "Показать участников"
+    title: "Участники"
+    unlock: "Разблокировать"
+    unlock_meeting: "Разблокировать собрание"
+  reaction:
+    applause: "Аплодисменты"
+    heart: "Сердце"
+    laugh: "Смех"
+    like: "Нравится"
+    surprised: "Удивление"
+  recap:
+    content: "Содержимое"
+    expires_many: "Истекает через %{count} дн."
+    expires_one: "Истекает через 1 день"
+    view: "Просмотреть сводку"
+  record:
+    captions_settings: "Параметры субтитров"
+    label: "Запись и транскрибирование"
+    position: "Положение"
+    show_transcript: "Показать расшифровку"
+    size: "Размер"
+    spoken_language: "Язык речи"
+    speaker_name: "Имя говорящего"
+    stop_detail: "Файл сохраняется в OneDrive организатора, а ссылка приходит в чат собрания."
+  stage:
+    bring_back: "Вернуть"
+    full_window_hint: "Дважды щелкните или нажмите Esc, чтобы выйти из режима полного окна"
+    pop_out: "В отдельное окно"
+    popped: "Общее содержимое открыто в отдельном окне"
+    reset_zoom: "Сбросить масштаб"
+    shared_content: "Общее содержимое"
+    waiting: "Загрузка демонстрируемого экрана..."
+  transcript:
+    close: "Закрыть расшифровку"
+    empty: "Пока ничего не сказано. Сказанные слова появятся здесь."
+    jump_latest: "Перейти к последнему"
+    no_match: "Нет записей, соответствующих поиску."
+    search: "Поиск по расшифровке"
+    title: "Расшифровка"
+  view:
+    chat_bubbles: "Пузырьки чата"
+    hide_me: "Скрыть меня"
+    hide_no_video: "Скрыть участников без видео"
+    hide_timer: "Скрыть таймер собрания"
+    layout: "Макет"
+    only_while_sharing: "Только во время демонстрации"
+calendar:
+  peek:
+    edit: Изменить
+    all_day: Весь день
+    teams_meeting: Собрание Microsoft Teams
+    google_meet: Google Meet
+    series: Ряд
+    accepted: Принято
+    declined: Отклонено
+    tentative: Под вопросом
+    no_response: "Нет ответа"
+    email_organizer: Написать организатору
+    message_placeholder: Добавить сообщение (необязательно)
+    accept: Принять
+    decline: Отклонить
+    tentative_action: Под вопросом
+    this_occurrence: Этот экземпляр
+    entire_series: Весь ряд
+    join_link: Ссылка для присоединения
+    tracking: Отслеживание
+    rsvp: Ответ
+    accepted_of: "Принято: %{accepted} из %{total}"
+    you_responded: Вы ответили «%{reply}»
+    more_people: "и еще %{count}"
+    attendees: Участники
+    organizer: Организатор
+    required: Обязательные
+    optional: Необязательные
+    attendees_unknown: Список участников недоступен.
+    when_starts: Когда начнется событие
+    minute_before: "За %{count} минуту до"
+    minutes_before: "За %{count} мин. до"
+    hour_before: "За %{count} час до"
+    hours_before: "За %{count} ч до"
+    day_before: "За %{count} день до"
+    days_before: "За %{count} дн. до"
+    view_source: Просмотреть источник
+    open_in_google: Открыть в Google Calendar
+    email_guests: Написать гостям
+    canceled_prefix: "Отменено: "
+    no_title: (Без названия)
+    forward: Переслать
+    forward_occurrence: Переслать экземпляр
+    forward_series: Переслать ряд
+  view:
+    title: Календарь
+    today: Сегодня
+    span_day: День
+    span_work_week: Рабочая неделя
+    span_week: Неделя
+    span_month: Месяц
+    previous_day: Перейти к предыдущему дню
+    previous_week: Перейти к предыдущей неделе
+    previous_month: Перейти к предыдущему месяцу
+    next_day: Перейти к следующему дню
+    next_week: Перейти к следующей неделе
+    next_month: Перейти к следующему месяцу
+    join_with_id: Присоединиться по ИД
+    meet_now: Быстрое собрание
+    new_meeting: Новое собрание
+    toggle_pane: Показать или скрыть список календарей
+    loading: Загрузка...
+    source_failed: "Не удалось загрузить %{source}."
+    more: "Еще %{count}"
+    copy_join_info: Копировать данные собрания
+    chat_with_participants: Чат с участниками
+    previous_month_short: Предыдущий месяц
+    next_month_short: Следующий месяц
+    add_calendar: Добавить календарь
+    my_calendars: Мои календари
+    outlook_groups: Группы
+    people_calendars: "Календари людей"
+    show_this_only: "Только этот календарь"
+    hide_calendar: "Скрыть этот календарь"
+    people_not_saved: "Изменение не сохранено в вашей учетной записи."
+    person_not_loaded: "Не удалось загрузить этот календарь."
+    color: "Цвет"
+    color_automatic: "Автоматический"
+    color_custom: "Настраиваемый"
+    color_hue: "Оттенок"
+    color_saturation: "Насыщенность"
+    color_brightness: "Яркость"
+    move_up: "Переместить вверх"
+    move_down: "Переместить вниз"
+    move_to: "Переместить в"
+    rename_group: "Переименовать"
+    delete_group: "Удалить"
+    delete_group_text: "Группа %{name} будет удалена."
+    new_group: "Новая группа календарей"
+    group_name: "Название группы"
+    arrange_by_name: "Упорядочить по имени"
+    add_from_directory: "Добавить из каталога"
+    add_from_directory_hint: "Выберите людей из вашей организации, чтобы видеть их календари."
+    add_other_calendar: "Другие календари"
+    merge: "Объединить"
+    merge_tip: "Показать все выбранные календари в одном представлении"
+    split_tip: "Показать календари рядом"
+    outlook_no_access: Нет доступа
+    show_all: Показать все
+    show_fewer: Показать меньше
+    series: Ряд
+  weekday:
+    mon: Понедельник
+    tue: Вторник
+    wed: Среда
+    thu: Четверг
+    fri: Пятница
+    sat: Суббота
+    sun: Воскресенье
+  weekday_short:
+    mon: Пн
+    tue: Вт
+    wed: Ср
+    thu: Чт
+    fri: Пт
+    sat: Сб
+    sun: Вс
+  month:
+    m01: Январь
+    m02: Февраль
+    m03: Март
+    m04: Апрель
+    m05: Май
+    m06: Июнь
+    m07: Июль
+    m08: Август
+    m09: Сентябрь
+    m10: Октябрь
+    m11: Ноябрь
+    m12: Декабрь
+  dialog:
+    request_cancelled: "Запрос отменен."
+  actions:
+    save_file: "Сохранить как .ics"
+    reminder: "Напоминание"
+    reminder_off: "Не напоминать"
+    propose_time: "Предложить другое время"
+    categorize: "Классифицировать"
+    clear_categories: "Очистить все категории"
+    tentative_and_propose: "Отметить «Под вопросом» и предложить другое время"
+    decline_and_propose: "Отклонить и предложить другое время"
+    delete_title: "Удалить «%{title}»?"
+    duplicate: "Дублировать"
+    err_read_only: "Режим только для чтения: собрание не изменено"
+    err_failed: "Не удалось изменить собрание"
+    note: "Ответить с примечанием"
+    week_before: "За 1 неделю до"
+  forward:
+    title: Переслать собрание
+    series_title: Переслать ряд
+    note_placeholder: Добавить примечание (необязательно)
+    err_no_people: Добавьте хотя бы одного человека.
+    err_read_only: "Режим только для чтения: собрание не переслано"
+agents:
+  start:
+    new_session: Новый сеанс
+    recent_sessions: Недавние сеансы
+    other_sessions: Другие сеансы
+    recent: Недавние
+    browse: Обзор...
+    session: Сеанс
+    working_dir: Рабочий каталог
+    message_to_session: Сообщение для сеанса
+    extra_instructions: Дополнительные инструкции (необязательно)
+    show_prompt: Показать запрос
+    send: Отправить
+    allow_and_start: Разрешить и запустить
+    start: Запустить
+    message_placeholder: Введите сообщение для отправки
+    chat_invisible: "Агенты пока не видят этот чат."
+    extra_placeholder: "например: только бэкенд, открыть PR по завершении"
+    action_default: действие по умолчанию
+    from_session: из сеанса
+    other_distro: Эта папка находится в другом дистрибутиве WSL, чем агент
+  panel:
+    empty: Запусков агентов пока нет. Наведите курсор на сообщение и нажмите кнопку с роботом.
+    running: Выполняется
+    show: Показать
+  settings:
+    note: "Агенты получают сообщение, его отправителя и до 20 предыдущих сообщений. Ничего не отправляется в Teams без вас."
+    on_this_computer: НА ЭТОМ КОМПЬЮТЕРЕ
+    scan_again: Сканировать снова
+    no_cli_found: "Не найдено ни одного CLI для добавления: Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness, Hermes Agent."
+    agents_header: АГЕНТЫ
+    actions_header: ДЕЙСТВИЯ — В ЭТОМ ПОРЯДКЕ В МЕНЮ
+    session_folders_header: "ПАПКИ СЕАНСОВ"
+    add_folder: "+ Добавить папку"
+    session_folders_hint: "Работающие сеансы агентов читаются из ~/.claude и из этих папок. Пока так регистрирует сеансы только Claude Code: добавьте папку конфигурации каждого профиля Claude, который вы запускаете с CLAUDE_CONFIG_DIR."
+    session_folder: "Папка сеансов"
+    session_folder_hint: "Папка конфигурации агента, например ~/.claude-work для профиля Claude, запущенного с CLAUDE_CONFIG_DIR. ~ и относительные пути отсчитываются от домашней папки агента."
+    write_with: Писать через
+    rewrite_hint: Переписывание в поле ввода и на панели помощника чата. Для Microsoft Copilot нужна лицензия.
+    answer_with: "Отвечать через %{name}"
+    new_action: Новое действие
+    custom_agent: Пользовательский агент
+    unknown_agent: Неизвестный агент
+    add_action: "+ Добавить действие"
+    add_agent: "+ Добавить агента"
+    agent: "Агент"
+    api_key: "Ключ API"
+    api_key_saved: "Ключ сохранен. Введите новый, чтобы заменить его. Для Ollama можно оставить пустым."
+    api_key_stored: "Хранится в локальной базе данных приложения. Для Ollama можно оставить пустым."
+    ask_extra: "Запрашивать дополнительные инструкции"
+    ask_extra_detail: "Диалог перед каждым запуском"
+    base_url: "Базовый URL"
+    base_url_hint: "Совместимо с OpenAI, включая /v1."
+    choose_agent: "Выберите агента"
+    choose_model: "Выберите модель"
+    command: "Команда"
+    command_empty: "Команда пуста"
+    command_hint: "Запрос передается в stdin, если в команде нет {prompt}."
+    answer_without_tool_limit: "С «Ответить на это» агент может использовать все ваши инструменты и серверы MCP, не спрашивая вас. Сообщение от другого человека может попытаться заставить его это сделать."
+    distro_name: "Имя дистрибутива"
+    extra_args: "Дополнительные аргументы"
+    extra_args_hint: "Добавляются после команды агента."
+    found: "Найдено: %{line}"
+    host: "Этот компьютер"
+    installed_models: "Установленные модели"
+    installed_models_hint: "Загружаются с конечной точки. Выбор заполняет поле «Модель»."
+    label: "Метка"
+    loading_models: "Загрузка моделей..."
+    mcp_flag: "Флаг конфигурации MCP"
+    mcp_flag_hint: "Передает агенту конечную точку MCP Teams. Пусто = нет."
+    model: "Модель"
+    model_hint: "Выберите загруженную модель или введите идентификатор. Список перезагрузится, когда вы покинете поле URL или ключа."
+    models_many: "Моделей: %{count}"
+    models_one: "1 модель"
+    name: "Имя"
+    open_session_hint: "Доступно: {cwd} и {session_id}."
+    output: "Вывод"
+    output_claude: "Claude stream-json — шаги в реальном времени"
+    output_copilot: "Copilot JSON — шаги в реальном времени"
+    output_hint: "Обычный текст показывает только время и последнюю строку."
+    output_text: "Обычный текст — время и последняя строка"
+    prompt: "Запрос"
+    resume: "Возобновлять прерванные запуски"
+    resume_detail: "Продолжать работу агентов после перезапуска приложения"
+    runs_in: "Запускается в"
+    runs_in_hint: "Этот компьютер или дистрибутив WSL. Пути ниже относятся к этой системе."
+    test: "Проверить"
+    testing: "Проверка..."
+    working_dir_hint: "Путь внутри системы, в которой работает агент."
+    wsl_default: "WSL — дистрибутив по умолчанию"
+    wsl_named: "WSL — именованный дистрибутив"
+  run:
+    open_session: Открыть сеанс
+    log: Журнал
+    failed: Сбой
+    stopped: Остановлен
+    no_output: Нет вывода
+    no_steps: Пока нет шагов
+  toast:
+    open_chat: Открыть чат
+    review: Проверить
+auth:
+  sign_in: Войти
+  splash:
+    starting: Запуск Rusty Teams
+    signing_in: Вход
+    opening_browser: Открытие браузера для входа...
+    awaiting_browser: Войдите в Teams в открывшемся окне браузера
+    finishing: Завершение входа...
+    browser_failed: "Не удалось открыть браузер для входа (Chrome, Edge, Brave, Helium, Firefox, Zen)"
+    browser_still_loading_hint: Логотип Teams в браузере означает, что страница входа еще загружается
+    first_start_hint: Первый запуск может занять чуть больше времени
+    loading_chats: Загрузка чатов
+    syncing: Синхронизация новых сообщений
+    opening: "Открытие %{title}"
+    cannot_reach: "Не удается подключиться к Teams, повторяем попытку"
+    personal_account_unsupported: "Вы вошли с личной учетной записью Microsoft. Приложение ищет свой сеанс Teams Free. Вы также можете войти с рабочей или учебной учетной записью."
+  banner:
+    other_account: "В браузере выполнен вход в другую учетную запись, не ту, что в этом приложении. Синхронизации не будет, пока вы не вернетесь к прежней."
+    connecting: Подключение...
+    reconnecting: Повторное подключение...
+    offline: Что-то пошло не так при подключении к Teams. Выполните повторное подключение, чтобы продолжить общение.
+    sign_in: Требуется вход. Войдите в Teams в открывшемся окне браузера.
+    back_to_org: "Вернуться к %{name}"
+    personal_account_unsupported: "Вы вошли с личной учетной записью Microsoft. Приложение ищет свой сеанс Teams Free. Вы также можете войти с рабочей или учебной учетной записью."
+    live_unavailable: Обновления в реальном времени недоступны
+    last_synced: "Последняя синхронизация %{time}"
+    sign_in_page: "Страница входа: %{host}"
+  email_prompt:
+    title: Вход в Teams
+    hint: Введите адрес электронной почты, чтобы приложение могло отличить рабочую или учебную учетную запись от личной.
+    placeholder: Адрес электронной почты
+    continue: Продолжить
+    checking: Проверка...
+shell:
+  settings_and_more: Параметры и другое
+  show_apps: Показать приложения
+  search_hint: Поиск чатов, людей и каналов
+  restart_to_update: Перезапустить для обновления
+  restarting: Перезапуск...
+  link_copied: "Ссылка скопирована"
+  opening_host: "Открытие %{host}..."
+  opening_link: "Открытие ссылки..."
+status:
+  available: В сети
+  busy: Занят
+  do_not_disturb: Не беспокоить
+  be_right_back: Скоро вернусь
+  away: Нет на месте
+  offline: Не в сети
+  appear_away: Показывать как «Нет на месте»
+  appear_offline: Показывать как «Не в сети»
+  duration_30_minutes: 30 минут
+  duration_1_hour: 1 час
+  duration_2_hours: 2 часа
+  duration_today: Сегодня
+  duration_this_week: Эта неделя
+  set_status: Задать статус
+  work_location_failed: "Не удалось задать рабочее место. Повторите попытку."
+  duration_never: Никогда
+  duration_4_hours: 4 часа
+  placeholder: "Какое у вас сообщение статуса?"
+  clear_after: Очистить сообщение статуса через
+  show_when_messaged: Показывать, когда люди пишут мне
+  clear_message: Очистить сообщение
+  schedule_out_of_office: Настроить отсутствие на рабочем месте
+downloads:
+  title: "Загрузки"
+  empty: "Здесь появляются файлы из чатов и каналов, которые вы скачиваете."
+  show_in_folder: "Показать в папке"
+  failed: "Не удалось сохранить: %{reason}"
+status_menu:
+  guest_org: "%{name} (гость)"
+  org_sign_in: С этой организацией возникла проблема. Переключитесь, чтобы узнать подробнее.
+  org_live_blocked: Нет уведомлений от этой организации. Их блокирует сеть вашей организации. Переключитесь, чтобы видеть новые сообщения.
+  view_account: Просмотреть учетную запись
+  sign_out: "Выйти"
+  switch_account: Сменить учетную запись
+  set_status_message: Задать сообщение статуса
+  resume_notifications: Возобновить уведомления
+  chat_list: Список чатов
+  translation: Перевод
+  notification_settings: Параметры уведомлений
+  test_call: Сделать тестовый звонок
+  simulate_incoming: Имитировать входящий звонок
+  duration: Длительность
+  reset_status: Сбросить статус
+  work_location_today: Указать рабочее место на сегодня
+  office: Офис
+  remote: Удаленно
+  clear_work_location: Очистить рабочее место
+  build: "Сборка %{build_id}"
+sidebar:
+  syncing: "Синхронизация %{done} из %{total}"
+  pinned: Закреплено
+  quick_views: Выборки
+  show_quick_view: "Показать"
+  quick_view_always: "Показывать всегда"
+  quick_view_unread: "Когда есть непрочитанные"
+  quick_view_hide: "Скрыть"
+  teams: Teams
+  proposal_from: "Предложение от %{agent}"
+  show_message_previews: Показывать предварительный просмотр сообщений
+  mark_all_read: Пометить все как прочитанные
+  collapse_all: Свернуть все разделы
+  hidden_teams: Скрытые команды
+  see_all_channels: Показать все каналы
+  see_fewer_channels: Показать меньше каналов
+  loading_older: Загрузка предыдущих чатов
+  new_chat: Новый чат
+  new_chat_shortcut: Новый чат (Ctrl+N)
+  more_options: Дополнительные параметры
+  draft: Черновик
+  draft_prefix: "Черновик:"
+  not_sent: Не отправлено
+  see_more: "Показать еще (%{count})"
+  see_less: Показать меньше
+  new_section: Создать раздел
+  rename_section: Переименовать раздел
+  move_up: Переместить вверх
+  move_down: Переместить вниз
+  sort: Сортировка
+  sort_custom: Вручную
+  sort_most_recent: По недавним
+  view: "Вид"
+  view_all: "Все"
+  view_unread_only: "Только непрочитанные"
+  see_read: "Показать прочитанные"
+  delete_section: Удалить раздел
+  delete_section_title: "Удалить раздел «%{name}»?"
+  delete_section_detail: Чаты из него вернутся в раздел «Чаты».
+  new_channel: Создать канал
+  join_team: "Присоединиться к команде"
+  new_message: Новое сообщение
+  new_items: Новые элементы
+  notifications: Уведомления
+  notify_banner_activity: Баннер и действия
+  notify_activity_only: Только действия
+  notify_off: "Выкл."
+  include_thread_replies: Включать ответы в цепочках
+  filter:
+    placeholder: Фильтр по имени человека или чата
+    channel_placeholder: Фильтр по имени канала
+    no_matches: "Совпадений не найдено."
+    clear: Очистить фильтры
+    clear_text: Очистить текст фильтра
+    show_box: Показать поле ввода фильтра
+    close_box: Закрыть поле ввода фильтра
+    show_shortcut: "%{label} (Ctrl+Shift+F)"
+    unread: Непрочитанные
+  pill:
+    unread: Непрочитанные
+    mentions: "@Упоминания"
+    chats: Чаты
+    meetings: Чаты собраний
+    muted: Без звука
+  quick_view:
+    reminders: "Напоминания"
+    reminders_empty: "Напоминаний нет. Выберите «Напомнить» в меню ... сообщения."
+    mentions: Упоминания
+    drafts: Черновики
+    saved: Сохраненные
+    mentions_empty: "Пока нет упоминаний. Когда вас кто-то упомянет, это появится здесь."
+    drafts_empty: Нет черновиков. Здесь появляются сообщения, которые вы начали и не отправили.
+    saved_empty: Нет сохраненных сообщений. Нажмите «...» у сообщения и выберите «Сохранить сообщение».
+  favorites: Избранное
+  other_chats: Другие чаты
+  empty_folder: Пусто. Перетащите чаты сюда.
+  message_deleted: Сообщение удалено
+  chat_message_deleted: Это сообщение было удалено
+  preview:
+    image: "Отправлено изображение"
+    gif: "📷 GIF"
+    video: "🎥 Видео"
+    file: "Отправлен файл"
+    card: "Отправлена карточка"
+    forward: "Переслано сообщение"
+    audio: "🎙 Голосовое сообщение"
+    loop: "Компонент Loop"
+    recording_started: "Запись начата"
+    recording_stopped: "Запись остановлена"
+    recording_ready: "Запись готова"
+    transcript: "Доступна расшифровка"
+    user_added: "Пользователь добавлен"
+    bot_added: "Бот добавлен"
+    user_joined: "Пользователь присоединился"
+shortcuts:
+  search: "Поиск по действию или сочетанию клавиш"
+  empty: "Нет подходящих сочетаний клавиш"
+  title: Сочетания клавиш
+  key:
+    shift: "Shift"
+    up: "вверх"
+    down: "вниз"
+    left: "влево"
+    right: "вправо"
+    enter: "Enter"
+    space: "Пробел"
+    page_up: "PgUp"
+    page_down: "PgDn"
+    home: "Home"
+    end: "End"
+    plus: "Плюс"
+    minus: "Минус"
+    escape: "Esc"
+  group:
+    general: Общие
+    navigation: Навигация
+    composer: Сообщения и поле ввода
+    calls: Звонки
+  label:
+    accept_audio_call: "Принять голосовой звонок"
+    accept_video_call: "Принять видеозвонок"
+    bold: "Полужирный"
+    code: "Код"
+    code_block: "Блок кода"
+    decline_call: "Отклонить звонок"
+    delete_column_row_or_table: "Удалить столбец, строку или таблицу"
+    edit_last_message: "Изменить последнее сообщение"
+    expand_compose_box: "Развернуть поле ввода"
+    filter_chat_list_by_chats_only: "Фильтровать список чатов: только чаты"
+    filter_chat_list_by_meeting_chats_only: "Фильтровать список чатов: только чаты собраний"
+    filter_chat_list_by_muted_chats_only: "Фильтровать список чатов: только чаты с отключенными уведомлениями"
+    mark_all_as_read: Пометить все как прочитанные
+    collapse_all_sections: Свернуть все разделы
+    filter_chat_list_by_unread_chats_only: "Фильтровать список чатов: только непрочитанные"
+    find_in_chat: "Найти в чате"
+    full_screen: "Полноэкранный режим"
+    go_back: "Назад"
+    go_forward: "Вперед"
+    go_to_a_specific_chat_or_channel: "Перейти к определенному чату или каналу"
+    go_to_compose_box: "Перейти в поле ввода"
+    go_to_next_unread_conversation: "Перейти к следующей непрочитанной беседе"
+    go_to_previous_unread_conversation: "Перейти к предыдущей непрочитанной беседе"
+    go_to_search: "Перейти к поиску"
+    hang_up_or_leave: "Завершить звонок или покинуть собрание"
+    heading_1: "Заголовок 1"
+    heading_2: "Заголовок 2"
+    heading_3: "Заголовок 3"
+    hold_to_talk_while_muted: "Удерживайте, чтобы говорить при выключенном микрофоне"
+    insert_column_or_row: "Вставить столбец или строку"
+    insert_link: "Вставить ссылку"
+    italic: "Курсив"
+    join_the_meeting_from_its_reminder: "Присоединиться к собранию из напоминания"
+    jump_to_last_read_or_newest_message: "Перейти к последнему прочитанному или самому новому сообщению"
+    keyboard_shortcuts: "Сочетания клавиш"
+    mute_or_unmute: "Выключить или включить микрофон"
+    new_chat: "Новый чат"
+    next_chat_or_channel: "Следующий чат или канал"
+    open_activity: "Открыть «Действия»"
+    open_agents: "Открыть «Агенты»"
+    open_calendar: "Открыть «Календарь»"
+    open_filter: "Открыть фильтр"
+    open_saved: "Открыть «Сохраненные»"
+    open_the_lobby_list: "Открыть список зала ожидания"
+    open_the_share_menu_or_stop_sharing: "Открыть меню демонстрации или остановить демонстрацию"
+    pan_shared_content_up: "Сдвинуть общее содержимое вверх"
+    pan_shared_content_down: "Сдвинуть общее содержимое вниз"
+    pan_shared_content_left: "Сдвинуть общее содержимое влево"
+    pan_shared_content_right: "Сдвинуть общее содержимое вправо"
+    paragraph: "Абзац"
+    paste_as_plain_text: "Вставить как обычный текст"
+    pop_out_selected_chat: "Открыть выбранный чат в отдельном окне"
+    previous_chat_or_channel: "Предыдущий чат или канал"
+    quote: "Цитировать"
+    raise_or_lower_hand: "Поднять или опустить руку"
+    remove_all_filters_in_the_chat_list: "Убрать все фильтры в списке чатов"
+    reply_to_the_last_message: "Ответить на последнее сообщение"
+    reply_to_the_message_under_the_pointer: "Ответить на сообщение под курсором"
+    reset_zoom_level: "Сбросить масштаб"
+    reset_zoom_on_shared_content: "Сбросить масштаб общего содержимого"
+    schedule_send: "Отложить отправку"
+    search_and_switch_chats: "Поиск и переключение между чатами"
+    scroll_messages_up_one_page: "Прокрутить сообщения на страницу вверх"
+    scroll_messages_down_one_page: "Прокрутить сообщения на страницу вниз"
+    scroll_messages_to_the_top: "Прокрутить сообщения к началу"
+    scroll_messages_to_the_bottom: "Прокрутить сообщения к концу"
+    send_expanded_compose_box: "Отправить (развернутое поле ввода)"
+    set_presence_status_to_available: "Установить статус присутствия «В сети»"
+    set_presence_status_to_away: "Установить статус присутствия «Нет на месте»"
+    set_presence_status_to_be_right_back: "Установить статус присутствия «Скоро вернусь»"
+    set_presence_status_to_busy: "Установить статус присутствия «Занят»"
+    set_presence_status_to_do_not_disturb: "Установить статус присутствия «Не беспокоить»"
+    settings: "Параметры"
+    show_calls: "Показать звонки"
+    show_channels: "Показать каналы"
+    show_chats: "Показать чаты"
+    start_a_video_call_in_this_chat: "Начать видеозвонок в этом чате"
+    start_an_audio_call_in_this_chat: "Начать голосовой звонок в этом чате"
+    strikethrough: "Зачеркнутый"
+    subscript: "Подстрочный"
+    superscript: "Надстрочный"
+    toggle_background_blur: "Включить или выключить размытие фона"
+    toggle_live_captions: "Включить или выключить автоматические субтитры"
+    turn_camera_on_or_off: "Включить или выключить камеру"
+    underline: "Подчеркивание"
+    zoom_in: "Увеличить масштаб"
+    zoom_in_on_shared_content: "Увеличить масштаб общего содержимого"
+    zoom_out: "Уменьшить масштаб"
+    zoom_out_on_shared_content: "Уменьшить масштаб общего содержимого"
+regional:
+  today: Сегодня
+  yesterday: Вчера
+  tomorrow: Завтра
+  today_clock: "сегодня %{clock}"
+  today_at: "сегодня в %{clock}"
+  yesterday_at: "вчера в %{clock}"
+  date_at: "%{date} в %{clock}"
+  until: "до %{time}"
+  region:
+    at: Австрия
+    au: Австралия
+    br: Бразилия
+    ca: Канада
+    ch: Швейцария
+    cz: Чехия
+    de: Германия
+    dk: Дания
+    es: Испания
+    fi: Финляндия
+    fr: Франция
+    gb: Великобритания
+    ie: Ирландия
+    in: Индия
+    it: Италия
+    jp: Япония
+    nl: Нидерланды
+    "no": Норвегия
+    pl: Польша
+    se: Швеция
+    tw: Тайвань
+    us: США
+text_viewer:
+  too_large: "Этот файл слишком большой для предварительного просмотра (более %{size})."
+  download: Скачать
+  open_in_browser: Открыть в браузере
+  cant_preview: Предварительный просмотр этого файла невозможен.
+  failed: "Не удалось загрузить файл: %{detail}"
+  preview: Предварительный просмотр
+  diagram_failed: Не удалось отобразить диаграмму
+  block_too_large: Этот блок слишком большой для предварительного просмотра.
+  over_limit: Превышен предел предварительного просмотра.
+  external_image_blocked: Внешнее изображение заблокировано. Используйте изображение из того же клиента.
+video_viewer:
+  open_externally: Открыть во внешнем приложении
+  full_screen: "Полноэкранный режим (F11)"
+  close: "Закрыть (Esc)"
+  play: "Воспроизвести (Пробел)"
+  pause: "Приостановить (Пробел)"
+  replay: "Воспроизвести снова (Пробел)"
+  mute: "Отключить звук (M)"
+  unmute: "Включить звук (M)"
+  failed: "Не удалось воспроизвести видео: %{detail}"
+group_picture:
+  change_picture: Изменить изображение
+  wrong_type: Выберите изображение в формате PNG или JPEG.
+  too_large: Выберите изображение размером меньше 4 МБ.
+  unreadable: "Это изображение нельзя использовать. Выберите другое."
+  in_flight: Изображение группы еще изменяется. Повторите попытку через некоторое время.
+translation:
+  translate: Перевести
+  never: "Никогда не переводить %{language}"
+  working: Переводится...
+  failed: "Не удалось перевести."
+  showing_original: Показан оригинал
+  translated_from: "Переведено с %{language}"
+  translated: Переведено
+  see_translation: Показать перевод
+  see_original: Показать оригинал
+conversation:
+  tab:
+    posts: Публикации
+    shared: Общие
+    chat: Чат
+    recap: Сводка
+  details:
+    open_channel: Открыть сведения о канале
+    close_channel: Закрыть сведения о канале
+    open_chat: Открыть сведения о чате
+    close_chat: Закрыть сведения о чате
+    in_this_chat: В этом чате
+    people: Люди
+    pinned: Закреплено
+    see_all: Показать все
+    see_all_pinned: Показать все закрепленные публикации
+    see_all_shared: Показать все общие файлы
+    see_all_people: Показать всех участников этого чата
+    back: Назад
+    pinned_post: Закрепленная публикация
+  header:
+    back_to_channel: Назад к каналу
+    conversation: Беседа
+    not_up_to_date: Не обновлено
+    loading_message: Загрузка сообщения...
+    taking_longer: Занимает больше времени, чем обычно...
+    loading_messages: Загрузка сообщений...
+    external: "Внешний"
+    more_channel: "Дополнительные параметры канала"
+    more_chat: "Дополнительные параметры чата"
+    schedule_meeting: "Запланировать собрание"
+  pin:
+    fallback: Закрепленное сообщение
+    unpin_for_everyone: Открепить для всех
+    position: "%{position} из %{total}"
+  deleted_tombstone: Это сообщение было удалено.
+  undo_delete: Отменить
+  older_failed: Не удалось загрузить предыдущие сообщения
+  copilot:
+    close: "Закрыть %{name}"
+    failed: "%{name} не смог ответить:"
+    greeting: "Привет, чем могу помочь?"
+    message_to: "Сообщение для %{name}"
+    open: "Открыть %{name}"
+    reading: "%{name} читает чат..."
+    suggest_decisions: "Какие решения были приняты?"
+    suggest_open: "Какие вопросы остались открытыми?"
+    suggest_summary: "Подведите итог этого чата"
+    unavailable: "Для %{name} нужен вход в учетную запись."
+  notes:
+    text: "Этот чат — только для вас...с вами. Используйте его для черновиков, отправляйте себе файлы или немного познакомьтесь с возможностями чата."
+    title: "Это ваше пространство"
+  drop:
+    one_file: "1 файл"
+    files: "Файлов: %{count}"
+    attach_to: "Перетащите, чтобы вложить в %{title}"
+    chat_detail: "%{files}. Изображения попадут в сообщение, остальные файлы — в ваш OneDrive."
+    channel_detail: "%{files}. Изображения попадут в сообщение, остальные файлы — в файлы канала."
+    upload_to: "Перетащите, чтобы загрузить в %{title}"
+    library_detail: "%{files}. Файлы попадут в открытую папку."
+    new_chat: "Перетащите, чтобы вложить в новый чат"
+    new_chat_detail: "%{files}. Изображения попадут в сообщение. Файлы можно добавить, когда чат будет создан."
+  notice:
+    add_person: "Сначала добавьте хотя бы одного человека"
+    create_failed: "Не удалось создать чат."
+    delete_failed: "Не удалось удалить: %{error}"
+    edit_failed: "Не удалось изменить"
+    edit_failed_restored: "Не удалось изменить: ваш текст вернулся в поле ввода"
+    folder_not_created: "Папка не создана"
+    large_images: "Большие изображения загружаются как файлы — проверьте черновик и нажмите «Отправить»"
+    link_copied: "Ссылка скопирована"
+    load_message_failed: "Не удалось загрузить сообщение: %{error}"
+    load_messages_failed: "Не удалось загрузить сообщения: %{error}"
+    load_post_failed: "Не удалось загрузить публикацию: %{error}"
+    load_replies_failed: "Не удалось загрузить все ответы: %{error}"
+    message_not_found: "Сообщение не найдено"
+    chat_or_channel_not_found: "Не удалось найти чат или канал"
+    link_unreadable: "Эта ссылка не открывает сообщение Teams"
+    link_other_org: "Это сообщение находится в %{name}. Переключитесь на %{name} и откройте ссылку снова"
+    no_access: "Нет доступа к этому чату"
+    not_connected: "нет подключения"
+    posted_without_banner: "Опубликовано, но Teams не принял баннер."
+    not_connected_nothing_sent: "Пока нет подключения: ничего не отправлено"
+    not_sent: "Не отправлено: %{error}"
+    reaction_failed: "Не удалось поставить реакцию: %{error}"
+    read_only_edit: "Режим только для чтения: изменение не сохранено"
+    read_only_not_deleted: "Режим только для чтения: сообщение не удалено"
+    read_only_nothing_changed: "Режим только для чтения: ничего не изменено"
+    read_only_nothing_sent: "Режим только для чтения: ничего не отправлено"
+    read_only_reaction: "Режим только для чтения: реакция не отправлена"
+    recording_not_deleted: "Запись не удалена: %{reason}"
+    expiration_not_removed: "Не удалось убрать срок действия: %{reason}"
+    refresh_failed: "Не удалось обновить: %{error}"
+    schedule_failed: "Не удалось отложить: %{error}"
+    schedule_post_subject: "Пока нельзя отложить публикацию с темой"
+    scheduled_edit_lost: "Это отложенное сообщение уже нельзя изменить: ваш текст вернулся в поле ввода"
+    seen: "Просмотрено"
+    send_failed: "Не удалось отправить сообщение."
+    sent: "Отправлено"
+    still_creating: "Чат еще создается"
+    uploading: "Загрузка %{count}..."
+  recap:
+    search_transcript: "Поиск по расшифровке"
+  shared:
+    folder_name: "Имя папки"
+    not_uploaded: "Не удалось загрузить %{name}"
+  jump_to_newest: "Перейти к последним"
+  select_chat: "Выберите чат или канал"
+  loading_older: "Загрузка предыдущих сообщений"
+  loading_newer: "Загрузка новых сообщений"
+  beginning: "Это начало беседы"
+  no_posts: "В этом канале пока нет публикаций"
+proposal:
+  send_and_allow: Отправить и разрешить на
+  pill_unreact: "убрать %{emoji}"
+  pill_delete: "удалить это сообщение"
+  pill_edit: "изменить текст на"
+  duration_minutes: "%{minutes} мин"
+  duration_hours: "%{hours} ч"
+  duration_hours_minutes: "%{hours} ч %{minutes} мин"
+  free_writing: "%{agent} пишет здесь без проверки до %{time}"
+  free_writing_request: "%{agent} просит продолжить писать здесь без проверки еще %{duration}"
+  free_writing_request_reason: "%{agent} просит продолжить писать здесь без проверки еще %{duration}: %{reason}"
+  just_now: только что
+  minutes_ago: "%{count} мин назад"
+  hours_ago: "%{count} ч назад"
+  days_ago: "%{count} дн назад"
+  return_to_posts: Вернитесь к публикациям канала, чтобы изменить этот черновик.
+  composer_busy: Завершите или очистите текущий черновик, прежде чем изменять этот.
+  proposes_post: "%{agent} предлагает публикацию"
+  proposes_reply: "%{agent} предлагает ответ"
+  outdated: "Ответ %{agent} устарел — вы уже ответили в %{time}"
+  could_not_send: "Не удалось отправить — %{reason}"
+  read_only: "режим только для чтения"
+  not_connected: "пока нет подключения"
+  needs_review: "теперь требуется ваша проверка"
+  mentions: "Упоминания: %{names}"
+  edit: Изменить
+  discard: Отменить
+  request_changes: Запросить изменения
+  request_changes_placeholder: "Что должен изменить %{agent}?"
+  send_feedback: "Отправить агенту %{agent}"
+  revision_waiting: "Ожидание, пока %{agent} перепишет: %{feedback}"
+  revision_unheard: "%{agent} не подключен: %{feedback}"
+  write_myself: "Написать самостоятельно"
+composer:
+  emoji_gifs_stickers: "Эмодзи, GIF и стикеры"
+  placeholder: Введите сообщение
+  message_to: "Сообщение для %{name}"
+  reply_in_thread: Ответить в цепочке
+  spelling:
+    finding_suggestions: Поиск подсказок...
+    no_suggestions: Нет подсказок
+    add_to_dictionary: Добавить в словарь
+  menu:
+    cut: Вырезать
+    copy: Копировать
+    paste: Вставить
+    select_all: Выделить все
+  attach:
+    attach_failed: "Не удалось вложить %{name}."
+    button: "Прикрепить файл"
+    cloud_files: "Вложить файлы из облака"
+    failed: "Не удалось загрузить файлы."
+    loading: "Загрузка..."
+    no_recent: "Здесь появятся ваши недавние файлы."
+    no_results: "Файлы не найдены."
+    opened_day: "Открыт %{count} день назад"
+    opened_days: "Открыт %{count} дн. назад"
+    opened_hour: "Открыт %{count} час назад"
+    opened_hours: "Открыт %{count} ч назад"
+    opened_minute: "Открыт %{count} минуту назад"
+    opened_minutes: "Открыт %{count} мин назад"
+    opened_now: "Открыт только что"
+    recent: "Недавние облачные файлы"
+    results: "Облачные файлы"
+    search: "Поиск облачных файлов"
+    upload: "Загрузить с этого устройства"
+  cloud:
+    col_modified: "Изменено"
+    col_modified_by: "Кем изменено"
+    col_name: "Имя"
+    col_opened: "Открыт"
+    col_owner: "Владелец"
+    col_shared_by: "Кем предоставлен доступ"
+    col_shared_date: "Дата предоставления доступа"
+    documents: "Документы"
+    empty: "Эта папка пуста."
+    home: "Главная"
+    hours_ago: "%{count} ч назад"
+    just_now: "Только что"
+    minutes_ago: "%{count} мин назад"
+    my_files: "Мои файлы"
+    quick_access: "Быстрый доступ"
+    shared: "Общие"
+    shared_with_you: "Доступные вам"
+  delivery:
+    send_as_standard: "Отправить как обычное"
+  draft:
+    image: "Изображение"
+  format:
+    automatic: "Автоматически"
+    color_eucalyptus: "Эвкалипт"
+    color_faded_jade: "Тусклый нефрит"
+    color_fun_blue: "Веселый синий"
+    color_goldenrod: "Золотарник"
+    color_kobi_red: "Красный коби"
+    color_mantis: "Богомол"
+    color_pale_rose: "Бледная роза"
+    color_pear: "Груша"
+    color_periwinkle_grey: "Серый барвинок"
+    color_primrose: "Первоцвет"
+    color_red: "Красный"
+    color_regent_blue: "Синий Риджент-стрит"
+    color_rose_bud: "Бутон розы"
+    color_sunglow: "Солнечное сияние"
+    color_tuscan_orange: "Тосканский оранжевый"
+    color_tyrian_purple: "Тирский пурпур"
+    no_highlight: "Без выделения"
+    size_large: "Крупный"
+    size_medium: "Средний"
+    size_small: "Мелкий"
+    hide: "Скрыть параметры форматирования (%{shortcut})"
+    show: "Показать параметры форматирования (%{shortcut})"
+    bold: "Полужирный (Ctrl+B)"
+    italic: "Курсив (Ctrl+I)"
+    underline: "Подчеркивание (Ctrl+U)"
+    strike: "Зачеркнутый (Ctrl+Alt+X)"
+    superscript: "Надстрочный (Ctrl+Shift+=)"
+    subscript: "Подстрочный (Ctrl+=)"
+    size_normal: "Обычный текст"
+    code: "Код (Ctrl+Shift+C)"
+    link: "Ссылка (Ctrl+K)"
+    bulleted: "Маркированный список"
+    numbered: "Нумерованный список"
+    quote: "Цитата (Ctrl+Alt+4)"
+    table: "Вставить таблицу"
+    table_insert: "Вставить столбец или строку (Ctrl+Alt+=)"
+    table_remove: "Удалить столбец, строку или таблицу (Ctrl+Alt+-)"
+    highlight: "Цвет выделения текста"
+    font_color: "Цвет шрифта"
+    paragraph_style: "Форматированный текст"
+    clear: "Очистить все форматирование"
+    outdent: "Уменьшить отступ"
+    indent: "Увеличить отступ"
+    code_block: "Блок кода (Ctrl+Shift+B)"
+    rule: "Вставить горизонтальную линию"
+    font_size: "Размер шрифта"
+    more: "Дополнительные параметры"
+    link_apply: "Применить"
+    link_invalid: "Только ссылки http, https и mailto"
+    style_paragraph: "Абзац"
+    style_heading_1: "Заголовок 1"
+    style_heading_2: "Заголовок 2"
+    style_heading_3: "Заголовок 3"
+  mention:
+    add_someone: "Добавить участника в чат"
+    channel: "Канал"
+    everyone: "Уведомить всех в чате"
+    not_in_chat: "Нет в этом чате"
+    suggestions: "Предложения"
+    tag: "Тег"
+    team: "Команда"
+  plus:
+    schedule_meeting: "Запланировать собрание"
+    schedule_message: "Отложить сообщение"
+    title: "Действия и приложения"
+  post:
+    announcement: "Объявление"
+    audience_many: "Людей, которые увидят ваше сообщение: %{count}."
+    audience_one: "Ваше сообщение увидит 1 человек."
+    headline: "Введите заголовок"
+    post: "Опубликовать"
+    subheading: "Добавьте подзаголовок"
+    subject: "Добавьте тему"
+    upload_image: "Загрузить изображение"
+  render:
+    editing: "Изменение сообщения"
+    editing_scheduled: "Изменение отложенного сообщения — %{time}"
+    markdown_formatted: "Отформатировано из Markdown"
+    plain_text: "обычный текст"
+    replying_to: "Ответ на сообщение %{name}"
+  rewrite:
+    adjust: "Настроить"
+    adjust_casual: "Непринужденно"
+    adjust_concise: "Лаконично"
+    adjust_confident: "Уверенно"
+    adjust_enthusiastic: "С энтузиазмом"
+    adjust_longer: "Длиннее"
+    adjust_professional: "Профессионально"
+    button: "Написать с помощью Copilot"
+    custom: "Свой вариант"
+    custom_placeholder: "Опишите, как изменить текст, например: сделать его дружелюбнее"
+    disclaimer: "Содержимое, созданное ИИ, может быть неточным"
+    empty: "Сначала введите сообщение, а затем попросите %{name} переписать его."
+    failed: "Не удалось переписать это через %{name}:"
+    proofread: "Проверить"
+    replace: "Заменить"
+    rewrite: "Переписать"
+    switch_hint: "Выберите другую модель в разделе «Параметры > Агенты», настройка «Писать через»."
+    text_only: "%{name} переписывает только текст. Сначала переместите изображения и таблицы за пределы сообщения."
+    with: "Переписать через %{name}"
+    writing: "%{name} пишет..."
+  schedule:
+    bad_time: "Введите время в формате 14:30."
+    blocked_blank: "Пока нечего отложить"
+    blocked_editing: "Нельзя отложить сообщение во время изменения"
+    blocked_files: "Пока нельзя откладывать сообщения с изображениями или файлами"
+    blocked_new_chat: "В новом чате пока недоступно"
+    blocked_notes: "Недоступно в ваших заметках"
+    blocked_read_only: "Режим только для чтения"
+    blocked_replies: "Пока нельзя откладывать ответы"
+    blocked_reply: "Откройте беседу, чтобы отложить ответ"
+    confirm: "Отложить"
+    custom: "Другое..."
+    send: "Отложить отправку"
+  slash:
+    desc_available: "Установить статус «В сети»"
+    desc_away: "Установить статус «Нет на месте»"
+    desc_brb: "Установить статус «Скоро вернусь»"
+    desc_busy: "Установить статус «Занят»"
+    desc_dnd: "Установить статус «Не беспокоить»"
+    desc_goto: "Перейти прямо к чату или каналу"
+    desc_leavechat: "Выйти из чата"
+    desc_mute: "Отключить звук чата"
+    desc_offline: "Установить статус «Не в сети»"
+    desc_reset: "Сбросить статус присутствия"
+    desc_schedulemessage: "Отложить сообщение"
+    desc_settings: "Открыть «Параметры»"
+    desc_shortcuts: "Открыть сочетания клавиш"
+    desc_unmute: "Включить звук чата"
+    done_available: "Ваш статус — «В сети»."
+    done_away: "Ваш статус — «Нет на месте»."
+    done_brb: "Ваш статус — «Скоро вернусь»."
+    done_busy: "Ваш статус — «Занят»."
+    done_dnd: "Ваш статус — «Не беспокоить»."
+    done_offline: "Ваш статус — «Не в сети»."
+    done_reset: "Ваш статус присутствия сброшен."
+    header: "Команды"
+    no_results: "Нет результатов"
+  table:
+    insert: "Вставить таблицу %{columns}x%{rows}"
+  toolbar:
+    link_placeholder: "Вставьте или введите ссылку"
+  upload:
+    paste_failed: "Не удалось вставить %{name}."
+  table_edit:
+    insert_row_above: "Вставить строку выше"
+    insert_row_below: "Вставить строку ниже"
+    insert_column_left: "Вставить столбец слева"
+    insert_column_right: "Вставить столбец справа"
+    select_row: "Выбрать строку"
+    select_column: "Выбрать столбец"
+    delete_row: "Удалить строку"
+    delete_column: "Удалить столбец"
+    delete_table: "Удалить таблицу"
+  code_plain_text: "Обычный текст"
+fun_picker:
+  popular: Популярные
+  recent: Недавно использованные
+  custom: Свои
+  all_emojis: Все эмодзи
+  category:
+    smileys: Смайлики и эмоции
+    people: Люди и тело
+    animals: Животные и природа
+    food: Еда и напитки
+    travel: Путешествия и места
+    activities: Занятия
+    objects: Предметы
+    symbols: Символы
+    flags: Флаги
+  search_emoji: Поиск эмодзи
+  search_gifs: Поиск GIF
+  search_stickers: Поиск стикеров
+  edit_sticker: "Изменить стикер"
+  sticker_failed: "Не удалось загрузить изображение"
+  caption: "Подпись"
+  caption_top: "Подпись сверху"
+  caption_bottom: "Подпись снизу"
+  results: Результаты
+  no_emoji_found: Эмодзи не найдены
+  no_emoji_results: "Нет эмодзи для «%{query}»"
+  no_gifs: GIF не найдены
+  no_gifs_results: "Нет GIF для «%{query}»"
+  gifs_failed: Не удалось загрузить GIF.
+  gifs_disabled: GIF отключены в вашей организации.
+  no_stickers_results: "Нет стикеров для «%{query}»"
+  powered_by_giphy: "Работает на базе GIPHY"
+  tab_emoji: "Эмодзи"
+  tab_gif: "GIF"
+  tab_sticker: "Стикер"
+typing:
+  one_on_one: печатает...
+  named: "%{name} печатает..."
+  many: "Печатают: %{count}..."
+  tooltip_one: "%{name} печатает"
+  tooltip_two: "%{first} и %{second} печатают"
+  tooltip_many: Печатают
+base:
+  agent_problem:
+    unknown_placeholder: "Неизвестный заполнитель %{placeholder}"
+    empty_command: "Команда пуста"
+    unknown_agent: "Этот агент больше не существует"
+  drive:
+    one_item: "1 элемент"
+    items: "Элементов: %{count}"
+    earlier: "Ранее"
+  download:
+    download: "Скачать"
+    saving: "Сохранение"
+    show_in_folder: "Показать в папке: %{path}"
+    save_failed: "Не удалось сохранить: %{reason}. Нажмите, чтобы повторить"
+  recap:
+    empty: "Для этого собрания нет записи или расшифровки."
+    no_transcript: "Для этой записи нет расшифровки."
+    attendance_off: "Отчеты о посещаемости отключены для вашей организации."
+    attendance_failed: "Не удалось загрузить данные о посещаемости."
+    delete_question: "Удалить эту запись для всех?"
+    expires_today: "Истекает сегодня"
+    expires_in_one_day: "Истекает через 1 день"
+    expires_in_days: "Истекает через %{days} дн."
+    span_under_minute: "< 1 мин"
+    span_minutes: "%{minutes} мин"
+    span_hours: "%{hours} ч"
+    span_hours_minutes: "%{hours} ч %{minutes} мин"
+    default_file_name: "Запись собрания"
+  schedule:
+    past: "Указанное время уже прошло."
+    too_far: "Teams позволяет планировать не более чем на 7 дней вперед."
+    later_today: "Позже сегодня"
+    tomorrow_morning: "Завтра утром"
+    monday_morning: "В понедельник утром"
+  taskbar:
+    unread_chats: "Непрочитанные чаты"
+state:
+  reminder:
+    now: "Сейчас"
+    later_today: "Сегодня позже"
+    tomorrow: "Завтра"
+    next_week: "На следующей неделе"
+    toast_subtitle: "Напоминание"
+    toast_hidden: "У вас есть напоминание о сообщении"
+  activity:
+    filter:
+      all: "Все"
+      mentions: "@Упоминания"
+      unread: "Непрочитанные"
+      replies: "Ответы"
+      reactions: "Реакции"
+      missed_calls: "Пропущенные звонки"
+    empty:
+      all: "Действий пока нет"
+      mentions: "Нет упоминаний"
+      unread: "Нет непрочитанных"
+      replies: "Нет ответов"
+      reactions: "Нет реакций"
+      missed_calls: "Нет пропущенных звонков"
+    bucket:
+      earlier: "Ранее"
+    preview:
+      sent_file: "Отправлен файл"
+      sent_image: "Отправлено изображение"
+      sent_card: "Отправлена карточка"
+      unavailable: "Предварительный просмотр недоступен"
+      deleted: "Это сообщение было удалено."
+      forwarded: "Переслано сообщение"
+      meeting: "Собрание Teams"
+      reply_with_quote: "Ответ с цитатой"
+    recap_ready: "Сводка собрания готова"
+    recap_ready_subject: "Сводка готова: %{subject}"
+  absence:
+    out_of_office: "%{name} сейчас не на месте и может не ответить"
+  action_failed: "Не удалось выполнить «%{label}»: %{reason}"
+  cancelled: "отменено"
+  read_only:
+    chat: "Режим только для чтения: чат не изменен"
+    forward: "Режим только для чтения: сообщение не переслано"
+    status: "Режим только для чтения: статус не изменен"
+    sections: "Режим только для чтения: разделы не изменены"
+    chat_not_created: "Режим только для чтения: чат не создан"
+  label:
+    mark_unread: "Пометить как непрочитанное"
+    mute: "Отключить звук"
+    unmute: "Включить звук"
+    change_notifications: "Изменить уведомления"
+    hide: "Скрыть"
+    undo: "Отменить"
+    leave_chat: "Выйти из чата"
+    remove_from_chat: "Удалить из чата"
+    add_people: "Добавить людей"
+    remove_history: "Удалить историю чата"
+    rename_group: "Переименовать групповой чат"
+    change_picture: "Изменить изображение группы"
+    chat_list_setting: "Настройка списка чатов"
+    skin_tone: "Тон кожи"
+    setting: "Настройка"
+    sound_setting: "Настройка звука"
+    chat_notifications: "Уведомления чата"
+    status: "Статус"
+    status_message: "Сообщение статуса"
+    save: "Сохранить"
+    unsave: "Убрать из сохраненных"
+    pin: "Закрепить"
+    unpin: "Открепить"
+    move_section: "Переместить раздел"
+    translation_language: "Язык перевода"
+    translation_setting: "Настройка перевода"
+    default_reactions: "Настройка реакций по умолчанию"
+  chat:
+    hidden: "«%{title}» скрыт"
+    only_you: "(только вы)"
+    unknown_user: "Неизвестный пользователь"
+  work_location:
+    set: "Указать рабочее место"
+    office: "В офисе"
+    office_planned: "Запланировано в офисе"
+    office_checked_in: "Отмечено прибытие в офис"
+    remote_planned: "Запланировано удаленно"
+    remote: "Удаленно"
+  message:
+    link_copied: "Ссылка скопирована"
+    copy_link_failed: "Не удалось скопировать ссылку: %{reason}"
+    unknown_author: "Неизвестный"
+  receipt:
+    sent: "Отправлено"
+    seen_by_everyone: "Просмотрено всеми"
+    seen_by: "Просмотрено: %{names}"
+    seen: "Просмотрено"
+  replies:
+    count_one: "%{count} ответ"
+    count_other: "Ответов: %{count}"
+    last_reply: "Последний ответ %{time}"
+    from_one: "%{count} ответ от %{people}"
+    from_other: "Ответов от %{people}: %{count}"
+    two: "%{first} и %{second}"
+    three: "%{first}, %{second} и %{third}"
+    many: "%{first}, %{second} и еще %{count}"
+  reply_excerpt:
+    image: "Изображение"
+    message: "Сообщение"
+  unknown_user: "Неизвестный пользователь"
+  someone: "Кто-то"
+  call:
+    meeting: "Собрание"
+    missed: "Пропущенный звонок"
+    day_one: "1 день"
+    day_other: "%{count} дн."
+    started_recording_period: "%{name} начал(а) запись."
+    stopped_recording_period: "%{name} остановил(а) запись."
+    started_recording: "%{name} начал(а) запись"
+    saved_and_expires: "%{saved} и срок действия истечет через %{days}."
+    recording_saved_yours: "Запись сохранена в вашем OneDrive"
+    recording_saved_owner: "Запись сохранена в OneDrive пользователя %{owner}"
+    recording_saved: "Запись сохранена в OneDrive"
+    title_missed: "Пропущенный звонок"
+    title_call_started: "Звонок начался"
+    title_call_ended: "Звонок завершен"
+    recap_call_with: "Звонок с %{name}"
+    title_meeting_started: "Собрание началось"
+    title_meeting_ended: "Собрание завершено"
+    title_recording_started: "Запись начата"
+    title_recording_stopped: "Запись остановлена"
+    title_recording_ready: "Запись готова"
+    title_transcript_started: "Транскрибирование запущено"
+    title_colon: "%{title}:"
+    title_period: "%{title}."
+    duration_hours: "%{n} ч"
+    duration_minutes: "%{n} мин"
+    duration_seconds: "%{n} с"
+  forward:
+    forward: "Переслать"
+    this_message: "Это сообщение"
+    multiple_messages: "Несколько сообщений"
+    select_message: "Выберите сообщение"
+    next: "Далее"
+    selected: "Выбрано: %{count}"
+    limit_reason: "За один раз можно переслать не более 5 сообщений."
+    image_limit_reason: "Сообщения, содержащие более 5 изображений, нельзя переслать."
+    undelivered_reason: "Недоставленные сообщения нельзя переслать."
+    scheduled_reason: "Отложенные сообщения нельзя переслать, пока они не отправлены."
+    default_reason: "Это сообщение нельзя переслать."
+    loading: "Загрузка пересылаемого сообщения"
+    unavailable: "Исходное сообщение недоступно"
+  importance:
+    important: "ВАЖНО!"
+    urgent: "СРОЧНО!"
+    urgent_toast: "%{sender} отправил(а) срочное сообщение"
+  notifications:
+    turn_off: "Отключить уведомления"
+    turn_on: "Включить уведомления"
+  post_follow:
+    turned_on: "Уведомления включены"
+    turned_off: "Уведомления отключены"
+    turn_on_failed: "Не удалось включить уведомления"
+    turn_off_failed: "Не удалось отключить уведомления"
+  presence:
+    last_seen: "Последний раз в сети %{time}"
+    notify_when_available: "Уведомить, когда статус станет «В сети»"
+    manage_notifications: "Управление уведомлениями о статусе"
+    notifications_description: "Следите за статусом человека и получайте уведомления, когда он появится в сети или выйдет из сети."
+    turn_off: "Отключить"
+    now_available: "Теперь в сети"
+    now_offline: "Теперь не в сети"
+    following: "Теперь вы отслеживаете присутствие %{name}"
+    unfollowing: "Вы больше не отслеживаете присутствие %{name}"
+    out_of_office: "Нет на месте"
+    in_call: "На звонке"
+    in_meeting: "На собрании"
+    presenting: "Демонстрация"
+  find:
+    find_in_chat: "Найти в чате"
+    find_in_channel: "Найти в канале"
+    empty_hint: "Поиск сообщений и ссылок, отправленных в этом чате."
+    no_results_chat: "В этом чате ничего не найдено"
+    no_results_channel: "В этом канале ничего не найдено"
+    load_error: "Что-то пошло не так при загрузке результатов."
+    loading: "Загрузка данных..."
+    from: "От"
+    date: "Дата"
+    has_attachment: "Есть вложение"
+    mentions: "@Упоминания"
+    this_month: "Этот месяц"
+    last_month: "Прошлый месяц"
+    no_results_filters: "По запросу «%{term}» с примененными фильтрами ничего не найдено."
+  pause:
+    menu_label: "Приостановить уведомления"
+    paused_until: "Уведомления приостановлены: %{until}"
+  restore_failed: "Не удалось восстановить сообщение. Повторите попытку"
+  share_outlook: "Поделиться в Outlook"
+  channel:
+    notifications: "Уведомления канала"
+    pin: "Закрепить"
+    unpin: "Открепить"
+    show: "Показать"
+    hide: "Скрыть"
+    edit: "Изменить канал"
+    manage: "Управление каналом"
+    delete: "Удалить канал"
+    add: "Добавить канал"
+    manage_team: "Управление командой"
+    leave_team: "Выйти из команды"
+    copy_failed: "Не удалось скопировать ссылку: %{reason}"
+    open_web_failed: "Не удалось открыть Teams в Интернете: %{reason}"
+    copied_to_clipboard: "Скопировано в буфер обмена"
+    pinned_cannot_hide: "Закрепленные каналы нельзя скрыть."
+    pin_failed: "Не удалось закрепить канал."
+    unpin_failed: "Не удалось открепить канал."
+    show_failed: "Не удалось показать канал."
+    hide_failed: "Не удалось скрыть канал."
+    team_show_failed: "Не удалось показать команду."
+    team_hide_failed: "Не удалось скрыть команду."
+    pin_post_title: "Закрепить в канале"
+    pin_post_body: "Сообщение будет закреплено для всех, кто просматривает канал."
+    unpin_post_title: "Открепить это сообщение?"
+    unpin_post_body: "Сообщение будет откреплено для всех, кто просматривает канал."
+    post_pinned: "Публикация закреплена"
+    post_unpinned: "Публикация откреплена"
+    post_pin_failed: "Не удалось закрепить публикацию."
+    post_unpin_failed: "Не удалось открепить публикацию."
+    title_fallback: "Канал"
+  team_admin:
+    create_failed: "Не удалось создать канал."
+    edit_failed: "Канал не переименован."
+    name_characters: "Имя канала не может содержать ~ # % & * { } + / \\ : < > ? | ' , а также двойные кавычки и .."
+    name_edges: "Имя канала не может начинаться с _ или . и не может заканчиваться точкой."
+    name_length: "Имя канала может содержать до 50 символов."
+    delete_failed: "Не удалось удалить канал %{name}. Попробуйте удалить его снова."
+    deleted: "Удалено: %{name}"
+    leave_failed: "Не удалось выйти из команды"
+    leave_last_owner: "Вы последний владелец команды %{team}. Чтобы выйти из команды, нужен хотя бы еще один владелец."
+  filters:
+    more: "Дополнительные фильтры"
+    fewer: "Скрыть дополнительные фильтры"
+  profile:
+    email_copied: "Адрес электронной почты скопирован"
+    no_chat_yet: "С этим человеком пока нет чата"
+    chat_open_failed: "Не удалось открыть чат: %{reason}"
+    local_time: "%{time} местное время"
+    status_local_time: "%{availability} — %{time} местное время"
+  reactions:
+    and_last: "%{names} и %{last}"
+    and_others: "%{names} и еще %{count}"
+    all: "Все"
+  notify:
+    new_message: "Новое сообщение"
+    image: "Изображение"
+    file: "Файл"
+    direct: "Личный"
+    group_people: "Группа, участников: %{count}"
+  scheduled:
+    row_time: "Отправка %{when}"
+  viewer:
+    today_time: "Сегодня %{time}"
+  outbox:
+    unreadable: "Не удалось прочитать сохраненное сообщение"
+  org:
+    not_saved: "%{file} не сохранен"
+  share:
+    no_link: "Нет ссылки на сообщение: %{reason}"
+  support:
+    open_folder: "Открыть папку"
+    package_ready: "Пакет поддержки готов: %{folder}. Приложите эти файлы к обращению на GitHub."
+  calendar:
+    caldav_no_calendars: "В этой учетной записи CalDAV не найдены календари событий"
+    caldav_url_empty: "URL CalDAV пуст"
+    url_credentials: "Укажите имя пользователя и пароль приложения в полях формы, а не в URL"
+    ics_url_empty: "URL ICS пуст"
+    ics_scheme: "Неподдерживаемая схема URL ICS: %{scheme}"
+    caldav_password_missing: "Не указан пароль CalDAV для %{user}: %{error}"
+    caldav_account_missing: "Не указана учетная запись CalDAV"
+    caldav_address_missing: "Не указан calendar-user-address CalDAV"
+    google_account_missing: "Не указана учетная запись Google"
+    google_credentials_missing: "учетные данные отсутствуют; войдите снова"
+    google_refresh_failed: "не удалось обновить токен Google: %{error}"
+  team:
+    not_connected: "Пока не подключено"
+    members_failed: "Не удалось загрузить участников. Повторите попытку позже."
+    not_added: "Не удалось добавить участников: %{count}"
+    last_owner: "Команде нужен хотя бы один владелец. Сначала назначьте владельцем кого-то другого."
+    change_failed: "Что-то пошло не так. Повторите попытку."
+  card:
+    not_connected: "Нет подключения"
+    read_only: "Режим только для чтения"
+    cancelled: "Отменено"
+    search_failed: "Не удалось выполнить поиск"
+    unreadable: "Нечитаемая карточка"
+    invalid_value: "Недопустимое значение"
+  corner:
+    top_left: "Вверху слева"
+    top_right: "Вверху справа"
+    bottom_left: "Внизу слева"
+    bottom_right: "Внизу справа"
+  delivery:
+    button_title: "Задать параметры доставки"
+    urgent_too_many: "Недоступно в чатах, где больше 20 участников"
+    standard: "Обычное"
+    standard_content: "Сообщение будет отправлено как обычно"
+    important: "Важное"
+    important_content: "Сообщение будет помечено как важное"
+    urgent: "Срочное"
+    urgent_content: "Получатели уведомляются каждые 2 мин в течение 20 мин"
+    banner_many: "Уведомлять получателей каждые 2 минуты в течение 20 минут"
+    banner_one: "Уведомлять получателя каждые 2 минуты в течение 20 минут"
+  roster:
+    join_two: "%{first} и %{second}"
+    join_others: "%{first} и еще %{count}"
+    left: "%{initiator} покинул(а) чат."
+    renamed: "%{initiator} изменил(а) имя группы на %{topic}."
+    renamed_none: "%{initiator} удалил(а) имя группы для этой беседы."
+    removed: "%{initiator} удалил(а) %{targets} из чата."
+    invited_one: "%{targets} приглашен(а) на собрание."
+    invited_many: "%{targets} приглашены на собрание."
+    meeting_named: "%{initiator} назвал(а) собрание %{topic}."
+    unnamed_app: "приложение"
+    app_added: "%{initiator} добавил(а) %{app} в чат."
+    added: "%{initiator} добавил(а) %{targets} в чат."
+    added_all_history: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ ко всей истории чата."
+    added_history_day: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ к истории чата за последние сутки."
+    added_history_days: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ к истории чата за последние %{days} дн."
+activity:
+  a_team: "команды"
+  added_you: "%{actor} добавил(а) вас в состав %{team}"
+  agent_proposals: "Предложения агентов"
+  asked_join_meeting: "%{actor} попросил(а) вас присоединиться к собранию"
+  chat_with: "Чат с %{names}"
+  made_owner: "%{actor} назначил(а) вас владельцем %{team}"
+  mark_read: "Пометить как прочитанное"
+  mentioned_channel: "%{names} упомянули канал"
+  mentioned_everyone: "%{names} упомянули «Все»"
+  mentioned_name: "%{names} упомянули %{target}"
+  mentioned_team: "%{names} упомянули команду"
+  mentioned_you: "%{names} упомянули вас"
+  missed_call_from: "Пропущенный звонок от %{actor}"
+  missed_calls: "Пропущенных звонков: %{count}"
+  posted_new_message: "%{names} отправили новое сообщение"
+  reacted: "%{names} отреагировали на ваше сообщение"
+  reaction_to: "%{glyphs} в ответ на: %{preview}"
+  replied: "%{names} ответили"
+  replied_to_message: "%{names} ответили на сообщение"
+  replied_to_post: "%{names} ответили на вашу публикацию"
+  voicemail_from: "Голосовая почта от %{actor}"
+add_people:
+  all_history: "Включить всю историю чата"
+  no_history: "Не включать историю чата"
+  some_history: "Включить историю за указанное число дней:"
+  title: "Добавить участников"
+announcement:
+  indigo: "Индиго"
+  orange_sherbet: "Оранжевый шербет"
+  periwinkle: "Перванш"
+  rose: "Розовый"
+attachments:
+  empty_file: "Файл %{name} пуст."
+  kind_archive: "Архив"
+  kind_excel: "Электронная таблица Excel"
+  kind_file: "Файл"
+  kind_image: "Изображение"
+  kind_loop: "Компонент Loop"
+  kind_pdf: "Документ PDF"
+  kind_powerpoint: "PowerPoint"
+  kind_video: "Видео"
+  kind_word: "Документ Word"
+  limit_many: "Не более %{max} вложений в сообщении. Файлов не добавлено: %{dropped}."
+  limit_one: "Не более %{max} вложений в сообщении. 1 файл не добавлен."
+  loading_image: "Загрузка изображения"
+  not_shared: "Ваша организация не разрешает отправлять файлы в этот чат. Возможно, людям потребуется запросить доступ."
+  files_external: "Файлы нельзя отправлять в чаты с людьми вне вашей организации."
+  read_failed: "Не удалось прочитать %{name}."
+  reading: "Чтение..."
+  sent_as_file: "%{size}, отправлено как файл"
+  share_failed: "Не удалось поделиться."
+  too_large: "%{name} больше %{size} МБ."
+  upload_failed: "Не удалось загрузить."
+  uploading: "Загрузка %{percent} %"
+card:
+  image_unavailable: "Изображение недоступно"
+  unknown_app: "Неизвестное приложение"
+  via_app: "Через %{app}"
+  collapse: "Свернуть"
+  copy_code: "Копировать код"
+  expand_lines: "Развернуть (еще строк: %{hidden})"
+  more_actions: "Дополнительные действия"
+  not_supported: "Не поддерживается в этом приложении"
+  add_app_unavailable: "Добавление приложений не поддерживается"
+channel_dialog:
+  channel_name: "Название канала"
+  choose_type: "Выберите тип канала"
+  create_title: "Создать канал для команды «%{team}»"
+  delete_private: "Удалить канал %{channel}? Все файлы и беседы будут удалены."
+  delete_standard: "Удалить канал %{channel}? Все беседы будут удалены."
+  delete_title: "Удалить канал"
+  leave_title: "Выйти из команды «%{team}»?"
+  leave_no: "Нет"
+  leave_yes: "Да"
+  description: "Описание"
+  description_optional: "Описание (необязательно)"
+  description_placeholder: "Добавьте описание, чтобы другим было проще найти нужный канал"
+  edit_title: "Изменить канал «%{channel}» в команде «%{team}»"
+  name_placeholder: "Можно использовать буквы, цифры и пробелы"
+  private: "Закрытый: доступ есть у определенных участников команды"
+  standard: "Стандартный: доступ есть у всех участников команды"
+chat_menu:
+  all_new_messages: "Все новые сообщения"
+  desktop_match: "Как в параметрах, заданных для всех чатов"
+  desktop_off: "Не получать уведомления на рабочем столе"
+  desktop_preference: "Задать настройку уведомлений на рабочем столе"
+  hide: "Скрыть"
+  leave: "Выйти из чата..."
+  leave_many: "Остальные участники увидят, что вы покинули чат. Вернуться можно, только если кто-то добавит вас."
+  leave_n: "Остальные участники (%{count}) увидят, что вы покинули чат. Вернуться можно, только если кто-то добавит вас."
+  leave_one: "Другой участник увидит, что вы покинули чат. Вернуться можно, только если кто-то добавит вас."
+  leave_title: "Выйти из «%{title}»?"
+  let_agents_write: Разрешить агенту писать здесь
+  let_agents_write_hint: Без проверки, срок —
+  until_end_of_day: до конца дня
+  stop_agents_writing: "Запретить (до %{time})"
+  manage_notifications: "Управление уведомлениями"
+  mark_read: "Пометить как прочитанное"
+  mark_unread: "Пометить как непрочитанное"
+  move_failed: "Не удалось изменить раздел."
+  move_to_section: "Переместить в раздел"
+  mute: "Отключить звук"
+  notification_mode: "Режим уведомлений чата"
+  remove_from_section: "Удалить из раздела"
+  remove_history: "Удалить историю чата"
+  remove_history_text: "Чат будет удален из вашего списка и поиска. Это коснется только вас."
+  remove_history_title: "Удалить историю чата?"
+  unmute: "Включить звук"
+chat_pop_out:
+  new_window: "Открыть в новом окне"
+  new_window_thread: "Открыть беседу в новом окне"
+  pop_in: "Вернуть в основное окно"
+  pop_out: "Открыть в отдельном окне"
+emoji_popup:
+  close: "закрыть"
+  insert: "вставить"
+  select: "выбрать"
+forward:
+  action: "Переслать"
+  sent_to: "Переслано в «%{title}»"
+  attachment: "Вложение"
+  message_placeholder: "Добавить сообщение (необязательно)"
+  not_connected: "Нет подключения"
+  read_only: "Режим только для чтения: сообщение не переслано"
+  search_placeholder: "Поиск чатов и каналов"
+  subtitle: "Можно переслать в любой чат или канал."
+  title: "Переслать это сообщение"
+  to: "Кому: %{title}"
+group_name:
+  button_tooltip: "Задать название группового чата"
+  field_label: "Название группы"
+  invalid_character: "Символ «%{character}» недопустим в названиях групп."
+  placeholder: "Введите название группы"
+  too_long: "Название группы не может быть длиннее %{max} символов."
+image_menu:
+  copy: "Копировать изображение"
+  download: "Скачать"
+  share: "Поделиться"
+image_viewer:
+  copy_image: "Копировать изображение (Ctrl C)"
+  forward: "Переслать"
+  forward_read_only: "Режим только для чтения: сообщение не переслано"
+  image_copied: "Изображение скопировано"
+  loading: "Загрузка изображения"
+  open_photos: "Открыть в «Фотографиях»"
+  path_copied: "Путь к файлу скопирован"
+  rotate: "Повернуть (R)"
+  rotate_failed: "Не удалось повернуть"
+  rotating: "Поворот"
+  save_as: "Сохранить как (Ctrl S)"
+  save_failed: "Не удалось сохранить изображение"
+  saved: "Сохранено: %{name}"
+  unavailable: "Изображение недоступно"
+  zoom_in: "Увеличить (Ctrl +)"
+  zoom_out: "Уменьшить (Ctrl -)"
+meeting_proposal:
+  invites: "Приглашает: %{names}"
+  proposes: "%{agent} предлагает собрание — %{age}"
+members:
+  add_people: "Добавить людей"
+  people_count: "Люди (%{count})"
+  remove_detail: "Они по-прежнему будут иметь доступ к истории чата."
+  remove_from_chat: "Удалить из чата"
+  remove_title: "Удалить %{name} из беседы?"
+  view_and_add: "Просмотр и добавление участников"
+message_menu:
+  read_by: "Прочитали: %{count} из %{total}"
+  edit_reminder: "Изменить напоминание"
+  remind_me: "Напомнить"
+  remove_reminder: "Удалить напоминание"
+  agents: "Агенты"
+  copy_text: "Копировать текст"
+  copy_blocked: "Ваша организация или организатор не разрешает копировать здесь"
+  edit: "Изменить"
+  manage_actions: "Управление действиями..."
+  mark_unread: "Пометить как непрочитанное"
+  pin: "Закрепить для всех"
+  refresh_card: "Обновить карточку"
+  reply: "Ответить"
+  save: "Сохранить это сообщение"
+  translation: "Перевод"
+  unpin: "Открепить"
+  unsave: "Убрать из сохраненных"
+message_row:
+  reminder_due: "Напоминание: %{time}"
+  edited: "Изменено"
+  forwarded: "Переслано"
+  new: "Новое"
+  scheduled_change_failed: "Не удалось изменить отложенное сообщение."
+  scheduled_failed: "Не удалось отправить в назначенное время."
+  send_failed: "Не удалось отправить."
+  send_now: "Отправить сейчас"
+new_chat:
+  group_name_placeholder: "Название группы (необязательно)"
+  invite_email: "Пригласить %{email}"
+  name: "Имя"
+  new_group: "Новый групповой чат: вы и еще %{count}"
+  no_messages: "Пока нет сообщений. Поздоровайтесь."
+  no_people: "Люди по запросу «%{query}» не найдены"
+  people: "Люди"
+  search_failed: "Не удалось выполнить поиск"
+  searching: "Поиск..."
+  starting_hint: "Введите первое сообщение ниже."
+  starting_title: "Вы начинаете новую беседу"
+  suggested: "Рекомендуемые"
+  to_placeholder: "Введите имя или адрес электронной почты"
+  to_label: "Кому:"
+notice_toast:
+  update_failed: "Не удалось обновить: %{message}"
+post_card:
+  announcement: "Объявление"
+  post: "Опубликовать"
+  post_in_channel: "Опубликовать в канале"
+profile_card:
+  audio_call_with: "Начать голосовой звонок с %{name}"
+  contact: "Контакт"
+  copy_email: "Копировать адрес почты"
+  direct_reports: "Прямых подчиненных: %{count}"
+  email: "Электронная почта"
+  load_failed: "Не удалось загрузить сведения о профиле."
+  manager: "Руководитель"
+  one_direct_report: "1 прямой подчиненный"
+  organization: "Организация"
+  schedule_meeting: "Запланировать собрание"
+  unknown_person: "Неизвестный пользователь"
+  video_call_with: "Начать видеозвонок с %{name}"
+quick_view:
+  complete: "Завершить"
+  reminder_due: "Пора"
+  unknown_author: "Неизвестный"
+  unsave: "Убрать из сохраненных"
+  saved_detail_empty: "Когда вы выберете сохраненное сообщение, оно появится здесь."
+reactions:
+  choose_emoji: "Выберите эмодзи"
+  customize_description: "Нажмите на реакцию ниже, затем выберите эмодзи, чтобы заменить ее."
+  customize_title: "Настройте реакции и их вид в Teams"
+  customize_tooltip: "Настроить реакции по умолчанию"
+  no_emoji_found: "Эмодзи не найдены"
+  remove: "Удалить реакцию"
+  results: "Результаты"
+  search_emoji: "Поиск эмодзи"
+  skin_tone_text: "Выберите оттенок кожи. После выбора реакции и эмодзи будут отображаться с этим оттенком кожи."
+recap:
+  remove_expiration: "Убрать срок действия"
+  attendance: "Посещаемость"
+  audio_only: "Только звук"
+  download_docx: "Скачать .docx"
+  download_vtt: "Скачать .vtt"
+  duration: "Длительность"
+  files: "Файлы"
+  joined: "Присоединился"
+  left: "Покинул"
+  loading_attendance: "Загрузка посещаемости..."
+  loading_recording: "Загрузка записи..."
+  loading_transcript: "Загрузка расшифровки..."
+  name: "Имя"
+  no_attendees: "Участники не зафиксированы."
+  no_lines: "Нет подходящих строк."
+  play: "Воспроизвести"
+  recording: "Запись"
+  recording_unavailable: "Запись недоступна: %{reason}"
+  transcript: "Расшифровка"
+  transcript_unavailable: "Расшифровка недоступна: %{reason}"
+rsvp:
+  send_response: "Отправить ответ"
+scheduled_toolbar:
+  edit: "Изменить"
+section_dialog:
+  name_placeholder: "Название раздела"
+  rename: "Переименовать"
+  icon_add_tooltip: "Добавить значок раздела"
+  icon_menu_header: "Значок раздела"
+  icon_change: "Изменить значок"
+  icon_remove: "Удалить значок"
+share_bar:
+  keep_visible: "Не скрывать панель"
+  unpin: "Открепить панель"
+shared_tab:
+  change_running: "Другое изменение ещё выполняется, повторите чуть позже"
+  rename: "Переименовать"
+  delete_title: "Удалить «%{name}»?"
+  delete_body: "Элемент и содержимое папки будут перемещены в корзину."
+  change_failed: "Не удалось выполнить изменение в библиотеке."
+  change_unconfirmed: "Не удалось подтвердить изменение в библиотеке. Перед повтором проверьте исходную папку, а при удалении - и корзину."
+  rename_hint: "Enter — переименовать, Esc — отменить"
+  item_changed: "Элемент изменился, или его нельзя безопасно изменить. Обновите папку."
+  item_locked: "Элемент заблокирован. Закройте его или повторите попытку позже."
+  permission_denied: "У вас нет прав на изменение этого элемента."
+  name_conflict: "Это имя уже занято, или изменение конфликтует с другой операцией."
+  copy_links: "Копировать ссылки (%{count})"
+  create_hint: "Enter — создать, Esc — отменить"
+  empty_library: "Файлов пока нет. Загрузите или перетащите файлы сюда."
+  empty_messages: "В этом канале пока нет файлов или ссылок."
+  failed_retry: "Не удалось, нажмите, чтобы повторить"
+  filter_all: "Все"
+  filter_files: "Файлы"
+  filter_links: "Ссылки"
+  in_library: "В библиотеке"
+  in_messages: "В сообщениях"
+  load_failed: "Не удалось загрузить файлы: %{reason}"
+  modified: "Изменено"
+  modified_by: "Кем изменено"
+  name: "Имя"
+  new_folder: "Новая папка"
+  open_sharepoint: "Открыть в SharePoint ↗"
+  saved: "Сохранено"
+  size: "Размер"
+switcher:
+  created_by: "Автор: %{author}"
+  find_in_this_channel: "Найти в этом канале"
+  find_in_this_chat: "Найти в этом чате"
+  group_channels: "Каналы"
+  group_chat_subtitle: "Групповой чат, участников: %{count}"
+  group_chat_with_member: "Групповой чат с %{name}, участников: %{count}"
+  group_files: "Файлы"
+  group_group_chats: "Групповые чаты"
+  group_meetings: "Собрания"
+  group_people: "Люди"
+  group_recent_messages: "Последние сообщения"
+  group_suggestions: "Предложения"
+  hint_all_results: "Нажмите {key}, чтобы просмотреть все результаты"
+  hint_close: "Esc — закрыть"
+  hint_open: "Enter — открыть"
+  hint_select: "Стрелки — выбор"
+  more_messages_for: "Показать больше сообщений для"
+  placeholder: "Поиск людей, сообщений, файлов и другого"
+  unknown_sender: "Неизвестный"
+join_team:
+  loading: "Загрузка команд..."
+  discover: "Для вас"
+  search: "Поиск команд"
+  search_results: "Результаты поиска"
+  teams_for_you: "Teams для вас"
+  with_code: "Присоединиться к команде по коду"
+  enter_code: "Введите код"
+  code_failed: "Не удалось присоединиться к этой команде с этим кодом. Проверьте код или попробуйте другой."
+  join: "Присоединиться к команде"
+  joining: "Присоединение..."
+  joined: "Присоединились"
+  failed: "Что-то пошло не так. Попробуйте присоединиться к команде позже."
+  public: "Открытая"
+  load_failed: "Не удалось загрузить команды. Попробуйте позже."
+  none_suggested: "Сейчас нет открытых команд, которые можно предложить."
+  no_match: "Совпадений не найдено."
+team_page:
+  add_member: "Добавить участника"
+  add_to_team: "Добавить участников в %{team}"
+  loading: "Загрузка участников..."
+  member: "Участник"
+  members: "Участники"
+  members_and_guests: "Участники и гости"
+  no_match: "Нет участников по запросу «%{query}»"
+  open_in_browser: "Открыть в браузере"
+  owner: "Владелец"
+  owners: "Владельцы"
+  search_placeholder: "Поиск участников"
+  guest: "Гость"
+  remove: "Удалить %{name}"
+title_bar:
+  back: "Назад"
+  demo: "Демо"
+  forward: "Вперед"
+  read_only: "Только чтение"
+transfer:
+  consult_first: "Сначала консультация"
+  invite_people: "Пригласить людей"
+  search_people: "Поиск людей"
+  transfer_call: "Перевести звонок"
+  transfer_now: "Перевести сейчас"
+window_zoom:
+  default_size: "Размер по умолчанию"
+  maximum: "Максимальный масштаб"
+  minimum: "Минимальный масштаб"
+  reset: "Сбросить масштаб"
+  zoom: "Масштаб"
+  zoom_in: "Увеличить масштаб"
+  zoom_out: "Уменьшить масштаб"
+  zoomed_in: "Масштаб увеличен"
+  zoomed_out: "Масштаб уменьшен"
+agent_run:
+  queued: "В очереди"
+  starting: "Запуск"
+  api_retry_message: "API не отвечает — повторная попытка (%{message})"
+  api_retry_minutes: "API не отвечает — повторная попытка через %{count} мин"
+  api_retry_seconds: "API не отвечает — повторная попытка через %{count} с"
+  mcp_unavailable: "Сервер MCP не запущен — агент не может ответить"
+  mcp_tools_unavailable: "Инструменты MCP недоступны: %{error}"
+  mcp_off: "Сервер MCP выключен — предложить ответ невозможно"
+  stopping: "Остановка"
+  done: "Готово"
+  done_line: "Готово — %{line}"
+  interrupted: "Прервано — приложение было закрыто во время запуска"
+  cancelled: "Запуск был отменен"
+  could_not_resume: "Не удалось возобновить — %{reason}"
+  delivered_to: "Доставлено: %{name}"
+  delivered_text: "Ответ придет в виде черновика Teams."
+  opened_in_terminal: "Сеанс открыт в терминале — отправка отменена"
+  resuming: "Сеанс завершен — возобновление"
+  resumed: "Возобновлено после перезапуска"
+  action_gone: "Это действие больше не существует"
+  action_agent_gone: "Агент этого действия больше не существует"
+  message_gone: "Сообщение больше недоступно"
+  run_gone: "Этот запуск больше не существует"
+  agent_gone: "Агент этого запуска больше не существует"
+  could_not_start: "Не удалось запустить агента: %{error}"
+  could_not_open: "Не удалось открыть сеанс: %{error}"
+  not_from_app: "Этот сеанс был запущен не из этого приложения, откройте его в своем терминале"
+  wsl_distro: "WSL — %{distro}"
+  wakes_up: "Проснется в %{time} — %{reason}"
+  revision_requested: "Запрошены изменения — %{feedback}"
+  woke_up: "Проснулся — %{reason}"
+  age_now: "сейчас"
+  age_minutes: "%{n} мин"
+  age_hours: "%{n} ч"
+  meta_done: "Готово — %{age}"
+  meta_failed: "Сбой — %{age}"
+  meta_stopped: "Остановлено — %{age}"
+  idle: "Ожидание"
+  idle_age: "Ожидание — %{age}"
+  action_answer: "Ответить на это"
+  action_build: "Собрать это"
+agent_api:
+  not_installed: "%{target} не установлен на этом компьютере"
+  cannot_access: "нет доступа к %{path}: %{error}"
+  not_valid: "%{path} недопустим: %{message}"
+  cannot_start_server: "не удалось запустить сервер MCP на порту %{port}: %{error}"
+  could_not_update: "Не удалось обновить %{target}: %{error}"
+  proposes_meeting: "%{agent} предлагает собрание: %{subject}"
+  meetings_off: "Организация собраний выключена — %{subject} не создано"
+  could_not_create: "Не удалось создать %{subject}: %{reason}"
+  proposes_reply: "%{agent} предлагает ответ"
+  proposes_reaction: "%{agent} предлагает реакцию"
+  proposes_edit: "%{agent} предлагает изменение"
+  proposes_delete: "%{agent} предлагает удалить сообщение"
+  proposes_unreact: "%{agent} предлагает убрать реакцию"
+  headline_in: "%{title} в %{chat}"
+  reaction_to: "%{glyph} в ответ на: %{excerpt}"
+  not_in_contacts: "%{name} (нет в ваших контактах)"
+errors:
+  gifs_disabled: "GIF отключены организацией"
+  core:
+    cannot_write: "не удалось записать файл: %{error}"
+    folders: "служба папок: %{error}"
+    unknown_conversation: "неизвестная беседа %{id}"
+    unsupported: "%{what} пока не поддерживается"
+    banner_image: "изображение баннера: %{reason}"
+    banner_gone: "выбранный файл исчез"
+    banner_not_png: "не PNG"
+    picture_too_large: "изображение больше 4 МБ"
+    picture_format: "изображение не в формате PNG или JPEG"
+    picture_unreadable: "не удалось прочитать изображение"
+    picture_too_big_to_shrink: "изображение нельзя уменьшить до нужного размера"
+    posted_without_banner: "опубликовано без баннера"
+    stale_older_link: "ссылка на старую историю чата больше не работает"
+  chatsvc:
+    unexpected_answer: "неожиданный ответ службы: %{error}"
+    stale_link: "ссылка на предыдущую страницу больше не действует: %{error}"
+    no_favorites: "в папках бесед нет папки «Избранное»"
+    unknown_folder: "неизвестная папка %{id}"
+    system_folder: "папка %{id} является системной"
+    version_conflict: "список закрепленных изменился дважды при записи, попытка прервана"
+    access_denied: "нет доступа к этому чату"
+    decode: "недопустимые данные события: %{error}"
+    copilot_no_answer: "Copilot не ответил"
+    copilot_gave_no_answer: "Copilot не дал ответа"
+  graph:
+    parse: "неожиданный ответ Graph: %{error}"
+    foreign_next_link: "переход по ссылке next вне Graph отклоняется"
+    decode: "не удается декодировать двоичный ответ: %{error}"
+    not_a_member: "вы не участник этого чата"
+    empty_upload: "не удается загрузить пустой файл"
+    upload: "не удалось загрузить: %{error}"
+    members_not_loaded: "Участники чата еще не загружены."
+    sharing_denied: "предоставление доступа запрещено: %{error}"
+    download: "не удалось скачать: %{error}"
+  session:
+    no_browser: "нет браузера на %{endpoint}: %{reason}"
+    no_app_tab: "в браузере нет открытой вкладки Teams или Outlook"
+    login_required: "требуется вход в Microsoft 365: %{error}"
+    no_fresh_token: "нет актуального токена для %{scope}%{detail}"
+    cdp: "ошибка протокола браузера: %{error}"
+    write_interrupted: "соединение с вкладкой потеряно во время отправки (%{error}); перед повторной попыткой проверьте, было ли сообщение отправлено"
+  store:
+    database: "ошибка базы данных: %{error}"
+    data_directory: "не удается создать каталог данных %{path}: %{error}"
+    no_data_directory: "каталог данных платформы недоступен"
+    schema_too_new: "версия схемы базы данных %{found} новее, чем поддерживает эта сборка (%{supported})"
+    image_files: "кэш файлов изображений: %{error}"
+    google_credentials: "не удается получить доступ к учетным данным Google Calendar в хранилище ключей ОС"
+    poisoned: "блокировка базы данных осталась после сбоя"
+  transcript:
+    no_recording: "в этом чате собрания нет завершенной записи"
+    no_transcript: "у записи нет расшифровки"
+    access_denied: "нет доступа к записи или ее расшифровке"
+  invocation:
+    empty_command: "команда пуста"
+    mcp_config: "не удается записать конфигурацию MCP: %{error}"
+    cannot_resume: "в команде агента нет «--session-id {session_id}» для возобновления"
+    invalid_session_id: "недопустимый идентификатор сеанса"
+  delivery:
+    session_gone: "сеанс больше не выполняется"
+  agent:
+    no_pipes: "не удается подключиться к каналам процесса"
+    no_result: "завершился без результата"
+    too_many_tool_calls: "остановлен после слишком большого числа вызовов инструментов"
+    no_answer: "нет ответа в течение 10 секунд"
+    not_chat_api: "этот агент — команда, а не API чата"
+    is_command: "этот агент — команда"
+    no_models: "конечная точка не вернула ни одной модели"
+    key_empty: "ключ Anthropic пуст"
+    not_anthropic: "не профиль Anthropic"
+    choose_model: "сначала выберите модель"
+    empty_answer: "модель вернула пустой ответ"
+    session_no_messages: "сеанс не принимает сообщения"
+    session_key: "ключ сообщения сеанса не читается"
+    windows_delivery: "доставка в собственные сеансы Windows не поддерживается"
+    cannot_start: "не удается запустить %{program}: %{error}"
+    cannot_connect: "не удается подключиться к сеансу: %{error}"
+    send_failed: "не удалось отправить: %{error}"
+    delivery_failed: "не удалось доставить: %{error}"
+    exited_with_code: "завершился с кодом %{code}"
+  browser:
+    no_browser: "нет браузера на %{endpoint}"
+    chrome_not_found: "Chrome не найден: %{error}"
+    environment: "не удается прочитать переменные среды Windows: %{error}"
+    port_busy: "что-то уже прослушивает порт %{port}"
+    port_taken: "порт %{port} занят другой программой или пользователем"
+    start_timeout: "Chrome не открыл порт отладки %{port} в течение %{seconds} с"
+    pipe_timeout: "браузер не ответил по своему закрытому каналу отладки в течение %{seconds} с"
+    stop_timeout: "Chrome на порту %{port} не закрылся в течение %{seconds} с"
+    session_taken: "браузер на порту %{port} удерживает сеанс WebDriver другого процесса"
+    http: "http: %{error}"
+    devtools: "devtools: %{error}"
+    parse: "неожиданный ответ: %{error}"
+    launch: "не удалось запустить: %{error}"
+out_of_office:
+  title: Нет на месте
+  turn_on: Включить автоматические ответы
+  intro: "Настройте сообщение, чтобы уведомить других, что вы в отпуске или не можете отвечать. Ваш статус «Нет на месте» также будет синхронизироваться с календарем Outlook."
+  message_label: "Сообщение об отсутствии на рабочем месте"
+  message_info: "Ваше сообщение будет отображаться, когда люди свяжутся с вами в Teams или откроют ваш профиль. Оно также будет отправляться как автоматический ответ в Outlook."
+  message_placeholder: Введите здесь сообщение об отсутствии
+  outside_org: Отправлять ответы вне моей организации
+  contacts_only: "Только моим контактам"
+  all_outside: "Все внешние отправители"
+  external_placeholder: Введите сообщение об отсутствии для людей вне вашей организации
+  time_period: Отправлять ответы только в течение заданного периода
+  start: Начало
+  end: Конец
+  err_empty_message: Введите текст автоматического ответа
+  err_order: "Время окончания должно быть позже времени начала"
+  err_date: Выберите дату начала и окончания
+  err_time: Введите допустимое время начала и окончания
+  loading: "Загрузка параметров отсутствия на рабочем месте..."
+  load_failed: "Не удалось загрузить параметры отсутствия на рабочем месте"
+  saving: "Сохранение..."
+  save_failed: "Не удалось сохранить параметры отсутствия на рабочем месте"
+  conflict: "Параметры отсутствия на рабочем месте изменены в Outlook. Загружены последние параметры."

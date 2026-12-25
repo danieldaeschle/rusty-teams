@@ -12,14 +12,19 @@ use std::time::Duration;
 use chrono::Local;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 use store::{ChatRecord, SearchHit, folded_name};
 use teams_core::substrate_search::{
-    QueryRequest, QueryScope, SearchMessage, SearchSession, Suggestions,
+    QueryRequest, QueryScope, SearchFile, SearchMessage, SearchPerson, SearchSession, SearchText,
+    Suggestions,
 };
 use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
 use super::avatar::{collect_missing_faces, spec_avatar, team_avatar};
 use super::shortcuts::keys_for_label;
+use super::switcher_meetings::{
+    MeetingResult, found_meetings, in_order, known_meetings, meeting_row,
+};
 use super::switcher_parts::{
     AVATAR_SIZE, ROW_INSET, file_row, group_header, icon_frame, icon_row, message_row,
     person_photo, row_frame, row_id, row_text,
@@ -33,7 +38,8 @@ use super::switcher_server::{
     my_user_id, personal_person_results, server_message_results, server_person_results,
 };
 use super::widgets::icon;
-use crate::app_state::{AppState, MessageJump, Selection, chat_title};
+use crate::app_state::{AppEvent, AppState, MessageJump, Selection, chat_title};
+use crate::backend::ConnectionState;
 use crate::data::{Directory, Person, is_one_on_one, one_on_one_bot};
 use crate::format;
 use crate::runtime;
@@ -49,8 +55,10 @@ const MAX_CONTACTS: usize = 8;
 const MAX_RECENT_SEARCHES: usize = 3;
 const MAX_RECENT_CONVERSATIONS: usize = 6;
 const MAX_FILES: usize = 3;
+const MAX_MEETINGS: usize = 3;
 /// `TextSuggestionType` of a text that Teams made up and nobody searched for.
 const MADE_UP_SEARCH: &str = "PeopleAsText";
+const SAVED_ANSWER_META_KEY: &str = "search.last_answer";
 const MAX_MESSAGE_SUGGESTIONS: usize = 5;
 const MIN_MESSAGE_QUERY_CHARS: usize = 2;
 const MAX_PEOPLE_RESULTS: usize = 4;
@@ -59,11 +67,13 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 580.;
 const CARD_TOP: f32 = 6.;
-const CHIPS: [SearchTab; 4] = [
+const CHIPS: [SearchTab; 6] = [
     SearchTab::Messages,
     SearchTab::Files,
     SearchTab::Channels,
     SearchTab::GroupChats,
+    SearchTab::Meetings,
+    SearchTab::Images,
 ];
 const ROWS_EDGES: EdgeTags = EdgeTags {
     start: "shell/switcher/divider-scroll",
@@ -74,10 +84,24 @@ const ROWS_EDGES: EdgeTags = EdgeTags {
 pub enum SwitcherEvent {
     Pick(Selection),
     PickMessage(MessageJump),
-    PickPerson { user_id: String },
+    PickPerson {
+        user_id: String,
+    },
     FindInConversation,
-    ShowResults { query: String, tab: SearchTab },
+    ShowResults {
+        query: String,
+        tab: SearchTab,
+    },
+    ShowMessagesFrom {
+        user_id: String,
+        name: String,
+    },
     OpenLink(String),
+    /// Shows the meeting in the calendar.
+    OpenMeeting {
+        start: chrono::DateTime<chrono::Utc>,
+        subject: String,
+    },
     Close,
 }
 
@@ -187,7 +211,12 @@ pub struct Switcher {
     chosen_tab: Option<SearchTab>,
     /// Teams' own answer, once it is there.
     suggestions: Option<Suggestions>,
+    /// Teams' last answer for the empty field, so the list opens complete.
+    last_answer: Option<Suggestions>,
+    connected: bool,
     found_people: Vec<PersonResult>,
+    /// Of the calendar the app has loaded.
+    known_meetings: Vec<MeetingResult>,
     local_messages: Vec<MessageResult>,
     queried_messages: Vec<MessageResult>,
     message_search: Option<Task<()>>,
@@ -200,7 +229,7 @@ pub struct Switcher {
     navigated: bool,
     /// The pointer moved over the rows, so they must keep their place until it leaves.
     pointed: bool,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
@@ -332,7 +361,10 @@ impl Switcher {
                 candidate.subtitle = members;
             }
         }
+        let last_answer = saved_answer(app.read(cx));
         let repaint = cx.observe(&app, |_, _, cx| cx.notify());
+        let connected = is_connected(app.read(cx));
+        let connection = cx.subscribe(&app, Self::on_app_event);
         let mut switcher = Switcher {
             app,
             input,
@@ -347,7 +379,10 @@ impl Switcher {
             goal,
             chosen_tab: None,
             suggestions: None,
+            last_answer,
+            connected,
             found_people: Vec::new(),
+            known_meetings: Vec::new(),
             local_messages: Vec::new(),
             queried_messages: Vec::new(),
             message_search: None,
@@ -358,7 +393,7 @@ impl Switcher {
             highlighted: None,
             navigated: false,
             pointed: false,
-            _subscriptions: [subscription, repaint],
+            _subscriptions: [subscription, repaint, connection],
         };
         switcher.refresh(initial_query, cx);
         switcher
@@ -368,14 +403,15 @@ impl Switcher {
         let wants_messages = query.trim().chars().count() >= MIN_MESSAGE_QUERY_CHARS;
         self.query = folded_name(query.trim());
         self.typed = query.trim().to_owned();
+        self.known_meetings = known_meetings(self.app.read(cx), &self.typed);
         self.local_results = self
             .people_index
             .search(query, &self.candidates, usize::MAX);
         self.suggestions = None;
         self.found_people.clear();
         if self.query.is_empty() {
-            self.suggestions = known_suggestions(self.app.read(cx), cx);
-            self.found_people = self.server_people(cx);
+            self.suggestions = self.last_answer.clone();
+            self.found_people = self.known_people(cx);
         }
         self.local_messages.clear();
         self.queried_messages.clear();
@@ -389,9 +425,28 @@ impl Switcher {
         if wants_messages {
             self.schedule_local_search(query.to_owned(), cx);
         }
-        let letters = query.trim().chars().count();
+        self.ask_teams(cx);
+    }
+
+    fn ask_teams(&mut self, cx: &mut Context<Self>) {
+        let letters = self.typed.chars().count();
         if letters == 0 || letters >= MIN_SERVER_QUERY_CHARS {
-            self.schedule_server_search(query.trim().to_owned(), cx);
+            self.schedule_server_search(self.typed.clone(), cx);
+        }
+    }
+
+    /// Search can open before the app has connected.
+    fn on_app_event(&mut self, _: Entity<AppState>, event: &AppEvent, cx: &mut Context<Self>) {
+        if !matches!(event, AppEvent::EngineReady | AppEvent::Status) {
+            return;
+        }
+        let was_connected = std::mem::replace(&mut self.connected, is_connected(self.app.read(cx)));
+        if self.connected && !was_connected {
+            if self.query.is_empty() {
+                self.found_people = self.known_people(cx);
+                self.arrange(cx);
+            }
+            self.ask_teams(cx);
         }
     }
 
@@ -559,12 +614,21 @@ impl Switcher {
         }
         suggestions.put_best_matches_first();
         if self.query.is_empty() {
-            let me = self.app.read(cx).directory.me.as_ref();
-            remember_suggestions(me.map(|me| me.user_id.clone()), &suggestions, cx);
+            save_answer(self.app.read(cx), &suggestions, cx);
+            self.last_answer = Some(suggestions.clone());
         }
         self.suggestions = Some(suggestions);
         self.found_people = self.server_people(cx);
         self.arrange(cx);
+    }
+
+    /// Those of the last answer. Someone without a chat can only be opened while connected.
+    fn known_people(&self, cx: &App) -> Vec<PersonResult> {
+        if self.connected {
+            self.server_people(cx)
+        } else {
+            Vec::new()
+        }
     }
 
     fn server_people(&self, cx: &App) -> Vec<PersonResult> {
@@ -612,12 +676,13 @@ impl Switcher {
         } else {
             ordered
         };
-        self.highlighted = match self.highlighted {
-            None => self.first_choice(),
-            highlighted => highlighted,
-        }
-        .filter(|_| !self.rows.is_empty())
-        .map(|index| clamp_highlight(index, 0, self.rows.len()));
+        // Rows can move until an arrow key is used, and Enter must still open the first choice.
+        self.highlighted = self
+            .highlighted
+            .filter(|_| self.navigated)
+            .or_else(|| self.first_choice())
+            .filter(|_| !self.rows.is_empty())
+            .map(|index| clamp_highlight(index, 0, self.rows.len()));
         self.load_photos(cx);
         cx.notify();
     }
@@ -730,6 +795,15 @@ impl Switcher {
             .map(Row::File)
     }
 
+    fn found_meetings(&self) -> impl Iterator<Item = Row> {
+        let events = self.suggestions.as_ref().map(|answer| &answer.events);
+        let found = found_meetings(events.map_or(&[], Vec::as_slice));
+        in_order(self.known_meetings.clone(), found, chrono::Utc::now())
+            .into_iter()
+            .take(MAX_MEETINGS)
+            .map(Row::Meeting)
+    }
+
     fn ordered_rows(&self) -> Vec<Entry> {
         let conversations = self.ordered_conversations();
         let shown = self.people_index.shown_in(&conversations);
@@ -762,6 +836,7 @@ impl Switcher {
         rows.extend(entries(Group::Files, self.files()));
         rows.extend(in_group(Group::GroupChats));
         rows.extend(in_group(Group::Channels));
+        rows.extend(entries(Group::Meetings, self.found_meetings()));
         rows
     }
 
@@ -913,31 +988,47 @@ impl Switcher {
     }
 }
 
-/// Teams' last answer for the empty field, so the list opens complete the next time.
-struct KnownSuggestions {
-    user_id: String,
-    answer: Suggestions,
+fn is_connected(state: &AppState) -> bool {
+    state.engine.is_some() && state.connection == ConnectionState::Online
 }
 
-impl Global for KnownSuggestions {}
+/// What the empty field shows of Teams' answer, kept for the next start.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedAnswer {
+    people: Vec<SearchPerson>,
+    texts: Vec<SearchText>,
+    files: Vec<SearchFile>,
+}
 
-fn known_suggestions(state: &AppState, cx: &App) -> Option<Suggestions> {
+fn saved_answer(state: &AppState) -> Option<Suggestions> {
     if state.mode.demo {
         return Some(crate::demo::search_suggestions());
     }
-    let me = state.directory.me.as_ref()?;
-    cx.try_global::<KnownSuggestions>()
-        .filter(|known| known.user_id == me.user_id)
-        .map(|known| known.answer.clone())
+    let saved = state.store.meta(SAVED_ANSWER_META_KEY).ok().flatten()?;
+    let saved: SavedAnswer = serde_json::from_str(&saved).ok()?;
+    Some(Suggestions {
+        people: saved.people,
+        texts: saved.texts,
+        files: saved.files,
+        ..Suggestions::default()
+    })
 }
 
-fn remember_suggestions(user_id: Option<String>, answer: &Suggestions, cx: &mut App) {
-    if let Some(user_id) = user_id {
-        cx.set_global(KnownSuggestions {
-            user_id,
-            answer: answer.clone(),
-        });
-    }
+/// In the background, as a running sync can hold the cache for a moment.
+fn save_answer(state: &AppState, answer: &Suggestions, cx: &App) {
+    let answer = SavedAnswer {
+        people: answer.people.clone(),
+        texts: answer.texts.clone(),
+        files: answer.files.clone(),
+    };
+    let store = state.store.clone();
+    cx.background_spawn(async move {
+        if let Ok(json) = serde_json::to_string(&answer) {
+            let _ = store.set_meta(SAVED_ANSWER_META_KEY, &json);
+        }
+    })
+    .detach();
 }
 
 /// The latest 1:1 chats with other people, without bots and one's own notes.
@@ -993,10 +1084,31 @@ fn more_messages_row(frame: Stateful<Div>, query: &str) -> Stateful<Div> {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(theme::text())
             .child(StyledText::new(label + query).with_highlights(marks)),
     )
+}
+
+fn chip(id: ElementId, label: String, chosen: bool) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .h(px(26.))
+        .px(px(12.))
+        .flex_none()
+        .items_center()
+        .rounded_full()
+        .cursor_pointer()
+        .text_size(theme::text_small())
+        .when(chosen, |chip| {
+            chip.bg(theme::accent()).text_color(theme::on_accent())
+        })
+        .when(!chosen, |chip| {
+            chip.bg(theme::surface_raised())
+                .text_color(theme::text_soft())
+                .hover(|chip| chip.bg(theme::border_strong()))
+        })
+        .child(div().truncate().child(label))
 }
 
 fn hint(before: String, key: String, after: String) -> Div {
@@ -1032,28 +1144,40 @@ impl Switcher {
             .px(px(12.))
             .pb(px(6.))
             .gap(px(6.))
+            .children(self.typed_person().map(|(user_id, name)| {
+                let label = format!("from:{name}");
+                chip("switcher-chip-from".into(), label, false)
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SwitcherEvent::ShowMessagesFrom {
+                            user_id: user_id.clone(),
+                            name: name.clone(),
+                        })
+                    }))
+            }))
             .children(CHIPS.map(|tab| {
-                let chosen = self.chosen_tab == Some(tab);
-                h_flex()
-                    .id(ElementId::Name(format!("switcher-chip-{tab:?}").into()))
-                    .h(px(26.))
-                    .px(px(12.))
-                    .flex_none()
-                    .items_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_size(px(12.))
-                    .when(chosen, |chip| {
-                        chip.bg(theme::accent()).text_color(theme::on_accent())
-                    })
-                    .when(!chosen, |chip| {
-                        chip.bg(theme::surface_raised())
-                            .text_color(theme::text_soft())
-                            .hover(|chip| chip.bg(theme::border_strong()))
-                    })
-                    .child(tab.label())
+                let id = ElementId::Name(format!("switcher-chip-{tab:?}").into());
+                chip(id, tab.label(), self.chosen_tab == Some(tab))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_tab(tab, cx)))
             }))
+    }
+
+    /// The first person among the top results, once their name is being typed.
+    fn typed_person(&self) -> Option<(String, String)> {
+        if self.query.is_empty() {
+            return None;
+        }
+        let top = self.rows.iter().filter(|entry| entry.group == Group::Top);
+        let mut people = top.filter_map(|entry| match &entry.row {
+            Row::Person(person) => Some((person.user_id.clone(), person.name.clone())),
+            Row::Conversation(candidate) => {
+                let user_id = self.people_index.partner(&candidate.selection)?;
+                Some((user_id.to_owned(), candidate.title.clone()))
+            }
+            _ => None,
+        });
+        people.next()
     }
 
     fn footer(&self) -> Div {
@@ -1063,7 +1187,7 @@ impl Switcher {
             .px(px(12.))
             .gap(px(16.))
             .items_center()
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::text_muted());
         if self.highlighted.is_none() && !self.typed.is_empty() {
             footer.child(results_hint())
@@ -1099,7 +1223,7 @@ impl Switcher {
                 .w_full()
                 .truncate()
                 .text_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .line_height(px(16.))
                 .child(text)
         };
@@ -1137,6 +1261,7 @@ impl Switcher {
             Row::FindInConversation(open) => icon_row(frame, IconName::Search, find_label(open)),
             Row::RecentSearch(text) => icon_row(frame, IconName::Clock, text.clone()),
             Row::File(file) => file_row(frame, file),
+            Row::Meeting(meeting) => meeting_row(frame, meeting),
             Row::MoreMessages(query) => more_messages_row(frame, query),
             Row::Conversation(candidate) => frame
                 .child(candidate_avatar(
@@ -1227,6 +1352,7 @@ impl Render for Switcher {
             .justify_center()
             .items_start()
             .pt(px(CARD_TOP))
+            .occlude()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SwitcherEvent::Close)))
             .child(
                 v_flex()
@@ -1237,6 +1363,7 @@ impl Render for Switcher {
                     .rounded(px(10.))
                     .flyout_surface()
                     .overflow_hidden()
+                    .occlude()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .on_key_down(cx.listener(Self::on_key_down))
                     .capture_action(
@@ -1278,12 +1405,14 @@ impl Render for Switcher {
 #[cfg(test)]
 mod tests {
     use super::{
-        Candidate, CandidateAvatar, Goal, MessageResult, Row, SearchTab, Switcher, SwitcherEvent,
-        clamp_highlight, name_lines, parse_snippet,
+        Candidate, CandidateAvatar, Goal, MessageResult, Row, SAVED_ANSWER_META_KEY, SearchTab,
+        Switcher, SwitcherEvent, clamp_highlight, name_lines, parse_snippet, saved_answer,
     };
-    use crate::app_state::Selection;
+    use crate::app_state::{AppEvent, Selection};
+    use crate::backend::ConnectionState;
     use teams_core::substrate_search::{
-        BestMatch, SearchChannel, SearchChat, SearchMessage, SearchPerson, SearchText, Suggestions,
+        BestMatch, SearchChannel, SearchChat, SearchFile, SearchMessage, SearchPerson, SearchText,
+        Suggestions,
     };
     use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
@@ -1461,6 +1590,7 @@ mod tests {
             Row::Message(message) => message.key().1,
             Row::RecentSearch(text) => text.as_str(),
             Row::File(file) => file.name.as_str(),
+            Row::Meeting(meeting) => meeting.subject.as_str(),
             Row::FindInConversation(_) => "find",
             Row::MoreMessages(_) => "more",
         })
@@ -1636,42 +1766,128 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn an_empty_field_offers_find_people_and_earlier_searches(cx: &mut gpui_kit::TestAppContext) {
+    fn state_with_chats(store: std::sync::Arc<store::Store>) -> crate::app_state::AppState {
+        store.set_meta("me_user_id", "me").unwrap();
+        let mut state = crate::app_state::AppState::new(store, Default::default());
+        state.sidebar.chats = vec![
+            chat("group", "Group", &["ann", "ben"]),
+            chat("oneOnOne", "Ann", &["ann"]),
+            chat("oneOnOne", "Robot", &["28:robot"]),
+        ];
+        state
+    }
+
+    /// The search field right after a click, with the group chat open.
+    fn empty_field(
+        state: crate::app_state::AppState,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> gpui_kit::Entity<Switcher> {
         use gpui_kit::{AppContext as _, WindowOptions};
-        cx.update(gpui_kit::init);
-        let open = Selection::Chat("Group".into());
+        let open = Some(Selection::Chat("Group".into()));
         let (_, switcher) = cx.update(|cx| {
-            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
-            let app = cx.new(|_| {
-                let mut state = crate::app_state::AppState::new(store, Default::default());
-                state.directory.me = Some(crate::data::Person {
-                    user_id: "me".into(),
-                    display_name: "Me Doe".into(),
-                });
-                state.sidebar.chats = vec![
-                    chat("group", "Group", &["ann", "ben"]),
-                    chat("oneOnOne", "Ann", &["ann"]),
-                    chat("oneOnOne", "Robot", &["28:robot"]),
-                ];
-                state
-            });
+            let app = cx.new(|_| state);
             let candidates = super::candidates_from(app.read(cx));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    Switcher::new(
-                        app,
-                        candidates,
-                        "",
-                        Some(open),
-                        Goal::AllResults,
-                        window,
-                        cx,
-                    )
+                cx.new(|cx| Switcher::new(app, candidates, "", open, Goal::AllResults, window, cx))
+            })
+            .unwrap()
+        });
+        switcher
+    }
+
+    /// The window with the search open. What lies behind counts what the mouse does to it.
+    struct Behind {
+        switcher: gpui_kit::Entity<Switcher>,
+        reached: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl gpui_kit::Render for Behind {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+                Styled as _, div,
+            };
+            let count = || {
+                let reached = self.reached.clone();
+                move || reached.set(reached.get() + 1)
+            };
+            let (moved, clicked) = (count(), count());
+            let rows = div().h(gpui_kit::px(5000.)).w_full();
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("behind")
+                        .absolute()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .on_mouse_move(move |_, _, _| moved())
+                        .on_click(move |_, _, _| clicked())
+                        .child(rows.on_scroll_wheel({
+                            let scrolled = count();
+                            move |_, _, _| scrolled()
+                        })),
+                )
+                .child(self.switcher.clone())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_mouse_does_not_reach_what_lies_behind_the_search(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{
+            AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, VisualTestContext,
+            WindowOptions, point, px,
+        };
+        cx.update(gpui_kit::init);
+        let reached = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = reached.clone();
+        let (handle, behind) = cx.update(|cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| crate::app_state::AppState::new(store, Default::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let goal = Goal::AllResults;
+                let switcher =
+                    cx.new(|cx| Switcher::new(app, Vec::new(), "", None, goal, window, cx));
+                cx.new(|_| Behind {
+                    switcher,
+                    reached: counted,
                 })
             })
             .unwrap()
         });
+        cx.run_until_parked();
+        let switcher = behind.read_with(cx, |behind, _| behind.switcher.clone());
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let closes = closed.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&switcher, move |_, event: &SwitcherEvent, _| {
+                if matches!(event, SwitcherEvent::Close) {
+                    closes.set(closes.get() + 1);
+                }
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let width = visual.update(|window, _| window.viewport_size().width);
+        // Over the card, then beside it.
+        for place in [point(width / 2., px(24.)), point(px(8.), px(300.))] {
+            visual.simulate_mouse_move(place, None, Modifiers::default());
+            visual.simulate_event(ScrollWheelEvent {
+                position: place,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                ..Default::default()
+            });
+            assert_eq!(reached.get(), 0, "{place:?}");
+        }
+        assert_eq!(closed.get(), 0);
+        visual.simulate_click(point(px(8.), px(300.)), Modifiers::default());
+        assert_eq!((reached.get(), closed.get()), (0, 1));
+    }
+
+    fn answer_for_an_empty_field() -> Suggestions {
         let known = |id: &str, name: &str| SearchPerson {
             user_id: Some(id.into()),
             display_name: name.into(),
@@ -1682,14 +1898,32 @@ mod tests {
             kind: kind.map(str::to_owned),
             ..Default::default()
         };
-        let answer = Suggestions {
-            people: vec![known("ann", "Ann Doe"), known("cleo", "Cleo")],
+        Suggestions {
+            people: vec![
+                known("me", "Me Doe"),
+                known("ann", "Ann Doe"),
+                known("dan", "Dan"),
+                known("cleo", "Cleo"),
+            ],
             texts: vec![
                 text("Messages from Ann", Some("PeopleAsText")),
                 text("budget", None),
             ],
+            files: vec![SearchFile {
+                name: "Plan.docx".into(),
+                url: Some("https://example.com/plan".into()),
+                ..Default::default()
+            }],
             ..Default::default()
-        };
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_field_offers_find_people_and_earlier_searches(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let switcher = empty_field(state_with_chats(store), cx);
+        let answer = answer_for_an_empty_field();
         switcher.update(cx, |switcher, cx| {
             assert_eq!(row_names(switcher), ["find", "Ann", "Group", "Robot"]);
             assert_eq!(switcher.highlighted, None, "Enter must not leave the chat");
@@ -1702,30 +1936,94 @@ mod tests {
             switcher.apply_server(switcher.generation, answer, cx);
             assert_eq!(
                 row_names(switcher),
-                ["find", "Ann", "Cleo", "budget", "Group", "Robot"]
+                [
+                    "find",
+                    "Ann",
+                    "Dan",
+                    "Cleo",
+                    "budget",
+                    "Group",
+                    "Robot",
+                    "Plan.docx"
+                ]
             );
-            let Row::Conversation(group) = &switcher.rows[4].row else {
+            let Row::Conversation(group) = &switcher.rows[5].row else {
                 panic!("expected the group chat");
             };
             assert_eq!(group.subtitle, "ann, ben");
         });
         let mut events = cx.events(&switcher);
         switcher.update(cx, |switcher, cx| {
-            switcher.highlighted = Some(3);
+            switcher.highlighted = Some(4);
             switcher.pick(cx);
         });
         assert!(matches!(
             events.try_recv().unwrap(),
             SwitcherEvent::ShowResults { query, tab: SearchTab::All } if query == "budget"
         ));
-        switcher.update(cx, |switcher, cx| {
-            switcher.refresh("", cx);
-            assert_eq!(
-                row_names(switcher)[..4],
-                ["find", "Ann", "Cleo", "budget"],
-                "the last answer shows at once"
-            );
+    }
+
+    #[gpui_kit::test]
+    fn the_last_answer_shows_at_once_after_a_restart(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let before = empty_field(state_with_chats(store.clone()), cx);
+        let shown = before.update(cx, |switcher, cx| {
+            switcher.apply_server(switcher.generation, answer_for_an_empty_field(), cx);
+            row_names(switcher)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
         });
+        assert_eq!(shown[..5], ["find", "Ann", "Dan", "Cleo", "budget"]);
+        before.update(cx, |switcher, cx| {
+            switcher.refresh("ann", cx);
+            switcher.apply_server(switcher.generation, Suggestions::default(), cx);
+        });
+        cx.run_until_parked();
+
+        let offline = ["find", "Ann", "budget", "Group", "Robot", "Plan.docx"];
+        let after = empty_field(state_with_chats(store.clone()), cx);
+        after.update(cx, |switcher, cx| {
+            assert_eq!(row_names(switcher), offline, "only people with a chat open");
+            switcher.app.update(cx, |state, cx| {
+                state.engine = Some(crate::app_state::test_engine(store));
+                cx.emit(AppEvent::EngineReady);
+            });
+        });
+        after.update(cx, |switcher, cx| {
+            assert_eq!(row_names(switcher), offline, "not signed in yet");
+            switcher.goal = Goal::FirstResult;
+            switcher.arrange(cx);
+            assert_eq!(switcher.highlighted, Some(3), "Enter opens the last chat");
+            switcher.app.update(cx, |state, cx| {
+                state.connection = ConnectionState::Online;
+                cx.emit(AppEvent::Status);
+            });
+        });
+        after.update(cx, |switcher, _| {
+            assert_eq!(row_names(switcher), shown);
+            assert_eq!(switcher.highlighted, Some(5), "still the last chat");
+        });
+
+        let other_org = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let other_org = empty_field(state_with_chats(other_org), cx);
+        other_org.update(cx, |switcher, _| {
+            assert_eq!(row_names(switcher), ["find", "Ann", "Group", "Robot"]);
+        });
+    }
+
+    #[test]
+    fn an_answer_saved_by_another_version_still_opens() {
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let state = crate::app_state::AppState::new(store.clone(), Default::default());
+        let saved = |json: &str| {
+            store.set_meta(SAVED_ANSWER_META_KEY, json).unwrap();
+            saved_answer(&state)
+        };
+        let older = saved(r#"{"people": [{"display_name": "Ann", "gone": 1}]}"#).unwrap();
+        assert_eq!(older.people[0].display_name, "Ann");
+        assert_eq!(saved("not json"), None);
     }
 
     #[gpui_kit::test]

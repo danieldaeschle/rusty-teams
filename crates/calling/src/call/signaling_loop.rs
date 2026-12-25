@@ -371,6 +371,13 @@ pub(super) async fn promote_escalation(
             }
         }
     }
+    // The mixer answered the offer the stop waited for. It takes a description, not an offer.
+    if !s.local_video.sharing()
+        && s.negotiator.path() == MediaPath::Mixer
+        && take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
+    {
+        commands::tell_mixer_share(s, timeline);
+    }
     if start_camera {
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
@@ -469,7 +476,7 @@ pub(super) async fn promote_escalation(
             remember_call_leg(live, Some(&url));
         }
         if let Some(track) = pending.remote_audio {
-            track.set_enabled(s.playout_enabled());
+            track.set_enabled(s.hears_others(control));
             s.remote_audio = Some(track.clone());
             if options.record_remote {
                 live.record_tasks.push(tokio::spawn(record_track(
@@ -498,11 +505,13 @@ pub(super) async fn promote_escalation(
             && s.playout_enabled()
             && (s.software_audio.is_some() || !s.mic.pending())
         {
+            let on_hold = s.direct_hold(control);
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
                 s.muted || s.local_hold,
+                on_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -1001,14 +1010,21 @@ pub(super) async fn on_callback(
                             }
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                if !s.local_hold {
+                                    // An inactive offer during our hold may only have mirrored it.
+                                    s.remote_hold = is_hold(&answer.sdp).unwrap_or(false);
+                                }
+                                // The accepted offer had the camera off.
+                                s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.
                                 mic_start::silence_sent_audio(s, live, control);
-                                control.send(CallUpdate::Hold(HoldState::from_flags(
-                                    s.local_hold,
-                                    s.remote_hold,
-                                )));
+                                // Before the requests below, which can take a while.
+                                commands::settle_direct_hold(s, control);
                             }
-                            Change::Camera(on) => control.send(CallUpdate::Camera(on)),
+                            // A hold may have stopped the camera since the offer.
+                            Change::Camera(on) => {
+                                control.send(CallUpdate::Camera(on && s.local_video.camera_on()))
+                            }
                             Change::Share(_) | Change::IceRestart => {}
                         }
                         if share_stopped && !answer.from_mixer && s.local_video.share_sending() {
@@ -1212,7 +1228,6 @@ pub(super) async fn on_callback(
                         );
                     }
                     let camera_track = s.local_video.camera_track();
-                    let share_track = s.local_video.share_track();
                     match answer_on_new_peer(
                         &s.factory,
                         &s.grant,
@@ -1222,7 +1237,6 @@ pub(super) async fn on_callback(
                         s.is_meeting && s.signaling_hold(),
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
-                        s.local_video.share_live().then_some(&share_track),
                     )
                     .await
                     {
@@ -1344,6 +1358,8 @@ pub(super) async fn on_callback(
                         .as_ref()
                         .and_then(|pending| pending.answered.as_ref())
                         .map(|answered| answered.remote.plan());
+                    // The new peer gets the screen from `set_lines` when it takes over.
+                    let keep_screen_off = on_pending && s.direct_hold(control);
                     let was_sending_share = !on_pending
                         && s.layout == Layout::OneToOne
                         && s.local_video.share_sending();
@@ -1357,7 +1373,7 @@ pub(super) async fn on_callback(
                             .share_live()
                             .then(|| s.local_video.share_mid())
                             .flatten(),
-                        s.local_video.share_live().then_some(&share_track),
+                        (s.local_video.share_live() && !keep_screen_off).then_some(&share_track),
                         s.local_video.camera_on(),
                         gathered,
                         keep_slots,
@@ -1477,14 +1493,15 @@ pub(super) async fn on_callback(
                                 );
                             } else if s.layout == Layout::OneToOne {
                                 s.local_video.forget_stopped_share_line();
-                                if s.glare_resend
-                                    .as_ref()
-                                    .is_some_and(|retry| retry.change == Change::Share(false))
-                                    && !s.local_video.has_share_line()
+                                if !s.local_video.has_share_line()
                                     && !s.local_video.share_sending()
                                     && sent.is_ok()
                                 {
-                                    s.glare_resend = None;
+                                    // Our answer already told them that we do not present.
+                                    s.glare_resend
+                                        .take_if(|retry| retry.change == Change::Share(false));
+                                    s.deferred_changes
+                                        .retain(|change| *change != Change::Share(false));
                                 }
                                 if let Err(error) = adopt_negotiated_share(
                                     &s.current.peer,
@@ -1553,12 +1570,8 @@ pub(super) async fn on_callback(
                                     control.send(CallUpdate::VideoStopped(key));
                                 }
                             }
-                            if !s.is_meeting && held != s.remote_hold {
+                            if !s.is_meeting {
                                 s.remote_hold = held;
-                                control.send(CallUpdate::Hold(HoldState::from_flags(
-                                    s.local_hold,
-                                    s.remote_hold,
-                                )));
                             }
                             sent.map(|_| ())
                         }
@@ -2091,11 +2104,22 @@ pub(super) fn apply_conversation_update(
     control: &CallControl,
     body: &serde_json::Value,
 ) {
-    if let Some(thread) = chat_thread_id(body)
-        && s.meeting_chat.as_ref() != Some(&thread)
-    {
-        control.send(CallUpdate::MeetingChat(thread.clone()));
-        s.meeting_chat = Some(thread);
+    if let Some((thread, message_id)) = chat_group(body) {
+        if s.meeting_chat.as_ref() != Some(&thread) {
+            control.send(CallUpdate::MeetingChat(thread.clone()));
+            s.meeting_chat = Some(thread.clone());
+            s.meeting_chat_post = None;
+        }
+        if let Some(message_id) = message_id {
+            let next_post = (thread.clone(), message_id.clone());
+            if s.meeting_chat_post.as_ref() != Some(&next_post) {
+                control.send(CallUpdate::MeetingChatPost {
+                    thread_id: thread,
+                    message_id,
+                });
+                s.meeting_chat_post = Some(next_post);
+            }
+        }
     }
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
@@ -2178,8 +2202,12 @@ pub(super) async fn on_peer_event(
     event: PeerEvent,
 ) -> Result<DriveStep> {
     match event {
+        PeerEvent::RelayError(error) => timeline.record("relay not usable", error),
         PeerEvent::Ice(ice_state) => {
             timeline.record("ICE state", format!("{ice_state:?}"));
+            if ice_state == IceConnectionState::Checking {
+                record_slow_connection(s.current.peer.clone(), timeline.clone());
+            }
             if ice_state == IceConnectionState::Connected && report.ice_connected_ms.is_none() {
                 report.ice_connected_ms = Some(timeline.elapsed_ms());
             }
@@ -2233,14 +2261,16 @@ pub(super) async fn on_peer_event(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving");
-            remote_track.set_enabled(s.playout_enabled());
+            remote_track.set_enabled(s.hears_others(control));
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
             if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
+                let on_hold = s.direct_hold(control);
                 sync_software_audio(
                     &s.factory,
                     options,
                     &s.input,
                     s.muted || s.local_hold,
+                    on_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -2483,7 +2513,7 @@ pub(super) async fn on_next_peer(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving (new peer)");
-            remote_track.set_enabled(s.playout_enabled());
+            remote_track.set_enabled(s.hears_others(control));
             if let Some(pending) = s.next.as_mut() {
                 pending.remote_audio = Some(remote_track);
             }

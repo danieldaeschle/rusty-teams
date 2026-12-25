@@ -49,6 +49,9 @@ pub enum CallCommand {
         generation: u64,
     },
     StopShare,
+    /// The capture of this generation ended by itself. Unlike `StopShare` it cannot be asked to
+    /// try again later.
+    ShareLost(u64),
     SetShareSound(bool),
     SetShareMotion(bool),
     SetShareStandout(bool),
@@ -182,6 +185,8 @@ pub enum CallUpdate {
     LocalShare(Option<ShareSource>),
     SharePicker(SharePicker),
     ShareSources(Vec<ShareSource>),
+    /// The apps of the listed windows, by window.
+    ShareApps(Vec<(u64, crate::share_app::ShareApp)>),
     ShareThumbnail {
         source: ShareSource,
         picture: Arc<VideoPicture>,
@@ -223,6 +228,13 @@ pub enum CallUpdate {
         outcome: std::result::Result<u16, String>,
     },
     MeetingChat(String),
+    /// Nobody was called: these people are not on their way.
+    InviteFailed(Vec<String>),
+    /// Channel post anchor paired with its conversation thread from `activeModalities.groupChat`.
+    MeetingChatPost {
+        thread_id: String,
+        message_id: String,
+    },
     MeetingTenant(String),
     Notice(String),
 }
@@ -391,6 +403,13 @@ impl CallControl {
         muted
     }
 
+    /// The user has clicked Hold, but the call loop is still busy with something else.
+    pub(crate) fn hold_waits(&mut self) -> bool {
+        self.take_waiting();
+        let mut waiting = self.deferred.iter().chain(&self.seen);
+        waiting.any(|command| *command == CallCommand::Hold(true))
+    }
+
     /// A Resume answer can win the select against an already queued switch.
     pub(crate) fn switch_hold_waits(&mut self) -> bool {
         while let Ok(command) = self.commands.try_recv() {
@@ -486,6 +505,22 @@ impl CallControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hold_that_waits_counts_but_a_mute_or_resume_does_not() {
+        let (handle, mut control) = call_channel();
+        let send = |command| handle.commands.send(command).unwrap();
+        send(CallCommand::Mute(MuteCommand::Mute));
+        send(CallCommand::Hold(false));
+        assert!(!control.hold_waits());
+        send(CallCommand::Hold(true));
+        assert!(control.hold_waits());
+        for _ in 0..3 {
+            assert!(control.hold_waits(), "looking does not take it");
+            control.try_recv_command().unwrap();
+        }
+        assert!(!control.hold_waits());
+    }
 
     #[tokio::test]
     async fn a_dropped_share_leaves_what_the_user_asks_for_next() {

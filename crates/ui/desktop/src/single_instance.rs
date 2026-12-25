@@ -29,6 +29,7 @@ impl CommandWaker {
 /// Starts the first line of a forwarded message that carries the launch's activation token.
 /// The command, if any, follows on the next line. A message without it is only the command.
 const ACTIVATION_TOKEN_LINE: &str = "activation-token ";
+const BACKGROUND_PREFIX: &str = "background ";
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -56,6 +57,11 @@ pub fn queue_command(command: &str) {
     if !command.is_empty() {
         COMMANDS.lock().unwrap().push(command.to_owned());
     }
+}
+
+pub(crate) fn deliver_in_background(command: &str) {
+    queue_command(command);
+    WAKER.wake();
 }
 
 pub fn take_commands() -> Vec<String> {
@@ -88,11 +94,11 @@ fn decode(message: &str) -> (Option<&str>, &str) {
 /// The token the desktop gave this process for its launch. A process that forwards its launch
 /// hands it on, so the running instance can end the launch when it shows its window.
 ///
-/// Only a launch without a command, such as a dock click, has one to hand on. A command run
-/// from a terminal may carry that terminal's own old token, and a running instance from
-/// before this message format would drop a command that comes with a token.
-fn launch_activation_token(command: &str) -> Option<String> {
-    if !cfg!(target_os = "linux") || !command.is_empty() {
+/// Only for a launch with [`Launch::hands_on_token`]. A command run from a terminal may carry
+/// that terminal's own old token, and a running instance from before this message format would
+/// drop a command that comes with a token.
+fn launch_activation_token() -> Option<String> {
+    if !cfg!(target_os = "linux") {
         return None;
     }
     std::env::var("XDG_ACTIVATION_TOKEN")
@@ -102,6 +108,10 @@ fn launch_activation_token(command: &str) -> Option<String> {
 
 fn received(message: &[u8]) {
     let message = String::from_utf8_lossy(message);
+    if let Some(command) = message.strip_prefix(BACKGROUND_PREFIX) {
+        deliver_in_background(command.trim());
+        return;
+    }
     let (token, command) = decode(&message);
     if let Some(token) = token {
         *ACTIVATION_TOKEN
@@ -114,29 +124,56 @@ fn received(message: &[u8]) {
 /// Runs `command` in this instance and raises its main window, as if a second process had
 /// forwarded it. macOS hands links opened with the app to the running process this way.
 pub fn deliver(command: &str) {
-    queue_command(command);
+    // First, so a tick that takes the command also shows the window it needs.
     ACTIVATION.store(true, Ordering::Release);
+    queue_command(command);
     WAKER.wake();
 }
 
-/// `command` travels to the running instance, which queues it for `take_commands`.
-pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
+/// Send directly: even a probe connection on Unix looks like an empty launch.
+pub fn forward_in_background(name: &str, command: &str) {
+    platform::notify_primary(name, &format!("{BACKGROUND_PREFIX}{command}"));
+}
+
+/// What a second process asks of the running instance.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+    pub commands: Vec<String>,
+    /// The launch only shows something in the main window, such as a dock click or a chat to open.
+    pub hands_on_token: bool,
+}
+
+impl Launch {
+    /// One message per command. A launch without a command still shows the window.
+    fn messages(&self, token: Option<&str>) -> Vec<String> {
+        let mut messages = self.commands.clone();
+        if messages.is_empty() {
+            messages.push(String::new());
+        }
+        let token = token.filter(|_| self.hands_on_token);
+        messages[0] = encode(&messages[0], token);
+        messages
+    }
+}
+
+/// The commands of `launch` travel to a running instance, which queues them for `take_commands`.
+/// A primary queues what it runs itself with [`queue_command`].
+pub fn claim(name: &str, wait_for_previous: bool, launch: &Launch) -> Claim {
     let started = Instant::now();
     loop {
         if platform::try_become_primary(name) {
-            queue_command(command);
             return Claim::Primary;
         }
         let timed_out = started.elapsed() >= RETRY_TIMEOUT;
         #[cfg(windows)]
         if (!wait_for_previous || timed_out) && platform::held_by_another_user(name) {
             platform::listen_beside(name);
-            queue_command(command);
             return Claim::Primary;
         }
         if !wait_for_previous {
-            let token = launch_activation_token(command);
-            platform::notify_primary(name, &encode(command, token.as_deref()));
+            for message in launch.messages(launch_activation_token().as_deref()) {
+                platform::notify_primary(name, &message);
+            }
             return Claim::Forwarded;
         }
         if timed_out {
@@ -375,12 +412,24 @@ mod platform {
 
     pub fn notify_primary(name: &str, command: &str) {
         let path = own_pipe_beside(name).unwrap_or_else(|| pipe_path(name));
-        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        if !command.starts_with(super::BACKGROUND_PREFIX) {
+            let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        }
         for _ in 0..CONNECT_ATTEMPTS {
             if let Ok(mut pipe) = pipe_client().write(true).open(&path) {
                 // Another account can create this pipe name first: it gets no command.
                 if !server_is_this_user(&pipe) {
                     return;
+                }
+                // A Jump List click should focus the meeting, without also
+                // activating the main window. Pass foreground rights only to
+                // the verified running instance.
+                if command
+                    .strip_prefix(super::BACKGROUND_PREFIX)
+                    .is_some_and(|s| s.starts_with("meeting-shortcut "))
+                    && let Some(pid) = server_process(&pipe)
+                {
+                    let _ = unsafe { AllowSetForegroundWindow(pid) };
                 }
                 let _ = pipe.write_all(command.as_bytes());
                 let _ = unsafe { FlushFileBuffers(HANDLE(pipe.as_raw_handle())) };
@@ -564,6 +613,33 @@ mod platform {
 mod tests {
     use super::*;
 
+    /// Held by every test that forwards something: the commands and the activation belong to the
+    /// whole process.
+    static FORWARDING: Mutex<()> = Mutex::new(());
+
+    /// A test that ran before may have left its activation behind.
+    fn forwarding() -> std::sync::MutexGuard<'static, ()> {
+        let held = FORWARDING
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        take_activation();
+        take_activation_token();
+        take_commands();
+        held
+    }
+
+    fn wait_for_commands() -> Vec<String> {
+        let started = Instant::now();
+        loop {
+            let commands = take_commands();
+            if !commands.is_empty() {
+                return commands;
+            }
+            assert!(started.elapsed() < Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn replacing_the_command_waker_does_not_wake_another_centers_scheduler() {
         use std::sync::{Arc, mpsc};
@@ -645,21 +721,27 @@ mod tests {
 
     #[test]
     fn second_claim_forwards_and_stale_socket_is_reclaimed() {
+        let _forwarding = forwarding();
         let name = format!("rusty-teams-test-{}", std::process::id());
-        assert_eq!(
-            claim(&name, false, "join https://example/meet"),
-            Claim::Primary
-        );
-        assert_eq!(take_commands(), ["join https://example/meet"]);
-        assert_eq!(claim(&name, false, "hang-up"), Claim::Forwarded);
+        let sent = ["join https://example/meet", "hang-up"].map(str::to_owned);
+        let launch = Launch {
+            commands: sent.to_vec(),
+            hands_on_token: false,
+        };
+        assert_eq!(claim(&name, false, &launch), Claim::Primary);
+        assert!(take_commands().is_empty());
+        forward_in_background(&name, "meeting-shortcut 42");
+        assert_eq!(wait_for_commands(), ["meeting-shortcut 42"]);
+        assert!(!take_activation());
+        assert_eq!(claim(&name, false, &launch), Claim::Forwarded);
         let started = Instant::now();
         let mut commands = Vec::new();
-        while commands.is_empty() {
+        while commands.len() < sent.len() {
             assert!(started.elapsed() < Duration::from_secs(1));
             std::thread::sleep(Duration::from_millis(10));
-            commands = take_commands();
+            commands.extend(take_commands());
         }
-        assert_eq!(commands, ["hang-up"]);
+        assert_eq!(commands, sent);
         assert!(take_activation());
 
         let stale_name = format!("{name}-stale");
@@ -675,12 +757,15 @@ mod tests {
             drop(socket);
             assert!(path.exists());
         }
-        assert_eq!(claim(&stale_name, false, ""), Claim::Primary);
+        assert_eq!(
+            claim(&stale_name, false, &Launch::default()),
+            Claim::Primary
+        );
         // An unavailable socket also returns Primary. Verify we rebound it.
         #[cfg(unix)]
         assert!(is_running(&stale_name));
         assert_eq!(
-            claim("missing-directory/rusty-teams", false, ""),
+            claim("missing-directory/rusty-teams", false, &Launch::default()),
             Claim::Primary
         );
         assert!(take_commands().is_empty());
@@ -695,6 +780,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_pipe_name_taken_by_another_account_does_not_stop_the_start() {
+        let _forwarding = forwarding();
         use windows::Win32::Foundation::{CloseHandle, HANDLE};
         use windows::Win32::Security::{
             ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
@@ -737,11 +823,33 @@ mod tests {
         };
 
         let squatter = squat();
-        assert_eq!(claim(&name, false, ""), Claim::Primary);
+        assert_eq!(claim(&name, false, &Launch::default()), Claim::Primary);
         assert!(is_running(&name));
-        assert_eq!(claim(&name, false, ""), Claim::Forwarded);
+        assert_eq!(claim(&name, false, &Launch::default()), Claim::Forwarded);
         unsafe { CloseHandle(squatter) }.unwrap();
-        assert_eq!(claim(&name, false, ""), Claim::Forwarded);
+        assert_eq!(claim(&name, false, &Launch::default()), Claim::Forwarded);
+    }
+
+    #[test]
+    fn only_a_launch_that_hands_on_its_token_sends_it() {
+        let messages = |commands: &[&str], hands_on_token| {
+            let launch = Launch {
+                commands: commands.iter().map(|command| command.to_string()).collect(),
+                hands_on_token,
+            };
+            launch.messages(Some("t0k"))
+        };
+        assert_eq!(messages(&[], true), ["activation-token t0k\n"]);
+        assert_eq!(
+            messages(&["open-chat 2"], true),
+            ["activation-token t0k\nopen-chat 2"]
+        );
+        assert_eq!(messages(&["hang-up"], false), ["hang-up"]);
+        assert_eq!(
+            messages(&["open-chat 2", "hang-up"], false),
+            ["open-chat 2", "hang-up"]
+        );
+        assert_eq!(Launch::default().messages(None), [""]);
     }
 
     #[test]

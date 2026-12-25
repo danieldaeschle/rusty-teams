@@ -641,6 +641,7 @@ mod tests {
                 ("text_muted", palette.text_muted, 3.),
                 ("text_faint", palette.text_faint, 2.5),
                 ("accent_text", palette.accent_text, 3.),
+                ("red_soft", palette.red_soft, 3.),
             ];
             for (name, text, minimum) in checks {
                 for ground in grounds {

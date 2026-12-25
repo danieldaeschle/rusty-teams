@@ -2,6 +2,7 @@ pub mod body;
 pub mod bridge;
 mod demo;
 pub mod extras;
+pub mod files;
 pub mod image_scale;
 pub mod meetings;
 pub mod pending;
@@ -21,10 +22,10 @@ use mcp::{
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
-use crate::backend::Engine;
 use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
+use state::account_context::TeamsContext;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProposalStatus {
@@ -81,6 +82,7 @@ pub struct AgentApi {
     demo: bool,
     announced_meetings: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
+    personal_messages: bridge::PersonalMessages,
 }
 
 struct AgentApiHandle(Entity<AgentApi>);
@@ -194,6 +196,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         demo,
         announced_meetings: HashSet::new(),
         revision_watchers: HashMap::new(),
+        personal_messages: bridge::PersonalMessages::from_now(),
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -213,15 +216,10 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
 
 /// Follows one org: its session and the captions of its calls.
 pub fn watch(app: &Entity<AppState>, cx: &mut App) {
-    if let Some(engine) = app.read(cx).engine.clone() {
-        engine_ready(engine, cx);
-    }
+    engine_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
-        AppEvent::EngineReady => {
-            if let Some(engine) = app.read(cx).engine.clone() {
-                engine_ready(engine, cx);
-            }
-        }
+        AppEvent::EngineReady => engine_ready(&app, cx),
+        AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
@@ -229,12 +227,31 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     .detach();
 }
 
-fn engine_ready(engine: Arc<Engine>, cx: &mut App) {
+fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
+    if app.read(cx).mode.context != TeamsContext::Personal {
+        return;
+    }
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    api.update(cx, |api, _| {
+        let my_id = mcp::TeamsSource::me_id(api.source.as_ref());
+        api.personal_messages
+            .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
+    });
+}
+
+fn engine_ready(app: &Entity<AppState>, cx: &mut App) {
+    let state = app.read(cx);
+    let Some(engine) = state.engine.clone() else {
+        return;
+    };
+    let files_folder = files::folder(&state.account, state.database.as_deref());
     let Some(api) = handle(cx) else {
         return;
     };
     let api = api.read(cx);
-    if api.source.set_engine(engine.clone()) {
+    if api.source.set_engine(engine.clone(), files_folder) {
         bridge::spawn_message_bridge(engine, api.hub.clone(), api.source.clone());
     }
 }
@@ -281,7 +298,7 @@ pub fn revoke_session_token(session_id: &str, cx: &App) {
     }
 }
 
-pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
+pub fn set_app_sessions(sessions: HashMap<String, mcp::AppSession>, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.set_app_sessions(sessions);
     }
@@ -1055,6 +1072,7 @@ impl AgentApi {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use gpui_kit::{AppContext as _, TestAppContext};
     use mcp::{NewProposal, Proposal, ProposalFile};
@@ -1066,9 +1084,14 @@ mod tests {
     };
     use crate::app_state::{AppEvent, AppState, CaptionLine, Mode};
 
-    fn propose_file(cx: &mut TestAppContext) -> Proposal {
-        let store = Arc::new(Store::open_in_memory().unwrap());
+    /// The demo's agent server answers from the network thread.
+    fn start_demo(store: Arc<Store>, cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(|cx| init(store, true, cx));
+    }
+
+    fn propose_file(cx: &mut TestAppContext) -> Proposal {
+        start_demo(Arc::new(Store::open_in_memory().unwrap()), cx);
         let draft = cx.update(|cx| {
             handle(cx)
                 .unwrap()
@@ -1144,11 +1167,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_edited_command_decides_at_once_whether_its_session_can_be_woken(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let run = crate::agents::fixtures::finished_run(1);
+        crate::agents::store::save_runs(&store, std::slice::from_ref(&run));
+        start_demo(store.clone(), cx);
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            crate::agents::install(app, cx);
+        });
+        let schedule_with = |command: &str| {
+            cx.update(|cx| {
+                let runs = crate::agents::runs_handle(cx).unwrap();
+                runs.update(cx, |runs, cx| {
+                    runs.update_settings(|settings| settings.agents[0].command = command.into(), cx)
+                });
+                let hub = handle(cx).unwrap().read(cx).hub.clone();
+                hub.schedule_wakeup(&run.session_id, Duration::from_secs(600), "check", "PR")
+            })
+        };
+        assert!(schedule_with("claude -p --session-id {session_id}").is_ok());
+        let refusal = schedule_with("codex exec {prompt}").unwrap_err();
+        assert!(refusal.contains("can't be woken"), "{refusal}");
+        assert!(schedule_with("claude -p --session-id {session_id}").is_ok());
+    }
+
+    #[gpui_kit::test]
     fn captions_of_a_watched_org_reach_the_hub_and_end_with_the_call(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
+        start_demo(store.clone(), cx);
         let app = cx.update(|cx| {
-            init(store.clone(), true, cx);
             update_policy(cx, |policy| policy.transcripts = true);
             let app = cx.new(|_| AppState::new(store, Mode::default()));
             watch(&app, cx);

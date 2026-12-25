@@ -22,6 +22,7 @@ struct GatedMd {
 
 #[derive(Default)]
 struct MeetingTab {
+    preview: bool,
     requests: Arc<std::sync::Mutex<Vec<String>>>,
     missed_mute: bool,
     gated_md: Vec<Arc<GatedMd>>,
@@ -29,6 +30,10 @@ struct MeetingTab {
     lost_md_from: Option<u64>,
     /// The new description link in the response to a media answer.
     answer_md_link: Option<&'static str>,
+    /// Our offers for the running peer never get a response. The final hangup waits for one.
+    stuck_offers: bool,
+    /// The server refuses the first of these offers.
+    first_offer_fails: bool,
 }
 
 impl Transport for MeetingTab {
@@ -38,10 +43,13 @@ impl Transport for MeetingTab {
 
     fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
         let requests = self.requests.clone();
+        let preview = self.preview;
         let missed_mute = self.missed_mute;
         let gated_md = self.gated_md.clone();
         let lost_md_from = self.lost_md_from;
         let answer_md_link = self.answer_md_link;
+        let stuck_offers = self.stuck_offers;
+        let mut first_offer_fails = self.first_offer_fails;
         Box::pin(async move {
             let TabChannel {
                 control,
@@ -50,12 +58,23 @@ impl Transport for MeetingTab {
             } = TabChannel::new(false);
             tokio::spawn(async move {
                 let mut snapshots = 0;
+                let mut stuck = Vec::new();
                 while let Some(command) = commands.recv().await {
                     let script = command.params["expression"]
                         .as_str()
                         .unwrap_or_default()
                         .to_owned();
                     requests.lock().unwrap().push(script.clone());
+                    if stuck_offers && script.contains(OFFER) {
+                        stuck.push(command);
+                        continue;
+                    }
+                    if script.contains(OFFER) && std::mem::take(&mut first_offer_fails) {
+                        command.respond(Ok(json!({
+                            "result": {"value": {"results": [{"status": 500, "body": {}}]}}
+                        })));
+                        continue;
+                    }
                     let request_id = update_md_bodies(std::slice::from_ref(&script))
                         .first()
                         .and_then(|body| {
@@ -103,6 +122,11 @@ impl Transport for MeetingTab {
                             "links":{"notificationLinks":NOTIFY,"updateEndpointState":ENDPOINT_STATE,"leave":LEAVE},
                             "roster":{"sequenceNumber":1,"participants":{"gone":{"state":"active"}}}
                         })
+                    } else if preview && script.contains(NOTIFY) {
+                        json!({"roster":{"sequenceNumber":3,"participants":{
+                            "a":{"state":"active","details":{"displayName":"Ana"}},
+                            "b":{"state":"active"}, "c":{"state":"active"}
+                        }}})
                     } else if script.contains(NOTIFY) {
                         snapshots += 1;
                         if missed_mute && snapshots <= 2 {
@@ -225,6 +249,67 @@ enum Outcome {
     OriginalRecovered,
     ReplacementFailed,
     Timeout,
+}
+
+#[tokio::test]
+async fn prejoin_reconnect_refreshes_attendance_on_the_same_subscription() {
+    let tab = Arc::new(MeetingTab {
+        preview: true,
+        ..Default::default()
+    });
+    let session = Session::with_transport(
+        tab.clone(),
+        SessionConfig {
+            native_http: false,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (engine, _events, _stop) = CallEngine::with_endpoint(
+        session.clone(),
+        session,
+        EngineConfig::default(),
+        crate::signaling::SelfIdentity {
+            object_id: "local".into(),
+            display_name: "Demo".into(),
+        },
+        endpoint("before"),
+        Liveness::default(),
+        None,
+        crate::signaling::EPCONV_URL,
+    );
+    let target = MeetingTarget {
+        thread_id: "demo".into(),
+        message_id: None,
+        tenant_id: "tenant".into(),
+        organizer_id: "organizer".into(),
+        meeting_data: None,
+    };
+    let (updates, mut attendance) = tokio::sync::watch::channel(Arc::default());
+    let follow = engine.watch_prejoin(&target, None, updates, |_| {});
+    let check = async {
+        attendance.changed().await.unwrap();
+        assert_eq!(attendance.borrow().count, 1);
+        engine.inner.announce_endpoint(endpoint("after"));
+        attendance.changed().await.unwrap();
+        assert_eq!(attendance.borrow().count, 3);
+        assert_eq!(attendance.borrow().people[0].name, "Ana");
+        drop(attendance);
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(follow, check);
+    })
+    .await
+    .unwrap();
+    let requests = tab.requests.lock().unwrap();
+    assert_eq!(requests.iter().filter(|r| r.contains("/epconv")).count(), 1);
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains(NOTIFY) && r.contains("example.test/after/callAgent/"))
+    );
+    assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
 }
 
 async fn run_meeting(outcome: Outcome) {
@@ -953,9 +1038,13 @@ fn share_member(
 }
 
 fn conference_answer_sdp(offered: &OfferedMedia) -> String {
+    accepting_sdp(&offered.signaled.sdp)
+}
+
+fn accepting_sdp(offer: &str) -> String {
     let mut sdp = String::new();
     let mut in_share = false;
-    for line in offered.signaled.sdp.lines() {
+    for line in offer.lines() {
         if line.starts_with("a=msid:")
             || line.starts_with("a=ssrc")
             || line.starts_with("a=x-ssrc-range:")
@@ -970,6 +1059,8 @@ fn conference_answer_sdp(offered: &OfferedMedia) -> String {
         }
         let rewritten = line
             .replace("setup:actpass", "setup:active")
+            // A later offer names our role, and the other side keeps its own.
+            .replace("setup:passive", "setup:active")
             .replace("a=recvonly", "a=sendonly");
         sdp.push_str(&rewritten);
         sdp.push_str("\r\n");
@@ -1101,11 +1192,21 @@ async fn run_meeting_share_scenario_with_tab(
             &requests,
         ) {
             finished = true;
-            let _ = commands.send(CallCommand::Hangup);
+            if tab.stuck_offers {
+                let (commands, requests) = (commands.clone(), requests.clone());
+                tokio::spawn(async move {
+                    while !requests.lock().unwrap().iter().any(|r| r.contains(OFFER)) {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    let _ = commands.send(CallCommand::Hangup);
+                });
+            } else {
+                let _ = commands.send(CallCommand::Hangup);
+            }
         }
     };
     let result = timeout(
-        Duration::from_secs(60),
+        Duration::from_secs(if tab.stuck_offers { 20 } else { 60 }),
         drive(
             &engine.inner,
             &options,
@@ -2316,6 +2417,970 @@ fn shows_bo(updates: &[CallUpdate]) -> bool {
     updates.contains(&CallUpdate::ScreenShare(Some("8:orgid:bo".into())))
 }
 
+fn sends_the_screen(s: &setup::DriveState) -> bool {
+    s.local_video.share_line().is_some_and(|line| {
+        let encodings = line.sender().parameters().encodings;
+        encodings.iter().any(|encoding| encoding.active)
+    })
+}
+
+/// The screen stops with the click on Hold, before the other side answers. This hold is never
+/// answered, so the call goes on and the share with it.
+#[tokio::test]
+async fn our_hold_pauses_the_direct_share_until_it_fails() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                assert!(sends_the_screen(s));
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if s.same_peer.is_some() => {
+                assert!(!s.local_hold, "nobody answered yet");
+                assert!(s.local_video.share_live(), "the share is only paused");
+                assert!(!sends_the_screen(s));
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = Some(Instant::now());
+                phase = 3;
+            }
+            3 if updates.contains(&CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())) => {
+                // This pass undid the hold; the next one lets the share continue.
+                phase = 4;
+            }
+            4 => {
+                assert!(s.local_video.share_live());
+                assert!(sends_the_screen(s));
+                assert!(!updates.contains(&CallUpdate::LocalShare(None)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// The computer sound of the share follows the share: silent with the click on Hold, on again when
+/// nobody answers the hold. A mute alone leaves it on.
+#[tokio::test]
+async fn our_hold_silences_the_computer_sound_until_it_fails() {
+    let sound_on = |s: &setup::DriveState| {
+        let audio = s.software_audio.as_ref().expect("computer sound");
+        assert!(audio.plan.computer_sound);
+        audio.track.enabled()
+    };
+    let sound_starts = |updates: &[CallUpdate]| {
+        let started = |update: &&CallUpdate| **update == CallUpdate::ShareSound(true);
+        updates.iter().filter(started).count()
+    };
+    let mut starts = 0;
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() && s.software_audio.is_some() => {
+                s.muted = true;
+                phase = 2;
+            }
+            2 => {
+                assert!(sound_on(s), "a mute is only for the microphone");
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 3;
+            }
+            3 if s.same_peer.is_some() => {
+                assert!(!sound_on(s), "the hold is on its way");
+                // Switched off and on again: a new track in the same hold.
+                commands.send(CallCommand::SetShareSound(false)).unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                phase = 4;
+            }
+            4 if updates.contains(&CallUpdate::ShareSound(false)) && s.software_audio.is_some() => {
+                assert!(!sound_on(s), "a new track during the hold");
+                starts = sound_starts(updates);
+                commands
+                    .send(CallCommand::SelectInput(DeviceChoice::Device(
+                        "other".into(),
+                    )))
+                    .unwrap();
+                phase = 5;
+            }
+            5 if sound_starts(updates) > starts => {
+                assert!(!sound_on(s), "restarted for another microphone");
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = Some(Instant::now());
+                phase = 6;
+            }
+            6 if updates.contains(&CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())) => {
+                phase = 7;
+            }
+            7 => {
+                assert!(s.muted && sound_on(s));
+                s.local_hold = true;
+                phase = 8;
+            }
+            8 => {
+                assert!(!sound_on(s), "on hold");
+                s.local_hold = false;
+                phase = 9;
+            }
+            9 => {
+                assert!(sound_on(s), "resumed");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Ends the running offer as if nobody had answered it.
+fn let_the_offer_expire(s: &mut setup::DriveState) {
+    s.same_peer_deadline = None;
+    s.same_peer_grace_until = Some(Instant::now());
+}
+
+fn change_in_flight(s: &setup::DriveState) -> Option<&Change> {
+    s.same_peer.as_ref().map(|pending| &pending.change)
+}
+
+/// A click on Hold while our camera start is not answered yet. `resumed` takes it back.
+async fn hold_during_a_camera_start(resumed: bool) {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if change_in_flight(s) == Some(&Change::Camera(true)) => {
+                assert!(sends_the_screen(s) && s.local_video.camera_on());
+                commands.send(CallCommand::Hold(true)).unwrap();
+                // Wakes the loop once more after the hold.
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 2;
+            }
+            2 if updates.iter().any(|update| {
+                matches!(update, CallUpdate::Notice(text)
+                    if text == ON_HOLD_NOTICE || text == CHANGE_RUNNING_NOTICE)
+            }) =>
+            {
+                assert!(!sends_the_screen(s), "the hold waits");
+                assert!(!s.local_video.camera_on());
+                assert!(updates.contains(&CallUpdate::Notice(ON_HOLD_NOTICE.into())));
+                assert_eq!(change_in_flight(s), Some(&Change::Camera(true)));
+                if resumed {
+                    commands.send(CallCommand::Hold(false)).unwrap();
+                }
+                phase = 3;
+            }
+            3 if resumed != s.hold_asked() => {
+                let_the_offer_expire(s);
+                phase = 4;
+            }
+            4 if s.same_peer_grace_until.is_none() => {
+                assert!(!resumed || !s.hold_asked(), "the hold was taken back");
+                if resumed && change_in_flight(s) == Some(&Change::Camera(false)) {
+                    // The camera stays off, and the other side has to know.
+                    assert!(s.local_video.share_live() && sends_the_screen(s));
+                    return true;
+                }
+                if matches!(change_in_flight(s), Some(Change::Hold { .. })) {
+                    assert!(!sends_the_screen(s));
+                    return !resumed;
+                }
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hold_during_a_camera_start_waits_and_goes_out() {
+    hold_during_a_camera_start(false).await;
+}
+
+#[tokio::test]
+async fn a_resume_cancels_a_hold_that_still_waits() {
+    hold_during_a_camera_start(true).await;
+}
+
+fn make_direct(s: &mut setup::DriveState) {
+    s.layout = Layout::OneToOne;
+    s.is_meeting = false;
+    s.negotiator.answered_incoming(false);
+    s.media_links
+        .insert("mediaRenegotiation".into(), OFFER.into());
+}
+
+/// The hangup comes while the request of the hold runs, which never finishes.
+#[tokio::test]
+async fn a_hangup_does_not_wait_for_the_hold_request() {
+    let tab = MeetingTab {
+        stuck_offers: true,
+        ..Default::default()
+    };
+    run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, _, _| {
+        make_direct(s);
+        commands.send(CallCommand::Hold(true)).unwrap();
+        // The scenario hangs up once the request is out.
+        true
+    })
+    .await;
+}
+
+/// An unanswered hold would keep the ICE restart from running until the call ends.
+#[tokio::test]
+async fn a_hold_waits_for_the_reconnect() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                queue_connections(
+                    &mut s.current,
+                    &[
+                        PeerConnectionState::Connected,
+                        PeerConnectionState::Disconnected,
+                    ],
+                );
+                phase = 1;
+            }
+            1 if s.reconnect_deadline.is_some() => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                // Wakes the loop once more after the hold.
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 2;
+            }
+            2 if updates.contains(&CallUpdate::Notice(ON_HOLD_NOTICE.into())) => {
+                assert_eq!(change_in_flight(s), None);
+                assert_eq!(s.hold_requested, Some(true));
+                queue_connections(&mut s.current, &[PeerConnectionState::Connected]);
+                phase = 3;
+            }
+            3 => return matches!(change_in_flight(s), Some(Change::Hold { .. })),
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Hold and Resume while a new peer is set up, then the camera on again: it stays on.
+#[tokio::test]
+async fn a_cancelled_hold_keeps_a_camera_that_was_turned_on_again() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, _, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                s.hold_requested = Some(false);
+                s.camera_stop_untold = true;
+                assert!(s.local_video.preview_camera(&s.camera_choice).is_ok());
+                assert!(s.local_video.camera_previewing());
+                updates.clear();
+                phase = 1;
+            }
+            _ if s.hold_requested.is_some() => {}
+            // The camera would go off in the pass after the wish is used up.
+            1..=3 => phase += 1,
+            _ => {
+                assert!(s.local_video.camera_previewing());
+                assert!(!updates.contains(&CallUpdate::Camera(false)));
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+}
+
+/// Sound of the other person, which this harness does not receive.
+fn hear_the_other_side(s: &mut setup::DriveState) {
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    s.remote_audio = Some(s.factory.create_audio_track("other-side", source));
+}
+
+fn hears_the_other_side(s: &setup::DriveState) -> bool {
+    s.remote_audio.as_ref().expect("their sound").enabled()
+}
+
+fn shown_holds(updates: &[CallUpdate]) -> Vec<HoldState> {
+    let hold = |update: &CallUpdate| match update {
+        CallUpdate::Hold(hold) => Some(*hold),
+        _ => None,
+    };
+    updates.iter().filter_map(hold).collect()
+}
+
+/// Hold while our camera start is not answered: the window shows it at once, so the next click is
+/// a Resume, and that one takes the hold back.
+#[tokio::test]
+async fn a_waiting_hold_shows_at_once_and_can_be_taken_back() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                hear_the_other_side(s);
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if change_in_flight(s) == Some(&Change::Camera(true)) => {
+                assert!(hears_the_other_side(s) && shown_holds(updates).is_empty());
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if shown_holds(updates) == [HoldState::Local] => {
+                assert_eq!(change_in_flight(s), Some(&Change::Camera(true)));
+                assert!(!hears_the_other_side(s));
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 3;
+            }
+            3 if shown_holds(updates) == [HoldState::Local, HoldState::Active] => {
+                assert_eq!(change_in_flight(s), Some(&Change::Camera(true)));
+                assert!(hears_the_other_side(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Nobody answers the hold: it shows from the click until it fails.
+#[tokio::test]
+async fn a_hold_that_fails_shows_until_then() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                hear_the_other_side(s);
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 1;
+            }
+            1 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => phase = 2,
+            2 if shown_holds(updates) == [HoldState::Local] => {
+                assert!(!s.local_hold && !hears_the_other_side(s));
+                let_the_offer_expire(s);
+                phase = 3;
+            }
+            3 if shown_holds(updates) == [HoldState::Local, HoldState::Active] => {
+                assert!(updates.contains(&CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())));
+                assert!(hears_the_other_side(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// An offer of Teams for a new peer (`escalation`), or a later one for the same new peer.
+fn offer_of_teams(
+    s: &setup::DriveState,
+    callbacks: &mpsc::UnboundedSender<TrouterCallback>,
+    escalation: bool,
+) {
+    let lines = conference_answer_sdp(s.offered.as_ref().expect("our offer"));
+    let mut offer = direct_offer(&lines, "sendrecv");
+    let mut body: Value = serde_json::from_str(&offer.body).unwrap();
+    body["mediaRenegotiation"]["mediaContent"]["escalationOccurring"] = json!(escalation);
+    offer.body = body.to_string();
+    offer.path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+    callbacks.send(offer).unwrap();
+}
+
+/// Whether the new peer has the screen before it takes over.
+fn new_peer_has_the_screen(s: &setup::DriveState) -> bool {
+    let screen = s.local_video.share_track().id();
+    let senders = s.next.as_ref().expect("a new peer").session.peer.senders();
+    senders.iter().any(|sender| {
+        matches!(sender.track(), Some(MediaStreamTrack::Video(track)) if track.id() == screen)
+    })
+}
+
+fn new_peer_takes_over(s: &mut setup::DriveState) {
+    let next = s.next.as_mut().expect("a new peer");
+    next.connected = true;
+    next.retargeted = true;
+}
+
+/// Teams moves the call to a new peer while our Hold waits. Its second offer attaches the screen
+/// there, before or after the click.
+async fn hold_while_teams_moves_the_call(offered_before_the_click: bool) {
+    let mut phase = if offered_before_the_click { 10u8 } else { 20 };
+    let mut answers = 0;
+    let mut shared = false;
+    run_meeting_share_scenario(false, |s, callbacks, commands, _, requests| {
+        if !shared {
+            make_direct(s);
+            commands
+                .send(CallCommand::StartShare(share_source()))
+                .unwrap();
+            shared = true;
+            return false;
+        }
+        let new_peer = s.next.as_ref().is_some_and(|next| next.answered.is_some());
+        match phase {
+            10 | 20 if s.local_video.share_live() => {
+                offer_of_teams(s, callbacks, true);
+                phase += 1;
+            }
+            11 if new_peer => {
+                answers = answered(requests);
+                offer_of_teams(s, callbacks, false);
+                phase = 12;
+            }
+            12 if answered(requests) > answers => {
+                assert!(new_peer_has_the_screen(s), "without a hold");
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 13;
+            }
+            // The click is handled in the pass before, the peers follow at the start of this one.
+            13 if s.hold_requested == Some(true) => phase = 30,
+            21 if new_peer => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 22;
+            }
+            22 if s.hold_requested == Some(true) => {
+                answers = answered(requests);
+                offer_of_teams(s, callbacks, false);
+                phase = 23;
+            }
+            23 if answered(requests) > answers => {
+                // Before the loop looks after the new peer again: the answer itself left it off.
+                assert!(!new_peer_has_the_screen(s), "the answer during the hold");
+                phase = 30;
+            }
+            30 => {
+                assert!(!new_peer_has_the_screen(s), "the hold waits");
+                assert!(!sends_the_screen(s));
+                if offered_before_the_click {
+                    commands.send(CallCommand::Hold(false)).unwrap();
+                    phase = 31;
+                } else {
+                    new_peer_takes_over(s);
+                    phase = 40;
+                }
+            }
+            31 if !s.hold_asked() => {
+                new_peer_takes_over(s);
+                phase = 50;
+            }
+            40 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert_eq!(s.layout, Layout::Conference);
+                assert!(s.local_video.share_live() && s.local_video.has_share_line());
+                assert!(!sends_the_screen(s));
+                return true;
+            }
+            50 if s.layout == Layout::Conference => {
+                assert!(s.local_video.share_live() && sends_the_screen(s), "resumed");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_peer_does_not_get_the_screen_while_a_hold_waits() {
+    hold_while_teams_moves_the_call(false).await;
+}
+
+#[tokio::test]
+async fn a_new_peer_loses_the_screen_with_the_click_on_hold() {
+    hold_while_teams_moves_the_call(true).await;
+}
+
+/// The computer sound could not start before. With the new peer it starts, in the middle of a hold.
+#[tokio::test]
+async fn sound_that_starts_with_a_new_peer_is_off_while_a_hold_waits() {
+    let mut phase = 0u8;
+    let mut answers = 0;
+    run_meeting_share_scenario(false, |s, callbacks, commands, _, requests| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() && s.software_audio.is_some() => {
+                offer_of_teams(s, callbacks, true);
+                phase = 2;
+            }
+            2 if s.next.as_ref().is_some_and(|next| next.answered.is_some()) => {
+                answers = answered(requests);
+                offer_of_teams(s, callbacks, false);
+                phase = 3;
+            }
+            3 if answered(requests) > answers => {
+                s.software_audio = None;
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 4;
+            }
+            // Sound starts with a new peer only when its remote sound is there.
+            4 if s.hold_requested == Some(true)
+                && s.next
+                    .as_ref()
+                    .is_some_and(|next| next.remote_audio.is_some()) =>
+            {
+                assert!(s.software_audio.is_none());
+                new_peer_takes_over(s);
+                phase = 5;
+            }
+            5 if s.layout == Layout::Conference => {
+                // The hold request went out in the same pass, before the loop silences again.
+                assert!(matches!(change_in_flight(s), Some(Change::Hold { .. })));
+                let audio = s.software_audio.as_ref().expect("started");
+                assert!(!audio.track.enabled());
+                assert!(!hears_the_other_side(s), "on hold");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// The other side accepts the offer that runs.
+fn accept_the_offer(s: &setup::DriveState, callbacks: &mpsc::UnboundedSender<TrouterCallback>) {
+    answer_the_offer(s, callbacks, accepting_sdp);
+}
+
+fn answer_the_offer(
+    s: &setup::DriveState,
+    callbacks: &mpsc::UnboundedSender<TrouterCallback>,
+    answer: impl Fn(&str) -> String,
+) {
+    let pending = s.same_peer.as_ref().expect("an offer runs");
+    let tag = pending.reply_tags.first().map_or("1", String::as_str);
+    callbacks
+        .send(TrouterCallback {
+            request_id: 0,
+            content_encoding: None,
+            path: format!("callAgent/{}/{tag}/call/mediaAnswer/", s.links.call_id()),
+            body: json!({"mediaAnswer": {
+                "mediaContent": {"blob": answer(&pending.signaled.sdp)},
+                "links": {}
+            }})
+            .to_string(),
+        })
+        .unwrap();
+}
+
+/// Back to the first call of a consult before the other side has answered the hold.
+#[tokio::test]
+async fn a_resume_before_the_hold_is_answered_is_sent_afterwards() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 1;
+            }
+            1 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 2;
+            }
+            2 if s.hold_requested == Some(false) => {
+                accept_the_offer(s, callbacks);
+                phase = 3;
+            }
+            3 if updates.contains(&CallUpdate::Hold(HoldState::Local)) => phase = 4,
+            _ => {}
+        }
+        if phase == 4 && change_in_flight(s) == Some(&Change::Resume) {
+            assert!(s.local_hold, "until the other side answers");
+            s.local_hold = false;
+            return true;
+        }
+        false
+    })
+    .await;
+}
+
+/// During our hold the other side sends an inactive offer. Only its answer to our Resume says
+/// whether it mirrored our hold or holds the call too.
+#[tokio::test]
+async fn after_our_resume_the_answer_says_whether_the_other_side_holds() {
+    for both_hold in [false, true] {
+        let mut phase = 0u8;
+        let mut seen = 0;
+        run_meeting_share_scenario(false, |s, callbacks, commands, updates, requests| {
+            match phase {
+                0 => {
+                    make_direct(s);
+                    commands.send(CallCommand::Hold(true)).unwrap();
+                    phase = 1;
+                }
+                1 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                    accept_the_offer(s, callbacks);
+                    phase = 2;
+                }
+                2 if s.local_hold => {
+                    let ours = conference_answer_sdp(s.offered.as_ref().expect("our offer"));
+                    let mut offer = direct_offer(&crate::hold::all_inactive(&ours), "inactive");
+                    offer.path =
+                        format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+                    callbacks.send(offer).unwrap();
+                    phase = 3;
+                }
+                3 if answered(requests) == 1 => {
+                    assert!(s.remote_hold, "the offer alone looks like a hold");
+                    commands.send(CallCommand::Hold(false)).unwrap();
+                    phase = 4;
+                }
+                4 if change_in_flight(s) == Some(&Change::Resume) => {
+                    seen = updates.len();
+                    answer_the_offer(s, callbacks, |offer| {
+                        let accepted = accepting_sdp(offer);
+                        if both_hold {
+                            crate::hold::all_inactive(&accepted)
+                        } else {
+                            accepted
+                        }
+                    });
+                    phase = 5;
+                }
+                5 if !s.local_hold => {
+                    let shown: Vec<_> = updates[seen..]
+                        .iter()
+                        .filter_map(|update| match update {
+                            CallUpdate::Hold(hold) => Some(*hold),
+                            _ => None,
+                        })
+                        .collect();
+                    let expected = if both_hold {
+                        HoldState::Remote
+                    } else {
+                        HoldState::Active
+                    };
+                    assert_eq!(shown, [expected]);
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+    }
+}
+
+/// Our camera start is accepted after the click on Hold: the camera stays off and shows as off.
+#[tokio::test]
+async fn an_accepted_camera_start_stays_off_while_a_hold_waits() {
+    let mut phase = 0u8;
+    let mut seen = 0;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if change_in_flight(s) == Some(&Change::Camera(true)) => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if s.hold_requested == Some(true) => {
+                assert!(!s.local_video.camera_on());
+                seen = updates.len();
+                accept_the_offer(s, callbacks);
+                phase = 3;
+            }
+            3 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert!(updates[seen..].contains(&CallUpdate::Camera(false)));
+                assert!(!updates[seen..].contains(&CallUpdate::Camera(true)));
+                assert!(!s.local_video.camera_on());
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+enum HoldEnd {
+    RequestFails,
+    NoAnswer,
+    Accepted,
+}
+
+/// The click on Hold turned the camera off. The other side learns it from the hold, or from an
+/// offer of its own when the hold fails.
+async fn camera_stopped_by_a_hold(end: HoldEnd) {
+    let tab = MeetingTab {
+        first_offer_fails: matches!(end, HoldEnd::RequestFails),
+        ..Default::default()
+    };
+    let mut phase = 0u8;
+    run_meeting_share_scenario_with_tab(false, tab, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                commands.send(CallCommand::SetCamera(true)).unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.camera_on() => {
+                make_direct(s);
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert!(!matches!(end, HoldEnd::RequestFails));
+                assert!(!s.local_video.camera_on() && s.camera_stop_untold);
+                if matches!(end, HoldEnd::Accepted) {
+                    accept_the_offer(s, callbacks);
+                } else {
+                    let_the_offer_expire(s);
+                }
+                phase = 3;
+            }
+            2 if updates.contains(&CallUpdate::Notice(HOLD_FAILED_NOTICE.into())) => phase = 3,
+            3 if s.local_hold => {
+                assert!(matches!(end, HoldEnd::Accepted) && !s.camera_stop_untold);
+                return true;
+            }
+            3 if change_in_flight(s) == Some(&Change::Camera(false)) => {
+                assert!(!matches!(end, HoldEnd::Accepted) && !s.camera_stop_untold);
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// The hold request fails while the next click already waits: that click counts, not the camera
+/// stop that the failed hold still owes.
+async fn click_during_a_failing_hold(click: CallCommand) {
+    let tab = MeetingTab {
+        first_offer_fails: true,
+        ..Default::default()
+    };
+    let mut click = Some(click);
+    let mut started = false;
+    run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, updates, _| {
+        if !started {
+            commands.send(CallCommand::SetCamera(true)).unwrap();
+            started = true;
+        } else if s.local_video.camera_on()
+            && let Some(click) = click.take()
+        {
+            make_direct(s);
+            updates.clear();
+            commands.send(CallCommand::Hold(true)).unwrap();
+            commands.send(click).unwrap();
+        } else if let Some(change) = change_in_flight(s) {
+            assert!(updates.contains(&CallUpdate::Notice(HOLD_FAILED_NOTICE.into())));
+            for refused in [ON_HOLD_NOTICE, CHANGE_RUNNING_NOTICE] {
+                assert!(!updates.contains(&CallUpdate::Notice(refused.into())));
+            }
+            match change {
+                Change::Camera(true) => assert!(s.local_video.camera_on()),
+                Change::Hold { .. } => assert!(s.camera_stop_untold, "still owed"),
+                other => panic!("{other:?} went out first"),
+            }
+            return true;
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_camera_start_during_a_failing_hold_is_not_refused() {
+    click_during_a_failing_hold(CallCommand::SetCamera(true)).await;
+}
+
+#[tokio::test]
+async fn a_second_hold_during_a_failing_hold_still_owes_the_camera_stop() {
+    click_during_a_failing_hold(CallCommand::Hold(true)).await;
+}
+
+#[tokio::test]
+async fn a_failed_hold_request_still_tells_that_the_camera_is_off() {
+    camera_stopped_by_a_hold(HoldEnd::RequestFails).await;
+}
+
+#[tokio::test]
+async fn an_unanswered_hold_still_tells_that_the_camera_is_off() {
+    camera_stopped_by_a_hold(HoldEnd::NoAnswer).await;
+}
+
+#[tokio::test]
+async fn an_accepted_hold_has_told_that_the_camera_is_off() {
+    camera_stopped_by_a_hold(HoldEnd::Accepted).await;
+}
+
+/// Teams moves the call to a new peer during the hold: its first answer must not carry the screen.
+#[tokio::test]
+async fn the_first_answer_on_a_new_peer_never_has_the_screen() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, _, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_hold = true;
+                offer_of_teams(s, callbacks, true);
+                phase = 2;
+            }
+            // Before the loop looks after the new peer: the answer itself left it off.
+            2 if s.next.as_ref().is_some_and(|next| next.answered.is_some()) => {
+                assert!(!new_peer_has_the_screen(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// A share that libwebrtc does not let continue after Resume ends, instead of showing as live
+/// while nothing arrives.
+#[tokio::test]
+async fn a_share_that_cannot_continue_after_our_hold_ends_with_a_notice() {
+    share_that_cannot_continue(false).await;
+}
+
+/// The request that withdraws the share never finishes.
+#[tokio::test]
+async fn a_hangup_does_not_wait_for_a_share_that_cannot_continue() {
+    share_that_cannot_continue(true).await;
+}
+
+async fn share_that_cannot_continue(stuck_offers: bool) {
+    // A sender that is off and refuses changes, because the offer with it was rolled back.
+    let factory = devices::shared_factory();
+    let other = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let line = add_share_line(&other, &factory).unwrap();
+    LocalVideo::set_sender_active(&line.sender(), false).unwrap();
+    let offer = other.create_offer(OfferOptions::default()).await.unwrap();
+    other.set_local_description(offer).await.unwrap();
+    rollback_offer(&other).await;
+    assert!(LocalVideo::set_sender_active(&line.sender(), true).is_err());
+
+    let mut phase = 0u8;
+    let tab = MeetingTab {
+        stuck_offers,
+        ..Default::default()
+    };
+    let mut step = |s: &mut setup::DriveState,
+                    commands: &mpsc::UnboundedSender<CallCommand>,
+                    updates: &mut Vec<CallUpdate>| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_video.add_share_line(line.clone(), None).unwrap();
+                updates.clear();
+                s.local_hold = true;
+                phase = 2;
+            }
+            2 => {
+                assert!(s.local_video.share_live());
+                s.local_hold = false;
+                phase = 3;
+            }
+            3 if !s.local_video.share_live() => {
+                assert!(updates.contains(&CallUpdate::LocalShare(None)));
+                // The scenario hangs up once the stuck request is out.
+                return stuck_offers || change_in_flight(s) == Some(&Change::Share(false));
+            }
+            _ => {}
+        }
+        false
+    };
+    let (updates, _) =
+        run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, updates, _| {
+            step(s, commands, updates)
+        })
+        .await;
+    other.close();
+    assert!(updates.iter().any(
+        |update| matches!(update, CallUpdate::Notice(text) if text.starts_with(SHARING_START_NOTICE))
+    ));
+}
+
+/// Paused for the whole hold, and on again with the end of it.
+#[tokio::test]
+async fn the_direct_share_continues_when_our_hold_ends() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, _, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_hold = true;
+                phase = 2;
+            }
+            2 => {
+                assert!(!sends_the_screen(s));
+                s.local_hold = false;
+                phase = 3;
+            }
+            3 => {
+                assert!(s.local_video.share_live() && sends_the_screen(s));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 async fn direct_takeover(own_hold: bool) {
     let mut phase = 0u8;
     run_direct_share_scenario(|s, offer, commands, updates, _| {
@@ -2335,6 +3400,10 @@ async fn direct_takeover(own_hold: bool) {
                 assert!(!s.local_video.share_live());
                 assert!(updates.contains(&CallUpdate::LocalShare(None)));
                 s.local_hold = false;
+                phase = 3;
+            }
+            3 => {
+                assert!(!s.local_video.share_live() && !sends_the_screen(s));
                 return true;
             }
             _ => {}
@@ -2495,6 +3564,209 @@ async fn stop_works_while_a_direct_start_waits_to_go_out_again() {
     assert!(updates.contains(&CallUpdate::LocalShare(None)));
 }
 
+/// The capture can end while our own start still waits for its answer.
+#[tokio::test]
+async fn a_lost_capture_ends_a_direct_share_that_is_still_starting() {
+    let mut phase = 0u8;
+    let offers = |requests: &Arc<std::sync::Mutex<Vec<String>>>| {
+        let requests = requests.lock().unwrap();
+        requests.iter().filter(|line| line.contains(OFFER)).count()
+    };
+    let updates = run_direct_share_scenario(|s, offer, commands, updates, requests| {
+        match phase {
+            0 => {
+                offer("inactive");
+                phase = 1;
+            }
+            1 if answered(requests) == 1 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 2;
+            }
+            2 if s.same_peer.is_some() => {
+                assert!(s.local_video.share_live());
+                let generation = s.local_video.share_generation();
+                commands.send(CallCommand::ShareLost(generation)).unwrap();
+                phase = 3;
+            }
+            3 if !s.local_video.sharing() => {
+                assert!(updates.contains(&CallUpdate::LocalShare(None)));
+                assert_eq!(offers(requests), 1, "the start is still open");
+                offer("inactive");
+                phase = 4;
+            }
+            4 if offers(requests) == 2 => {
+                assert!(!s.local_video.sharing());
+                assert!(!s.deferred_changes.contains(&Change::Share(false)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+    for notice in [CHANGE_RUNNING_NOTICE, SHARE_REFUSED_NOTICE] {
+        assert!(!updates.contains(&CallUpdate::Notice(notice.into())));
+    }
+}
+
+#[tokio::test]
+async fn a_lost_capture_does_not_end_the_share_that_followed_it() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, _, commands, _, _| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                let earlier = s.local_video.share_generation().wrapping_sub(1);
+                commands.send(CallCommand::ShareLost(earlier)).unwrap();
+                commands.send(CallCommand::SetShareSound(true)).unwrap();
+                s.share_sound_wanted = false;
+                phase = 2;
+            }
+            2 if s.share_sound_wanted => {
+                assert!(s.local_video.share_live());
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// Runs a share that the mixer accepted and hands it to `then`.
+async fn accepted_share(
+    mut then: impl FnMut(
+        &mut setup::DriveState,
+        &mpsc::UnboundedSender<TrouterCallback>,
+        &mpsc::UnboundedSender<CallCommand>,
+        &mut Vec<CallUpdate>,
+        &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> bool
+    + Send,
+) -> Vec<Value> {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, requests| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if !update_md_bodies(&requests.lock().unwrap()).is_empty()
+                && !s.share_takeover.awaits_answer()
+                && s.local_video.share_sending() =>
+            {
+                phase = 2;
+                return then(s, callbacks, commands, updates, requests);
+            }
+            2 => return then(s, callbacks, commands, updates, requests),
+            _ => {}
+        }
+        false
+    })
+    .await
+    .1
+}
+
+/// A direct call can move to the mixer with the answer that a stop waited for.
+#[tokio::test]
+async fn a_waiting_stop_reaches_the_mixer_after_its_answer() {
+    let mut stopped = false;
+    let bodies = accepted_share(|s, _, _, _, requests| {
+        if !stopped {
+            s.local_video.stop_share();
+            s.deferred_changes.push(Change::Share(false));
+            stopped = true;
+            return false;
+        }
+        if update_md_bodies(&requests.lock().unwrap()).len() < 2 {
+            return false;
+        }
+        assert!(!s.deferred_changes.contains(&Change::Share(false)));
+        true
+    })
+    .await;
+    assert!(bodies[1].to_string().contains("recvonly"), "{}", bodies[1]);
+}
+
+#[tokio::test]
+async fn a_new_share_waits_while_the_lost_one_is_withdrawn() {
+    let mut lost = false;
+    accepted_share(|s, _, commands, updates, _| {
+        if !lost {
+            s.layout = Layout::OneToOne;
+            s.negotiator.answered_incoming(false);
+            s.glare_resend = Some(GlareResend {
+                change: Change::Camera(false),
+                reply_tags: Vec::new(),
+                at: Instant::now() + Duration::from_secs(300),
+            });
+            let generation = s.local_video.share_generation();
+            commands.send(CallCommand::ShareLost(generation)).unwrap();
+            commands
+                .send(CallCommand::StartShare(share_source()))
+                .unwrap();
+            lost = true;
+            return false;
+        }
+        if !updates.contains(&CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into())) {
+            return false;
+        }
+        assert!(!s.local_video.sharing());
+        s.glare_resend = None;
+        true
+    })
+    .await;
+}
+
+/// The direct peer keeps our line when the server's move to the mixer fails.
+#[tokio::test]
+async fn a_capture_lost_during_a_server_escalation_keeps_the_stop_for_the_direct_peer() {
+    let mut phase = 0u8;
+    let mut answer = None;
+    accepted_share(|s, callbacks, commands, _, _| {
+        let answer: &mut String = answer
+            .get_or_insert_with(|| conference_answer_sdp(s.offered.as_ref().expect("our offer")));
+        match phase {
+            0 => {
+                s.layout = Layout::OneToOne;
+                s.is_meeting = false;
+                s.negotiator.answered_incoming(false);
+                let mut callback = direct_offer(answer, "inactive");
+                let mut body: Value = serde_json::from_str(&callback.body).unwrap();
+                body["mediaRenegotiation"]["mediaContent"]["newOffer"] = json!(true);
+                body["mediaRenegotiation"]["mediaContent"]["escalationOccurring"] = json!(true);
+                callback.body = body.to_string();
+                callback.path =
+                    format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+                callbacks.send(callback).unwrap();
+                phase = 1;
+            }
+            1 if s.next.is_some() => {
+                let generation = s.local_video.share_generation();
+                commands.send(CallCommand::ShareLost(generation)).unwrap();
+                phase = 2;
+            }
+            2 if !s.local_video.sharing() => {
+                assert!(s.next.is_some());
+                assert!(s.deferred_changes.contains(&Change::Share(false)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// A new link of the mixer must not swallow a stop it has not accepted yet.
 #[tokio::test]
 async fn a_stop_survives_a_new_link_of_the_mixer() {
@@ -2584,9 +3856,23 @@ async fn a_start_survives_a_new_link_after_our_answer() {
                 let answer = conference_answer_sdp(s.offered.as_ref().expect("meeting offer"));
                 let mut offer = direct_offer(&answer, "sendrecv");
                 offer.path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+                // The page sends one request at a time, so the answer waits for the start. The
+                // start must stay open until the offer is being handled: accepted before, it has
+                // nothing left to send to the new link.
+                let peer = s.current.peer.clone();
+                let remote = move || {
+                    peer.current_remote_description()
+                        .map(|description| description.to_string())
+                };
+                let before = remote();
                 callbacks.send(offer).unwrap();
-                // The page sends one request at a time, so the answer waits for the start.
-                release.notify_one();
+                let release = release.clone();
+                tokio::spawn(async move {
+                    while remote() == before {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    release.notify_one();
+                });
                 phase = 2;
             }
             2 => {

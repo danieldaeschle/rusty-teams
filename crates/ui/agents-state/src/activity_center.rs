@@ -11,6 +11,7 @@ use crate::activity::server::feed_of;
 use crate::agent_api;
 use crate::app_state::{AppEvent, AppState, CalendarRequest};
 use crate::demo;
+use crate::ui_locale::ActiveLocale;
 
 const SEEN_KEY: &str = "activity_seen_ms";
 
@@ -25,6 +26,7 @@ pub struct ActivityCenter {
     tried_on_screen: HashSet<(String, i64)>,
     _subscription: Subscription,
     _proposal_observation: Option<Subscription>,
+    _language_observation: Subscription,
 }
 
 impl ActivityCenter {
@@ -57,6 +59,8 @@ impl ActivityCenter {
             tried_on_screen: HashSet::new(),
             _subscription: subscription,
             _proposal_observation: proposal_observation,
+            // The feed stores translated previews and titles.
+            _language_observation: cx.observe_global::<ActiveLocale>(Self::rebuild),
         };
         center.request_avatars(cx);
         center
@@ -237,6 +241,7 @@ mod tests {
 
     use super::ActivityCenter;
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
+    use crate::ui_locale::{ActiveLocale, apply_locale, locale_test_lock};
 
     fn item(id: &str, activity_type: &str, conversation_id: &str) -> ActivityItem {
         ActivityItem {
@@ -277,6 +282,35 @@ mod tests {
             Empty
         });
         (center.unwrap(), cx)
+    }
+
+    #[gpui_kit::test]
+    fn the_feed_follows_the_language_also_in_demo_mode(cx: &mut TestAppContext) {
+        let _guard = locale_test_lock();
+        let (center, cx) = center(cx);
+        cx.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.app.update(cx, |state, _| state.mode.demo = true);
+                center.snapshot.items[0].preview_template = "sentAFile".into();
+                center.snapshot.items[1].activity_subtype = "recapIsReady".into();
+            })
+        });
+        let mut shown_in = |language| {
+            cx.update(|_, cx| {
+                apply_locale(language);
+                cx.set_global(ActiveLocale::default());
+            });
+            cx.update(|_, cx| {
+                let feed = center.read(cx).feed();
+                let title = feed.get("reply").unwrap().title.clone();
+                (feed.get("mention").unwrap().preview.clone(), title.unwrap())
+            })
+        };
+        let (german_preview, german_title) = shown_in("de");
+        assert_eq!(german_preview, "Hat eine Datei gesendet");
+        let (english_preview, english_title) = shown_in("en");
+        assert_eq!(english_preview, "Sent a file");
+        assert_ne!(german_title, english_title);
     }
 
     fn unread_after_a_message(

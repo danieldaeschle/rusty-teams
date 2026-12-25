@@ -250,6 +250,25 @@ impl<T: MessageTransport> Messages<T> {
             .await
     }
 
+    /// Tries `keys` in turn until Teams takes one; only a refused key (400) leads to the next.
+    pub async fn set_first_accepted_emotion(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        let mut refused = Error::UnexpectedAnswer("no reaction key".into());
+        for key in keys {
+            match self.set_emotion(conversation, message_id, key).await {
+                Err(error @ Error::Session(session::Error::Api { status: 400, .. })) => {
+                    refused = error;
+                }
+                outcome => return outcome,
+            }
+        }
+        Err(refused)
+    }
+
     pub async fn unset_emotion(
         &self,
         conversation: &ConversationRef,
@@ -364,22 +383,42 @@ fn edit_body(message_id: &str, html: &str) -> Value {
     })
 }
 
-fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
-    json!({
-        "clientmessageid": new_client_message_id(),
+pub(crate) fn message_body(
+    client_message_id: &str,
+    html: &str,
+    display_name: &str,
+    properties: &Value,
+    message_id: Option<&str>,
+) -> Value {
+    let mut body = json!({
+        "clientmessageid": client_message_id,
         "content": html,
         "messagetype": "RichText/Html",
         "contenttype": "text",
         "imdisplayname": display_name,
         "amsreferences": [],
         "properties": properties,
-    })
+    });
+    if let Some(id) = message_id {
+        body["id"] = json!(id);
+    }
+    body
+}
+
+fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
+    message_body(
+        &new_client_message_id(),
+        html,
+        display_name,
+        properties,
+        None,
+    )
 }
 
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;
 
 /// Teams web: two random `uint32` as decimal strings, joined and cut to 19 characters.
-pub(crate) fn new_client_message_id() -> String {
+pub fn new_client_message_id() -> String {
     let random = uuid::Uuid::new_v4().as_u128();
     let first = (random >> 96) as u32;
     let second = (random >> 64) as u32;

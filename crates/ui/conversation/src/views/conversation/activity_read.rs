@@ -156,6 +156,8 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> Fixture {
         cx.update(gpui_kit::init);
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
         let store = Arc::new(Store::open_in_memory().unwrap());
         store.upsert_messages(&messages).unwrap();
         let app = cx.new(|_| {
@@ -174,7 +176,13 @@ mod tests {
                     activity = Some(cx.new(|cx| ActivityCenter::new(app.clone(), window, cx)));
                     cx.new(|cx| {
                         if popped_out {
-                            ConversationView::popped_out(app.clone(), conversation, window, cx)
+                            ConversationView::popped_out(
+                                app.clone(),
+                                conversation,
+                                None,
+                                window,
+                                cx,
+                            )
                         } else {
                             ConversationView::new(app.clone(), window, cx)
                         }
@@ -187,7 +195,8 @@ mod tests {
         cx.update(|cx| {
             cx.set_global(TestActivity(app.clone(), activity.clone()));
             cx.set_global(AppHooks {
-                pop_out_chat: |_, _, _| {},
+                raise_meeting: |_, _| {},
+                pop_out: |_, _, _| {},
                 main_window: |_| None,
                 loaded_orgs: |_| Vec::new(),
                 activity_for: |state, cx| {

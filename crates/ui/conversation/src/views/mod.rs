@@ -11,6 +11,7 @@ pub mod forward_dialog;
 pub mod group_name;
 pub mod group_picture;
 pub mod jumbo_emoji;
+mod jump_highlight;
 pub mod message_actions;
 pub mod message_appear;
 pub mod message_context_menu;
@@ -22,8 +23,10 @@ pub mod quick_view_pane;
 pub mod reaction_picker;
 pub mod reaction_pills;
 pub mod recap_tab;
+mod reminder_time_dialog;
 pub mod scheduled_toolbar;
 pub mod shared_tab;
+pub mod thread_post;
 pub mod toolbar_placement;
 pub mod translation_line;
 

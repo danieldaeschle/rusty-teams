@@ -6,12 +6,14 @@ use teams_core::{
 };
 
 use crate::app_state::{AppEvent, AppState};
+use crate::quick_view_display::QuickViewDisplays;
 use crate::rows::Receipt;
 use crate::runtime;
 
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
+const META_APP_BAR_AUTO_COLLAPSE: &str = "ui.app_bar_auto_collapse";
 const META_STATUS_ICONS: &str = "chat.message_status_icons";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -100,6 +102,11 @@ pub fn stored_actions_on_right_click(store: &Store) -> bool {
         .flatten()
         .as_deref()
         == Some("true")
+}
+
+pub fn stored_app_bar_auto_collapse(store: &Store) -> bool {
+    let stored = store.meta(META_APP_BAR_AUTO_COLLAPSE).ok().flatten();
+    stored.as_deref() == Some("true")
 }
 
 pub fn stored_channel_post_order(store: &Store) -> ChannelPostOrder {
@@ -207,13 +214,48 @@ impl AppState {
         cx.notify();
     }
 
-    pub(crate) fn reload_status_icons(&mut self, cx: &mut Context<Self>) {
-        let icons = stored_status_icons(&self.store);
-        if self.status_icons != icons {
-            self.status_icons = icons;
+    /// Only what is kept in this app, see [`Store::take_app_settings_from`].
+    pub(crate) fn reload_chat_settings(&mut self, cx: &mut Context<Self>) {
+        self.app_bar_auto_collapse = stored_app_bar_auto_collapse(&self.store);
+        app_ui_kit::layout::set_rail_auto_collapse(self.app_bar_auto_collapse);
+        let current = (
+            self.markdown_mode,
+            self.actions_on_right_click,
+            self.channel_post_order,
+            self.status_icons,
+            self.quick_view_displays,
+        );
+        let stored = (
+            stored_markdown_mode(&self.store),
+            stored_actions_on_right_click(&self.store),
+            stored_channel_post_order(&self.store),
+            stored_status_icons(&self.store),
+            QuickViewDisplays::stored(&self.store),
+        );
+        if current != stored {
+            (
+                self.markdown_mode,
+                self.actions_on_right_click,
+                self.channel_post_order,
+                self.status_icons,
+                self.quick_view_displays,
+            ) = stored;
             // An open chat has to work out its receipts again.
             cx.emit(AppEvent::ChatSettings);
         }
+    }
+
+    pub fn set_app_bar_auto_collapse(&mut self, collapse: bool, cx: &mut Context<Self>) {
+        if self.app_bar_auto_collapse == collapse {
+            return;
+        }
+        self.app_bar_auto_collapse = collapse;
+        app_ui_kit::layout::set_rail_auto_collapse(collapse);
+        let _ = self
+            .store
+            .set_meta(META_APP_BAR_AUTO_COLLAPSE, &collapse.to_string());
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
     }
 
     pub fn set_status_icons(&mut self, icons: StatusIcons, cx: &mut Context<Self>) {
@@ -343,7 +385,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn another_org_picks_up_the_status_icons_when_it_shows(cx: &mut gpui_kit::TestAppContext) {
+    fn another_org_picks_up_the_chat_settings_when_it_shows(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
         use std::sync::Arc;
 
@@ -374,6 +416,17 @@ mod tests {
         ));
         home.update(cx, |state, cx| state.set_shown(true, cx));
         assert!(home_changes.try_recv().is_err());
+
+        guest.update(cx, |state, cx| {
+            state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            state.set_markdown_mode(true, cx);
+            state.set_actions_on_right_click(true, cx);
+        });
+        home.update(cx, |state, cx| {
+            state.set_shown(true, cx);
+            assert_eq!(state.channel_post_order, ChannelPostOrder::OldestFirst);
+            assert!(state.markdown_mode && state.actions_on_right_click);
+        });
     }
 
     #[test]
