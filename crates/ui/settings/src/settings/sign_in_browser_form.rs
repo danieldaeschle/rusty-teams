@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,54 +21,9 @@ static AUTOMATIC: LazyLock<Option<String>> =
     LazyLock::new(|| browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone()));
 static LISTENS_ON_PORT: LazyLock<bool> =
     LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
-static PENDING_USER_AGENT_RESTART: Mutex<PendingRestart> = Mutex::new(PendingRestart::new());
-
-/// Tracks the User-Agent the running browser started with whenever a save could not restart the
-/// app, so closing and reopening Settings keeps prompting for a restart until the app restarts or
-/// the saved value matches the running browser again.
-struct PendingRestart {
-    running_value: Option<Option<String>>,
-}
-
-impl PendingRestart {
-    const fn new() -> Self {
-        PendingRestart {
-            running_value: None,
-        }
-    }
-
-    fn record_saved(&mut self, previous: &Option<String>, saved: &Option<String>) {
-        let running = self.running_value.get_or_insert_with(|| previous.clone());
-        if running == saved {
-            self.running_value = None;
-        }
-    }
-
-    fn needs_restart(&mut self, saved: &Option<String>) -> bool {
-        match &self.running_value {
-            Some(running) if running == saved => {
-                self.running_value = None;
-                false
-            }
-            Some(_) => true,
-            None => false,
-        }
-    }
-}
-
-fn user_agent_needs_restart(saved: &Option<String>) -> bool {
-    PENDING_USER_AGENT_RESTART
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .needs_restart(saved)
-}
-
-fn record_user_agent_saved(previous: &Option<String>, saved: &Option<String>) {
-    PENDING_USER_AGENT_RESTART
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .record_saved(previous, saved);
-}
+/// A User-Agent was saved and the app did not restart since. It stays set until the restart, also
+/// for the old value: the browser reads the file each time it starts, so it may already use the new.
+static USER_AGENT_RESTART_PENDING: AtomicBool = AtomicBool::new(false);
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -120,7 +76,6 @@ pub struct SignInBrowserForm {
     user_agent_input: Entity<InputState>,
     saved_user_agent: Option<String>,
     user_agent_error: Option<UserAgentFormError>,
-    user_agent_needs_restart: bool,
     /// The saved choice and whether this host can still run it. Both need host checks that can
     /// wait on `flatpak-spawn`, so they are read once here instead of on every redraw.
     saved: SignInBrowser,
@@ -144,7 +99,7 @@ impl SignInBrowserForm {
             input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
         let saved_user_agent = load_saved_user_agent();
-        let user_agent_needs_restart = user_agent_needs_restart(&saved_user_agent);
+        let restart_pending = USER_AGENT_RESTART_PENDING.load(Ordering::Relaxed);
         let user_agent_input = localized_input(
             || tr("settings.general.sign_in_user_agent_placeholder"),
             window,
@@ -164,8 +119,7 @@ impl SignInBrowserForm {
             error: None,
             user_agent_input,
             saved_user_agent,
-            user_agent_error: user_agent_needs_restart.then_some(UserAgentFormError::Restart),
-            user_agent_needs_restart,
+            user_agent_error: restart_pending.then_some(UserAgentFormError::Restart),
             saved: saved.clone(),
             saved_usable: saved.is_usable(),
             availability_generation: 0,
@@ -189,12 +143,6 @@ impl SignInBrowserForm {
             let current = self.user_agent_input.read(cx).value().to_string();
             let untouched = current.trim() == self.saved_user_agent.as_deref().unwrap_or("");
             self.saved_user_agent = new_ua.clone();
-            self.user_agent_needs_restart = user_agent_needs_restart(&new_ua);
-            if !self.user_agent_needs_restart
-                && self.user_agent_error == Some(UserAgentFormError::Restart)
-            {
-                self.user_agent_error = None;
-            }
             if untouched {
                 let text = new_ua.unwrap_or_default();
                 self.user_agent_input
@@ -296,7 +244,8 @@ impl SignInBrowserForm {
             self.user_agent_input
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        if validated == self.saved_user_agent && !self.user_agent_needs_restart {
+        if validated == self.saved_user_agent && !USER_AGENT_RESTART_PENDING.load(Ordering::Relaxed)
+        {
             self.user_agent_error = None;
             cx.notify();
             return;
@@ -307,7 +256,7 @@ impl SignInBrowserForm {
     fn reset_user_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.user_agent_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        if self.saved_user_agent.is_none() && !self.user_agent_needs_restart {
+        if self.saved_user_agent.is_none() && !USER_AGENT_RESTART_PENDING.load(Ordering::Relaxed) {
             self.user_agent_error = None;
             cx.notify();
             return;
@@ -316,17 +265,10 @@ impl SignInBrowserForm {
     }
 
     fn apply_user_agent(&mut self, value: Option<String>, cx: &mut Context<Self>) {
-        let previous = self.saved_user_agent.clone();
         match browser::save_user_agent(value.as_deref()) {
             Ok(()) => {
-                record_user_agent_saved(&previous, &value);
-                self.saved_user_agent = value.clone();
-                self.user_agent_needs_restart = user_agent_needs_restart(&value);
-                if !self.user_agent_needs_restart {
-                    self.user_agent_error = None;
-                    cx.notify();
-                    return;
-                }
+                self.saved_user_agent = value;
+                USER_AGENT_RESTART_PENDING.store(true, Ordering::Relaxed);
                 if let Err(error) = restart_app(cx) {
                     record_restart_failure("sign-in user agent", &error);
                     self.user_agent_error = Some(UserAgentFormError::Restart);
@@ -632,42 +574,5 @@ pub(super) fn restart_app(cx: &mut App) -> Result<(), std::io::Error> {
             Ok(())
         }
         Err(error) => Err(error),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::PendingRestart;
-
-    #[test]
-    fn pending_restart_tracks_running_value_until_reverted() {
-        let running = Some("Mozilla/5.0 Running/1.0".to_owned());
-        let first = Some("Mozilla/5.0 First/2.0".to_owned());
-        let second = Some("Mozilla/5.0 Second/3.0".to_owned());
-
-        let mut pending = PendingRestart::new();
-        assert!(!pending.needs_restart(&running));
-
-        // Saving a different value requires a restart even after reopening Settings.
-        pending.record_saved(&running, &first);
-        assert!(pending.needs_restart(&first));
-
-        // Saving the same value again retries the restart instead of clearing the flag.
-        pending.record_saved(&first, &first);
-        assert!(pending.needs_restart(&first));
-
-        // Saving another value keeps tracking the original running User-Agent.
-        pending.record_saved(&first, &second);
-        assert!(pending.needs_restart(&second));
-
-        // Reverting back to the running value clears the pending restart state.
-        pending.record_saved(&second, &running);
-        assert!(!pending.needs_restart(&running));
-
-        // Starting from default (None) and resetting back to default also clears it.
-        pending.record_saved(&None, &first);
-        assert!(pending.needs_restart(&first));
-        assert!(!pending.needs_restart(&None));
-        assert!(!pending.needs_restart(&first));
     }
 }
