@@ -48,6 +48,7 @@ use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
+use crate::call::device_name::device_name;
 use crate::call::side_panel::{
     dragged_side_panel_width, side_panel_resizable, side_panel_width, side_panels_inline,
 };
@@ -1245,7 +1246,7 @@ pub(super) fn device_items(
         .map(|entry| {
             let pick = pick.clone();
             let choice = entry.choice.clone();
-            PopupMenuItem::new(entry.label)
+            PopupMenuItem::new(device_name(&entry))
                 .checked(&entry.choice == selected)
                 .on_click(move |_, _, cx| pick(choice.clone(), cx))
         })

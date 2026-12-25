@@ -848,6 +848,7 @@ calls:
     joined_over_99: "Hơn 99 người khác đã tham gia"
     in_meeting: "Trong cuộc họp này"
     camera_off: "Camera của bạn đang tắt"
+    default_camera: "Camera mặc định"
     default_device: "Thiết bị mặc định"
     starting_camera: "Đang khởi động camera..."
     camera_failed: "Không khởi động được camera: %{detail}"

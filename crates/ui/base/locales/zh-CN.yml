@@ -844,6 +844,7 @@ calls:
     view: "视图"
   prejoin:
     camera_off: 你的摄像头已关闭
+    default_camera: "默认摄像头"
     default_device: 默认设备
     starting_camera: 正在启动摄像头…
     camera_failed: "无法启动摄像头：%{detail}"

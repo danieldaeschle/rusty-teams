@@ -844,6 +844,7 @@ calls:
     view: "عرض"
   prejoin:
     camera_off: كاميرتك معطلة
+    default_camera: "الكاميرا الافتراضية"
     default_device: الجهاز الافتراضي
     starting_camera: بدء الكاميرا...
     camera_failed: "تعذّر بدء الكاميرا: %{detail}"

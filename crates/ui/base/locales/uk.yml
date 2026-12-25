@@ -844,6 +844,7 @@ calls:
     view: "Вигляд"
   prejoin:
     camera_off: Камеру вимкнено
+    default_camera: "Типова камера"
     default_device: Типовий пристрій
     starting_camera: Увімкнення камери...
     camera_failed: "Не вдалося увімкнути камеру: %{detail}"

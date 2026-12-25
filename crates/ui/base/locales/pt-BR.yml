@@ -848,6 +848,7 @@ calls:
     joined_over_99: "Mais de 99 outras pessoas entraram"
     in_meeting: "Nesta reunião"
     camera_off: Sua câmera está desligada
+    default_camera: "Câmera padrão"
     default_device: Dispositivo padrão
     starting_camera: Iniciando câmera...
     camera_failed: "Não foi possível iniciar a câmera: %{detail}"

@@ -844,6 +844,7 @@ calls:
     view: Görünüm
   prejoin:
     camera_off: Kameranız kapalı
+    default_camera: "Varsayılan kamera"
     default_device: Varsayılan cihaz
     starting_camera: Kamera başlatılıyor...
     camera_failed: "Kamera başlatılamadı: %{detail}"

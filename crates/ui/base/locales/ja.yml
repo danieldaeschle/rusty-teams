@@ -768,6 +768,7 @@ calls:
     view: "表示"
   prejoin:
     camera_off: カメラはオフです
+    default_camera: "既定のカメラ"
     default_device: 既定のデバイス
     starting_camera: カメラを起動しています...
     camera_failed: "カメラを開始できませんでした: %{detail}"

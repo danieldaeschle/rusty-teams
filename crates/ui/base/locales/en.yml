@@ -844,6 +844,7 @@ calls:
     view: "View"
   prejoin:
     camera_off: Your camera is off
+    default_camera: "Default camera"
     default_device: Default device
     starting_camera: Starting camera...
     camera_failed: "Camera could not start: %{detail}"

@@ -844,6 +844,7 @@ calls:
     view: Vista
   prejoin:
     camera_off: La fotocamera è disattivata
+    default_camera: "Fotocamera predefinita"
     default_device: Dispositivo predefinito
     starting_camera: Avvio della fotocamera...
     camera_failed: "Impossibile avviare la fotocamera: %{detail}"

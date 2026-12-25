@@ -844,6 +844,7 @@ calls:
     view: "檢視"
   prejoin:
     camera_off: 您的攝影機已關閉
+    default_camera: "預設攝影機"
     default_device: 預設裝置
     starting_camera: 正在啟動攝影機...
     camera_failed: "攝影機無法啟動：%{detail}"

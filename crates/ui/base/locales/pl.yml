@@ -844,6 +844,7 @@ calls:
     view: "Widok"
   prejoin:
     camera_off: Kamera jest wyłączona
+    default_camera: "Kamera domyślna"
     default_device: Urządzenie domyślne
     starting_camera: Uruchamianie kamery...
     camera_failed: "Nie udało się uruchomić kamery: %{detail}"

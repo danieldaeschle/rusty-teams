@@ -844,6 +844,7 @@ calls:
     view: "Zobraziť"
   prejoin:
     camera_off: Kamera je vypnutá
+    default_camera: "Predvolená kamera"
     default_device: Predvolené zariadenie
     starting_camera: Kamera sa spúšťa...
     camera_failed: "Kameru sa nepodarilo spustiť: %{detail}"

@@ -844,6 +844,7 @@ calls:
     view: "Affichage"
   prejoin:
     camera_off: Votre caméra est éteinte
+    default_camera: "Caméra par défaut"
     default_device: Appareil par défaut
     starting_camera: Démarrage de la caméra…
     camera_failed: "Impossible de démarrer la caméra : %{detail}"
