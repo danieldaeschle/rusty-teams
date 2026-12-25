@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Сообщения, где вас упоминают"
     quick_drafts: "Сообщения, которые вы начали и не отправили"
     quick_saved: "Сообщения, которые вы сохранили на потом"
+    quick_reminders: "Сообщения, о которых вы просили напомнить"
     enter_to: "При написании сообщения нажмите Enter, чтобы"
     markdown: Форматировать сообщения с помощью Markdown
     markdown_detail: "Используйте язык Markdown, чтобы задать структуру и вид сообщений. Форматирование применится после отправки сообщения. Когда этот параметр включен, меню параметров форматирования не отображается."
@@ -947,35 +948,35 @@ calls:
     suggestion_next: "Следующий вариант"
     show_as_unknown: "Неизвестно"
     recurring: "Повторение"
-    repeat_every: "Повторять каждые"
+    repeat_every: "Интервал повторения"
     unit_day: "дн."
     unit_week: "нед."
     unit_month: "мес."
     unit_year: "г."
     repeat_until: "До"
     repeat_no_end: "Выберите дату окончания"
-    week_first: "первый"
-    week_second: "второй"
-    week_third: "третий"
-    week_fourth: "четвертый"
+    week_first: "1"
+    week_second: "2"
+    week_third: "3"
+    week_fourth: "4"
     week_last: "последний"
     two_days: "%{first} и %{last}"
     many_days: "%{days} и %{last}"
     month_day: "%{day} %{month}"
-    every_day: "каждый день"
-    every_days: "каждые %{count} дн."
-    every_week: "в %{days}"
-    every_weeks: "каждые %{count} нед. в %{days}"
-    every_month_date: "каждый месяц %{day} числа"
-    every_months_date: "каждые %{count} мес. %{day} числа"
-    every_month_weekday: "каждый %{week} %{weekday}"
-    every_months_weekday: "каждые %{count} мес. в %{week} %{weekday}"
-    every_year_date: "ежегодно %{date}"
-    every_year_weekday: "каждый %{week} %{weekday} месяца %{month}"
+    every_day: "ежедневно"
+    every_days: "раз в %{count} дн."
+    every_week: "еженедельно: %{days}"
+    every_weeks: "раз в %{count} нед.: %{days}"
+    every_month_date: "%{day}-го числа каждого месяца"
+    every_months_date: "%{day}-го числа раз в %{count} мес."
+    every_month_weekday: "ежемесячно: %{weekday} (№ в месяце: %{week})"
+    every_months_weekday: "раз в %{count} мес.: %{weekday} (№ в месяце: %{week})"
+    every_year_date: "ежегодно: %{date}"
+    every_year_weekday: "ежегодно: %{weekday} (№ в месяце %{month}: %{week})"
     on_day: "%{day}-го числа"
-    on_weekday: "В %{week} %{weekday}"
-    on_date: "%{date} каждого года"
-    on_weekday_of: "В %{week} %{weekday} месяца %{month}"
+    on_weekday: "%{weekday} (№ в месяце: %{week})"
+    on_date: "Дата: %{date}"
+    on_weekday_of: "%{weekday} (№ в месяце %{month}: %{week})"
     series_until: "Повторяется %{pattern}, с %{start} до %{end}, с %{date} по %{until}"
     series_no_end: "Повторяется %{pattern}, с %{start} до %{end}, начиная с %{date}"
     series_all_day_until: "Повторяется %{pattern}, с %{date} по %{until}"
@@ -1503,6 +1504,7 @@ auth:
     cannot_reach: "Не удается подключиться к Teams, повторяем попытку"
     personal_account_unsupported: "Вы вошли с личной учетной записью Microsoft. Приложение ищет свой сеанс Teams Free. Вы также можете войти с рабочей или учебной учетной записью."
   banner:
+    other_account: "В браузере выполнен вход в другую учетную запись, не ту, что в этом приложении. Синхронизации не будет, пока вы не вернетесь к прежней."
     connecting: Подключение...
     reconnecting: Повторное подключение...
     offline: Что-то пошло не так при подключении к Teams. Выполните повторное подключение, чтобы продолжить общение.
@@ -1641,6 +1643,8 @@ sidebar:
     meetings: Чаты собраний
     muted: Без уведомлений
   quick_view:
+    reminders: "Напоминания"
+    reminders_empty: "Напоминаний нет. Выберите «Напомнить» в меню ... сообщения."
     mentions: Упоминания
     drafts: Черновики
     saved: Сохраненные
@@ -2287,6 +2291,13 @@ base:
   taskbar:
     unread_chats: "Непрочитанные чаты"
 state:
+  reminder:
+    now: "Сейчас"
+    later_today: "Сегодня позже"
+    tomorrow: "Завтра"
+    next_week: "На следующей неделе"
+    toast_subtitle: "Напоминание"
+    toast_hidden: "У вас есть напоминание о сообщении"
   activity:
     filter:
       all: "Все"
@@ -2772,6 +2783,9 @@ members:
   view_and_add: "Просмотр и добавление участников"
 message_menu:
   read_by: "Прочитали: %{count} из %{total}"
+  edit_reminder: "Изменить напоминание"
+  remind_me: "Напомнить"
+  remove_reminder: "Удалить напоминание"
   agents: "Агенты"
   copy_text: "Копировать текст"
   copy_blocked: "Ваша организация или организатор не разрешает копировать здесь"
@@ -2786,6 +2800,7 @@ message_menu:
   unpin: "Открепить"
   unsave: "Убрать из сохраненных"
 message_row:
+  reminder_due: "Напоминание: %{time}"
   edited: "Изменено"
   forwarded: "Переслано"
   new: "Новое"
@@ -2828,6 +2843,8 @@ profile_card:
   unknown_person: "Неизвестный пользователь"
   video_call_with: "Начать видеозвонок с %{name}"
 quick_view:
+  complete: "Завершить"
+  reminder_due: "Пора"
   unknown_author: "Неизвестный"
   unsave: "Убрать из сохраненных"
   saved_detail_empty: "Когда вы выберете сохраненное сообщение, оно появится здесь."
