@@ -52,6 +52,21 @@ const CAMERA_LABEL: &str = "camera";
 const SCREEN_LABEL: &str = "screen";
 pub const SCREEN_SHARE_FPS: u32 = 15;
 pub const MOTION_SHARE_FPS: u32 = 30;
+/// The mixer never allows a share more than 15 fps and names 3.75 or 7.5 while it still measures
+/// the line, but it passes on every frame it gets. Only its lowest step means a bad line.
+const MOTION_MIN_MIXER_FPS: f64 = 3.;
+
+/// How many frames of a share to send per second. A share optimized for video goes over the
+/// mixer's limit; the mixer's bitrate limit still holds.
+fn share_framerate(local: f64, mixer: Option<f64>) -> f64 {
+    match mixer {
+        Some(limit) if local > f64::from(SCREEN_SHARE_FPS) && limit >= MOTION_MIN_MIXER_FPS => {
+            local
+        }
+        Some(limit) => local.min(limit),
+        None => local,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VideoMode {
@@ -413,7 +428,7 @@ impl LocalVideo {
             .as_ref()
             .and_then(|requested| requested.limits.first())
             .and_then(|limit| encoder_limits(limit, frame).max_framerate);
-        mixer.map_or(local, |limit| local.min(limit))
+        share_framerate(local, mixer)
     }
 
     fn apply_share_parameters(
@@ -523,11 +538,7 @@ impl LocalVideo {
                 encoder.max_bitrate = Some(encoder.max_bitrate.map_or(cap, |max| max.min(cap)));
             }
         } else {
-            encoder.max_framerate = Some(
-                encoder
-                    .max_framerate
-                    .map_or(share_fps, |max| max.min(share_fps)),
-            );
+            encoder.max_framerate = Some(share_framerate(share_fps, encoder.max_framerate));
         }
         Self::set_limits(&sender, &encoder)?;
         if limit.keyframe {
@@ -555,7 +566,7 @@ impl LocalVideo {
     fn apply_framerate_cap_to_plans(plans: &mut [LayerPlan], cap: f64) {
         for plan in plans {
             if let Some(limits) = plan.limits.as_mut() {
-                limits.max_framerate = Some(limits.max_framerate.map_or(cap, |max| max.min(cap)));
+                limits.max_framerate = Some(share_framerate(cap, limits.max_framerate));
             }
         }
     }
@@ -2531,12 +2542,27 @@ mod tests {
             .apply_send_limit(
                 SendSource::Screen,
                 &[SendLimit {
-                    max_fps: Some(10.0),
+                    max_fps: Some(7.5),
                     ..SendLimit::default()
                 }],
             )
-            .expect("mixer 10 fps limit");
-        assert_share_sender(&share_detail, &share_track_id, 10.0);
+            .expect("mixer 7.5 fps limit");
+        assert_share_sender(&share_detail, &share_track_id, f64::from(MOTION_SHARE_FPS));
+
+        video.set_motion(false);
+        assert_share_sender(&share_detail, &share_track_id, 7.5);
+        video.set_motion(true);
+
+        video
+            .apply_send_limit(
+                SendSource::Screen,
+                &[SendLimit {
+                    max_fps: Some(1.87),
+                    ..SendLimit::default()
+                }],
+            )
+            .expect("lowest mixer limit");
+        assert_share_sender(&share_detail, &share_track_id, 1.87);
 
         let (camera_motion, share_motion) = make_lines();
         video
@@ -2546,13 +2572,13 @@ mod tests {
             })
             .expect("rebind lines under mixer cap");
         assert!(!share_detail.sender().parameters().encodings[0].active);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         video.set_motion(false);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         video.set_motion(true);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         // Our hold: nothing that touches the sender meanwhile may switch it on again.
         assert!(video.set_share_paused(true).expect("pause"));
