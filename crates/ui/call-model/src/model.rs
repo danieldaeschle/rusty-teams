@@ -609,6 +609,9 @@ impl CallModel {
             CallUpdate::Reaction { mri, reaction } => {
                 self.note_reaction(mri, reaction, Instant::now())
             }
+            CallUpdate::InviteFailed(mris) => self
+                .tiles
+                .retain(|tile| tile.state != TileState::Invited || !mris.contains(&tile.mri)),
             CallUpdate::MeetingChat(thread) => {
                 let trimmed = thread.trim();
                 if trimmed.is_empty() {
@@ -2454,6 +2457,17 @@ mod tests {
             Some("19:meeting_x")
         );
         assert_eq!(chat_thread(CallKind::Test, None, None), None);
+    }
+
+    #[test]
+    fn a_failed_invite_takes_the_calling_tile_away() {
+        let mut model = connected_model();
+        let before = model.tiles.len();
+        model.tiles.push(Tile::invited("8:orgid:room", "Aurora"));
+        model.tiles.push(Tile::invited("8:orgid:guest", "Gus"));
+        model.apply(CallUpdate::InviteFailed(vec!["8:orgid:room".into()]));
+        assert_eq!(model.tiles.len(), before + 1);
+        assert!(model.tiles.iter().all(|tile| tile.mri != "8:orgid:room"));
     }
 
     #[test]

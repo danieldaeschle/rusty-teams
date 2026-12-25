@@ -613,7 +613,8 @@ impl AppState {
     }
 
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
-        if self.orgs.active_guest().is_some() {
+        let saving = self.app_bar_save_task.is_some() || self.app_bar_save_in_flight;
+        if saving || self.orgs.active_guest().is_some() {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -663,7 +664,9 @@ impl AppState {
                 .timer(std::time::Duration::from_millis(400))
                 .await;
             let _ = this.update(cx, |state, cx| {
-                state.flush_app_bar_order(order, visible_teams_keys, cx)
+                let done = state.app_bar_save_task.take();
+                state.flush_app_bar_order(order, visible_teams_keys, cx);
+                drop(done);
             });
         }));
     }

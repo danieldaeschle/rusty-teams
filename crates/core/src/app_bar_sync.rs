@@ -138,10 +138,15 @@ fn teams_keys_from_order(rail_order: &str) -> Vec<&'static str> {
 impl<R: Remote> SyncEngine<R> {
     /// Takes over the order of the account when it changed there.
     pub async fn refresh_app_bar_order(&self) -> Result<Option<String>> {
+        let before = self.store.meta(META_RAIL_ORDER)?;
         let pinned = self.remote.app_bar_pinned().await?;
         let account = rail_keys_from_pinned(&pinned).join(",");
         let known = self.store.meta(META_ACCOUNT_ORDER)?;
         if account.is_empty() || known.as_deref() == Some(account.as_str()) {
+            return Ok(None);
+        }
+        // Sorted here while the account was read: that is the newer choice.
+        if self.store.meta(META_RAIL_ORDER)? != before {
             return Ok(None);
         }
         let current = self.store.meta(META_RAIL_ORDER)?;

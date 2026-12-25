@@ -956,6 +956,20 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn leave_chat(&self, chat_id: &str) -> Result<()> {
         let user_id = self.my_user_id().await?;
         self.remote.remove_chat_member(chat_id, &user_id).await?;
+        // Teams still lists a left chat. Hidden here in any case; on the account when it lets a
+        // former member do that.
+        if let Err(error) = self
+            .remote
+            .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
+            .await
+        {
+            self.report(format!("a left chat stays listed in Teams: {error}"));
+        }
+        let hidden_after = self
+            .store
+            .newest_listed_at(chat_id)?
+            .unwrap_or_else(Utc::now);
+        self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
         self.store.remove_chats(&[chat_id.to_owned()])?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())

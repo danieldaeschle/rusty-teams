@@ -308,9 +308,16 @@ async fn leave_removes_the_chat() {
 
     engine.leave_chat(CHAT).await.unwrap();
     assert_eq!(
-        fake.calls().last().unwrap(),
+        fake.calls().iter().rev().nth(1).unwrap(),
         &format!("remove member {CHAT} {ME}")
     );
+    assert!(
+        fake.calls()
+            .last()
+            .unwrap()
+            .starts_with(&format!("hidden at {CHAT} "))
+    );
+    engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.sidebar().unwrap().chats.is_empty());
     assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
 }
