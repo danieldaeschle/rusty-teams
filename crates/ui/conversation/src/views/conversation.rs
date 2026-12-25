@@ -80,7 +80,7 @@ use super::composer::{Composer, ComposerEvent, Outgoing};
 use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
 use super::group_name::GroupNameSlot;
 use super::jump_highlight::JumpHighlight;
-use super::message_actions::{Action, DelegateEntry, MessageMenu};
+use super::message_actions::{Action, DelegateEntry, MessageMenu, RemindAction};
 use super::message_context_menu::OpenContextMenu;
 use super::message_row::{
     AVATAR_GAP, AVATAR_SIZE, RightPress, render_message_row, render_skeleton_row,
@@ -1367,12 +1367,13 @@ impl ConversationView {
             | AppEvent::SoundSettings
             | AppEvent::RailOrder
             | AppEvent::FollowedStatus { .. }
+            | AppEvent::ReminderDue(_)
             | AppEvent::OrgMessage(_)
             | AppEvent::Spellcheck
             | AppEvent::Org(_) => {}
             AppEvent::Call => self.refresh_join_button(cx),
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
-            AppEvent::Saved => cx.notify(),
+            AppEvent::Saved | AppEvent::Reminders => cx.notify(),
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
@@ -1924,11 +1925,25 @@ impl ConversationView {
                 .ok();
             }) as Action
         });
+        let remind: RemindAction = {
+            let (view, key) = (view.clone(), key.to_owned());
+            Rc::new(move |remind_at, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.set_pinned(&key, false, cx);
+                    this.set_reminder(&key, remind_at, cx)
+                })
+                .ok();
+            })
+        };
         let chat_id = self.chat_id();
         let state = self.app.read(cx);
         let saved = self
             .conversation_id()
             .is_some_and(|conversation_id| state.is_saved(&conversation_id, key));
+        let reminder_at = self
+            .conversation_id()
+            .and_then(|conversation_id| state.reminder(&conversation_id, key))
+            .map(|reminder| reminder.remind_at);
         let quick = state.quick_reactions();
         let in_chat = chat_id.is_some();
         let pin_conversation_id = self.pin_conversation_id();
@@ -1970,6 +1985,12 @@ impl ConversationView {
             share_to_outlook: Some(action(|this, key, _, cx| this.share_to_outlook(key, cx))),
             save: Some(action(|this, key, _, cx| this.toggle_saved(key, cx))),
             saved,
+            // A message still sending has no server id yet, so Teams cannot keep a reminder.
+            remind: (state.mode.demo || key.parse::<u64>().is_ok()).then_some(remind),
+            reminder_at,
+            remove_reminder: reminder_at
+                .is_some()
+                .then(|| action(|this, key, _, cx| this.remove_reminder(key, cx))),
             toggle_pinned: pinnable
                 .then(|| action(|this, key, window, cx| this.toggle_pinned(key, window, cx))),
             pinned,

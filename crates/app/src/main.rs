@@ -98,6 +98,8 @@ struct Arguments {
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
     open_link: Option<String>,
+    chrome_approval: bool,
+    chrome_user_data: Option<PathBuf>,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -147,6 +149,13 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             }
             "--database" => arguments.database = input.next().map(PathBuf::from),
             "--endpoint" => arguments.endpoint = input.next(),
+            "--chrome-approval" => arguments.chrome_approval = true,
+            "--chrome-user-data" => match input.next() {
+                Some(dir) if !dir.starts_with("--") => {
+                    arguments.chrome_user_data = Some(PathBuf::from(dir));
+                }
+                _ => return Err("--chrome-user-data requires a directory".into()),
+            },
             "--open" => {
                 arguments.open_target = input
                     .next()
@@ -175,7 +184,25 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
+    if arguments.chrome_approval {
+        if arguments.endpoint.is_some() {
+            return Err("--chrome-approval cannot be combined with --endpoint".into());
+        }
+        if arguments.demo {
+            eprintln!("--chrome-approval has no effect with --demo");
+        }
+    } else if arguments.chrome_user_data.is_some() {
+        return Err("--chrome-user-data requires --chrome-approval".into());
+    }
     Ok(arguments)
+}
+
+impl Arguments {
+    /// The app signs in through a browser it does not manage: `--endpoint` or
+    /// `--chrome-approval`. There is no profile of ours to create, migrate or drop.
+    fn external_browser(&self) -> bool {
+        self.endpoint.is_some() || self.chrome_approval
+    }
 }
 
 /// The call command or link of this start, which the app runs once it is ready for it.
@@ -592,6 +619,39 @@ mod tests {
             parse(&["--account"]).expect("parsed").account.as_deref(),
             Some("")
         );
+    }
+
+    #[test]
+    fn chrome_approval_flags_are_checked_together() {
+        let arguments =
+            parse(&["--chrome-approval", "--chrome-user-data", "profile"]).expect("parsed");
+        assert!(arguments.chrome_approval);
+        assert!(arguments.external_browser());
+        assert_eq!(
+            arguments.chrome_user_data.as_deref(),
+            Some(std::path::Path::new("profile"))
+        );
+        for (input, error) in [
+            (
+                ["--chrome-approval", "--endpoint", "http://127.0.0.1:9222"].as_slice(),
+                "--chrome-approval cannot be combined with --endpoint",
+            ),
+            (
+                &["--chrome-user-data", "profile"],
+                "--chrome-user-data requires --chrome-approval",
+            ),
+            (
+                &["--chrome-approval", "--chrome-user-data"],
+                "--chrome-user-data requires a directory",
+            ),
+            (
+                &["--chrome-approval", "--chrome-user-data", "--read-only"],
+                "--chrome-user-data requires a directory",
+            ),
+        ] {
+            assert_eq!(parse(input).err().as_deref(), Some(error), "{input:?}");
+        }
+        assert!(!parse(&[]).expect("parsed").external_browser());
     }
 
     #[test]

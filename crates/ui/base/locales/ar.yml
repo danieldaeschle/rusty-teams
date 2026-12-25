@@ -425,6 +425,7 @@ settings:
     quick_mentions: "الرسائل التي يذكرك فيها أحدهم"
     quick_drafts: "الرسائل التي بدأتها ولم ترسلها"
     quick_saved: "الرسائل التي حفظتها لوقت لاحق"
+    quick_reminders: "الرسائل التي طلبت التذكير بها"
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
     markdown: "تنسيق الرسائل باستخدام Markdown"
     markdown_detail: "استخدم لغة mark-down لتحديد هيكل ومظهر الرسائل. سيصبح تنسيقك ساري المفعول بمجرد إرسال رسالتك. عند تفعيل هذا، لن تكون قائمة خيارات التنسيق مرئية."
@@ -574,7 +575,7 @@ sign_out:
   other_account: "تسجيل الدخول باسم %{typed} يسجّل أولاً خروج %{signed_in} من هذا الجهاز."
   in_call: "أنت لا تزال في مكالمة. تسجيل الخروج ينهي المكالمة."
   demo: "تسجيل الخروج غير متاح في الوضع التجريبي."
-  custom_session: "تسجيل الخروج غير متاح عند تشغيل التطبيق باستخدام --database أو --endpoint."
+  custom_session: "تسجيل الخروج غير متاح عند تشغيل التطبيق باستخدام --database أو --endpoint أو --chrome-approval."
   incomplete: "لم يكتمل تسجيل الخروج. أعد تشغيل التطبيق للمحاولة مرة أخرى."
   given_up: "لم يكتمل تسجيل الخروج. سجّل الخروج مرة أخرى لإزالة ما تبقّى."
 quit:
@@ -1503,6 +1504,7 @@ auth:
     cannot_reach: "تعذر الوصول إلى Teams، جارٍ المحاولة مرة أخرى"
     personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
   banner:
+    other_account: "المتصفح مسجّل الدخول بحساب مختلف عن حساب هذا التطبيق. لن تتم مزامنة أي شيء حتى تعود إليه."
     connecting: جارٍ الاتصال...
     reconnecting: جارٍ إعادة الاتصال...
     offline: حدث خطأ أثناء الاتصال بـ Teams. أعد الاتصال لمواصلة المحادثة.
@@ -1641,6 +1643,8 @@ sidebar:
     meetings: محادثات الاجتماعات
     muted: مكتوم
   quick_view:
+    reminders: "التذكيرات"
+    reminders_empty: "لا توجد تذكيرات. استخدم ذكّرني في قائمة ... الخاصة بالرسالة."
     mentions: الإشارات
     drafts: المسودات
     saved: المحفوظات
@@ -2287,6 +2291,13 @@ base:
   taskbar:
     unread_chats: "محادثات غير مقروءة"
 state:
+  reminder:
+    now: "الآن"
+    later_today: "لاحقًا اليوم"
+    tomorrow: "غدًا"
+    next_week: "الأسبوع المقبل"
+    toast_subtitle: "تذكير"
+    toast_hidden: "لديك تذكير برسالة"
   activity:
     filter:
       all: "الكل"
@@ -2771,6 +2782,9 @@ members:
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
 message_menu:
+  edit_reminder: "تحرير التذكير"
+  remind_me: "ذكّرني"
+  remove_reminder: "إزالة التذكير"
   read_by: "قرأها %{count} من %{total}"
   agents: "الوكلاء"
   copy_text: "نسخ النص"
@@ -2786,6 +2800,7 @@ message_menu:
   unpin: "إلغاء التثبيت"
   unsave: "إلغاء حفظ هذه الرسالة"
 message_row:
+  reminder_due: "تذكير: %{time}"
   edited: "تم التحرير"
   forwarded: "تمت إعادة التوجيه"
   new: "جديد"
@@ -2828,6 +2843,8 @@ profile_card:
   unknown_person: "شخص غير معروف"
   video_call_with: "بدء مكالمة فيديو مع %{name}"
 quick_view:
+  complete: "إكمال"
+  reminder_due: "مستحق"
   unknown_author: "غير معروف"
   unsave: "إلغاء الحفظ"
   saved_detail_empty: "عند تحديد رسالة دردشة محفوظة، ستظهر هنا."
