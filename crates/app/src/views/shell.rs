@@ -1739,8 +1739,12 @@ impl AppShell {
     }
 
     fn covers_list(&self, window: &mut Window, cx: &mut App) -> bool {
+        in_open_menu(window) || self.covers_calendar(window, cx)
+    }
+
+    /// Usable while the window draws, unlike a look at the open menus.
+    fn covers_calendar(&self, window: &mut Window, cx: &mut App) -> bool {
         self.open_dialogs(cx) > 0
-            || in_open_menu(window)
             || self.rail_flyout
             || self.splash.covers_window()
             || self.email_prompt.is_some()
@@ -1779,7 +1783,10 @@ impl AppShell {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
             }
-            None if self.sidebar.read(cx).tab() == SidebarTab::Calendar => {
+            // The search page can cover it while its tab stays chosen.
+            None if self.sidebar.read(cx).tab() == SidebarTab::Calendar
+                && self.state.read(cx).search_page.is_none() =>
+            {
                 self.calendar
                     .update(cx, |calendar, cx| calendar.focus(window, cx));
             }
@@ -2070,7 +2077,7 @@ impl Render for AppShell {
             && !search_open
             && self.state.read(cx).join_teams.is_some();
         let team_page_open = manage_team_open || join_team_open;
-        let calendar_covered = !calendar_open || self.covers_list(window, cx);
+        let calendar_covered = !calendar_open || self.covers_calendar(window, cx);
         self.sync_shown(
             calendar_open,
             calls_open,

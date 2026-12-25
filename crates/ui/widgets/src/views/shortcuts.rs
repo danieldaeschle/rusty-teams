@@ -42,6 +42,10 @@ const LINUX_SHIFTED_KEYS: &[(&str, &str)] = &[
     ("Zoom in on shared content", "alt-+"),
     ("Zoom out on shared content", "alt-_"),
     ("Reset zoom on shared content", "alt-)"),
+    ("Open Day view", "alt-!"),
+    ("Open Work week view", "alt-@"),
+    ("Open Week view", "alt-#"),
+    ("Open Month view", "alt-$"),
 ];
 
 actions!(

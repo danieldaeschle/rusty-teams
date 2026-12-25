@@ -354,7 +354,11 @@ impl CalendarView {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
     ) {
-        if self.covered || window.has_active_dialog(cx) {
+        let menu_open = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("PopupMenu"));
+        if self.covered || menu_open || window.has_active_dialog(cx) {
             cx.propagate();
             return;
         }
@@ -1833,15 +1837,6 @@ impl Render for CalendarView {
             .debug_selector(|| "shell/islands/calendar".into())
             .key_context("Calendar")
             .track_focus(&self.focus_handle)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _: &MouseDownEvent, window, cx| {
-                    // The hour grid took it for this press, so that Escape reaches the grid.
-                    if !view.grid_focus.is_focused(window) {
-                        view.focus(window, cx);
-                    }
-                }),
-            )
             .on_action(cx.listener(|view, _: &CalendarToToday, window, cx| {
                 view.run_shortcut(window, cx, |view, _, cx| {
                     view.calendar
