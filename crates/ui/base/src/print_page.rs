@@ -12,7 +12,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 
 use crate::ui_locale::active_language;
 
@@ -20,6 +21,8 @@ use crate::ui_locale::active_language;
 const LIFETIME: Duration = Duration::from_secs(120);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+/// A browser needs one or two. More wait until one of these ends.
+const MAX_CONNECTIONS: usize = 8;
 const MAX_REQUEST: usize = 16 * 1024;
 const STYLE: &str = "body{font:11pt/1.5 system-ui,sans-serif;color:#000;background:#fff;margin:2cm}\
 h1{font-size:16pt;margin:0 0 1em;overflow-wrap:anywhere}\
@@ -107,39 +110,49 @@ fn response(status: &str, nonce: &str, body: &str) -> String {
     )
 }
 
-/// Each connection has its own task: browsers open some that they never use.
+/// Each connection has its own task: browsers open some that they never use. All of them end with
+/// this future, so nothing gets the page after its lifetime.
 async fn answer(listener: TcpListener, path: String, found: String) {
     let wanted = format!("GET {path} HTTP/");
     let found = Arc::new(Mutex::new(Some(found)));
-    let served = Arc::new(Notify::new());
+    let mut connections = JoinSet::new();
     loop {
-        let accepted = tokio::select! {
-            accepted = listener.accept() => accepted,
-            () = served.notified() => return,
-        };
-        // One failed connection says nothing about the next. The lifetime ends the loop.
-        let Ok((mut stream, _)) = accepted else {
-            tokio::time::sleep(ACCEPT_PAUSE).await;
-            continue;
-        };
-        let (wanted, found, served) = (wanted.clone(), found.clone(), served.clone());
-        tokio::spawn(async move {
-            let request = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut stream)).await;
-            let Ok(Ok(request)) = request else {
-                return;
-            };
-            let page = match request.starts_with(wanted.as_bytes()) {
-                true => found.lock().ok().and_then(|mut page| page.take()),
-                false => None,
-            };
-            if page.is_some() {
-                served.notify_one();
+        tokio::select! {
+            accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => match accepted {
+                Ok((stream, _)) => {
+                    connections.spawn(answer_one(stream, wanted.clone(), found.clone()));
+                }
+                // One failed connection says nothing about the next.
+                Err(_) => tokio::time::sleep(ACCEPT_PAUSE).await,
+            },
+            Some(served) = connections.join_next() => {
+                if served.unwrap_or(false) {
+                    return;
+                }
             }
-            let answer = page.unwrap_or_else(|| response("404 Not Found", "none", ""));
-            let _ = stream.write_all(answer.as_bytes()).await;
-            let _ = stream.shutdown().await;
-        });
+        }
     }
+}
+
+/// Whether this connection got the page.
+async fn answer_one(
+    mut stream: TcpStream,
+    wanted: String,
+    found: Arc<Mutex<Option<String>>>,
+) -> bool {
+    let request = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut stream)).await;
+    let Ok(Ok(request)) = request else {
+        return false;
+    };
+    let page = match request.starts_with(wanted.as_bytes()) {
+        true => found.lock().ok().and_then(|mut page| page.take()),
+        false => None,
+    };
+    let served = page.is_some();
+    let answer = page.unwrap_or_else(|| response("404 Not Found", "none", ""));
+    let _ = stream.write_all(answer.as_bytes()).await;
+    let _ = stream.shutdown().await;
+    served
 }
 
 async fn read_request(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
@@ -208,5 +221,28 @@ mod tests {
             }
         };
         tokio::time::timeout(REQUEST_TIMEOUT, closed).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn idle_connections_neither_block_the_page_nor_outlive_it() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CONNECTIONS - 1 {
+            idle.push(TcpStream::connect(address).await.unwrap());
+        }
+        let found = response("200 OK", "n", "page");
+        let server = tokio::spawn(answer(listener, "/secret".into(), found));
+        let page = get(&format!("http://{address}/secret")).await;
+        assert!(page.ends_with("page"), "{page}");
+        server.await.unwrap();
+        for mut stream in idle {
+            let mut rest = Vec::new();
+            let closed = stream.read_to_end(&mut rest);
+            let _ = tokio::time::timeout(Duration::from_secs(1), closed)
+                .await
+                .expect("closed");
+            assert!(rest.is_empty());
+        }
     }
 }
