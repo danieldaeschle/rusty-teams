@@ -155,21 +155,7 @@ fn can_retry_plain_listing(error: &Error) -> bool {
             ..
         })
         | Error::Parse(_) => true,
-        Error::Session(session::Error::Api {
-            status: 0, body, ..
-        }) => body.as_str().is_some_and(|message| {
-            message == "operation timed out"
-                || message
-                    .strip_prefix("no answer within ")
-                    .and_then(|seconds| seconds.strip_suffix(" s"))
-                    .and_then(|seconds| {
-                        seconds
-                            .parse::<u64>()
-                            .ok()
-                            .filter(|value| value.to_string() == seconds)
-                    })
-                    .is_some()
-        }),
+        Error::Session(error) => error.is_native_request_timeout(),
         _ => false,
     }
 }
@@ -458,9 +444,24 @@ mod tests {
                 &session::Error::api(status, "url", json!({})).into()
             ));
         }
-        assert!(can_retry_plain_listing(
-            &session::Error::api(0, "url", json!("operation timed out")).into()
-        ));
+        for timeout in [
+            "request timed out: error sending request: operation timed out",
+            "no answer within 20 s",
+        ] {
+            assert!(can_retry_plain_listing(
+                &session::Error::api(0, "url", json!(timeout)).into()
+            ));
+        }
+        for unrelated in [
+            "operation timed out",
+            "not connected: operation timed out",
+            "error sending request: connection reset",
+            "no answer within nonsense s",
+        ] {
+            assert!(!can_retry_plain_listing(
+                &session::Error::api(0, "url", json!(unrelated)).into()
+            ));
+        }
         assert!(!can_retry_plain_listing(
             &session::Error::api(
                 0,
