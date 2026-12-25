@@ -49,6 +49,18 @@ impl<T: CardTransport> AppBarClient<T> {
     }
 
     pub async fn pinned_apps(&self) -> Result<Vec<PinnedApp>> {
+        let body = self.fetch_entitlements().await?;
+        parse_pinned_apps(&body)
+    }
+
+    /// Strict read for saving: fails if any pinned entry lacks an id or order or is uninstalled,
+    /// because writing a partial list to `users/apps/pinned` would drop the skipped entries.
+    pub async fn pinned_apps_strict(&self) -> Result<Vec<PinnedApp>> {
+        let body = self.fetch_entitlements().await?;
+        parse_pinned_apps_strict(&body)
+    }
+
+    async fn fetch_entitlements(&self) -> Result<Value> {
         let request = Request::with_body(Method::Post, self.pinned_apps_url(), json!([]));
         let answer = self.transport.send(request, spaces_scope()).await?;
         if !answer.is_success() {
@@ -58,7 +70,7 @@ impl<T: CardTransport> AppBarClient<T> {
                 answer.body,
             )));
         }
-        parse_pinned_apps(&answer.body)
+        Ok(answer.body)
     }
 
     pub async fn save_pinned_apps(&self, apps: &[PinnedApp]) -> Result<()> {
@@ -89,25 +101,44 @@ impl<T: CardTransport> AppBarClient<T> {
     }
 }
 
-pub fn parse_pinned_apps(body: &Value) -> Result<Vec<PinnedApp>> {
-    let entries: Vec<&Value> = if let Some(by_user) = body
+fn entitlement_entries(body: &Value) -> Result<Vec<&Value>> {
+    if let Some(by_user) = body
         .pointer("/value/userEntitlements")
         .and_then(Value::as_object)
     {
-        by_user
+        Ok(by_user
             .values()
             .filter_map(Value::as_array)
             .flatten()
-            .collect()
+            .collect())
     } else if let Some(list) = body.get("value").and_then(Value::as_array) {
-        list.iter().collect()
+        Ok(list.iter().collect())
     } else if let Some(list) = body.as_array() {
-        list.iter().collect()
+        Ok(list.iter().collect())
     } else {
-        return Err(Error::UnexpectedAnswer("no user entitlements".into()));
-    };
+        Err(Error::UnexpectedAnswer("no user entitlements".into()))
+    }
+}
 
+pub fn parse_pinned_apps(body: &Value) -> Result<Vec<PinnedApp>> {
+    let entries = entitlement_entries(body)?;
     let mut pinned: Vec<PinnedApp> = entries.into_iter().filter_map(parse_pinned_entry).collect();
+    pinned.sort_by(|left, right| left.order.total_cmp(&right.order));
+    Ok(pinned)
+}
+
+pub fn parse_pinned_apps_strict(body: &Value) -> Result<Vec<PinnedApp>> {
+    let entries = entitlement_entries(body)?;
+    let mut pinned = Vec::new();
+    for entry in entries {
+        if entry.get("isAppBarPinned").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let parsed = parse_pinned_entry(entry).ok_or_else(|| {
+            Error::UnexpectedAnswer("pinned app entry is incomplete for saving".into())
+        })?;
+        pinned.push(parsed);
+    }
     pinned.sort_by(|left, right| left.order.total_cmp(&right.order));
     Ok(pinned)
 }
@@ -201,6 +232,20 @@ mod tests {
         );
         assert_eq!(sent[0].0.body, Some(json!([])));
         assert_eq!(sent[0].1, spaces_scope());
+    }
+
+    #[test]
+    fn strict_parse_fails_when_pinned_app_lacks_order() {
+        let body = json!({
+            "value": [
+                {"id": ACTIVITY_APP_ID, "isAppBarPinned": true, "appBarOrder": 1},
+                {"id": FILES_APP_ID, "isAppBarPinned": true}
+            ]
+        });
+        assert!(matches!(
+            parse_pinned_apps_strict(&body),
+            Err(Error::UnexpectedAnswer(_))
+        ));
     }
 
     #[test]

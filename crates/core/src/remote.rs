@@ -640,6 +640,10 @@ pub trait Remote {
         Err(Error::Unsupported("app bar pinned apps"))
     }
 
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        self.app_bar_pinned().await
+    }
+
     async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
         Err(Error::Unsupported("app bar pinned apps"))
     }
@@ -1743,6 +1747,12 @@ impl Remote for Graph {
 
     async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
         Ok(AppBarClient::new(self.session()).pinned_apps().await?)
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session())
+            .pinned_apps_strict()
+            .await?)
     }
 
     async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {

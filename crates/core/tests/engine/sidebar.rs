@@ -2474,7 +2474,7 @@ async fn saving_app_bar_order_preserves_other_pinned_apps_and_skips_agents_only_
     // Moving only Agents does not write to Teams.
     assert!(
         !engine
-            .save_app_bar_order("activity,agents,chat,teams,calendar,calls")
+            .save_app_bar_order("activity,agents,chat,teams,calendar,calls", &[])
             .await
             .unwrap()
     );
@@ -2483,7 +2483,7 @@ async fn saving_app_bar_order_preserves_other_pinned_apps_and_skips_agents_only_
     // Moving Calls to the front writes all pinned apps, keeping Files in slot 2.
     assert!(
         engine
-            .save_app_bar_order("calls,agents,activity,chat,teams,calendar")
+            .save_app_bar_order("calls,agents,activity,chat,teams,calendar", &[])
             .await
             .unwrap()
     );
@@ -2501,4 +2501,15 @@ async fn saving_app_bar_order_preserves_other_pinned_apps_and_skips_agents_only_
             CALENDAR_APP_ID,
         ]
     );
+    drop(saved);
+
+    // An incomplete pinned list fails strict read and does not write anything.
+    *fake.app_bar_pinned_strict_fail.lock().unwrap() = true;
+    assert!(
+        engine
+            .save_app_bar_order("activity,chat,teams,calendar,calls,agents", &[])
+            .await
+            .is_err()
+    );
+    assert_eq!(fake.saved_app_bar_pinned.lock().unwrap().len(), 1);
 }

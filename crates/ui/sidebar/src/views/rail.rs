@@ -308,10 +308,21 @@ impl RailView {
         if order == self.order {
             return;
         }
+        let teams_changed = !self
+            .order
+            .iter()
+            .filter(|one| **one != SidebarTab::Agents)
+            .eq(order.iter().filter(|one| **one != SidebarTab::Agents));
+        let visible_teams_keys: Vec<String> = shown
+            .iter()
+            .filter(|one| **one != SidebarTab::Agents)
+            .map(|one| order_text(&[*one]))
+            .collect();
         self.order = order;
         let text = order_text(&self.order);
-        self.state
-            .update(cx, |state, cx| state.save_app_bar_order(text, cx));
+        self.state.update(cx, |state, cx| {
+            state.save_app_bar_order(text, visible_teams_keys, teams_changed, cx)
+        });
         cx.notify();
     }
 

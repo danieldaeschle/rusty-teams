@@ -76,12 +76,17 @@ pub fn merge_rail_order(saved_local: Option<&str>, pinned: &[PinnedApp]) -> Opti
     Some(order.join(","))
 }
 
-/// Reorders the pinned apps to match `desired_teams_keys` while keeping every app that
-/// Rusty Teams does not show in its original place.
-pub fn reorder_pinned_apps(pinned: &[PinnedApp], desired_teams_keys: &[&str]) -> Vec<PinnedApp> {
+/// Reorders the pinned apps to match `desired_visible_keys` while keeping every app that
+/// Rusty Teams does not show (or currently hides) in its original place.
+pub fn reorder_pinned_apps(pinned: &[PinnedApp], desired_visible_keys: &[&str]) -> Vec<PinnedApp> {
+    let is_movable = |app: &PinnedApp| {
+        rail_key_for_app_id(&app.app_id).is_some_and(|key| desired_visible_keys.contains(&key))
+    };
     let mut by_key: Vec<(&'static str, Vec<PinnedApp>)> = Vec::new();
     for app in pinned {
-        if let Some(key) = rail_key_for_app_id(&app.app_id) {
+        if is_movable(app)
+            && let Some(key) = rail_key_for_app_id(&app.app_id)
+        {
             if let Some((_, list)) = by_key.iter_mut().find(|(known, _)| *known == key) {
                 list.push(app.clone());
             } else {
@@ -91,7 +96,7 @@ pub fn reorder_pinned_apps(pinned: &[PinnedApp], desired_teams_keys: &[&str]) ->
     }
 
     let mut reordered_known: Vec<PinnedApp> = Vec::new();
-    for key in desired_teams_keys {
+    for key in desired_visible_keys {
         if let Some(pos) = by_key.iter().position(|(known, _)| known == key) {
             reordered_known.extend(by_key.remove(pos).1);
         }
@@ -103,7 +108,7 @@ pub fn reorder_pinned_apps(pinned: &[PinnedApp], desired_teams_keys: &[&str]) ->
     let mut next_known = reordered_known.into_iter();
     let mut result = Vec::with_capacity(pinned.len());
     for app in pinned {
-        if rail_key_for_app_id(&app.app_id).is_some() {
+        if is_movable(app) {
             if let Some(replacement) = next_known.next() {
                 result.push(replacement);
             }
@@ -154,30 +159,33 @@ impl<R: Remote> SyncEngine<R> {
         Ok(Some(updated))
     }
 
-    /// Writes the local rail order back to Teams while keeping all other pinned apps in place.
-    pub async fn save_app_bar_order(&self, rail_order: &str) -> Result<bool> {
-        let desired = teams_keys_from_order(rail_order);
+    /// Writes the local rail order back to Teams while keeping unshown and hidden pinned apps in place.
+    pub async fn save_app_bar_order(
+        &self,
+        rail_order: &str,
+        visible_keys: &[String],
+    ) -> Result<bool> {
+        let mut desired = teams_keys_from_order(rail_order);
+        if !visible_keys.is_empty() {
+            desired.retain(|key| visible_keys.iter().any(|visible| visible == key));
+        }
         if desired.is_empty() {
             return Ok(false);
         }
-        let desired_text = desired.join(",");
-        if self.store.meta(META_ACCOUNT_ORDER)?.as_deref() == Some(desired_text.as_str()) {
+        let pinned = self.remote.app_bar_pinned_strict().await?;
+        let current_visible: Vec<&'static str> = rail_keys_from_pinned(&pinned)
+            .into_iter()
+            .filter(|key| desired.contains(key))
+            .collect();
+        let desired_pinned: Vec<&'static str> = desired
+            .iter()
+            .copied()
+            .filter(|key| current_visible.contains(key))
+            .collect();
+        if current_visible == desired_pinned {
             return Ok(false);
         }
-        let pinned = self.remote.app_bar_pinned().await?;
         let updated = reorder_pinned_apps(&pinned, &desired);
-        let unchanged = updated.len() == pinned.len()
-            && updated
-                .iter()
-                .zip(&pinned)
-                .all(|(left, right)| left.app_id == right.app_id);
-        if unchanged {
-            let account = rail_keys_from_pinned(&pinned).join(",");
-            if !account.is_empty() {
-                self.store.set_meta(META_ACCOUNT_ORDER, &account)?;
-            }
-            return Ok(false);
-        }
         self.remote.save_app_bar_pinned(&updated).await?;
         let account = rail_keys_from_pinned(&updated).join(",");
         if !account.is_empty() {
@@ -282,5 +290,29 @@ mod tests {
             ]
         );
         assert_eq!(orders, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+    }
+
+    #[test]
+    fn reorder_pinned_apps_keeps_hidden_teams_app_in_its_slot() {
+        let current = pinned(&[
+            ACTIVITY_APP_ID,
+            CHAT_APP_ID,
+            TEAMS_APP_ID,
+            CALENDAR_APP_ID,
+            CALLS_APP_ID,
+        ]);
+        // Combined chat view hides `teams`, so only the visible keys move.
+        let updated = reorder_pinned_apps(&current, &["calls", "activity", "chat", "calendar"]);
+        let ids: Vec<_> = updated.iter().map(|app| app.app_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                CALLS_APP_ID,
+                ACTIVITY_APP_ID,
+                TEAMS_APP_ID,
+                CHAT_APP_ID,
+                CALENDAR_APP_ID,
+            ]
+        );
     }
 }
