@@ -606,8 +606,16 @@ fn meeting_items(
     app: &Entity<AppState>,
     model: &CallModel,
 ) -> PopupMenu {
-    let (mute_app, captions_app, board_app) = (app.clone(), app.clone(), app.clone());
+    let (mute_app, captions_app, board_app, info_app) =
+        (app.clone(), app.clone(), app.clone(), app.clone());
     let captions_on = model.captions_on();
+    popup = popup.item(
+        PopupMenuItem::new(tr("calls.meeting_info.menu"))
+            .icon(IconName::Info)
+            .on_click(move |_, _, cx| {
+                info_app.update(cx, |state, cx| state.toggle_call_meeting_info(cx))
+            }),
+    );
     if model.organizes_meeting() {
         popup = popup.item(
             PopupMenuItem::new(tr("calls.people.mute_all"))

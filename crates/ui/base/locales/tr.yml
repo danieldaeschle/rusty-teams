@@ -999,6 +999,19 @@ calls:
     series_no_end: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}"
     series_all_day_until: "Yineleme: %{pattern}, başlangıç %{date}, bitiş %{until}"
     series_all_day_no_end: "Yineleme: %{pattern}, başlangıç %{date}"
+  meeting_info:
+    menu: "Toplantı bilgileri"
+    title: "Toplantı bilgileri"
+    close: "Toplantı bilgilerini kapat"
+    copied: "Panoya kopyalandı"
+    organizer: "Düzenleyen: %{name}"
+    join_by_id: "Toplantı kimliğiyle katıl"
+    dial_in: "Telefonla katıl"
+    toll_number: "Ücretli numara"
+    toll_free_number: "Ücretsiz numara"
+    conference_id: "Telefon konferans kimliği"
+    find_local_number: "Yerel numara bul"
+    no_details: "Bu toplantıya katılım bağlantısı veya telefonla arama bilgisi eklenmemiş."
   model:
     respond: Yanıtla
     size_small: Küçük

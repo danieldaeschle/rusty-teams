@@ -338,12 +338,13 @@ pub(crate) mod frames {
     ];
     const CALL_TRANSCRIPT: &str = "shell/islands/main/call-transcript";
     const PEOPLE_PANEL: &str = "shell/islands/main/call-people";
+    const MEETING_INFO_PANEL: &str = "shell/islands/main/call-meeting-info";
     const SHARE_GUARDED: &[&str] = &[
         "shell/islands/main/call-stage/share-content",
         "shell/islands/main/call-stage/share-content/zoom-chip",
         "shell/islands/main/call-stage/share-strip",
     ];
-    const OVERLAY_PANELS: &[&str] = &[CALL_TRANSCRIPT, PEOPLE_PANEL];
+    const OVERLAY_PANELS: &[&str] = &[CALL_TRANSCRIPT, PEOPLE_PANEL, MEETING_INFO_PANEL];
     /// A side panel too wide for the row floats over the stage and its
     /// banners, never over the toolbar above them.
     const OVERLAY_CHROME: &[&str] = &[
@@ -546,6 +547,7 @@ pub(crate) mod frames {
         Prejoin,
         CallTranscript,
         CallPeople,
+        CallMeetingInfo,
         CallShare,
         CallConsult,
     }
@@ -715,6 +717,7 @@ pub(crate) mod frames {
                 &RECAP_TAB,
                 &RECAP_REGION,
                 &PEOPLE_PANEL,
+                &MEETING_INFO_PANEL,
                 &crate::views::shell::rail_flyout::SHOW_APPS_TAG,
                 &crate::views::shell::rail_flyout::RAIL_FLYOUT_TAG,
             ])
@@ -1297,6 +1300,7 @@ pub(crate) mod frames {
                 Screen::Call,
                 Screen::CallTranscript,
                 Screen::CallPeople,
+                Screen::CallMeetingInfo,
                 Screen::CallShare,
                 Screen::CallConsult,
             ];
@@ -1308,17 +1312,32 @@ pub(crate) mod frames {
                         }
                         (name, false)
                     }
-                    Screen::Call | Screen::CallPeople => {
+                    Screen::Call | Screen::CallPeople | Screen::CallMeetingInfo => {
                         let people_open = matches!(screen, Screen::CallPeople);
+                        let meeting_info_open = matches!(screen, Screen::CallMeetingInfo);
                         visual.update(|_, cx| {
                             app.update(cx, |state, cx| {
                                 let mut call = gallery_call();
                                 call.people_open = people_open;
+                                if meeting_info_open {
+                                    call.meeting_info_open = true;
+                                    call.meeting_info =
+                                        crate::call::MeetingInfo::demo(chrono::Utc::now());
+                                }
                                 state.call = Some(call);
                                 cx.notify();
                             })
                         });
-                        (if people_open { "call-people" } else { "call" }, false)
+                        (
+                            if people_open {
+                                "call-people"
+                            } else if meeting_info_open {
+                                "call-meeting-info"
+                            } else {
+                                "call"
+                            },
+                            false,
+                        )
                     }
                     Screen::Prejoin => {
                         let state = visual.update(|_, cx| cx.global::<AppHandle>().0.clone());
@@ -1387,7 +1406,12 @@ pub(crate) mod frames {
                 };
                 let is_call = matches!(
                     screen_name,
-                    "call" | "call-people" | "call-transcript" | "call-share" | "call-consult"
+                    "call"
+                        | "call-people"
+                        | "call-meeting-info"
+                        | "call-transcript"
+                        | "call-share"
+                        | "call-consult"
                 );
                 let in_call_window = is_call || screen_name == "prejoin";
                 let tags = if in_call_window {
@@ -1423,6 +1447,9 @@ pub(crate) mod frames {
                 }
                 if screen_name == "call-people" {
                     expected.push(PEOPLE_PANEL);
+                }
+                if screen_name == "call-meeting-info" {
+                    expected.push(MEETING_INFO_PANEL);
                 }
                 if screen_name == "call-share" {
                     expected.extend(SHARE_GUARDED);
@@ -2589,7 +2616,12 @@ pub(crate) mod frames {
                 describe(header)
             ));
         }
-        for panel_tag in [CHAT_PANEL_TAG, PEOPLE_PANEL, CALL_TRANSCRIPT] {
+        for panel_tag in [
+            CHAT_PANEL_TAG,
+            PEOPLE_PANEL,
+            MEETING_INFO_PANEL,
+            CALL_TRANSCRIPT,
+        ] {
             let Some(panel) = call_visual.debug_bounds(panel_tag) else {
                 continue;
             };
