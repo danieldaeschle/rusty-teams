@@ -67,6 +67,14 @@ impl Printer {
         Ok(())
     }
 
+    /// Ends a list that failed on the way. Other formats have written their items already.
+    pub fn end_early(&mut self, next_cursor: Option<String>) -> Result<(), Failure> {
+        if self.format == Format::Json && !self.held.is_empty() {
+            return self.end(next_cursor);
+        }
+        Ok(())
+    }
+
     pub fn single(&mut self, item: &Value, text: impl Fn(&Value) -> String) -> Result<(), Failure> {
         let shown = match self.format {
             Format::Text => text(item),

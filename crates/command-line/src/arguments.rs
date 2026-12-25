@@ -610,8 +610,15 @@ async fn list(
         .list(noun, verb, asked, &extents.extent(), |items| {
             printer.items(items, line)
         })
-        .await?;
-    printer.end(next)
+        .await;
+    match next {
+        Ok(next) => printer.end(next),
+        Err(failure) => {
+            // What came before the failure counts, and `next_cursor` tells where to go on.
+            printer.end_early(failure.next_cursor.clone())?;
+            Err(failure)
+        }
+    }
 }
 
 #[cfg(test)]
