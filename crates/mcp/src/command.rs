@@ -21,8 +21,10 @@ use crate::hub::AgentHub;
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{SourceError, TeamsSource};
 use crate::tools::{
-    GetFileParams, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams, TeamsTools,
-    allowed_chats, chat_kind, conversation_kind, message_view, people_of, timestamp,
+    AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
+    ImageParams, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams,
+    RemoveReactionParams, TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind,
+    conversation_kind, message_view, people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -32,6 +34,9 @@ const MAX_LIMIT: usize = 200;
 const MAX_SEARCH_HITS: usize = 1000;
 /// Before the first `/` of a file id is its message; a picture has this in front of its own id.
 const PICTURE_PREFIX: &str = "picture:";
+/// Names the command on the review card, where agents have their own names.
+const AGENT: &str = "command-line";
+const MAX_WAIT_SECONDS: u64 = 50;
 
 /// `code` tells a script what went wrong. The command turns it into an exit code.
 #[derive(Debug)]
@@ -83,6 +88,20 @@ impl Failure {
         Self::new(code, message)
     }
 
+    /// What a write tool refuses is the caller's to fix, as far as it is not one of these.
+    fn from_write(message: String) -> Self {
+        if message == NOT_ALLOWED {
+            return Self::conversation();
+        }
+        if message == WRITE_DISABLED {
+            return Self::new("access_off", message);
+        }
+        if message.contains("message_id") || message.contains("own message") {
+            return Self::not_found(message);
+        }
+        Self::argument(message)
+    }
+
     fn from_source(error: SourceError) -> Self {
         match error {
             SourceError::Unsupported(_) => Self::internal(error),
@@ -99,6 +118,7 @@ impl IntoResponse for Failure {
             "invalid_argument" => StatusCode::BAD_REQUEST,
             "not_found" | "unknown_command" => StatusCode::NOT_FOUND,
             "unavailable" => StatusCode::BAD_GATEWAY,
+            "access_off" => StatusCode::FORBIDDEN,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let body = json!({"error": {"code": self.code, "message": self.message}});
@@ -148,6 +168,30 @@ async fn answer(
         },
         ("file", "get") => match parse(&body) {
             Ok(asked) => commands.file(asked).await,
+            Err(error) => Err(error),
+        },
+        ("message", "send") => match parse(&body) {
+            Ok(asked) => commands.send(asked).await,
+            Err(error) => Err(error),
+        },
+        ("message", "edit") => match parse(&body) {
+            Ok(asked) => commands.edit(asked).await,
+            Err(error) => Err(error),
+        },
+        ("message", "delete") => match parse(&body) {
+            Ok(asked) => commands.delete(asked).await,
+            Err(error) => Err(error),
+        },
+        ("reaction", "add") => match parse(&body) {
+            Ok(asked) => commands.react(asked, true).await,
+            Err(error) => Err(error),
+        },
+        ("reaction", "remove") => match parse(&body) {
+            Ok(asked) => commands.react(asked, false).await,
+            Err(error) => Err(error),
+        },
+        ("proposal", "wait") => match parse(&body) {
+            Ok(asked) => commands.wait(asked).await,
             Err(error) => Err(error),
         },
         _ => Err(Failure::new(
@@ -261,6 +305,40 @@ struct FilesAsked {
 struct FileAsked {
     conversation: String,
     file: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SendAsked {
+    conversation: String,
+    #[serde(default)]
+    text: String,
+    reply_to: Option<String>,
+    subject: Option<String>,
+    #[serde(default)]
+    images: Vec<String>,
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EditAsked {
+    conversation: String,
+    message: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactionAsked {
+    conversation: String,
+    message: String,
+    emoji: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct WaitAsked {
+    proposal: String,
+    since: u64,
+    timeout_seconds: Option<u64>,
 }
 
 fn in_window(
@@ -713,6 +791,137 @@ impl Commands {
             "size": saved.size,
             "path": saved.path.to_string_lossy(),
         }))
+    }
+}
+
+impl Commands {
+    /// Starts a write and tells how to follow it. `since` is from before, so no result is missed.
+    fn started(&self, since: u64, result: Result<String, String>) -> Answer {
+        let result = result.map_err(Failure::from_write)?;
+        let mut answer: Value = serde_json::from_str(&result).map_err(Failure::internal)?;
+        if let Some(fields) = answer.as_object_mut() {
+            // Instructions for an agent.
+            fields.remove("next");
+            fields.insert("since".to_owned(), json!(since));
+        }
+        Ok(answer)
+    }
+
+    async fn send(&self, asked: SendAsked) -> Answer {
+        let since = self.hub.last_seq();
+        let images = asked.images.into_iter().map(|path| ImageParams {
+            path: Some(path),
+            data_base64: None,
+            mime_type: None,
+        });
+        let files = asked.files.into_iter().map(|path| FileParams {
+            path: Some(path),
+            name: None,
+            data_base64: None,
+        });
+        let params = WriteMessageParams {
+            conversation_id: asked.conversation,
+            text: asked.text,
+            reply_to_message_id: asked.reply_to,
+            subject: asked.subject,
+            session_id: None,
+            mentions: None,
+            images: Some(images.collect()),
+            files: Some(files.collect()),
+            ask_free_writing: None,
+        };
+        let result = self
+            .tools
+            .write_message_as(params, Some(AGENT.to_owned()))
+            .await;
+        self.started(since, result)
+    }
+
+    async fn edit(&self, asked: EditAsked) -> Answer {
+        let since = self.hub.last_seq();
+        let params = EditMessageParams {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+            text: asked.text,
+            mentions: None,
+            session_id: None,
+        };
+        let result = self
+            .tools
+            .edit_message_as(params, Some(AGENT.to_owned()))
+            .await;
+        self.started(since, result)
+    }
+
+    async fn delete(&self, asked: MessageAsked) -> Answer {
+        let since = self.hub.last_seq();
+        let params = DeleteMessageParams {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+            session_id: None,
+        };
+        let result = self
+            .tools
+            .delete_message_as(params, Some(AGENT.to_owned()))
+            .await;
+        self.started(since, result)
+    }
+
+    async fn react(&self, asked: ReactionAsked, add: bool) -> Answer {
+        let since = self.hub.last_seq();
+        let (conversation_id, message_id, emoji) = (asked.conversation, asked.message, asked.emoji);
+        let agent = Some(AGENT.to_owned());
+        let result = if add {
+            let params = AddReactionParams {
+                conversation_id,
+                message_id,
+                emoji,
+                session_id: None,
+            };
+            self.tools.add_reaction_as(params, agent).await
+        } else {
+            let params = RemoveReactionParams {
+                conversation_id,
+                message_id,
+                emoji,
+                session_id: None,
+            };
+            self.tools.remove_reaction_as(params, agent).await
+        };
+        self.started(since, result)
+    }
+
+    /// Waits for what became of a write. `state` is null when it is still open.
+    async fn wait(&self, asked: WaitAsked) -> Answer {
+        let seconds = asked
+            .timeout_seconds
+            .unwrap_or(MAX_WAIT_SECONDS)
+            .min(MAX_WAIT_SECONDS);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        let mut since = asked.since;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let (events, next) = self.hub.wait_events(Some(since), left).await;
+            since = next;
+            let decided = events
+                .iter()
+                .find(|event| event.kind.proposal_id() == Some(asked.proposal.as_str()));
+            if let Some(event) = decided {
+                let event = serde_json::to_value(event).map_err(Failure::internal)?;
+                return Ok(json!({
+                    "proposal_id": asked.proposal,
+                    "state": event["outcome"],
+                    "feedback": event["feedback"],
+                }));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(json!({
+                    "proposal_id": asked.proposal,
+                    "state": null,
+                    "since": since,
+                }));
+            }
+        }
     }
 }
 

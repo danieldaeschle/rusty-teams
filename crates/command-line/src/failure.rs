@@ -36,6 +36,8 @@ impl Failure {
             "app_closed" | "access_off" | "app_too_old" => 3,
             "not_found" => 4,
             "unavailable" => 5,
+            "not_done" => 6,
+            "handed_over" => 7,
             _ => 1,
         }
     }

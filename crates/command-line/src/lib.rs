@@ -7,6 +7,7 @@ mod failure;
 mod output;
 mod save;
 mod time;
+mod write;
 
 use std::ffi::OsString;
 
@@ -24,6 +25,7 @@ const NOUNS: &[&str] = &[
     "help",
     "member",
     "message",
+    "reaction",
     "team",
 ];
 const WITH_VALUE: &[&str] = &["--account", "--output", "-o"];
@@ -95,6 +97,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Member { verb } => arguments::member(verb, &mut printer).await,
         Noun::Message { verb } => arguments::message(verb, &mut printer).await,
         Noun::File { verb } => arguments::file(verb, &mut printer).await,
+        Noun::Reaction { verb } => arguments::reaction(verb, &mut printer).await,
     }
 }
 

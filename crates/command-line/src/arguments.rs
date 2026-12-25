@@ -7,11 +7,13 @@ use serde_json::{Map, Value, json};
 use crate::client::{Client, Extent};
 use crate::failure::Failure;
 use crate::output::{Format, Printer, fields, moment, text_of};
+use crate::write::{self, Review};
 use crate::{save, time};
 
-/// Reads your Teams chats and channels from the running Rusty Teams app.
+/// Reads and writes in your Teams chats and channels through the running Rusty Teams app.
 ///
-/// It sees what is allowed in Rusty Teams Settings > MCP and CLI. Without a command, the app starts.
+/// It sees what is allowed in Rusty Teams Settings > MCP and CLI, and what it writes waits there for
+/// your review, unless you turned that off. Without a command, the app starts.
 #[derive(Debug, Parser)]
 #[command(name = "teams", bin_name = "teams", version, max_term_width = 100)]
 pub struct Arguments {
@@ -50,6 +52,11 @@ pub enum Noun {
     Message {
         #[command(subcommand)]
         verb: MessageVerb,
+    },
+    /// Your reactions to messages.
+    Reaction {
+        #[command(subcommand)]
+        verb: ReactionVerb,
     },
     /// Pictures and files of messages.
     File {
@@ -163,6 +170,42 @@ pub enum MessageVerb {
         conversation: String,
         message: String,
     },
+    /// Sends a message, or a new post in a channel.
+    Send {
+        conversation: String,
+        /// Markdown, or - to read it from the input. @Full Name mentions a member.
+        text: Option<String>,
+        /// In a channel the thread it goes into, in a chat the message it quotes.
+        #[arg(long, value_name = "MESSAGE")]
+        reply_to: Option<String>,
+        /// The title of a new post in a channel.
+        #[arg(long)]
+        subject: Option<String>,
+        /// A picture in the message, up to 4.
+        #[arg(long = "image", value_name = "PATH")]
+        images: Vec<String>,
+        /// An attached file, up to 4. It always waits for your review.
+        #[arg(long = "file", value_name = "PATH")]
+        files: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Changes the text of a message of yours.
+    Edit {
+        conversation: String,
+        message: String,
+        /// Markdown, or - to read it from the input.
+        text: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Deletes a message of yours.
+    Delete {
+        conversation: String,
+        message: String,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Searches what the app has stored. Every word can be the start of a word.
     Search {
         query: String,
@@ -177,6 +220,24 @@ pub enum MessageVerb {
         until: Option<DateTime<Utc>>,
         #[command(flatten)]
         extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReactionVerb {
+    Add {
+        conversation: String,
+        message: String,
+        emoji: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    Remove {
+        conversation: String,
+        message: String,
+        emoji: String,
+        #[command(flatten)]
+        review: Review,
     },
 }
 
@@ -382,6 +443,44 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             let item = client.ask("message", "get", &asked).await?;
             printer.single(&item, fields)
         }
+        MessageVerb::Send {
+            conversation,
+            text,
+            reply_to,
+            subject,
+            images,
+            files,
+            review,
+        } => {
+            let asked = asked([
+                ("conversation", json!(conversation)),
+                ("text", json!(write::text(text)?)),
+                ("reply_to", json!(reply_to)),
+                ("subject", json!(subject)),
+                ("images", json!(write::absolute(images)?)),
+                ("files", json!(write::absolute(files)?)),
+            ]);
+            let asked = Value::Object(asked);
+            write::run(&client, ["message", "send"], &asked, &review, printer).await
+        }
+        MessageVerb::Edit {
+            conversation,
+            message,
+            text,
+            review,
+        } => {
+            let text = write::text(Some(text))?;
+            let asked = json!({"conversation": conversation, "message": message, "text": text});
+            write::run(&client, ["message", "edit"], &asked, &review, printer).await
+        }
+        MessageVerb::Delete {
+            conversation,
+            message,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "message": message});
+            write::run(&client, ["message", "delete"], &asked, &review, printer).await
+        }
         MessageVerb::Search {
             query,
             conversation,
@@ -408,6 +507,26 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             .await
         }
     }
+}
+
+pub async fn reaction(verb: ReactionVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let (verb, conversation, message, emoji, review) = match verb {
+        ReactionVerb::Add {
+            conversation,
+            message,
+            emoji,
+            review,
+        } => ("add", conversation, message, emoji, review),
+        ReactionVerb::Remove {
+            conversation,
+            message,
+            emoji,
+            review,
+        } => ("remove", conversation, message, emoji, review),
+    };
+    let asked = json!({"conversation": conversation, "message": message, "emoji": emoji});
+    write::run(&client, ["reaction", verb], &asked, &review, printer).await
 }
 
 fn message_line(item: &Value) -> String {

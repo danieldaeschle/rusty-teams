@@ -165,6 +165,8 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
         Some("claude") => "Claude",
         Some("copilot") => "Copilot",
         Some("codex") => "Codex",
+        // `mcp::command` writes under this name.
+        Some("command-line") => "CLI",
         _ => "Agent",
     }
 }

@@ -16,7 +16,7 @@ mcp.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde_json.workspace = true
 store.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 
 [dev-dependencies]
 tempfile.workspace = true

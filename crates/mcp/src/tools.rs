@@ -49,7 +49,7 @@ pub(crate) const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP and CLI)";
 pub(crate) const NOT_LOADED: &str =
     "this conversation could not be loaded: check conversation_id, or try again later";
-const WRITE_DISABLED: &str =
+pub(crate) const WRITE_DISABLED: &str =
     "writing is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
@@ -986,130 +986,8 @@ impl TeamsTools {
         Parameters(params): Parameters<WriteMessageParams>,
         client: Peer<RoleServer>,
     ) -> Result<String, String> {
-        ensure_short(&[
-            ("conversation_id", &params.conversation_id),
-            (
-                "reply_to_message_id",
-                params.reply_to_message_id.as_deref().unwrap_or_default(),
-            ),
-            (
-                "session_id",
-                params.session_id.as_deref().unwrap_or_default(),
-            ),
-        ])?;
-        let store = self.store()?;
-        let kind = self.readable_kind(&store, &params.conversation_id)?;
-        if !self.hub.policy().can_write(kind, &params.conversation_id) {
-            return Err(WRITE_DISABLED.to_owned());
-        }
-        let subject = post_subject(
-            params.subject.as_deref(),
-            kind,
-            params.reply_to_message_id.is_some(),
-        )?;
-        if let Some(message_id) = &params.reply_to_message_id {
-            let found = store
-                .messages_by_id(&params.conversation_id, std::slice::from_ref(message_id))
-                .map_err(failure)?;
-            if !found.contains_key(message_id) {
-                return Err(format!(
-                    "reply_to_message_id {message_id} is not a message of this conversation"
-                ));
-            }
-        }
-        let text = params.text.trim();
-        let raw_files = params.files.unwrap_or_default();
-        if (text.is_empty() && raw_files.is_empty())
-            || text.chars().count() > MAX_PROPOSAL_CHARACTERS
-        {
-            return Err(format!(
-                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long, or empty with files"
-            ));
-        }
-        let permit = self
-            .hub
-            .proposal_permits()
-            .acquire_owned()
-            .await
-            .map_err(failure)?;
-        let (hub, source, store) = (self.hub.clone(), self.source.clone(), store.clone());
-        let (conversation_id, raw_mentions, raw_images) = (
-            params.conversation_id,
-            params.mentions.unwrap_or_default(),
-            params.images.unwrap_or_default(),
-        );
-        let (reply_to_message_id, session_id) = (params.reply_to_message_id, params.session_id);
-        let agent = self.agent(session_id.as_deref(), &client);
-        let writer = Some(self.writer(session_id.as_deref()));
-        let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
-        let free_writing_ask =
-            params
-                .ask_free_writing
-                .filter(|_| !direct)
-                .map(|ask| FreeWritingAsk {
-                    minutes: ask
-                        .minutes
-                        .clamp(MIN_FREE_WRITING_MINUTES, MAX_FREE_WRITING_MINUTES),
-                    reason: ask
-                        .reason
-                        .trim()
-                        .chars()
-                        .take(MAX_FREE_WRITING_REASON)
-                        .collect(),
-                });
-        let text = text.to_owned();
-        let (proposal, not_mentioned) = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let people = people_of(&store, &conversation_id)?;
-            let explicit = validate_mentions(
-                source.as_ref(),
-                &people,
-                &conversation_id,
-                &text,
-                raw_mentions,
-            )?;
-            let AutoMentions {
-                mentions,
-                not_mentioned,
-            } = auto_mentions(source.as_ref(), &people, &text, explicit)?;
-            if mentions.len() > MAX_PROPOSAL_MENTIONS {
-                return Err(format!("at most {MAX_PROPOSAL_MENTIONS} mentions"));
-            }
-            let images = decode_images(source.as_ref(), raw_images)?;
-            let image_bytes = images.iter().map(|image| image.bytes.len()).sum();
-            let files = read_files(raw_files, image_bytes)?;
-            let proposal = hub
-                .add_proposal(NewProposal {
-                    conversation_id,
-                    text,
-                    reply_to_message_id,
-                    subject,
-                    mentions,
-                    images,
-                    files,
-                    free_writing_ask,
-                    agent,
-                    writer,
-                    session_id,
-                    direct,
-                })
-                .map_err(failure)?;
-            Ok((proposal, not_mentioned))
-        })
-        .await
-        .map_err(failure)??;
-        let mut result =
-            json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
-        if let Some(until) = self.free_until(&proposal.conversation_id) {
-            result["free_until"] = json!(until);
-        }
-        if !not_mentioned.is_empty() {
-            result["not_mentioned"] = json!(not_mentioned);
-        }
-        if !proposal.direct {
-            result["next"] = json!(REVIEW_NEXT);
-        }
-        Ok(render(result))
+        let agent = self.agent(params.session_id.as_deref(), &client);
+        self.write_message_as(params, agent).await
     }
 
     #[tool(
@@ -1121,31 +999,8 @@ impl TeamsTools {
         Parameters(params): Parameters<AddReactionParams>,
         client: Peer<RoleServer>,
     ) -> Result<String, String> {
-        let target = self.message_target(
-            &params.conversation_id,
-            &params.message_id,
-            &[("emoji", &params.emoji)],
-            params.session_id.as_deref(),
-        )?;
-        let emoji = params.emoji.trim();
-        if self.reacted(&target.message, emoji) {
-            return Err("already reacted with this emoji".to_owned());
-        }
-        if !self.source.reaction_supported(emoji) {
-            return Err(
-                "emoji is not a reaction Teams supports, use a single common emoji".to_owned(),
-            );
-        }
-        self.propose_action(
-            params.conversation_id,
-            params.message_id,
-            MessageAction::React {
-                emoji: emoji.to_owned(),
-            },
-            params.session_id,
-            &client,
-        )
-        .map(render)
+        let agent = self.agent(params.session_id.as_deref(), &client);
+        self.add_reaction_as(params, agent).await
     }
 
     #[tool(
@@ -1157,26 +1012,8 @@ impl TeamsTools {
         Parameters(params): Parameters<RemoveReactionParams>,
         client: Peer<RoleServer>,
     ) -> Result<String, String> {
-        let target = self.message_target(
-            &params.conversation_id,
-            &params.message_id,
-            &[("emoji", &params.emoji)],
-            params.session_id.as_deref(),
-        )?;
-        let emoji = params.emoji.trim();
-        if !self.reacted(&target.message, emoji) {
-            return Err("the user has no such reaction on this message".to_owned());
-        }
-        self.propose_action(
-            params.conversation_id,
-            params.message_id,
-            MessageAction::Unreact {
-                emoji: emoji.to_owned(),
-            },
-            params.session_id,
-            &client,
-        )
-        .map(render)
+        let agent = self.agent(params.session_id.as_deref(), &client);
+        self.remove_reaction_as(params, agent).await
     }
 
     #[tool(
@@ -1188,56 +1025,8 @@ impl TeamsTools {
         Parameters(params): Parameters<EditMessageParams>,
         client: Peer<RoleServer>,
     ) -> Result<String, String> {
-        let target = self.message_target(
-            &params.conversation_id,
-            &params.message_id,
-            &[],
-            params.session_id.as_deref(),
-        )?;
-        self.ensure_own(&target.message)?;
-        let text = params.text.trim().to_owned();
-        if text.is_empty() || text.chars().count() > MAX_PROPOSAL_CHARACTERS {
-            return Err(format!(
-                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long"
-            ));
-        }
-        let (source, store) = (self.source.clone(), target.store);
-        let (conversation_id, raw_mentions) = (
-            params.conversation_id.clone(),
-            params.mentions.unwrap_or_default(),
-        );
-        let checked_text = text.clone();
-        let AutoMentions {
-            mentions,
-            not_mentioned,
-        } = tokio::task::spawn_blocking(move || {
-            let people = people_of(&store, &conversation_id)?;
-            let explicit = validate_mentions(
-                source.as_ref(),
-                &people,
-                &conversation_id,
-                &checked_text,
-                raw_mentions,
-            )?;
-            let found = auto_mentions(source.as_ref(), &people, &checked_text, explicit)?;
-            if found.mentions.len() > MAX_PROPOSAL_MENTIONS {
-                return Err(format!("at most {MAX_PROPOSAL_MENTIONS} mentions"));
-            }
-            Ok(found)
-        })
-        .await
-        .map_err(failure)??;
-        let mut result = self.propose_action(
-            params.conversation_id,
-            params.message_id,
-            MessageAction::Edit { text, mentions },
-            params.session_id,
-            &client,
-        )?;
-        if !not_mentioned.is_empty() {
-            result["not_mentioned"] = json!(not_mentioned);
-        }
-        Ok(render(result))
+        let agent = self.agent(params.session_id.as_deref(), &client);
+        self.edit_message_as(params, agent).await
     }
 
     #[tool(
@@ -1249,21 +1038,8 @@ impl TeamsTools {
         Parameters(params): Parameters<DeleteMessageParams>,
         client: Peer<RoleServer>,
     ) -> Result<String, String> {
-        let target = self.message_target(
-            &params.conversation_id,
-            &params.message_id,
-            &[],
-            params.session_id.as_deref(),
-        )?;
-        self.ensure_own(&target.message)?;
-        self.propose_action(
-            params.conversation_id,
-            params.message_id,
-            MessageAction::Delete,
-            params.session_id,
-            &client,
-        )
-        .map(render)
+        let agent = self.agent(params.session_id.as_deref(), &client);
+        self.delete_message_as(params, agent).await
     }
 
     #[tool(
@@ -1651,6 +1427,274 @@ impl TeamsTools {
         }
     }
 
+    pub(crate) async fn write_message_as(
+        &self,
+        params: WriteMessageParams,
+        agent: Option<String>,
+    ) -> Result<String, String> {
+        ensure_short(&[
+            ("conversation_id", &params.conversation_id),
+            (
+                "reply_to_message_id",
+                params.reply_to_message_id.as_deref().unwrap_or_default(),
+            ),
+            (
+                "session_id",
+                params.session_id.as_deref().unwrap_or_default(),
+            ),
+        ])?;
+        let store = self.store()?;
+        let kind = self.readable_kind(&store, &params.conversation_id)?;
+        if !self.hub.policy().can_write(kind, &params.conversation_id) {
+            return Err(WRITE_DISABLED.to_owned());
+        }
+        let subject = post_subject(
+            params.subject.as_deref(),
+            kind,
+            params.reply_to_message_id.is_some(),
+        )?;
+        if let Some(message_id) = &params.reply_to_message_id {
+            let found = store
+                .messages_by_id(&params.conversation_id, std::slice::from_ref(message_id))
+                .map_err(failure)?;
+            if !found.contains_key(message_id) {
+                return Err(format!(
+                    "reply_to_message_id {message_id} is not a message of this conversation"
+                ));
+            }
+        }
+        let text = params.text.trim();
+        let raw_files = params.files.unwrap_or_default();
+        if (text.is_empty() && raw_files.is_empty())
+            || text.chars().count() > MAX_PROPOSAL_CHARACTERS
+        {
+            return Err(format!(
+                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long, or empty with files"
+            ));
+        }
+        let permit = self
+            .hub
+            .proposal_permits()
+            .acquire_owned()
+            .await
+            .map_err(failure)?;
+        let (hub, source, store) = (self.hub.clone(), self.source.clone(), store.clone());
+        let (conversation_id, raw_mentions, raw_images) = (
+            params.conversation_id,
+            params.mentions.unwrap_or_default(),
+            params.images.unwrap_or_default(),
+        );
+        let (reply_to_message_id, session_id) = (params.reply_to_message_id, params.session_id);
+        let writer = Some(self.writer(session_id.as_deref()));
+        let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
+        let free_writing_ask =
+            params
+                .ask_free_writing
+                .filter(|_| !direct)
+                .map(|ask| FreeWritingAsk {
+                    minutes: ask
+                        .minutes
+                        .clamp(MIN_FREE_WRITING_MINUTES, MAX_FREE_WRITING_MINUTES),
+                    reason: ask
+                        .reason
+                        .trim()
+                        .chars()
+                        .take(MAX_FREE_WRITING_REASON)
+                        .collect(),
+                });
+        let text = text.to_owned();
+        let (proposal, not_mentioned) = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let people = people_of(&store, &conversation_id)?;
+            let explicit = validate_mentions(
+                source.as_ref(),
+                &people,
+                &conversation_id,
+                &text,
+                raw_mentions,
+            )?;
+            let AutoMentions {
+                mentions,
+                not_mentioned,
+            } = auto_mentions(source.as_ref(), &people, &text, explicit)?;
+            if mentions.len() > MAX_PROPOSAL_MENTIONS {
+                return Err(format!("at most {MAX_PROPOSAL_MENTIONS} mentions"));
+            }
+            let images = decode_images(source.as_ref(), raw_images)?;
+            let image_bytes = images.iter().map(|image| image.bytes.len()).sum();
+            let files = read_files(raw_files, image_bytes)?;
+            let proposal = hub
+                .add_proposal(NewProposal {
+                    conversation_id,
+                    text,
+                    reply_to_message_id,
+                    subject,
+                    mentions,
+                    images,
+                    files,
+                    free_writing_ask,
+                    agent,
+                    writer,
+                    session_id,
+                    direct,
+                })
+                .map_err(failure)?;
+            Ok((proposal, not_mentioned))
+        })
+        .await
+        .map_err(failure)??;
+        let mut result =
+            json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
+        if let Some(until) = self.free_until(&proposal.conversation_id) {
+            result["free_until"] = json!(until);
+        }
+        if !not_mentioned.is_empty() {
+            result["not_mentioned"] = json!(not_mentioned);
+        }
+        if !proposal.direct {
+            result["next"] = json!(REVIEW_NEXT);
+        }
+        Ok(render(result))
+    }
+
+    pub(crate) async fn add_reaction_as(
+        &self,
+        params: AddReactionParams,
+        agent: Option<String>,
+    ) -> Result<String, String> {
+        let target = self.message_target(
+            &params.conversation_id,
+            &params.message_id,
+            &[("emoji", &params.emoji)],
+            params.session_id.as_deref(),
+        )?;
+        let emoji = params.emoji.trim();
+        if self.reacted(&target.message, emoji) {
+            return Err("already reacted with this emoji".to_owned());
+        }
+        if !self.source.reaction_supported(emoji) {
+            return Err(
+                "emoji is not a reaction Teams supports, use a single common emoji".to_owned(),
+            );
+        }
+        self.propose_action(
+            params.conversation_id,
+            params.message_id,
+            MessageAction::React {
+                emoji: emoji.to_owned(),
+            },
+            params.session_id,
+            agent,
+        )
+        .map(render)
+    }
+
+    pub(crate) async fn remove_reaction_as(
+        &self,
+        params: RemoveReactionParams,
+        agent: Option<String>,
+    ) -> Result<String, String> {
+        let target = self.message_target(
+            &params.conversation_id,
+            &params.message_id,
+            &[("emoji", &params.emoji)],
+            params.session_id.as_deref(),
+        )?;
+        let emoji = params.emoji.trim();
+        if !self.reacted(&target.message, emoji) {
+            return Err("the user has no such reaction on this message".to_owned());
+        }
+        self.propose_action(
+            params.conversation_id,
+            params.message_id,
+            MessageAction::Unreact {
+                emoji: emoji.to_owned(),
+            },
+            params.session_id,
+            agent,
+        )
+        .map(render)
+    }
+
+    pub(crate) async fn edit_message_as(
+        &self,
+        params: EditMessageParams,
+        agent: Option<String>,
+    ) -> Result<String, String> {
+        let target = self.message_target(
+            &params.conversation_id,
+            &params.message_id,
+            &[],
+            params.session_id.as_deref(),
+        )?;
+        self.ensure_own(&target.message)?;
+        let text = params.text.trim().to_owned();
+        if text.is_empty() || text.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(format!(
+                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long"
+            ));
+        }
+        let (source, store) = (self.source.clone(), target.store);
+        let (conversation_id, raw_mentions) = (
+            params.conversation_id.clone(),
+            params.mentions.unwrap_or_default(),
+        );
+        let checked_text = text.clone();
+        let AutoMentions {
+            mentions,
+            not_mentioned,
+        } = tokio::task::spawn_blocking(move || {
+            let people = people_of(&store, &conversation_id)?;
+            let explicit = validate_mentions(
+                source.as_ref(),
+                &people,
+                &conversation_id,
+                &checked_text,
+                raw_mentions,
+            )?;
+            let found = auto_mentions(source.as_ref(), &people, &checked_text, explicit)?;
+            if found.mentions.len() > MAX_PROPOSAL_MENTIONS {
+                return Err(format!("at most {MAX_PROPOSAL_MENTIONS} mentions"));
+            }
+            Ok(found)
+        })
+        .await
+        .map_err(failure)??;
+        let mut result = self.propose_action(
+            params.conversation_id,
+            params.message_id,
+            MessageAction::Edit { text, mentions },
+            params.session_id,
+            agent,
+        )?;
+        if !not_mentioned.is_empty() {
+            result["not_mentioned"] = json!(not_mentioned);
+        }
+        Ok(render(result))
+    }
+
+    pub(crate) async fn delete_message_as(
+        &self,
+        params: DeleteMessageParams,
+        agent: Option<String>,
+    ) -> Result<String, String> {
+        let target = self.message_target(
+            &params.conversation_id,
+            &params.message_id,
+            &[],
+            params.session_id.as_deref(),
+        )?;
+        self.ensure_own(&target.message)?;
+        self.propose_action(
+            params.conversation_id,
+            params.message_id,
+            MessageAction::Delete,
+            params.session_id,
+            agent,
+        )
+        .map(render)
+    }
+
     /// Checks shared by every change to an existing message: the conversation is writable and the message is there.
     fn message_target(
         &self,
@@ -1716,7 +1760,7 @@ impl TeamsTools {
         message_id: String,
         action: MessageAction,
         session_id: Option<String>,
-        client: &Peer<RoleServer>,
+        agent: Option<String>,
     ) -> Result<serde_json::Value, String> {
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
@@ -1726,7 +1770,7 @@ impl TeamsTools {
                 conversation_id,
                 message_id,
                 action,
-                agent: self.agent(session_id.as_deref(), client),
+                agent,
                 writer,
                 session_id,
                 direct,
