@@ -24,7 +24,7 @@ use crate::notice::short_error;
 use crate::recap::{Load, delete_question, save_name};
 use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
-use crate::views::channel_tabs::{ChannelPane, FOLDED_TABS_WIDTH, render_chat_bar};
+use crate::views::channel_tabs::{ChannelPane, render_chat_bar};
 use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
 use crate::views::shared_tab::{SharedCommand, SharedRun};
 
@@ -450,17 +450,7 @@ impl ConversationView {
             return None;
         }
         let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
-        let available = if self.tabs_below_title(window, cx) {
-            self.header_width(window, cx) - 2. * super::HEADER_PADDING
-        } else {
-            self.header_fit.tab_room()
-        };
-        self.header_fit
-            .folded_tabs(if self.channel_tabs.is_empty() {
-                0.
-            } else {
-                FOLDED_TABS_WIDTH
-            });
+        let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
             self.pane,

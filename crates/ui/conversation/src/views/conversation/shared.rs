@@ -21,7 +21,7 @@ use crate::runtime;
 use crate::sidebar_model::ChannelKind;
 use crate::views::attachment_tray::{display_name, read_attachment};
 use crate::views::channel_tabs::{
-    ChannelPane, TabAction, TabBarActions, fallback_tab_link, header_title_width, render_tab_bar,
+    ChannelPane, FOLDED_TABS_WIDTH, TabAction, TabBarActions, fallback_tab_link, render_tab_bar,
     tab_action,
 };
 use crate::views::shared_tab::{
@@ -176,24 +176,30 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.channel_id().filter(|_| self.in_feed())?;
-        self.header_fit.folded_tabs(0.);
-        let title = self
-            .current
-            .as_ref()
-            .map_or("", |current| current.title.as_str());
-        let row = self.header_width(window, cx) - 2. * super::HEADER_PADDING;
-        let available = if self.tabs_below_title(window, cx) {
-            row
-        } else {
-            row - super::HEADER_LEAD_SIZE - 2. * super::HEADER_GAP - header_title_width(title)
-        };
+        let available = self.room_for_tabs(window, cx);
         Some(render_tab_bar(
             &self.channel_tabs,
             self.pane,
             &self.posts_label(cx),
             available,
+            self.header_fit.record_tabs(),
             &self.tab_bar_actions(cx),
         ))
+    }
+
+    /// What the tabs of a chat or channel may take, also keeping the title its room.
+    pub(super) fn room_for_tabs(&self, window: &Window, cx: &App) -> f32 {
+        self.header_fit
+            .folded_tabs(if self.channel_tabs.is_empty() {
+                0.
+            } else {
+                FOLDED_TABS_WIDTH
+            });
+        if self.tabs_below_title(window, cx) {
+            self.header_width(window, cx) - 2. * super::HEADER_PADDING
+        } else {
+            self.header_fit.tab_room()
+        }
     }
 
     pub(super) fn tab_bar_actions(&self, cx: &mut Context<Self>) -> TabBarActions {

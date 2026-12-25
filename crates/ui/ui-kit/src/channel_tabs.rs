@@ -205,11 +205,14 @@ fn added_tabs(
     shown
 }
 
+/// Posts and Shared of a channel, then the tabs people added. `built_in_width` is laid over the
+/// two that always show.
 pub fn render_tab_bar(
     tabs: &[ChannelTabRecord],
     pane: ChannelPane,
     posts_label: &str,
     available_width: f32,
+    built_in_width: impl IntoElement,
     actions: &TabBarActions,
 ) -> AnyElement {
     let built_in = [posts_label.to_owned(), tr("conversation.tab.shared")];
@@ -233,8 +236,14 @@ pub fn render_tab_bar(
         move |_, cx| select(ChannelPane::Shared, cx),
     );
     header_tab_row()
-        .child(posts)
-        .child(shared)
+        .child(
+            header_tab_row()
+                .relative()
+                .flex_none()
+                .child(posts)
+                .child(shared)
+                .child(built_in_width),
+        )
         .children(added_tabs(tabs, visible, actions))
         .into_any_element()
 }

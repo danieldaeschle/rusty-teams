@@ -1717,6 +1717,38 @@ pub(crate) mod frames {
         );
     }
 
+    /// A running meeting has a wide Join button, and other languages have longer tabs.
+    #[gpui_kit::test]
+    fn the_tabs_of_a_channel_leave_its_title_whole(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::CHAT_HEADER_TITLE_TAG;
+        let _lock = crate::i18n::locale_test_lock();
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for locale in ["en", "de", "fr"] {
+            app_base::ui_locale::apply_locale(locale);
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.select(Selection::Channel("demo-channel-1-0".to_owned()), cx)
+                })
+            });
+            let mut title_at = |width: f32| {
+                visual.simulate_resize(size(px(width), px(800.)));
+                collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).unwrap();
+                f32::from(title.size.width)
+            };
+            let whole = title_at(1920.);
+            for width in [1100., 1240., 1300., 1400., 1600., 1240.] {
+                let title = title_at(width);
+                assert!(
+                    title >= whole - TOLERANCE,
+                    "{locale} at {width} px: the title has {title} of {whole} px"
+                );
+            }
+        }
+        app_base::ui_locale::apply_locale("en");
+    }
+
     #[gpui_kit::test]
     fn a_chat_header_keeps_its_title_and_buttons_at_every_width(cx: &mut TestAppContext) {
         use crate::views::conversation::HEADER_TITLE_MIN_WIDTH;
