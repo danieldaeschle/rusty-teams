@@ -3172,7 +3172,275 @@ async fn a_network_or_device_path_is_refused_unopened() {
         let message = json!({"conversation_id": ALLOWED_CHAT, "files": [{"path": path}]});
         let text = write_error(&client, message).await;
         assert!(text.contains("absolute path"), "{path}: {text}");
+        let message = json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "look",
+            "images": [{"path": path}],
+        });
+        let text = write_error(&client, message).await;
+        assert!(text.contains("absolute path"), "{path}: {text}");
     }
+}
+
+#[tokio::test]
+async fn an_image_on_this_computer_is_attached_by_its_path() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    // Extension disagrees with content on purpose: the type must come from the bytes.
+    let chart = path("chart.jpg");
+    // Teams refuses a file with a colon in its name, but a picture is sent under another name.
+    let notes = path(if cfg!(windows) {
+        "Notas a\u{f1}o 2026.png"
+    } else {
+        "Notas a\u{f1}o 14:30.png"
+    });
+    let second = padded_png(128);
+    std::fs::write(&chart, PIXEL_PNG).unwrap();
+    std::fs::write(&notes, &second).unwrap();
+    let inline = json!({
+        "data_base64": STANDARD.encode(PIXEL_PNG),
+        "mime_type": "image/png",
+        "extra": true,
+    });
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "look",
+            "images": [{"path": chart}, {"path": notes}, inline],
+        }),
+    )
+    .await;
+    assert!(!error, "{body}");
+    std::fs::write(&chart, b"changed after review").unwrap();
+    let images = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().images;
+    assert_eq!(images.len(), 3);
+    assert_eq!(images[0].name, "image-1.png");
+    assert_eq!(images[0].mime_type, "image/png");
+    assert_eq!(images[0].path, Some(shown(std::path::Path::new(&chart))));
+    assert_eq!(images[0].bytes.as_slice(), PIXEL_PNG.as_slice());
+    assert_eq!(images[1].name, "image-2.png");
+    assert_eq!(images[1].path, Some(shown(std::path::Path::new(&notes))));
+    assert_eq!(images[1].bytes.as_slice(), second.as_slice());
+    assert_eq!(images[2].name, "image-3.png");
+    assert_eq!(images[2].path, None);
+    assert_eq!(images[2].bytes.as_slice(), PIXEL_PNG.as_slice());
+}
+
+#[tokio::test]
+async fn the_draft_names_the_real_image_behind_a_path() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let (private, docs) = (root.path().join("private"), root.path().join("docs"));
+    std::fs::create_dir(&private).unwrap();
+    let secret = private.join("secret.png");
+    std::fs::write(&secret, PIXEL_PNG).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&private, &docs).unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&docs, &private])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut paths = vec![
+        docs.join("secret.png"),
+        private.join(".").join(".").join("secret.png"),
+        docs.join("..").join("private").join("secret.png"),
+    ];
+    if cfg!(windows) {
+        paths.push(format!(r"{}\.", secret.display()).into());
+    }
+    #[cfg(unix)]
+    {
+        let public = root.path().join("public.png");
+        std::os::unix::fs::symlink(&secret, &public).unwrap();
+        paths.push(public);
+    }
+    for path in paths {
+        let message = json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "look",
+            "images": [{"path": path}],
+        });
+        let (error, body) = call(&client, "write_message", message).await;
+        assert!(!error, "{}: {body}", path.display());
+        let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+        assert_eq!(draft.images[0].name, "image-1.png", "{}", path.display());
+        assert_eq!(
+            draft.images[0].path,
+            Some(shown(&secret)),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_image_read_from_this_computer_always_waits_for_the_user() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let mut policy = harness.hub.saved_policy();
+    policy.review = false;
+    harness.hub.set_policy(policy);
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        Utc::now() + chrono::Duration::minutes(30),
+        None,
+        None,
+        true,
+    );
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), PIXEL_PNG).unwrap();
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "hi",
+            "images": [{"path": file.path()}],
+        }),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(result["state"], "pending");
+    assert!(result["next"].is_string());
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(!draft.direct);
+
+    // Base64 images still go out directly when review is off.
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "inline",
+            "images": [image_argument(&PIXEL_PNG, "image/png")],
+        }),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(result["state"], "sending");
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().direct);
+}
+
+#[tokio::test]
+async fn an_invalid_image_path_or_mix_is_refused() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name).to_str().unwrap().to_owned();
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(root.path().join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        path(name)
+    };
+    let good = write("good.png", &PIXEL_PNG);
+    let fake = write("fake.png", b"<svg></svg>");
+    let empty = write("empty.png", b"");
+    let hidden = write("not\u{202e}es.png", &PIXEL_PNG);
+    let large = write("large.png", &PIXEL_PNG);
+    let four_megabytes = 4 * 1024 * 1024;
+    std::fs::File::options()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(four_megabytes + 1)
+        .unwrap();
+    std::fs::create_dir_all(root.path().join("other")).unwrap();
+    let png_b64 = STANDARD.encode(PIXEL_PNG);
+    let by_path = |path: &str| json!([{"path": path}]);
+    for (images, reason) in [
+        (by_path("good.png"), "absolute path"),
+        (by_path(""), "absolute path"),
+        (by_path("good.png"), "data_base64"),
+        (by_path(&hidden), "a name"),
+        (by_path(&path("missing.png")), "cannot be read"),
+        (by_path(&path("missing.png")), "data_base64"),
+        (by_path(&path("other")), "cannot be read"),
+        (by_path(&empty), "is empty"),
+        (by_path(&fake), "not a png, jpeg, gif or webp"),
+        (by_path(&large), "larger than 4 MB"),
+        (
+            json!([{"path": good, "data_base64": png_b64}]),
+            "either path",
+        ),
+        (
+            json!([{"path": good, "mime_type": "image/png"}]),
+            "either path",
+        ),
+        (
+            json!([{"path": good, "data_base64": png_b64, "mime_type": "image/png"}]),
+            "either path",
+        ),
+        (json!([{"data_base64": png_b64}]), "either path"),
+        (json!([{"mime_type": "image/png"}]), "either path"),
+        (json!([{}]), "either path"),
+    ] {
+        let message = json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "look",
+            "images": images,
+        });
+        let text = write_error(&client, message).await;
+        assert!(text.contains(reason), "{images}: {text}");
+    }
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+}
+
+#[tokio::test]
+async fn images_by_path_count_towards_the_attachment_budget() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let big = root.path().join("big.png");
+    std::fs::write(&big, PIXEL_PNG).unwrap();
+    let four_megabytes = 4 * 1024 * 1024;
+    std::fs::File::options()
+        .write(true)
+        .open(&big)
+        .unwrap()
+        .set_len(four_megabytes)
+        .unwrap();
+    let big = big.to_str().unwrap().to_owned();
+    let four_images = json!([{"path": big}, {"path": big}, {"path": big}, {"path": big}]);
+    let text = write_error(
+        &client,
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "too much",
+            "images": four_images,
+            "files": [{"name": "extra.txt", "data_base64": "YQ=="}],
+        }),
+    )
+    .await;
+    assert!(text.contains("exceed 16 MiB"), "{text}");
+
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "exact",
+            "images": four_images,
+        }),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.images.len(), 4);
+    assert_eq!(proposal.images[0].bytes.len(), four_megabytes as usize);
+    assert_eq!(proposal.images[3].name, "image-4.png");
 }
 
 #[tokio::test]

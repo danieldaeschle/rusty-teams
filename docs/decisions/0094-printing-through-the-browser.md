@@ -4,7 +4,7 @@ date: 2026-12-25
 superseded-by:
 ---
 
-# ADR 0093: Printing goes through the browser
+# ADR 0094: Printing goes through the browser
 
 ## Context
 

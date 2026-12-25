@@ -389,6 +389,10 @@ impl CalendarView {
         window.focus(&self.focus_handle, cx);
     }
 
+    pub fn has_focus(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window) || self.grid_focus.is_focused(window)
+    }
+
     pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
         if self.covered != covered {
             self.covered = covered;
