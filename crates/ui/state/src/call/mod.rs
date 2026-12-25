@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod calendar;
 pub mod consult;
+pub mod device_name;
 pub mod end_actions;
 pub mod features;
 pub mod history;

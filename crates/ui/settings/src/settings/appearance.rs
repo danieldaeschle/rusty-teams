@@ -9,7 +9,7 @@ use crate::appearance::{AppIcon, FontChoice, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette, Shade};
 use crate::views::settings_rows::{
-    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled,
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
 };
 use app_base::ui_locale::LocalePreference;
 
@@ -31,6 +31,7 @@ fn language_label(pref: LocalePreference) -> String {
 
 pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let current = active_appearance::current(cx);
+    let (bar_app, auto_collapse) = (app.clone(), app.read(cx).app_bar_auto_collapse);
     let locale_pref = active_locale::current_preference(cx);
     let mut preferences = vec![LocalePreference::Auto];
     preferences.extend(
@@ -177,6 +178,21 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             tr("settings.appearance.app_icon_detail"),
             icon_tiles,
         ))
+        .child(caption(tr("settings.caption.app_bar")))
+        .child(
+            toggle_row(
+                "settings-app-bar-auto-collapse",
+                tr("settings.appearance.app_bar_auto_collapse"),
+                tr("settings.appearance.app_bar_auto_collapse_detail"),
+                theme::text_muted(),
+                auto_collapse,
+            )
+            .on_click(move |_, _, cx| {
+                bar_app.update(cx, |state, cx| {
+                    state.set_app_bar_auto_collapse(!auto_collapse, cx)
+                })
+            }),
+        )
 }
 
 fn choice_group(

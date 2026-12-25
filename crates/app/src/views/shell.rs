@@ -24,6 +24,7 @@ use super::conversation::{ConversationView, any_unsent_message, hosted_conversat
 use super::dialog_overlay::render_task_dialog;
 use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
+use super::join_team_page::{JoinTeamList, JoinTeamPage};
 use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
@@ -317,6 +318,8 @@ pub struct AppShell {
     calendar: Entity<CalendarView>,
     quick_pane: Entity<QuickViewPane>,
     manage_team_page: Entity<ManageTeamPage>,
+    join_team_list: Entity<JoinTeamList>,
+    join_team_page: Entity<JoinTeamPage>,
     search_page: Entity<SearchPageView>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
@@ -386,6 +389,7 @@ fn shell_event(event: &AppEvent) -> bool {
         AppEvent::Status
             | AppEvent::Sidebar
             | AppEvent::Selection
+            | AppEvent::ShowConversation
             | AppEvent::Directory
             | AppEvent::TaskDialog
             | AppEvent::Forward
@@ -416,6 +420,11 @@ impl AppShell {
     }
 
     #[cfg(test)]
+    pub(crate) fn conversation(&self) -> &Entity<ConversationView> {
+        &self.conversation
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_update_status(&mut self, update: UpdateStatus, cx: &mut Context<Self>) {
         self.update = update;
         cx.notify();
@@ -440,21 +449,22 @@ impl AppShell {
         }
     }
 
-    fn leave_calendar_on_selection(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).tab() != SidebarTab::Calendar {
-            return;
+    fn leave_covering_page(&mut self, cx: &mut Context<Self>) {
+        if covers_conversation(self.sidebar.read(cx).tab()) {
+            self.show_selected_conversation(cx);
         }
-        self.show_selected_conversation(cx);
     }
 
     /// Leaves a page that covers the conversation, such as Calendar.
     fn show_selected_conversation(&mut self, cx: &mut Context<Self>) {
-        let selection = self.state.read(cx).selection.clone();
+        let state = self.state.read(cx);
+        let (selection, new_chat) = (state.selection.clone(), state.new_chat);
         let sidebar = self.sidebar.clone();
         cx.defer(move |cx| {
             sidebar.update(cx, |sidebar, cx| match selection {
                 Some(Selection::Channel(_)) => sidebar.show_channels(cx),
                 Some(Selection::Chat(_)) => sidebar.show_chats(cx),
+                None if new_chat => sidebar.show_chats(cx),
                 None => {}
             })
         });
@@ -504,6 +514,8 @@ impl AppShell {
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
         let quick_pane = cx.new(|cx| QuickViewPane::new(state.clone(), activity.clone(), cx));
         let manage_team_page = cx.new(|cx| ManageTeamPage::new(state.clone(), window, cx));
+        let join_team_list = cx.new(|cx| JoinTeamList::new(state.clone(), window, cx));
+        let join_team_page = cx.new(|cx| JoinTeamPage::new(state.clone(), window, cx));
         let search_page = cx.new(|cx| SearchPageView::new(state.clone(), cx));
         cx.subscribe_in(
             &search_page,
@@ -632,13 +644,12 @@ impl AppShell {
                 if matches!(event, AppEvent::Selection) {
                     this.drop_outdated_open_request(cx);
                     this.save_view_soon(cx);
-                    this.leave_calendar_on_selection(cx);
                     this.reopen_restored_thread(window, cx);
                     // After the thread of the last run is queued to reopen: one place, with it.
                     this.note_place_soon(cx);
                 }
-                if matches!(event, AppEvent::Jump) {
-                    this.leave_calendar_on_selection(cx);
+                if matches!(event, AppEvent::ShowConversation) {
+                    this.leave_covering_page(cx);
                 }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
@@ -743,6 +754,8 @@ impl AppShell {
             calendar,
             quick_pane,
             manage_team_page,
+            join_team_list,
+            join_team_page,
             search_page,
             calls_page,
             calendar_shown: false,
@@ -1443,15 +1456,7 @@ impl AppShell {
         };
         let message_id = message_id.to_owned();
         self.state.update(cx, |state, cx| {
-            if !message_id.is_empty() {
-                state.jump_to_message(selection, message_id, cx);
-            } else if state.selection.as_ref() == Some(&selection) {
-                // Conversation already open — still emit so the view scrolls/refreshes.
-                cx.emit(crate::app_state::AppEvent::Selection);
-                cx.notify();
-            } else {
-                state.select(selection, cx);
-            }
+            state.open_message(selection, message_id, cx)
         });
         true
     }
@@ -1713,6 +1718,7 @@ impl AppShell {
         let state = self.state.read(cx);
         let hides_conversation = state.quick_view.is_some()
             || state.manage_team.is_some()
+            || state.join_teams.is_some()
             || state.search_page.is_some();
         !hides_conversation && self.conversation.read(cx).picks_cloud_files(cx)
     }
@@ -1782,7 +1788,7 @@ impl AppShell {
                 if let ForwardDialogEvent::Sent { target, title } = event {
                     let target = target.clone();
                     let open = NoticeAction::new(&tr("common.open"), move |state, cx| {
-                        state.select(target.clone(), cx)
+                        state.show_conversation(target.clone(), cx)
                     });
                     this.state.update(cx, |state, cx| {
                         state.cancel_forward_selection(cx);
@@ -1877,6 +1883,7 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
+        join_team_open: bool,
         search_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
@@ -1904,8 +1911,13 @@ impl AppShell {
                     .flex_none()
                     .when(!collapsed, |group| group.child(self.rail.clone()))
                     .when(show_sidebar, |group| {
+                        let list = if join_team_open {
+                            AnyView::from(self.join_team_list.clone())
+                        } else {
+                            AnyView::from(self.sidebar.clone())
+                        };
                         group.child(
-                            self.sidebar.clone().cached(
+                            list.cached(
                                 StyleRefinement::default()
                                     .w(px(list_width))
                                     .h_full()
@@ -1922,6 +1934,11 @@ impl AppShell {
                     .into_any_element(),
                 _ if calls_open => self
                     .calls_page
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .into_any_element(),
+                _ if join_team_open => self
+                    .join_team_page
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
@@ -2030,11 +2047,15 @@ impl Render for AppShell {
         let quick_view_open = chats_tab && self.state.read(cx).quick_view.is_some();
         let manage_team_open =
             !calendar_tab && !calls_tab && self.state.read(cx).manage_team.is_some();
+        let join_team_open = self.sidebar.read(cx).tab() == SidebarTab::Channels
+            && !search_open
+            && self.state.read(cx).join_teams.is_some();
+        let team_page_open = manage_team_open || join_team_open;
         self.sync_shown(
             calendar_open,
             calls_open,
-            calendar_open || calls_open || quick_view_open || manage_team_open || search_open,
-            calendar_open || calls_open || manage_team_open || search_open || !quick_view_open,
+            calendar_open || calls_open || quick_view_open || team_page_open || search_open,
+            calendar_open || calls_open || team_page_open || search_open || !quick_view_open,
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
@@ -2377,6 +2398,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            join_team_open,
                             search_open,
                             window,
                             cx,

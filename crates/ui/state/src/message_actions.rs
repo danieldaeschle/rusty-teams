@@ -227,11 +227,14 @@ impl AppState {
         };
         let chat_id = chat_id.to_owned();
         let requested_id = chat_id.clone();
-        let receiver = runtime::spawn(async move { engine.chat_pins(&requested_id).await });
+        let receiver = runtime::spawn(async move { engine.pinbar(&requested_id).await });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(pins)) = receiver.await {
-                this.update(cx, |state, cx| state.store_pins(&chat_id, pins, cx))
-                    .ok();
+            if let Ok(Ok(bar)) = receiver.await {
+                this.update(cx, |state, cx| {
+                    state.chat_tabs.insert(chat_id.clone(), bar.tabs);
+                    state.store_pins(&chat_id, bar.messages, cx)
+                })
+                .ok();
             }
         })
         .detach();

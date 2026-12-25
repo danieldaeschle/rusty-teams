@@ -14,6 +14,7 @@ use teams_core::substrate_search::{
 };
 
 use super::search_page_filters::{Filters, Kind, Place};
+use super::search_page_images::{CARD_GAP, FoundPicture, found_pictures, picture_card};
 use super::switcher::{
     Candidate, MessageResult, SwitcherEvent, candidate_avatar, candidates_from, message_results,
     stored_candidate,
@@ -28,6 +29,7 @@ use super::switcher_server::{
     PersonResult, file_results, in_server_order, merge_messages, my_user_id,
     personal_person_results, server_message_results, server_person_results,
 };
+use crate::active_locale::ActiveLocale;
 use crate::app_state::{AppState, Selection};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
@@ -79,7 +81,7 @@ pub struct SearchPageView {
     session: SearchSession,
     generation: u64,
     scroll: ScrollHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<SwitcherEvent> for SearchPageView {}
@@ -93,12 +95,13 @@ fn scope_of(tab: SearchTab) -> QueryScope {
         SearchTab::Channels => QueryScope::Channels,
         SearchTab::GroupChats => QueryScope::Chats,
         SearchTab::Meetings => QueryScope::Meetings,
+        SearchTab::Images => QueryScope::Images,
     }
 }
 
 fn more_label(tab: SearchTab) -> Option<String> {
     Some(tr(match tab {
-        SearchTab::All => return None,
+        SearchTab::All | SearchTab::Images => return None,
         SearchTab::Messages => "search_page.more_messages",
         SearchTab::Files => "search_page.more_files",
         SearchTab::People => "search_page.more_people",
@@ -110,7 +113,10 @@ fn more_label(tab: SearchTab) -> Option<String> {
 
 impl SearchPageView {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&app, |this, _, cx| this.follow_page(cx));
+        let subscriptions = [
+            cx.observe(&app, |this, _, cx| this.follow_page(cx)),
+            cx.observe_global::<ActiveLocale>(Self::translate_rows),
+        ];
         let people_index = PeopleIndex::from_state(app.read(cx));
         SearchPageView {
             app,
@@ -130,7 +136,7 @@ impl SearchPageView {
             session: SearchSession::new(),
             generation: 0,
             scroll: ScrollHandle::new(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -219,11 +225,18 @@ impl SearchPageView {
         self.scroll.set_offset(Default::default());
         self.status = Status::Ready;
         cx.notify();
+        if self.search_known(cx) {
+            self.ask_teams(cx);
+        }
+    }
+
+    /// Finds what this computer has. False when there is nothing to search for.
+    fn search_known(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(page) = self.page.clone() else {
-            return;
+            return false;
         };
         if page.query.is_empty() && !self.filters_in_use().is_active() {
-            return;
+            return false;
         }
         if !page.query.is_empty() {
             self.local = self
@@ -231,7 +244,18 @@ impl SearchPageView {
                 .search(&page.query, &self.candidates, usize::MAX);
         }
         self.search_cache(page.query, cx);
-        self.ask_teams(cx);
+        true
+    }
+
+    /// The found rows store dates and titles. The answer of Teams and the scroll position stay.
+    fn translate_rows(&mut self, cx: &mut Context<Self>) {
+        if self.page.is_none() {
+            return;
+        }
+        self.read_conversations(cx);
+        self.add_stored_conversations(cx);
+        self.search_known(cx);
+        cx.notify();
     }
 
     fn search_cache(&mut self, query: String, cx: &mut Context<Self>) {
@@ -270,6 +294,10 @@ impl SearchPageView {
         };
         if self.app.read(cx).mode.demo {
             self.server.files = crate::demo::found_files(&page.query);
+            if page.tab == SearchTab::Images {
+                self.server.messages = crate::demo::found_picture_messages(&page.query);
+                self.load_pictures(cx);
+            }
         }
         let Some(engine) = self.app.read(cx).engine.clone() else {
             self.ask_personal(page.query, cx);
@@ -374,7 +402,7 @@ impl SearchPageView {
     /// Cached rows that are still hidden, or a next page of Teams.
     fn has_more(&self) -> bool {
         let cached = match self.tab() {
-            SearchTab::All | SearchTab::Files | SearchTab::Meetings => 0,
+            SearchTab::All | SearchTab::Files | SearchTab::Meetings | SearchTab::Images => 0,
             SearchTab::Messages => self.local_messages.len(),
             tab => {
                 let wanted = self.local.iter();
@@ -412,7 +440,7 @@ impl SearchPageView {
         };
         self.status = Status::Ready;
         self.more_available = match self.tab() {
-            SearchTab::All => false,
+            SearchTab::All | SearchTab::Images => false,
             SearchTab::Messages => answer.messages.more_available,
             SearchTab::Files => answer.files.more_available,
             SearchTab::People => answer.people.more_available,
@@ -428,6 +456,7 @@ impl SearchPageView {
         self.server.events.extend(answer.events.items);
         self.add_stored_conversations(cx);
         self.load_photos(cx);
+        self.load_pictures(cx);
     }
 
     /// Teams also finds what is in none of the lists on the left, such as a hidden chat.
@@ -463,9 +492,37 @@ impl SearchPageView {
         cx.defer(move |cx| app.update(cx, |state, cx| state.request_avatars(user_ids, cx)));
     }
 
+    fn pictures(&self) -> Vec<FoundPicture> {
+        if self.tab() != SearchTab::Images {
+            return Vec::new();
+        }
+        found_pictures(
+            &self.server.messages,
+            &self.server.files,
+            &self.conversations,
+        )
+    }
+
+    fn load_pictures(&self, cx: &mut Context<Self>) {
+        let pictures = self.pictures();
+        if pictures.is_empty() {
+            return;
+        }
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| {
+                let people = pictures.iter();
+                let people = people.filter_map(|picture| picture.author_id.clone());
+                state.request_avatars(people.collect(), cx);
+                let images = pictures.into_iter().map(|picture| picture.image);
+                state.request_images(images.collect(), cx);
+            })
+        });
+    }
+
     fn rows(&self, tab: SearchTab, cx: &App) -> Vec<Row> {
         match tab {
-            SearchTab::All => Vec::new(),
+            SearchTab::All | SearchTab::Images => Vec::new(),
             SearchTab::Messages => self.messages().into_iter().map(Row::Message).collect(),
             SearchTab::Files => {
                 let files = file_results(&self.server.files);
@@ -896,7 +953,8 @@ impl SearchPageView {
     fn list(&self, cx: &Context<Self>) -> Div {
         let sections = self.sections(cx);
         let in_all = self.tab() == SearchTab::All;
-        let is_empty = sections.iter().all(|(_, rows, _)| rows.is_empty());
+        let pictures = self.pictures();
+        let is_empty = pictures.is_empty() && sections.iter().all(|(_, rows, _)| rows.is_empty());
         let mut list = v_flex()
             .w_full()
             .max_w(px(LIST_WIDTH))
@@ -920,6 +978,20 @@ impl SearchPageView {
                     cx,
                 ));
             }
+        }
+        if !pictures.is_empty() {
+            let cards = pictures.iter().enumerate();
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(CARD_GAP))
+                    .p(px(12.))
+                    .children(
+                        cards.map(|(index, found)| picture_card(found, index, &self.app, cx)),
+                    ),
+            );
         }
         if self.has_more()
             && self.status != Status::Loading
@@ -1191,6 +1263,40 @@ mod tests {
             assert_eq!(view.status, Status::Failed);
         });
         assert_eq!(shown(cx, SearchTab::Messages).len(), 3, "nothing is lost");
+    }
+
+    #[gpui_kit::test]
+    fn found_messages_follow_the_language(cx: &mut TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+
+        let _guard = crate::i18n::locale_test_lock();
+        let (app, view) = open_page(cx);
+        let old = MessageRecord {
+            created_at: chrono::Utc::now() - chrono::Duration::days(1),
+            ..message("0", "Ann")
+        };
+        app.update(cx, |state, cx| {
+            state.store.upsert_messages(&[old]).unwrap();
+            state.open_search_page("budget", SearchTab::Messages, cx)
+        });
+        cx.run_until_parked();
+        let mut dates_in = |language| {
+            cx.update(|cx| {
+                let store = app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                let messages = view.local_messages.iter();
+                messages
+                    .map(|message| message.date.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let german = dates_in("de");
+        assert_eq!(german.len(), 3);
+        // Yesterday shows as "Mi" or "Wed".
+        assert_ne!(german, dates_in("en"));
     }
 
     #[gpui_kit::test]

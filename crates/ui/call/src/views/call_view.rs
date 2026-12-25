@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_control_fold::{
     Foldable, FoldedControls, TITLE_RESERVE, fixed_controls_width, folded_for_width, in_more_menu,
     leave_width,
@@ -47,6 +48,7 @@ use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
+use crate::call::device_name::device_name;
 use crate::call::side_panel::{
     dragged_side_panel_width, side_panel_resizable, side_panel_width, side_panels_inline,
 };
@@ -80,8 +82,11 @@ const AVATAR_NAME_GAP: f32 = 12.;
 /// GPUI's default line height of 1.618.
 const NAME_LINE: f32 = 23.;
 const CAPTION_LINE: f32 = 22.;
+/// A longer title leaves the buttons their place in the same line.
+const SHARING_TITLE_MAX_WIDTH: f32 = 800.;
+pub const SHARING_BANNER_TAG: &str = "shell/islands/main/call-banners/sharing";
+pub const SHARING_STOP_TAG: &str = "shell/islands/main/call-banners/sharing/stop";
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
-pub(super) const BANNER_HEIGHT: f32 = 40.;
 /// A header menu keeps at least this much height for its rows in a very short window.
 const HEADER_MENU_FLOOR_HEIGHT: f32 = 200.;
 /// Space a header menu leaves free: the call header above it and a margin below.
@@ -97,6 +102,7 @@ const HEADER_GAP: f32 = 12.;
 const RETURN_MAIN_CHAR_WIDTH: f32 = 8.;
 /// The button's padding and border around its label.
 const RETURN_MAIN_PADDING: f32 = 24.;
+const FOCUS_RING_ROOM: f32 = 4.;
 const LEAVE_RADIUS: f32 = 6.;
 const CHAT_HEADER_HEIGHT: f32 = 48.;
 const REACTION_RISE: f32 = 24.;
@@ -967,60 +973,68 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
     let sound_app = app.clone();
     let app = app.clone();
     Some(
-        h_flex()
-            .id("call-sharing-banner")
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::accent())
-            .text_color(theme::on_accent())
-            .text_size(theme::text_label())
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(icon(IconName::ScreenShare, 16., theme::on_accent()))
-            .child(tr_args(
-                "calls.chrome.sharing_label",
-                &HashMap::from([("label".to_owned(), label.to_string())]),
-            ))
+        call_banner("call-sharing-banner", theme::accent(), theme::on_accent())
+            .debug_selector(|| SHARING_BANNER_TAG.into())
             .child(
-                div()
-                    .id("call-sharing-sound")
-                    .h(px(26.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(theme::on_accent().opacity(0.2))
-                    .cursor_pointer()
-                    .hover(|button| button.opacity(0.9))
-                    .child(if sound {
-                        tr("calls.chrome.computer_sound_on")
-                    } else {
-                        tr("calls.chrome.computer_sound_off")
-                    })
-                    .on_click(move |_, _, cx| {
-                        sound_app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
-                    }),
+                h_flex()
+                    .min_w_0()
+                    .max_w(px(SHARING_TITLE_MAX_WIDTH))
+                    .gap(px(12.))
+                    .child(icon(IconName::ScreenShare, 16., theme::on_accent()))
+                    .child(div().min_w_0().truncate().child(tr_args(
+                        "calls.chrome.sharing_label",
+                        &HashMap::from([("label".to_owned(), label.to_string())]),
+                    ))),
             )
             .child(
-                div()
-                    .id("call-sharing-stop")
-                    .h(px(26.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(theme::on_accent())
-                    .text_color(theme::accent())
-                    .cursor_pointer()
-                    .hover(|button| button.opacity(0.9))
-                    .child(tr("calls.chrome.stop_sharing"))
-                    .on_click(move |_, _, cx| {
-                        app.update(cx, |state, cx| state.stop_call_share(cx))
-                    }),
+                banner_buttons()
+                    .child(
+                        div()
+                            .id("call-sharing-sound")
+                            .max_w_full()
+                            .min_h(px(26.))
+                            .py(px(2.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(theme::on_accent().opacity(0.2))
+                            .cursor_pointer()
+                            .hover(|button| button.opacity(0.9))
+                            .child(div().min_w_0().text_center().child(if sound {
+                                tr("calls.chrome.computer_sound_on")
+                            } else {
+                                tr("calls.chrome.computer_sound_off")
+                            }))
+                            .on_click(move |_, _, cx| {
+                                sound_app
+                                    .update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("call-sharing-stop")
+                            .debug_selector(|| SHARING_STOP_TAG.into())
+                            .max_w_full()
+                            .h(px(26.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(theme::on_accent())
+                            .text_color(theme::accent())
+                            .cursor_pointer()
+                            .hover(|button| button.opacity(0.9))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(tr("calls.chrome.stop_sharing")),
+                            )
+                            .on_click(move |_, _, cx| {
+                                app.update(cx, |state, cx| state.stop_call_share(cx))
+                            }),
+                    ),
             )
             .into_any_element(),
     )
@@ -1233,7 +1247,7 @@ pub(super) fn device_items(
         .map(|entry| {
             let pick = pick.clone();
             let choice = entry.choice.clone();
-            PopupMenuItem::new(entry.label)
+            PopupMenuItem::new(device_name(&entry))
                 .checked(&entry.choice == selected)
                 .on_click(move |_, _, cx| pick(choice.clone(), cx))
         })
@@ -1557,6 +1571,18 @@ fn folded_controls(
     }
 }
 
+/// For controls that can't fold any further. Badges, which stick out of the row, are folded by
+/// then, and the added room keeps focus rings whole.
+fn cut_where_the_room_ends(controls: Div) -> Div {
+    controls
+        .flex_shrink(1.)
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .px(px(FOCUS_RING_ROOM))
+        .mx(px(-FOCUS_RING_ROOM))
+}
+
 pub fn render_call_view(
     app: &Entity<AppState>,
     state: &AppState,
@@ -1604,10 +1630,10 @@ pub fn render_call_view(
         .children(recording_chip(model))
         .children(lock_chip(model))
         .children(room_chip(model));
+    // Never narrower than Leave: first the title gives up its room, then the controls are cut.
     let end_group = h_flex()
         .flex_1()
         .flex_basis(px(0.))
-        .min_w_0()
         .justify_end()
         .gap(px(GROUP_GAP))
         .items_center()
@@ -1674,8 +1700,12 @@ pub fn render_call_view(
         .items_center()
         .child(devices)
         .child(group_divider())
-        .when(shows_reactions || shows_chat || shows_people, |row| {
-            row.child(panels_and_reactions).child(group_divider())
+        .map(|row| {
+            if shows_reactions || shows_chat || shows_people {
+                row.child(panels_and_reactions).child(group_divider())
+            } else {
+                cut_where_the_room_ends(row)
+            }
         })
         .child(stage_and_more);
     let header = header.child(title_group).child(controls).child(end_group);
@@ -1694,18 +1724,14 @@ pub fn render_call_view(
             model.camera_on && state.call_backgrounds.selection_missing(),
             |banners| {
                 banners.child(
-                    h_flex()
-                        .id("call-background-banner")
-                        .w_full()
-                        .h(px(BANNER_HEIGHT))
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::surface_raised())
-                        .text_color(theme::text())
-                        .text_size(theme::text_label())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)),
+                    call_banner(
+                        "call-background-banner",
+                        theme::surface_raised(),
+                        theme::text(),
+                    )
+                    .child(banner_text(tr(
+                        calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE,
+                    ))),
                 )
             },
         )

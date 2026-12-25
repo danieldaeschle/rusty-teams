@@ -15,6 +15,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::ConversationView;
+use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection};
 use crate::channel_files::SharedContent;
 use crate::demo_recap;
@@ -37,7 +38,7 @@ pub(super) fn search_input(
     window: &mut Window,
     cx: &mut Context<ConversationView>,
 ) -> Entity<InputState> {
-    cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)))
+    localized_input(|| tr(SEARCH_PLACEHOLDER), window, cx)
 }
 
 /// What a meeting chat's cached recording events looked like when its occurrences were listed
@@ -441,16 +442,24 @@ impl ConversationView {
         .detach();
     }
 
-    pub(super) fn render_chat_tab_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_chat_tab_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.in_chat() {
             return None;
         }
         let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
-        let view = cx.weak_entity();
-        let select = Rc::new(move |pane, cx: &mut App| {
-            view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
-        });
-        Some(render_chat_bar(self.pane, with_recap, select))
+        let available = self.room_for_tabs(window, cx);
+        Some(render_chat_bar(
+            &self.channel_tabs,
+            self.pane,
+            with_recap,
+            available,
+            self.header_fit.record_tabs(),
+            &self.tab_bar_actions(cx),
+        ))
     }
 
     pub(super) fn render_recap(&self, cx: &mut Context<Self>) -> AnyElement {

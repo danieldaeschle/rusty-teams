@@ -176,6 +176,13 @@ impl AgentToast {
     }
 }
 
+/// A reply to a channel post goes to the thread of that post, so its card must keep showing it.
+#[derive(Debug, Clone, Default)]
+pub struct Answering {
+    /// Newer posts came meanwhile, on a card of their own or without one.
+    pub newer_posts: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastModel {
     pub id: u64,
@@ -193,6 +200,8 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
+    /// Set from opening the reply field of a channel post until it is closed.
+    pub answering: Option<Answering>,
     pub hovered: bool,
     pub time: String,
     pub queued: bool,
@@ -217,6 +226,21 @@ impl ToastModel {
         self.reply != ReplyState::Closed
     }
 
+    pub fn open_reply(&mut self, now: Instant) {
+        self.reply = ReplyState::Open;
+        self.timer.pause(now);
+        if matches!(self.kind, ChatKind::Channel { .. }) {
+            self.answering.get_or_insert_default();
+        }
+    }
+
+    pub fn close_reply(&mut self) {
+        self.reply = ReplyState::Closed;
+        self.reply_text.clear();
+        self.answering = None;
+        self.hovered = false;
+    }
+
     pub fn opacity(&self, now: Instant) -> f32 {
         self.fade.value(now)
     }
@@ -229,6 +253,7 @@ impl ToastModel {
         self.agent.is_none()
             && !self.status_change
             && !self.watched()
+            && self.answering.is_none()
             && !self.dismissed
             && !self.is_leaving()
     }
@@ -271,8 +296,18 @@ impl ToastStack {
         }
     }
 
+    pub fn note_newer_post(&mut self, conversation_id: &str) {
+        self.toasts
+            .iter_mut()
+            .filter(|toast| toast.conversation_id == conversation_id)
+            .filter_map(|toast| toast.answering.as_mut())
+            .for_each(|answering| answering.newer_posts = true);
+    }
+
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
-        if let Some(existing) = self.toasts.iter_mut().find(|toast| {
+        self.note_newer_post(&incoming.conversation_id);
+        // The newest card: an older one of the same channel may have been kept for a reply.
+        if let Some(existing) = self.toasts.iter_mut().rfind(|toast| {
             toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
         }) {
             let became_mention = incoming.mentions_me && !existing.mentions_me;
@@ -315,6 +350,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, incoming.mentions_me),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -357,6 +393,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, true),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -396,6 +433,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -437,6 +475,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -821,6 +860,46 @@ mod tests {
         let id = stack.push(&incoming("a", false), now).id;
         stack.get_mut(id).unwrap().reply = ReplyState::Open;
         assert!(stack.expired(now + Duration::from_secs(60)).is_empty());
+    }
+
+    fn channel_post(message_id: &str) -> Incoming {
+        Incoming {
+            message_id: message_id.into(),
+            kind: ChatKind::Channel {
+                team: "Team".into(),
+                channel: "General".into(),
+            },
+            ..incoming("channel", false)
+        }
+    }
+
+    #[test]
+    fn a_new_channel_post_does_not_replace_the_one_being_answered() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let answered = stack.push(&channel_post("first"), now).id;
+        stack.get_mut(answered).unwrap().open_reply(now);
+        let newer = stack.push(&channel_post("second"), now);
+        assert!(!newer.bundled);
+        assert_eq!(stack.push(&channel_post("third"), now).id, newer.id);
+        let toast = stack.get(answered).unwrap();
+        assert_eq!((toast.message_id.as_str(), toast.count), ("first", 1));
+
+        stack.get_mut(answered).unwrap().close_reply();
+        assert_eq!(stack.push(&channel_post("fourth"), now).id, newer.id);
+        assert_eq!(stack.get(newer.id).unwrap().message_id, "fourth");
+    }
+
+    #[test]
+    fn a_chat_being_answered_still_shows_its_newest_message() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let id = stack.push(&incoming("a", false), now).id;
+        stack.get_mut(id).unwrap().open_reply(now);
+        let mut newer = incoming("a", false);
+        newer.message_id = "newer".into();
+        assert!(stack.push(&newer, now).bundled);
+        assert_eq!(stack.get(id).unwrap().message_id, "newer");
     }
 
     #[test]

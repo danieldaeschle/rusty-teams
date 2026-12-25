@@ -48,6 +48,8 @@ mod copilot_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
+pub use header::BACK_TO_CHANNEL_TAG;
+#[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
@@ -94,6 +96,7 @@ use super::text_viewer::open_text_viewer;
 use super::thread_post::render_thread_post;
 use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
+use crate::active_locale::ActiveLocale;
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
 use crate::card_state::CardScope;
@@ -340,9 +343,10 @@ pub struct ConversationView {
     composer: Entity<Composer>,
     subject: Entity<InputState>,
     new_post_open: bool,
-    reply_composer: Option<Entity<Composer>>,
-    reply_root: Option<String>,
-    reply_drafts: HashMap<String, Outgoing>,
+    reply_editor: Option<(feed::PostKey, feed::ReplyEditor)>,
+    kept_replies: HashMap<feed::PostKey, feed::ReplyEditor>,
+    /// The post whose reply was open when the user left, for each conversation.
+    left_replies: HashMap<String, String>,
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
@@ -379,6 +383,9 @@ pub struct ConversationView {
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
+    header_title_width: Cell<f32>,
+    /// How wide the buttons of each conversation's header were drawn.
+    header_buttons_width: RefCell<HashMap<String, Rc<Cell<f32>>>>,
     header_fit: header_fit::HeaderFit,
     /// The header offers "Back to meeting" instead of Join.
     header_in_meeting: Cell<bool>,
@@ -1006,6 +1013,7 @@ impl ConversationView {
             cx.subscribe_in(&subject, window, Self::on_subject_event),
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
+            cx.observe_global_in::<ActiveLocale>(window, Self::on_language_changed),
             cx.on_app_quit(|this, cx| {
                 if !this.covered || this.composer.read(cx).has_unsaved_draft() {
                     this.composer
@@ -1067,9 +1075,9 @@ impl ConversationView {
             composer,
             subject,
             new_post_open: false,
-            reply_composer: None,
-            reply_root: None,
-            reply_drafts: HashMap::new(),
+            reply_editor: None,
+            kept_replies: HashMap::new(),
+            left_replies: HashMap::new(),
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
@@ -1104,6 +1112,8 @@ impl ConversationView {
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
+            header_title_width: Cell::default(),
+            header_buttons_width: RefCell::default(),
             header_fit: header_fit::HeaderFit::default(),
             header_in_meeting: Cell::default(),
             header_has_copilot: Cell::default(),
@@ -1156,11 +1166,21 @@ impl ConversationView {
             clip_task: None,
             _subscriptions: subscriptions,
         };
-        if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
+        // The main window comes back from the tray with the chat that was being started.
+        if pinned.is_none() && view.app.read(cx).new_chat {
+            view.enter_draft(window, cx);
+        } else if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
             view.open(selection, window, cx);
         }
         unsent::remember_conversation(cx.weak_entity(), cx);
         view
+    }
+
+    /// The people of the new chat that the view shows.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drafted_people(&self, cx: &App) -> Option<Vec<String>> {
+        let chips = self.draft_active.then(|| self.draft.read(cx).chips())?;
+        Some(chips.iter().map(|pick| pick.name.clone()).collect())
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -1322,6 +1342,7 @@ impl ConversationView {
             // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
             AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
             AppEvent::TaskDialog
+            | AppEvent::ShowConversation
             | AppEvent::LocalPreviews
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }
@@ -1386,15 +1407,37 @@ impl ConversationView {
                     if !self.has_draft_pending() {
                         self.on_draft_changed(window, cx);
                     }
-                } else if let Some(current) = self.current.as_mut() {
-                    let title = selection_title(&self.app.read(cx).sidebar, &current.selection);
-                    if current.title != title {
-                        current.title = title;
-                        cx.notify();
-                    }
+                } else {
+                    self.refresh_title(cx);
                 }
             }
         }
+    }
+
+    fn refresh_title(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let title = selection_title(&self.app.read(cx).sidebar, &current.selection);
+        if current.title != title {
+            current.title = title;
+            cx.notify();
+        }
+    }
+
+    /// Day lines, receipts and names are stored in the rows. The scroll position stays.
+    fn on_language_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let subject = self.composer.read(cx).subject_placeholder();
+        self.subject
+            .update(cx, |input, cx| input.set_placeholder(subject, window, cx));
+        self.refresh_title(cx);
+        if let Some(conversation_id) = self.pin_conversation_id() {
+            self.update_pin_previews(&conversation_id, cx);
+        }
+        for row in &mut self.pending {
+            row.author = tr("common.you");
+        }
+        self.refresh_rows(cx);
     }
 
     fn on_composer_event(
@@ -1906,6 +1949,7 @@ impl ConversationView {
             reply: Some(action(|this, key, window, cx| {
                 this.begin_reply(key, window, cx)
             })),
+            open_thread: None,
             forward: Some(action(|this, key, _, cx| this.forward_message(key, cx))),
             forward_multiple: in_chat
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
@@ -2133,7 +2177,10 @@ impl Render for ConversationView {
             app: self.app.clone(),
             highlight: self.highlight.clone(),
             drafting,
-            reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
+            reply_editor: self
+                .reply_root()
+                .cloned()
+                .zip(self.reply_composer().cloned()),
             timeline: self.timeline_bounds.clone(),
             post_message_bounds: self.post_message_bounds.clone(),
             agent_runs: self.agent_runs.clone(),
@@ -2302,9 +2349,10 @@ impl Render for ConversationView {
             // The meeting panel has its own header and stays on the meeting's post.
             Some(_) if self.pinned_thread.is_some() => root,
             Some(current) => {
+                self.note_header(window, cx);
                 let tab_bar = self
                     .render_tab_bar(window, cx)
-                    .or_else(|| self.render_chat_tab_bar(cx));
+                    .or_else(|| self.render_chat_tab_bar(window, cx));
                 let (inline_tabs, tabs_row) = match tab_bar {
                     Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
@@ -2983,6 +3031,52 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_open_chat_follows_the_language_and_keeps_its_place(cx: &mut TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+
+        let _guard = crate::i18n::locale_test_lock();
+        let (view, ..) = long_cached_chat(cx);
+        view.update(cx, |view, cx| {
+            // A chat without a name shows a translated one.
+            view.app.update(cx, |state, _| state.sidebar.chats.clear());
+            view.scroller.update(cx, |scroller, cx| {
+                assert!(scroller.scroll_to_item(5, cx));
+            });
+        });
+        cx.run_until_parked();
+        let shown_in = |language| {
+            cx.update(|cx| {
+                let store = view.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                let rows = view.rows.borrow();
+                let last_day = rows
+                    .iter()
+                    .flat_map(|row| row.messages())
+                    .filter_map(|message| message.day_header.clone())
+                    .last();
+                let subject = view.subject.read(cx).presentation();
+                let texts = [
+                    last_day.unwrap(),
+                    subject.placeholder().to_string(),
+                    view.current.as_ref().unwrap().title.clone(),
+                ];
+                let top_row = rows[view.scroller.read(cx).top_item()].key().to_owned();
+                (texts, top_row)
+            })
+        };
+        let (english, english_top) = shown_in("en");
+        let (french, french_top) = shown_in("fr");
+        for (french, english) in french.iter().zip(&english) {
+            assert_ne!(french, english);
+        }
+        assert_eq!(french_top, english_top);
+        assert_eq!(shown_in("en"), (english, english_top));
+    }
+
+    #[gpui_kit::test]
     fn a_second_jump_to_a_message_is_not_ended_by_the_first(cx: &mut TestAppContext) {
         let (view, ..) = long_cached_chat(cx);
         let jump = |cx: &mut TestAppContext| {
@@ -3648,6 +3742,39 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_window_built_during_a_new_chat_shows_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let selection = crate::demo::first_selection();
+        let person = |id: &str, name: &str| store::MemberRecord {
+            user_id: Some(id.to_owned()),
+            display_name: name.to_owned(),
+        };
+        let people = vec![person("a", "Ada"), person("b", "Ben")];
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(selection.clone());
+                state.new_chat = true;
+                state.new_chat_start.people = people;
+                state
+            });
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap();
+            let view = view.read(cx);
+            assert!(view.conversation_id().is_none());
+            assert_eq!(view.drafted_people(cx).unwrap(), ["Ada", "Ben"]);
+        });
+    }
+
+    #[gpui_kit::test]
     fn escape_closes_the_draft_and_keeps_the_selection(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -4095,7 +4222,12 @@ mod tests {
                     assert!(view.composer.read(cx).is_editing());
                     view.open_reply_editor(other.clone(), None, window, cx);
                     assert!(!view.composer.read(cx).is_editing());
-                    assert_eq!(view.open_thread_root(), Some(other));
+                    assert_eq!(view.open_thread_root(), Some(other.clone()));
+
+                    view.back_to_threads(cx);
+                    view.begin_edit(&own, window, cx);
+                    view.open_thread(other, window, cx);
+                    assert!(!view.composer.read(cx).is_editing(), "from the button");
                 });
             })
             .unwrap();

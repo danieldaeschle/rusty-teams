@@ -16,6 +16,7 @@ mod event_change;
 mod merge;
 mod other_calendars;
 mod reminders;
+mod repeat;
 mod schedule;
 
 pub use all_day::all_day_date;
@@ -27,8 +28,9 @@ pub use other_calendars::{
     parse_mailbox_calendars,
 };
 pub use reminders::{Reminder, parse_reminders};
+pub use repeat::{MonthDay, Repeat, week_of_month};
 pub use schedule::{
-    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, event_update_body,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Reply, event_update_body, graph_zone,
     new_event_body, new_event_body_with_join, parse_created_event, reusable_event_text,
     split_event_body,
 };

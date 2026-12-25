@@ -479,11 +479,11 @@ impl AppState {
 
     /// Teams turns adding people to a 1:1 into a new group chat draft with everyone.
     pub fn start_group_chat_with(&mut self, people: Vec<MemberRecord>, cx: &mut Context<Self>) {
-        self.new_chat_start = NewChatStart {
+        let start = NewChatStart {
             people,
             ..NewChatStart::default()
         };
-        self.start_new_chat(cx);
+        self.show_new_chat(start, cx);
     }
 
     /// A Teams "chat with" link: the chat with that person, or a new one with everybody, with the
@@ -519,14 +519,14 @@ impl AppState {
             return false;
         };
         let link = link.to_owned();
-        let before = (self.selection.clone(), self.new_chat);
+        let before = self.place();
         let lookup =
             app_base::runtime::spawn(crate::app_state::people_of_addresses(engine, addresses));
         cx.spawn(async move |this, cx| {
             let people = lookup.await.ok().flatten();
             this.update(cx, |state, cx| {
                 // The user went somewhere else meanwhile.
-                if (state.selection.clone(), state.new_chat) != before {
+                if state.place() != before {
                     return;
                 }
                 match people {
@@ -552,9 +552,13 @@ impl AppState {
                 existing_one_on_one(&self.sidebar.chats, self.directory.me.as_ref(), user_id)
         {
             let chat = Selection::Chat(chat.id.clone());
-            self.select(chat, cx);
+            self.show_conversation(chat, cx);
             return;
         }
+        self.show_new_chat(start, cx);
+    }
+
+    fn show_new_chat(&mut self, start: NewChatStart, cx: &mut Context<Self>) {
         self.new_chat_start = start;
         self.start_new_chat(cx);
     }

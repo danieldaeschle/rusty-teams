@@ -10,6 +10,10 @@ pub enum MentionTarget {
     User {
         user_id: String,
     },
+    /// Shared contact info: it names a person without notifying them.
+    Contact {
+        user_id: String,
+    },
     Channel {
         channel_id: String,
     },
@@ -40,7 +44,7 @@ pub struct OutgoingMention {
 impl OutgoingMention {
     pub fn to_json(&self) -> Value {
         let mentioned = match &self.target {
-            MentionTarget::User { user_id } => json!({
+            MentionTarget::User { user_id } | MentionTarget::Contact { user_id } => json!({
                 "user": {"id": user_id, "displayName": self.text, "userIdentityType": "aadUser"}
             }),
             MentionTarget::Channel { channel_id } => json!({

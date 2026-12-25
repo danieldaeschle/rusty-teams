@@ -907,12 +907,18 @@ impl<R: Remote> SyncEngine<R> {
 
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {
         let (teams, listed) = match self.remote.joined_teams().await {
-            Ok(teams) => (teams, None),
+            Ok(mut teams) => {
+                let left = self.left_team_ids();
+                teams.retain(|team| !left.contains_key(&team.id));
+                (teams, None)
+            }
             Err(error) if is_forbidden(&error) => {
                 let Some(source) = &self.folder_source else {
                     return Err(error);
                 };
-                let listed = source.team_listing().await?;
+                let mut listed = source.team_listing().await?;
+                let left = self.left_team_ids();
+                listed.retain(|team| !left.contains_key(&team.id));
                 let teams = listed
                     .iter()
                     .map(|team| graph::Team {

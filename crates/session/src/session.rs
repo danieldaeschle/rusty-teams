@@ -33,6 +33,9 @@ pub(crate) static FETCH_SCRIPT: LazyLock<String> = LazyLock::new(|| {
 pub(crate) const NOT_GRANTED_PREFIX: &str = "the app is not granted";
 const MAX_DOWNLOAD_BYTES: u64 = 60 * 1024 * 1024;
 const DEFAULT_CONCURRENCY: usize = 6;
+/// How long a call waits for the app tab to finish loading. The network decides that, not the browser.
+const LOADING_DOCUMENT_LIMIT: Duration = Duration::from_secs(10);
+const LOADING_DOCUMENT_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -121,6 +124,9 @@ pub struct Session {
     pub(crate) transport: Arc<dyn Transport>,
     pub(crate) config: SessionConfig,
     tabs: Arc<HashMap<App, Mutex<Option<TabControl>>>>,
+    /// Held by a write until it left, also while it waits for the tab to load: a later one must
+    /// not overtake it.
+    writes: Arc<Mutex<()>>,
     /// How many batches currently retry a 401 and need a forced token refresh.
     force_refresh: Arc<AtomicUsize>,
     /// Scope -> end of the cooldown after a token wait that found nothing.
@@ -162,6 +168,7 @@ impl Session {
             tenant: None,
             transport,
             tabs: Self::page_connections(&config),
+            writes: Arc::default(),
             config,
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
@@ -205,6 +212,7 @@ impl Session {
     pub fn with_independent_page_queue(&self) -> Session {
         Session {
             tabs: Self::page_connections(&self.config),
+            writes: Arc::default(),
             ..self.clone()
         }
     }
@@ -830,7 +838,48 @@ impl Session {
             .await
     }
 
+    /// A browser that just started lists the tab under its Teams URL while the tab still holds
+    /// `about:blank`, which has no storage access. The script fails there before it sends
+    /// anything, so a write is safe to run again too.
     pub(crate) async fn evaluate_in_allowing_with_reason(
+        &self,
+        app: App,
+        expression: &str,
+        extra: Duration,
+        has_write: bool,
+        reason: CallReason,
+    ) -> Result<Option<Value>> {
+        let deadline = Instant::now() + LOADING_DOCUMENT_LIMIT;
+        let _turn = if has_write {
+            Some(self.writes.lock().await)
+        } else {
+            None
+        };
+        loop {
+            let outcome = self
+                .evaluate_once(app, expression, extra, has_write, reason)
+                .await;
+            match outcome {
+                Err(error) if error.is_loading_document_denial() && Instant::now() < deadline => {
+                    if self.shows_error_page(app, reason).await {
+                        return Err(error);
+                    }
+                    sleep(LOADING_DOCUMENT_POLL).await;
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    /// The browser's own page for a failed load refuses storage too, until something reloads the tab.
+    async fn shows_error_page(&self, app: App, reason: CallReason) -> bool {
+        let url = self
+            .evaluate_once(app, "document.URL", Duration::ZERO, false, reason)
+            .await;
+        matches!(url, Ok(Some(Value::String(url))) if url.starts_with("chrome-error:"))
+    }
+
+    async fn evaluate_once(
         &self,
         app: App,
         expression: &str,
@@ -867,11 +916,12 @@ impl Session {
                 reason,
             )
             .await;
-        if outcome.is_err() {
+        if let Err(error) = &outcome {
+            let still_loading = error.is_loading_document_denial();
             *slot = None;
             // A write that already left must not run twice. A read can reopen: after sleep the
             // old tab connection is dead, and the reopen wakes the browser on the park page.
-            if !has_write {
+            if !has_write && !still_loading {
                 // A revoke during the first read must stay LoginRequired, not retry on a new tab.
                 self.ensure_live()?;
                 match self.transport.open(app, false).await {

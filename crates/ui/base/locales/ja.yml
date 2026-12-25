@@ -362,6 +362,7 @@ settings:
     status_icons_teams: "Teams (丸いチェックと目)"
     status_icons_ticks: "チェック マーク"
     message_actions: 右クリックでメッセージ アクションを表示する
+    meeting_section: "会議チャットを専用のセクションに表示する"
     muted_section: ミュートした項目を専用のセクションに表示する
     enter_to: "メッセージの入力中に Enter キーを押すと"
     markdown: Markdown を使ってメッセージを書式設定する
@@ -771,6 +772,7 @@ calls:
     view: "表示"
   prejoin:
     camera_off: カメラはオフです
+    default_camera: "既定のカメラ"
     default_device: 既定のデバイス
     starting_camera: カメラを起動しています...
     camera_failed: "カメラを開始できませんでした: %{detail}"
@@ -793,7 +795,6 @@ calls:
     date: 日付
     start: 開始
     end: 終了
-    repeat: 繰り返し
     details: 詳細
     details_placeholder: 詳細を追加
     location: "場所"
@@ -827,14 +828,6 @@ calls:
     err_other_outlook_rsvp: "読み取り専用の Outlook 予定表では出欠を返信できません"
     err_cancelled: "リクエストはキャンセルされました。"
     partial_create: "会議のリンクは準備できましたが、%{calendars} への書き込みに失敗しました: %{url}"
-    repeat_never: "繰り返さない"
-    repeat_daily: "毎日"
-    repeat_weekdays: "平日"
-    repeat_weekly: "毎週"
-    repeat_monthly: "毎月"
-    repeat_yearly: "毎年"
-    repeat_until: "終了日"
-    repeat_no_end: "終了日なし"
     err_repeat_until: "定期的な会議は最初の会議より前に終了できません。"
     scheduler: "スケジューラ"
     back_to_form: "戻る"
@@ -845,6 +838,40 @@ calls:
     suggestion_previous: "前の候補"
     suggestion_next: "次の候補"
     show_as_unknown: "不明"
+    recurring: "定期的"
+    repeat_every: "繰り返す間隔"
+    unit_day: "日"
+    unit_week: "週"
+    unit_month: "か月"
+    unit_year: "年"
+    repeat_until: "終了日"
+    repeat_no_end: "終了日を選択"
+    week_first: "第1"
+    week_second: "第2"
+    week_third: "第3"
+    week_fourth: "第4"
+    week_last: "最終"
+    two_days: "%{first}と%{last}"
+    many_days: "%{days}, %{last}"
+    month_day: "%{month}%{day}日"
+    every_day: "毎日"
+    every_days: "%{count} 日ごと"
+    every_week: "毎週 %{days}"
+    every_weeks: "%{count} 週間ごとの %{days}"
+    every_month_date: "毎月 %{day} 日"
+    every_months_date: "%{count} か月ごとの %{day} 日"
+    every_month_weekday: "毎月%{week}%{weekday}"
+    every_months_weekday: "%{count} か月ごとの%{week}%{weekday}"
+    every_year_date: "毎年 %{date}"
+    every_year_weekday: "毎年 %{month}の%{week}%{weekday}"
+    on_day: "%{day} 日"
+    on_weekday: "%{week}%{weekday}"
+    on_date: "%{date}"
+    on_weekday_of: "%{month}の%{week}%{weekday}"
+    series_until: "%{pattern}の %{start} から %{end} に開催 (開始日: %{date}、終了日: %{until})"
+    series_no_end: "%{pattern}の %{start} から %{end} に開催 (開始日: %{date})"
+    series_all_day_until: "%{pattern}に開催 (開始日: %{date}、終了日: %{until})"
+    series_all_day_no_end: "%{pattern}に開催 (開始日: %{date})"
   model:
     respond: "出欠確認"
     size_small: "小"
@@ -1005,6 +1032,7 @@ calls:
     fit_frame: "フレームに合わせる"
     hide_for_me: "自分に対して非表示"
     hold: "保留"
+    lobby_view: "表示"
     lobby_many: "%{count} 人がロビーで待機しています"
     lobby_one: "1 人がロビーで待機しています"
     make_attendee: "出席者にする"
@@ -1324,14 +1352,14 @@ auth:
     syncing: 新しいメッセージを同期しています
     opening: "%{title} を開いています"
     cannot_reach: "Teams に接続できません。再試行しています"
-    personal_account_unsupported: 個人用 Microsoft アカウントにはまだ対応していません。職場または学校のアカウントでサインインしてください。アプリは 1 分ごとに再確認します。
+    personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
   banner:
     connecting: 接続しています...
     reconnecting: 再接続しています...
     offline: Teams への接続中に問題が発生しました。会話を続けるには再接続してください。
     sign_in: サインインが必要です。開いたブラウザー ウィンドウで Teams にサインインしてください。
     back_to_org: "%{name} に戻る"
-    personal_account_unsupported: 個人用 Microsoft アカウントにはまだ対応していません。職場または学校のアカウントでサインインしてください。アプリは 1 分ごとに再確認します。
+    personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
     last_synced: "最終同期: %{time}"
     sign_in_page: "サインイン ページ: %{host}"
@@ -1953,6 +1981,11 @@ fun_picker:
   search_emoji: 絵文字を検索
   search_gifs: GIF を検索
   search_stickers: ステッカーを検索
+  edit_sticker: "ステッカーを編集"
+  sticker_failed: "画像を読み込めませんでした"
+  caption: "キャプション"
+  caption_top: "上部のキャプション"
+  caption_bottom: "下部のキャプション"
   results: 結果
   no_emoji_found: 絵文字が見つかりません
   no_emoji_results: "「%{query}」の絵文字はありません"
@@ -2124,6 +2157,7 @@ state:
     title_missed: "不在着信"
     title_call_started: "通話が開始されました"
     title_call_ended: "通話が終了しました"
+    recap_call_with: "%{name} との通話"
     title_meeting_started: "会議が開始されました"
     title_meeting_ended: "会議が終了しました"
     title_recording_started: "レコーディングを開始しました"
@@ -2206,6 +2240,7 @@ state:
     delete: "チャネルを削除"
     add: "チャネルを追加"
     manage_team: "チームを管理"
+    leave_team: "チームを脱退"
     copy_failed: "リンクをコピーできませんでした: %{reason}"
     open_web_failed: "Web 版 Teams を開けませんでした: %{reason}"
     copied_to_clipboard: "クリップボードにコピーしました"
@@ -2233,6 +2268,8 @@ state:
     name_length: "チャネル名は 50 文字までです。"
     delete_failed: "%{name} チャネルを削除できませんでした。もう一度削除してみてください。"
     deleted: "%{name} を削除しました"
+    leave_failed: "チームを脱退できませんでした。"
+    leave_last_owner: "あなたはチーム %{team} の最後の所有者です。脱退するには、ほかに少なくとも 1 人の所有者が必要です。"
   filters:
     more: "その他のフィルター"
     fewer: "フィルターを減らす"
@@ -2391,6 +2428,9 @@ channel_dialog:
   delete_private: "%{channel} チャネルを削除してもよろしいですか? すべてのファイルと会話が削除されます。"
   delete_standard: "%{channel} チャネルを削除してもよろしいですか? すべての会話が削除されます。"
   delete_title: "チャネルを削除"
+  leave_title: "チーム %{team} から脱退してもよろしいですか?"
+  leave_no: "いいえ"
+  leave_yes: "はい"
   description: "説明"
   description_optional: "説明 (省略可能)"
   description_placeholder: "説明を入力して、ほかのユーザーが適切なチャネルを見つけやすくしましょう"

@@ -268,10 +268,19 @@ integrate() {
   # The user picked another app icon in Settings; the app keeps those icons up to date.
   [ -e "$data/rusty-teams/chosen-app-icon" ] && return 0
   icons="$data/icons/hicolor"
+  # Each icon is staged in its own destination directory and published with mv, like
+  # the desktop entry above: a direct cp writes the destination in place, so an
+  # interrupted launch would leave a truncated icon until the next run re-copies it.
+  # The per-pid temp name keeps concurrent AppRun instances from sharing a staging
+  # file; a kill -9 can still leave the hidden temp behind, as with the entry temps.
   (cd "$src_icons" && find . -type f) | while IFS= read -r rel; do
-    mkdir -p "$icons/$(dirname "$rel")" 2>/dev/null || continue
+    dir="$icons/$(dirname "$rel")"
+    mkdir -p "$dir" 2>/dev/null || continue
     if ! cmp -s "$src_icons/$rel" "$icons/$rel"; then
-      cp "$src_icons/$rel" "$icons/$rel" 2>/dev/null || true
+      tmp="$dir/.$(basename "$rel").tmp.$$"
+      if ! cp "$src_icons/$rel" "$tmp" 2>/dev/null || ! mv -f "$tmp" "$icons/$rel" 2>/dev/null; then
+        rm -f "$tmp"
+      fi
     fi
   done
 }

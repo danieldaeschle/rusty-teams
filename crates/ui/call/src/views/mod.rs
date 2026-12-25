@@ -1,3 +1,4 @@
+mod call_banner;
 pub mod call_control_fold;
 pub mod call_end_view;
 pub mod call_extras;

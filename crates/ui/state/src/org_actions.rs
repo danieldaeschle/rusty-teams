@@ -188,8 +188,11 @@ impl AppState {
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
-            self.reload_status_icons(cx);
+            self.reload_chat_settings(cx);
+            self.reload_spellcheck_settings(cx);
             self.save_orgs(&self.orgs);
+        } else {
+            self.times_left += 1;
         }
     }
 

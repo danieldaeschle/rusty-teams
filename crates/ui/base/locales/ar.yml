@@ -61,6 +61,8 @@ search_page:
   more_files: "الملفات الإضافية"
   more_group_chats: "المزيد من الدردشات الجماعية"
   more_meetings: "المزيد من الاجتماعات"
+  images: "الصور"
+  go_to_message: "الانتقال إلى الرسالة"
   more_messages: "الرسائل الإضافية"
   more_people: "مزيد من الأشخاص"
   no_results: "تعذر العثور على أي نتائج لـ '%{term}'"
@@ -150,6 +152,8 @@ settings:
     third_party: "إشعار الجهة الخارجية"
     third_party_detail: "تراخيص الشيفرة والخطوط والصور في هذا التطبيق"
   caption:
+    app_bar: "شريط التطبيقات"
+    quick_views: "عروض سريعة"
     system: النظام
     browser: المتصفح
     compose_box: "مربع الكتابة"
@@ -366,6 +370,8 @@ settings:
     app_icon_detail: استخدم لون تمييز هذا الحساب أو احتفظ بأيقونة Rusty Teams الأصلية.
     app_icon_auto: لون التمييز
     app_icon_original: الأصلية
+    app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
+    app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"
@@ -416,7 +422,11 @@ settings:
     status_icons_teams: "Teams (دائرة بعلامة صح وعين)"
     status_icons_ticks: "علامات صح"
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
+    meeting_section: "عرض محادثات الاجتماعات في قسم خاص بها"
     muted_section: عرض العناصر المكتومة في قسم خاص بها
+    quick_mentions: "الرسائل التي يذكرك فيها أحدهم"
+    quick_drafts: "الرسائل التي بدأتها ولم ترسلها"
+    quick_saved: "الرسائل التي حفظتها لوقت لاحق"
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
     markdown: "تنسيق الرسائل باستخدام Markdown"
     markdown_detail: "استخدم لغة mark-down لتحديد هيكل ومظهر الرسائل. سيصبح تنسيقك ساري المفعول بمجرد إرسال رسالتك. عند تفعيل هذا، لن تكون قائمة خيارات التنسيق مرئية."
@@ -845,6 +855,7 @@ calls:
     view: "عرض"
   prejoin:
     camera_off: كاميرتك معطلة
+    default_camera: "الكاميرا الافتراضية"
     default_device: الجهاز الافتراضي
     starting_camera: بدء الكاميرا...
     camera_failed: "تعذّر بدء الكاميرا: %{detail}"
@@ -871,7 +882,6 @@ calls:
     date: التاريخ
     start: البداية
     end: النهاية
-    repeat: تكرار
     details: التفاصيل
     details_placeholder: أضف تفاصيل
     location: "الموقع"
@@ -922,14 +932,6 @@ calls:
     partial_create: "رابط الاجتماع جاهز، لكن فشل كتابة التقويم لـ %{calendars}: %{url}"
     caldav_save_only: "تم حفظ الاجتماع، لكن تقويم CalDAV هذا لا يستطيع إرسال الدعوات: %{url}"
     invites_unsent: "تم حفظ الاجتماع، لكن لم يتم إرسال الدعوات: %{url}"
-    repeat_never: "لا يتكرر"
-    repeat_daily: "يومي"
-    repeat_weekdays: "أيام الأسبوع"
-    repeat_weekly: "أسبوعي"
-    repeat_monthly: "شهري"
-    repeat_yearly: "سنوي"
-    repeat_until: "ينتهي في"
-    repeat_no_end: "بلا نهاية"
     err_repeat_until: "يجب ألا ينتهي التكرار قبل الاجتماع الأول."
     scheduler: "المجدول"
     time_zone: "المنطقة الزمنية"
@@ -941,6 +943,40 @@ calls:
     suggestion_previous: "الاقتراح السابق"
     suggestion_next: "الاقتراح التالي"
     show_as_unknown: "غير معروف"
+    recurring: "متكرر"
+    repeat_every: "التكرار كل"
+    unit_day: "يوم"
+    unit_week: "أسبوع"
+    unit_month: "شهر"
+    unit_year: "سنة"
+    repeat_until: "حتى"
+    repeat_no_end: "اختيار تاريخ انتهاء"
+    week_first: "الأول"
+    week_second: "الثاني"
+    week_third: "الثالث"
+    week_fourth: "الرابع"
+    week_last: "الأخير"
+    two_days: "%{first} و%{last}"
+    many_days: "%{days} و%{last}"
+    month_day: "%{day} %{month}"
+    every_day: "كل يوم"
+    every_days: "مرة كل %{count} يوم"
+    every_week: "كل أسبوع يوم %{days}"
+    every_weeks: "مرة كل %{count} أسبوع، %{days}"
+    every_month_date: "في اليوم %{day} من كل شهر"
+    every_months_date: "في اليوم %{day}، مرة كل %{count} شهر"
+    every_month_weekday: "يوم %{weekday} %{week} من كل شهر"
+    every_months_weekday: "يوم %{weekday} %{week}، مرة كل %{count} شهر"
+    every_year_date: "كل سنة في %{date}"
+    every_year_weekday: "كل سنة يوم %{weekday} %{week} من %{month}"
+    on_day: "في اليوم %{day}"
+    on_weekday: "يوم %{weekday} %{week}"
+    on_date: "في %{date}"
+    on_weekday_of: "يوم %{weekday} %{week} من %{month}"
+    series_until: "يتكرر %{pattern} من %{start} إلى %{end} ابتداءً من %{date} حتى %{until}"
+    series_no_end: "يتكرر %{pattern} من %{start} إلى %{end} ابتداءً من %{date}"
+    series_all_day_until: "يتكرر %{pattern} ابتداءً من %{date} حتى %{until}"
+    series_all_day_no_end: "يتكرر %{pattern} ابتداءً من %{date}"
   model:
     respond: "رد"
     size_small: "صغير"
@@ -1111,6 +1147,7 @@ calls:
     fit_frame: "ملاءمة للإطار"
     hide_for_me: "إخفاء لديّ فقط"
     hold: "وضع في الانتظار"
+    lobby_view: "عرض"
     lobby_many: "عدد المنتظرين في ساحة الانتظار: %{count}"
     lobby_one: "شخص واحد ينتظر في ساحة الانتظار"
     make_attendee: "تحويل إلى حاضر"
@@ -1460,14 +1497,14 @@ auth:
     syncing: مزامنة الرسائل الجديدة
     opening: "جارٍ فتح %{title}"
     cannot_reach: "تعذر الوصول إلى Teams، جارٍ المحاولة مرة أخرى"
-    personal_account_unsupported: لا يتم دعم حسابات Microsoft الشخصية بعد. سجّل الدخول بحساب عمل أو مدرسة. يفحص التطبيق مرة أخرى كل دقيقة.
+    personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
   banner:
     connecting: جارٍ الاتصال...
     reconnecting: جارٍ إعادة الاتصال...
     offline: حدث خطأ أثناء الاتصال بـ Teams. أعد الاتصال لمواصلة المحادثة.
     sign_in: مطلوب تسجيل الدخول. سجّل الدخول إلى Teams في نافذة المتصفح التي فتحت.
     back_to_org: "العودة إلى %{name}"
-    personal_account_unsupported: لا يتم دعم حسابات Microsoft الشخصية بعد. سجّل الدخول بحساب عمل أو مدرسة. يفحص التطبيق مرة أخرى كل دقيقة.
+    personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
     live_unavailable: التحديثات الحية غير متاحة
     last_synced: "آخر مزامنة %{time}"
     sign_in_page: "صفحة تسجيل الدخول: %{host}"
@@ -1539,6 +1576,10 @@ sidebar:
   syncing: "مزامنة %{done} من %{total}"
   pinned: مثبّتة
   quick_views: عروض سريعة
+  show_quick_view: "إظهار"
+  quick_view_always: "الإظهار دائمًا"
+  quick_view_unread: "عند وجود غير مقروء"
+  quick_view_hide: "إخفاء"
   teams: الفرق
   proposal_from: "اقتراح من %{agent}"
   show_message_previews: إظهار معاينات الرسائل
@@ -1571,6 +1612,7 @@ sidebar:
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
   new_channel: قناة جديدة
+  join_team: "الانضمام إلى فريق"
   new_message: رسالة جديدة
   new_items: عناصر جديدة
   notifications: الإشعارات
@@ -2180,6 +2222,11 @@ fun_picker:
   search_emoji: بحث عن رمز تعبيري
   search_gifs: بحث عن GIFs
   search_stickers: بحث عن ملصقات
+  edit_sticker: "تحرير الملصق"
+  sticker_failed: "تعذّر تحميل الصورة"
+  caption: "التسمية التوضيحية"
+  caption_top: "النص العلوي"
+  caption_bottom: "النص السفلي"
   results: نتائج
   no_emoji_found: لم يتم العثور على رمز تعبيري
   no_emoji_results: "لا توجد رموز تعبيرية لـ \"%{query}\""
@@ -2351,6 +2398,7 @@ state:
     title_missed: "مكالمة فائتة"
     title_call_started: "بدأت المكالمة"
     title_call_ended: "انتهت المكالمة"
+    recap_call_with: "مكالمة مع %{name}"
     title_meeting_started: "بدأ الاجتماع"
     title_meeting_ended: "انتهى الاجتماع"
     title_recording_started: "بدأ التسجيل"
@@ -2433,6 +2481,7 @@ state:
     delete: "حذف القناة"
     add: "إضافة قناة"
     manage_team: "إدارة الفريق"
+    leave_team: "مغادرة الفريق"
     copy_failed: "فشل نسخ الرابط: %{reason}"
     open_web_failed: "تعذر فتح Teams على الويب: %{reason}"
     copied_to_clipboard: "تم النسخ إلى الحافظة"
@@ -2460,6 +2509,8 @@ state:
     name_length: "يمكن أن تحتوي أسماء القنوات على ما يصل إلى 50 حرفاً."
     delete_failed: "لم نتمكن من حذف قناة %{name}. حاول حذفها مرة أخرى."
     deleted: "تم حذف %{name}"
+    leave_failed: "تعذرت مغادرة الفريق."
+    leave_last_owner: "أنت المالك الأخير لفريق %{team}. يجب أن يكون هناك مالك آخر واحد على الأقل حتى تتمكن من مغادرة الفريق."
   filters:
     more: "مرشحات أكثر"
     fewer: "مرشحات أقل"
@@ -2507,6 +2558,9 @@ state:
   team:
     not_connected: "غير متصل بعد"
     members_failed: "تعذر تحميل الأعضاء. حاول مرة أخرى لاحقاً."
+    not_added: "عدد الأشخاص الذين تعذرت إضافتهم: %{count}"
+    last_owner: "يحتاج الفريق إلى مالك واحد على الأقل. عيّن شخصًا آخر مالكًا أولاً."
+    change_failed: "حدث خطأ. حاول مرة أخرى."
   card:
     not_connected: "غير متصل"
     read_only: "وضع القراءة فقط"
@@ -2618,6 +2672,9 @@ channel_dialog:
   delete_private: "هل أنت متأكد من رغبتك في حذف قناة %{channel}؟ سيتم حذف جميع الملفات والمحادثات."
   delete_standard: "هل أنت متأكد من رغبتك في حذف قناة %{channel}؟ سيتم حذف جميع المحادثات."
   delete_title: "حذف القناة"
+  leave_title: "هل أنت متأكد من رغبتك في مغادرة فريق %{team}؟"
+  leave_no: "لا"
+  leave_yes: "نعم"
   description: "الوصف"
   description_optional: "الوصف (اختياري)"
   description_placeholder: "ساعد الآخرين في العثور على القناة الصحيحة من خلال تقديم وصف"
@@ -2852,7 +2909,26 @@ switcher:
   more_messages_for: "عرض المزيد من الرسائل لـ"
   placeholder: "البحث عن الأشخاص والرسائل والملفات والمزيد"
   unknown_sender: "غير معروف"
+join_team:
+  loading: "جارٍ تحميل الفرق..."
+  discover: "استكشاف"
+  search: "البحث عن الفرق"
+  search_results: "نتائج البحث"
+  teams_for_you: "فرق مقترحة لك"
+  with_code: "الانضمام إلى فريق باستخدام رمز"
+  enter_code: "أدخل الرمز"
+  code_failed: "تعذر الانضمام إلى الفريق بهذا الرمز. تحقق من الرمز أو جرّب رمزًا آخر."
+  join: "الانضمام إلى الفريق"
+  joining: "جارٍ الانضمام..."
+  joined: "تم الانضمام"
+  failed: "حدث خطأ. حاول الانضمام إلى الفريق لاحقًا."
+  public: "عام"
+  load_failed: "تعذر تحميل الفرق. حاول مرة أخرى لاحقًا."
+  none_suggested: "لا توجد فرق عامة لاقتراحها الآن."
+  no_match: "لم يتم العثور على نتائج."
 team_page:
+  add_member: "إضافة عضو"
+  add_to_team: "إضافة أعضاء إلى %{team}"
   loading: "جارٍ تحميل الأعضاء..."
   member: "عضو"
   members: "أعضاء"
@@ -2862,6 +2938,8 @@ team_page:
   owner: "المالك"
   owners: "المالكون"
   search_placeholder: "ابحث عن الأعضاء"
+  guest: "ضيف"
+  remove: "إزالة %{name}"
 title_bar:
   back: "رجوع"
   demo: "عرض توضيحي"

@@ -61,6 +61,8 @@ search_page:
   more_files: "更多文件"
   more_group_chats: "更多群组聊天"
   more_meetings: "更多会议"
+  images: "图片"
+  go_to_message: "转到消息"
   more_messages: "更多消息"
   more_people: "更多人员"
   no_results: "找不到 '%{term}' 的任何结果"
@@ -150,6 +152,8 @@ settings:
     third_party: "第三方声明"
     third_party_detail: "此应用中的代码、字体和图片的许可证"
   caption:
+    app_bar: "应用栏"
+    quick_views: "快速视图"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框
@@ -366,6 +370,8 @@ settings:
     app_icon_detail: 使用此帐户的强调色或保留原始 Rusty Teams 图标。
     app_icon_auto: 匹配强调色
     app_icon_original: 原始图标
+    app_bar_auto_collapse: "自动折叠应用栏"
+    app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
@@ -416,7 +422,11 @@ settings:
     status_icons_teams: "Teams（圆圈对勾和眼睛）"
     status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
+    meeting_section: "在单独的分区中显示会议聊天"
     muted_section: 在单独的分区中显示已静音的项目
+    quick_mentions: "有人提及你的消息"
+    quick_drafts: "已开始但未发送的消息"
+    quick_saved: "你保存以便稍后查看的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -845,6 +855,7 @@ calls:
     view: "视图"
   prejoin:
     camera_off: 你的摄像头已关闭
+    default_camera: "默认摄像头"
     default_device: 默认设备
     starting_camera: 正在启动摄像头…
     camera_failed: "无法启动摄像头：%{detail}"
@@ -871,7 +882,6 @@ calls:
     date: 日期
     start: 开始
     end: 结束
-    repeat: 重复
     details: 详细信息
     details_placeholder: 添加详细信息
     location: "位置"
@@ -922,14 +932,6 @@ calls:
     partial_create: "写入日历 %{calendars} 失败，但会议链接已就绪：%{url}"
     caldav_save_only: "会议已保存，但此 CalDAV 日历无法发送邀请：%{url}"
     invites_unsent: "会议已保存，但邀请未发送：%{url}"
-    repeat_never: "不重复"
-    repeat_daily: "每天"
-    repeat_weekdays: "每个工作日"
-    repeat_weekly: "每周"
-    repeat_monthly: "每月"
-    repeat_yearly: "每年"
-    repeat_until: "结束日期"
-    repeat_no_end: "无结束日期"
     err_repeat_until: "系列不能在第一次会议之前结束。"
     scheduler: "日程安排"
     time_zone: "时区"
@@ -941,6 +943,40 @@ calls:
     suggestion_previous: "上一个建议"
     suggestion_next: "下一个建议"
     show_as_unknown: "未知"
+    recurring: "定期"
+    repeat_every: "重复间隔"
+    unit_day: "天"
+    unit_week: "周"
+    unit_month: "个月"
+    unit_year: "年"
+    repeat_until: "直到"
+    repeat_no_end: "选择结束日期"
+    week_first: "第一个"
+    week_second: "第二个"
+    week_third: "第三个"
+    week_fourth: "第四个"
+    week_last: "最后一个"
+    two_days: "%{first}和%{last}"
+    many_days: "%{days}, %{last}"
+    month_day: "%{month}%{day}日"
+    every_day: "每天"
+    every_days: "每 %{count} 天"
+    every_week: "每周 %{days}"
+    every_weeks: "每 %{count} 周的 %{days}"
+    every_month_date: "每月 %{day} 日"
+    every_months_date: "每 %{count} 个月的 %{day} 日"
+    every_month_weekday: "每月%{week}%{weekday}"
+    every_months_weekday: "每 %{count} 个月的%{week}%{weekday}"
+    every_year_date: "每年 %{date}"
+    every_year_weekday: "每年%{month}的%{week}%{weekday}"
+    on_day: "%{day} 日"
+    on_weekday: "%{week}%{weekday}"
+    on_date: "%{date}"
+    on_weekday_of: "%{month}的%{week}%{weekday}"
+    series_until: "%{pattern} %{start} 至 %{end} 举行，自 %{date} 起，至 %{until}"
+    series_no_end: "%{pattern} %{start} 至 %{end} 举行，自 %{date} 起"
+    series_all_day_until: "%{pattern}举行，自 %{date} 起，至 %{until}"
+    series_all_day_no_end: "%{pattern}举行，自 %{date} 起"
   model:
     respond: "答复"
     size_small: "小"
@@ -1111,6 +1147,7 @@ calls:
     fit_frame: "适应画面"
     hide_for_me: "为我隐藏"
     hold: "保持"
+    lobby_view: "查看"
     lobby_many: "有 %{count} 人正在大厅中等待"
     lobby_one: "有 1 人正在大厅中等待"
     make_attendee: "设为与会者"
@@ -1460,14 +1497,14 @@ auth:
     syncing: 正在同步新消息
     opening: "正在打开 %{title}"
     cannot_reach: "无法连接到 Teams，正在重试"
-    personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
+    personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
     sign_in: 需要登录。请在已打开的浏览器窗口中登录 Teams。
     back_to_org: "返回 %{name}"
-    personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
+    personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
     live_unavailable: 实时更新不可用
     last_synced: "上次同步时间：%{time}"
     sign_in_page: "登录页面：%{host}"
@@ -1539,6 +1576,10 @@ sidebar:
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已固定
   quick_views: 快速视图
+  show_quick_view: "显示"
+  quick_view_always: "始终显示"
+  quick_view_unread: "有未读时"
+  quick_view_hide: "隐藏"
   teams: 团队
   proposal_from: "来自 %{agent} 的建议"
   show_message_previews: 显示消息预览
@@ -1571,6 +1612,7 @@ sidebar:
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
   new_channel: 新建频道
+  join_team: "加入团队"
   new_message: 新建消息
   new_items: 新建
   notifications: 通知
@@ -2180,6 +2222,11 @@ fun_picker:
   search_emoji: 搜索表情符号
   search_gifs: 搜索 GIF
   search_stickers: 搜索贴纸
+  edit_sticker: "编辑贴纸"
+  sticker_failed: "无法加载图片"
+  caption: "说明文字"
+  caption_top: "顶部文字"
+  caption_bottom: "底部文字"
   results: 结果
   no_emoji_found: 未找到表情符号
   no_emoji_results: "未找到与“%{query}”匹配的表情符号"
@@ -2351,6 +2398,7 @@ state:
     title_missed: "未接来电"
     title_call_started: "通话已开始"
     title_call_ended: "通话已结束"
+    recap_call_with: "与 %{name} 的通话"
     title_meeting_started: "会议已开始"
     title_meeting_ended: "会议已结束"
     title_recording_started: "录制已开始"
@@ -2433,6 +2481,7 @@ state:
     delete: "删除频道"
     add: "添加频道"
     manage_team: "管理团队"
+    leave_team: "退出团队"
     copy_failed: "复制链接失败：%{reason}"
     open_web_failed: "无法打开 Teams 网页版：%{reason}"
     copied_to_clipboard: "已复制到剪贴板"
@@ -2460,6 +2509,8 @@ state:
     name_length: "频道名称最多可包含 50 个字符。"
     delete_failed: "无法删除频道 %{name}。请重试。"
     deleted: "已删除 %{name}"
+    leave_failed: "无法退出团队。"
+    leave_last_owner: "你是团队 %{team} 的最后一位所有者。至少还要有一位所有者，你才能退出该团队。"
   filters:
     more: "更多筛选器"
     fewer: "更少筛选器"
@@ -2507,6 +2558,9 @@ state:
   team:
     not_connected: "尚未连接"
     members_failed: "无法加载成员。请稍后重试。"
+    not_added: "未能添加的人数：%{count}"
+    last_owner: "团队至少需要一位所有者。请先将其他人设为所有者。"
+    change_failed: "出现问题，请重试。"
   card:
     not_connected: "未连接"
     read_only: "只读模式"
@@ -2618,6 +2672,9 @@ channel_dialog:
   delete_private: "确定要删除频道“%{channel}”吗？所有文件和对话都将被删除。"
   delete_standard: "确定要删除频道“%{channel}”吗？所有对话都将被删除。"
   delete_title: "删除频道"
+  leave_title: "确定要退出团队 %{team} 吗？"
+  leave_no: "否"
+  leave_yes: "是"
   description: "说明"
   description_optional: "说明（可选）"
   description_placeholder: "添加说明，帮助他人找到合适的频道"
@@ -2852,7 +2909,26 @@ switcher:
   more_messages_for: "查看更多消息"
   placeholder: "查找人员、消息、文件等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在加载团队..."
+  discover: "发现"
+  search: "搜索团队"
+  search_results: "搜索结果"
+  teams_for_you: "为你推荐的团队"
+  with_code: "使用代码加入团队"
+  enter_code: "输入代码"
+  code_failed: "无法使用该代码加入团队。请检查代码或尝试其他代码。"
+  join: "加入团队"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "出现问题。请稍后再尝试加入团队。"
+  public: "公共"
+  load_failed: "无法加载团队。请稍后重试。"
+  none_suggested: "目前没有可推荐的公共团队。"
+  no_match: "未找到匹配项。"
 team_page:
+  add_member: "添加成员"
+  add_to_team: "将成员添加到 %{team}"
   loading: "正在加载成员…"
   member: "成员"
   members: "成员"
@@ -2862,6 +2938,8 @@ team_page:
   owner: "所有者"
   owners: "所有者"
   search_placeholder: "搜索成员"
+  guest: "来宾"
+  remove: "移除 %{name}"
 title_bar:
   back: "后退"
   demo: "演示"

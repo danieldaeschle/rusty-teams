@@ -7,6 +7,7 @@ pub use windows_impl::*;
 mod linux_badge;
 #[cfg(target_os = "linux")]
 mod linux_notifications;
+mod tray_dot;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray_icon_impl;
 #[cfg(any(windows, target_os = "macos"))]
@@ -107,9 +108,6 @@ pub struct TrayPresence {
     pub title: String,
     pub kind: TrayPresenceKind,
     pub forced: Option<chatsvc::ForcedKind>,
-    /// Unread mentions, which only the Windows and macOS tray icons still carry. The Linux
-    /// icon shows the presence instead, as Teams does, and the count stays on the badge.
-    pub mention: bool,
 }
 
 impl TrayPresence {
@@ -117,13 +115,11 @@ impl TrayPresence {
         title: impl Into<String>,
         kind: TrayPresenceKind,
         forced: Option<chatsvc::ForcedKind>,
-        mention: bool,
     ) -> Self {
         Self {
             title: title.into(),
             kind,
             forced,
-            mention,
         }
     }
 }

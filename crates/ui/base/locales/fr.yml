@@ -61,6 +61,8 @@ search_page:
   more_files: "Autres fichiers"
   more_group_chats: "Autres conversations de groupe"
   more_meetings: "Plus de réunions"
+  images: "Images"
+  go_to_message: "Aller au message"
   more_messages: "Autres messages"
   more_people: "Plus de personnes"
   no_results: "Aucun résultat pour « %{term} »"
@@ -150,6 +152,8 @@ settings:
     third_party: "Avis de tiers"
     third_party_detail: "Les licences du code, des polices et des images de cette application"
   caption:
+    app_bar: "BARRE D'APPLICATIONS"
+    quick_views: "AFFICHAGES RAPIDES"
     system: SYSTÈME
     browser: NAVIGATEUR
     compose_box: ZONE DE RÉDACTION
@@ -366,6 +370,8 @@ settings:
     app_icon_detail: Utilisez la couleur d’accent de ce compte ou gardez l’icône Rusty Teams d’origine.
     app_icon_auto: Couleur d’accent
     app_icon_original: Originale
+    app_bar_auto_collapse: "Réduire automatiquement la barre d'applications"
+    app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
@@ -416,7 +422,11 @@ settings:
     status_icons_teams: "Teams (cercle et œil)"
     status_icons_ticks: "Coches"
     message_actions: Afficher les actions du message au clic droit
+    meeting_section: "Afficher les conversations de réunion dans leur propre section"
     muted_section: Afficher les éléments en sourdine dans leur propre section
+    quick_mentions: "Les messages où quelqu'un vous mentionne"
+    quick_drafts: "Les messages commencés et non envoyés"
+    quick_saved: "Les messages enregistrés pour plus tard"
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
     markdown: Mettre en forme les messages avec Markdown
     markdown_detail: "Utilisez le langage Markdown pour définir la structure et l'apparence des messages. La mise en forme s'applique lorsque vous envoyez le message. Lorsque cette option est activée, le menu des options de mise en forme n'est pas visible."
@@ -845,6 +855,7 @@ calls:
     view: "Affichage"
   prejoin:
     camera_off: Votre caméra est éteinte
+    default_camera: "Caméra par défaut"
     default_device: Appareil par défaut
     starting_camera: Démarrage de la caméra…
     camera_failed: "Impossible de démarrer la caméra : %{detail}"
@@ -871,7 +882,6 @@ calls:
     date: Date
     start: Début
     end: Fin
-    repeat: Répéter
     details: Détails
     details_placeholder: Ajouter des détails
     location: "Lieu"
@@ -914,14 +924,6 @@ calls:
     partial_create: "Lien de réunion prêt, mais l'écriture dans le calendrier a échoué pour %{calendars} : %{url}"
     caldav_save_only: "Réunion enregistrée, mais ce calendrier CalDAV ne peut pas envoyer d'invitations : %{url}"
     invites_unsent: "Réunion enregistrée, mais les invitations n'ont pas été envoyées : %{url}"
-    repeat_never: "Ne se répète pas"
-    repeat_daily: "Tous les jours"
-    repeat_weekdays: "Jours ouvrés"
-    repeat_weekly: "Toutes les semaines"
-    repeat_monthly: "Tous les mois"
-    repeat_yearly: "Tous les ans"
-    repeat_until: "Se termine le"
-    repeat_no_end: "Sans date de fin"
     err_repeat_until: "La série ne peut pas se terminer avant la première réunion."
     scheduler: "Planificateur"
     time_zone: "Fuseau horaire"
@@ -941,6 +943,40 @@ calls:
     show_as_out_of_office: "Absent du bureau"
     edit_title: "Modifier la réunion"
     send_update: "Envoyer la mise à jour"
+    recurring: "Périodique"
+    repeat_every: "Intervalle"
+    unit_day: "jour(s)"
+    unit_week: "semaine(s)"
+    unit_month: "mois"
+    unit_year: "an"
+    repeat_until: "Jusqu’au"
+    repeat_no_end: "Choisir une date de fin"
+    week_first: "premier"
+    week_second: "deuxième"
+    week_third: "troisième"
+    week_fourth: "quatrième"
+    week_last: "dernier"
+    two_days: "%{first} et %{last}"
+    many_days: "%{days} et %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "tous les jours"
+    every_days: "tous les %{count} jours"
+    every_week: "chaque %{days}"
+    every_weeks: "toutes les %{count} semaines, %{days}"
+    every_month_date: "le %{day} de chaque mois"
+    every_months_date: "le %{day}, tous les %{count} mois"
+    every_month_weekday: "chaque %{week} %{weekday} du mois"
+    every_months_weekday: "le %{week} %{weekday}, tous les %{count} mois"
+    every_year_date: "chaque année, le %{date}"
+    every_year_weekday: "chaque année, le %{week} %{weekday} en %{month}"
+    on_day: "Le %{day} du mois"
+    on_weekday: "Le %{week} %{weekday}"
+    on_date: "Le %{date}"
+    on_weekday_of: "Le %{week} %{weekday} en %{month}"
+    series_until: "A lieu %{pattern}, de %{start} à %{end}, à partir du %{date} jusqu’au %{until}"
+    series_no_end: "A lieu %{pattern}, de %{start} à %{end}, à partir du %{date}"
+    series_all_day_until: "A lieu %{pattern}, à partir du %{date} jusqu’au %{until}"
+    series_all_day_no_end: "A lieu %{pattern}, à partir du %{date}"
   model:
     respond: "Répondre"
     size_small: "Petite"
@@ -1111,6 +1147,7 @@ calls:
     fit_frame: "Ajuster au cadre"
     hide_for_me: "Masquer pour moi"
     hold: "Mettre en attente"
+    lobby_view: "Afficher"
     lobby_many: "%{count} personnes attendent dans la salle d'attente"
     lobby_one: "1 personne attend dans la salle d'attente"
     make_attendee: "Définir comme participant"
@@ -1460,14 +1497,14 @@ auth:
     syncing: Synchronisation des nouveaux messages
     opening: "Ouverture de %{title}"
     cannot_reach: Impossible de joindre Teams, nouvel essai
-    personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
+    personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
   banner:
     connecting: Connexion…
     reconnecting: Reconnexion…
     offline: Un problème est survenu lors de la connexion à Teams. Reconnectez-vous pour continuer.
     sign_in: "Connexion requise. Connectez-vous à Teams dans la fenêtre de navigateur qui s'est ouverte."
     back_to_org: "Retour à %{name}"
-    personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
+    personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
     live_unavailable: Mises à jour en direct indisponibles
     last_synced: "Dernière synchronisation %{time}"
     sign_in_page: "Page de connexion : %{host}"
@@ -1539,6 +1576,10 @@ sidebar:
   syncing: "Synchronisation : %{done} sur %{total}"
   pinned: Épinglés
   quick_views: Affichages rapides
+  show_quick_view: "Afficher"
+  quick_view_always: "Toujours afficher"
+  quick_view_unread: "Si non lu"
+  quick_view_hide: "Masquer"
   teams: Teams
   proposal_from: "Proposition de %{agent}"
   show_message_previews: Afficher les aperçus des messages
@@ -1571,6 +1612,7 @@ sidebar:
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
   new_channel: Nouveau canal
+  join_team: "Rejoindre une équipe"
   new_message: Nouveau message
   new_items: Nouveaux éléments
   notifications: Notifications
@@ -2182,6 +2224,11 @@ fun_picker:
   results: Résultats
   no_emoji_found: Aucun emoji trouvé
   search_stickers: Rechercher des autocollants
+  edit_sticker: "Modifier l'autocollant"
+  sticker_failed: "Impossible de charger l'image"
+  caption: "Légende"
+  caption_top: "Légende du haut"
+  caption_bottom: "Légende du bas"
   no_emoji_results: "Aucun emoji pour « %{query} »"
   no_gifs: Aucun GIF trouvé
   no_gifs_results: "Aucun GIF pour « %{query} »"
@@ -2351,6 +2398,7 @@ state:
     title_missed: "Appel manqué"
     title_call_started: "Appel démarré"
     title_call_ended: "Appel terminé"
+    recap_call_with: "Appel avec %{name}"
     title_meeting_started: "Réunion démarrée"
     title_meeting_ended: "Réunion terminée"
     title_recording_started: "L'enregistrement a démarré"
@@ -2433,6 +2481,7 @@ state:
     delete: "Supprimer le canal"
     add: "Ajouter un canal"
     manage_team: "Gérer l'équipe"
+    leave_team: "Quitter l'équipe"
     copy_failed: "Échec de la copie du lien : %{reason}"
     open_web_failed: "Impossible d'ouvrir Teams sur le web : %{reason}"
     copied_to_clipboard: "Copié dans le Presse-papiers"
@@ -2460,6 +2509,8 @@ state:
     name_length: "Les noms de canaux peuvent comporter jusqu'à 50 caractères."
     delete_failed: "Nous n'avons pas pu supprimer le canal %{name}. Essayez de le supprimer à nouveau."
     deleted: "%{name} a été supprimé"
+    leave_failed: "Impossible de quitter l'équipe."
+    leave_last_owner: "Vous êtes le dernier propriétaire de l'équipe %{team}. Il doit y avoir au moins un autre propriétaire pour que vous puissiez la quitter."
   filters:
     more: "Plus de filtres"
     fewer: "Moins de filtres"
@@ -2507,6 +2558,9 @@ state:
   team:
     not_connected: "Pas encore connecté"
     members_failed: "Impossible de charger les membres. Réessayez plus tard."
+    not_added: "Personnes qui n'ont pas pu être ajoutées : %{count}"
+    last_owner: "Une équipe doit avoir au moins un propriétaire. Nommez d'abord une autre personne propriétaire."
+    change_failed: "Une erreur s'est produite. Réessayez."
   card:
     not_connected: "Non connecté"
     read_only: "Mode lecture seule"
@@ -2618,6 +2672,9 @@ channel_dialog:
   delete_private: "Voulez-vous vraiment supprimer le canal %{channel} ? Tous les fichiers et toutes les conversations seront supprimés."
   delete_standard: "Voulez-vous vraiment supprimer le canal %{channel} ? Toutes les conversations seront supprimées."
   delete_title: "Supprimer le canal"
+  leave_title: "Voulez-vous vraiment quitter l'équipe %{team} ?"
+  leave_no: "Non"
+  leave_yes: "Oui"
   description: "Description"
   description_optional: "Description (facultatif)"
   description_placeholder: "Aidez les autres à trouver le bon canal en ajoutant une description"
@@ -2852,7 +2909,26 @@ switcher:
   more_messages_for: "Afficher plus de messages pour"
   placeholder: "Rechercher des personnes, des messages, des fichiers, etc."
   unknown_sender: "Inconnu"
+join_team:
+  loading: "Chargement des équipes..."
+  discover: "Découvrir"
+  search: "Rechercher des équipes"
+  search_results: "Résultats de la recherche"
+  teams_for_you: "Équipes pour vous"
+  with_code: "Rejoindre une équipe avec un code"
+  enter_code: "Entrer le code"
+  code_failed: "Impossible de rejoindre l'équipe avec ce code. Vérifiez-le ou essayez-en un autre."
+  join: "Rejoindre l'équipe"
+  joining: "Adhésion en cours..."
+  joined: "Rejointe"
+  failed: "Une erreur s'est produite. Essayez de rejoindre l'équipe plus tard."
+  public: "Publique"
+  load_failed: "Impossible de charger les équipes. Réessayez plus tard."
+  none_suggested: "Aucune équipe publique à suggérer pour le moment."
+  no_match: "Aucun résultat trouvé."
 team_page:
+  add_member: "Ajouter un membre"
+  add_to_team: "Ajouter des membres à %{team}"
   loading: "Chargement des membres..."
   member: "Membre"
   members: "Membres"
@@ -2862,6 +2938,8 @@ team_page:
   owner: "Propriétaire"
   owners: "Propriétaires"
   search_placeholder: "Rechercher des membres"
+  guest: "Invité"
+  remove: "Supprimer %{name}"
 title_bar:
   back: "Précédent"
   demo: "Démo"

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::adaptive_card::cards_view;
+use super::announcement_banner::announcement_banner;
 use super::attachments::{
     FileActions, ImageActions, attachments_view, message_body_with_trailing_room, table_image_width,
 };
@@ -72,6 +73,9 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const SUBJECT_TAG: &str = "message-subject";
+/// Teams draws the title of a post in a bubble larger than its text.
+const BUBBLE_SUBJECT_SIZE: f32 = 18.;
 pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
@@ -463,6 +467,18 @@ fn bubble(
     let saved = extras.saved;
     let mut content = v_flex().gap(px(6.));
     content = content.children(importance_header(row, extras.compact));
+    content = content.children(
+        row.banner
+            .as_ref()
+            .filter(|_| !row.deleted)
+            .map(|banner| announcement_banner(banner, directory)),
+    );
+    content = content.children(
+        row.subject
+            .clone()
+            .filter(|_| !row.deleted)
+            .map(|subject| subject_heading(subject, BUBBLE_SUBJECT_SIZE)),
+    );
     if row.forwarded {
         content = content.child(forwarded_header());
     }
@@ -623,7 +639,12 @@ struct BubbleExtras {
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
-    run.map(|run| div().py(px(2.)).child(run_chip(&run, theme::row_hover())))
+    run.map(|run| {
+        div()
+            .max_w_full()
+            .py(px(2.))
+            .child(run_chip(&run, theme::row_hover()))
+    })
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
@@ -642,6 +663,16 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
             .text_color(theme::red())
             .child(label),
     )
+}
+
+/// The title of a channel post, bold above its text.
+pub(super) fn subject_heading(subject: String, size: f32) -> Div {
+    div()
+        .debug_selector(|| SUBJECT_TAG.into())
+        .text_size(px(size))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::text())
+        .child(subject)
 }
 
 /// Teams: a red @ beside a message that mentions the signed-in user.

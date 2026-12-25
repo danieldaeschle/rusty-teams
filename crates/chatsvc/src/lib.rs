@@ -74,12 +74,12 @@ pub use caldav::{
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
     CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
-    NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply, ResponseType,
-    ScheduleItem, ShowAs, all_day_date, all_day_zone, apply_event_details, apply_event_schedule,
-    event_update_body, join_info_text, meet_now_join_url, merge_calendar_events,
+    MonthDay, NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply,
+    ResponseType, ScheduleItem, ShowAs, all_day_date, apply_event_details, apply_event_schedule,
+    event_update_body, graph_zone, join_info_text, meet_now_join_url, merge_calendar_events,
     missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
     parse_calendar_events, parse_created_event, parse_graph_events, reusable_event_text,
-    same_meeting, split_event_body, strip_html, truncate_preview,
+    same_meeting, split_event_body, strip_html, truncate_preview, week_of_month,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
@@ -105,7 +105,7 @@ pub use google_calendar::{
     AuthPending, GoogleCalendar, GoogleEventDraft, GoogleOAuth, TokenBundle, allocate_redirect_uri,
     client_from_stored, client_id_from_env, exchange_code, google_event_body, google_rsvp_query,
     google_rsvp_status, parse_calendar_list, parse_google_events, refresh_access_token,
-    rrule_for_repeat, wait_for_code,
+    wait_for_code,
 };
 pub use ical::{
     CalDavEventDraft, ExpansionBudget, build_vevent, exclude_occurrence_from_ics, expand_events,
@@ -127,7 +127,7 @@ pub use members::{
 };
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
-    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
+    ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
     PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
@@ -162,7 +162,8 @@ pub use substrate_search::{
     Suggestions,
 };
 pub use team_admin::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, Mailbox, NewChannel, TeamAdmin,
+    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
+    LinkedFolder, Mailbox, NewChannel, TeamAdmin, TeamMemberChange, TeamMemberOutcome,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

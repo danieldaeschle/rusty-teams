@@ -2579,7 +2579,7 @@ mod tests {
         assert_eq!(shown(PROGRESS_AFTER, 8), [Some((1, 8)), None]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_slow_chat_does_not_keep_the_progress_away() {
         let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let mut report = ProgressReport::new(events, 8);

@@ -42,6 +42,7 @@ pub struct TeamRights {
     pub add_private_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
+    pub leave: bool,
 }
 
 /// A team with its channels as Teams lists them, for when Graph `/me/joinedTeams` is refused,
@@ -156,7 +157,7 @@ fn flag(value: &Value, key: &str) -> Option<bool> {
     value.get(key).and_then(Value::as_bool)
 }
 
-fn tab_open_url(settings: &Value) -> Option<String> {
+pub(super) fn tab_open_url(settings: &Value) -> Option<String> {
     TAB_URL_KEYS
         .iter()
         .filter_map(|key| settings.get(key).and_then(Value::as_str))
@@ -165,7 +166,7 @@ fn tab_open_url(settings: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn decode_tab_name(name: &str) -> String {
+pub(super) fn decode_tab_name(name: &str) -> String {
     percent_decode_str(name)
         .decode_utf8()
         .map_or_else(|_| name.to_owned(), |decoded| decoded.into_owned())
@@ -203,10 +204,18 @@ pub fn parse_channel_tabs(channel: &Value) -> Vec<ChannelTab> {
 }
 
 pub fn parse_team_rights(team: &Value) -> TeamRights {
-    if flag(team, "channelOnlyMember") == Some(true) || flag(team, "isArchived") == Some(true) {
+    if flag(team, "channelOnlyMember") == Some(true) {
         return TeamRights::default();
     }
     let owner = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+    // A dynamic team takes its members from a rule, nobody can leave it.
+    let dynamic = flag(team, "dynamicMembership") == Some(true);
+    if flag(team, "isArchived") == Some(true) {
+        return TeamRights {
+            leave: owner && !dynamic,
+            ..TeamRights::default()
+        };
+    }
     let settings = team.get("teamSettings").unwrap_or(&Value::Null);
     let allowed = |key: &str| owner || flag(settings, key) == Some(true);
     TeamRights {
@@ -215,6 +224,7 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
         add_private_channel: allowed("isPrivateChannelCreationEnabled"),
         edit_channel: allowed("updateTopic"),
         delete_channel: allowed("deleteTopic"),
+        leave: !dynamic,
     }
 }
 
@@ -354,6 +364,7 @@ mod tests {
                 add_private_channel: false,
                 edit_channel: true,
                 delete_channel: false,
+                leave: true,
             }
         );
         let owner = json!({"memberRole": 2, "teamSettings": {}});
@@ -361,8 +372,16 @@ mod tests {
         assert!(
             owner_rights.owner && owner_rights.add_private_channel && owner_rights.delete_channel
         );
+        let only_leave = TeamRights {
+            leave: true,
+            ..TeamRights::default()
+        };
         let archived = json!({"memberRole": 2, "isArchived": true});
-        assert_eq!(parse_team_rights(&archived), TeamRights::default());
+        assert_eq!(parse_team_rights(&archived), only_leave);
+        let archived_member = json!({"memberRole": 1, "isArchived": true});
+        assert_eq!(parse_team_rights(&archived_member), TeamRights::default());
+        let dynamic = json!({"memberRole": 1, "dynamicMembership": true});
+        assert!(!parse_team_rights(&dynamic).leave);
         let channel_only =
             json!({"memberRole": 1, "channelOnlyMember": true, "teamSettings": settings});
         assert_eq!(parse_team_rights(&channel_only), TeamRights::default());

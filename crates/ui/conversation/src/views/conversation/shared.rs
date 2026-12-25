@@ -9,6 +9,7 @@ use store::ChannelTabRecord;
 use teams_core::{DriveEntry, DriveFolder};
 
 use super::ConversationView;
+use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, MessageFilter, SharedContent, SharedItem, file_card,
@@ -18,9 +19,10 @@ use crate::downloads::DownloadKey;
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
+use crate::sidebar_model::ChannelKind;
 use crate::views::attachment_tray::{display_name, read_attachment};
 use crate::views::channel_tabs::{
-    ChannelPane, TabAction, TabBarActions, fallback_tab_link, header_title_width, render_tab_bar,
+    ChannelPane, FOLDED_TABS_WIDTH, TabAction, TabBarActions, fallback_tab_link, render_tab_bar,
     tab_action,
 };
 use crate::views::shared_tab::{
@@ -118,7 +120,7 @@ impl SharedState {
 }
 
 impl ConversationView {
-    fn channel_id(&self) -> Option<String> {
+    pub(super) fn channel_id(&self) -> Option<String> {
         match &self.current.as_ref()?.selection {
             Selection::Channel(channel_id) => Some(channel_id.clone()),
             Selection::Chat(_) => None,
@@ -151,15 +153,30 @@ impl ConversationView {
     }
 
     pub(super) fn reload_channel_tabs(&mut self, cx: &mut Context<Self>) {
-        let store = self.app.read(cx).store.clone();
-        let tabs = self
-            .channel_id()
-            .and_then(|channel_id| store.channel_tabs(&channel_id).ok())
-            .unwrap_or_default();
+        let state = self.app.read(cx);
+        let tabs = match self.current.as_ref().map(|current| &current.selection) {
+            Some(Selection::Channel(channel_id)) => state.store.channel_tabs(channel_id).ok(),
+            Some(Selection::Chat(chat_id)) => state.chat_tabs.get(chat_id).cloned(),
+            None => None,
+        }
+        .unwrap_or_default();
         if tabs != self.channel_tabs {
             self.channel_tabs = tabs;
             cx.notify();
         }
+    }
+
+    /// What the first tab and the line under the channel name call the posts.
+    pub(super) fn posts_label(&self, cx: &App) -> String {
+        posts_label_of(self.channel_kind(cx))
+    }
+
+    /// What the tabs need beside the title. `None` for a chat that can still fold its buttons.
+    pub(super) fn tabs_min_width(&self) -> Option<f32> {
+        if self.foldable_chat_id().is_some() && !self.header_overflows() {
+            return None;
+        }
+        Some(self.header_fit.folded_tabs_width())
     }
 
     pub(super) fn render_tab_bar(
@@ -168,45 +185,58 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.channel_id().filter(|_| self.in_feed())?;
-        let title = self
-            .current
-            .as_ref()
-            .map_or("", |current| current.title.as_str());
-        let row = self.header_width(window, cx) - 2. * super::HEADER_PADDING;
-        let available = if self.tabs_below_title(window, cx) {
-            row
-        } else {
-            row - super::HEADER_LEAD_SIZE - 2. * super::HEADER_GAP - header_title_width(title)
-        };
-        let view = cx.weak_entity();
-        let select = Rc::new(move |pane, cx: &mut App| {
-            view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
-        });
-        let open = {
-            let view = cx.weak_entity();
-            Rc::new(move |index: usize, _: &mut Window, cx: &mut App| {
-                view.update(cx, |this, cx| this.open_channel_tab(index, cx))
-                    .ok();
-            })
-        };
+        let available = self.room_for_tabs(window, cx);
         Some(render_tab_bar(
             &self.channel_tabs,
             self.pane,
+            &self.posts_label(cx),
             available,
-            &TabBarActions { select, open },
+            self.header_fit.record_tabs(),
+            &self.tab_bar_actions(cx),
         ))
     }
 
+    /// What the tabs of a chat or channel may take, also keeping the title its room.
+    pub(super) fn room_for_tabs(&self, window: &Window, cx: &App) -> f32 {
+        self.header_fit
+            .folded_tabs(if self.channel_tabs.is_empty() {
+                0.
+            } else {
+                FOLDED_TABS_WIDTH
+            });
+        if self.tabs_below_title(window, cx) {
+            self.header_width(window, cx) - 2. * super::HEADER_PADDING
+        } else {
+            self.header_fit.tab_room()
+        }
+    }
+
+    pub(super) fn tab_bar_actions(&self, cx: &mut Context<Self>) -> TabBarActions {
+        let (view, tab_view) = (cx.weak_entity(), cx.weak_entity());
+        TabBarActions {
+            select: Rc::new(move |pane, cx| {
+                view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
+            }),
+            open: Rc::new(move |index, _, cx| {
+                tab_view
+                    .update(cx, |this, cx| this.open_channel_tab(index, cx))
+                    .ok();
+            }),
+        }
+    }
+
     fn open_channel_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        let (Some(tab), Some(channel_id)) =
-            (self.channel_tabs.get(index).cloned(), self.channel_id())
-        else {
+        let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;
         };
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);
         match tab_action(&tab, resolved) {
             TabAction::Browser(url) => app_base::open_link::open_url(cx, &url),
-            TabAction::ResolveLink => self.resolve_tab_link(tab, channel_id, cx),
+            TabAction::ResolveLink => {
+                if let Some(channel_id) = self.channel_id() {
+                    self.resolve_tab_link(tab, channel_id, cx);
+                }
+            }
         }
     }
 
@@ -522,6 +552,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
+        let at_root = self
+            .shared
+            .path
+            .as_ref()
+            .is_none_or(|path| path.crumbs().len() == 1);
         if demo {
             self.load_demo_library(&channel_id, folder.is_none());
             return;
@@ -540,7 +575,13 @@ impl ConversationView {
                     (Some(root), target)
                 }
             };
-            let entries = engine.library_children(&target).await?;
+            let entries = if at_root {
+                engine
+                    .channel_library_children(&channel_id, &target)
+                    .await?
+            } else {
+                engine.library_children(&target).await?
+            };
             Ok::<_, teams_core::Error>((root, entries))
         });
         cx.spawn(async move |this, cx| {
@@ -613,8 +654,7 @@ impl ConversationView {
         let input = match &self.new_folder_input {
             Some(input) => input.clone(),
             None => {
-                let input = cx
-                    .new(|cx| InputState::new(window, cx).placeholder(tr(NEW_FOLDER_PLACEHOLDER)));
+                let input = localized_input(|| tr(NEW_FOLDER_PLACEHOLDER), window, cx);
                 let subscription = cx.subscribe_in(&input, window, Self::on_new_folder_event);
                 self._subscriptions.push(subscription);
                 self.new_folder_input = Some(input.clone());
@@ -792,8 +832,17 @@ impl ConversationView {
     }
 }
 
+fn posts_label_of(kind: ChannelKind) -> String {
+    match kind {
+        ChannelKind::Threads => tr("conversation.header.conversation"),
+        ChannelKind::Posts => tr("conversation.tab.posts"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::sidebar_model::ChannelKind;
+
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
 
@@ -843,5 +892,11 @@ mod tests {
         assert_eq!(state.selected_links(), Some(expected));
         state.select_file(first, false);
         assert_eq!(state.selected_links(), Some(remaining));
+    }
+
+    #[test]
+    fn a_threads_channel_calls_its_first_tab_conversation() {
+        assert_eq!(super::posts_label_of(ChannelKind::Posts), "Posts");
+        assert_eq!(super::posts_label_of(ChannelKind::Threads), "Conversation");
     }
 }

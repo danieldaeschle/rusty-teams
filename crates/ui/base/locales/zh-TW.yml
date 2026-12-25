@@ -61,6 +61,8 @@ search_page:
   more_files: "更多檔案"
   more_group_chats: "更多群組聊天"
   more_meetings: "更多會議"
+  images: "圖片"
+  go_to_message: "前往訊息"
   more_messages: "更多訊息"
   more_people: "更多人員"
   no_results: "找不到搜尋「%{term}」的任何結果"
@@ -150,6 +152,8 @@ settings:
     third_party: "第三方通知"
     third_party_detail: "此應用程式中程式碼、字型和圖片的授權"
   caption:
+    app_bar: "應用程式列"
+    quick_views: "快速檢視"
     system: 系統
     browser: 瀏覽器
     compose_box: 撰寫方塊
@@ -366,6 +370,8 @@ settings:
     app_icon_detail: 使用此帳戶的輔色或保留原始 Rusty Teams 圖示。
     app_icon_auto: 符合輔色
     app_icon_original: 原始圖示
+    app_bar_auto_collapse: "自動摺疊應用程式列"
+    app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
@@ -416,7 +422,11 @@ settings:
     status_icons_teams: "Teams (圓圈勾號和眼睛)"
     status_icons_ticks: "勾號"
     message_actions: 按右鍵時顯示訊息動作
+    meeting_section: "在獨立區段顯示會議聊天"
     muted_section: 在獨立區段顯示已靜音的項目
+    quick_mentions: "有人提及您的訊息"
+    quick_drafts: "已開始但未傳送的訊息"
+    quick_saved: "您儲存供稍後查看的訊息"
     enter_to: "撰寫訊息時，按下 Enter 鍵"
     markdown: 使用 Markdown 格式化訊息
     markdown_detail: "使用 Markdown 語法定義訊息結構與樣式，傳送後即會套用格式。開啟時不會顯示格式設定選項選單。"
@@ -845,6 +855,7 @@ calls:
     view: "檢視"
   prejoin:
     camera_off: 您的攝影機已關閉
+    default_camera: "預設攝影機"
     default_device: 預設裝置
     starting_camera: 正在啟動攝影機...
     camera_failed: "攝影機無法啟動：%{detail}"
@@ -871,7 +882,6 @@ calls:
     date: 日期
     start: 開始
     end: 結束
-    repeat: 重複
     details: 詳細資料
     details_placeholder: 新增詳細資料
     location: "位置"
@@ -922,14 +932,6 @@ calls:
     partial_create: "已建立會議連結，但無法寫入 %{calendars} 行事曆：%{url}"
     caldav_save_only: "會議已儲存，但此 CalDAV 行事曆無法傳送邀請：%{url}"
     invites_unsent: "會議已儲存，但邀請未傳送：%{url}"
-    repeat_never: "不重複"
-    repeat_daily: "每天"
-    repeat_weekdays: "每個工作日"
-    repeat_weekly: "每週"
-    repeat_monthly: "每月"
-    repeat_yearly: "每年"
-    repeat_until: "結束日期"
-    repeat_no_end: "無結束日期"
     err_repeat_until: "系列不能在第一次會議之前結束。"
     scheduler: "排程"
     time_zone: "時區"
@@ -941,6 +943,40 @@ calls:
     suggestion_previous: "上一個建議"
     suggestion_next: "下一個建議"
     show_as_unknown: "未知"
+    recurring: "週期性"
+    repeat_every: "重複間隔"
+    unit_day: "天"
+    unit_week: "週"
+    unit_month: "個月"
+    unit_year: "年"
+    repeat_until: "直到"
+    repeat_no_end: "選擇結束日期"
+    week_first: "第一個"
+    week_second: "第二個"
+    week_third: "第三個"
+    week_fourth: "第四個"
+    week_last: "最後一個"
+    two_days: "%{first}和%{last}"
+    many_days: "%{days}, %{last}"
+    month_day: "%{month}%{day}日"
+    every_day: "每天"
+    every_days: "每 %{count} 天"
+    every_week: "每週 %{days}"
+    every_weeks: "每 %{count} 週的 %{days}"
+    every_month_date: "每月 %{day} 日"
+    every_months_date: "每 %{count} 個月的 %{day} 日"
+    every_month_weekday: "每月%{week}%{weekday}"
+    every_months_weekday: "每 %{count} 個月的%{week}%{weekday}"
+    every_year_date: "每年 %{date}"
+    every_year_weekday: "每年%{month}的%{week}%{weekday}"
+    on_day: "%{day} 日"
+    on_weekday: "%{week}%{weekday}"
+    on_date: "%{date}"
+    on_weekday_of: "%{month}的%{week}%{weekday}"
+    series_until: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起，至 %{until}"
+    series_no_end: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起"
+    series_all_day_until: "%{pattern}舉行，自 %{date} 起，至 %{until}"
+    series_all_day_no_end: "%{pattern}舉行，自 %{date} 起"
   model:
     respond: "回覆"
     size_small: "小"
@@ -1111,6 +1147,7 @@ calls:
     fit_frame: "符合畫面比例"
     hide_for_me: "為我隱藏"
     hold: "保留"
+    lobby_view: "檢視"
     lobby_many: "有 %{count} 人正在大廳等候"
     lobby_one: "有 1 人正在大廳等候"
     make_attendee: "設為出席者"
@@ -1460,14 +1497,14 @@ auth:
     syncing: 正在同步新訊息
     opening: "正在開啟 %{title}"
     cannot_reach: "無法連線至 Teams，正在重試"
-    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
   banner:
     connecting: 連線中...
     reconnecting: 重新連線中...
     offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。
     sign_in: 需要登入。請在開啟的瀏覽器視窗中登入 Teams。
     back_to_org: "返回 %{name}"
-    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
     live_unavailable: 無法使用即時更新
     last_synced: "上次同步於 %{time}"
     sign_in_page: "登入頁面：%{host}"
@@ -1539,6 +1576,10 @@ sidebar:
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已釘選
   quick_views: 快速檢視
+  show_quick_view: "顯示"
+  quick_view_always: "一律顯示"
+  quick_view_unread: "有未讀時"
+  quick_view_hide: "隱藏"
   teams: 團隊
   proposal_from: "來自 %{agent} 的提案"
   show_message_previews: 顯示訊息預覽
@@ -1571,6 +1612,7 @@ sidebar:
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
   new_channel: 新增頻道
+  join_team: "加入團隊"
   new_message: 新訊息
   new_items: 新項目
   notifications: 通知
@@ -2180,6 +2222,11 @@ fun_picker:
   search_emoji: 搜尋表情符號
   search_gifs: 搜尋 GIF
   search_stickers: 搜尋貼圖
+  edit_sticker: "編輯貼圖"
+  sticker_failed: "無法載入圖片"
+  caption: "說明文字"
+  caption_top: "上方文字"
+  caption_bottom: "下方文字"
   results: 結果
   no_emoji_found: 找不到表情符號
   no_emoji_results: "找不到符合「%{query}」的表情符號"
@@ -2351,6 +2398,7 @@ state:
     title_missed: "未接來電"
     title_call_started: "通話已開始"
     title_call_ended: "通話已結束"
+    recap_call_with: "與 %{name} 的通話"
     title_meeting_started: "會議已開始"
     title_meeting_ended: "會議已結束"
     title_recording_started: "已開始錄製"
@@ -2433,6 +2481,7 @@ state:
     delete: "刪除頻道"
     add: "新增頻道"
     manage_team: "管理團隊"
+    leave_team: "離開團隊"
     copy_failed: "複製連結失敗：%{reason}"
     open_web_failed: "無法在網頁版開啟 Teams：%{reason}"
     copied_to_clipboard: "已複製到剪貼簿"
@@ -2460,6 +2509,8 @@ state:
     name_length: "頻道名稱最多只能包含 50 個字元。"
     delete_failed: "無法刪除 %{name} 頻道，請再次嘗試刪除。"
     deleted: "已刪除 %{name}"
+    leave_failed: "無法離開團隊。"
+    leave_last_owner: "您是團隊 %{team} 的最後一位擁有者。至少還要有一位擁有者，您才能離開該團隊。"
   filters:
     more: "更多篩選條件"
     fewer: "較少篩選條件"
@@ -2507,6 +2558,9 @@ state:
   team:
     not_connected: "尚未連線"
     members_failed: "無法載入成員，請稍後再試。"
+    not_added: "無法新增的人數：%{count}"
+    last_owner: "團隊至少需要一位擁有者。請先將其他人設為擁有者。"
+    change_failed: "發生問題，請再試一次。"
   card:
     not_connected: "尚未連線"
     read_only: "唯讀模式"
@@ -2618,6 +2672,9 @@ channel_dialog:
   delete_private: "確定要刪除 %{channel} 頻道嗎？所有檔案與對話都將被刪除。"
   delete_standard: "確定要刪除 %{channel} 頻道嗎？所有對話都將被刪除。"
   delete_title: "刪除頻道"
+  leave_title: "確定要離開團隊 %{team} 嗎？"
+  leave_no: "否"
+  leave_yes: "是"
   description: "描述"
   description_optional: "描述（選填）"
   description_placeholder: "提供描述以協助其他人找到合適的頻道"
@@ -2852,7 +2909,26 @@ switcher:
   more_messages_for: "查看關於下列內容的其他訊息"
   placeholder: "尋找人員、訊息、檔案等等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在載入團隊..."
+  discover: "探索"
+  search: "搜尋團隊"
+  search_results: "搜尋結果"
+  teams_for_you: "為您推薦的團隊"
+  with_code: "使用代碼加入團隊"
+  enter_code: "輸入代碼"
+  code_failed: "無法使用該代碼加入團隊。請檢查代碼或嘗試其他代碼。"
+  join: "加入團隊"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "發生問題。請稍後再嘗試加入團隊。"
+  public: "公用"
+  load_failed: "無法載入團隊。請稍後再試。"
+  none_suggested: "目前沒有可推薦的公用團隊。"
+  no_match: "找不到相符的項目。"
 team_page:
+  add_member: "新增成員"
+  add_to_team: "將成員新增至 %{team}"
   loading: "正在載入成員..."
   member: "成員"
   members: "成員"
@@ -2862,6 +2938,8 @@ team_page:
   owner: "擁有者"
   owners: "擁有者"
   search_placeholder: "搜尋成員"
+  guest: "來賓"
+  remove: "移除 %{name}"
 title_bar:
   back: "上一頁"
   demo: "示範"

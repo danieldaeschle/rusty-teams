@@ -25,6 +25,15 @@ use crate::views::post_card::{PostAction, post_in_channel_card};
 
 const FEED_CARD_TOP: f32 = 12.;
 
+/// The conversation and the root message of a post.
+pub(super) type PostKey = (String, String);
+
+/// Each post has its own, so text and files begun below one never move to another.
+pub(super) struct ReplyEditor {
+    pub(super) composer: Entity<Composer>,
+    _subscription: Subscription,
+}
+
 pub(super) struct FeedStash {
     scroller: Entity<MessageScrollerState>,
     rows: Rc<RefCell<Vec<Row>>>,
@@ -186,20 +195,44 @@ impl ConversationView {
         }
     }
 
-    fn reply_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Composer> {
-        if let Some(composer) = &self.reply_composer {
-            return composer.clone();
+    fn new_reply_editor(
+        &mut self,
+        (conversation_id, _): &PostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ReplyEditor {
+        let composer = cx.new(|cx| {
+            let mut composer = Composer::new(self.app.clone(), window, cx).inline();
+            composer.set_conversation(conversation_id, window, cx);
+            composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx);
+            composer
+        });
+        ReplyEditor {
+            _subscription: cx.subscribe_in(&composer, window, Self::on_reply_event),
+            composer,
         }
-        let composer = cx.new(|cx| Composer::new(self.app.clone(), window, cx).inline());
-        let subscription = cx.subscribe_in(&composer, window, Self::on_reply_event);
-        self._subscriptions.push(subscription);
-        self.reply_composer = Some(composer.clone());
-        self.sync_reply_composer(window, cx);
-        composer
+    }
+
+    pub(super) fn reply_composer(&self) -> Option<&Entity<Composer>> {
+        Some(&self.reply_editor.as_ref()?.1.composer)
+    }
+
+    pub(super) fn reply_root(&self) -> Option<&String> {
+        let ((_, root_id), _) = self.reply_editor.as_ref()?;
+        Some(root_id)
+    }
+
+    pub(super) fn has_kept_reply(&self, root_id: &str) -> bool {
+        self.post_key(root_id)
+            .is_some_and(|key| self.kept_replies.contains_key(&key))
+    }
+
+    fn post_key(&self, root_id: &str) -> Option<PostKey> {
+        Some((self.conversation_id()?, root_id.to_owned()))
     }
 
     fn keep_reply_editor_in_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root_id) = self.reply_root.clone() else {
+        let Some(root_id) = self.reply_root().cloned() else {
             return;
         };
         if !self.in_feed() {
@@ -222,21 +255,6 @@ impl ConversationView {
         });
     }
 
-    pub(super) fn sync_reply_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reply_root = None;
-        let (Some(composer), Some(conversation_id)) =
-            (self.reply_composer.clone(), self.conversation_id())
-        else {
-            return;
-        };
-        composer.update(cx, |composer, cx| {
-            composer.set_conversation(&conversation_id, window, cx);
-            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
-            composer.set_text("", window, cx);
-            composer.set_reply(None, cx);
-        });
-    }
-
     pub(super) fn open_reply_editor(
         &mut self,
         root_id: String,
@@ -245,12 +263,6 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
-            // The reply goes into the main composer: an edit still open there would take it.
-            self.composer.update(cx, |composer, cx| {
-                if composer.is_editing() {
-                    composer.cancel_edit(window, cx);
-                }
-            });
             self.open_thread(root_id, window, cx);
             if quote.is_some() {
                 self.composer
@@ -258,82 +270,105 @@ impl ConversationView {
             }
             return;
         }
-        let composer = self.reply_composer(window, cx);
-        let previous = self.reply_root.replace(root_id.clone());
-        let changed = previous.as_deref() != Some(root_id.as_str());
-        if changed && let Some(previous) = &previous {
-            self.keep_reply_draft(previous, cx);
-        }
-        let kept = self.reply_drafts.remove(&root_id).filter(|_| changed);
-        composer.update(cx, |composer, cx| {
-            match &kept {
-                Some(outgoing) => composer.restore(outgoing, window, cx),
-                None if changed => composer.set_text("", window, cx),
-                None => {}
-            }
-            if quote.is_some() || kept.is_none() {
-                composer.set_reply(quote, cx);
-            }
-            composer.focus(window, cx);
-        });
-        self.remeasure_posts(&[Some(root_id), previous], cx);
-    }
-
-    fn keep_reply_draft(&mut self, root_id: &str, cx: &mut Context<Self>) {
-        let unsent = self
-            .reply_composer
-            .as_ref()
-            .and_then(|composer| composer.read(cx).unsent(cx));
-        match unsent {
-            Some(outgoing) => self.reply_drafts.insert(root_id.to_owned(), outgoing),
-            None => self.reply_drafts.remove(root_id),
+        let Some(key) = self.post_key(&root_id) else {
+            return;
         };
+        let newly_opened = self.reply_root() != Some(&root_id);
+        if newly_opened {
+            self.close_reply_editor(cx);
+            let editor = match self.kept_replies.remove(&key) {
+                Some(kept) => kept,
+                None => self.new_reply_editor(&key, window, cx),
+            };
+            self.reply_editor = Some((key, editor));
+        }
+        if let Some(composer) = self.reply_composer().cloned() {
+            composer.update(cx, |composer, cx| {
+                if quote.is_some() || !newly_opened {
+                    composer.set_reply(quote, cx);
+                }
+                composer.focus(window, cx);
+            });
+        }
+        self.remeasure_post(root_id, cx);
     }
 
+    /// Keeps what was begun, with its files, until the reply to this post is opened again.
     pub(super) fn close_reply_editor(&mut self, cx: &mut Context<Self>) {
-        if let Some(root_id) = self.reply_root.take() {
-            self.keep_reply_draft(&root_id, cx);
-            self.remeasure_posts(&[Some(root_id)], cx);
+        let Some((key, editor)) = self.reply_editor.take() else {
+            return;
+        };
+        let root_id = key.1.clone();
+        editor
+            .composer
+            .update(cx, |composer, _| composer.close_popup());
+        if !editor.composer.read(cx).is_empty(cx) {
+            self.kept_replies.insert(key, editor);
+        }
+        self.remeasure_post(root_id, cx);
+    }
+
+    /// Unlike a reply the user closed, this one shows again with its channel's posts.
+    pub(super) fn leave_reply_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(((conversation_id, root_id), _)) = &self.reply_editor {
+            self.left_replies
+                .insert(conversation_id.clone(), root_id.clone());
+            self.close_reply_editor(cx);
         }
     }
 
-    fn remeasure_posts(&mut self, root_ids: &[Option<String>], cx: &mut Context<Self>) {
-        let indices: Vec<usize> = self
+    pub(super) fn return_to_reply_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.in_feed() {
+            return;
+        }
+        let left = self
+            .conversation_id()
+            .and_then(|conversation_id| self.left_replies.remove_entry(&conversation_id));
+        if let Some(key) = left
+            && let Some(editor) = self.kept_replies.remove(&key)
+        {
+            let root_id = key.1.clone();
+            self.reply_editor = Some((key, editor));
+            self.remeasure_post(root_id, cx);
+        }
+    }
+
+    fn remeasure_post(&mut self, root_id: String, cx: &mut Context<Self>) {
+        let index = self
             .rows
             .borrow()
             .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                matches!(row, Row::Post(post) if root_ids.iter().flatten().any(|id| *id == post.root.key))
-            })
-            .map(|(index, _)| index)
-            .collect();
-        self.scroller.update(cx, |scroller, cx| {
-            for index in indices {
-                scroller.remeasure_items(index..index + 1, cx);
-            }
-        });
+            .position(|row| matches!(row, Row::Post(post) if post.root.key == root_id));
+        if let Some(index) = index {
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.remeasure_items(index..index + 1, cx)
+            });
+        }
         cx.notify();
     }
 
     fn on_reply_event(
         &mut self,
-        _: &Entity<Composer>,
+        composer: &Entity<Composer>,
         event: &ComposerEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A kept reply still changes when its upload ends: nobody is typing in this chat then.
+        if self.reply_composer() != Some(composer) {
+            return;
+        }
         self.report_composer_activity(event, cx);
         match event {
             ComposerEvent::Submit(outgoing) => {
-                let Some(root_id) = self.reply_root.clone() else {
+                let Some(root_id) = self.reply_root().cloned() else {
                     return;
                 };
                 self.close_reply_editor(cx);
                 self.send_in_thread(root_id, (**outgoing).clone(), window, cx);
             }
             ComposerEvent::Typing(active) => {
-                let root_id = self.reply_root.clone();
+                let root_id = self.reply_root().cloned();
                 self.send_typing_in(root_id, *active, cx);
             }
             ComposerEvent::Edited => self.keep_reply_editor_in_view(window, cx),
@@ -346,11 +381,11 @@ impl ConversationView {
     }
 
     pub(super) fn stop_reply_typing(&mut self, cx: &mut Context<Self>) {
-        let Some(composer) = self.reply_composer.clone() else {
+        let Some(composer) = self.reply_composer().cloned() else {
             return;
         };
         if composer.update(cx, |composer, _| composer.stop_typing()) {
-            let root_id = self.reply_root.clone();
+            let root_id = self.reply_root().cloned();
             self.send_typing_in(root_id, false, cx);
         }
     }
@@ -437,7 +472,7 @@ impl ConversationView {
         if self.close_new_folder(cx) {
             return true;
         }
-        if self.reply_root.is_some() {
+        if self.reply_editor.is_some() {
             self.close_reply_editor(cx);
             return true;
         }
@@ -458,6 +493,7 @@ impl ConversationView {
     }
 
     pub(super) fn enter_thread_mode(&mut self, root_id: String, cx: &mut Context<Self>) {
+        self.leave_reply_editor(cx);
         let Some(current) = self.current.as_mut() else {
             return;
         };
@@ -473,7 +509,6 @@ impl ConversationView {
         }
         current.mode = ViewMode::Thread(root_id);
         current.pending_reply_jump = None;
-        self.reply_root = None;
     }
 
     pub(super) fn enter_feed_mode(&mut self) -> bool {
@@ -501,6 +536,14 @@ impl ConversationView {
     ) {
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
+        if self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
+            // The reply goes into the main composer: an edit still open there would take it.
+            self.composer.update(cx, |composer, cx| {
+                if composer.is_editing() {
+                    composer.cancel_edit(window, cx);
+                }
+            });
+        }
         self.enter_thread_mode(root_id.clone(), cx);
         self.reload_pending(cx);
         self.rebuild(true, cx);
@@ -564,6 +607,7 @@ impl ConversationView {
         let restored = self.enter_feed_mode();
         self.reload_pending(cx);
         self.rebuild(!restored, cx);
+        self.return_to_reply_editor(cx);
     }
 
     pub(super) fn refresh_thread(&mut self, root_id: String, cx: &mut Context<Self>) {

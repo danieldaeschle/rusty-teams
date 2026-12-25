@@ -23,7 +23,13 @@ const CARD_PADDING_TOP: f32 = 14.;
 const TITLE_SIZE: f32 = 16.;
 const BUTTON_HEIGHT: f32 = 32.;
 const BUTTON_RADIUS: f32 = 4.;
-const VIEW_RECAP_WIDTH: f32 = 108.;
+pub const RECAP_CARD_TAG: &str = "recap-card";
+pub const RECAP_VIEW_TAG: &str = "recap-card/view";
+pub const RECAP_VIEW_LABEL_TAG: &str = "recap-card/view/label";
+pub const RECAP_SHARE_TAG: &str = "recap-card/share";
+/// A narrower title moves the buttons to the next line.
+const RECAP_TITLE_MIN_WIDTH: f32 = 120.;
+const VIEW_RECAP_MIN_WIDTH: f32 = 108.;
 const VIEW_RECAP_SIZE: f32 = 14.;
 const DIVIDER_GAP: f32 = 12.;
 const CONTENT_GAP_TOP: f32 = 12.;
@@ -93,12 +99,14 @@ fn plain_button(id: String, action: RowAction) -> Stateful<Div> {
 fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowAction) -> Div {
     h_flex()
         .w_full()
+        .flex_wrap()
         .items_start()
+        .justify_end()
         .gap(px(4.))
         .child(
             v_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(RECAP_TITLE_MIN_WIDTH))
                 .line_height(px(LINE_HEIGHT))
                 .child(
                     div()
@@ -117,23 +125,30 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                 ),
         )
         .child(
-            h_flex()
-                .pt(px(2.))
-                .gap(px(4.))
+            plain_button(format!("recap-share-{index}"), share)
+                .debug_selector(|| RECAP_SHARE_TAG.into())
+                .mt(px(2.))
+                .w(px(BUTTON_HEIGHT))
+                .hover(|button| button.bg(theme::popup_hover()))
+                .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
+        )
+        .child(
+            plain_button(format!("recap-view-{index}"), open)
+                .debug_selector(|| RECAP_VIEW_TAG.into())
+                .mt(px(2.))
+                .min_w(px(VIEW_RECAP_MIN_WIDTH))
+                .max_w_full()
+                .px(px(12.))
+                .bg(theme::accent())
+                .hover(|button| button.opacity(0.85))
+                .text_size(px(VIEW_RECAP_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::white())
                 .child(
-                    plain_button(format!("recap-share-{index}"), share)
-                        .w(px(BUTTON_HEIGHT))
-                        .hover(|button| button.bg(theme::popup_hover()))
-                        .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
-                )
-                .child(
-                    plain_button(format!("recap-view-{index}"), open)
-                        .w(px(VIEW_RECAP_WIDTH))
-                        .bg(theme::accent())
-                        .hover(|button| button.opacity(0.85))
-                        .text_size(px(VIEW_RECAP_SIZE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::white())
+                    div()
+                        .debug_selector(|| RECAP_VIEW_LABEL_TAG.into())
+                        .min_w_0()
+                        .truncate()
                         .child(tr("calls.recap.view")),
                 ),
         )
@@ -250,6 +265,7 @@ fn recap_card(
         share,
     } = actions;
     v_flex()
+        .debug_selector(|| RECAP_CARD_TAG.into())
         .mt(px(CARD_TOP))
         .w_full()
         .max_w(px(CARD_MAX_WIDTH))

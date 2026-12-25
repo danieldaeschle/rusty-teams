@@ -104,6 +104,7 @@ pub use avatars::{
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
+    sharepoint_thumbnail_url,
 };
 pub use card_actions::{CardActionOutcome, DialogIdentity, TaskDialog, TaskDialogKind};
 pub use card_chart::{
@@ -143,7 +144,10 @@ pub use chatsvc::{
     ScheduledDraft, StatusNote, WindowDirection, WorkLocation, WorkLocationKind,
     WorkLocationSource,
 };
-pub use chatsvc::{ChannelPrivacy, ChatSection, ChatSectionSettings, RecordingPolicy};
+pub use chatsvc::{
+    ChannelPrivacy, ChatSection, ChatSectionSettings, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
+    RecordingPolicy, TeamMemberChange, TeamMemberOutcome,
+};
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,

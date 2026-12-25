@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::markup::{QuotedMessage, graph_body};
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
+use crate::teams_quote::SHARED_CONTACT;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
 const BOT_PREFIX: &str = "28:";
@@ -181,6 +182,7 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
                 Some(json!({
                     "id": item_id.parse::<i64>().ok()?,
                     "mentionText": texts.get(&item_id).cloned().or(name),
+                    "sharedContact": mention["mentionType"] == SHARED_CONTACT,
                     "mentioned": mentioned,
                 }))
             })
@@ -390,6 +392,27 @@ mod tests {
         assert!(record.edited_at.is_some());
         assert!(record.mentions_json.contains("\"user_id\":\"bob\""));
         assert_eq!(record.importance, store::MessageImportance::High);
+    }
+
+    #[test]
+    fn a_shared_contact_names_somebody_without_mentioning_them() {
+        let message = native(
+            "RichText/Html",
+            r#"<p><span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="0">Bo</span></p>"#,
+            json!({
+                "mentions": r#"[{"itemid":0,"mri":"8:orgid:bob","mentionType":"share-contact","displayName":"Bo"}]"#,
+            }),
+        );
+        let graph = graph_message(CHAT, &message).unwrap();
+        let record = message_record(CHAT, &graph).unwrap();
+        let mentions = crate::stored::mentions(&record);
+        assert_eq!(mentions[0].user_id.as_deref(), Some("bob"));
+        assert_eq!(mentions[0].mentioned_user(), None);
+        // An edit must not turn it into a mention, which would notify them.
+        assert_eq!(
+            mentions[0].edit_input("Bo"),
+            Some(crate::MentionInput::contact("bob", "Bo"))
+        );
     }
 
     #[test]

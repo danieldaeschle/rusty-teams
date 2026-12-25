@@ -149,9 +149,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let composer = if self.in_feed() {
-            self.reply_composer
-                .clone()
-                .filter(|_| self.reply_root.is_some())
+            self.reply_composer().cloned()
         } else {
             Some(self.composer.clone())
         };
@@ -446,7 +444,7 @@ impl ConversationView {
         let inline = self.in_feed() && self.channel_kind(cx) == ChannelKind::Posts;
         if let (Some(root_id), true) = (reply_root, inline) {
             self.open_reply_editor(root_id.to_owned(), outgoing.reply.clone(), window, cx);
-            if let Some(composer) = self.reply_composer.clone() {
+            if let Some(composer) = self.reply_composer().cloned() {
                 composer.update(cx, |composer, cx| composer.restore(outgoing, window, cx));
             }
         } else {

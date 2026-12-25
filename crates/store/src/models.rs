@@ -334,6 +334,7 @@ pub struct TeamRights {
     pub add_private_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
+    pub leave: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

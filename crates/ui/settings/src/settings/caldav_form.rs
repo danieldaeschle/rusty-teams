@@ -2,6 +2,7 @@ use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
+use crate::active_locale::localized_input;
 use crate::i18n::tr;
 use crate::views::settings_rows::{control_group, control_row, stacked_field, text_button};
 use app_calendar_state::CalendarState;
@@ -174,10 +175,7 @@ impl IcsForm {
             url: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("https://example.com/calendar.ics")
             }),
-            name: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(tr("settings.calendar.ics_name_placeholder"))
-            }),
+            name: localized_input(|| tr("settings.calendar.ics_name_placeholder"), window, cx),
             show_form: false,
         }
     }

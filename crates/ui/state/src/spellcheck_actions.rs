@@ -17,6 +17,37 @@ impl AppState {
         state.own_words = spellcheck::load_own_words(&self.store);
     }
 
+    /// Another org may have changed the shared settings meanwhile. Also needed before each change,
+    /// so that saving doesn't undo theirs.
+    pub(crate) fn reload_spellcheck_settings(&mut self, cx: &mut Context<Self>) {
+        let state = &self.spellcheck;
+        let (enabled, languages, own_words) = (
+            state.enabled,
+            state.languages.clone(),
+            state.own_words.clone(),
+        );
+        self.load_spellcheck_settings();
+        let same_languages = self.spellcheck.languages == languages;
+        if same_languages
+            && self.spellcheck.enabled == enabled
+            && self.spellcheck.own_words == own_words
+        {
+            return;
+        }
+        if !same_languages {
+            self.forget_speller();
+        }
+        self.ensure_speller(cx);
+        cx.emit(AppEvent::Spellcheck);
+        cx.notify();
+    }
+
+    fn forget_speller(&mut self) {
+        self.spellcheck.speller = None;
+        self.spellcheck.loading = false;
+        self.spellcheck.generation += 1;
+    }
+
     pub fn ensure_speller(&mut self, cx: &mut Context<Self>) {
         if self.spellcheck.enabled && self.spellcheck.speller.is_none() && !self.spellcheck.loading
         {
@@ -74,10 +105,11 @@ impl AppState {
         let Some(language) = spellcheck::find(code) else {
             return;
         };
+        self.reload_spellcheck_settings(cx);
+        self.spellcheck.failed.remove(code);
         if self.spellcheck.languages.iter().any(|known| known == code) {
             return;
         }
-        self.spellcheck.failed.remove(code);
         if spellcheck::locate(language).is_some() || self.mode.demo {
             self.spellcheck.languages.push(code.to_owned());
             spellcheck::save_languages(&self.store, &self.spellcheck.languages);
@@ -95,6 +127,7 @@ impl AppState {
                 .unwrap_or_else(|_| Err("download stopped".to_owned()));
             this.update(cx, |state, cx| {
                 state.spellcheck.downloading.remove(&code);
+                state.reload_spellcheck_settings(cx);
                 match outcome {
                     Ok(_) => {
                         if !state.spellcheck.languages.contains(&code) {
@@ -116,6 +149,7 @@ impl AppState {
     }
 
     pub fn remove_spellcheck_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        self.reload_spellcheck_settings(cx);
         self.spellcheck.languages.retain(|known| known != code);
         self.spellcheck.failed.remove(code);
         spellcheck::save_languages(&self.store, &self.spellcheck.languages);
@@ -124,11 +158,116 @@ impl AppState {
     }
 
     pub fn add_spellcheck_word(&mut self, word: &str, cx: &mut Context<Self>) {
+        self.reload_spellcheck_settings(cx);
         if word.is_empty() || !self.spellcheck.own_words.insert(word.to_lowercase()) {
             return;
         }
         spellcheck::save_own_words(&self.store, &self.spellcheck.own_words);
         cx.emit(AppEvent::Spellcheck);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use store::Store;
+
+    use crate::app_state::{AppEvent, AppState, Mode};
+
+    fn home_and_guest(cx: &mut TestAppContext) -> (Entity<AppState>, Entity<AppState>) {
+        cx.update(gpui_kit::init);
+        let home_store = Arc::new(Store::open_in_memory().unwrap());
+        home_store
+            .set_meta("spellcheck.languages", "en-US")
+            .unwrap();
+        let guest_store = Arc::new(Store::open_in_memory().unwrap());
+        guest_store.take_app_settings_from(home_store.clone());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        (
+            cx.new(|_| AppState::new(home_store, mode)),
+            cx.new(|_| AppState::new(guest_store, mode)),
+        )
+    }
+
+    #[gpui_kit::test]
+    fn another_org_picks_up_the_spell_check_settings_when_it_shows(cx: &mut TestAppContext) {
+        let (home, guest) = home_and_guest(cx);
+        home.update(cx, |state, cx| state.ensure_speller(cx));
+        guest.update(cx, |state, cx| {
+            state.add_spellcheck_language("de", cx);
+            state.add_spellcheck_word("Fabrikam", cx);
+        });
+        cx.run_until_parked();
+        let mut changes = cx.events::<AppEvent, _>(&home);
+        home.update(cx, |state, cx| {
+            let before = state.spellcheck.generation;
+            state.set_shown(true, cx);
+            assert!(state.spellcheck.languages.contains(&"de".to_owned()));
+            assert!(state.spellcheck.own_words.contains("fabrikam"));
+            assert!(state.spellcheck.generation > before, "other dictionaries");
+        });
+        assert!(matches!(changes.try_recv(), Ok(AppEvent::Spellcheck)));
+        cx.run_until_parked();
+        assert!(home.read_with(cx, |state, _| state.spellcheck.speller.is_some()));
+
+        while changes.try_recv().is_ok() {}
+        home.update(cx, |state, cx| state.set_shown(true, cx));
+        assert!(changes.try_recv().is_err(), "nothing changed meanwhile");
+    }
+
+    /// A chat of the hidden org can still be open in a window of its own.
+    #[gpui_kit::test]
+    fn a_change_in_a_hidden_org_keeps_what_the_shown_one_changed(cx: &mut TestAppContext) {
+        type Change = fn(&mut AppState, &mut gpui_kit::Context<AppState>);
+        let changes: [(Change, &[&str], &[&str]); 3] = [
+            (
+                |state, cx| state.add_spellcheck_word("Contoso", cx),
+                &["en-US", "de"],
+                &["contoso", "fabrikam"],
+            ),
+            (
+                |state, cx| state.add_spellcheck_language("fr", cx),
+                &["en-US", "de", "fr"],
+                &["fabrikam"],
+            ),
+            (
+                |state, cx| state.remove_spellcheck_language("en-US", cx),
+                &["de"],
+                &["fabrikam"],
+            ),
+        ];
+        for (change, languages, words) in changes {
+            let (home, guest) = home_and_guest(cx);
+            guest.update(cx, |state, cx| {
+                state.add_spellcheck_word("Fabrikam", cx);
+                state.add_spellcheck_language("de", cx);
+            });
+            home.update(cx, change);
+            guest.update(cx, |state, cx| {
+                state.set_shown(true, cx);
+                assert_eq!(state.spellcheck.languages, languages);
+                let mut own_words: Vec<_> = state.spellcheck.own_words.iter().collect();
+                own_words.sort_unstable();
+                assert_eq!(own_words, words);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn spell_check_turned_off_in_one_org_is_off_in_the_other(cx: &mut TestAppContext) {
+        let (home, guest) = home_and_guest(cx);
+        for enabled in [false, true] {
+            guest.update(cx, |state, cx| state.set_spellcheck_enabled(enabled, cx));
+            home.update(cx, |state, cx| {
+                state.set_shown(true, cx);
+                assert_eq!(state.spellcheck.enabled, enabled);
+            });
+        }
     }
 }

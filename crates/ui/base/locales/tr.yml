@@ -61,6 +61,8 @@ search_page:
   more_files: "Diğer dosyalar"
   more_group_chats: "Diğer grup sohbetleri"
   more_meetings: "Daha fazla toplantı"
+  images: "Görseller"
+  go_to_message: "İletiye git"
   more_messages: "Diğer iletiler"
   more_people: "Diğer kişiler"
   no_results: "'%{term}' için hiçbir sonuç bulunamadı"
@@ -150,6 +152,8 @@ settings:
     third_party: "Üçüncü taraf bildirimi"
     third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
+    app_bar: "UYGULAMA ÇUBUĞU"
+    quick_views: "HIZLI GÖRÜNÜMLER"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU
@@ -366,6 +370,8 @@ settings:
     app_icon_detail: Bu hesabın vurgu rengini kullanın veya orijinal Rusty Teams simgesini koruyun.
     app_icon_auto: Vurgu rengi
     app_icon_original: Orijinal
+    app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
+    app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
@@ -416,7 +422,11 @@ settings:
     status_icons_teams: "Teams (daire ve göz)"
     status_icons_ticks: "Onay işaretleri"
     message_actions: İleti eylemlerini sağ tıklamada göster
+    meeting_section: "Toplantı sohbetlerini kendi bölümlerinde göster"
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster
+    quick_mentions: "Birinin sizden bahsettiği iletiler"
+    quick_drafts: "Başlayıp göndermediğiniz iletiler"
+    quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -845,6 +855,7 @@ calls:
     view: Görünüm
   prejoin:
     camera_off: Kameranız kapalı
+    default_camera: "Varsayılan kamera"
     default_device: Varsayılan cihaz
     starting_camera: Kamera başlatılıyor...
     camera_failed: "Kamera başlatılamadı: %{detail}"
@@ -871,7 +882,6 @@ calls:
     date: Tarih
     start: Başlangıç
     end: Bitiş
-    repeat: "Yinelenme"
     details: Ayrıntılar
     details_placeholder: Ayrıntı ekleyin
     location: "Konum"
@@ -922,14 +932,6 @@ calls:
     partial_create: "Toplantı bağlantısı hazır, ancak %{calendars} takvimine yazılamadı: %{url}"
     caldav_save_only: "Toplantı kaydedildi, ancak bu CalDAV takvimi davet gönderemiyor: %{url}"
     invites_unsent: "Toplantı kaydedildi, ancak davetler gönderilmedi: %{url}"
-    repeat_never: Yinelenmez
-    repeat_daily: Her gün
-    repeat_weekdays: Hafta içi her gün
-    repeat_weekly: Her hafta
-    repeat_monthly: "Her ay"
-    repeat_yearly: "Her yıl"
-    repeat_until: "Bitiş tarihi"
-    repeat_no_end: "Bitiş tarihi yok"
     err_repeat_until: "Seri, ilk toplantıdan önce bitemez."
     scheduler: "Zamanlayıcı"
     time_zone: "Saat dilimi"
@@ -941,6 +943,40 @@ calls:
     suggestion_previous: "Önceki öneri"
     suggestion_next: "Sonraki öneri"
     show_as_unknown: "Bilinmiyor"
+    recurring: "Yinelenen"
+    repeat_every: "Yineleme aralığı"
+    unit_day: "gün"
+    unit_week: "hafta"
+    unit_month: "ay"
+    unit_year: "yıl"
+    repeat_until: "Bitiş"
+    repeat_no_end: "Bitiş tarihi seçin"
+    week_first: "birinci"
+    week_second: "ikinci"
+    week_third: "üçüncü"
+    week_fourth: "dördüncü"
+    week_last: "son"
+    two_days: "%{first} ve %{last}"
+    many_days: "%{days} ve %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "her gün"
+    every_days: "%{count} günde bir"
+    every_week: "her hafta %{days}"
+    every_weeks: "%{count} haftada bir %{days}"
+    every_month_date: "her ayın %{day}. günü"
+    every_months_date: "%{count} ayda bir, ayın %{day}. günü"
+    every_month_weekday: "her ayın %{week} %{weekday} günü"
+    every_months_weekday: "%{count} ayda bir, ayın %{week} %{weekday} günü"
+    every_year_date: "her yıl %{date}"
+    every_year_weekday: "her yıl %{month} ayının %{week} %{weekday} günü"
+    on_day: "Ayın %{day}. günü"
+    on_weekday: "Ayın %{week} %{weekday} günü"
+    on_date: "%{date} tarihinde"
+    on_weekday_of: "%{month} ayının %{week} %{weekday} günü"
+    series_until: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}, bitiş %{until}"
+    series_no_end: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}"
+    series_all_day_until: "Yineleme: %{pattern}, başlangıç %{date}, bitiş %{until}"
+    series_all_day_no_end: "Yineleme: %{pattern}, başlangıç %{date}"
   model:
     respond: Yanıtla
     size_small: Küçük
@@ -1111,6 +1147,7 @@ calls:
     fit_frame: Çerçeveye sığdır
     hide_for_me: Benim için gizle
     hold: Beklet
+    lobby_view: "Göster"
     lobby_many: Lobide %{count} kişi bekliyor
     lobby_one: Lobide 1 kişi bekliyor
     make_attendee: Katılımcı yap
@@ -1460,14 +1497,14 @@ auth:
     syncing: Yeni iletiler eşitleniyor
     opening: "%{title} açılıyor"
     cannot_reach: Teams'e ulaşılamıyor, yeniden deneniyor
-    personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
+    personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
   banner:
     connecting: Bağlanılıyor...
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
     sign_in: Oturum açmanız gerekiyor. Açılan tarayıcı penceresinde Teams'te oturum açın.
     back_to_org: "%{name} kuruluşuna dön"
-    personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
+    personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
     live_unavailable: Canlı güncellemeler kullanılamıyor
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
@@ -1539,6 +1576,10 @@ sidebar:
   syncing: "Eşitleniyor: %{done} / %{total}"
   pinned: Sabitlenmiş
   quick_views: Hızlı görünümler
+  show_quick_view: "Göster"
+  quick_view_always: "Her zaman göster"
+  quick_view_unread: "Okunmamış olduğunda"
+  quick_view_hide: "Gizle"
   teams: Ekipler
   proposal_from: "%{agent} önerisi"
   show_message_previews: İleti önizlemelerini göster
@@ -1571,6 +1612,7 @@ sidebar:
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
   notifications: Bildirimler
@@ -2180,6 +2222,11 @@ fun_picker:
   search_emoji: Emoji ara
   search_gifs: GIF ara
   search_stickers: Çıkartma ara
+  edit_sticker: "Çıkartmayı düzenle"
+  sticker_failed: "Resim yüklenemedi"
+  caption: "Açıklama"
+  caption_top: "Üst açıklama"
+  caption_bottom: "Alt açıklama"
   results: Sonuçlar
   no_emoji_found: Emoji bulunamadı
   no_emoji_results: "\"%{query}\" için emoji yok"
@@ -2351,6 +2398,7 @@ state:
     title_missed: Cevapsız arama
     title_call_started: Arama başladı
     title_call_ended: Arama sona erdi
+    recap_call_with: "%{name} ile arama"
     title_meeting_started: Toplantı başladı
     title_meeting_ended: Toplantı sona erdi
     title_recording_started: Kayıt başladı
@@ -2433,6 +2481,7 @@ state:
     delete: Kanalı sil
     add: Kanal ekle
     manage_team: Ekibi yönet
+    leave_team: "Ekipten ayrıl"
     copy_failed: "Bağlantı kopyalanamadı: %{reason}"
     open_web_failed: "Teams web'de açılamadı: %{reason}"
     copied_to_clipboard: Panoya kopyalandı
@@ -2460,6 +2509,8 @@ state:
     name_length: Kanal adları en fazla 50 karakter olabilir.
     delete_failed: "%{name} kanalını silemedik. Yeniden silmeyi deneyin."
     deleted: "%{name} silindi"
+    leave_failed: "Ekipten ayrılamadınız."
+    leave_last_owner: "%{team} ekibinin son sahibisiniz. Ekipten ayrılabilmeniz için en az bir sahip daha olmalı."
   filters:
     more: Daha fazla filtre
     fewer: Daha az filtre
@@ -2507,6 +2558,9 @@ state:
   team:
     not_connected: Henüz bağlı değil
     members_failed: Üyeler yüklenemedi. Daha sonra yeniden deneyin.
+    not_added: "Eklenemeyen kişi sayısı: %{count}"
+    last_owner: "Bir ekibin en az bir sahibi olmalı. Önce başka birini sahip yapın."
+    change_failed: "Bir sorun oluştu. Yeniden deneyin."
   card:
     not_connected: Bağlı değil
     read_only: Salt okunur mod
@@ -2618,6 +2672,9 @@ channel_dialog:
   delete_private: "%{channel} kanalını silmek istediğinizden emin misiniz? Tüm dosyalar ve konuşmalar silinecek."
   delete_standard: "%{channel} kanalını silmek istediğinizden emin misiniz? Tüm konuşmalar silinecek."
   delete_title: Kanalı sil
+  leave_title: "%{team} ekibinden ayrılmak istediğinizden emin misiniz?"
+  leave_no: "Hayır"
+  leave_yes: "Evet"
   description: Açıklama
   description_optional: Açıklama (isteğe bağlı)
   description_placeholder: Bir açıklama ekleyerek başkalarının doğru kanalı bulmasına yardımcı olun
@@ -2852,7 +2909,26 @@ switcher:
   more_messages_for: "Şunun için daha fazla ileti göster"
   placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
+join_team:
+  loading: "Ekipler yükleniyor..."
+  discover: "Keşfet"
+  search: "Ekip ara"
+  search_results: "Arama sonuçları"
+  teams_for_you: "Sizin için ekipler"
+  with_code: "Bir ekibe kodla katıl"
+  enter_code: "Kodu girin"
+  code_failed: "Bu kodla ekibe katılamadınız. Kodu kontrol edin veya başka bir kod deneyin."
+  join: "Ekibe katıl"
+  joining: "Katılınıyor..."
+  joined: "Katıldınız"
+  failed: "Bir sorun oluştu. Ekibe daha sonra katılmayı deneyin."
+  public: "Genel"
+  load_failed: "Ekipler yüklenemedi. Daha sonra yeniden deneyin."
+  none_suggested: "Şu anda önerilecek genel ekip yok."
+  no_match: "Eşleşme bulunamadı."
 team_page:
+  add_member: "Üye ekle"
+  add_to_team: "%{team} ekibine üye ekle"
   loading: Üyeler yükleniyor...
   member: Üye
   members: Üyeler
@@ -2862,6 +2938,8 @@ team_page:
   owner: Sahip
   owners: Sahipler
   search_placeholder: Üye ara
+  guest: "Konuk"
+  remove: "Kaldır: %{name}"
 title_bar:
   back: "Geri"
   demo: Demo
