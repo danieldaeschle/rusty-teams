@@ -45,5 +45,5 @@ pub use session::{
 };
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
-pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, Transport};
+pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, PageLease, Transport};
 pub use user_realm::{RealmKind, classify_realm_json};

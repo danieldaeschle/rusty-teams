@@ -535,7 +535,7 @@ impl BrowserHost {
     }
 
     /// The work or personal Teams Free browser, with account- and context-scoped profile names.
-    /// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
+    /// Personal opens `teams.live.com`, whose idle page gets light (`linux_park_personal`, ADR 0067).
     pub fn start(&self, store: Arc<store::Store>) -> Arc<dyn session::Transport> {
         let (account, context) = (&self.0.account, self.0.context);
         let personal = context == TeamsContext::Personal;
@@ -715,8 +715,10 @@ impl BrowserHost {
                 }
             }
         });
-        // Parking navigates over a raw CDP transport, so Chromium Work browsers only.
-        if browser.bidi().is_none() && !personal {
+        // Parking navigates over a raw CDP transport, so Chromium browsers only.
+        if browser.bidi().is_none() && personal {
+            crate::linux_park_personal::spawn(park.clone(), browser.clone(), endpoint);
+        } else if browser.bidi().is_none() {
             let host = self.clone();
             let on_guest_tenant = move || host.guest_session_tenant().is_some();
             linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
@@ -1712,8 +1714,21 @@ impl session::Transport for LinuxTransport {
         })
     }
 
+    fn lease_page(&self, app: session::App) -> session::BoxFuture<'_, Option<session::PageLease>> {
+        Box::pin(async move {
+            match app {
+                session::App::Personal => Some(self.park.lease().await),
+                session::App::Teams => None,
+            }
+        })
+    }
+
     fn hold(&self, app: session::App, held: bool) {
         self.park.hold(held);
+        if !held && app == session::App::Personal {
+            // What ends a call would still run in the page.
+            self.park.touch();
+        }
         self.inner.hold(app, held)
     }
 

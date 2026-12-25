@@ -1,0 +1,29 @@
+---
+status: proposed
+date: 2026-12-16
+superseded-by:
+---
+
+# ADR 0067: The idle page of a personal account gets light
+
+## Context
+
+ADR 0022 and 0042 park the idle Teams tab of a work account and leave personal accounts out. There the tab is in use all the time: every request runs in it, and so does the message socket. On one account the hidden browser held 815 MB, of which the Teams web app was about 580 MB. The same tab on `robots.txt` of the same origin left about 300 MB, and the app's own scripts and sockets went on working there, since they need only the origin, its storage and a token. The options were to keep the web app loaded, to sign in without a browser (against ADR 0003), or to park with more care.
+
+## Decision
+
+With a Chromium browser on Linux and macOS, the tab of a personal account moves to the park page a minute after it was opened or last held, under these rules. The sync keeps using the page all along.
+
+- A request in the page and a navigation exclude each other. Requests also wait until the returning web app has stopped redirecting itself, for 10 seconds at most. A request keeps the page until it has answered, so each one has a time limit. If the connection is lost during a write, the page stays for that time. A call holds the tab from the first ring to its end, since its callbacks arrive through the page.
+- It parks only with its sockets connected (messages and calls), a network, a refresh token and at least 20 minutes left on the tokens. On the park page they must be back within 40 seconds, or the web app is loaded again. After three failures in a row it stays loaded until the next start. A return to the web app that did not load is tried again, and a tab that this never moved is left alone.
+- Only the web app renews the sign-in. It is loaded again four minutes before a token ends, since it does not renew one that is still good, and the tab parks once there is a new one.
+- `RUSTY_TEAMS_FULL_PAGE=1` keeps the web app loaded, and loads it again in a tab found on the park page.
+
+## Consequences
+
+- The park page stays in the web app's renderer process. A garbage collection after the checks took that process from about 300 to 85 MB, and the whole browser from 535 to 314 MB.
+- The web app loads about once per token lifetime (about 8 hours), besides the start.
+- The sockets reconnect at each change, which takes some seconds. Messages of that time come with the next sync.
+- During a call the light page is neither checked nor left. If its sockets are down, or a token ends, that is repaired only after the call. Moving the page would cut the call for sure.
+- Microsoft can change what the park page allows. The checks then fail and the app runs as before, with the web app loaded.
+- Firefox browsers still keep the web app loaded, as for work accounts.

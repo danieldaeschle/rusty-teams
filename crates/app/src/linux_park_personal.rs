@@ -1,0 +1,683 @@
+//! The light page of a personal account (Teams Free): like `linux_park`, the hidden tab moves to
+//! a static page of its own origin, but here every request runs in that page, so it is in use all
+//! the time. What differs from a work account:
+//!
+//! - No navigation while a script runs in the page ([`ParkClock::lease`]) or a call holds the tab.
+//! - The page's own scripts need a Teams access token that only the running web app renews. The
+//!   full page comes back shortly before the token ends, and the light one follows once there is a
+//!   new token. The web app renews no token that is still good, so an earlier reload is no use.
+//! - The message socket lives in the page, and so would one for calls. After each change to the
+//!   light page this checks that they are back, which takes a working sign-in. If not, the full
+//!   page returns, and after
+//!   `MAX_PARK_FAILURES` the tab stays on the full page until the next start.
+//! - No navigation without a network: it would trade a working page for an error page.
+//!
+//! The light page only saves memory: whatever goes wrong here ends on the full page, which is how
+//! a personal account ran before.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::json;
+use session::{App, TabControl};
+
+use crate::linux_park::{Attempt, PARK_WAIT, ParkClock, landed_on};
+
+const POLL: Duration = Duration::from_secs(15);
+/// The web app renews a token in the last five minutes before it ends.
+const RENEW_BEFORE_SECS: i64 = 4 * 60;
+/// With less left the full page stays: it would have to come back soon.
+const LIGHT_NEEDS_SECS: i64 = 20 * 60;
+const CLAIM_WAIT: Duration = Duration::from_secs(10);
+const CLAIM_STEP: Duration = Duration::from_millis(100);
+const NAVIGATE_WAIT: Duration = Duration::from_secs(15);
+const CONTROL_WAIT: Duration = Duration::from_secs(5);
+/// How long scripts wait at most for the full page to stop redirecting itself.
+const SETTLE_WAIT: Duration = Duration::from_secs(10);
+const SETTLE_STEP: Duration = Duration::from_millis(500);
+/// The same loaded document in so many reads in a row counts as settled.
+const SETTLED_READS: u32 = 4;
+/// `timeOrigin` differs for each document, while the web app changes its URL without a new one.
+const DOCUMENT_EXPRESSION: &str =
+    "({ started: performance.timeOrigin, loaded: document.readyState === 'complete' })";
+/// How long the sockets may take to come back on the light page.
+const CONNECT_WAIT: Duration = Duration::from_secs(40);
+const CHECK_STEP: Duration = Duration::from_secs(1);
+/// Keeps the full page, for comparing and for support.
+const FULL_PAGE_VARIABLE: &str = "RUSTY_TEAMS_FULL_PAGE";
+
+/// Seconds left of the tokens the page's scripts use, found by what they are for. It counts the
+/// same entries as `findBearer` in `personal_cookie_fetch.js`. No token value leaves the page.
+const TOKENS_EXPRESSION: &str = r#"(() => {
+  const now = Date.now();
+  const found = {signIn: null, people: null, refresh: false};
+  const entries = [];
+  const homes = new Set();
+  let active = null;
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i) || '';
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    if (key.endsWith('active-account-filters') && entry.homeAccountId) active = entry.homeAccountId;
+    if (entry.credentialType === 'AccessToken' && entry.homeAccountId) homes.add(entry.homeAccountId);
+    entries.push(entry);
+  }
+  if (!active && homes.size > 1) return found;
+  const home = active || [...homes][0];
+  for (const entry of entries) {
+    if (typeof entry.secret !== 'string' || !entry.secret) continue;
+    if (home && entry.homeAccountId !== home) continue;
+    const left = Math.floor((Number(entry.expiresOn) * 1000 - now) / 1000);
+    if (entry.credentialType === 'RefreshToken') {
+      if (!entry.expiresOn || left > 0) found.refresh = true;
+      continue;
+    }
+    if (entry.credentialType !== 'AccessToken') continue;
+    if (entry.tokenType && entry.tokenType !== 'Bearer') continue;
+    if (!(left > 0)) continue;
+    const target = String(entry.target || '');
+    if (/auth\.fl\.teams\.microsoft\.com/i.test(target)) found.signIn = Math.max(found.signIn || 0, left);
+    if (/mtsvc\.fl\.teams\.microsoft\.com/i.test(target)) found.people = Math.max(found.people || 0, left);
+  }
+  return found;
+})()"#;
+
+/// Whether the server of the page answers, whatever it says. Past every cache.
+const ONLINE_EXPRESSION: &str = r#"(async () => {
+  try {
+    const url = '/robots.txt?now=' + Date.now();
+    await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    return true;
+  } catch (error) {
+    return false;
+  }
+})()"#;
+
+/// `null` for a socket the app has not started.
+const SOCKETS_EXPRESSION: &str = r#"(() => {
+  const ready = (name) => (window[name] && window[name].ready ? window[name].ready() : null);
+  return {
+    messages: ready('__chatsvcPersonalTrouter'),
+    calls: ready('__callingTrouter'),
+  };
+})()"#;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Tokens {
+    /// For the sign-in of chats, calls and presence.
+    sign_in: Option<i64>,
+    /// For names and pictures.
+    people: Option<i64>,
+    refresh: bool,
+}
+
+impl Tokens {
+    /// The token that ends first, among the ones the full page had.
+    fn shortest(&self, with_people: bool) -> i64 {
+        let sign_in = self.sign_in.unwrap_or_default();
+        match with_people {
+            true => sign_in.min(self.people.unwrap_or_default()),
+            false => sign_in,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+struct Sockets {
+    messages: Option<bool>,
+    calls: Option<bool>,
+}
+
+impl Sockets {
+    fn connected(&self) -> bool {
+        self.messages == Some(true) && self.calls != Some(false)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Stay,
+    /// Go to the light page.
+    Lighten,
+    /// Back to the full page, which renews the tokens.
+    Renew,
+}
+
+/// `with_people` tells whether the full page had a token for names and pictures.
+fn step(parked: bool, tokens: &Tokens, with_people: bool, quiet: bool, in_call: bool) -> Step {
+    if in_call {
+        return Step::Stay;
+    }
+    if parked {
+        return match tokens.shortest(with_people) < RENEW_BEFORE_SECS {
+            true => Step::Renew,
+            false => Step::Stay,
+        };
+    }
+    let lasts = tokens.refresh && tokens.shortest(with_people) >= LIGHT_NEEDS_SECS;
+    match quiet && lasts {
+        true => Step::Lighten,
+        false => Step::Stay,
+    }
+}
+
+/// How a return to the full page went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Return {
+    Loaded,
+    Failed,
+    /// Something else needs the page, or it is another one by now.
+    NotTried,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+struct Document {
+    started: f64,
+    loaded: bool,
+}
+
+/// Tells when a page that may redirect itself has stopped doing so.
+#[derive(Debug, Default)]
+struct Settling {
+    last: Option<Document>,
+    same: u32,
+}
+
+impl Settling {
+    /// Takes one read, `None` when the page could not be read. True once the page has settled.
+    fn settled(&mut self, read: Option<Document>) -> bool {
+        let loaded = read.filter(|document| document.loaded);
+        self.same = match loaded {
+            Some(_) if loaded == self.last => self.same + 1,
+            Some(_) => 1,
+            None => 0,
+        };
+        self.last = loaded;
+        self.same >= SETTLED_READS
+    }
+}
+
+/// What the loop remembers between two polls.
+#[derive(Debug, Default)]
+struct Watch {
+    /// Whether the full page had a token for names and pictures, so the light one needs it too.
+    /// `None` until a full page was seen: the app can start on a tab that is already light.
+    with_people: Option<bool>,
+    /// The light page was checked since it loaded.
+    checked: bool,
+    /// This moved the tab since the full page was last read, so a tab that cannot be read is its
+    /// to repair. It leaves any other full page alone.
+    moved: bool,
+    unreadable: Unreadable,
+}
+
+/// A tab whose storage cannot be read, such as the browser's error page after a navigation
+/// without a network. Nothing in the app reloads a personal tab, so this has to.
+#[derive(Debug, Default)]
+struct Unreadable {
+    polls: u32,
+    reloads: u32,
+}
+
+impl Watch {
+    fn needs_people(&mut self, parked: bool, tokens: &Tokens) -> bool {
+        if tokens.people.is_some() {
+            self.with_people = Some(true);
+        } else if !parked {
+            self.with_people.get_or_insert(false);
+        }
+        self.with_people.unwrap_or(true)
+    }
+}
+
+impl Unreadable {
+    /// Counts one more poll. True when it is time to load the full page again: after two polls,
+    /// since a loading page cannot be read either, then once a minute.
+    fn reload_now(&mut self) -> bool {
+        self.polls += 1;
+        if self.polls < 2 << self.reloads.min(1) {
+            return false;
+        }
+        self.polls = 0;
+        self.reloads += 1;
+        true
+    }
+}
+
+pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
+    let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some();
+    let page = Page {
+        transport: browser::session_transport(&browser, endpoint),
+        browser,
+        clock,
+    };
+    app_base::runtime::handle().spawn(async move {
+        let mut watch = Watch::default();
+        loop {
+            tokio::time::sleep(POLL).await;
+            if !keep_full {
+                page.poll(&mut watch).await;
+            } else if page.leave_light(&mut watch).await {
+                return;
+            }
+        }
+    });
+}
+
+fn record(line: &str) {
+    app_base::diagnostics::record(format!("personal page: {line}"));
+}
+
+struct Page {
+    transport: Arc<dyn session::Transport>,
+    browser: browser::Browser,
+    clock: Arc<ParkClock>,
+}
+
+impl Page {
+    /// A sign-in window is open, or the browser starts or stops.
+    fn browser_in_use(&self) -> bool {
+        self.browser.is_busy() || self.browser.is_visible_managed()
+    }
+
+    /// For a tab that an earlier run of the app left light. True once the full page can be read.
+    async fn leave_light(&self, watch: &mut Watch) -> bool {
+        if self.browser_in_use() {
+            return false;
+        }
+        let Some(tab) = self.tab().await else {
+            return false;
+        };
+        watch.moved |= tab.parked;
+        if !watch.moved {
+            return true;
+        }
+        if !tab.parked && self.read::<Tokens>(TOKENS_EXPRESSION).await.is_some() {
+            return true;
+        }
+        // The network check runs in the page, and it cannot work on an error page.
+        let load = if tab.parked {
+            self.online().await
+        } else {
+            watch.unreadable.reload_now()
+        };
+        if load {
+            self.full_page(&tab, "the light page is turned off").await;
+        }
+        false
+    }
+
+    async fn poll(&self, watch: &mut Watch) {
+        if self.browser_in_use() {
+            return;
+        }
+        let Some(tab) = self.tab().await else {
+            return;
+        };
+        let parked = tab.parked;
+        watch.moved |= parked;
+        let Some(tokens) = self.read::<Tokens>(TOKENS_EXPRESSION).await else {
+            if watch.moved && watch.unreadable.reload_now() {
+                self.full_page(&tab, "the page cannot be read").await;
+            }
+            return;
+        };
+        watch.unreadable = Unreadable::default();
+        watch.moved = parked;
+        let with_people = watch.needs_people(parked, &tokens);
+        let quiet = self.clock.due(Instant::now()) && !self.clock.given_up();
+        let in_call = self.clock.held();
+        // An earlier return to the full page did not work.
+        if parked && self.clock.given_up() {
+            if !in_call && self.online().await {
+                self.full_page(&tab, "the light page failed too often")
+                    .await;
+            }
+            return;
+        }
+        match step(parked, &tokens, with_people, quiet, in_call) {
+            Step::Stay if parked && !watch.checked && !in_call => {
+                watch.checked = self.check(&tab).await;
+            }
+            Step::Stay => {}
+            // Without a network the working page would be lost for an error page.
+            Step::Renew => {
+                if self.online().await {
+                    watch.moved = true;
+                    self.full_page(&tab, "the sign-in ends soon").await;
+                }
+            }
+            Step::Lighten => {
+                let sockets = self.read::<Sockets>(SOCKETS_EXPRESSION).await;
+                if !sockets.is_some_and(|sockets| sockets.connected()) || !self.online().await {
+                    return;
+                }
+                watch.moved = true;
+                match self.lighten(&tab).await {
+                    Attempt::Landed => {
+                        watch.checked = false;
+                        watch.checked = self.check(&tab).await;
+                    }
+                    Attempt::Failed => self.failed(&tab, "it did not load").await,
+                    Attempt::Inconclusive => watch.checked = false,
+                }
+            }
+        }
+    }
+
+    /// `None` without a personal tab, e.g. while the browser restarts or signs in.
+    async fn tab(&self) -> Option<browser::Tab> {
+        let tabs = self.browser.tabs().await.ok()?;
+        tabs.into_iter()
+            .find(|tab| tab.app == Some(browser::App::Personal))
+    }
+
+    /// Whether `tab` is still the one in use. A browser that restarted meanwhile has a new tab,
+    /// which starts up by itself. `Browser::tabs` also refuses a port that another browser took.
+    async fn still_has(&self, tab: &browser::Tab) -> bool {
+        self.tab().await.is_some_and(|now| now.id == tab.id)
+    }
+
+    async fn control(&self) -> Option<TabControl> {
+        let opening = self.transport.open(App::Personal, false);
+        let opened = tokio::time::timeout(CONTROL_WAIT, opening).await.ok()?;
+        Some(opened.ok()??.0)
+    }
+
+    async fn read<T: serde::de::DeserializeOwned>(&self, expression: &str) -> Option<T> {
+        let answer = self.control().await?.evaluate(expression).await.ok()?;
+        serde_json::from_value(answer).ok()
+    }
+
+    async fn online(&self) -> bool {
+        self.read::<bool>(ONLINE_EXPRESSION).await == Some(true)
+    }
+
+    /// Claims the page when no script runs in it. Never queues: a waiting navigation would hold
+    /// back every new script behind a long upload.
+    async fn claim(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        let deadline = Instant::now() + CLAIM_WAIT;
+        loop {
+            if let Some(claim) = self.clock.try_claim_page() {
+                // A call or a sign-in window that came in meanwhile keeps its page.
+                let free = !self.clock.held() && !self.browser_in_use();
+                return free.then_some(claim);
+            }
+            if self.clock.held() || Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(CLAIM_STEP).await;
+        }
+    }
+
+    /// False when the page did not load. Scripts wait meanwhile, so it has a time limit.
+    async fn navigate(&self, control: &TabControl, url: &str) -> bool {
+        let params = json!({ "url": url });
+        let answer = control.call("Page.navigate", params);
+        match tokio::time::timeout(NAVIGATE_WAIT, answer).await {
+            Ok(Ok(answer)) => answer.get("errorText").is_none(),
+            _ => {
+                // Else it could still arrive later and cut the scripts that start now.
+                let stop = control.call("Page.stopLoading", json!({}));
+                let _ = tokio::time::timeout(CONTROL_WAIT, stop).await;
+                false
+            }
+        }
+    }
+
+    async fn lighten(&self, tab: &browser::Tab) -> Attempt {
+        let attempt = self.clock.mark_use();
+        let Some(_page) = self.claim().await else {
+            return Attempt::Inconclusive;
+        };
+        let Some(control) = self.control().await else {
+            return Attempt::Inconclusive;
+        };
+        if !self.still_has(tab).await || !self.clock.may_navigate(attempt) {
+            return Attempt::Inconclusive;
+        }
+        if !self.navigate(&control, App::Personal.park_url(false)).await {
+            return Attempt::Failed;
+        }
+        let read_tabs = || async { self.browser.tabs().await.ok() };
+        let app = browser::App::Personal;
+        landed_on(app, read_tabs, &self.clock, attempt, PARK_WAIT).await
+    }
+
+    /// Whether the light page was found working. One that does not work gives way to the full
+    /// page; a call or a missing network says nothing, and the next poll checks again.
+    async fn check(&self, tab: &browser::Tab) -> bool {
+        let deadline = Instant::now() + CONNECT_WAIT;
+        let mut sockets = Sockets::default();
+        while Instant::now() < deadline {
+            tokio::time::sleep(CHECK_STEP).await;
+            if self.clock.held() || self.browser_in_use() {
+                return false;
+            }
+            // An answer after the deadline does not count.
+            let left = deadline.saturating_duration_since(Instant::now());
+            let reading = self.read(SOCKETS_EXPRESSION);
+            if let Ok(Some(read)) = tokio::time::timeout(left, reading).await {
+                sockets = read;
+            }
+            if sockets.connected() {
+                self.clock.keep_parking_after(true);
+                self.release_memory().await;
+                record("light page on, everything is connected");
+                return true;
+            }
+        }
+        if self.online().await {
+            let Sockets { messages, calls } = sockets;
+            let reason = format!("not connected again (messages {messages:?}, calls {calls:?})");
+            self.failed(tab, &reason).await;
+        }
+        false
+    }
+
+    /// The light page runs in the web app's old process, which keeps some 200 MB of it until the
+    /// next garbage collection. On an idle page that may never come.
+    async fn release_memory(&self) {
+        if let Some(control) = self.control().await {
+            let collect = control.call("HeapProfiler.collectGarbage", json!({}));
+            let _ = tokio::time::timeout(CONTROL_WAIT, collect).await;
+        }
+    }
+
+    async fn failed(&self, tab: &browser::Tab, reason: &str) {
+        match self.full_page(tab, reason).await {
+            Return::NotTried => {}
+            // Counts as well. The next polls try the full page again.
+            Return::Failed => {
+                self.clock.keep_parking_after(false);
+            }
+            Return::Loaded => {
+                if !self.clock.keep_parking_after(false) {
+                    record(
+                        "the light page failed too often, the full page stays until the next start",
+                    );
+                }
+            }
+        }
+    }
+
+    /// Loads the web app again, unless a call or a running script needs the page; the next poll
+    /// tries again then. The quiet period starts over.
+    async fn full_page(&self, tab: &browser::Tab, reason: &str) -> Return {
+        let Some(_page) = self.claim().await else {
+            return Return::NotTried;
+        };
+        let Some(control) = self.control().await else {
+            return Return::NotTried;
+        };
+        if !self.still_has(tab).await || self.clock.held() {
+            return Return::NotTried;
+        }
+        record(&format!("full page: {reason}"));
+        self.clock.touch();
+        let start_url = App::Personal.start_url(false);
+        if !self.navigate(&control, start_url).await {
+            record("the full page did not load");
+            return Return::Failed;
+        }
+        self.settle().await;
+        Return::Loaded
+    }
+
+    /// A navigation answers before the web app has run, which can then redirect once more and cut
+    /// a script that started meanwhile. Call this with the page still claimed.
+    async fn settle(&self) {
+        let settling = async {
+            let mut settling = Settling::default();
+            while !settling.settled(self.read(DOCUMENT_EXPRESSION).await) {
+                tokio::time::sleep(SETTLE_STEP).await;
+            }
+        };
+        if tokio::time::timeout(SETTLE_WAIT, settling).await.is_err() {
+            record("the full page did not settle in time");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tokens(sign_in: i64, people: i64) -> Tokens {
+        Tokens {
+            sign_in: (sign_in > 0).then_some(sign_in),
+            people: (people > 0).then_some(people),
+            refresh: true,
+        }
+    }
+
+    const HOUR: i64 = 3600;
+
+    #[test]
+    fn a_quiet_page_with_a_lasting_sign_in_gets_light() {
+        let good = tokens(8 * HOUR, 8 * HOUR);
+        assert_eq!(step(false, &good, true, true, false), Step::Lighten);
+        assert_eq!(step(false, &good, true, false, false), Step::Stay);
+        assert_eq!(step(false, &good, true, true, true), Step::Stay);
+        // Not signed in, a sign-in that ends soon, or nothing to renew it with.
+        for bad in [
+            tokens(0, 0),
+            tokens(60, 8 * HOUR),
+            tokens(8 * HOUR, 60),
+            Tokens {
+                refresh: false,
+                ..good
+            },
+        ] {
+            assert_eq!(step(false, &bad, true, true, false), Step::Stay, "{bad:?}");
+        }
+        // An account whose full page has no token for people does without it.
+        assert_eq!(
+            step(false, &tokens(8 * HOUR, 0), false, true, false),
+            Step::Lighten
+        );
+    }
+
+    #[test]
+    fn the_full_page_returns_before_a_token_ends_but_not_in_a_call() {
+        let good = tokens(8 * HOUR, 8 * HOUR);
+        assert_eq!(step(true, &good, true, true, false), Step::Stay);
+        for ending in [tokens(60, 8 * HOUR), tokens(8 * HOUR, 60), tokens(0, 0)] {
+            assert_eq!(step(true, &ending, true, false, false), Step::Renew);
+            assert_eq!(step(true, &ending, true, false, true), Step::Stay);
+        }
+        assert_eq!(
+            step(true, &tokens(8 * HOUR, 0), false, true, false),
+            Step::Stay
+        );
+    }
+
+    #[test]
+    fn a_page_that_redirects_itself_settles_only_on_its_last_document() {
+        let page = |started: f64, loaded: bool| Some(Document { started, loaded });
+        let mut settling = Settling::default();
+        let early = [page(1.0, false), page(1.0, true), page(1.0, true), None];
+        assert!(!early.into_iter().any(|read| settling.settled(read)));
+        for _ in 1..SETTLED_READS {
+            assert!(!settling.settled(page(1.0, true)));
+        }
+        assert!(!settling.settled(page(2.0, true)), "a new document");
+        for _ in 2..SETTLED_READS {
+            assert!(!settling.settled(page(2.0, true)));
+        }
+        assert!(settling.settled(page(2.0, true)));
+    }
+
+    #[test]
+    fn a_tab_found_light_gets_its_token_for_people_back() {
+        let without = tokens(8 * HOUR, 0);
+        let mut watch = Watch::default();
+        assert!(watch.needs_people(true, &without));
+        // The full page has none either, so this account does without it.
+        assert!(!watch.needs_people(false, &without));
+        assert!(!watch.needs_people(true, &without));
+        assert!(watch.needs_people(false, &tokens(8 * HOUR, 8 * HOUR)));
+        assert!(watch.needs_people(true, &without));
+    }
+
+    #[test]
+    fn both_sockets_must_be_back_unless_calls_never_started() {
+        let read = |text: &str| serde_json::from_str::<Sockets>(text).unwrap();
+        assert!(read(r#"{"messages":true,"calls":true}"#).connected());
+        assert!(read(r#"{"messages":true,"calls":null}"#).connected());
+        assert!(!read(r#"{"messages":true,"calls":false}"#).connected());
+        assert!(!read(r#"{"messages":null,"calls":true}"#).connected());
+        assert!(!read("{}").connected());
+    }
+
+    #[tokio::test]
+    async fn a_navigation_waits_for_scripts_and_scripts_wait_for_it() {
+        let clock = ParkClock::new();
+        let script = clock.lease().await;
+        assert!(clock.try_claim_page().is_none());
+        drop(script);
+        let navigation = clock.try_claim_page().unwrap();
+        let waiting = tokio::time::timeout(Duration::from_millis(20), clock.lease()).await;
+        assert!(waiting.is_err());
+        drop(navigation);
+        let _script = clock.lease().await;
+    }
+
+    #[test]
+    fn an_unreadable_page_is_loaded_again_once_a_minute() {
+        let mut page = Unreadable::default();
+        let mut reloads = Vec::new();
+        for poll in 1..=15 {
+            if page.reload_now() {
+                reloads.push(poll);
+            }
+        }
+        assert_eq!(reloads, [2, 6, 10, 14]);
+    }
+
+    /// The page's requests skip these entries, so one of them must not keep the page light.
+    #[test]
+    fn only_tokens_the_requests_can_use_are_counted() {
+        for rule in [
+            "entry.tokenType && entry.tokenType !== 'Bearer'",
+            "home && entry.homeAccountId !== home",
+            "!entry.expiresOn || left > 0",
+        ] {
+            assert!(TOKENS_EXPRESSION.contains(rule), "{rule}");
+        }
+    }
+
+    #[test]
+    fn the_page_answers_are_read_as_written() {
+        let answer = json!({"signIn": 120, "people": null, "refresh": true});
+        let read: Tokens = serde_json::from_value(answer).unwrap();
+        assert_eq!(read, tokens(120, 0));
+        for name in ["__chatsvcPersonalTrouter", "__callingTrouter"] {
+            assert!(SOCKETS_EXPRESSION.contains(name));
+        }
+    }
+}

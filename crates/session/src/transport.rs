@@ -12,6 +12,9 @@ use crate::personal_account::{
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// While it lives the host does not navigate the page: a navigation would cut a running request,
+/// and nobody could tell whether the server got it.
+pub type PageLease = tokio::sync::OwnedRwLockReadGuard<()>;
 pub type OpenedTab = (TabControl, Option<TabEvents>);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -50,6 +53,12 @@ pub trait Transport: Send + Sync {
     /// `storage.setCookie`.
     fn supports_cookie_storage(&self) -> bool {
         self.supports_cdp()
+    }
+
+    /// Taken for every script run in the page; waits while the host navigates it. `None` when the
+    /// host never navigates this app's page on its own, or copes with a cut request.
+    fn lease_page(&self, _app: App) -> BoxFuture<'_, Option<PageLease>> {
+        Box::pin(async { None })
     }
 
     /// While held the host must not navigate the app on its own (no parking).

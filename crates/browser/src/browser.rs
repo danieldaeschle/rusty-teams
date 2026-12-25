@@ -865,7 +865,8 @@ impl Browser {
         ready_personal_account(&self.personal_sign_in_report().await)
     }
 
-    /// Ready flag and account name from the unparked Teams Free tab, if any.
+    /// Ready flag and account name from the Teams Free tab, if any. Also from a parked one: it has
+    /// the same storage.
     pub async fn personal_sign_in_report(&self) -> PersonalSignIn {
         let Ok(tabs) = self.tabs().await else {
             return PersonalSignIn::default();
@@ -873,9 +874,6 @@ impl Browser {
         let Some(tab) = targets::app_tab(&tabs, App::Personal) else {
             return PersonalSignIn::default();
         };
-        if tab.parked {
-            return PersonalSignIn::default();
-        }
         self.personal_sign_in(tab).await
     }
 

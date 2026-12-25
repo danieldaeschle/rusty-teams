@@ -124,7 +124,7 @@ impl RealtimeConfig {
 }
 
 impl Realtime {
-    /// Works on a parked tab (same origin, localStorage readable); the CDP attachment keeps it from being parked.
+    /// Works on a parked tab (same origin, localStorage readable); the CDP attachment keeps the tab of a work account from being parked.
     pub async fn start(session: &Session) -> Result<Realtime> {
         Self::start_with(session, RealtimeConfig::default()).await
     }

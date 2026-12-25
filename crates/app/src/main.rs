@@ -17,6 +17,8 @@ mod layout_guard;
 mod linux_browser;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod linux_park_personal;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;

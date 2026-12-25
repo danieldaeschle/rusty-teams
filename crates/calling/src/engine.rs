@@ -239,6 +239,14 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// The callbacks of a personal call arrive through its page, which must not navigate from the
+    /// first ring to the end of the call. A work call has a socket of its own.
+    pub(crate) fn hold_page(&self) -> Option<session::TabHold> {
+        self.config
+            .personal
+            .then(|| self.session.hold_tab(session::App::Personal))
+    }
+
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
         self.endpoint.announced.borrow().clone()
     }
@@ -842,6 +850,10 @@ impl CallEngine {
         if self.inner.already_seen(&notification) {
             return;
         }
+        self.start_ring(notification);
+    }
+
+    fn start_ring(&self, notification: CallNotification) {
         let ring_id = self.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
         let (commands, receiver) = mpsc::unbounded_channel();
         self.inner
@@ -849,7 +861,13 @@ impl CallEngine {
             .lock()
             .expect("rings lock")
             .insert(ring_id, commands);
-        tokio::spawn(ring_task(self.clone(), notification, ring_id, receiver));
+        // Held here, not in the task: the page could move before the task runs.
+        let page_stays = self.inner.hold_page();
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let _page_stays = page_stays;
+            ring_task(engine, notification, ring_id, receiver).await;
+        });
     }
 }
 
@@ -989,7 +1007,9 @@ async fn ring_wait_loop(
                     let _ = answer.send(Some(handle));
                     inner.rings.lock().expect("rings lock").remove(&ring_id);
                     let options = inner.call_options();
+                    let page_stays = inner.hold_page();
                     tokio::spawn(async move {
+                        let _page_stays = page_stays;
                         let _ = engine.run(Plan::Incoming(Box::new(incoming)), options, control).await;
                     });
                     return;
@@ -1128,9 +1148,16 @@ mod tests {
         assert!(calling_realtime_config(true, calling_instance_names()).outlast_refused_login);
     }
 
-    struct DummyTransport;
+    #[derive(Default)]
+    struct DummyTransport {
+        holds: Mutex<Vec<(session::App, bool)>>,
+    }
 
     impl session::Transport for DummyTransport {
+        fn hold(&self, app: session::App, held: bool) {
+            self.holds.lock().unwrap().push((app, held));
+        }
+
         fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
             Box::pin(async { Ok(()) })
         }
@@ -1160,7 +1187,7 @@ mod tests {
     }
 
     async fn test_engine_with_events() -> (CallEngine, mpsc::UnboundedReceiver<EngineEvent>) {
-        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport);
+        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport::default());
         let session = Session::with_transport(transport.clone(), session::SessionConfig::default())
             .await
             .expect("dummy session");
@@ -1407,6 +1434,55 @@ mod tests {
                 events.try_recv(),
                 Err(mpsc::error::TryRecvError::Empty)
             ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_personal_call_keeps_its_page_from_the_ring_to_the_end() {
+        for personal in [true, false] {
+            let transport = Arc::new(DummyTransport::default());
+            let (mut engine, _events) = test_engine_with_events().await;
+            let inner = Arc::get_mut(&mut engine.inner).expect("only one engine");
+            inner.config.personal = personal;
+            inner.session =
+                Session::with_transport(transport.clone(), session::SessionConfig::default())
+                    .await
+                    .unwrap();
+            let holds = || transport.holds.lock().unwrap().clone();
+            let held = (session::App::Personal, true);
+            let released = (session::App::Personal, false);
+
+            // Without an attach link the ring ends at once.
+            let mut notification = dummy_notification();
+            notification.links = Default::default();
+            engine.start_ring(notification);
+            assert_eq!(!holds().is_empty(), personal, "before the ring's task ran");
+            let ended = || engine.inner.rings.lock().unwrap().is_empty();
+            while !ended() || holds().len() % 2 == 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let ring = if personal {
+                vec![held, released]
+            } else {
+                vec![]
+            };
+            assert_eq!(holds(), ring);
+
+            let (handle, control) = call_channel();
+            handle.commands.send(crate::CallCommand::Hangup).unwrap();
+            let _ = engine
+                .run(
+                    Plan::Outgoing(CallSpec::Echo),
+                    CallOptions::default(),
+                    control,
+                )
+                .await;
+            let call = if personal {
+                vec![held, released, held, released]
+            } else {
+                vec![]
+            };
+            assert_eq!(holds(), call);
         }
     }
 

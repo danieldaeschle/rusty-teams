@@ -267,6 +267,8 @@ pub async fn upload_image(
             "filename": filename,
             "base64": STANDARD.encode(bytes),
         },
+        // A little less than the caller below waits, so the page's own answer arrives.
+        "timeoutMs": (Duration::from_secs(55) + upload_allowance(bytes)).as_millis() as u64,
     });
     // A large upload can take minutes; on the shared queue it would hold up sync.
     let answer = session

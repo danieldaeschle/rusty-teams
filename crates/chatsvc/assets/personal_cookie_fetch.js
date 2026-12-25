@@ -2,8 +2,9 @@
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
-  // Both attempts share the download deadline. The authz request has its own timeout.
-  const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
+  // Both attempts share the deadline. The authz request has its own timeout. Every request has
+  // an end: the app does not navigate this page while a script runs in it.
+  const signal = AbortSignal.timeout(args.timeoutMs || 180000);
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
   const activeHomeAccountId = () => {
     let activeHome = null;
@@ -174,6 +175,7 @@ try {
           "X-Skypetoken": skypeToken,
           "x-ms-client-type": "web",
         },
+        signal,
       });
       if (!res.ok) {
         return { error: { status: res.status, body: "imageauth_http_" + res.status } };
@@ -277,6 +279,7 @@ try {
         sharingMode: "Inline",
         filename: args.upload.filename,
       }),
+      signal,
     });
     if (!created.ok) return refused("create", created);
     const id = (await created.json()).id;
@@ -289,6 +292,7 @@ try {
         "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
       },
       body: bytes,
+      signal,
     });
     if (!stored.ok) return refused("put", stored);
     return { status: stored.status, body: { id, base: ams.origin } };
@@ -300,6 +304,7 @@ try {
   if (args.upload) {
     const uploaded = await uploadImage(acquired.token, acquired.ams);
     if (uploaded.status !== 401 || acquired.fresh) return uploaded;
+    signal.throwIfAborted();
     acquired = await acquireSkype(true);
     if (acquired.error) return acquired.error;
     return await uploadImage(acquired.token, acquired.ams);
@@ -308,12 +313,12 @@ try {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
   }
-  const fetchInit = (init) => (signal ? { ...init, signal } : init);
+  const fetchInit = (init) => ({ ...init, signal });
   let built = buildInit(acquired.token);
   if (built.error) return built.error;
   let response = await fetch(args.url, fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     // Another request may have renewed it already.
     const renewed = cache.token && cache.token !== acquired.token;
     if (!renewed) {

@@ -446,7 +446,11 @@ impl Runner {
 
     async fn ensure_and_report(&mut self) {
         match self.ensure().await {
-            Ok(_) => self.last_error = None,
+            Ok(outcome) => match outcome.get("error").and_then(Value::as_str) {
+                // A personal page without a usable token answers instead of failing.
+                Some(error) => self.report_error(format!("ensure_failed: {error}")),
+                None => self.last_error = None,
+            },
             Err(error) => self.report_error(format!("ensure_failed: {error}")),
         }
     }

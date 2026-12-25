@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 10;
+  const VERSION = 11;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
@@ -391,6 +391,8 @@
       flush();
       return state.ready ? 'ready' : state.socket ? 'connecting' : 'waiting';
     },
+    // Whether events arrive: the socket is open and the endpoint registered.
+    ready: () => state.ready && !!state.socket && state.socket.readyState === 1,
     shutdown,
     setActivity,
     resendActivity: () => transmitActivity(false),

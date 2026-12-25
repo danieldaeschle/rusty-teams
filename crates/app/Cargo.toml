@@ -54,6 +54,7 @@ gpui-kit.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 log = "0.4"
+serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true
