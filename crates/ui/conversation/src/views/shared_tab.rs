@@ -24,7 +24,7 @@ use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
     grouped_items, size_label, visible_library_indices,
 };
-use crate::downloads::{DownloadState, percent_label};
+use crate::downloads::{DownloadState, MAX_BULK_DOWNLOAD_FILES, percent_label};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -59,6 +59,7 @@ pub enum SharedCommand {
     SelectFile(usize, bool, u64),
     SelectAllFiles(bool, u64),
     CopySelectedLinks(u64),
+    DownloadSelected(u64),
     Retry,
     ToggleNewFolder,
     Upload,
@@ -79,6 +80,7 @@ pub struct LibraryView<'a> {
     pub path: Option<&'a LibraryPath>,
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
+    pub can_download_selected: bool,
     pub query: &'a str,
     pub sort: LibrarySort,
     pub search: Option<&'a Entity<InputState>>,
@@ -763,6 +765,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
     let toolbar = view.path.map(|path| {
         if !view.selected.is_empty() {
             let copy = run.clone();
+            let download = run.clone();
             let generation = view.generation;
             let can_copy = view.selected.iter().all(|&index| {
                 entries
@@ -783,6 +786,31 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .disabled(!can_copy)
                         .on_click(move |_, window, cx| {
                             copy(SharedCommand::CopySelectedLinks(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-download-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Download)
+                        .label(tr_with(
+                            "shared_tab.bulk_download",
+                            &[("count", &view.selected.len().to_string())],
+                        ))
+                        .tooltip(if view.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+                            tr_with(
+                                "shared_tab.bulk_limit",
+                                &[("count", &MAX_BULK_DOWNLOAD_FILES.to_string())],
+                            )
+                        } else if !view.can_download_selected {
+                            tr("shared_tab.bulk_unavailable")
+                        } else {
+                            tr("shared_tab.bulk_download_hint")
+                        })
+                        .disabled(!view.can_download_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            download(SharedCommand::DownloadSelected(generation), window, cx)
                         }),
                 )
                 .child(tool_button(

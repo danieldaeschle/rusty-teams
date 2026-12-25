@@ -2923,6 +2923,13 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  bulk_retry_session: "Relácia sťahovania sa zmenila. Vyberte súbor v knižnici znova."
+  bulk_download: "Stiahnuť (%{count})"
+  bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."
+  bulk_unavailable: "Vybrané súbory nemožno bezpečne stiahnuť."
+  bulk_download_hint: "Uložiť vybrané súbory bez nahradenia existujúcich. Uložené alebo prebiehajúce sťahovania sa preskočia."
+  bulk_destination: "Vyberte cieľový priečinok"
+  bulk_queued: "Do frontu bolo pridaných %{count} z %{total} vybraných súborov."
   sort: "Zoradiť"
   sort_type: "Typ"
   filter_folder: "Filtrovať tento priečinok"

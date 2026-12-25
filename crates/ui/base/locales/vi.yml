@@ -2923,6 +2923,13 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  bulk_retry_session: "Phiên tải xuống đã thay đổi. Hãy chọn lại tệp trong thư viện."
+  bulk_download: "Tải xuống (%{count})"
+  bulk_limit: "Chọn tối đa %{count} tệp mỗi đợt."
+  bulk_unavailable: "Không thể tải xuống các tệp đã chọn một cách an toàn."
+  bulk_download_hint: "Lưu các tệp đã chọn mà không thay thế tệp hiện có. Bỏ qua các tệp đã lưu hoặc đang tải."
+  bulk_destination: "Chọn thư mục đích"
+  bulk_queued: "Đã đưa %{count} trong số %{total} tệp đã chọn vào hàng đợi."
   sort: "Sắp xếp"
   sort_type: "Loại"
   filter_folder: "Lọc thư mục này"

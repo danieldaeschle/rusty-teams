@@ -2923,6 +2923,13 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  bulk_retry_session: "تغيرت جلسة التنزيل. حدد الملف في المكتبة مرة أخرى."
+  bulk_download: "تنزيل (%{count})"
+  bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."
+  bulk_unavailable: "يتعذر تنزيل الملفات المحددة بأمان."
+  bulk_download_hint: "احفظ الملفات المحددة دون استبدال الملفات الموجودة. يتم تخطي التنزيلات المحفوظة أو الجارية."
+  bulk_destination: "اختر مجلد الوجهة"
+  bulk_queued: "تمت إضافة %{count} من %{total} ملفات محددة إلى قائمة الانتظار."
   sort: "فرز"
   sort_type: "النوع"
   filter_folder: "تصفية هذا المجلد"

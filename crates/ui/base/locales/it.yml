@@ -2923,6 +2923,13 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  bulk_retry_session: "La sessione di download è cambiata. Seleziona nuovamente il file nella raccolta."
+  bulk_download: "Scarica (%{count})"
+  bulk_limit: "Seleziona al massimo %{count} file per gruppo."
+  bulk_unavailable: "Impossibile scaricare in modo sicuro i file selezionati."
+  bulk_download_hint: "Salva i file selezionati senza sostituire quelli esistenti. I download già salvati o in corso vengono ignorati."
+  bulk_destination: "Scegli una cartella di destinazione"
+  bulk_queued: "%{count} di %{total} file selezionati in coda."
   sort: "Ordina"
   sort_type: "Tipo"
   filter_folder: "Filtra questa cartella"

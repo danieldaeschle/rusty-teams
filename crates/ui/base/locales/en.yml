@@ -2923,6 +2923,13 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  bulk_retry_session: "The download session changed. Select the file again in the library."
+  bulk_download: "Download (%{count})"
+  bulk_limit: "Select at most %{count} files in one batch."
+  bulk_unavailable: "The selected files cannot be downloaded safely."
+  bulk_download_hint: "Save selected files without replacing existing files. Already saved or running downloads are skipped."
+  bulk_destination: "Choose a destination folder"
+  bulk_queued: "Queued %{count} of %{total} selected files."
   sort: "Sort"
   sort_type: "Type"
   filter_folder: "Filter this folder"

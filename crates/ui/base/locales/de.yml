@@ -2923,6 +2923,13 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  bulk_retry_session: "Die Download-Sitzung hat sich geändert. Wählen Sie die Datei erneut in der Bibliothek aus."
+  bulk_download: "Herunterladen (%{count})"
+  bulk_limit: "Wählen Sie höchstens %{count} Dateien pro Stapel aus."
+  bulk_unavailable: "Die ausgewählten Dateien können nicht sicher heruntergeladen werden."
+  bulk_download_hint: "Ausgewählte Dateien speichern, ohne vorhandene Dateien zu ersetzen. Bereits gespeicherte oder laufende Downloads werden übersprungen."
+  bulk_destination: "Zielordner auswählen"
+  bulk_queued: "%{count} von %{total} ausgewählten Dateien zur Warteschlange hinzugefügt."
   sort: "Sortieren"
   sort_type: "Typ"
   filter_folder: "Diesen Ordner filtern"
