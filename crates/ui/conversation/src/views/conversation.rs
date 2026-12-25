@@ -1225,7 +1225,7 @@ impl ConversationView {
         }
         self.covered = covered;
         if covered {
-            self.shared.cancel_bulk_delete();
+            self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
             // Called from AppShell::render: marking read updates the app state, so not inside it.

@@ -118,6 +118,15 @@ impl SharedState {
         self.bulk_delete_progress = None;
     }
 
+    pub(super) fn cover_bulk_delete_context(&mut self) {
+        self.cancel_bulk_delete();
+        // An open confirmation may predate the cover even if no batch is
+        // running yet. Invalidate its generation without stranding a load.
+        if matches!(&self.listing, Listing::Ready(_)) {
+            self.generation += 1;
+        }
+    }
+
     fn clear_edit(&mut self) {
         self.new_folder_open = false;
         self.rename_entry = None;
@@ -1387,7 +1396,7 @@ impl ConversationView {
     }
 
     fn bulk_delete_plan(&self, generation: u64, cx: &App) -> Option<BulkDeletePlan> {
-        if !self.library_mutation_allowed(cx) {
+        if self.covered || !self.library_mutation_allowed(cx) {
             return None;
         }
         let state = self.app.read(cx);
@@ -1422,7 +1431,8 @@ impl ConversationView {
 
     fn bulk_delete_context_matches(&self, plan: &BulkDeletePlan, cx: &App) -> bool {
         let state = self.app.read(cx);
-        self.conversation_id().as_deref() == Some(plan.conversation.as_str())
+        !self.covered
+            && self.conversation_id().as_deref() == Some(plan.conversation.as_str())
             && self.shared_active()
             && self.shared.scope == SharedScope::Library
             && self
@@ -2198,6 +2208,14 @@ mod tests {
                     panic!("demo listing is not ready")
                 };
                 assert_eq!(after_stale, &original);
+                let pre_cover = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                view.set_covered(true, cx);
+                view.set_covered(false, cx);
+                view.start_bulk_delete(pre_cover, cx);
+                let Listing::Ready(after_cover) = &view.shared.listing else {
+                    panic!("demo listing is not ready");
+                };
+                assert_eq!(after_cover, &original);
                 let valid = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
                 let deleted_ids: Vec<_> =
                     valid.files.iter().map(|entry| entry.id.clone()).collect();
