@@ -73,12 +73,12 @@ struct FakeSource {
     /// The longest calendar interval the fake serves; longer reads fail.
     calendar_limit: Option<chrono::Duration>,
     files: tempfile::TempDir,
-    /// Runs while a file downloads, once.
-    during_download: DuringDownload,
+    /// Runs once during a file download or presence lookup.
+    during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
 }
 
-type DuringDownload = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+type DuringRequest = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl TeamsSource for FakeSource {
     fn store(&self) -> Result<Arc<Store>, SourceError> {
@@ -92,6 +92,9 @@ impl TeamsSource for FakeSource {
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
         assert_eq!(people, ["user-ada", "user-bob"]);
         Box::pin(async {
+            if let Some(change) = self.during_request.lock().unwrap().take() {
+                change();
+            }
             Ok(["user-ada", "unrequested"]
                 .map(|id| PresenceInfo {
                     user_id: id.to_owned(),
@@ -215,7 +218,7 @@ impl TeamsSource for FakeSource {
         _max_edge: u32,
     ) -> SourceFuture<'a, SavedFile> {
         Box::pin(async move {
-            if let Some(change) = self.during_download.lock().unwrap().take() {
+            if let Some(change) = self.during_request.lock().unwrap().take() {
                 change();
             }
             let picture = file_id == RICH_PICTURE_FILE;
@@ -527,7 +530,7 @@ struct Harness {
     older_pages: OlderPages,
     hub: Arc<AgentHub>,
     server: ServerHandle,
-    during_download: DuringDownload,
+    during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
 }
 
@@ -576,7 +579,7 @@ impl Harness {
         let (ui, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), policy, ui);
         let older_pages = OlderPages::default();
-        let during_download = DuringDownload::default();
+        let during_request = DuringRequest::default();
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let server = mcp::start(
             hub.clone(),
@@ -585,7 +588,7 @@ impl Harness {
                 older_pages: older_pages.clone(),
                 calendar_limit,
                 files: tempfile::tempdir().unwrap(),
-                during_download: during_download.clone(),
+                during_request: during_request.clone(),
                 receipts: receipts.clone(),
             }),
             0,
@@ -598,7 +601,7 @@ impl Harness {
             older_pages,
             hub,
             server,
-            during_download,
+            during_request,
             receipts,
         }
     }
@@ -1329,6 +1332,37 @@ async fn get_presence_only_returns_requested_members_of_an_allowed_chat() {
 }
 
 #[tokio::test]
+async fn get_presence_rechecks_access_and_membership_after_lookup() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let params = json!({"conversation_id": ALLOWED_CHAT, "people": ["user-ada", "user-bob"]});
+
+    let hub = harness.hub.clone();
+    let policy = hub.saved_policy();
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || {
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(BTreeSet::new()),
+            ..hub.saved_policy()
+        });
+    }));
+    let (error, body) = call(&client, "get_presence", params.clone()).await;
+    assert!(error && body.contains("not allowed"), "{body}");
+    assert!(!body.contains("InACall"));
+
+    harness.hub.set_policy(policy);
+    let store = harness.store.clone();
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || {
+        let mut chat = store.chat(ALLOWED_CHAT).unwrap().unwrap();
+        chat.members
+            .retain(|member| member.user_id.as_deref() != Some("user-bob"));
+        store.upsert_chats(&[chat]).unwrap();
+    }));
+    let (error, body) = call(&client, "get_presence", params).await;
+    assert!(error && body.contains("members"), "{body}");
+    assert!(!body.contains("InACall"));
+}
+
+#[tokio::test]
 async fn lists_only_allowed_conversations() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
@@ -2006,7 +2040,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             older_pages: OlderPages::default(),
             calendar_limit: None,
             files: tempfile::tempdir().unwrap(),
-            during_download: DuringDownload::default(),
+            during_request: DuringRequest::default(),
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
         }),
         harness.server.addr.port(),
@@ -2727,7 +2761,7 @@ async fn get_file_gives_nothing_when_access_ends_during_the_download() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let hub = harness.hub.clone();
-    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || {
         hub.set_policy(AgentPolicy {
             chats: Access::Selected(BTreeSet::new()),
             ..hub.saved_policy()
@@ -2748,7 +2782,7 @@ async fn get_file_gives_nothing_when_the_file_is_removed_during_the_download() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let store = harness.store.clone();
-    *harness.during_download.lock().unwrap() = Some(Box::new(move || {
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || {
         change_message(&store, RICH_MESSAGE, |message| {
             message.body_html = WITHDRAWN.to_owned();
         });
