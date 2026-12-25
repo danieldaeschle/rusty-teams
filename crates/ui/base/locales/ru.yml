@@ -176,6 +176,7 @@ settings:
     out_of_office: "НЕТ НА РАБОЧЕМ МЕСТЕ"
     people: "ЛЮДИ"
     ringtones: "МЕЛОДИИ ЗВОНКА"
+    captions: "СУБТИТРЫ И РАСШИФРОВКИ"
     server: "СЕРВЕР"
     teams_and_channels: "КОМАНДЫ И КАНАЛЫ"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Другие узнают, когда вы увидели их сообщения, а вы — когда они увидели ваши. Чтобы параметр вступил в силу в этих чатах, закройте и заново откройте их окна."
   calls:
     ringtones: Мелодии звонка
+    identify_me_in_captions: "Автоматически указывать мое имя в субтитрах и расшифровках"
+    identify_me_in_captions_detail: "Ваше имя отображается рядом с вашими словами в субтитрах и расшифровках. Отключите, чтобы скрыть его во всем Teams."
+    identify_me_loading: "Загрузка из вашей учетной записи Teams..."
+    identify_me_unavailable: "Не удалось прочитать этот параметр из вашей учетной записи Teams."
   about:
     build: "Сборка"
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: Не удалось начать тестовый звонок
     captions_join_failed: Служба субтитров не смогла присоединиться
     caption_language_failed: Не удалось изменить язык речи
+    caption_attribution_save_failed: "Не удалось изменить отображение имени в субтитрах"
     camera_start: "Не удалось запустить камеру: %{detail}"
     camera_restart: "Не удалось перезапустить камеру: %{detail}"
     sharing_start: "Не удалось начать демонстрацию: %{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: "Показать расшифровку"
     size: "Размер"
     spoken_language: "Язык речи"
+    speaker_name: "Имя говорящего"
     stop_detail: "Файл сохраняется в OneDrive организатора, а ссылка приходит в чат собрания."
   stage:
     bring_back: "Вернуть"
