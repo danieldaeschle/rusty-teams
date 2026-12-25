@@ -10,11 +10,16 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
   const now = Date.now();
   let activeHome = null;
   const accounts = [];
+  const plainNames = new Map();
   const tokens = [];
   const add = (value, homeAccountId) => {
     if (typeof value !== 'string') return;
     const trimmed = value.trim();
-    if (!trimmed || !trimmed.includes('@')) return;
+    if (!trimmed) return;
+    if (!trimmed.includes('@')) {
+      if (homeAccountId && !plainNames.get(homeAccountId)) plainNames.set(homeAccountId, trimmed);
+      return;
+    }
     if (accounts.some((seen) => seen.name.toLowerCase() === trimmed.toLowerCase())) return;
     accounts.push({name: trimmed, home: homeAccountId || null});
   };
@@ -31,6 +36,9 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
     try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
     if (!entry || typeof entry !== 'object') continue;
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
+    if (typeof entry.username === 'string' && entry.homeAccountId && !plainNames.has(entry.homeAccountId)) {
+      plainNames.set(entry.homeAccountId, '');
+    }
     add(entry.username, entry.homeAccountId);
     add(entry.preferred_username, entry.homeAccountId);
     add(entry.upn, entry.homeAccountId);
@@ -44,6 +52,11 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
     if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) {
       tokens.push(entry.homeAccountId || null);
     }
+  }
+  // An account made with a Skype name or a phone number has no email address. It goes by that
+  // name then, or by its id when the cache names nothing.
+  for (const [home, name] of plainNames) {
+    if (!accounts.some((entry) => entry.home === home)) accounts.push({name: name || home, home});
   }
   // Bind the name and the ready token to the same account. A token seen before the
   // active-account record must not mark another identity ready.
@@ -325,6 +338,34 @@ mod tests {
         };
         let account =
             |name: &str, home: &str| format!(r#"{{"username":"{name}","homeAccountId":"{home}"}}"#);
+
+        // An account made with a Skype name has no email address, and one may have no name at all.
+        for (entry, expected) in [
+            (account("live:ada.example", "home-a"), "live:ada.example"),
+            (account("", "home-a"), "home-a"),
+        ] {
+            for active in [
+                r#",["msal.active-account-filters", "{\"homeAccountId\":\"home-a\"}"]"#,
+                "",
+            ] {
+                let skype = report(&format!(
+                    r#"[["token-a", {}], ["account-a", {}]{active}]"#,
+                    serde_json::to_string(&token("home-a")).unwrap(),
+                    serde_json::to_string(&entry).unwrap(),
+                ));
+                assert_eq!(ready_personal_account(&skype).as_deref(), Some(expected));
+            }
+        }
+        let email_wins = report(&format!(
+            r#"[["token-a", {}], ["account-a", {}], ["claims-a", {}]]"#,
+            serde_json::to_string(&token("home-a")).unwrap(),
+            serde_json::to_string(&account("live:ada.example", "home-a")).unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+        ));
+        assert_eq!(
+            ready_personal_account(&email_wins).as_deref(),
+            Some("ada@example.test")
+        );
 
         // Token A is stored before the active-account record for B, and B has no fresh token.
         let mixed = report(&format!(
