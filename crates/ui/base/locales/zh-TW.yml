@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "無法將 %{room} 新增至會議"
     spotlight_failed: 無法將該人員設為焦點
     stop_spotlight_failed: 無法停止焦點顯示
+    meeting_timer_failed: "無法更新會議計時器"
     no_chat: "尚未與此人建立聊天"
     bad_meeting_id: "請輸入邀請函中的會議識別碼。"
     consult_hung_up: "%{name} 已掛斷"
@@ -1155,6 +1156,16 @@ calls:
     record: "自動錄製"
     saving: "儲存中..."
     title: "會議選項"
+  timer:
+    menu_item: "計時器"
+    start: "開始"
+    pause: "暫停"
+    resume: "繼續"
+    reset: "重設"
+    cancel: "取消計時器"
+    add_1_min: "+1 分鐘"
+    add_5_min: "+5 分鐘"
+    add_10_min: "+10 分鐘"
   organizer:
     admit_all: "全部准許"
     allow_camera: "允許攝影機"

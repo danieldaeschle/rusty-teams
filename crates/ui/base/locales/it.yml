@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "Impossibile aggiungere %{room} alla riunione"
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
+    meeting_timer_failed: "Impossibile aggiornare il timer della riunione"
     no_chat: Ancora nessuna chat con questa persona
     bad_meeting_id: "Immetti l'ID riunione indicato nell'invito."
     consult_hung_up: "%{name} ha riagganciato"
@@ -1155,6 +1156,16 @@ calls:
     record: Registra automaticamente
     saving: Salvataggio in corso...
     title: Opzioni della riunione
+  timer:
+    menu_item: "Timer"
+    start: "Avvia"
+    pause: "Pausa"
+    resume: "Riprendi"
+    reset: "Reimposta"
+    cancel: "Annulla timer"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: Ammetti tutti
     allow_camera: Consenti fotocamera

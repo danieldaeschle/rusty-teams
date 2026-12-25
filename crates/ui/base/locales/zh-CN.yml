@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
+    meeting_timer_failed: "无法更新会议计时器"
     no_chat: "尚未与此人聊天"
     bad_meeting_id: "请输入邀请中的会议 ID。"
     consult_hung_up: "%{name} 已挂断"
@@ -1155,6 +1156,16 @@ calls:
     record: "自动录制"
     saving: "正在保存…"
     title: "会议选项"
+  timer:
+    menu_item: "计时器"
+    start: "开始"
+    pause: "暂停"
+    resume: "继续"
+    reset: "重置"
+    cancel: "取消计时器"
+    add_1_min: "+1 分钟"
+    add_5_min: "+5 分钟"
+    add_10_min: "+10 分钟"
   organizer:
     admit_all: "全部允许"
     allow_camera: "允许使用摄像头"

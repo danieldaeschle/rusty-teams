@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use calling::{
     AttendeeLimits, CallCommand, CallState, CallUpdate, CameraDevice, CaptionEntry, CaptionState,
-    ContentShare, DeviceChoice, DeviceLists, EndKind, EndReason, HoldState, MeetingCapability,
-    MeetingRole, MeetingTarget, MicStatus, Progress, Reaction, Replacement, RosterEntry, ShareKind,
-    SharePicker, ShareSource, SpeakingDetector, StatsSample, VideoHub, VideoWant,
+    ContentShare, DEFAULT_TIMER_DURATION_MS, DeviceChoice, DeviceLists, EndKind, EndReason,
+    HoldState, MeetingCapability, MeetingRole, MeetingTarget, MeetingTimerState, MicStatus,
+    Progress, Reaction, Replacement, RosterEntry, ShareKind, SharePicker, ShareSource,
+    SpeakingDetector, StatsSample, VideoHub, VideoWant,
 };
 use teams_core::RecordingPolicy;
 use tokio::sync::mpsc::UnboundedSender;
@@ -83,6 +84,11 @@ pub struct ActiveCall {
     pub push_to_talk: PushToTalk,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
+    pub timer_draft_ms: u64,
+    /// The time and its popover show while somebody sets the timer.
+    pub timer_setup_open: bool,
+    /// The timer seen counting down here: only then its end plays the chime.
+    pub timer_counting: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +185,9 @@ impl ActiveCall {
             consult: None,
             push_to_talk: PushToTalk::default(),
             report: None,
+            timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
+            timer_setup_open: false,
+            timer_counting: None,
         }
     }
 
@@ -376,6 +385,7 @@ pub struct CallModel {
     pub hold: HoldState,
     pub health: HealthState,
     pub whiteboard: Option<ContentShare>,
+    pub meeting_timer: Option<MeetingTimerState>,
     pub breakout: Option<BreakoutState>,
     pub main_meeting: Option<MeetingTarget>,
     pub reactions: Vec<ReactionChip>,
@@ -455,6 +465,7 @@ impl CallModel {
             hold: HoldState::Active,
             health: HealthState::default(),
             whiteboard: None,
+            meeting_timer: None,
             breakout: None,
             main_meeting: None,
             reactions: Vec::new(),
@@ -670,6 +681,9 @@ impl CallModel {
                 self.whiteboard = share;
                 self.content_aside &= self.has_content();
             }
+            CallUpdate::MeetingTimer(timer) => {
+                self.meeting_timer = timer.is_active().then_some(timer);
+            }
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -879,6 +893,16 @@ impl CallModel {
         (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
             && self.is_live()
             && !self.lobby
+    }
+
+    pub fn can_use_meeting_timer(&self) -> bool {
+        self.kind == CallKind::Meeting && self.is_live() && !self.lobby
+    }
+
+    /// Organizers, co-organizers, and presenters can start, pause, reset, and cancel the timer.
+    pub fn can_edit_meeting_timer(&self) -> bool {
+        self.can_use_meeting_timer()
+            && (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
     }
 
     pub fn is_pinned(&self, mri: &str) -> bool {
@@ -3337,5 +3361,43 @@ mod tests {
         consult.transfer = ConsultTransfer::Pending;
         assert!(!consult.ready_to_transfer(&model));
         assert_eq!(consult.banner_text(), "Transferring Chris to Ana...");
+    }
+
+    #[test]
+    fn meeting_timer_permissions_require_live_meeting_and_presenter_or_organizer() {
+        let mut meeting = CallModel::meeting("Standup", false);
+        assert!(!meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(meeting.can_use_meeting_timer());
+        // Unknown role (before roster arrives) cannot edit.
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.own_role = Some(MeetingRole::Attendee);
+        assert!(meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.own_role = Some(MeetingRole::Presenter);
+        assert!(meeting.can_edit_meeting_timer());
+
+        meeting.lobby = true;
+        assert!(!meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        let mut organizer = CallModel::meeting("Standup", true);
+        organizer.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(organizer.can_edit_meeting_timer());
+
+        let mut direct = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
+        direct.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!direct.can_use_meeting_timer());
+        assert!(!direct.can_edit_meeting_timer());
     }
 }

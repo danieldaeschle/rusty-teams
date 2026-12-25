@@ -765,6 +765,7 @@ calls:
     room_invite_failed: "Nie udało się dodać %{room} do spotkania"
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
+    meeting_timer_failed: "Nie udało się zaktualizować timera spotkania"
     no_chat: "Nie masz jeszcze czatu z tą osobą"
     bad_meeting_id: "Wpisz identyfikator spotkania z zaproszenia."
     consult_hung_up: "%{name} rozłączył(a) się"
@@ -1155,6 +1156,16 @@ calls:
     record: "Nagrywaj automatycznie"
     saving: "Zapisywanie..."
     title: "Opcje spotkania"
+  timer:
+    menu_item: "Timer"
+    start: "Rozpocznij"
+    pause: "Wstrzymaj"
+    resume: "Wznów"
+    reset: "Resetuj"
+    cancel: "Anuluj timer"
+    add_1_min: "+1 min"
+    add_5_min: "+5 min"
+    add_10_min: "+10 min"
   organizer:
     admit_all: "Wpuść wszystkich"
     allow_camera: "Zezwól na kamerę"

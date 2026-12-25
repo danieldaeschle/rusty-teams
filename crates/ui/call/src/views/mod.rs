@@ -13,6 +13,7 @@ pub mod call_record;
 pub mod call_share_gallery;
 pub mod call_share_prompt;
 pub mod call_stage;
+pub mod call_timer;
 pub mod call_toolbar;
 pub mod call_transcript;
 pub mod call_view;
