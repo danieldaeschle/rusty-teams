@@ -1475,6 +1475,7 @@ agents:
     new_action: Nuova azione
     custom_agent: Agente personalizzato
     unknown_agent: Agente sconosciuto
+    actions_moved: "Le azioni dell'agente eliminato ora usano %{name}."
     add_action: + Aggiungi azione
     add_agent: + Aggiungi agente
     agent: Agente

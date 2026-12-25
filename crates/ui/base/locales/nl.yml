@@ -806,6 +806,7 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+    actions_moved: "De acties van de verwijderde agent gebruiken nu %{name}."
   toast:
     open_chat: Chat openen
     review: Bekijken

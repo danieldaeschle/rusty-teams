@@ -1475,6 +1475,7 @@ agents:
     new_action: 新操作
     custom_agent: 自定义智能体
     unknown_agent: 未知智能体
+    actions_moved: "已删除智能体的操作现在使用 %{name}。"
     add_action: "+ 添加操作"
     add_agent: "+ 添加智能体"
     agent: "智能体"

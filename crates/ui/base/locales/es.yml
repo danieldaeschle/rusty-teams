@@ -817,6 +817,7 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+    actions_moved: "Las acciones del agente eliminado ahora usan %{name}."
   toast:
     open_chat: Abrir chat
     review: Revisar

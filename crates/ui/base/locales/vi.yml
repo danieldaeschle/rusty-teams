@@ -1475,6 +1475,7 @@ agents:
     new_action: "Thao tác mới"
     custom_agent: "Trợ lý AI tùy chỉnh"
     unknown_agent: "Trợ lý AI không xác định"
+    actions_moved: "Các hành động của trợ lý AI đã xóa giờ dùng %{name}."
     add_action: "+ Thêm thao tác"
     add_agent: "+ Thêm trợ lý AI"
     agent: "Trợ lý AI"

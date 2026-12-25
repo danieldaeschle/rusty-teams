@@ -73,7 +73,7 @@ pub fn scan_clis() -> Vec<CliHit> {
 pub fn resolve_program(program: &str) -> Option<PathBuf> {
     let path = Path::new(program);
     if path.is_absolute() || program.contains('/') || program.contains('\\') {
-        return path.is_file().then(|| path.to_path_buf());
+        return can_run(path).then(|| path.to_path_buf());
     }
     for directory in candidate_dirs() {
         if let Some(found) = executable(&directory, program) {
@@ -130,8 +130,19 @@ fn find_binary(names: &[&str], cursor: bool) -> Option<PathBuf> {
 fn executable(directory: &Path, name: &str) -> Option<PathBuf> {
     ["", ".exe", ".cmd"].into_iter().find_map(|extension| {
         let path = directory.join(format!("{name}{extension}"));
-        path.is_file().then_some(path)
+        can_run(&path).then_some(path)
     })
+}
+
+fn can_run(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    path.is_file()
 }
 
 fn looks_like_cursor(path: &Path) -> bool {

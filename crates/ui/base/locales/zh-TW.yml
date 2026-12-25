@@ -1475,6 +1475,7 @@ agents:
     new_action: 新增動作
     custom_agent: 自訂代理程式
     unknown_agent: 未知的代理程式
+    actions_moved: "已刪除代理程式的動作現在使用 %{name}。"
     add_action: "+ 新增動作"
     add_agent: "+ 新增代理程式"
     agent: "代理程式"

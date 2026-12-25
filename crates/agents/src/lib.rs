@@ -29,6 +29,7 @@ pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
 pub use runner::{
     RunOutcome, RunStatus, RunUpdate, probe, run, run_stop_invocation, run_stop_invocation_within,
+    user_command,
 };
 pub use sessions::{
     ExternalSession, RunningSession, encode_project_dir, live_session_names, resolve_project_dir,

@@ -1475,6 +1475,7 @@ agents:
     new_action: Yeni eylem
     custom_agent: Özel agent
     unknown_agent: Bilinmeyen agent
+    actions_moved: "Silinen agentın eylemleri artık %{name} kullanıyor."
     add_action: + Eylem ekle
     add_agent: + Agent ekle
     agent: Agent

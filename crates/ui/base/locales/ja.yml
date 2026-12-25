@@ -1290,6 +1290,7 @@ agents:
     new_action: 新しいアクション
     custom_agent: カスタム エージェント
     unknown_agent: 不明なエージェント
+    actions_moved: "削除したエージェントのアクションは、今後 %{name} を使用します。"
     add_action: "+ アクションを追加"
     add_agent: "+ エージェントを追加"
     agent: "エージェント"

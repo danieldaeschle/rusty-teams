@@ -1470,6 +1470,7 @@ agents:
     new_action: Nova ação
     custom_agent: Agente personalizado
     unknown_agent: Agente desconhecido
+    actions_moved: "As ações do agente excluído agora usam %{name}."
     add_action: "+ Adicionar ação"
     add_agent: "+ Adicionar agente"
     add_folder: "+ Adicionar pasta"

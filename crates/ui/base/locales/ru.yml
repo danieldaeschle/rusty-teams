@@ -1475,6 +1475,7 @@ agents:
     new_action: Новое действие
     custom_agent: Пользовательский агент
     unknown_agent: Неизвестный агент
+    actions_moved: "Действия удалённого агента теперь используют %{name}."
     add_action: "+ Добавить действие"
     add_agent: "+ Добавить агента"
     agent: "Агент"
