@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Dodano bota"
     user_joined: "Użytkownik dołączył"
 shortcuts:
+  edit: "Edytuj skrót"
+  press_keys: "Wpisz własny skrót"
+  not_set: "Nie ustawiono"
+  reserved: "Ten skrót jest zarezerwowany. Wybierz inny."
+  needs_modifier: "Dodaj klawisz, na przykład Ctrl lub Alt."
+  in_use: "Już używany dla: %{name}. Po zapisaniu zostanie tam usunięty."
+  reset: "Przywróć domyślny"
+  reset_all: "Przywróć wszystkie domyślne"
   search: "Szukaj według akcji lub klawiszy"
   empty: "Brak pasujących skrótów"
   title: Skróty klawiaturowe

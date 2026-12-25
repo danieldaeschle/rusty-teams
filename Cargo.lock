@@ -804,6 +804,7 @@ dependencies = [
  "gpui-pre-linux",
  "image",
  "mcp",
+ "serde_json",
  "store",
  "teams-core",
  "tempfile",

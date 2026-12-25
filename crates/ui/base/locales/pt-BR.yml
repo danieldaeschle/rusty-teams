@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Bot adicionado"
     user_joined: "Usuário entrou"
 shortcuts:
+  edit: "Editar atalho"
+  press_keys: "Digite um atalho personalizado"
+  not_set: "Não definido"
+  reserved: "Este atalho é reservado. Escolha outro."
+  needs_modifier: "Adicione uma tecla como Ctrl ou Alt."
+  in_use: "Já usado para: %{name}. Se você salvar, ele será removido de lá."
+  reset: "Restaurar padrão"
+  reset_all: "Restaurar todos os padrões"
   search: "Pesquisar por ação ou teclas"
   empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado

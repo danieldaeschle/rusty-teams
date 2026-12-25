@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Bot ajouté"
     user_joined: "Un utilisateur a rejoint"
 shortcuts:
+  edit: "Modifier le raccourci"
+  press_keys: "Tapez un raccourci personnalisé"
+  not_set: "Non défini"
+  reserved: "Ce raccourci est réservé. Choisissez-en un autre."
+  needs_modifier: "Ajoutez une touche comme Ctrl ou Alt."
+  in_use: "Déjà utilisé pour : %{name}. Si vous enregistrez, il y sera supprimé."
+  reset: "Rétablir la valeur par défaut"
+  reset_all: "Tout rétablir par défaut"
   search: "Rechercher une action ou des touches"
   empty: "Aucun raccourci correspondant"
   title: Raccourcis clavier
