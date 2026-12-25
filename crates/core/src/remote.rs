@@ -262,6 +262,10 @@ pub trait Remote {
         Err(Error::Unsupported("a folder listing"))
     }
 
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        self.list_children(folder).await
+    }
+
     async fn drive_entry_by_url(&self, _web_url: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("a folder by its address"))
     }
@@ -1298,6 +1302,10 @@ impl Remote for Graph {
 
     async fn list_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Ok(Graph::list_children(self, folder).await?)
+    }
+
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        Ok(Graph::list_library_children(self, folder).await?)
     }
 
     async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {

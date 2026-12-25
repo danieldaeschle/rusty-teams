@@ -19,6 +19,7 @@ pub struct DriveEntry {
     pub modified_at: Option<DateTime<Utc>>,
     pub modified_by: Option<String>,
     pub child_count: Option<u64>,
+    pub folder_color: Option<u8>,
     pub download_url: Option<String>,
     pub parent_item_id: Option<String>,
     pub e_tag: Option<String>,
@@ -68,6 +69,8 @@ struct RawEntry {
     last_modified_date_time: Option<DateTime<Utc>>,
     last_modified_by: Option<RawActor>,
     folder: Option<RawFolder>,
+    decorator: Option<serde_json::Value>,
+    list_item: Option<serde_json::Value>,
     #[serde(default, rename = "@microsoft.graph.downloadUrl")]
     download_url: Option<String>,
     parent_reference: Option<RawParent>,
@@ -101,6 +104,62 @@ struct RawParent {
     id: Option<String>,
 }
 
+// SharePoint's observed _ColorHex field is a palette index, not an arbitrary RGB value.
+const FOLDER_COLOR_NAMES: [&str; 16] = [
+    "yellow",
+    "darkRed",
+    "darkOrange",
+    "darkGreen",
+    "darkTeal",
+    "darkBlue",
+    "darkPurple",
+    "darkPink",
+    "gray",
+    "lightRed",
+    "lightOrange",
+    "lightGreen",
+    "lightTeal",
+    "lightBlue",
+    "lightPurple",
+    "lightPink",
+];
+
+fn stored_folder_color(list_item: &serde_json::Value) -> Option<u8> {
+    let value = list_item.get("fields")?.get("_ColorHex")?;
+    let index = match value {
+        serde_json::Value::String(value) => value.parse::<u8>().ok()?,
+        _ => u8::try_from(value.as_u64()?).ok()?,
+    };
+    (usize::from(index) < FOLDER_COLOR_NAMES.len()).then_some(index)
+}
+
+fn decorated_folder_color(decorator: &serde_json::Value) -> Option<u8> {
+    let name = decorator.get("iconColor")?.as_str()?;
+    let name = if name.eq_ignore_ascii_case("grey") {
+        "gray"
+    } else {
+        name
+    };
+    FOLDER_COLOR_NAMES
+        .iter()
+        .position(|color| color.eq_ignore_ascii_case(name))
+        .and_then(|index| u8::try_from(index).ok())
+}
+
+// Reuse the unexpanded listing when the optional metadata query is unsupported.
+// Do not turn authentication or throttling failures, or a foreign next link, into extra requests.
+fn can_retry_plain_listing(error: &Error) -> bool {
+    match error {
+        Error::Session(session::Error::Api {
+            status: 400 | 403 | 404 | 405 | 422 | 500..=599,
+            ..
+        })
+        | Error::Parse(_) => true,
+        Error::Session(error) => error.is_native_request_timeout(),
+        _ => false,
+    }
+}
+
 impl From<RawEntry> for DriveEntry {
     fn from(raw: RawEntry) -> Self {
         let modified_by = raw.last_modified_by.and_then(|actor| {
@@ -118,6 +177,14 @@ impl From<RawEntry> for DriveEntry {
         } else {
             None
         };
+        let folder_color = if raw.folder.is_some() {
+            raw.list_item
+                .as_ref()
+                .and_then(stored_folder_color)
+                .or_else(|| raw.decorator.as_ref().and_then(decorated_folder_color))
+        } else {
+            None
+        };
         DriveEntry {
             drive_id: raw
                 .parent_reference
@@ -130,6 +197,7 @@ impl From<RawEntry> for DriveEntry {
             modified_at: raw.last_modified_date_time,
             modified_by,
             child_count: raw.folder.map(|folder| folder.child_count),
+            folder_color,
             download_url: raw.download_url.filter(|url| !url.is_empty()),
             parent_item_id,
             e_tag,
@@ -215,6 +283,27 @@ impl Graph {
         Ok(entries)
     }
 
+    /// Channel library display only: the general cloud picker keeps its existing query.
+    pub async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        let mut entries: Vec<DriveEntry> = match self
+            .get_all(
+                &urls::folder_children_with_colors(&folder.drive_id, &folder.item_id),
+                Scope::graph(FILES_SCOPE),
+            )
+            .await
+        {
+            Ok(entries) => entries,
+            Err(error) if can_retry_plain_listing(&error) => {
+                return self.list_children(folder).await;
+            }
+            Err(error) => return Err(error),
+        };
+        for entry in &mut entries {
+            entry.fill_missing_drive_id(&folder.drive_id);
+        }
+        Ok(entries)
+    }
+
     pub async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         let answer = self
             .session()
@@ -286,6 +375,196 @@ mod tests {
         ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             panic!("mutation fixture must not diagnose a login")
         }
+    }
+
+    #[test]
+    fn folder_color_metadata_prefers_known_stored_palette_index() {
+        for (index, name) in FOLDER_COLOR_NAMES.iter().enumerate() {
+            let item = json!({"fields": {"_ColorHex": index.to_string()}});
+            assert_eq!(stored_folder_color(&item), Some(index as u8));
+            assert_eq!(
+                decorated_folder_color(&json!({"iconColor": name})),
+                Some(index as u8)
+            );
+        }
+        assert_eq!(
+            stored_folder_color(&json!({"fields":{"_ColorHex":""}})),
+            None
+        );
+        assert_eq!(
+            stored_folder_color(&json!({"fields":{"_ColorHex":5}})),
+            Some(5)
+        );
+        for value in [
+            json!(-1),
+            json!(16),
+            json!("unknown"),
+            json!("#ff0000"),
+            json!(null),
+            json!({}),
+        ] {
+            assert_eq!(
+                stored_folder_color(&json!({"fields":{"_ColorHex":value}})),
+                None
+            );
+        }
+        assert_eq!(
+            decorated_folder_color(&json!({"iconColor":"grey"})),
+            Some(8)
+        );
+        assert_eq!(
+            decorated_folder_color(&json!({"iconColor":"futureColor"})),
+            None
+        );
+        let entries = page(json!({"value": [
+            {"id":"a","name":"Folder","folder":{},"listItem":{"fields":{"_ColorHex":"5"}},"decorator":{"iconColor":"darkRed"}},
+            {"id":"b","name":"Other","folder":{},"listItem":{"fields":{"_ColorHex":"invalid"}},"decorator":{"iconColor":"darkRed"}},
+            {"id":"c","name":"File.pdf","listItem":{"fields":{"_ColorHex":"5"}},"decorator":{"iconColor":"darkRed"}},
+            {"id":"d","name":"Uncolored","folder":{},"listItem":{"fields":{"_ColorHex":""}}},
+            {"id":"e","name":"Decorated","folder":{},"listItem":{"fields":{"_ColorHex":""}},"decorator":{"iconColor":"darkRed"}},
+            {"id":"f","name":"Plain","folder":{}}
+        ]})).items;
+        assert_eq!(entries[0].folder_color, Some(5));
+        assert_eq!(entries[1].folder_color, Some(1));
+        assert_eq!(entries[2].folder_color, None);
+        assert_eq!(entries[3].folder_color, None);
+        assert_eq!(entries[4].folder_color, Some(1));
+        assert_eq!(entries[5].folder_color, None);
+    }
+
+    #[test]
+    fn folder_color_fallback_does_not_retry_authentication_throttling_or_foreign_links() {
+        for status in [400, 403, 404, 405, 422, 500, 503] {
+            assert!(can_retry_plain_listing(
+                &session::Error::api(status, "url", json!({})).into()
+            ));
+        }
+        for status in [401, 429] {
+            assert!(!can_retry_plain_listing(
+                &session::Error::api(status, "url", json!({})).into()
+            ));
+        }
+        for timeout in [
+            "request timed out: error sending request: operation timed out",
+            "no answer within 20 s",
+        ] {
+            assert!(can_retry_plain_listing(
+                &session::Error::api(0, "url", json!(timeout)).into()
+            ));
+        }
+        for unrelated in [
+            "operation timed out",
+            "not connected: operation timed out",
+            "error sending request: connection reset",
+            "no answer within nonsense s",
+        ] {
+            assert!(!can_retry_plain_listing(
+                &session::Error::api(0, "url", json!(unrelated)).into()
+            ));
+        }
+        assert!(!can_retry_plain_listing(
+            &session::Error::api(
+                0,
+                "url",
+                json!("refused: credentials only go to Microsoft hosts over https")
+            )
+            .into()
+        ));
+        assert!(!can_retry_plain_listing(&Error::ForeignNextLink));
+    }
+
+    async fn color_listing_fixture(
+        responses: Vec<(bool, u16, serde_json::Value)>,
+    ) -> Result<Vec<DriveEntry>> {
+        let (parent, _) = listed_item();
+        let mut tab = session::TabChannel::new(false);
+        let session = session::Session::with_transport(
+            std::sync::Arc::new(MutationTab(tab.control.clone())),
+            session::SessionConfig {
+                native_http: false,
+                apps: &[session::App::Teams],
+                ..session::SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let graph = Graph::new(session);
+        let serve = async {
+            for (expanded, status, body) in responses {
+                let mut command = tab
+                    .commands
+                    .recv()
+                    .await
+                    .expect("expected color listing request");
+                assert_eq!(command.method, "Runtime.evaluate");
+                let expression = command.params["expression"].as_str().unwrap();
+                let offset = expression.rfind(")({").unwrap() + 2;
+                let payload: serde_json::Value =
+                    serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+                let requests = payload["requests"].as_array().unwrap();
+                assert_eq!(requests.len(), 1);
+                let request = &requests[0];
+                assert_eq!(request["method"], "GET");
+                assert_eq!(request["anonymous"], false);
+                assert!(request["body"].is_null());
+                let expected = if expanded {
+                    urls::folder_children_with_colors("drive", "parent")
+                } else {
+                    urls::folder_children("drive", "parent")
+                };
+                assert_eq!(request["url"], expected);
+                assert!(command.begin_dispatch());
+                command.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": status, "body": body}]}}
+                })));
+            }
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(graph.list_library_children(&parent), serve)
+        })
+        .await
+        .expect("scripted color listing did not finish");
+        assert!(matches!(
+            tab.commands.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+        result
+    }
+
+    #[tokio::test]
+    async fn folder_color_listing_is_read_only_and_preserves_wire_identity_and_version() {
+        let entries = color_listing_fixture(vec![(
+            true,
+            200,
+            json!({"value":[{
+                "id": "item", "name": "Specs", "folder": {}, "eTag": "\"version\"",
+                "parentReference": {"driveId":"drive", "id":"parent"},
+                "listItem": {"fields":{"_ColorHex":"5"}}
+            }]}),
+        )])
+        .await
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].folder_color, Some(5));
+        assert_eq!(entries[0].parent_item_id.as_deref(), Some("parent"));
+        assert_eq!(entries[0].e_tag.as_deref(), Some("\"version\""));
+    }
+
+    #[tokio::test]
+    async fn folder_color_listing_falls_back_to_plain_graph_on_optional_rejection() {
+        let entries = color_listing_fixture(vec![
+            (true, 403, json!({"error":{"code":"accessDenied"}})),
+            (
+                false,
+                200,
+                json!({"value":[{"id":"item","name":"Specs","folder":{}}]}),
+            ),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].folder_color, None);
+        assert_eq!(entries[0].drive_id, "drive");
     }
 
     async fn mutation_fixture(
