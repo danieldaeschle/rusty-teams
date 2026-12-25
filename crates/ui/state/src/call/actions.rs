@@ -2823,7 +2823,7 @@ mod tests {
     use crate::call::demo::demo_ring;
     use crate::call::features::room_closed_move;
     use crate::call::model::BreakoutState;
-    use crate::call::{CaptionPosition, CaptionSize, RecordAction, ViewSettings};
+    use crate::call::{CaptionPosition, CaptionSize, RecordAction, SpeakerLevel, ViewSettings};
     use crate::data::Person;
     use chatsvc::sounds::CallTone;
 
