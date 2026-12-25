@@ -138,6 +138,9 @@ impl NotificationCenter {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let delegate = NotificationResponseDelegate::new(sender.clone());
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // Rusty Teams: alerts of an earlier start belong to nothing any more, a reply typed into
+        // one could not be sent.
+        center.removeAllDeliveredNotifications();
 
         Some(Self {
             center,

@@ -10,6 +10,8 @@ const CAPACITY: usize = 200;
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopTarget {
     pub pending: Option<Box<super::rules::Incoming>>,
+    /// The message, for the card that keeps a reply which could not be sent.
+    pub message: Option<Box<super::rules::Incoming>>,
     pub conversation_id: String,
     pub message_id: String,
     pub org: Option<Org>,
@@ -116,6 +118,7 @@ mod tests {
     fn target(conversation_id: &str) -> DesktopTarget {
         DesktopTarget {
             pending: None,
+            message: None,
             mention: false,
             conversation_id: conversation_id.to_owned(),
             message_id: "m".to_owned(),
