@@ -48,28 +48,27 @@ fn options() -> &'static usvg::Options<'static> {
 }
 
 fn svg(width: u32, height: u32, size: f32, lines: &[Line], style: &Style) -> String {
-    let mut svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><g font-family="'{}', '{FALLBACK_FAMILY}'" font-size="{size}" text-anchor="middle" fill="{}""#,
-        style.family, style.color
-    );
-    if style.outlined {
-        // Behind the letters: a font whose shapes overlap would show lines inside them.
-        svg.push_str(
-            r#" stroke="black" stroke-width="3" stroke-linejoin="round" paint-order="stroke""#,
-        );
-    }
-    svg.push('>');
+    let mut texts = String::new();
     for line in lines {
         let _ = write!(
-            svg,
+            texts,
             r#"<text x="{}" y="{}">{}</text>"#,
             line.center,
             line.baseline,
             teams_core::escape_html(&line.text)
         );
     }
-    svg.push_str("</g></svg>");
-    svg
+    // Behind the letters: a font whose shapes overlap would show lines inside them.
+    let outline = match style.outlined {
+        true => format!(
+            r#"<g fill="black" stroke="black" stroke-width="3" stroke-linejoin="round">{texts}</g>"#
+        ),
+        false => String::new(),
+    };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><g font-family="'{}', '{FALLBACK_FAMILY}'" font-size="{size}" text-anchor="middle">{outline}<g fill="{}">{texts}</g></g></svg>"#,
+        style.family, style.color
+    )
 }
 
 fn text_width(text: &str, style: &Style) -> f32 {
@@ -294,6 +293,14 @@ mod tests {
                 .map(|(_, y, _)| y)
                 .collect::<Vec<_>>()
         };
+        // Inside a letter is no trace of its outline.
+        let stem = with_caption(&template, Caption::TopAndBottom, &["H".into()]);
+        let dark = |y: u32| (0..250).filter(|x| stem.get_pixel(*x, y).0[0] < 20).count();
+        assert!((25..60).any(|y| dark(y) > 0));
+        assert!(
+            (40..50).all(|y| dark(y) <= 12),
+            "only the two edges of each stem"
+        );
         assert!(rows(["one", ""]).iter().all(|y| *y < 100));
         assert!(rows(["", "two"]).iter().all(|y| *y > 150));
     }
