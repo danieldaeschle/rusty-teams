@@ -265,6 +265,9 @@ pub fn apply_action(
 }
 
 /// Builds the `POST updateMeetingStates` body matching Teams web (`calling-shell` `updateMeetingStatesAsync`).
+///
+/// A request names the state it changes, not the one it makes: the server counts up itself and
+/// refuses any other number with "Invalid Sequence Number".
 pub fn update_meeting_states_body(
     from: Value,
     state: &MeetingTimerState,
@@ -278,7 +281,7 @@ pub fn update_meeting_states_body(
                 "value": {
                     "data": state.wire_data_json(),
                 },
-                "sequenceNumber": state.sequence_number,
+                "sequenceNumber": state.sequence_number.saturating_sub(1),
             }
         },
         "updateMeetingStatesStatus": status_callback_url,
@@ -610,10 +613,15 @@ mod tests {
             body["updateMeetingStatesStatus"],
             "https://trouter/callAgent/c/1/conversation/updateMeetingStatesStatus/"
         );
-        assert_eq!(body["meetingStates"]["timer"]["sequenceNumber"], 1);
+        assert_eq!(
+            body["meetingStates"]["timer"]["sequenceNumber"], 0,
+            "the first change goes out on no timer yet"
+        );
 
+        let mut published = body.clone();
+        published["meetingStates"]["timer"]["sequenceNumber"] = json!(1);
         let mut watcher = MeetingTimerWatcher::default();
-        let parsed = watcher.apply(&body).expect("timer state parsed");
+        let parsed = watcher.apply(&published).expect("timer state parsed");
         assert_eq!(parsed.status, TimerStatus::InProgress);
         assert_eq!(parsed.original_duration_ms, 300_000);
         assert_eq!(parsed.remaining_duration_ms, 300_000);
