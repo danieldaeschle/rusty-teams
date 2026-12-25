@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: تعذّر تغيير إعداد الكاميرا ذلك
     attendee_settings_failed: تعذّر تغيير إعدادات الحضور
     invite_person_failed: "تعذّرت دعوة هذا الشخص"
+    room_invite_failed: "تعذّرت إضافة %{room} إلى الاجتماع"
     spotlight_failed: "تعذّر إبراز هذا الشخص"
     stop_spotlight_failed: تعذّر إيقاف الإبراز
     no_chat: "لا توجد محادثة مع هذا الشخص بعد"
@@ -865,6 +866,10 @@ calls:
     joined_many: "عدد الآخرين الذين انضموا: %{count}"
     joined_over_99: "انضم أكثر من 99 شخصًا آخر"
     in_meeting: "في هذا الاجتماع"
+    search_room: "البحث عن غرفة"
+    rooms_failed: "تعذّر تحميل الغرف"
+    rooms_none: "لم يتم العثور على غرف"
+    room_audio_hint: "سينضم جهازك بدون صوت حتى تتولى الغرفة الميكروفون ومكبرات الصوت."
   join_dialog:
     title: انضم بمعرّف اجتماع
     meeting_id: معرّف الاجتماع
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "لا توجد مكالمات واردة"
     no_outgoing: "لا توجد مكالمات صادرة"
     audio_computer: "صوت الحاسوب"
+    audio_room: "صوت الغرفة"
     audio_none: "لا تستخدم الصوت"
     reminder_started: "%{clock} - بدأ"
     reminder_live: "%{clock} - مباشر الآن"

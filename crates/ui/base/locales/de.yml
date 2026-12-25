@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Diese Kameraeinstellung konnte nicht geändert werden
     attendee_settings_failed: Teilnehmereinstellungen konnten nicht geändert werden
     invite_person_failed: Diese Person konnte nicht eingeladen werden
+    room_invite_failed: "%{room} konnte nicht zur Besprechung hinzugefügt werden"
     spotlight_failed: Diese Person konnte nicht hervorgehoben werden
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
     no_chat: "Noch kein Chat mit dieser Person"
@@ -865,6 +866,10 @@ calls:
     joined_many: "%{count} weitere sind beigetreten"
     joined_over_99: "Mehr als 99 weitere sind beigetreten"
     in_meeting: "In dieser Besprechung"
+    search_room: "Nach einem Raum suchen"
+    rooms_failed: "Räume konnten nicht geladen werden"
+    rooms_none: "Keine Räume gefunden"
+    room_audio_hint: "Ihr Gerät tritt ohne Audio bei, damit der Raum Mikrofon und Lautsprecher übernimmt."
   join_dialog:
     title: Mit Besprechungs-ID beitreten
     meeting_id: Besprechungs-ID
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "Keine eingehenden Anrufe"
     no_outgoing: "Keine ausgehenden Anrufe"
     audio_computer: "Computer-Audio"
+    audio_room: "Raumaudio"
     audio_none: "Kein Audio verwenden"
     reminder_started: "%{clock} - gestartet"
     reminder_live: "%{clock} - läuft jetzt"

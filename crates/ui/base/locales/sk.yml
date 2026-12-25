@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Toto nastavenie kamery sa nepodarilo zmeniť
     attendee_settings_failed: Nastavenia účastníkov sa nepodarilo zmeniť
     invite_person_failed: Túto osobu sa nepodarilo pozvať
+    room_invite_failed: "Nepodarilo sa pridať %{room} do schôdze"
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
     no_chat: "S touto osobou zatiaľ nemáte chat"
@@ -865,6 +866,10 @@ calls:
     joined_many: "Počet ďalších pripojených osôb: %{count}"
     joined_over_99: "Pripojilo sa viac ako 99 ďalších osôb"
     in_meeting: "Na tejto schôdzi"
+    search_room: "Vyhľadať miestnosť"
+    rooms_failed: "Miestnosti sa nepodarilo načítať"
+    rooms_none: "Nenašli sa žiadne miestnosti"
+    room_audio_hint: "Vaše zariadenie sa pripojí bez zvuku, aby mikrofón a reproduktory obsluhovala miestnosť."
   join_dialog:
     title: Pripojiť sa pomocou ID schôdzky
     meeting_id: ID schôdzky
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "Žiadne prichádzajúce hovory"
     no_outgoing: "Žiadne odchádzajúce hovory"
     audio_computer: "Zvuk počítača"
+    audio_room: "Zvuk miestnosti"
     audio_none: "Nepoužívať zvuk"
     reminder_started: "%{clock} – začala sa"
     reminder_live: "%{clock} – práve prebieha"

@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Impossibile modificare questa impostazione della fotocamera
     attendee_settings_failed: Impossibile modificare le impostazioni dei partecipanti
     invite_person_failed: Impossibile invitare questa persona
+    room_invite_failed: "Impossibile aggiungere %{room} alla riunione"
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
     no_chat: Ancora nessuna chat con questa persona
@@ -865,6 +866,10 @@ calls:
     joined_many: "Si sono unite altre %{count} persone"
     joined_over_99: "Si sono unite più di 99 altre persone"
     in_meeting: "In questa riunione"
+    search_room: "Cerca una sala"
+    rooms_failed: "Impossibile caricare le sale"
+    rooms_none: "Nessuna sala trovata"
+    room_audio_hint: "Il tuo dispositivo entrerà senza audio così la sala gestisce microfono e altoparlanti."
   join_dialog:
     title: Partecipa con un ID riunione
     meeting_id: ID riunione
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: Nessuna chiamata in entrata
     no_outgoing: Nessuna chiamata in uscita
     audio_computer: Audio del computer
+    audio_room: "Audio della sala"
     audio_none: "Non usare l'audio"
     reminder_started: "%{clock} - iniziata"
     reminder_live: "%{clock} - in corso"
