@@ -2708,6 +2708,59 @@ async fn the_command_lists_and_gets_files() {
 }
 
 #[tokio::test]
+async fn what_the_command_writes_waits_for_the_review() {
+    let harness = Harness::start(true).await;
+    let asked = json!({"conversation": ALLOWED_CHAT, "text": "Build is green"});
+    let (status, started) = command(&harness, "message/send", asked).await;
+    assert_eq!((status, &started["state"]), (200, &json!("pending")));
+    let proposal = started["proposal_id"].as_str().unwrap();
+    let wait = json!({"proposal": proposal, "since": started["since"], "timeout_seconds": 0});
+    let (_, open) = command(&harness, "proposal/wait", wait.clone()).await;
+    assert!(open["state"].is_null(), "{open}");
+
+    harness.hub.request_revision(proposal, "shorter").unwrap();
+    let (_, decided) = command(&harness, "proposal/wait", wait).await;
+    assert_eq!(decided["state"], "revision_requested");
+    assert_eq!(decided["feedback"], "shorter");
+}
+
+#[tokio::test]
+async fn the_command_writes_only_with_the_right_and_only_what_is_there() {
+    let harness = Harness::start(false).await;
+    let asked = json!({"conversation": ALLOWED_CHAT, "text": "Hello"});
+    let (status, answer) = command(&harness, "message/send", asked).await;
+    assert_eq!(status, 403);
+    assert_eq!(answer["error"]["code"], "access_off");
+
+    let harness = Harness::start(true).await;
+    for (path, asked, code) in [
+        (
+            "message/send",
+            json!({"conversation": HIDDEN_CHAT, "text": "Hello"}),
+            "not_found",
+        ),
+        (
+            "message/send",
+            json!({"conversation": ALLOWED_CHAT, "text": " "}),
+            "invalid_argument",
+        ),
+        (
+            "message/delete",
+            json!({"conversation": ALLOWED_CHAT, "message": "nothing"}),
+            "not_found",
+        ),
+        (
+            "message/edit",
+            json!({"conversation": ALLOWED_CHAT, "message": RICH_MESSAGE, "text": "New"}),
+            "not_found",
+        ),
+    ] {
+        let (_, answer) = command(&harness, path, asked).await;
+        assert_eq!(answer["error"]["code"], code, "{path}: {answer}");
+    }
+}
+
+#[tokio::test]
 async fn the_command_names_wrong_arguments_and_unknown_commands() {
     let harness = Harness::start(false).await;
     let (status, answer) = command(&harness, "message/get", json!({})).await;
