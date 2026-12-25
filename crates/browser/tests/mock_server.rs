@@ -30,8 +30,6 @@ fn fast_watchdog() -> WatchdogConfig {
         died_wait: Duration::from_millis(30),
         probe_interval: Duration::from_millis(50),
         probe_failures: 2,
-        hung_backoff: Duration::from_millis(50),
-        max_hung_backoff: Duration::from_millis(200),
         login_grace: Duration::ZERO,
     }
 }
@@ -717,6 +715,47 @@ async fn hung_stop_falls_back_to_kill_when_close_is_ignored() {
     );
     assert_eq!(*harness.launcher.kills.lock().unwrap(), 1);
     assert_eq!(harness.launcher.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn watchdog_backs_off_repeated_hung_restarts() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let config = WatchdogConfig {
+        probe_interval: Duration::from_millis(600),
+        ..fast_watchdog()
+    };
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), config);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+
+    // Keep the mock hung across the relaunch so no slow-wakeup race can produce an Ok probe
+    // before the test re-arms the hang.
+    harness.mock.set_stay_hung(true);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+
+    let first_restart_seen = tokio::time::Instant::now();
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    let second_gap = first_restart_seen.elapsed();
+    // With 600 ms probe_interval and 200 ms probe timeout, two unbacked-off probes take ~1.6 s;
+    // the 4x cooldown waits at least 2.4 s from restart completion (2.1 s leaves scheduling slack).
+    assert!(
+        second_gap >= Duration::from_millis(2100),
+        "second hung restart happened too quickly: {second_gap:?}"
+    );
+    harness.mock.answer_again();
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+    assert_eq!(harness.launcher.requests.lock().unwrap().len(), 3);
+    assert_eq!(harness.browser.probe_renderer().await, RendererState::Ok);
 }
 
 #[tokio::test]
