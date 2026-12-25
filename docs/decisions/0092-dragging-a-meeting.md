@@ -13,9 +13,10 @@ A meeting I organize can be dragged to another time in the week and day grids ([
 
 - The same meetings as Edit can be dragged, and only in the user's own calendars. The drop is saved through the edit's PATCH, with the new start and end and nothing else.
 - The drop is sent without a confirmation. An occurrence of a series asks "This occurrence" or "Entire series".
-- "Entire series" moves the time of day only, so it is offered when the drop stays on the same day. The series master's start and end are patched in the zone the series was made in, so it keeps its wall-clock time across clock changes.
+- "Entire series" moves the time of day only, so it is offered when the drop stays on the same day. The series master keeps its date and takes the dropped time of day, in the zone the series was made in, so it keeps its wall-clock time across clock changes.
 
 ## Consequences
 
 - People invited get the update as soon as the block is dropped.
+- "Entire series" moves past occurrences too.
 - Outlook may reset occurrences that were changed one by one when the series time changes.
