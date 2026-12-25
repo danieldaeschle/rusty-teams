@@ -617,10 +617,15 @@ mod tests {
     /// whole process.
     static FORWARDING: Mutex<()> = Mutex::new(());
 
+    /// A test that ran before may have left its activation behind.
     fn forwarding() -> std::sync::MutexGuard<'static, ()> {
-        FORWARDING
+        let held = FORWARDING
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_else(|poison| poison.into_inner());
+        take_activation();
+        take_activation_token();
+        take_commands();
+        held
     }
 
     fn wait_for_commands() -> Vec<String> {
