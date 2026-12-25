@@ -1943,6 +1943,10 @@ conversation:
     see_all_people: Alle Personen in diesem Chat anzeigen
     back: Zurück
     pinned_post: Angehefteter Beitrag
+  thread_pane:
+    new: "Neuer Thread"
+    send_to: "Senden an: nur Thread"
+    close: "Thread schliessen"
   header:
     back_to_channel: Zurück zum Kanal
     conversation: Unterhaltung

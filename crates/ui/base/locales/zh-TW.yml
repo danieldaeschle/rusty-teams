@@ -1943,6 +1943,10 @@ conversation:
     see_all_people: 查看此聊天中的所有成員
     back: 返回
     pinned_post: 已釘選貼文
+  thread_pane:
+    new: "新討論串"
+    send_to: "傳送至：僅討論串"
+    close: "關閉討論串"
   header:
     back_to_channel: 返回頻道
     conversation: 對話

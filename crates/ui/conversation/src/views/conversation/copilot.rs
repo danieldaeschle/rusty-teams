@@ -136,6 +136,7 @@ impl ConversationView {
         }
         if self.copilot.open {
             self.channel_details_open = false;
+            self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             if let Some(input) = &self.copilot.input {

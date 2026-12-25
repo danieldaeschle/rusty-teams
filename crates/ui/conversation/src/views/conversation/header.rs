@@ -64,6 +64,7 @@ impl ConversationView {
             return;
         };
         self.channel_details_open = false;
+        self.close_thread_pane(None, cx);
         self.close_copilot();
         if let Some(panel) = &self.find_panel {
             panel.update(cx, |panel, cx| panel.focus(window, cx));

@@ -1943,6 +1943,10 @@ conversation:
     see_all_people: "이 채팅의 모든 사용자 보기"
     back: "뒤로"
     pinned_post: "고정된 게시물"
+  thread_pane:
+    new: "새 스레드"
+    send_to: "보낼 곳: 스레드만"
+    close: "스레드 닫기"
   header:
     back_to_channel: "채널로 돌아가기"
     conversation: "대화"

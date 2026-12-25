@@ -382,7 +382,7 @@ impl ConversationView {
             return Err(tr("agent_run.message_gone"));
         }
         let root = answered.map(|(record, _)| record.reply_to_id.unwrap_or(record.message_id));
-        if let Some(open) = self.open_thread_root()
+        if let Some(open) = self.mode_thread_root()
             && root.as_ref() != Some(&open)
         {
             return Err(tr("proposal.return_to_posts"));

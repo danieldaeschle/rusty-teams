@@ -1943,6 +1943,10 @@ conversation:
     see_all_people: "Xem mọi người trong cuộc trò chuyện này"
     back: "Quay lại"
     pinned_post: "Bài đăng đã ghim"
+  thread_pane:
+    new: "Chuỗi mới"
+    send_to: "Gửi đến: chỉ chuỗi"
+    close: "Đóng chuỗi"
   header:
     back_to_channel: "Quay lại kênh"
     conversation: "Cuộc hội thoại"

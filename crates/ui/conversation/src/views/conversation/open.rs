@@ -60,6 +60,7 @@ impl ConversationView {
         self.composer.update(cx, |composer, cx| {
             composer.leave_conversation(&next_conversation_id, cx)
         });
+        self.close_thread_pane(None, cx);
         self.close_new_post(cx);
         self.feed_stash = None;
         self.feed_at_top = true;
@@ -821,7 +822,7 @@ impl ConversationView {
             state.refresh_partner_absence(&conversation_id, cx);
             state.refresh_language_stamps(&conversation_id, cx);
         });
-        if let Some(root_id) = self.open_thread_root() {
+        if let Some(root_id) = self.mode_thread_root() {
             self.refresh_thread(root_id, cx);
         }
         self.rebuild_in_background(cx);

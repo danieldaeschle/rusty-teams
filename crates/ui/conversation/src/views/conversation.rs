@@ -67,6 +67,9 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod thread_pane;
+#[cfg(any(test, feature = "test-support"))]
+pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
 mod unsent;
 
 pub use unsent::any_unsent_message;
@@ -339,6 +342,12 @@ pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
     pinned_thread: Option<String>,
+    /// This view is the thread pane of a channel view, which hosts it.
+    in_pane: bool,
+    thread_pane: Option<thread_pane::ThreadPane>,
+    /// What the user dragged the pane to, kept across threads and runs.
+    thread_pane_width: f32,
+    pane_dragging: bool,
     popped_out: bool,
     // call window and pop-out each show the image viewer in there own window
     window_id: WindowId,
@@ -1076,11 +1085,16 @@ impl ConversationView {
             }
         });
         let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
+        let thread_pane_width = thread_pane::stored_pane_width(&app.read(cx).store);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
             pinned_thread,
+            in_pane: false,
+            thread_pane: None,
+            thread_pane_width,
+            pane_dragging: false,
             popped_out: false,
             window_id: window.window_handle().window_id(),
             scroller,
@@ -2160,7 +2174,7 @@ impl Render for ConversationView {
             .w_full()
             .min_w_0()
             .h_full()
-            .rounded(px(10.))
+            .when(!self.in_pane, |root| root.rounded(px(10.)))
             .bg(background)
             .overflow_hidden()
             .track_focus(&self.focus_handle)
@@ -2398,6 +2412,9 @@ impl Render for ConversationView {
 
         root = match self.current.as_ref().filter(|_| !drafting) {
             // The meeting panel has its own header and stays on the meeting's post.
+            Some(_) if self.in_pane => root
+                .child(self.render_pane_header(cx))
+                .child(edge_divider(thread_pane::PANE_HEADER_DIVIDER)),
             Some(_) if self.pinned_thread.is_some() => root,
             Some(current) => {
                 self.note_header(window, cx);
@@ -2501,6 +2518,7 @@ impl Render for ConversationView {
             scroller.into_any_element()
         };
         let channel_details = self.render_channel_details(cx);
+        let thread_pane = self.render_thread_pane(window, cx);
         let copilot_island = self.render_copilot(cx);
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
         let find_overlays =
@@ -2567,6 +2585,7 @@ impl Render for ConversationView {
                             .w_full()
                             .children(self.render_absence_notice(cx))
                             .children(self.render_proposal_card(free_writing_floats, window, cx))
+                            .children(self.render_pane_send_to())
                             .child(self.composer.clone()),
                         comfy,
                     )),
@@ -2581,8 +2600,24 @@ impl Render for ConversationView {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<thread_pane::PaneResize>, window, cx| {
+                            this.drag_thread_pane(event, window, cx)
+                        },
+                    ))
+                    // The drag ends wherever the button comes up, also over a child that stops it.
+                    .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                        if event.button == MouseButton::Left {
+                            this.end_pane_drag(cx);
+                        }
+                    }))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.end_pane_drag(cx)),
+                    )
                     .child(content)
                     .children(channel_details)
+                    .children(thread_pane)
                     .children(find_panel.map(|panel| {
                         div()
                             .h_full()

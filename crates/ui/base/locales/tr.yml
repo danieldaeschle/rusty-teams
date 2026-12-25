@@ -1943,6 +1943,10 @@ conversation:
     see_all_people: Bu sohbetteki herkesi gör
     back: Geri
     pinned_post: Sabitlenmiş gönderi
+  thread_pane:
+    new: "Yeni konu"
+    send_to: "Gönder: yalnızca konu"
+    close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön
     conversation: Konuşma

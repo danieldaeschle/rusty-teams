@@ -1943,6 +1943,10 @@ conversation:
     see_all_people: عرض جميع الأشخاص في هذه المحادثة
     back: رجوع
     pinned_post: منشور مثبّت
+  thread_pane:
+    new: "خيط جديد"
+    send_to: "إرسال إلى: الخيط فقط"
+    close: "إغلاق الخيط"
   header:
     back_to_channel: العودة إلى القناة
     conversation: محادثة
