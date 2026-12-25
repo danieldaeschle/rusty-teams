@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Не вдалося змінити це налаштування камери
     attendee_settings_failed: Не вдалося змінити налаштування учасників
     invite_person_failed: Не вдалося запросити цю людину
+    room_invite_failed: "Не вдалося додати %{room} до наради"
     spotlight_failed: Не вдалося виділити цю людину
     stop_spotlight_failed: Не вдалося зняти виділення
     no_chat: "Чату з цією людиною ще немає"
@@ -865,6 +866,10 @@ calls:
     joined_many: "Інших учасників: %{count}"
     joined_over_99: "Приєдналося понад 99 інших учасників"
     in_meeting: "На цій нараді"
+    search_room: "Пошук кімнати"
+    rooms_failed: "Не вдалося завантажити кімнати"
+    rooms_none: "Кімнат не знайдено"
+    room_audio_hint: "Ваш пристрій приєднається без звуку, щоб мікрофон і динаміки обслуговувала кімната."
   join_dialog:
     title: Приєднатися за ідентифікатором наради
     meeting_id: Ідентифікатор наради
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "Немає вхідних викликів"
     no_outgoing: "Немає вихідних викликів"
     audio_computer: "Звук комп’ютера"
+    audio_room: "Звук кімнати"
     audio_none: "Не використовувати звук"
     reminder_started: "%{clock} — розпочалася"
     reminder_live: "%{clock} — триває зараз"

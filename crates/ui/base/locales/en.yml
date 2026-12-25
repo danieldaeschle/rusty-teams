@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Could not change that camera setting
     attendee_settings_failed: Could not change the attendee settings
     invite_person_failed: Could not invite that person
+    room_invite_failed: "Could not add %{room} to the meeting"
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
     no_chat: "No chat with this person yet"
@@ -865,6 +866,10 @@ calls:
     joined_many: "%{count} others joined"
     joined_over_99: "Over 99 others joined"
     in_meeting: "In this meeting"
+    search_room: "Search for a room"
+    rooms_failed: "Rooms could not be loaded"
+    rooms_none: "No rooms found"
+    room_audio_hint: "Your device will join without audio so the room handles mic and speakers."
   join_dialog:
     title: Join with a meeting ID
     meeting_id: Meeting ID
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "No incoming calls"
     no_outgoing: "No outgoing calls"
     audio_computer: "Computer audio"
+    audio_room: "Room audio"
     audio_none: "Don't use audio"
     reminder_started: "%{clock} - started"
     reminder_live: "%{clock} - live now"

@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Impossible de modifier ce réglage de caméra
     attendee_settings_failed: Impossible de modifier les paramètres des participants
     invite_person_failed: "Impossible d'inviter cette personne"
+    room_invite_failed: "Impossible d'ajouter %{room} à la réunion"
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
     no_chat: "Pas encore de conversation avec cette personne"
@@ -865,6 +866,10 @@ calls:
     joined_many: "%{count} autres personnes ont rejoint la réunion"
     joined_over_99: "Plus de 99 autres personnes ont rejoint la réunion"
     in_meeting: "Dans cette réunion"
+    search_room: "Rechercher une salle"
+    rooms_failed: "Impossible de charger les salles"
+    rooms_none: "Aucune salle trouvée"
+    room_audio_hint: "Votre appareil rejoindra la réunion sans audio afin que la salle gère le micro et les haut-parleurs."
   join_dialog:
     title: Rejoindre avec un ID de réunion
     meeting_id: ID de réunion
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "Aucun appel entrant"
     no_outgoing: "Aucun appel sortant"
     audio_computer: "Audio de l'ordinateur"
+    audio_room: "Audio de la salle"
     audio_none: "Ne pas utiliser l'audio"
     reminder_started: "%{clock} - commencée"
     reminder_live: "%{clock} - en cours"

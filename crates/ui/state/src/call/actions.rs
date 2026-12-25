@@ -1053,9 +1053,19 @@ impl AppState {
                 .commands
                 .send(CallCommand::SetCaptionLanguage(language));
         }
+        let pending_room = (matches!(call.model.state, calling::CallState::Connected { .. })
+            && !call.model.lobby
+            && !call.pending_leave
+            && call.pending_move.is_none())
+        .then(|| call.pending_room.take())
+        .flatten();
+        let finish_switch = switch_ack && call.model.hold == calling::HoldState::Local;
         drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
-            if switch_ack && call.model.hold == calling::HoldState::Local {
+            if let Some((address, display_name)) = pending_room {
+                self.invite_room_to_call(call_id, address, display_name, cx);
+            }
+            if finish_switch {
                 self.finish_meeting_switch(cx);
             } else if resumed {
                 self.restore_system_mic_on_resume();
@@ -1365,6 +1375,10 @@ impl AppState {
     pub fn leave_call(&mut self, _cx: &mut Context<Self>) {
         crate::diagnostics::record("calls: leave_call");
         self.meeting_switch = None;
+        if let Some(call) = self.call.as_mut() {
+            call.pending_leave = true;
+            call.pending_room = None;
+        }
         self.send_call_command(CallCommand::Hangup);
     }
 
@@ -1392,6 +1406,10 @@ impl AppState {
             .is_some_and(|call| call.model.can_end_meeting);
         if allowed {
             self.meeting_switch = None;
+            if let Some(call) = self.call.as_mut() {
+                call.pending_leave = true;
+                call.pending_room = None;
+            }
             self.send_call_command(CallCommand::EndMeeting);
         }
     }

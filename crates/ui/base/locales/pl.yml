@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Nie udało się zmienić tego ustawienia kamery
     attendee_settings_failed: Nie udało się zmienić ustawień uczestników
     invite_person_failed: Nie udało się zaprosić tej osoby
+    room_invite_failed: "Nie udało się dodać %{room} do spotkania"
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
     no_chat: "Nie masz jeszcze czatu z tą osobą"
@@ -865,6 +866,10 @@ calls:
     joined_many: "Pozostałe osoby, które dołączyły: %{count}"
     joined_over_99: "Dołączyło ponad 99 innych osób"
     in_meeting: "Na tym spotkaniu"
+    search_room: "Wyszukaj salę"
+    rooms_failed: "Nie udało się wczytać sal"
+    rooms_none: "Nie znaleziono sal"
+    room_audio_hint: "Twoje urządzenie dołączy bez dźwięku, aby sala obsługiwała mikrofon i głośniki."
   join_dialog:
     title: Dołącz przy użyciu identyfikatora spotkania
     meeting_id: Identyfikator spotkania
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "Brak połączeń przychodzących"
     no_outgoing: "Brak połączeń wychodzących"
     audio_computer: "Dźwięk komputera"
+    audio_room: "Dźwięk sali"
     audio_none: "Nie używaj dźwięku"
     reminder_started: "%{clock} - rozpoczęte"
     reminder_live: "%{clock} - trwa teraz"

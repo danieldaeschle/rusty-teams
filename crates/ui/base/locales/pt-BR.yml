@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Não foi possível alterar essa configuração de câmera
     attendee_settings_failed: Não foi possível alterar as configurações dos participantes
     invite_person_failed: Não foi possível convidar essa pessoa
+    room_invite_failed: "Não foi possível adicionar %{room} à reunião"
     spotlight_failed: Não foi possível destacar essa pessoa
     stop_spotlight_failed: Não foi possível parar o destaque
     no_chat: "Ainda não há chat com esta pessoa"
@@ -854,6 +855,10 @@ calls:
     joined_many: "%{count} outras pessoas entraram"
     joined_over_99: "Mais de 99 outras pessoas entraram"
     in_meeting: "Nesta reunião"
+    search_room: "Pesquisar uma sala"
+    rooms_failed: "Não foi possível carregar as salas"
+    rooms_none: "Nenhuma sala encontrada"
+    room_audio_hint: "Seu dispositivo entrará sem áudio para que a sala use o microfone e os alto-falantes."
     camera_off: Sua câmera está desligada
     default_camera: "Câmera padrão"
     default_device: Dispositivo padrão
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "Nenhuma chamada de entrada"
     no_outgoing: "Nenhuma chamada de saída"
     audio_computer: "Áudio do computador"
+    audio_room: "Áudio da sala"
     audio_none: "Não usar áudio"
     reminder_started: "%{clock} - já começou"
     reminder_live: "%{clock} - ao vivo agora"
