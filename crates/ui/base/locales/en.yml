@@ -999,6 +999,10 @@ calls:
     series_no_end: "Occurs %{pattern} from %{start} to %{end} effective %{date}"
     series_all_day_until: "Occurs %{pattern} effective %{date} until %{until}"
     series_all_day_no_end: "Occurs %{pattern} effective %{date}"
+    print: "Print"
+    print_all_people: "Show all attendees"
+    print_more: "+%{count} more"
+    print_failed: "The print page could not be opened."
   meeting_info:
     menu: "Meeting info"
     title: "Meeting info"

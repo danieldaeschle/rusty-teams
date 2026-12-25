@@ -999,6 +999,10 @@ calls:
     series_no_end: "يتكرر %{pattern} من %{start} إلى %{end} ابتداءً من %{date}"
     series_all_day_until: "يتكرر %{pattern} ابتداءً من %{date} حتى %{until}"
     series_all_day_no_end: "يتكرر %{pattern} ابتداءً من %{date}"
+    print: "طباعة"
+    print_all_people: "إظهار جميع الحضور"
+    print_more: "+%{count} آخرون"
+    print_failed: "تعذّر فتح صفحة الطباعة."
   meeting_info:
     menu: "معلومات الاجتماع"
     title: "معلومات الاجتماع"

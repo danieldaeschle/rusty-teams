@@ -65,6 +65,7 @@ pub fn build_pictures(proposal: &Proposal) -> Vec<ProposalPicture> {
         .iter()
         .map(|image| ProposalPicture {
             name: image.name.clone(),
+            path: image.path.clone(),
             bytes: image.bytes.clone(),
             thumbnail: downscale(&image.bytes, THUMBNAIL_EDGE).ok().map(|scaled| {
                 let format = if scaled.mime_type == "image/png" {

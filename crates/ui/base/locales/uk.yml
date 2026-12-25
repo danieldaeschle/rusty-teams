@@ -999,6 +999,10 @@ calls:
     series_no_end: "Відбувається %{pattern}, з %{start} до %{end}, початок %{date}"
     series_all_day_until: "Відбувається %{pattern}, початок %{date}, завершення %{until}"
     series_all_day_no_end: "Відбувається %{pattern}, початок %{date}"
+    print: "Друк"
+    print_all_people: "Показати всіх учасників"
+    print_more: "+ ще %{count}"
+    print_failed: "Не вдалося відкрити сторінку друку."
   meeting_info:
     menu: "Відомості про нараду"
     title: "Відомості про нараду"

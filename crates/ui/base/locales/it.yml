@@ -999,6 +999,10 @@ calls:
     series_no_end: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date}"
     series_all_day_until: "Si ripete %{pattern}, dal %{date} al %{until}"
     series_all_day_no_end: "Si ripete %{pattern}, dal %{date}"
+    print: "Stampa"
+    print_all_people: "Mostra tutti i partecipanti"
+    print_more: "+%{count} altri"
+    print_failed: "Impossibile aprire la pagina di stampa."
   meeting_info:
     menu: "Informazioni sulla riunione"
     title: "Informazioni sulla riunione"

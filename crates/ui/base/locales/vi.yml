@@ -999,6 +999,10 @@ calls:
     series_no_end: "Diễn ra %{pattern}, từ %{start} đến %{end}, bắt đầu %{date}"
     series_all_day_until: "Diễn ra %{pattern}, bắt đầu %{date}, kết thúc %{until}"
     series_all_day_no_end: "Diễn ra %{pattern}, bắt đầu %{date}"
+    print: "In"
+    print_all_people: "Hiển thị tất cả người tham dự"
+    print_more: "+%{count} người khác"
+    print_failed: "Không thể mở trang in."
   meeting_info:
     menu: "Thông tin cuộc họp"
     title: "Thông tin cuộc họp"

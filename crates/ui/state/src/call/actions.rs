@@ -786,21 +786,39 @@ impl AppState {
         .detach();
         cx.spawn(async move |this, cx| {
             let mut ticks = 0u32;
+            let mut last_tick = Instant::now();
+            let mut last_snapshot: Option<CallTickSnapshot> = None;
             loop {
                 cx.background_executor().timer(TIMER_REFRESH).await;
                 ticks += 1;
+                let now = Instant::now();
+                let now_ms = calling::now_epoch_ms();
                 let running = this.update(cx, |state, cx| {
                     let visible = state.call.as_ref().is_some_and(|call| call.id == call_id);
                     if visible {
                         if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) {
                             state.list_share_sources_while_empty();
                         }
-                        state.check_meeting_timer_chime(calling::now_epoch_ms(), cx);
-                        state.tick_call_layout(cx);
-                        CallMedia::changed(&state.call_media, cx);
+                        state.check_meeting_timer_chime(now_ms, cx);
+                        let layout_changed = state.tick_call_layout(cx);
+                        if let Some(call) = state.call.as_ref() {
+                            let snapshot = call_tick_snapshot(call, now, now_ms);
+                            let newly_stale = call.pictures.has_newly_stale(last_tick, now);
+                            let needs_redraw = layout_changed
+                                || newly_stale
+                                || snapshot.has_ephemeral_ui
+                                || last_snapshot.is_none_or(|previous| previous != snapshot);
+                            last_snapshot = Some(snapshot);
+                            if needs_redraw {
+                                CallMedia::changed(&state.call_media, cx);
+                            }
+                        }
+                    } else {
+                        last_snapshot = None;
                     }
                     visible || state.is_held_call(call_id)
                 });
+                last_tick = now;
                 if !running.unwrap_or(false) {
                     return;
                 }
@@ -1459,6 +1477,7 @@ impl AppState {
         if viewing {
             self.new_chat = false;
         }
+        self.sync_video_wants();
         cx.emit(AppEvent::Call);
         cx.notify();
     }
@@ -2670,6 +2689,68 @@ impl AppState {
 
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.refresh_live_meeting(conversation_id, cx);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CallTickSnapshot {
+    connected_second: Option<u64>,
+    /// Keeps `stage_drawn` fresh within `STAGE_DRAWN_WITHIN` (3 s) at 0.5 Hz when `hide_timer`
+    /// is enabled and remote video/content is active, preventing `drawn_scale` from downgrading
+    /// video wants to `Small`.
+    stage_keepalive_bucket: Option<u64>,
+    meeting_timer_second: Option<i64>,
+    meeting_timer_overtime: bool,
+    has_ephemeral_ui: bool,
+}
+
+fn call_tick_snapshot(call: &ActiveCall, now: Instant, now_ms: i64) -> CallTickSnapshot {
+    let connected_elapsed = match &call.model.state {
+        CallState::Connected { since } => Some(now.saturating_duration_since(*since).as_secs()),
+        _ => None,
+    };
+    let connected_second = (!call.model.view.hide_timer)
+        .then_some(connected_elapsed)
+        .flatten();
+    let stage_keepalive_bucket = (call.model.view.hide_timer
+        && call.viewing
+        && (call.model.has_content() || call.model.tiles.iter().any(|tile| tile.has_video)))
+    .then_some(connected_elapsed.map(|seconds| seconds / 2))
+    .flatten();
+    let active_timer = call
+        .model
+        .meeting_timer
+        .as_ref()
+        .filter(|timer| timer.status == calling::TimerStatus::InProgress);
+    let meeting_timer_second =
+        active_timer.map(|timer| timer.remaining_ms(now_ms).div_euclid(1000));
+    let meeting_timer_overtime = active_timer.is_some_and(|timer| timer.remaining_ms(now_ms) <= 0);
+    let has_recent_reactions = call.model.reactions.iter().any(|chip| {
+        now.saturating_duration_since(chip.since) <= super::model::REACTION_SHOWN + TIMER_REFRESH
+    });
+    let has_recent_captions = call.model.caption_lines.iter().any(|line| {
+        now.saturating_duration_since(line.at) <= super::model::CAPTION_SHOWN + TIMER_REFRESH
+    });
+    let has_recent_bubbles = call.bubbles.iter().any(|bubble| {
+        now.saturating_duration_since(bubble.at) <= super::bubbles::BUBBLE_SHOWN + TIMER_REFRESH
+    });
+    let has_invited_tile = call
+        .model
+        .tiles
+        .iter()
+        .any(|tile| tile.state == super::model::TileState::Invited);
+    let has_ephemeral_ui = has_recent_reactions
+        || has_recent_captions
+        || has_invited_tile
+        || has_recent_bubbles
+        || call.fullscreen.is_some()
+        || !matches!(call.model.state, CallState::Connected { .. });
+    CallTickSnapshot {
+        connected_second,
+        stage_keepalive_bucket,
+        meeting_timer_second,
+        meeting_timer_overtime,
+        has_ephemeral_ui,
     }
 }
 
@@ -5500,6 +5581,104 @@ mod tests {
                 *home_rx.borrow_and_update(),
                 chatsvc::EndpointPresence::Available
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn self_view_publishing_pauses_when_hidden_and_tick_snapshot_skips_same_second(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        let (handle, _control) = calling::call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let model = CallModel::meeting("Sync", true);
+                state.begin_call(handle, model, Some("19:meeting@thread.v2".into()), cx);
+                let since = Instant::now();
+                let call_id = state.call.as_ref().unwrap().id;
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::State(CallState::Connected { since }),
+                    cx,
+                );
+
+                assert!(state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Hiding self-view on the main stage disables local preview publishing.
+                state.set_call_hide_me(true, cx);
+                assert!(!state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Unhiding restores it.
+                state.set_call_hide_me(false, cx);
+                assert!(state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Focus on content during screen share also disables self-view publishing.
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::ScreenShare(Some("8:orgid:presenter".into())),
+                    cx,
+                );
+                state.set_call_layout(crate::call::view_settings::CallLayout::Content, cx);
+                assert!(!state.call.as_ref().unwrap().video.self_view_enabled());
+
+                // Tick snapshot stays identical across half-seconds within the same second, and
+                // ignores clock ticks altogether when hide_timer is enabled.
+                let call = state.call.as_ref().unwrap();
+                let first =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(100), 1000);
+                let second =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(600), 1500);
+                let next_sec =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(1100), 2000);
+                assert_eq!(first, second);
+                assert_ne!(first, next_sec);
+
+                state.toggle_call_hide_timer(cx);
+                let call = state.call.as_ref().unwrap();
+                // While remote content is active with hide_timer on, keepalive advances every 2 s
+                // so `stage_drawn` stays fresh for `drawn_scale`.
+                let keepalive_a =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(1100), 2000);
+                let keepalive_b =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(5600), 6500);
+                assert_eq!(keepalive_a.connected_second, None);
+                assert_ne!(
+                    keepalive_a.stage_keepalive_bucket,
+                    keepalive_b.stage_keepalive_bucket
+                );
+                assert!(!keepalive_a.has_ephemeral_ui);
+
+                // Once no remote video or content is active, hide_timer needs zero redraw ticks.
+                state.apply_call_update(call_id, CallUpdate::ScreenShare(None), cx);
+                let call = state.call.as_ref().unwrap();
+                let hidden_a =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(1100), 2000);
+                let hidden_b =
+                    super::call_tick_snapshot(call, since + Duration::from_millis(5600), 6500);
+                assert_eq!(hidden_a, hidden_b);
+                assert!(!hidden_a.has_ephemeral_ui);
+
+                // A chat bubble needs ticks only until it is gone.
+                let at = Instant::now();
+                state
+                    .call
+                    .as_mut()
+                    .unwrap()
+                    .bubbles
+                    .push(crate::call::bubbles::ChatBubble {
+                        id: "1".into(),
+                        sender_id: None,
+                        name: "Ana".into(),
+                        text: "Hi".into(),
+                        at,
+                    });
+                let ticks = |after: Duration, state: &AppState| {
+                    let call = state.call.as_ref().unwrap();
+                    super::call_tick_snapshot(call, at + after, 0).has_ephemeral_ui
+                };
+                assert!(ticks(Duration::from_secs(1), state));
+                assert!(!ticks(Duration::from_secs(20), state));
+            });
         });
     }
 

@@ -999,6 +999,10 @@ calls:
     series_no_end: "Yineleme: %{pattern}, %{start} - %{end}, başlangıç %{date}"
     series_all_day_until: "Yineleme: %{pattern}, başlangıç %{date}, bitiş %{until}"
     series_all_day_no_end: "Yineleme: %{pattern}, başlangıç %{date}"
+    print: "Yazdır"
+    print_all_people: "Tüm katılımcıları göster"
+    print_more: "+%{count} kişi daha"
+    print_failed: "Yazdırma sayfası açılamadı."
   meeting_info:
     menu: "Toplantı bilgileri"
     title: "Toplantı bilgileri"

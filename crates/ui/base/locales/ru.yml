@@ -999,6 +999,10 @@ calls:
     series_no_end: "Повторяется %{pattern}, с %{start} до %{end}, начиная с %{date}"
     series_all_day_until: "Повторяется %{pattern}, с %{date} по %{until}"
     series_all_day_no_end: "Повторяется %{pattern}, начиная с %{date}"
+    print: "Печать"
+    print_all_people: "Показать всех участников"
+    print_more: "+ ещё %{count}"
+    print_failed: "Не удалось открыть страницу печати."
   meeting_info:
     menu: "Сведения о собрании"
     title: "Сведения о собрании"

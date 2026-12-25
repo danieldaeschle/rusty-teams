@@ -999,6 +999,10 @@ calls:
     series_no_end: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起"
     series_all_day_until: "%{pattern}舉行，自 %{date} 起，至 %{until}"
     series_all_day_no_end: "%{pattern}舉行，自 %{date} 起"
+    print: "列印"
+    print_all_people: "顯示所有出席者"
+    print_more: "另外 %{count} 人"
+    print_failed: "無法開啟列印頁面。"
   meeting_info:
     menu: "會議資訊"
     title: "會議資訊"

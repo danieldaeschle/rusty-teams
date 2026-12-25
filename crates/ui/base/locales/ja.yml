@@ -879,6 +879,10 @@ calls:
     series_no_end: "%{pattern}の %{start} から %{end} に開催 (開始日: %{date})"
     series_all_day_until: "%{pattern}に開催 (開始日: %{date}、終了日: %{until})"
     series_all_day_no_end: "%{pattern}に開催 (開始日: %{date})"
+    print: "印刷"
+    print_all_people: "すべての出席者を表示"
+    print_more: "他 %{count} 人"
+    print_failed: "印刷ページを開けませんでした。"
   model:
     respond: "出欠確認"
     size_small: "小"

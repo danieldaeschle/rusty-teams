@@ -999,6 +999,10 @@ calls:
     series_no_end: "Ocorre %{pattern}, das %{start} às %{end}, a partir de %{date}"
     series_all_day_until: "Ocorre %{pattern}, de %{date} até %{until}"
     series_all_day_no_end: "Ocorre %{pattern}, a partir de %{date}"
+    print: "Imprimir"
+    print_all_people: "Mostrar todos os participantes"
+    print_more: "+%{count} mais"
+    print_failed: "Não foi possível abrir a página de impressão."
   meeting_info:
     menu: "Informações da reunião"
     title: "Informações da reunião"

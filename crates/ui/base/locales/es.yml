@@ -654,6 +654,10 @@ calls:
     series_no_end: "Se repite %{pattern} de %{start} a %{end}, desde el %{date}"
     series_all_day_until: "Se repite %{pattern}, desde el %{date} hasta el %{until}"
     series_all_day_no_end: "Se repite %{pattern}, desde el %{date}"
+    print: "Imprimir"
+    print_all_people: "Mostrar todos los asistentes"
+    print_more: "+%{count} más"
+    print_failed: "No se pudo abrir la página de impresión."
 calendar:
   peek:
     all_day: Todo el día

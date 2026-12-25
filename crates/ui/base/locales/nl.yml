@@ -643,6 +643,10 @@ calls:
     series_no_end: "Vindt %{pattern} plaats van %{start} tot %{end}, vanaf %{date}"
     series_all_day_until: "Vindt %{pattern} plaats, vanaf %{date} tot %{until}"
     series_all_day_no_end: "Vindt %{pattern} plaats, vanaf %{date}"
+    print: "Afdrukken"
+    print_all_people: "Alle deelnemers weergeven"
+    print_more: "+%{count} meer"
+    print_failed: "De afdrukpagina kan niet worden geopend."
 calendar:
   peek:
     all_day: Hele dag
