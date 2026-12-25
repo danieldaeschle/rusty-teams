@@ -21,7 +21,8 @@ use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
 use super::file_badge::file_badge;
 use super::widgets::{icon, menu_icon};
 use crate::channel_files::{
-    LibraryPath, MessageFilter, SharedContent, SharedItem, grouped_items, size_label,
+    LibraryPath, MessageFilter, SharedContent, SharedItem, folder_badge_ink, grouped_items,
+    sharepoint_folder_color, size_label,
 };
 use crate::downloads::{DownloadState, percent_label};
 use crate::i18n::{tr, tr_with};
@@ -313,6 +314,25 @@ fn library_row_menu(
     }
 }
 
+fn library_entry_badge(entry: &DriveEntry) -> Div {
+    match sharepoint_folder_color(entry, theme::shade()) {
+        Some(color) => div()
+            .size(px(BADGE_SIZE))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .bg(theme::color(color))
+            .child(icon(
+                IconName::Folder,
+                18.,
+                theme::color(folder_badge_ink(color)),
+            )),
+        None => entry_badge(entry),
+    }
+}
+
 fn entry_row(
     index: usize,
     entry: &DriveEntry,
@@ -329,7 +349,7 @@ fn entry_row(
         .min_w_0()
         .gap(px(8.))
         .items_center()
-        .child(entry_badge(entry))
+        .child(library_entry_badge(entry))
         .child(
             div()
                 .truncate()

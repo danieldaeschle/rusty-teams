@@ -8,6 +8,7 @@ use teams_core::{
 };
 
 use app_base::format;
+use app_ui_kit::theme::Shade;
 
 const WEEK_DAYS: i64 = 6;
 const EXCERPT_WORDS: usize = 6;
@@ -90,6 +91,39 @@ pub fn size_label(entry: &DriveEntry) -> String {
 pub fn sorted_entries(mut entries: Vec<DriveEntry>) -> Vec<DriveEntry> {
     entries.sort_by_cached_key(|entry| (!entry.is_folder(), store::name_sort_key(&entry.name)));
     entries
+}
+
+const FOLDER_COLORS: [u32; 16] = [
+    0xffce3c, 0xe73e29, 0xee7110, 0x3f9f4a, 0x27938e, 0x1e84d0, 0x9a61c7, 0xcc53b4, 0xb0b7ba,
+    0xffbcb2, 0xffbf84, 0x8ed290, 0x7ad1cd, 0x86c8f7, 0xd4aff6, 0xf7aae7,
+];
+
+pub fn sharepoint_folder_color(entry: &DriveEntry, shade: Shade) -> Option<u32> {
+    if !entry.is_folder() || shade == Shade::HighContrast {
+        return None;
+    }
+    FOLDER_COLORS.get(usize::from(entry.folder_color?)).copied()
+}
+
+fn relative_luminance(rgb: u32) -> f64 {
+    let linear = |shift: u32| {
+        let channel = f64::from((rgb >> shift) & 0xffu32) / 255.;
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+}
+
+pub fn folder_badge_ink(rgb: u32) -> u32 {
+    let luminance = relative_luminance(rgb);
+    if (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) {
+        0x000000
+    } else {
+        0xffffff
+    }
 }
 
 pub fn file_card(entry: &DriveEntry) -> FileCard {
@@ -265,7 +299,30 @@ mod tests {
             download_url: None,
             parent_item_id: None,
             e_tag: None,
+            folder_color: None,
         }
+    }
+
+    #[test]
+    fn folder_color_defaults_for_missing_unknown_or_high_contrast_and_keeps_glyph_contrast() {
+        let mut folder = entry("Specs", Some(0), 0);
+        assert_eq!(sharepoint_folder_color(&folder, Shade::Dark), None);
+        for (index, swatch) in FOLDER_COLORS.iter().enumerate() {
+            folder.folder_color = Some(index as u8);
+            for shade in [Shade::Dark, Shade::Light] {
+                assert_eq!(sharepoint_folder_color(&folder, shade), Some(*swatch));
+            }
+            assert_eq!(sharepoint_folder_color(&folder, Shade::HighContrast), None);
+            let ink = folder_badge_ink(*swatch);
+            let a = relative_luminance(ink);
+            let b = relative_luminance(*swatch);
+            assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
+        }
+        folder.folder_color = Some(16);
+        assert_eq!(sharepoint_folder_color(&folder, Shade::Dark), None);
+        let mut file = entry("File.pdf", None, 12);
+        file.folder_color = Some(5);
+        assert_eq!(sharepoint_folder_color(&file, Shade::Dark), None);
     }
 
     fn record(id: &str, reply_to: Option<&str>, days_ago: i64, html: &str) -> MessageRecord {
