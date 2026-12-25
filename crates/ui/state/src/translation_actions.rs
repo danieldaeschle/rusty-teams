@@ -131,6 +131,9 @@ impl AppState {
                         ));
                     }
                 }
+                if languages_stale && languages.is_none() {
+                    state.account_settings_failed = true;
+                }
                 if let Some(languages) = languages.filter(|languages| !languages.is_empty()) {
                     state.translation.languages = languages;
                     state.translation.languages_fetched_at = Some(Utc::now());
