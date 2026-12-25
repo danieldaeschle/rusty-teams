@@ -2088,12 +2088,16 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::UpdateMeetingStatesStatus(body)) => {
-            if let TimerStatusOutcome::Failed { rolled_back } =
-                s.meeting_timer.handle_status_response(&body)
-            {
-                timeline.record("meeting timer rejected", body.to_string());
-                control.send(CallUpdate::MeetingTimer(rolled_back));
-                control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+            match s.meeting_timer.handle_status_response(&body) {
+                TimerStatusOutcome::Ignored | TimerStatusOutcome::Confirmed(None) => {}
+                TimerStatusOutcome::Confirmed(Some(state)) => {
+                    control.send(CallUpdate::MeetingTimer(state));
+                }
+                TimerStatusOutcome::Failed { rolled_back } => {
+                    timeline.record("meeting timer rejected", body.to_string());
+                    control.send(CallUpdate::MeetingTimer(rolled_back));
+                    control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+                }
             }
         }
         Ok(_) => {}

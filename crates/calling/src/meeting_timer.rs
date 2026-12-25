@@ -290,8 +290,12 @@ pub fn update_meeting_states_body(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimerStatusOutcome {
     Ignored,
-    Confirmed,
-    Failed { rolled_back: MeetingTimerState },
+    /// The server accepted the change. Contains the reconciled state whenever it differs from
+    /// what the UI was last shown (for instance after an earlier overlapping change rolled back).
+    Confirmed(Option<MeetingTimerState>),
+    Failed {
+        rolled_back: MeetingTimerState,
+    },
 }
 
 /// Tracks the shared meeting timer across conversation updates, discarding stale sequence numbers
@@ -370,7 +374,21 @@ impl MeetingTimerWatcher {
             self.confirmed_sequence = state.sequence_number;
             self.confirmed = Some(state);
         }
-        TimerStatusOutcome::Confirmed
+        // Reconcile `current` and `sequence_number` with the newest surviving state: if a newer
+        // pending edit is still in flight above `confirmed_sequence`, keep it optimistic;
+        // otherwise restore `confirmed` (recovering from an earlier rejected overlapping edit).
+        let (target_sequence, target_state) = self
+            .pending
+            .iter()
+            .max_by_key(|(_, pending_state)| pending_state.sequence_number)
+            .filter(|(_, pending_state)| pending_state.sequence_number > self.confirmed_sequence)
+            .map(|(_, pending_state)| (pending_state.sequence_number, Some(pending_state.clone())))
+            .unwrap_or_else(|| (self.confirmed_sequence, self.confirmed.clone()));
+        self.sequence_number = target_sequence;
+        let changed = self.current != target_state;
+        self.current = target_state;
+        let updated = changed.then(|| self.current.clone().unwrap_or_default());
+        TimerStatusOutcome::Confirmed(updated)
     }
 
     pub fn apply(&mut self, body: &Value) -> Option<MeetingTimerState> {
@@ -767,7 +785,7 @@ mod tests {
         );
         assert_eq!(
             watcher.handle_status_response(&answer("start", 200)),
-            TimerStatusOutcome::Confirmed
+            TimerStatusOutcome::Confirmed(None)
         );
         send(&mut watcher, "pause", MeetingTimerAction::Pause);
         send(&mut watcher, "reset", MeetingTimerAction::Reset);
@@ -783,6 +801,115 @@ mod tests {
             watcher.handle_status_response(&answer("somebody-else", 403)),
             TimerStatusOutcome::Ignored
         );
+    }
+
+    #[test]
+    fn accepted_later_change_reconciles_state_after_earlier_failure() {
+        let mut watcher = MeetingTimerWatcher::default();
+        let now = 1_000_000i64;
+        let answer = |operation: &str, code: u16| {
+            json!({
+                "operationId": operation,
+                "updateMeetingStatesResponse": [
+                    {"meetingStateName": "timer", "transactionEnd": {"code": code}}
+                ]
+            })
+        };
+
+        let start = apply_action(
+            None,
+            MeetingTimerAction::Start {
+                duration_ms: 120_000,
+            },
+            watcher.next_sequence(),
+            now,
+        )
+        .unwrap();
+        watcher.record_local("start".to_owned(), start);
+        assert_eq!(
+            watcher.handle_status_response(&answer("start", 200)),
+            TimerStatusOutcome::Confirmed(None)
+        );
+
+        let pause = apply_action(
+            watcher.current(),
+            MeetingTimerAction::Pause,
+            watcher.next_sequence(),
+            now + 30_000,
+        )
+        .unwrap();
+        watcher.record_local("pause".to_owned(), pause);
+        let reset = apply_action(
+            watcher.current(),
+            MeetingTimerAction::Reset,
+            watcher.next_sequence(),
+            now + 31_000,
+        )
+        .unwrap();
+        watcher.record_local("reset".to_owned(), reset.clone());
+
+        // Pause fails first and rolls UI back to Start@1.
+        assert!(matches!(
+            watcher.handle_status_response(&answer("pause", 403)),
+            TimerStatusOutcome::Failed { rolled_back }
+                if rolled_back.sequence_number == 1 && rolled_back.status == TimerStatus::InProgress
+        ));
+        assert_eq!(watcher.current().unwrap().sequence_number, 1);
+
+        // Reset then succeeds: watcher must restore Reset@3, advance sequence, and publish it.
+        assert_eq!(
+            watcher.handle_status_response(&answer("reset", 200)),
+            TimerStatusOutcome::Confirmed(Some(reset.clone()))
+        );
+        assert_eq!(watcher.current(), Some(&reset));
+        assert_eq!(watcher.next_sequence(), 4);
+
+        // With another overlapping pair where a newer pending edit survives, keep the newer
+        // pending state on confirmation and roll back to the newly confirmed state if it fails.
+        let resume = apply_action(
+            watcher.current(),
+            MeetingTimerAction::Resume,
+            watcher.next_sequence(),
+            now + 40_000,
+        )
+        .unwrap();
+        watcher.record_local("resume".to_owned(), resume.clone());
+        let pause_again = apply_action(
+            watcher.current(),
+            MeetingTimerAction::Pause,
+            watcher.next_sequence(),
+            now + 45_000,
+        )
+        .unwrap();
+        watcher.record_local("pause-again".to_owned(), pause_again.clone());
+        let cancel = apply_action(
+            watcher.current(),
+            MeetingTimerAction::Cancel,
+            watcher.next_sequence(),
+            now + 46_000,
+        )
+        .unwrap();
+        watcher.record_local("cancel".to_owned(), cancel.clone());
+
+        // Resume@4 fails first -> rolls back to Reset@3.
+        assert!(matches!(
+            watcher.handle_status_response(&answer("resume", 403)),
+            TimerStatusOutcome::Failed { rolled_back } if rolled_back.sequence_number == 3
+        ));
+        // Pause@5 succeeds while Cancel@6 is still pending -> restores Cancel@6 (newest pending).
+        assert_eq!(
+            watcher.handle_status_response(&answer("pause-again", 200)),
+            TimerStatusOutcome::Confirmed(Some(cancel))
+        );
+        assert_eq!(watcher.next_sequence(), 7);
+        // Cancel@6 then fails -> rolls back to newly confirmed Pause@5.
+        assert_eq!(
+            watcher.handle_status_response(&answer("cancel", 403)),
+            TimerStatusOutcome::Failed {
+                rolled_back: pause_again
+            }
+        );
+        assert_eq!(watcher.next_sequence(), 6);
     }
 
     #[test]
