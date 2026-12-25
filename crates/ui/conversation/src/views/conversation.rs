@@ -4632,7 +4632,7 @@ mod tests {
             let (_, reopened) = open("meet-1", cx);
             let composer = reopened.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
-            assert_eq!(composer.reply_target_id(), Some("meet-1-r1"));
+            assert!(composer.quotes("meet-1-r1"));
 
             // Simulate a stored quote whose message belongs to a different post.
             let mut draft = store
@@ -4644,7 +4644,7 @@ mod tests {
             let (_, restored) = open("t1", cx);
             let composer = restored.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
-            assert_eq!(composer.reply_target_id(), None);
+            assert!(!composer.has_replies());
         });
     }
 

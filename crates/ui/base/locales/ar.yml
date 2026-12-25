@@ -2005,6 +2005,7 @@ conversation:
     not_uploaded: "لم يتم رفع %{name}"
   jump_to_newest: "الانتقال إلى الأحدث"
   select_chat: "اختر محادثة أو قناة"
+  too_many_quotes: "يمكن إضافة ما يصل إلى %{count} من الردود المقتبسة في المرة الواحدة."
   loading_older: "جارٍ تحميل الرسائل الأقدم"
   loading_newer: "جارٍ تحميل الرسائل الأحدث"
   beginning: "هذه بداية المحادثة"

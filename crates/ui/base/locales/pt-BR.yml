@@ -2003,6 +2003,7 @@ conversation:
   shared:
     folder_name: "Nome da pasta"
     not_uploaded: "%{name}: não carregado"
+  too_many_quotes: "É possível adicionar até %{count} respostas citadas por vez."
   jump_to_newest: "Ir para o mais recente"
   select_chat: "Selecione um chat ou canal"
   loading_older: "Carregando mensagens mais antigas"

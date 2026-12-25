@@ -2003,6 +2003,7 @@ conversation:
   shared:
     folder_name: "Tên thư mục"
     not_uploaded: "Chưa tải lên được %{name}"
+  too_many_quotes: "Có thể thêm tối đa %{count} câu trả lời trích dẫn cùng lúc."
   jump_to_newest: "Đến tin mới nhất"
   select_chat: "Chọn một cuộc trò chuyện hoặc kênh"
   loading_older: "Đang tải tin nhắn cũ hơn"

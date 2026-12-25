@@ -2003,6 +2003,7 @@ conversation:
   shared:
     folder_name: "資料夾名稱"
     not_uploaded: "未上傳 %{name}"
+  too_many_quotes: "一次最多可新增 %{count} 則引用回覆。"
   jump_to_newest: "跳至最新訊息"
   select_chat: "請選擇一個聊天或頻道"
   loading_older: "正在載入較舊的訊息"

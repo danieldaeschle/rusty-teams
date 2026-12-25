@@ -1759,6 +1759,7 @@ conversation:
     search_transcript: "トランスクリプトを検索"
   shared:
     folder_name: "フォルダー名"
+  too_many_quotes: "引用返信は一度に %{count} 件まで追加できます。"
   jump_to_newest: "最新に移動"
   select_chat: "チャットまたはチャネルを選択してください"
   loading_older: "以前のメッセージを読み込んでいます"

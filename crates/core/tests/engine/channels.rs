@@ -283,9 +283,14 @@ async fn channel_meeting_quotes_cannot_redirect_a_reply_to_a_different_thread() 
     let engine = channel_engine(&fake).await;
     engine.fetch_newer(CHANNEL).await.unwrap();
     let extras = MessageExtras::default();
-    for quote in ["m0030", "r0030-0", "uncached"] {
+    for quotes in [
+        &["m0030"][..],
+        &["r0030-0"],
+        &["uncached"],
+        &["m0010", "m0030"],
+    ] {
         let result = engine
-            .reply_in_thread_with_extras(CHANNEL, quote, Some("m0010"), "hello", &[], &extras)
+            .reply_in_thread_with_extras(CHANNEL, quotes, Some("m0010"), "hello", &[], &extras)
             .await;
         assert!(matches!(result, Err(Error::Unsupported(_))));
     }
@@ -296,7 +301,7 @@ async fn channel_meeting_quotes_cannot_redirect_a_reply_to_a_different_thread() 
             .any(|call| call.starts_with("chatsvc post") || call.starts_with("reply to"))
     );
     engine
-        .reply_in_thread_with_extras(CHANNEL, "m0030", Some("m0030"), "hello", &[], &extras)
+        .reply_in_thread_with_extras(CHANNEL, &["m0030"], Some("m0030"), "hello", &[], &extras)
         .await
         .unwrap();
     assert!(

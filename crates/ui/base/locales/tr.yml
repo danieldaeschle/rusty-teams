@@ -2003,6 +2003,7 @@ conversation:
   shared:
     folder_name: Klasör adı
     not_uploaded: "Yüklenemedi: %{name}"
+  too_many_quotes: "Aynı anda en fazla %{count} alıntılı yanıt eklenebilir."
   jump_to_newest: En yeniye git
   select_chat: Bir sohbet veya kanal seçin
   loading_older: Eski iletiler yükleniyor

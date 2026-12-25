@@ -2003,6 +2003,7 @@ conversation:
   shared:
     folder_name: "Назва папки"
     not_uploaded: "%{name} не вивантажено"
+  too_many_quotes: "Одночасно можна додати не більше ніж %{count} цитованих відповідей."
   jump_to_newest: "Перейти до найновіших"
   select_chat: "Виберіть чат або канал"
   loading_older: "Завантаження старіших повідомлень"

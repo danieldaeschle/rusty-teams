@@ -3653,9 +3653,9 @@ mod tests {
     };
 
     use super::{
-        ActivityCenter, AppEvent, AppState, ChatKind, Decision, Incoming, Instant,
-        NotificationCenter, ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options,
-        preview_lines, unread_conversation_ids,
+        ActivityCenter, AppState, ChatKind, Decision, Incoming, Instant, NotificationCenter,
+        ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options, preview_lines,
+        unread_conversation_ids,
     };
     use crate::app_state::{Mode, Selection};
     use store::{Sidebar, Store};

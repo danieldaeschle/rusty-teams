@@ -28,7 +28,7 @@ pub fn compose_content(
 ) -> Option<ComposeContent> {
     let (html, mentions) = apply_mentions(html, mentions);
     let properties = message_properties(
-        None,
+        &[],
         &mentions,
         importance.stored(),
         &Value::Array(Vec::new()),

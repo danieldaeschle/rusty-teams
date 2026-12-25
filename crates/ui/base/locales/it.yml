@@ -2003,6 +2003,7 @@ conversation:
   shared:
     folder_name: Nome cartella
     not_uploaded: "%{name} non caricato"
+  too_many_quotes: "È possibile aggiungere fino a %{count} risposte citate alla volta."
   jump_to_newest: Vai ai più recenti
   select_chat: Seleziona una chat o un canale
   loading_older: Caricamento dei messaggi meno recenti
