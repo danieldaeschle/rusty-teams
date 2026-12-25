@@ -13,6 +13,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::radio::Radio;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -42,7 +43,6 @@ const PREVIEW_HEIGHT_ONE_COLUMN: f32 = 180.;
 const CONTROLS_HEIGHT: f32 = 48.;
 const AUDIO_ROW_HEIGHT: f32 = 44.;
 const AUDIO_ROW_RADIUS: f32 = 8.;
-const RADIO_SIZE: f32 = 16.;
 const PREVIEW_RADIUS: f32 = 12.;
 const AVATAR_SIZE: f32 = 96.;
 const SECTION_GAP: f32 = 12.;
@@ -650,7 +650,7 @@ impl PrejoinView {
                 .into_any_element(),
         };
         div()
-            .debug_selector(|| "shell/islands/main/prejoin/preview".into())
+            .debug_selector(|| "shell/islands/main/prejoin/body/preview".into())
             .relative()
             .w_full()
             .h(px(height))
@@ -696,7 +696,7 @@ impl PrejoinView {
             cx,
         );
         h_flex()
-            .debug_selector(|| "shell/islands/main/prejoin/controls".into())
+            .debug_selector(|| "shell/islands/main/prejoin/body/controls".into())
             .flex_none()
             .w_full()
             .h(px(CONTROLS_HEIGHT))
@@ -800,7 +800,6 @@ impl PrejoinView {
                 .child(div().flex_1().min_w_0().overflow_hidden().child(menu))
         };
         v_flex()
-            .debug_selector(|| "shell/islands/main/prejoin/devices".into())
             .w_full()
             .gap(px(8.))
             .child(line(
@@ -852,22 +851,11 @@ impl PrejoinView {
                 AudioChoice::NoAudio => None,
             })
             .flatten();
-        let radio = div()
-            .flex_none()
-            .size(px(RADIO_SIZE))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(selected, |mark| {
-                mark.bg(theme::accent()).child(
-                    Icon::new(IconName::Check)
-                        .size(px(11.))
-                        .text_color(theme::on_accent()),
-                )
-            })
-            .when(!selected, |mark| {
-                mark.border_1().border_color(theme::text_muted())
+        let radio_view = view.clone();
+        let radio = Radio::new(("prejoin-audio-mark", choice as usize))
+            .checked(selected)
+            .on_click(move |_, window, cx| {
+                radio_view.update(cx, |view, cx| view.set_audio(choice, window, cx))
             });
         v_flex()
             .flex_none()
@@ -877,6 +865,7 @@ impl PrejoinView {
             .child(
                 h_flex()
                     .id(id)
+                    .flex_none()
                     .w_full()
                     .h(px(AUDIO_ROW_HEIGHT))
                     .px(px(14.))
@@ -1190,7 +1179,6 @@ impl Render for PrejoinView {
             ))
             .child(self.controls(cx));
         let audio = v_flex()
-            .debug_selector(|| "shell/islands/main/prejoin/audio".into())
             .gap(px(8.))
             .map(|list| match two_columns {
                 true => list.flex_1().min_w_0(),
@@ -1271,6 +1259,7 @@ impl Render for PrejoinView {
                     .child(
                         v_flex()
                             .id("prejoin-scroll")
+                            .debug_selector(|| "shell/islands/main/prejoin/body".into())
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
