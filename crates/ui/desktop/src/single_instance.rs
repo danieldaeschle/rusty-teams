@@ -613,6 +613,16 @@ mod platform {
 mod tests {
     use super::*;
 
+    /// Held by every test that forwards something: the commands and the activation belong to the
+    /// whole process.
+    static FORWARDING: Mutex<()> = Mutex::new(());
+
+    fn forwarding() -> std::sync::MutexGuard<'static, ()> {
+        FORWARDING
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     fn wait_for_commands() -> Vec<String> {
         let started = Instant::now();
         loop {
@@ -706,6 +716,7 @@ mod tests {
 
     #[test]
     fn second_claim_forwards_and_stale_socket_is_reclaimed() {
+        let _forwarding = forwarding();
         let name = format!("rusty-teams-test-{}", std::process::id());
         let sent = ["join https://example/meet", "hang-up"].map(str::to_owned);
         let launch = Launch {
@@ -764,6 +775,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_pipe_name_taken_by_another_account_does_not_stop_the_start() {
+        let _forwarding = forwarding();
         use windows::Win32::Foundation::{CloseHandle, HANDLE};
         use windows::Win32::Security::{
             ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,

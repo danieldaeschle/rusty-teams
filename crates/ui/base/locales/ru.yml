@@ -589,6 +589,8 @@ quit:
   always_ask: Всегда спрашивать перед выходом
   hang_up_and_quit: Завершить звонок и выйти
 tray:
+  up_next: "Далее"
+  now: "Сейчас"
   back_to_meeting: Вернуться к собранию
   open: Открыть
   quit: Выход
