@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt as _;
 use tokio::sync::Mutex;
 
 use super::setup::{DriveState, DriveStep};
@@ -496,7 +497,6 @@ pub(super) async fn on_command(
                 timeline,
             );
             if audio.uses_devices() {
-                use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt as _;
                 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
                 if s.factory.platform_adm_ref_count() <= 1 {
                     s.factory.set_adm_recording_enabled(false);
