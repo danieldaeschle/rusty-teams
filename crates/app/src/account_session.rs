@@ -406,7 +406,12 @@ impl SessionEvents {
                         BackendEvent::Connection(crate::backend::ConnectionState::Online)
                     )
                 {
-                    browser.login_settled();
+                    if guest {
+                        let tenant_id = state.read_with(cx, |state, _| state.org.id.clone());
+                        browser.login_settled_for(Some(&tenant_id));
+                    } else {
+                        browser.login_settled_for(None);
+                    }
                 }
                 #[cfg(windows)]
                 if let Some(browser) = &browser

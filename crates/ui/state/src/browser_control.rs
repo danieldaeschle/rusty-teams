@@ -21,6 +21,11 @@ pub trait BrowserControl: Send + Sync {
     /// Default no-op: Linux and macOS track that in the managed browser host.
     fn login_settled(&self) {}
 
+    /// Same as [`BrowserControl::login_settled`], scoped to the recovering org (`None` = home).
+    fn login_settled_for(&self, _tenant_id: Option<&str>) {
+        self.login_settled();
+    }
+
     /// The app could not commit the automatic personal handoff; the browser watcher may
     /// offer it again after a later sign-in. Default no-op for hosts without a tab watcher.
     fn personal_handoff_failed(&self) {}
