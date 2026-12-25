@@ -729,7 +729,7 @@ impl ConversationView {
         let empty = remaining.is_empty();
         self.recap.listing = Load::Ready(remaining);
         if empty {
-            self.pane = ChannelPane::Posts;
+            self.select_pane(ChannelPane::Posts, cx);
             cx.notify();
         } else {
             self.select_occurrence(0, cx);

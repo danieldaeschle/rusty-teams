@@ -3604,6 +3604,8 @@ mod tests {
                 modified_by: Some("Mara Lindqvist".into()),
                 child_count: None,
                 download_url: None,
+                parent_item_id: None,
+                e_tag: None,
             }]);
         });
         let open = |cx: &mut TestAppContext, name: &str, message_key: &str| {

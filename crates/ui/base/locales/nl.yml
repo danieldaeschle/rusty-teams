@@ -953,6 +953,17 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  change_running: "Er loopt nog een andere wijziging, probeer het zo opnieuw"
+  rename: "Naam wijzigen"
+  delete_title: "‘%{name}’ verwijderen?"
+  delete_body: "Het item en de mapinhoud gaan naar de prullenbak."
+  change_failed: "De bibliotheekwijziging kon niet worden voltooid."
+  change_unconfirmed: "De bibliotheekwijziging kon niet worden bevestigd. Controleer de oorspronkelijke map en bij verwijdering de prullenbak voordat je het opnieuw probeert."
+  rename_hint: "Enter om de naam te wijzigen, Esc om te annuleren"
+  item_changed: "Het item is gewijzigd of kan niet veilig worden gewijzigd. Vernieuw de map."
+  item_locked: "Het item is vergrendeld. Sluit het of probeer het later opnieuw."
+  permission_denied: "Je hebt geen machtiging om dit item te wijzigen."
+  name_conflict: "De naam is al in gebruik of de wijziging conflicteert met een andere bewerking."
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

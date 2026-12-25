@@ -93,6 +93,8 @@ fn recent_row((file, owner): (CloudFile, Option<String>)) -> Option<DriveEntry> 
         modified_by: owner,
         child_count: None,
         download_url: None,
+        parent_item_id: None,
+        e_tag: None,
     })
 }
 
@@ -111,6 +113,8 @@ fn demo_rows() -> Vec<DriveEntry> {
             modified_by: Some("Megan Bowen".into()),
             child_count: None,
             download_url: None,
+            parent_item_id: None,
+            e_tag: None,
         })
         .collect()
 }

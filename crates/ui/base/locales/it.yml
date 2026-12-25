@@ -2903,6 +2903,17 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
+  rename: "Rinomina"
+  delete_title: "Eliminare «%{name}»?"
+  delete_body: "L’elemento e il contenuto della cartella verranno spostati nel cestino."
+  change_failed: "Impossibile completare la modifica della raccolta."
+  change_unconfirmed: "Impossibile confermare la modifica della raccolta. Prima di riprovare, controlla la cartella originale e, in caso di eliminazione, il cestino."
+  rename_hint: "Invio per rinominare, Esc per annullare"
+  item_changed: "L’elemento è cambiato o non può essere modificato in sicurezza. Aggiorna la cartella."
+  item_locked: "L’elemento è bloccato. Chiudilo o riprova più tardi."
+  permission_denied: "Non hai l’autorizzazione per modificare questo elemento."
+  name_conflict: "Il nome è già in uso o la modifica è in conflitto con un’altra operazione."
   copy_links: "Copia collegamenti (%{count})"
   create_hint: "Invio per creare, Esc per annullare"
   empty_library: Ancora nessun file. Carica o trascina i file qui.

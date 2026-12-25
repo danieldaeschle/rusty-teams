@@ -2903,6 +2903,17 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
+  rename: "Yeniden adlandır"
+  delete_title: "“%{name}” silinsin mi?"
+  delete_body: "Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
+  change_failed: "Kitaplık değişikliği tamamlanamadı."
+  change_unconfirmed: "Kitaplık değişikliği doğrulanamadı. Yeniden denemeden önce özgün klasörü, silme işlemi yaptıysanız geri dönüşüm kutusunu kontrol edin."
+  rename_hint: "Yeniden adlandırmak için Enter, iptal için Esc"
+  item_changed: "Öğe değişti veya güvenli şekilde değiştirilemiyor. Klasörü yenileyin."
+  item_locked: "Öğe kilitli. Kapatın veya daha sonra yeniden deneyin."
+  permission_denied: "Bu öğeyi değiştirme izniniz yok."
+  name_conflict: "Ad zaten kullanılıyor veya değişiklik başka bir işlemle çakışıyor."
   copy_links: "Bağlantıları kopyala (%{count})"
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.

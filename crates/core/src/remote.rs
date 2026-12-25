@@ -266,6 +266,15 @@ pub trait Remote {
         Err(Error::Unsupported("a folder by its address"))
     }
 
+    async fn change_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _name: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing a library item"))
+    }
+
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
     }
@@ -1293,6 +1302,15 @@ impl Remote for Graph {
 
     async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
         Ok(Graph::drive_entry_by_url(self, web_url).await?)
+    }
+
+    async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<()> {
+        Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
