@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::outcomes::{OutcomeKind, Outcomes, UnseenOutcome};
-use crate::policy::{AgentPolicy, ConversationKind};
+use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{MeetingDraft, ReactionInfo};
 
 const EVENT_CAPACITY: usize = 1000;
@@ -404,17 +404,50 @@ fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &
     conversation_access(store, policy, conversation_id).unwrap_or(false)
 }
 
+/// The kind that a Teams id tells by itself, for the first message of a conversation that is not
+/// stored yet.
+fn kind_of_id(conversation_id: &str) -> Option<ConversationKind> {
+    if conversation_id.ends_with("@thread.tacv2") {
+        Some(ConversationKind::Channel)
+    } else if conversation_id.ends_with("@thread.v2")
+        || conversation_id.ends_with("@unq.gbl.spaces")
+    {
+        Some(ConversationKind::Chat)
+    } else {
+        None
+    }
+}
+
+/// Whether `wait_for_event` may tell about a conversation. One of an unknown kind has to be
+/// selected itself, or readable both as a chat and as a channel.
+fn events_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    let Ok(stored) = conversation_kind(store, conversation_id) else {
+        return false;
+    };
+    match stored.or_else(|| kind_of_id(conversation_id)) {
+        Some(kind) => policy.can_read(kind, conversation_id),
+        None => {
+            let kinds = [ConversationKind::Chat, ConversationKind::Channel];
+            let reads = |kind: &ConversationKind| policy.can_read(*kind, conversation_id);
+            let selects = |kind: &ConversationKind| {
+                reads(kind) && matches!(policy.access(*kind), Access::Selected(_))
+            };
+            kinds.iter().any(selects) || kinds.iter().all(reads)
+        }
+    }
+}
+
 impl EventKind {
-    /// Visibility for the `wait_for_event` tool. It keeps the older union check so a legacy
-    /// waiter still receives the notice when a user-granted write window closes.
-    fn visible(&self, policy: &AgentPolicy) -> bool {
+    /// Visibility for the `wait_for_event` tool. The notice that a user-granted write window
+    /// closed still arrives when the access went with it.
+    fn visible(&self, store: &Store, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
             } => policy.enabled,
-            other => policy.can_read_any_kind(other.conversation_id()),
+            other => events_readable(store, policy, other.conversation_id()),
         }
     }
 
@@ -868,7 +901,8 @@ impl AgentHub {
             return;
         };
         self.save_free_writing(&state);
-        let closes_access = removed.from_user && !state.policy.can_read_any_kind(conversation_id);
+        let closes_access =
+            removed.from_user && !events_readable(&self.store, &state.policy, conversation_id);
         push_event(
             &mut state,
             EventKind::FreeWritingChanged {
@@ -1973,7 +2007,7 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > cursor)
-            .filter(|event| event.kind.visible(&policy))
+            .filter(|event| event.kind.visible(&self.store, &policy))
             .filter(|event| revision_addressed_to(event, &state, writers))
             .cloned()
             .collect();
@@ -2402,7 +2436,6 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::*;
-    use crate::policy::{Access, ConversationKind};
 
     const SHORT: Duration = Duration::from_millis(50);
 
@@ -2470,6 +2503,62 @@ mod tests {
             hub.add_reaction_proposal(change(MessageAction::Delete))
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn open_channels_do_not_tell_about_chats_that_are_not_selected() {
+        let (hub, _ui, store) = hub_with(AgentPolicy {
+            enabled: true,
+            chats: Access::Selected(["allowed".to_owned()].into()),
+            channels: Access::All,
+            ..AgentPolicy::default()
+        });
+        store
+            .upsert_chats(&["allowed", "secret"].map(|id| store::ChatRecord {
+                id: id.to_owned(),
+                ..store::ChatRecord::default()
+            }))
+            .unwrap();
+        let cursor = hub.last_seq();
+        for conversation_id in [
+            "secret",
+            "19:new@thread.v2",
+            "19:a_b@unq.gbl.spaces",
+            "unknown-kind",
+            "allowed",
+        ] {
+            hub.message_arrived(conversation_id, "m1", false, Utc::now(), None, "text");
+            hub.user_typing(conversation_id);
+        }
+        let (events, next) = hub.wait_events(Some(cursor), Duration::ZERO).await;
+        assert_eq!(events.len(), 2);
+        assert!(
+            events
+                .iter()
+                .all(|event| event.kind.conversation_id() == "allowed")
+        );
+        assert_eq!(next, hub.last_seq());
+        hub.user_typing("19:new@thread.tacv2");
+        let (events, next) = hub.wait_events(Some(next), Duration::ZERO).await;
+        assert_eq!(events.len(), 1);
+
+        hub.grant_free_writing(
+            "secret",
+            Utc::now() + chrono::Duration::minutes(1),
+            None,
+            None,
+            true,
+        );
+        hub.stop_free_writing("secret");
+        let (events, _) = hub.wait_events(Some(next), Duration::ZERO).await;
+        assert!(matches!(
+            events.last().map(|event| &event.kind),
+            Some(EventKind::FreeWritingChanged {
+                until: None,
+                closes_access: true,
+                ..
+            })
+        ));
     }
 
     #[test]
