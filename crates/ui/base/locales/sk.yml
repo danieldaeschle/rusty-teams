@@ -1942,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Režim iba na čítanie: nič sa neodoslalo"
     read_only_reaction: "Režim iba na čítanie: reakcia nebola odoslaná"
     recording_not_deleted: "Nahrávanie nebolo odstránené: %{reason}"
+    expiration_not_removed: "Vypršanie platnosti sa nepodarilo odstrániť: %{reason}"
     refresh_failed: "Nepodarilo sa obnoviť: %{error}"
     schedule_failed: "Nepodarilo sa naplánovať: %{error}"
     schedule_post_subject: "Príspevok s predmetom zatiaľ nemožno naplánovať"
@@ -2842,6 +2843,7 @@ reactions:
   search_emoji: "Hľadať emoji"
   skin_tone_text: "Vyberte odtieň pokožky. Po výbere sa reakcie a emoji zobrazia v tomto odtieni."
 recap:
+  remove_expiration: "Odstrániť vypršanie platnosti"
   attendance: "Účasť"
   audio_only: "Iba zvuk"
   download_docx: "Stiahnuť .docx"

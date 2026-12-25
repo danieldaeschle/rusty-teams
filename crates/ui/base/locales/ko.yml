@@ -1942,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "읽기 전용 모드: 아무것도 보내지 않았습니다"
     read_only_reaction: "읽기 전용 모드: 반응을 보내지 않았습니다"
     recording_not_deleted: "녹음/녹화를 삭제하지 못했습니다: %{reason}"
+    expiration_not_removed: "만료를 제거할 수 없습니다: %{reason}"
     refresh_failed: "새로 고치지 못했습니다: %{error}"
     schedule_failed: "예약하지 못했습니다: %{error}"
     schedule_post_subject: "제목이 있는 게시물은 아직 예약할 수 없습니다"
@@ -2842,6 +2843,7 @@ reactions:
   search_emoji: "이모지 검색"
   skin_tone_text: "피부색 선택 선택 후, 이 피부색과 함께 반응과 이모지가 표시됩니다."
 recap:
+  remove_expiration: "만료 제거"
   attendance: "참석"
   audio_only: "음성 전용"
   download_docx: ".docx 다운로드"

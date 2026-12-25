@@ -583,6 +583,7 @@ impl ConversationView {
             }
             RecapCommand::Download(download) => self.pick_save_target(download, cx),
             RecapCommand::AskDelete => self.confirm_delete(window, cx),
+            RecapCommand::KeepForever => self.remove_expiration(cx),
         }
     }
 
@@ -638,6 +639,71 @@ impl ConversationView {
                 .ok();
         })
         .detach();
+    }
+
+    fn remove_expiration(&mut self, cx: &mut Context<Self>) {
+        let (Some(occurrence), Some(details)) = (
+            self.selected_occurrence(),
+            self.recap.details.ready().cloned(),
+        ) else {
+            return;
+        };
+        let state = self.app.read(cx);
+        if state.mode.demo {
+            return self.finish_remove_expiration(&occurrence, Ok(()), cx);
+        }
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let receiver = runtime::spawn(async move {
+            Recap::new(engine.remote().session())
+                .remove_expiration(&details)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = match receiver.await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(short_error(&error)),
+                Err(error) => Err(short_error(&error)),
+            };
+            this.update(cx, |this, cx| {
+                this.finish_remove_expiration(&occurrence, outcome, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_remove_expiration(
+        &mut self,
+        occurrence: &Occurrence,
+        outcome: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(reason) = outcome {
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.notice.expiration_not_removed",
+                &[("reason", &reason)],
+            ));
+            cx.notify();
+            return;
+        }
+        if self.selected_occurrence().as_ref() == Some(occurrence)
+            && let Load::Ready(details) = &mut self.recap.details
+        {
+            details.expires_at = None;
+        }
+        self.recap.expiry_days.remove(&occurrence.message_id);
+        if let Some(conversation_id) = self.conversation_id() {
+            let state = self.app.read(cx);
+            let mut cached = cached_expiry(state, &conversation_id);
+            cached.remove(&occurrence.message_id);
+            if let Ok(json) = serde_json::to_string(&cached) {
+                let key = format!("{EXPIRY_CACHE_PREFIX}{conversation_id}");
+                state.store.set_meta(&key, &json).ok();
+            }
+        }
+        self.rebuild(false, cx);
     }
 
     fn finish_delete(

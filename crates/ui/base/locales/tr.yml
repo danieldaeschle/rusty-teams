@@ -1942,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Salt okunur mod: hiçbir şey gönderilmedi"
     read_only_reaction: "Salt okunur mod: tepki gönderilmedi"
     recording_not_deleted: "Kayıt silinmedi: %{reason}"
+    expiration_not_removed: "Süre sonu kaldırılamadı: %{reason}"
     refresh_failed: "Yenilenemedi: %{error}"
     schedule_failed: "Zamanlanamadı: %{error}"
     schedule_post_subject: Konusu olan bir gönderi henüz zamanlanamıyor
@@ -2842,6 +2843,7 @@ reactions:
   search_emoji: Emoji ara
   skin_tone_text: Bir ten rengi seçin. Seçimden sonra tepkiler ve emojiler bu ten rengiyle görünür.
 recap:
+  remove_expiration: "Süre sonunu kaldır"
   attendance: Katılım
   audio_only: Yalnızca ses
   download_docx: .docx indir

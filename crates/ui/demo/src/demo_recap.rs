@@ -63,6 +63,7 @@ pub fn occurrences(conversation_id: &str, now: DateTime<Utc>) -> Vec<Occurrence>
 pub fn details(occurrence: &Occurrence, now: DateTime<Utc>) -> RecordingDetails {
     let latest = occurrence.message_id.ends_with('0');
     RecordingDetails {
+        expiry_url: Some("https://contoso.example/expiry".to_owned()),
         item_url: occurrence.recording_url.clone(),
         audio_only: occurrence.message_id.ends_with('2'),
         transcript_only: false,

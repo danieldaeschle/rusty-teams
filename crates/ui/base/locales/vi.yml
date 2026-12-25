@@ -1942,6 +1942,7 @@ conversation:
     read_only_nothing_sent: "Chế độ chỉ đọc: chưa gửi gì cả"
     read_only_reaction: "Chế độ chỉ đọc: biểu tượng cảm xúc chưa được gửi"
     recording_not_deleted: "Bản ghi chưa được xóa: %{reason}"
+    expiration_not_removed: "Không thể bỏ thời hạn: %{reason}"
     refresh_failed: "Không làm mới được: %{error}"
     schedule_failed: "Không lên lịch được: %{error}"
     schedule_post_subject: "Chưa thể lên lịch bài đăng có chủ đề"
@@ -2842,6 +2843,7 @@ reactions:
   search_emoji: "Tìm emoji"
   skin_tone_text: "Chọn tông màu da. Sau khi chọn, biểu tượng cảm xúc và emoji sẽ xuất hiện với tông màu da này."
 recap:
+  remove_expiration: "Bỏ thời hạn"
   attendance: "Tham dự"
   audio_only: "Chỉ âm thanh"
   download_docx: "Tải xuống .docx"
