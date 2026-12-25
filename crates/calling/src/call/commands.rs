@@ -55,6 +55,16 @@ fn stop_mixer_camera(s: &mut DriveState, control: &CallControl, timeline: &Timel
     );
 }
 
+fn stop_direct_camera_for_hold(s: &mut DriveState, control: &CallControl) {
+    if s.local_video.camera_on() {
+        s.local_video.stop_camera();
+        s.camera_stop_untold = true;
+        control.send(CallUpdate::Camera(false));
+    } else {
+        drop_camera_preview(&mut s.local_video, control);
+    }
+}
+
 pub(super) fn stop_mixer_share(
     s: &mut DriveState,
     options: &CallOptions,
@@ -245,7 +255,7 @@ pub(super) async fn sync_direct_hold(
     state: &mut CallState,
 ) -> DriveStep {
     // A reconnect goes first: an unanswered hold would block the ICE restart until the call ends.
-    if s.negotiation_busy() {
+    if !s.remote_set || s.negotiation_busy() {
         return DriveStep::Stay;
     }
     if let Some(hold) = s.hold_requested.take()
@@ -461,7 +471,7 @@ pub(super) async fn on_command(
                     control,
                 );
                 silence_for_hold(
-                    s.local_hold || s.hold_asked(),
+                    s.local_hold || s.switch_held || s.hold_asked(),
                     s.muted,
                     live.audio.as_ref(),
                     s.software_audio.as_ref(),
@@ -631,7 +641,8 @@ pub(super) async fn on_command(
             control.send(CallUpdate::Devices(s.device_lists.clone()));
         }
         Some(CallCommand::SetCamera(true))
-            if s.is_meeting && s.local_hold || !s.is_meeting && s.hold_asked() =>
+            if s.is_meeting && s.local_hold
+                || !s.is_meeting && (s.local_hold || s.switch_held || s.hold_asked()) =>
         {
             control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
         }
@@ -684,7 +695,16 @@ pub(super) async fn on_command(
                     }
                 }
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
-            } else if s.local_hold || s.direct_hold(control) {
+            // After a failed direct switch-hold offer, `sync_direct_hold` defers `SetCamera(false)`
+            // so the remote still drops the camera line even though `switch_held` keeps local isolation.
+            } else if (s.local_hold || s.direct_hold(control))
+                && (on
+                    || s.local_hold
+                    || s.hold_asked()
+                    || control.hold_waits()
+                    || s.local_video.camera_on()
+                    || s.local_video.camera_previewing())
+            {
                 drop_camera_preview(&mut s.local_video, control);
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
             } else if on && direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
@@ -1583,7 +1603,8 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Notice(CAPTION_LANGUAGE_FAILED_NOTICE.into()));
             }
         }
-        // The second click of a double click.
+        // The second click of a double click, or Teams stopped asking before the click got here. A
+        // consent sent now would cover the next recording without a question.
         Some(CallCommand::ConsentToRecording) if !s.consent.is_pending() => {}
         Some(CallCommand::ConsentToRecording) => {
             match s
@@ -1593,6 +1614,7 @@ pub(super) async fn on_command(
                 .await
             {
                 Ok(_) => {
+                    s.recording_status.give_consent();
                     consent::accept(s, control, timeline);
                 }
                 Err(error) => {
@@ -1605,8 +1627,17 @@ pub(super) async fn on_command(
             if s.is_meeting {
                 s.meeting_hold.request(true);
                 set_meeting_media_hold(s, true, options, live, control, timeline);
-                control.send(CallUpdate::HeldForSwitch);
+            } else {
+                // `sync_direct_hold` sends the hold offer once `remote_set` and signaling is free.
+                // `switch_held` keeps local isolation if that offer fails, is rejected, or times out.
+                s.switch_held = true;
+                s.hold_requested = Some(true);
+                stop_direct_camera_for_hold(s, control);
+                mic_start::silence_sent_audio(s, live, control);
+                settle_direct_hold(s, control);
+                settle_share_pause(s, control, timeline);
             }
+            control.send(CallUpdate::HeldForSwitch);
         }
         Some(CallCommand::Hold(hold)) if s.is_meeting => {
             s.meeting_hold.request(hold);
@@ -1616,19 +1647,30 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::Hold(hold)) => {
+            let cleared_switch = !hold && s.switch_held;
+            if cleared_switch {
+                s.switch_held = false;
+            }
             if !s.remote_set {
+                if !hold && (cleared_switch || s.hold_requested == Some(true)) {
+                    s.hold_requested = None;
+                    mic_start::silence_sent_audio(s, live, control);
+                    settle_direct_hold(s, control);
+                    settle_share_pause(s, control, timeline);
+                }
+                return Ok(DriveStep::Next);
+            }
+            if cleared_switch && !s.local_hold && !s.hold_asked() {
+                s.hold_requested = None;
+                mic_start::silence_sent_audio(s, live, control);
+                settle_direct_hold(s, control);
+                settle_share_pause(s, control, timeline);
                 return Ok(DriveStep::Next);
             }
             // `sync_direct_hold` sends it. Before that the call loop silences sound and screen.
             s.hold_requested = Some(hold);
             if hold {
-                if s.local_video.camera_on() {
-                    s.local_video.stop_camera();
-                    s.camera_stop_untold = true;
-                    control.send(CallUpdate::Camera(false));
-                } else {
-                    drop_camera_preview(&mut s.local_video, control);
-                }
+                stop_direct_camera_for_hold(s, control);
             }
         }
         Some(CallCommand::Transfer { target, replaces }) => {

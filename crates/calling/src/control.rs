@@ -414,11 +414,16 @@ impl CallControl {
         muted
     }
 
-    /// The user has clicked Hold, but the call loop is still busy with something else.
+    /// The user has clicked Hold or switched calls, but the call loop is still busy.
     pub(crate) fn hold_waits(&mut self) -> bool {
         self.take_waiting();
         let mut waiting = self.deferred.iter().chain(&self.seen);
-        waiting.any(|command| *command == CallCommand::Hold(true))
+        waiting.any(|command| {
+            matches!(
+                command,
+                CallCommand::Hold(true) | CallCommand::HoldForSwitch
+            )
+        })
     }
 
     /// A Resume answer can win the select against an already queued switch.
@@ -530,6 +535,10 @@ mod tests {
             assert!(control.hold_waits(), "looking does not take it");
             control.try_recv_command().unwrap();
         }
+        assert!(!control.hold_waits());
+        send(CallCommand::HoldForSwitch);
+        assert!(control.hold_waits());
+        control.try_recv_command().unwrap();
         assert!(!control.hold_waits());
     }
 
