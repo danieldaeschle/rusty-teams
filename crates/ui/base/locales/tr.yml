@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Bot eklendi"
     user_joined: Kullanıcı katıldı
 shortcuts:
+  edit: "Kısayolu düzenle"
+  press_keys: "Özel bir kısayol yazın"
+  not_set: "Ayarlanmadı"
+  reserved: "Bu kısayol ayrılmış. Başka bir tane seçin."
+  needs_modifier: "Ctrl veya Alt gibi bir tuş ekleyin."
+  in_use: "Zaten şunun için kullanılıyor: %{name}. Kaydederseniz oradan kaldırılır."
+  reset: "Varsayılana sıfırla"
+  reset_all: "Tümünü varsayılana sıfırla"
   search: Eylem veya tuşlarla ara
   empty: Eşleşen kısayol yok
   title: Klavye kısayolları

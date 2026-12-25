@@ -22,6 +22,7 @@ const SEARCH_HEIGHT: f32 = 32.;
 const SEARCH_GAP: f32 = 8.;
 const SHORTCUT_MIN_WIDTH: f32 = 200.;
 const SHORTCUT_HINT: &str = "Ctrl K";
+const SEARCH_LABEL: &str = "Search and switch chats";
 const APP_ICON_SIZE: f32 = 18.;
 const NAV_BUTTON_SIZE: f32 = 28.;
 const NAV_ICON_SIZE: f32 = 16.;
@@ -370,7 +371,7 @@ fn search_box(span: SearchSpan, search: TitleSearch) -> impl IntoElement {
                     .rounded(px(4.))
                     .bg(theme::surface_raised())
                     .text_size(theme::text_caption())
-                    .child(platform_keys(SHORTCUT_HINT)),
+                    .child(shortcut_hint()),
             )
         })
         .on_click(move |event, window, cx| on_open(event, window, cx))
@@ -468,6 +469,14 @@ impl RenderOnce for TitleBarRow {
             .child(bar)
             .children(nav_left.map(|left| nav_buttons(navigation, left)))
             .children(span.map(|span| search_box(span, search)))
+    }
+}
+
+fn shortcut_hint() -> String {
+    if super::custom_keys::is_custom(SEARCH_LABEL) {
+        super::shortcuts::keys_for_label(SEARCH_LABEL).unwrap_or_default()
+    } else {
+        platform_keys(SHORTCUT_HINT)
     }
 }
 

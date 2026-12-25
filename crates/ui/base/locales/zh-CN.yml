@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
+  edit: "编辑快捷键"
+  press_keys: "输入自定义快捷键"
+  not_set: "未设置"
+  reserved: "此快捷键已保留。请选择其他快捷键。"
+  needs_modifier: "请添加 Ctrl 或 Alt 等按键。"
+  in_use: "已用于：%{name}。保存后将从该处移除。"
+  reset: "重置为默认值"
+  reset_all: "全部重置为默认值"
   search: "按操作或按键搜索"
   empty: "未找到匹配的键盘快捷方式"
   title: 键盘快捷方式

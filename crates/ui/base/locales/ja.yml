@@ -1512,6 +1512,14 @@ sidebar:
     bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
+  edit: "ショートカットを編集"
+  press_keys: "カスタム ショートカットを入力"
+  not_set: "未設定"
+  reserved: "このショートカットは予約されています。別のものを選んでください。"
+  needs_modifier: "Ctrl や Alt などのキーを追加してください。"
+  in_use: "既に使用中: %{name}。保存すると、そちらから削除されます。"
+  reset: "既定値にリセット"
+  reset_all: "すべて既定値にリセット"
   search: "操作またはキーで検索"
   empty: "一致するショートカットはありません"
   title: キーボード ショートカット

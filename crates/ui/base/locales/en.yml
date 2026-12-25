@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Bot added"
     user_joined: "User joined"
 shortcuts:
+  edit: "Edit shortcut"
+  press_keys: "Type a custom shortcut"
+  not_set: "Not set"
+  reserved: "This shortcut is reserved. Choose another one."
+  needs_modifier: "Add a key such as Ctrl or Alt."
+  in_use: "Already used for: %{name}. If you save, it is removed there."
+  reset: "Reset to default"
+  reset_all: "Reset all to default"
   search: "Search by action or keys"
   empty: "No matching shortcuts"
   title: Keyboard shortcuts

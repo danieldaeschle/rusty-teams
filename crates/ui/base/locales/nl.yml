@@ -919,6 +919,14 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  edit: "Sneltoets bewerken"
+  press_keys: "Typ een aangepaste sneltoets"
+  not_set: "Niet ingesteld"
+  reserved: "Deze sneltoets is gereserveerd. Kies een andere."
+  needs_modifier: "Voeg een toets toe, zoals Ctrl of Alt."
+  in_use: "Al in gebruik voor: %{name}. Als je opslaat, wordt de sneltoets daar verwijderd."
+  reset: "Standaard herstellen"
+  reset_all: "Alles naar standaard herstellen"
   search: "Zoeken op actie of toetsen"
   empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen

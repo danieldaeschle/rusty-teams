@@ -39,7 +39,7 @@ use super::shortcuts::{
     OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
     OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk,
     Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand,
-    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, push_to_talk_modifier_held,
+    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -2195,7 +2195,7 @@ impl Render for AppShell {
                     .update(cx, |state, cx| state.press_push_to_talk(cx));
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                if event.keystroke.key == "space" {
+                if ends_push_to_talk(&event.keystroke.key) {
                     this.state
                         .update(cx, |state, cx| state.release_push_to_talk(cx));
                 }

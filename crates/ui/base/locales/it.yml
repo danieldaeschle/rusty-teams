@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Bot aggiunto"
     user_joined: Un utente si è unito
 shortcuts:
+  edit: "Modifica scorciatoia"
+  press_keys: "Digita una scorciatoia personalizzata"
+  not_set: "Non impostata"
+  reserved: "Questa scorciatoia è riservata. Scegline un'altra."
+  needs_modifier: "Aggiungi un tasto come Ctrl o Alt."
+  in_use: "Già usata per: %{name}. Se salvi, viene rimossa da lì."
+  reset: "Ripristina predefinita"
+  reset_all: "Ripristina tutte le predefinite"
   search: Cerca per azione o tasti
   empty: Nessuna scorciatoia trovata
   title: Tasti di scelta rapida

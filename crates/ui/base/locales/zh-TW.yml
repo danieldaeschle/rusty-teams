@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "已新增 Bot"
     user_joined: "使用者已加入"
 shortcuts:
+  edit: "編輯快速鍵"
+  press_keys: "輸入自訂快速鍵"
+  not_set: "未設定"
+  reserved: "此快速鍵已保留。請選擇其他快速鍵。"
+  needs_modifier: "請加入 Ctrl 或 Alt 等按鍵。"
+  in_use: "已用於：%{name}。儲存後將從該處移除。"
+  reset: "重設為預設值"
+  reset_all: "全部重設為預設值"
   search: "依動作或按鍵搜尋"
   empty: "沒有相符的快速鍵"
   title: 鍵盤快速鍵
