@@ -966,7 +966,7 @@ impl<R: Remote> SyncEngine<R> {
     /// of the delta.
     /// `fill_unknown`: the records are the chat's newest, so they may fill a line never known (see
     /// [`store::Store::update_chat_preview`]); an older page or a window around a message must not.
-    fn ingest_with(
+    pub(crate) fn ingest_with(
         &self,
         conversation_id: &str,
         records: Vec<MessageRecord>,

@@ -831,6 +831,30 @@ async fn a_fill_goes_on_over_pages_with_few_posts_up_to_a_limit() {
 }
 
 #[tokio::test]
+async fn an_edit_that_arrived_before_an_older_page_stays() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let mut edited = engine.load_older(CHANNEL).await.unwrap().remove(0);
+    edited.body_html = "<p>edited</p>".into();
+    edited.edited_at = Some(edited.created_at + chrono::Duration::hours(1));
+    engine
+        .store()
+        .update_sync_state(CHANNEL, |state| state.older_cursor = Some("1".into()))
+        .unwrap();
+    engine
+        .store()
+        .upsert_messages(std::slice::from_ref(&edited))
+        .unwrap();
+
+    // The same page again, as it was before the edit.
+    engine.load_older(CHANNEL).await.unwrap();
+    let id = edited.message_id;
+    let stored = engine.store().messages_by_id(CHANNEL, &[id.clone()]);
+    assert_eq!(stored.unwrap()[&id].body_html, "<p>edited</p>");
+}
+
+#[tokio::test]
 async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
     let fake = Arc::new(Fake::default());
     let engine = unread_channel(&fake, 90).await;
