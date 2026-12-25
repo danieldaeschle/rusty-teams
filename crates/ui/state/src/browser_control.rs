@@ -17,6 +17,10 @@ pub trait BrowserControl: Send + Sync {
         false
     }
 
+    /// Lets `retry` go off after each sign-in in the window, so the app connects at once and not
+    /// at its next try. Default no-op: Linux and macOS do that in the managed browser host.
+    fn reconnect_after_sign_in(&self, _retry: std::sync::Arc<tokio::sync::Notify>) {}
+
     /// The session is online again, so the next automatic sign-in prompt may show the window.
     /// Default no-op: Linux and macOS track that in the managed browser host.
     fn login_settled(&self) {}
