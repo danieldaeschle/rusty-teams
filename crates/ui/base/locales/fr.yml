@@ -1744,9 +1744,22 @@ shortcuts:
   group:
     general: Général
     navigation: Navigation
+    calendar: Calendrier
     composer: Messages et zone de rédaction
     calls: Appels
   label:
+    create_a_new_event: "Créer un nouvel événement"
+    go_to_next_time_period: "Aller à la période suivante"
+    go_to_previous_time_period: "Aller à la période précédente"
+    go_to_the_next_month: "Aller au mois suivant"
+    go_to_the_next_week: "Aller à la semaine suivante"
+    go_to_the_previous_month: "Aller au mois précédent"
+    go_to_the_previous_week: "Aller à la semaine précédente"
+    go_to_today: "Aller à aujourd'hui"
+    open_day_view: "Ouvrir la vue Jour"
+    open_month_view: "Ouvrir la vue Mois"
+    open_week_view: "Ouvrir la vue Semaine"
+    open_work_week_view: "Ouvrir la vue Semaine de travail"
     accept_audio_call: "Accepter l'appel audio"
     accept_video_call: "Accepter l'appel vidéo"
     bold: "Gras"

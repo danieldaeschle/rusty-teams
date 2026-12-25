@@ -1744,9 +1744,22 @@ shortcuts:
   group:
     general: Общие
     navigation: Навигация
+    calendar: Календарь
     composer: Сообщения и поле ввода
     calls: Звонки
   label:
+    create_a_new_event: "Создать событие"
+    go_to_next_time_period: "Перейти к следующему периоду"
+    go_to_previous_time_period: "Перейти к предыдущему периоду"
+    go_to_the_next_month: "Перейти к следующему месяцу"
+    go_to_the_next_week: "Перейти к следующей неделе"
+    go_to_the_previous_month: "Перейти к предыдущему месяцу"
+    go_to_the_previous_week: "Перейти к предыдущей неделе"
+    go_to_today: "Перейти к сегодняшнему дню"
+    open_day_view: "Открыть режим дня"
+    open_month_view: "Открыть режим месяца"
+    open_week_view: "Открыть режим недели"
+    open_work_week_view: "Открыть режим рабочей недели"
     accept_audio_call: "Принять голосовой звонок"
     accept_video_call: "Принять видеозвонок"
     bold: "Полужирный"

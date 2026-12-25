@@ -93,6 +93,7 @@ pub fn bind_keys(cx: &mut App) {
             Scope::OutsideMacTextFields,
         ],
     );
+    super::calendar_view::bind_keys(cx);
 }
 
 pub use crate::org_actions::OpenTarget;
@@ -998,6 +999,7 @@ impl AppShell {
         calls_open: bool,
         conversation_covered: bool,
         quick_view_covered: bool,
+        calendar_covered: bool,
         cx: &mut Context<Self>,
     ) {
         self.state.update(cx, |state, _| {
@@ -1008,6 +1010,9 @@ impl AppShell {
         });
         self.quick_pane.update(cx, |pane, cx| {
             pane.set_covered(quick_view_covered, cx);
+        });
+        self.calendar.update(cx, |calendar, cx| {
+            calendar.set_covered(calendar_covered, cx);
         });
         if self.calendar_shown != calendar_open {
             self.calendar_shown = calendar_open;
@@ -1774,6 +1779,10 @@ impl AppShell {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
             }
+            None if self.sidebar.read(cx).tab() == SidebarTab::Calendar => {
+                self.calendar
+                    .update(cx, |calendar, cx| calendar.focus(window, cx));
+            }
             None => window.focus(&self.focus_handle, cx),
         }
     }
@@ -2061,11 +2070,13 @@ impl Render for AppShell {
             && !search_open
             && self.state.read(cx).join_teams.is_some();
         let team_page_open = manage_team_open || join_team_open;
+        let calendar_covered = !calendar_open || self.covers_list(window, cx);
         self.sync_shown(
             calendar_open,
             calls_open,
             calendar_open || calls_open || quick_view_open || team_page_open || search_open,
             calendar_open || calls_open || team_page_open || search_open || !quick_view_open,
+            calendar_covered,
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
@@ -2227,6 +2238,8 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
+                this.calendar
+                    .update(cx, |calendar, cx| calendar.focus(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenAgents, window, cx| {
                 this.close_lightbox(window, cx);

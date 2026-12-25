@@ -165,6 +165,7 @@ fn places(scope: Scope) -> [bool; 3] {
         Scope::OutsideTextFields => [false, false, true],
         Scope::OutsideMacTextFields if cfg!(target_os = "macos") => [false, false, true],
         Scope::OutsideMacTextFields => [true, true, true],
+        Scope::Calendar => [false, false, true],
         Scope::Composer => [true, false, false],
     }
 }

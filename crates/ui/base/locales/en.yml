@@ -1744,9 +1744,22 @@ shortcuts:
   group:
     general: General
     navigation: Navigation
+    calendar: Calendar
     composer: Messages and composer
     calls: Calls
   label:
+    create_a_new_event: "Create a new event"
+    go_to_next_time_period: "Go to next time period"
+    go_to_previous_time_period: "Go to previous time period"
+    go_to_the_next_month: "Go to the next month"
+    go_to_the_next_week: "Go to the next week"
+    go_to_the_previous_month: "Go to the previous month"
+    go_to_the_previous_week: "Go to the previous week"
+    go_to_today: "Go to today"
+    open_day_view: "Open Day view"
+    open_month_view: "Open Month view"
+    open_week_view: "Open Week view"
+    open_work_week_view: "Open Work week view"
     accept_audio_call: "Accept audio call"
     accept_video_call: "Accept video call"
     bold: "Bold"

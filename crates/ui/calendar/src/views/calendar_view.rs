@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Selectable as _, Sizable as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -23,6 +23,11 @@ use super::meeting_proposal_card::meeting_proposal_cards;
 use super::new_meeting_dialog::{open_new_meeting, open_new_meeting_at};
 use super::rsvp_menu::rsvp_menu;
 use super::scroll_edge::scroll_offset;
+use super::shortcuts::{
+    CalendarDayView, CalendarMonthView, CalendarNewEvent, CalendarNextMonth, CalendarNextPeriod,
+    CalendarNextWeek, CalendarPreviousMonth, CalendarPreviousPeriod, CalendarPreviousWeek,
+    CalendarToToday, CalendarWeekView, CalendarWorkWeekView, Scope, bind_scopes,
+};
 use crate::app_state::{AppEvent, AppState};
 use crate::call::calendar_now::{
     DEFAULT_GRID_VIEWPORT, FollowNow, MANUAL_SCROLL_EPSILON, NOW_BIAS_FRACTION, hour_height,
@@ -63,6 +68,10 @@ pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 /// Header widths below which button labels give way to icons (German labels are longest).
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
 const PRIMARY_LABELS_WIDTH: f32 = 780.;
+
+pub fn bind_keys(cx: &mut App) {
+    bind_scopes(cx, &[Scope::Calendar]);
+}
 
 /// Which header buttons keep their text at a given header width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,8 +159,12 @@ pub struct CalendarView {
     /// Whether the last frame showed any part of the picked block.
     selection_in_sight: Rc<Cell<bool>>,
     slot_drag: Option<SlotDrag>,
+    /// Focus for the calendar view so calendar shortcuts apply while it is active.
+    focus_handle: FocusHandle,
     /// Focus for the hour grid, so Escape can drop the picked block.
     grid_focus: FocusHandle,
+    /// True when Calendar is hidden or covered by an app overlay.
+    covered: bool,
     _observation: Subscription,
     _calendar_observation: Subscription,
     _agent_observation: Option<Subscription>,
@@ -196,7 +209,9 @@ impl CalendarView {
             slot_selection: None,
             selection_in_sight: Rc::default(),
             slot_drag: None,
+            focus_handle: cx.focus_handle(),
             grid_focus: cx.focus_handle(),
+            covered: false,
             _observation: observation,
             _calendar_observation: calendar_observation,
             _agent_observation: agent_observation,
@@ -320,6 +335,30 @@ impl CalendarView {
         if shown {
             cx.notify();
         }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered != covered {
+            self.covered = covered;
+            cx.notify();
+        }
+    }
+
+    fn run_shortcut(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
+        if self.covered || window.has_active_dialog(cx) {
+            cx.propagate();
+            return;
+        }
+        action(self, window, cx);
     }
 
     fn on_grid_scroll_wheel(
@@ -1371,6 +1410,15 @@ fn new_meeting_from_grid(
         .update(cx, |view, cx| view.take_slot_selection(cx))
         .ok()
         .flatten();
+    open_new_meeting_with_selection(picked, state, window, cx);
+}
+
+fn open_new_meeting_with_selection(
+    picked: Option<SlotSelection>,
+    state: Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     match picked {
         Some(picked) => open_meeting_for(state, picked, window, cx),
         None => open_new_meeting(state, window, cx),
@@ -1783,6 +1831,88 @@ impl Render for CalendarView {
         }
         h_flex()
             .debug_selector(|| "shell/islands/calendar".into())
+            .key_context("Calendar")
+            .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _: &MouseDownEvent, window, cx| view.focus(window, cx)),
+            )
+            .on_action(cx.listener(|view, _: &CalendarToToday, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.calendar_to_today(cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarPreviousPeriod, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.shift_calendar_week(-1, cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarNextPeriod, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.shift_calendar_week(1, cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarPreviousWeek, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.shift_calendar_by_weeks(-1, cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarNextWeek, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.shift_calendar_by_weeks(1, cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarPreviousMonth, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.shift_calendar_by_months(-1, cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarNextMonth, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar
+                        .update(cx, |state, cx| state.shift_calendar_by_months(1, cx));
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarDayView, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar.update(cx, |state, cx| {
+                        state.set_calendar_span(CalendarSpan::Day, cx)
+                    });
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarWorkWeekView, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar.update(cx, |state, cx| {
+                        state.set_calendar_span(CalendarSpan::WorkWeek, cx)
+                    });
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarWeekView, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar.update(cx, |state, cx| {
+                        state.set_calendar_span(CalendarSpan::Week, cx)
+                    });
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarMonthView, window, cx| {
+                view.run_shortcut(window, cx, |view, _, cx| {
+                    view.calendar.update(cx, |state, cx| {
+                        state.set_calendar_span(CalendarSpan::Month, cx)
+                    });
+                });
+            }))
+            .on_action(cx.listener(|view, _: &CalendarNewEvent, window, cx| {
+                view.run_shortcut(window, cx, |view, window, cx| {
+                    let picked = view.take_slot_selection(cx);
+                    open_new_meeting_with_selection(picked, view.state.clone(), window, cx);
+                });
+            }))
             .flex_1()
             .w_full()
             .min_w_0()
@@ -2101,5 +2231,74 @@ mod tests {
         };
         let form = shortened_form(picked, early, chrono_tz::Europe::Rome);
         assert_eq!((form.start, form.end), (time(3, 0), time(3, 15)));
+    }
+
+    #[gpui_kit::test]
+    fn keyboard_shortcuts_switch_views_navigate_and_open_new_meeting(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+
+        cx.update(super::bind_keys);
+        let (window, view) = open_calendar(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let calendar = view.read_with(&visual, |view, _| view.calendar.clone());
+
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| view.focus(window, cx));
+        });
+
+        let press = |visual: &mut VisualTestContext, keys: &str| {
+            visual.simulate_keystrokes(keys);
+        };
+        let span_and_start = |visual: &mut VisualTestContext| {
+            calendar.read_with(visual, |state, _| {
+                (state.calendar_week.span, state.calendar_start())
+            })
+        };
+
+        press(&mut visual, "alt-shift-1");
+        assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Day);
+
+        let day_start = span_and_start(&mut visual).1;
+        press(&mut visual, "ctrl-alt-right");
+        assert_eq!(
+            span_and_start(&mut visual).1,
+            day_start + chrono::Duration::days(1)
+        );
+        press(&mut visual, "ctrl-alt-left");
+        assert_eq!(span_and_start(&mut visual).1, day_start);
+
+        press(&mut visual, "alt-down");
+        assert_eq!(
+            span_and_start(&mut visual).1,
+            day_start + chrono::Duration::weeks(1)
+        );
+        press(&mut visual, "alt-up");
+        assert_eq!(span_and_start(&mut visual).1, day_start);
+
+        press(&mut visual, "alt-pagedown");
+        assert_ne!(span_and_start(&mut visual).1, day_start);
+        press(&mut visual, "alt-shift-y");
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(span_and_start(&mut visual).1, today);
+
+        press(&mut visual, "alt-shift-2");
+        assert_eq!(span_and_start(&mut visual).0, CalendarSpan::WorkWeek);
+        press(&mut visual, "alt-shift-3");
+        assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Week);
+        press(&mut visual, "alt-shift-4");
+        assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Month);
+
+        let month_start = span_and_start(&mut visual).1;
+        press(&mut visual, "alt-pagedown");
+        assert_ne!(span_and_start(&mut visual).1, month_start);
+        press(&mut visual, "alt-pageup");
+        assert_eq!(span_and_start(&mut visual).1, month_start);
+
+        press(&mut visual, "alt-n");
+        assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
+
+        // While the dialog is open, calendar shortcuts do not run.
+        press(&mut visual, "alt-shift-1");
+        assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Month);
     }
 }
