@@ -4,7 +4,7 @@ date: 2026-12-25
 superseded-by:
 ---
 
-# ADR 0095: The app's own executable is also a command line client
+# ADR 0096: The app's own executable is also a command line client
 
 ## Context
 

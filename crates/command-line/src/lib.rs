@@ -1,4 +1,4 @@
-//! The `teams` command: `teams <noun> <verb>` in the app's own executable (#1236, ADR 0095). It
+//! The `teams` command: `teams <noun> <verb>` in the app's own executable (#1236, ADR 0096). It
 //! asks the running app over its local server and never opens the app's data for writing.
 
 mod arguments;
